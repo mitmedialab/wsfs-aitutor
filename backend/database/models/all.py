@@ -4,6 +4,7 @@
 # and `routes/dev.py` looks models up in it by name.
 import database.models.metadata
 
+from database.models.agent_token import AgentToken  # noqa: F401
 from database.models.auth import *
 from database.models.course_enrollment import *
 from database.models.course_event import *
