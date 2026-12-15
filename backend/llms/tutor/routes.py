@@ -111,8 +111,12 @@ async def ask(
     therefore always somebody's actual choice, and a wrong one is worth
     saying out loud rather than quietly answering differently.
     """
+    # A server with no model provider's key offers nothing, so every name and
+    # level would be refused here; it answers instead, saying why (below).
+    configured = getattr(answering.tutor, "configured", True)
     if (
-        request.model is not None
+        configured
+        and request.model is not None
         and request.model not in answering.offered
     ):
         raise HTTPException(
@@ -122,7 +126,7 @@ async def ask(
         )
 
     levels = answering.thinking(request.model)
-    if request.thinking is not None and request.thinking not in levels:
+    if configured and request.thinking is not None and request.thinking not in levels:
         raise HTTPException(
             422,
             f"no such thinking level for"
@@ -201,7 +205,7 @@ async def ask(
     # A server with no model provider's key refuses every question, saying so.
     refusal = (
         NOT_CONFIGURED
-        if not getattr(answering.tutor, "configured", True)
+        if not configured
         else await unavailable_for(user, workspace_id)
     )
     if refusal:

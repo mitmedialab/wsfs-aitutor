@@ -6,6 +6,7 @@ authorization, and still reach the tutor and the tables they write. None of
 them asks a model anything: each request stops before that, or never needed to.
 """
 
+import contextlib
 from uuid import uuid4
 
 from conftest import TestClient, TestSession, TestStudent, TestStudentHeader, TestWorkspace
@@ -43,17 +44,21 @@ async def test_a_model_nobody_offers_is_refused_before_anything_is_written(
     test_student: TestStudent,
     test_student_header: TestStudentHeader,
     test_workspace: TestWorkspace,
+    monkeypatch,
 ):
-    at = await subscribed(test_session, test_student, test_workspace)
-    response = await test_client.post(
-        f"{at}/chat",
-        headers=[test_student_header],
-        json={"message": str(uuid4()), "text": "hello?", "model": "no-such-model"},
-    )
-    assert response.status_code == 422, response.text
-    assert "no such model" in response.text
-    transcript = await test_client.get(f"{at}/chat", headers=[test_student_header])
-    assert transcript.json()["turns"] == []
+    # A tutor that has a key, so that it offers something to refuse against
+    # (one without answers every question by saying it is not set up).
+    with _answering(_tutor_with(monkeypatch, CLAUDE_API_KEY="k")):
+        at = await subscribed(test_session, test_student, test_workspace)
+        response = await test_client.post(
+            f"{at}/chat",
+            headers=[test_student_header],
+            json={"message": str(uuid4()), "text": "hello?", "model": "no-such-model"},
+        )
+        assert response.status_code == 422, response.text
+        assert "no such model" in response.text
+        transcript = await test_client.get(f"{at}/chat", headers=[test_student_header])
+        assert transcript.json()["turns"] == []
 
 
 async def test_hearing_an_answer_nobody_is_giving(
@@ -89,6 +94,24 @@ async def test_a_stranger_is_kept_out(
 
 
 # -- which models are offered, by which keys are set -------------------------
+
+
+@contextlib.contextmanager
+def _answering(tutor):
+    """The routes answering with `tutor`, for the length of the block."""
+    from main import app
+    from llms.tutor import tutor as tutoring
+    from llms.tutor.routes import answering_dependency
+    from database.sqlmodel_utils.associations import now
+
+    # ONE, for every request in the block: a question's answer is found again
+    # by its token, in the Tutoring that is giving it.
+    answering = tutoring.Tutoring(tutor, now)
+    app.dependency_overrides[answering_dependency] = lambda: answering
+    try:
+        yield
+    finally:
+        app.dependency_overrides.pop(answering_dependency, None)
 
 
 def _tutor_with(monkeypatch, **keys: str | None):
@@ -148,26 +171,22 @@ async def test_a_question_to_a_tutor_with_no_key_is_told_why(
     test_workspace: TestWorkspace,
     monkeypatch,
 ):
-    from main import app
-    from llms.tutor import tutor as tutoring
-    from llms.tutor.routes import NOT_CONFIGURED, answering_dependency
-    from database.sqlmodel_utils.associations import now
+    from llms.tutor.routes import NOT_CONFIGURED
 
-    unconfigured = tutoring.Tutoring(_tutor_with(monkeypatch), now)
-    app.dependency_overrides[answering_dependency] = lambda: unconfigured
-    try:
+    with _answering(_tutor_with(monkeypatch)):
         at = await subscribed(test_session, test_student, test_workspace)
-        asked = await test_client.post(
-            f"{at}/chat",
-            headers=[test_student_header],
-            json={"message": str(uuid4()), "text": "hello?"},
-        )
-        assert asked.status_code == 200, asked.text
-        heard = await test_client.get(
-            f"{at}/chat/stream",
-            params={"token": asked.json()["token"]},
-            headers=[test_student_header],
-        )
-        assert NOT_CONFIGURED in heard.text
-    finally:
-        app.dependency_overrides.pop(answering_dependency, None)
+        # As the panel asks: naming a level, sometimes a model, neither of
+        # which a tutor with no key has. Told why, not refused as malformed.
+        for naming in ({}, {"thinking": "low"}, {"model": "claude-sonnet-5", "thinking": "default"}):
+            asked = await test_client.post(
+                f"{at}/chat",
+                headers=[test_student_header],
+                json={"message": str(uuid4()), "text": "hello?", **naming},
+            )
+            assert asked.status_code == 200, (naming, asked.text)
+            heard = await test_client.get(
+                f"{at}/chat/stream",
+                params={"token": asked.json()["token"]},
+                headers=[test_student_header],
+            )
+            assert NOT_CONFIGURED in heard.text, naming
