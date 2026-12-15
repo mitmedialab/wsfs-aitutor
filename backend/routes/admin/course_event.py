@@ -38,6 +38,33 @@ class CreateCourseEvent:
         slug: str | None
 
 
+async def assign_slug(db: DBSessionDependency, course_event: CourseEvent) -> str:
+    """Give a new course event the slug of its name, or the first of
+    `<slug>-1`, `<slug>-2`, ... that no other event has."""
+    base_slug = slugify(course_event.name, lowercase=True)
+
+    taken = set(
+        (
+            await db.exec(
+                select(CourseEventSlug.slug).where(
+                    col(CourseEventSlug.slug).like(f"{base_slug}%")
+                )
+            )
+        ).all()
+    )
+
+    n = 0
+    candidate: str
+    while True:
+        candidate = f"{base_slug}-{n}" if n > 0 else base_slug
+        if candidate not in taken:
+            break
+        n += 1
+
+    await CourseEventSlug(course_event_id=course_event.id, slug=candidate).create(db)
+    return candidate
+
+
 @router.get("/for_course", operation_id="course_events.for_course")
 async def get_course_events_for_course(
     course_id_str: str, db_session: DBSessionDependency, user_id: AdminUserIDDependency
@@ -90,29 +117,9 @@ async def create_course_event(
         ),
     ).create(db)
 
-    base_slug = slugify(course_event.name, lowercase=True)
+    slug = await assign_slug(db, course_event)
 
-    taken = set(
-        (
-            await db.exec(
-                select(CourseEventSlug.slug).where(
-                    col(CourseEventSlug.slug).like(f"{base_slug}%")
-                )
-            )
-        ).all()
-    )
-
-    n = 0
-    candidate: str
-    while True:
-        candidate = f"{base_slug}-{n}" if n > 0 else base_slug
-        if candidate not in taken:
-            break
-        n += 1
-
-    await CourseEventSlug(course_event_id=course_event.id, slug=candidate).create(db)
-
-    return CreateCourseEvent.Response(id=encode_uuid(course_event.id), slug=candidate)
+    return CreateCourseEvent.Response(id=encode_uuid(course_event.id), slug=slug)
 
 
 class AssociateCourseEvent:
