@@ -26,6 +26,11 @@ every device. Without one, a revoked token's last access token is dead within
 EVERY REFUSAL IS THE SAME 401, so a caller learns nothing from the difference
 between a wrong token and a wrong email. The log says which it was, and names
 the token by the name it was issued under, never by its value.
+
+EVERY USE IS A WARNING in the log, a sign-in as much as a refusal. Not because
+a sign-in is wrong: the server runs under `fastapi run`, which gives the root
+logger no handler, and Python's last resort then prints warnings and nothing
+quieter. Logged as info, an agent signing in would be logged nowhere.
 """
 
 from __future__ import annotations
@@ -117,7 +122,7 @@ async def agent_login(
     db_session.add(held)
     await db_session.commit()
 
-    logger.info("agent sign-in: token %r signed in as %s", name, email)
+    logger.warning("agent sign-in: token %r signed in as %s", name, email)
     return AccessToken.Response(
         access_token=create_access_token(user_id),
         expiration_milliseconds=access_token_expiration.total_seconds() * 1000,

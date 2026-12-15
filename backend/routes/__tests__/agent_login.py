@@ -241,8 +241,11 @@ async def test_every_use_is_logged_by_name_and_never_by_token(
         await test_client.post(SIGN_IN, headers=_headers(stranger, email))
         await test_client.post(SIGN_IN, headers=_headers(token, "nobody-here@example.org"))
 
-    lines = [r.getMessage() for r in caplog.records if r.name == "routes.agent_login"]
+    records = [r for r in caplog.records if r.name == "routes.agent_login"]
+    lines = [r.getMessage() for r in records]
     assert len(lines) == 4, lines
+    # Warnings, all: a deployment's default logging prints nothing quieter.
+    assert {r.levelno for r in records} == {logging.WARNING}
     signed, was_revoked, unknown, nobody = lines
     assert "nightly checks" in signed and email in signed and "signed in" in signed
     assert "old laptop" in was_revoked and "revoked" in was_revoked
