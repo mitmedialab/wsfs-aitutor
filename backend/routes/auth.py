@@ -1,6 +1,6 @@
 from database.models.auth import AfterAuthRedirect
-from utils.jwt import create_token, decode_token
-from routes.dependencies import DBSessionDependency, UserIDDependency
+from utils.jwt import agent_key, create_token, decode_token
+from routes.dependencies import DBSessionDependency, UserIDDependency, refuse_agent_sessions
 from database.root import db
 from database.models.user import User
 from database.sqlmodel_utils.associations import ID
@@ -211,8 +211,13 @@ RefreshTokenOrRedirectDependency = Annotated[
 ]
 
 
-def create_access_token(user_id: ID):
-    return create_token({user_id_in_token_key: str(user_id)}, access_token_expiration)
+def create_access_token(user_id: ID, agent: ID | None = None):
+    """`agent`: the agent token an agent signed in with, which the access
+    token then names (see `routes.dependencies.refuse_agent_sessions`)."""
+    claims = {user_id_in_token_key: str(user_id)}
+    if agent is not None:
+        claims[agent_key] = str(agent)
+    return create_token(claims, access_token_expiration)
 
 
 class AccessToken:
@@ -622,10 +627,15 @@ class DevRefreshToken:
         refresh_token: str
 
 
-@router.post("/logout", operation_id="auth.logout")
+@router.post("/logout", operation_id="auth.logout", dependencies=[Depends(refuse_agent_sessions)])
 async def logout(
     response: Response, db_session: DBSessionDependency, user_id: UserIDDependency
 ):
+    """End every session of this user's, on every device.
+
+    Their refresh tokens stop working at once; access tokens already handed
+    out last until they expire. An agent's session is refused: it is signed
+    in as somebody, and this would sign that person out everywhere."""
     response.delete_cookie(refresh_token_cookie_key)
     user = (await User.Get(db_session, lambda cls: cls.id == user_id)).one_or_none()
 

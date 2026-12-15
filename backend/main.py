@@ -1,6 +1,7 @@
 from database.root import db, CAPACITY
 from utils.admission import Admission, RESERVED
 from routes import (
+    agent_login,
     auth,
     call,
     collaboration,
@@ -9,6 +10,7 @@ from routes import (
     user,
 )
 from routes.admin import (
+    agent as admin_agent,
     course_event as admin_course_event,
     auth as admin_auth,
     user as admin_user,
@@ -108,12 +110,14 @@ app.add_middleware(
 #     return response
 
 app.include_router(auth.router)
+app.include_router(agent_login.router)
 
 app.include_router(admin_auth.router)
 app.include_router(admin_course.router)
 app.include_router(admin_course_event.router)
 app.include_router(admin_user.router)
 app.include_router(admin_file_system.router)
+app.include_router(admin_agent.router)
 
 app.include_router(call.router)
 app.include_router(course_event.router)

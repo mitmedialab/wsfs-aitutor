@@ -92,6 +92,8 @@ Two things to know:
 
 - It exists **only** under `ENVIRONMENT=development`. `routes/dev.py` raises at
   import if that is not set, deliberately, so it cannot be shipped by accident.
+  On a deployed server, an agent signs in with a token an admin issued
+  instead: see [AGENT-LOGIN.md](../AGENT-LOGIN.md).
 - The cookie is `Secure`. Browsers accept that over `http://localhost` but drop
   it silently over a LAN address, which presents as a redirect loop rather than
   as an auth failure.

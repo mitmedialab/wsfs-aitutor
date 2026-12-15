@@ -2,6 +2,8 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AgentTokenEntry } from '../models/AgentTokenEntry';
+import type { AgentTokens } from '../models/AgentTokens';
 import type { Answering } from '../models/Answering';
 import type { Asked } from '../models/Asked';
 import type { Asking } from '../models/Asking';
@@ -18,6 +20,8 @@ import type { Executions } from '../models/Executions';
 import type { History } from '../models/History';
 import type { InitializeRequest } from '../models/InitializeRequest';
 import type { InitializeResponse } from '../models/InitializeResponse';
+import type { IssueAgentToken } from '../models/IssueAgentToken';
+import type { IssuedAgentToken } from '../models/IssuedAgentToken';
 import type { LoginProviders } from '../models/LoginProviders';
 import type { Move } from '../models/Move';
 import type { Placed } from '../models/Placed';
@@ -26,6 +30,7 @@ import type { ReconstructionRequest } from '../models/ReconstructionRequest';
 import type { ReconstructionResponse } from '../models/ReconstructionResponse';
 import type { Rename } from '../models/Rename';
 import type { Reparent } from '../models/Reparent';
+import type { RevokeAgentToken } from '../models/RevokeAgentToken';
 import type { RoomRead } from '../models/RoomRead';
 import type { RoomsChanged } from '../models/RoomsChanged';
 import type { RoomSent } from '../models/RoomSent';
@@ -237,6 +242,11 @@ export class DefaultService {
     }
     /**
      * Logout
+     * End every session of this user's, on every device.
+     *
+     * Their refresh tokens stop working at once; access tokens already handed
+     * out last until they expire. An agent's session is refused: it is signed
+     * in as somebody, and this would sign that person out everywhere.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -266,6 +276,37 @@ export class DefaultService {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/login/providers',
+        });
+    }
+    /**
+     * Agent Login
+     * @returns routes__auth__AccessToken__Response Successful Response
+     * @throws ApiError
+     */
+    public static authAgent({
+        autoconnect,
+        authorization,
+        xAgentEmail,
+    }: {
+        autoconnect?: any,
+        authorization?: (string | null),
+        xAgentEmail?: (string | null),
+    }): CancelablePromise<routes__auth__AccessToken__Response> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/login/agent',
+            headers: {
+                'authorization': authorization,
+                'x-agent-email': xAgentEmail,
+            },
+            query: {
+                'autoconnect': autoconnect,
+            },
+            errors: {
+                401: `Refused: the token, or the email, or both.`,
+                404: `This deployment doesn't allow agents to sign in.`,
+                422: `Validation Error`,
+            },
         });
     }
     /**
@@ -755,6 +796,11 @@ export class DefaultService {
     }
     /**
      * Create User
+     * The user with this email, made if there is none.
+     *
+     * An agent signed in as an admin may make users, but not say who is a
+     * platform admin: that would let it make an account that keeps an admin's
+     * reach after its own token is revoked.
      * @returns routes__admin__user__CreateUser__Response Successful Response
      * @throws ApiError
      */
@@ -896,6 +942,79 @@ export class DefaultService {
                 'course_event_id': courseEventId,
                 'autoconnect': autoconnect,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Agent Tokens
+     * @returns AgentTokens Successful Response
+     * @throws ApiError
+     */
+    public static adminAgentTokens({
+        autoconnect,
+    }: {
+        autoconnect?: any,
+    }): CancelablePromise<AgentTokens> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/admin/agent/tokens',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Issue Agent Token
+     * @returns IssuedAgentToken Successful Response
+     * @throws ApiError
+     */
+    public static adminAgentTokenIssue({
+        requestBody,
+        autoconnect,
+    }: {
+        requestBody: IssueAgentToken,
+        autoconnect?: any,
+    }): CancelablePromise<IssuedAgentToken> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/admin/agent/token',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Revoke Agent Token
+     * Stops the token signing in from now on. An access token it already
+     * got lasts out its few minutes. Revoking twice keeps the first time.
+     * @returns AgentTokenEntry Successful Response
+     * @throws ApiError
+     */
+    public static adminAgentTokenRevoke({
+        requestBody,
+        autoconnect,
+    }: {
+        requestBody: RevokeAgentToken,
+        autoconnect?: any,
+    }): CancelablePromise<AgentTokenEntry> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/admin/agent/token/revoke',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

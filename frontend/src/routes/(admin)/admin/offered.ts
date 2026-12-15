@@ -10,6 +10,7 @@
  * are not offered to staff: each would only ever answer 403.
  */
 export const PLATFORM_ONLY = [
+  "AgentTokens",
   "BatchCreateEnrollUsers",
   "CreateCourse",
   "CreateUser",

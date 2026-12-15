@@ -1,10 +1,15 @@
 from database.models.user import User
 from database.models.course_enrollment import CourseEnrollment, CourseRole
 from routes.admin.auth import admin_prefix
-from routes.dependencies import DBSessionDependency, PlatformAdminIDDependency
+from routes.dependencies import (
+    DBSessionDependency,
+    PlatformAdminIDDependency,
+    TokenClaimsDependency,
+    refuse_agent_sessions,
+)
 from utils.base58 import encode_uuid, decode_uuid
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -25,8 +30,19 @@ class CreateUser:
 
 @router.post("/user/create", operation_id="user.create")
 async def create_user(
-    request: CreateUser.Request, db: DBSessionDependency, user_id: PlatformAdminIDDependency
+    request: CreateUser.Request,
+    db: DBSessionDependency,
+    user_id: PlatformAdminIDDependency,
+    http: Request,
+    claims: TokenClaimsDependency,
 ) -> CreateUser.Response:
+    """The user with this email, made if there is none.
+
+    An agent signed in as an admin may make users, but not say who is a
+    platform admin: that would let it make an account that keeps an admin's
+    reach after its own token is revoked."""
+    if request.platform_admin is not None:
+        await refuse_agent_sessions(http, claims)
     user = await User(
         email=request.email.lower(), platform_admin=bool(request.platform_admin)
     ).get_or_create(db, lambda cls: cls.email == request.email)

@@ -317,6 +317,21 @@ file. Checks are on what the files hold. See `frontend/src/lib/documents`.
 node e2e/browser/tutor-documents.mjs
 ```
 
+`browser/agent-login.mjs` is an AI agent's sign-in (see `AGENT-LOGIN.md`),
+on a stack started with `AGENT_LOGIN=1` in `backend/.env`. An admin issues a
+token in the `AgentTokens` panel, which shows it once; the script, outside the
+browser, signs in with it as a student and as the admin, by email in a header,
+and calls the API as each; as the admin it still can't issue itself a token;
+an email with no account is refused and makes none, and so is an email header
+given twice; the panel then shows the token used, and revoked there, it is
+refused and the session it made has ended. It reads the backend's log, to see
+each use named by the token's name and the token nowhere, so BACKEND names the
+backend's container. It revokes what it issued, whatever happens.
+
+```bash
+BACKEND=wsfs-aitutor-backend node e2e/browser/agent-login.mjs   # docker ps for the name
+```
+
 `collab-host.mjs` also serves a deck, a beat, a circuit and a molecule, and an `ask` action, so the
 agents driving it can ask the tutor about any of the files while the others
 work.

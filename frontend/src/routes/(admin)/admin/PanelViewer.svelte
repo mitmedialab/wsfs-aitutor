@@ -25,6 +25,7 @@
   import StarterFiles from "./panels/StarterFiles.svelte";
   import CourseEventSetup from "./panels/CourseEventSetup.svelte";
   import CloneCourseEvent from "./panels/CloneCourseEvent.svelte";
+  import AgentTokens from "./panels/AgentTokens.svelte";
   import SearchSelect from "./panels/utils/SearchSelect.svelte";
   import { offered } from "./offered";
 
@@ -48,6 +49,7 @@
     UpdateCourseEventDetails,
     UpdateWorkspaceConfig,
     StarterFiles,
+    AgentTokens,
   };
 
   interface Props {

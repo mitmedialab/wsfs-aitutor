@@ -1,4 +1,6 @@
-from utils.jwt import decode_token, user_key
+from utils.jwt import agent_key, decode_token, user_key
+from utils.time import now
+from database.models.agent_token import AgentToken
 from database.models.user import ID
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.root import db
@@ -49,7 +51,8 @@ def refused(request: Request, reason: str, detail: str) -> HTTPException:
     )
 
 
-async def get_user_from_token(request: Request):
+async def get_token_claims(request: Request) -> dict:
+    """What the access token in `Authorization: Bearer` says, or a 401."""
     token = request.headers.get("Authorization")
     if token and token.startswith(token_prefix):
         token = token[len(token_prefix) :]
@@ -77,12 +80,43 @@ async def get_user_from_token(request: Request):
             ),
             "Invalid token",
         )
+    return token_data
 
-    user_id = token_data.get(user_key)
+
+TokenClaimsDependency = Annotated[dict, Depends(get_token_claims)]
+
+
+async def get_user_from_token(request: Request, claims: TokenClaimsDependency):
+    user_id = claims.get(user_key)
     if user_id is None:
         raise refused(request, "token carries no subject", "User not found")
 
+    agent = claims.get(agent_key)
+    if agent is not None and not await agent_token_stands(agent):
+        raise refused(request, "the agent token this session was made with no longer stands", "Invalid token")
+
     return ID(user_id)
+
+
+async def agent_token_stands(id: str) -> bool:
+    """Whether the agent token an agent's session names is still there,
+    unrevoked and unexpired.
+
+    ASKED ON EVERY REQUEST AN AGENT'S SESSION MAKES, so revoking a token ends
+    what it signed in to at once, not when its access token runs out. One
+    query, and only for an agent's session: a person's access token names no
+    agent token, and their requests make no more queries than before.
+
+    Its own connection, given back at once, for the reasons
+    `authorize_workspace_access` gives.
+    """
+    try:
+        key = ID(id)
+    except (ValueError, TypeError, AttributeError):
+        return False
+    async with db.session() as session:
+        held = await session.get(AgentToken, key)
+        return held is not None and held.live(now())
 
 
 # A dependency to extract the current user from the auth token.
@@ -116,6 +150,23 @@ CourseAdminIDDependency = Annotated[ID, Depends(verify_admin_page_user)]
 """A platform admin, or somebody who staffs a course. Only the gate: a route
 that touches a course also asks `roles.require_course` (or `require_event`)
 whether this user administers THAT one."""
+
+
+async def refuse_agent_sessions(request: Request, claims: TokenClaimsDependency) -> None:
+    """For a route an agent must never reach, whoever it signed in as.
+
+    An agent signs in as somebody (`routes/agent_login.py`), and is them
+    everywhere else; an admin's email makes it admin. But a route that hands
+    back a secret, or makes a credential, would give an agent a value of its
+    own: one it has seen, so could leak, and one that outlives revoking the
+    token it signed in with. Such a route takes this as a dependency.
+    """
+    if claims.get(agent_key) is not None:
+        logger.warning("403 %s %s: an agent's session", request.method, request.url.path)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not for an agent's session.",
+        )
 
 
 async def authorize_workspace_access(

@@ -288,6 +288,32 @@ The two bullets above on polling describe `none` as extracted. Since then:
 - **The workspace route is `/app/`,** with `?activity=` as before. A plain landing page is
   at `/`.
 
+### Signing in as an AI agent, added afterwards
+
+The owner asked for a way for AI agents to sign in to a deployed server, where
+`/dev/session` doesn't exist. Nothing of it is from the source. [AGENT-LOGIN.md](AGENT-LOGIN.md)
+is the documentation. The choices:
+
+- **Off unless `AGENT_LOGIN=1`.** The route answers 404 otherwise.
+- **A platform admin issues tokens,** in the `AgentTokens` panel: 32 random bytes
+  after a `wsfs_agent_` prefix, shown once, kept only as their SHA-256, with a name,
+  the issuing admin, and an expiry of 1 to 365 days that can't be left out. Revoked
+  in the same panel. The scan refuses a token's shape.
+- **A token names nobody** (the owner's choice): the agent names the account in
+  `X-Agent-Email`, so an egress proxy that swaps placeholders for real values can
+  hold the emails too and decide which accounts an agent may become. Admin is had by
+  naming an admin's email. Only existing accounts, matched by email as the other
+  sign-ins match it; none is ever made.
+- **An access token that names the agent token, and no refresh cookie.** Every
+  request an agent's session makes checks that its agent token still stands, so
+  revoking one ends its sessions at once (a person's requests skip the check).
+  The agent-token routes refuse any agent's session, admin or not, so an agent
+  can't issue itself a token. Room tokens it already got from the collaboration
+  service last as long as that service says.
+- **One undifferentiated 401** for every refusal, a header given twice included;
+  the log says which, naming the token by its name and never by its value, and
+  never showing an email header that holds a token.
+
 ### Tests removed
 
 Only with the feature they tested. Backend:
