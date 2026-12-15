@@ -85,8 +85,17 @@
     (step) => (playhead = step),
   );
 
-  /** Text inputs, so what somebody else typed is in them before the next keystroke here. */
-  const fields = new Map<string, { node: HTMLInputElement; value: (now: Beat) => string }>();
+  /**
+   * Text inputs, so what somebody else typed is in them before the next keystroke here.
+   *
+   * A field's `value` is undefined when its track is not in the text: a track
+   * somebody else is moving can be missing for a moment, between its old copy
+   * going and its new one arriving. That field is left as it is, caret and
+   * all, as the deck's boxes are -- emptying it put the caret at the start, and
+   * the next keys typed there went in front of the name.
+   */
+  type Value = (now: Beat) => string | undefined;
+  const fields = new Map<string, { node: HTMLInputElement; value: Value }>();
 
   /** Put what the text now says into a field at once, keeping the caret where it was relative to the text around it. */
   /**
@@ -126,7 +135,10 @@
   const syncFields = () => {
     if (fields.size === 0) return;
     const now = current();
-    for (const { node, value } of fields.values()) sync(node, value(now));
+    for (const { node, value } of fields.values()) {
+      const says = value(now);
+      if (says !== undefined) sync(node, says);
+    }
   };
   const observer = () => syncFields();
   untrack(() => text).observe(observer);
@@ -168,17 +180,17 @@
    * track keeps its field); `path` is read when it is typed into, since the
    * track's place in the file can change.
    */
-  const textField = (node: HTMLInputElement, field: { key: string; path: (now: Beat) => Segment[] | undefined; value: (now: Beat) => string }) => {
+  const textField = (node: HTMLInputElement, field: { key: string; path: (now: Beat) => Segment[] | undefined; value: Value }) => {
     let held = field;
     node.dataset.focusKey = held.key;
-    node.value = held.value(current());
+    node.value = held.value(current()) ?? "";
     shown.set(node, node.value);
     fields.set(held.key, { node, value: (now) => held.value(now) });
     const input = () => {
       const now = current();
       const path = held.path(now);
       const outcome = path ? doc.type(path, node.value, shown.get(node)) : { ok: false };
-      if (!outcome.ok) sync(node, held.value(current()));
+      if (!outcome.ok) sync(node, held.value(current()) ?? node.value);
       // What the field shows is what the next keystroke is made on; the rest of the file comes in as it is read.
       else shown.set(node, node.value);
     };
@@ -188,7 +200,7 @@
         if (next.key !== held.key) fields.delete(held.key);
         held = next;
         fields.set(held.key, { node, value: (now) => held.value(now) });
-        sync(node, held.value(current()));
+        sync(node, held.value(current()) ?? node.value);
       },
       destroy() {
         node.removeEventListener("input", input);
@@ -376,7 +388,7 @@
                   const at = now.tracks.find((one) => one.id === track.id)?.at;
                   return at === undefined ? undefined : ["tracks", at, "name"];
                 },
-                value: (now) => now.tracks.find((one) => one.id === track.id)?.name ?? "",
+                value: (now) => now.tracks.find((one) => one.id === track.id)?.name,
               }}
             />
             <div class="row">
