@@ -36,10 +36,19 @@ export const signIn = async (context, email, app = APP) => {
  */
 export const openWorkspace = async (page, route, app = APP) => {
   await page.goto(new URL(route, app).href, { waitUntil: "domcontentloaded", timeout: 90_000 });
-  await page.waitForFunction(
+  await treeShown(page);
+};
+
+/**
+ * Wait for the workspace's file tree, the first thing that proves it opened.
+ *
+ * NOT `networkidle`: a workspace holds a stream open for as long as it is
+ * open, so its network is never idle and that wait only ever times out.
+ */
+export const treeShown = (page) =>
+  page.waitForFunction(
     () => (document.querySelector("file-tree-container")?.shadowRoot?.querySelectorAll("[role=treeitem]").length ?? 0) > 0,
     // The options are the THIRD argument; the second is what the function is given.
     undefined,
     { timeout: 120_000 },
   );
-};

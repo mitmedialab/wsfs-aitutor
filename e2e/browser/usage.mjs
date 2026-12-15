@@ -4,7 +4,7 @@
  * test -- everything in memory is gone, so what comes back is what actually
  * reached the server, or was replayed out of the outbox that survived it.
  */
-import { launch, signIn, openWorkspace } from "./lib.mjs";
+import { launch, signIn, openWorkspace, treeShown } from "./lib.mjs";
 import { enroll, openFile } from "./agent.mjs";
 
 const PEOPLE = Number(process.env.PEOPLE ?? 3);
@@ -127,7 +127,8 @@ const main = async () => {
   let kept = 0;
   for (const s of sessions) {
     if (!s.typed) continue;
-    await s.page.reload({ waitUntil: "networkidle", timeout: 90_000 });
+    await s.page.reload({ waitUntil: "domcontentloaded", timeout: 90_000 });
+    await treeShown(s.page);
     await s.page.waitForTimeout(9_000);
     await open(s.page).catch(() => {});
     const text = await shown(s.page, s.mark);
