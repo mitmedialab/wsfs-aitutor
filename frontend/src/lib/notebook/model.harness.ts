@@ -751,3 +751,49 @@ export const fewLost = (seeds: number, rounds: number, hear: number, crowd: numb
   const account = losses(seeds, rounds, hear, crowd);
   return { lost: lost(account) <= most || `${lost(account)} lost of ${account.typed}: ${account.examples.join("; ")}` };
 };
+
+/** Every cell removed in turn, the last one included: what each removal answered, and the cells left. */
+export const removedToTheLast = () => {
+  const [one] = people(1);
+  const answered = ["intro", "plot", "load"].map((id) => one.notebook.removeCell(id));
+  return { answered, left: one.notebook.cells.map((cell) => cell.id) };
+};
+
+/**
+ * A code cell made markdown, then a run of it finishing: what the file's
+ * cell then holds, and whether the run's outputs were written.
+ */
+export const madeMarkdown = () => {
+  const [one] = people(1);
+  const changed = one.notebook.setKind("load", "markdown");
+  const ran = one.notebook.setOutputs("load", [{ output_type: "stream", name: "stdout", text: ["late\n"] }], 2);
+  const cell = (JSON.parse(one.text.toString()) as { cells: Record<string, unknown>[] }).cells[1];
+  return { changed, ran, keys: Object.keys(cell) };
+};
+
+/** `begin` on an empty file, then again on the notebook it wrote: what each answered, and whether the file is a notebook. */
+export const begun = () => {
+  const doc = new Y.Doc();
+  const text = doc.getText("file");
+  const notebook = new NotebookText(text);
+  const first = notebook.begin();
+  const written = text.toString();
+  const again = notebook.begin();
+  return { first, again, unchanged: text.toString() === written, reading: notebook.reading.status, cells: notebook.cells.length };
+};
+
+/** Every kind of change made to a read-only notebook: whether the file's text is as it was. */
+export const readOnly = () => {
+  const doc = new Y.Doc();
+  const text = doc.getText("file");
+  text.insert(0, START);
+  const notebook = new NotebookText(text, { readonly: true });
+  notebook.setSource("plot", "y = 2");
+  notebook.addCell("plot", "markdown", "# More");
+  notebook.removeCell("intro");
+  notebook.moveCell("plot", -1);
+  notebook.setKind("load", "markdown");
+  notebook.setOutputs("plot", [], 3);
+  notebook.repair();
+  return { unchanged: text.toString() === START, cells: notebook.cells.map((cell) => cell.id) };
+};

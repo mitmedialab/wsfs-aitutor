@@ -1,17 +1,18 @@
+<!--
+  @component
+  A `.ipynb` file, open: its cells, each edited where it stands.
+
+  A view of the file's TEXT -- the shared `Y.Text` its room holds and
+  Monaco edits -- read and written by `model.ts`. A keystroke in a cell is
+  that keystroke in the file, so two people typing in one cell both keep
+  what they typed; a cell's outputs are written whole when it runs.
+
+  The cell editors are plain text areas rather than Monaco: one Monaco per
+  cell is heavy, and Monaco here needs services that are only running once
+  some file's editor has started them. The file's own text, in Monaco, can
+  be shown beside the notebook.
+-->
 <script lang="ts">
-  /**
-   * A `.ipynb` file, open: its cells, each edited where it stands.
-   *
-   * A view of the file's TEXT -- the shared `Y.Text` its room holds and
-   * Monaco edits -- read and written by `model.ts`. A keystroke in a cell is
-   * that keystroke in the file, so two people typing in one cell both keep
-   * what they typed; a cell's outputs are written whole when it runs.
-   *
-   * The cell editors are plain text areas rather than Monaco: one Monaco per
-   * cell is heavy, and Monaco here needs services that are only running once
-   * some file's editor has started them. The file's own text, in Monaco, can
-   * be shown beside the notebook.
-   */
   import type * as Y from "yjs";
   import { onDestroy, onMount, untrack } from "svelte";
   import Play from "@lucide/svelte/icons/play";
@@ -33,10 +34,13 @@
   export type Run = (code: string, output: (output: Output) => void) => Promise<{ ok: boolean }>;
 
   type Props = {
+    /** The file's text, in its room. */
     text: Y.Text;
+    /** Show the cells without letting them change; nothing can be run. */
     readonly?: boolean;
     /** Called after every write, so the file gets stored. */
     wrote?: () => void;
+    /** Runs a cell's code. Without it there is no Run button. */
     run?: Run;
     /** Show this offset in the file's text -- where a problem is. */
     reveal?: (offset: number) => void;
@@ -48,8 +52,12 @@
     assets?: { put: Put; get: Get };
     /** Which kernel `run` runs in, so a run is marked with it -- and runs from other kernels are said. */
     kernel?: string;
-    /** The file, for the tutor: with both, the notebook is offered to it as a document it can read and edit. */
+    /**
+     * The file's id, for the tutor: with `path`, and unless read-only, the
+     * notebook is offered to it as a document it can read and edit.
+     */
     entry?: string;
+    /** The file's path in the workspace. See `entry`. */
     path?: string;
   };
 

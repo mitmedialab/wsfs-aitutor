@@ -55,11 +55,15 @@ import { Moves } from "../json/moves";
 
 /** One cell, as the notebook shows it. */
 export type Cell = {
+  /** The cell's `id` in the file (nbformat 4.5): what every operation names it by. */
   id: string;
+  /** Its `cell_type`. */
   kind: "code" | "markdown" | "raw";
+  /** Its source, the file's lines joined: text, merged character by character. */
   source: string;
   /** Jupyter's own output objects, as the kernel makes them. */
   outputs: Output[];
+  /** Its `execution_count`: `null` before it has run, and for a cell that is not code. */
   count: number | null;
   /**
    * Which kernel made its outputs -- every browser runs its own, so outputs
@@ -72,20 +76,25 @@ export type Cell = {
   held: boolean;
 };
 
+/** One of a cell's outputs, as nbformat has it: `stream`, `display_data`, `execute_result` or `error`. */
 export type Output = { output_type: string; [key: string]: unknown };
 
 /** A run's mark: the kernel it ran in, and when. */
 export type Ran = { kernel: string; at: string };
 
+/** Whether the file reads as a notebook, and what is wrong with its text. */
 export type Reading = {
   /** `empty`: nothing written yet. `not-a-notebook`: text with no list of cells. */
   status: "empty" | "notebook" | "not-a-notebook";
+  /** Where the text does not parse, by offset and line, in the parser's words. */
   problems: { offset: number; line: number; message: string }[];
 };
 
+/** How a {@link NotebookText} writes, and when it reads. */
 export type Options = {
   /** Called after every write, so the file gets stored. */
   wrote?: () => void;
+  /** Write nothing, settle nothing: every change is ignored (`ReadOnly`). */
   readonly?: boolean;
   /** When to read what somebody else changed. Default: a microtask. */
   schedule?: (callback: () => void) => void;
@@ -241,7 +250,17 @@ type Look = {
   status: Reading["status"];
 };
 
+/**
+ * A notebook as its file's shared text (see the top of this file): read
+ * whenever the text changes, written only as edits of it.
+ *
+ * Every operation names a cell by id, works on the text as it is at that
+ * moment, and answers false when it could not be done (the cell is gone, or
+ * its text is broken and so held). A view reads {@link NotebookText.cells}
+ * and {@link NotebookText.subscribe}s; call `destroy` when it goes.
+ */
 export class NotebookText {
+  /** The file's shared text: the one truth. */
   readonly text: Y.Text;
   readonly options: Options;
   /** This notebook's own writes. */
@@ -442,11 +461,13 @@ export class NotebookText {
     this.#read();
   }
 
+  /** Every cell, in order, as the text says now; a cell whose text is broken as it last read (`held`). */
   get cells(): Cell[] {
     this.#fresh();
     return this.#cells;
   }
 
+  /** Whether the text is a notebook yet, and its parse problems. */
   get reading(): Reading {
     this.#fresh();
     return this.#reading;
@@ -458,7 +479,7 @@ export class NotebookText {
     return () => this.#listeners.delete(listener);
   }
 
-  /** Write a new notebook into an empty file. */
+  /** Write a new notebook, of one empty code cell, into an empty file. False if the file has anything in it. */
   begin(): boolean {
     if (this.options.readonly || this.text.toString().trim() !== "")
       return false;
@@ -543,7 +564,7 @@ export class NotebookText {
     return open + lines.map((line, n) => written(line, n) + (n < lines.length - 1 ? separator(n) : "")).join("") + close;
   }
 
-  /** Add a cell after `after` (or first, if undefined). Its id. */
+  /** Add a cell after `after` (or first, if undefined). Its id; `undefined` while the list of cells is broken. */
   addCell(
     after: string | undefined,
     kind: Cell["kind"] = "code",
@@ -602,7 +623,8 @@ export class NotebookText {
     if (list === undefined || list.broken) return false;
     const cells = list.children;
     const index = cells.findIndex((one) => this.#idOf(one) === id);
-    // A notebook keeps one cell: two people adding into an empty list would glue theirs together.
+    // A notebook keeps one cell: two people adding into an empty list would
+    // glue theirs together. See `KeepsOneCell`.
     if (index < 0 || cells.length === 1) return false;
     const edit: Edit =
       index > 0
@@ -695,7 +717,7 @@ export class NotebookText {
     return next === raw ? [] : [jsonTextEdit(target.offset, raw, next)];
   };
 
-  /** Change what kind of cell it is. Outputs go when it stops being code. */
+  /** Change what kind of cell it is. Outputs and the run count go when it stops being code (`MadeMarkdown`). */
   setKind(id: string, kind: Cell["kind"]): boolean {
     const cell = this.cells.find((one) => one.id === id);
     if (cell === undefined || cell.held || cell.kind === kind) return false;
@@ -712,7 +734,7 @@ export class NotebookText {
 
   /** What running a cell made: its outputs, its run count and which kernel ran it, written whole. */
   setOutputs(id: string, outputs: Output[], count: number | null, ran?: Ran): boolean {
-    // Only a code cell has outputs: one made markdown since it was run keeps none.
+    // Only a code cell has outputs: one made markdown since it was run keeps none (`MadeMarkdown`).
     if (this.cells.find((one) => one.id === id)?.kind !== "code") return false;
     return this.#rewriteCell(id, (value) => {
       if (value.cell_type !== "code") return value;
@@ -736,6 +758,7 @@ export class NotebookText {
     this.#read();
   }
 
+  /** Stop reading the text and telling subscribers. */
   destroy() {
     clearTimeout(this.#quiet);
     this.#destroyed = true;
@@ -1622,9 +1645,50 @@ import type { Configure,
   Invoke,
   Table,
 } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { everyPair, fewLost, holdsUp, keystroke, keystrokeInLayout, leftovers, strandedCopy, together } from "./model.harness";
+import type {
+  begun,
+  everyPair,
+  fewLost,
+  holdsUp,
+  keystroke,
+  keystrokeInLayout,
+  leftovers,
+  madeMarkdown,
+  readOnly,
+  removedToTheLast,
+  strandedCopy,
+  together,
+} from "./model.harness";
 
 declare namespace NotebookText {
+  /** an empty file is begun as a notebook with one cell; a file with anything in it is left alone */
+  export type Begun = Expect<
+    Invoke<typeof begun, []>,
+    "=",
+    { first: true; again: false; unchanged: true; reading: "notebook"; cells: 1 }
+  >;
+
+  /** a notebook keeps one cell: removing the last is refused, so two people adding into an empty list never glue theirs together */
+  export type KeepsOneCell = Expect<
+    Invoke<typeof removedToTheLast, []>,
+    "=",
+    { answered: [true, true, false]; left: ["load"] }
+  >;
+
+  /** a cell made markdown loses its outputs and run count, and a run finishing afterwards writes none back */
+  export type MadeMarkdown = Expect<
+    Invoke<typeof madeMarkdown, []>,
+    "=",
+    { changed: true; ran: false; keys: ["cell_type", "id", "metadata", "source"] }
+  >;
+
+  /** a read-only notebook writes nothing, whatever it is asked to do */
+  export type ReadOnly = Expect<
+    Invoke<typeof readOnly, []>,
+    "=",
+    { unchanged: true; cells: ["intro", "load", "plot"] }
+  >;
+
   /** a keystroke in a cell is that keystroke in the file, and Enter splits a line in Jupyter's layout */
   export type Keystroke = Expect<
     Invoke<typeof keystroke, []>,
