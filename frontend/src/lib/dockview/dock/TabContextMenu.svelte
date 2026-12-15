@@ -1,3 +1,9 @@
+<!--
+  @component
+  The menu a right-click on a tab opens, drawn at the pointer and kept on
+  screen: it holds whatever `tabContextMenu` gives `DockView`, and closes on a
+  click outside or Escape.
+-->
 <script lang="ts" module>
   import { createDismissableLayer } from "dockview";
   import type {

@@ -1,3 +1,14 @@
+<!--
+  @component
+  A paneview: a stack of collapsible panes, each under a header, which can be
+  dragged to reorder. Its panels are Svelte components and snippets; `headers`
+  names the components that may draw a pane's header.
+
+  Name what may be opened in `components` and/or `snippets`. `onReady` is
+  handed `{ api }`: dockview's own api for this view, plus `addComponentPanel`,
+  `addSnippetPanel` and `reactive`, which open those by name. Every other
+  option of the view is a prop, and is passed on again whenever it changes.
+-->
 <script module lang="ts">
   import {
     type IPanePart,

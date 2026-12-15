@@ -1,3 +1,8 @@
+<!--
+  @component
+  Draws the snippet a panel's params carry, as if the snippet were the
+  panel's component: how `addSnippetPanel` mounts a snippet. Internal.
+-->
 <script
   lang="ts"
   generics="

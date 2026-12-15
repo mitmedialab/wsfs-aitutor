@@ -1,6 +1,15 @@
 import type { Renderables, ViewAPI, ViewKey } from ".";
 import type { Chainable, TryGet } from "./utils/types";
 
+/**
+ * Builds the options `addComponentPanel` / `addSnippetPanel` take, by
+ * chaining: each call sets one option and returns the builder, and calling
+ * the builder itself returns the options. `direction`, `reference` (a panel)
+ * and `group` set the `position`.
+ *
+ * @example
+ * api.addComponentPanel("file", params, panel<"dock">().id("b").reference("a").direction("right")());
+ */
 export const panel = <T extends ViewKey>(type?: T) => {
   type API = ViewAPI<T, Renderables<T>>;
   type ExtractConfigParameter<Key extends string> = TryGet<Key, API> extends (

@@ -1,3 +1,10 @@
+<!--
+  @component
+  A dock tab like dockview's own built-in one (title, close button, drag), as
+  a Svelte component, so a tab can be given more than the library's has: a
+  handler such as `ondblclick`, or `content` to draw instead of the title. The
+  title follows the panel's renames.
+-->
 <script lang="ts" module>
   import type { HTMLAttributes } from "svelte/elements";
   import { onDestroy, type Snippet } from "svelte";
@@ -29,6 +36,7 @@
   } & HTMLAttributes<HTMLDivElement>;
 
   type CustomProps = {
+    /** Drawn in place of the title, and handed the title. */
     content?: Snippet<[title: string]>;
   };
 

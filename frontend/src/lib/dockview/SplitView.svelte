@@ -1,3 +1,13 @@
+<!--
+  @component
+  A splitview: panels side by side in one row (or one column), resized at
+  the sashes between them. Its panels are Svelte components and snippets.
+
+  Name what may be opened in `components` and/or `snippets`. `onReady` is
+  handed `{ api }`: dockview's own api for this view, plus `addComponentPanel`,
+  `addSnippetPanel` and `reactive`, which open those by name. Every other
+  option of the view is a prop, and is passed on again whenever it changes.
+-->
 <script lang="ts" module>
   import {
     SplitviewApi,
