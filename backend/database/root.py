@@ -15,6 +15,7 @@ from typing import AsyncGenerator
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncEngine, async_sessionmaker
 from sqlmodel import SQLModel, Session, text
 from sqlmodel.ext.asyncio.session import AsyncSession
+from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
 extensions = ["vector"]
@@ -90,7 +91,9 @@ class Database:
                 "change the constants together or the admission gate is mis-sized"
             )
         url = config_to_url(config, addon=addon)
-        print(f"Connecting to database at {url}", null_pool)
+        # Without the password: this lands in the server's log.
+        shown = make_url(url).render_as_string(hide_password=True)
+        print(f"Connecting to database at {shown}", null_pool)
         self.engine = (
             create_async_engine(url, echo=echo, poolclass=NullPool)
             if null_pool
