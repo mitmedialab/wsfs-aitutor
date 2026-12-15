@@ -299,7 +299,10 @@ caught it; it fails without the fix often but not always.
   service, and the keeper trusts it across restarts. Found when a stack that had
   run under `y-sweet` was started under `none` on the same volume: 97 of 106
   remembered rooms were missing from `wsfs_local_rooms`, and every save of those
-  files answered 500. The table and the keeper are the source's; with three
+  files answered 500. The other way round, `none` then `y-sweet`, loses typing. The
+  first session on such a file had its room token refused (Y-Sweet: no such
+  document), and the file it saved held only the end of what was typed. A second
+  session saved normally. The table and the keeper are the source's; with three
   services to choose from, it is easier to run into here. `COLLABORATION.md` now
   says to keep one setting per database. Keying the table by service would change
   a table the equivalence check holds to the source's, so it wasn't done.

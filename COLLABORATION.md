@@ -29,7 +29,10 @@ service they were created in. Changing `COLLABORATION` on a database that has
 already been used leaves every file opened before the change without a room in
 the new service, while the backend believes it has one. Under `none`, after a stack
 had run under `y-sweet` on the same database, every save of those files answered
-500.
+500. The other way round is worse: under `y-sweet`, after `none`, the first session
+on such a file couldn't get a token for its room, and most of what was typed in it
+was lost. The saved file kept only the last few characters. Later sessions saved
+normally.
 
 So keep one setting per database. To try another in development, start from an
 empty database: `./dev.sh down`, then remove `backend/docker/.local_db/` (or the
