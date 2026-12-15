@@ -23,7 +23,7 @@
  *   SHOTS=/some/dir node e2e/browser/course-roles.mjs   # and keep screenshots
  */
 import { launch, signIn, openWorkspace } from "./lib.mjs";
-import { APP } from "./agent.mjs";
+import { APP, recording } from "./agent.mjs";
 
 const RUN = process.env.RUN ?? Date.now().toString(36);
 const ADMIN = process.env.ADMIN ?? "admin@example.edu";
@@ -134,7 +134,7 @@ const shareLink = async (page) => {
 const browser = await launch();
 const contexts = [];
 const as = async (email) => {
-  const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, ...recording({ width: 1400, height: 900 }) });
   contexts.push(context);
   return signIn(context, email);
 };

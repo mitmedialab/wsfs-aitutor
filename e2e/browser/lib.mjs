@@ -12,6 +12,8 @@ export const launch = () =>
     // Found rather than named: see `chromePaths` in agent.mjs. CHROME= still wins.
     executablePath: chromePath(),
     args: ["--no-sandbox", "--disable-dev-shm-usage", "--ignore-certificate-errors"],
+    // SLOW=<ms> paces each action for a person watching (see `recording` in agent.mjs).
+    slowMo: Number(process.env.SLOW ?? 0),
   });
 
 export const signIn = async (context, email, app = APP) => {

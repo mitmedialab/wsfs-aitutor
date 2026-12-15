@@ -19,6 +19,20 @@ import path from "node:path";
 export const APP = process.env.APP ?? "http://localhost:5173";
 
 /**
+ * Context options that record every page as a video, when `VIDEO` names a
+ * directory: one `.webm` per page, written when its context closes. Spread
+ * into any `browser.newContext` a script makes itself; {@link newContext}
+ * already does.
+ *
+ *   VIDEO=/some/dir SLOW=150 node e2e/browser/json-dual-editing.mjs
+ *
+ * `SLOW` (milliseconds) waits before each browser action, so a person
+ * watching can follow along; it is read by {@link launch}.
+ */
+export const recording = (viewport = { width: 1500, height: 1000 }) =>
+  process.env.VIDEO ? { recordVideo: { dir: process.env.VIDEO, size: viewport } } : {};
+
+/**
  * FOUND, NOT HARDCODED. Playwright caches a browser per build number and per
  * architecture -- this container has `chromium-1234/chrome-linux` and
  * `chromium-1243/chrome-linux-arm64` side by side -- so a literal path is a
@@ -79,6 +93,7 @@ export const launch = async ({ args = [] } = {}) => {
       return await chromium.launch({
         executablePath,
         args: ["--no-sandbox", "--disable-dev-shm-usage", "--ignore-certificate-errors", ...args],
+        slowMo: Number(process.env.SLOW ?? 0),
       });
     } catch (error) {
       failure = error;
@@ -88,7 +103,7 @@ export const launch = async ({ args = [] } = {}) => {
 };
 
 export const newContext = async (browser) => {
-  const context = await browser.newContext({ viewport: { width: 1500, height: 1000 }, ignoreHTTPSErrors: true });
+  const context = await browser.newContext({ viewport: { width: 1500, height: 1000 }, ignoreHTTPSErrors: true, ...recording() });
   // `RECORD=1`: every room logs its document's updates (development builds only; see `workspace/room.svelte.ts`).
   if (process.env.RECORD) await context.addInitScript(() => (window.__record = true));
   return context;

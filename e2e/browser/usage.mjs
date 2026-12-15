@@ -5,7 +5,7 @@
  * reached the server, or was replayed out of the outbox that survived it.
  */
 import { launch, signIn, openWorkspace, treeShown } from "./lib.mjs";
-import { enroll, openFile } from "./agent.mjs";
+import { enroll, openFile, recording } from "./agent.mjs";
 
 const PEOPLE = Number(process.env.PEOPLE ?? 3);
 const ACTIVITY = process.env.ACTIVITY ?? "week-1-python";
@@ -87,7 +87,7 @@ const main = async () => {
     // an activity has to mean exactly one.
     const email = `loadtest-usage-${n}@example.edu`;
     enroll(email);
-    const context = await browser.newContext({ viewport: { width: 1400, height: 950 } });
+    const context = await browser.newContext({ viewport: { width: 1400, height: 950 }, ...recording({ width: 1400, height: 950 }) });
     const page = await signIn(context, email);
     page.on("pageerror", (e) => problems.push(`${email}: ${String(e).slice(0, 110)}`));
     page.on("response", (r) => {
