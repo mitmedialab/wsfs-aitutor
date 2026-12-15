@@ -24,6 +24,7 @@
   import BatchCourseEventBlock from "./panels/BatchCourseEventBlock.svelte";
   import StarterFiles from "./panels/StarterFiles.svelte";
   import CourseEventSetup from "./panels/CourseEventSetup.svelte";
+  import CloneCourseEvent from "./panels/CloneCourseEvent.svelte";
 
   const components: Record<string, Component<any, any, string>> = {
     CourseEventSetup,
@@ -35,6 +36,7 @@
     CourseEventSlug,
     CreateCourse,
     CreateCourseEvent,
+    CloneCourseEvent,
     CreateUser,
     EncodeDecode,
     EnrollUser,
