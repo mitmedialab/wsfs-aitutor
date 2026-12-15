@@ -1,17 +1,22 @@
 """Who a launch signs in, and where it lands.
 
 WHO. A platform's user is its `sub`, linked once to an account here
-(`LtiPerson`). On a first launch:
+(`LtiPerson`), and every later launch signs in to that account -- unless it
+is an ADMIN's, which is never signed in to from a course, however it came to
+be one. On a first launch, the email the platform sends counts only if an
+administrator trusts the platform to say whose email is whose (`trust_email`,
+off until turned on):
 
-- an email the platform sends that belongs to an ADMIN's account is refused.
-  An administrator signs in directly, never through a course.
-- an email that belongs to anybody else's account is matched to it only if
-  the platform is trusted to say whose email is whose (`trust_email`, off
-  until an administrator turns it on). Off, the launch is refused rather than
-  given a second account, so nobody's work is split across two.
-- otherwise an account is made. Its email is the platform's, or, if the
-  platform sends none, a made-up address that cannot receive mail
-  (`lti-…@lti.invalid`).
+- trusted, an email that belongs to an account here is that account, unless
+  it is an admin's; one that belongs to none names the new account.
+- not trusted, the email names nothing: the new account gets a made-up
+  address that cannot receive mail (`lti-…@lti.invalid`), so an email the
+  platform merely claims never becomes the address the other sign-ins, and
+  the admin pages, take an account to be. An email that already has an
+  account is refused rather than given a second, so nobody's work is split
+  across two without an administrator deciding.
+
+A platform that sends no email gets the made-up address too.
 
 WHAT ROLE. A new account is a `student`, whatever roles the launch names. A
 role here is one per account, not one per course, and anything above student
@@ -25,6 +30,12 @@ WHERE. The launch's course in the platform (its *context*) is remembered,
 and enrols people only once an administrator has connected it to a course
 here. The link's custom parameter `activity` (or an `activity` in the URL the
 link targets) names the course event to open.
+
+TWO AT ONCE -- a class clicking a new link together, or a double click -- take
+turns: what each would make (an account, a course, an enrolment) is decided
+under a lock on its name, held until the transaction ends, so the second
+finds what the first made. Enrolments have no unique constraint to fall back
+on, and a second enrolment breaks the course for that person.
 """
 
 from __future__ import annotations
@@ -40,71 +51,82 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from database.models.course_enrollment import CourseEnrollment
 from database.models.course_event import CourseEvent, CourseEventSlug
 from database.models.user import User
+from database.sqlmodel_utils.associations import ID
 from lti.launch import Launch, Refused
 from lti.models import LtiContext, LtiPerson, LtiPlatform
 from utils.time import now
 
-def made_up_email(platform: LtiPlatform, sub: str) -> str:
-    digest = hashlib.sha256(f"{platform.id}:{sub}".encode()).hexdigest()[:24]
+def made_up_email(platform_id: ID, sub: str) -> str:
+    digest = hashlib.sha256(f"{platform_id}:{sub}".encode()).hexdigest()[:24]
     return f"lti-{digest}@lti.invalid"
 
 
-async def _linked(session: AsyncSession, platform: LtiPlatform, sub: str) -> User | None:
+async def _one_at_a_time(session: AsyncSession, *named: object) -> None:
+    """Wait for, and hold until this transaction ends, the lock on `named`."""
+    key = ":".join(str(part) for part in named)
+    await session.exec(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+
+
+async def _linked(session: AsyncSession, platform_id: ID, sub: str) -> User | None:
     return (
         await session.exec(
             select(User)
             .join(LtiPerson, col(LtiPerson.user_id) == col(User.id))
-            .where(col(LtiPerson.platform_id) == platform.id)
+            .where(col(LtiPerson.platform_id) == platform_id)
             .where(col(LtiPerson.sub) == sub)
         )
     ).first()
 
 
+ADMIN_REFUSED = (
+    "This is an administrator's account here, which can't be signed in to from a "
+    "course. Sign in to this site directly."
+)
+
+
 async def person(session: AsyncSession, platform: LtiPlatform, launch: Launch) -> User:
     """The account this launch signs in, made or matched on a first launch."""
-    found = await _linked(session, platform, launch.sub)
+    platform_id, platform_name, trusted = platform.id, platform.name, platform.trust_email
+    await _one_at_a_time(session, "lti-person", platform_id, launch.sub)
+    found = await _linked(session, platform_id, launch.sub)
     if found is not None:
+        if found.role == "admin":
+            raise Refused(ADMIN_REFUSED, 403)
+        await session.commit()
         return found
 
-    email = launch.email.strip().lower() if launch.email else None
+    email = (launch.email or "").strip().lower() or None
     # Sign-in lowercases emails, but an account made another way may not have:
     # every account the email could mean is considered, whatever its case.
     matches = (
         (await session.exec(select(User).where(func.lower(User.email) == email))).all() if email else []
     )
-    if any(match.role == "admin" for match in matches):
+    if matches and not trusted:
         raise Refused(
-            "Your email belongs to an administrator's account here, which can't be "
-            "signed in to from a course. Sign in to this site directly.",
-            403,
+            "An account with your email already exists here. Ask an administrator to "
+            f"let {platform_name} sign you in to it.",
+            409,
         )
+    if any(match.role == "admin" for match in matches):
+        raise Refused(ADMIN_REFUSED, 403)
     if len(matches) > 1:
         raise Refused(
             "More than one account here has your email. Ask an administrator to sort them out.",
             409,
         )
-    existing = matches[0] if matches else None
-    if existing is not None:
-        if not platform.trust_email:
-            raise Refused(
-                "An account with your email already exists here. Ask an administrator to "
-                f"let {platform.name} sign you in to it.",
-                409,
-            )
-        user = existing
+    if matches:
+        user = matches[0]
     else:
-        user = User(email=email or made_up_email(platform, launch.sub), role="student")
+        named = email if trusted and email else made_up_email(platform_id, launch.sub)
+        user = User(email=named, role="student")
         session.add(user)
-    session.add(LtiPerson(platform_id=platform.id, sub=launch.sub, user_id=user.id))
+    session.add(LtiPerson(platform_id=platform_id, sub=launch.sub, user_id=user.id))
     try:
         await session.commit()
     except IntegrityError:
-        # The same person's first launch, twice at once: the other one won.
+        # Its email was taken at this moment by an account made another way.
         await session.rollback()
-        found = await _linked(session, platform, launch.sub)
-        if found is None:
-            raise
-        return found
+        raise Refused("Your account here couldn't be made just now. Launch again.", 409)
     await session.refresh(user)
     return user
 
@@ -113,42 +135,39 @@ async def context(session: AsyncSession, platform: LtiPlatform, launch: Launch) 
     """The launch's course in the platform, remembered (with its latest title)."""
     if launch.context_id is None:
         return None
+    platform_id = platform.id
+    await _one_at_a_time(session, "lti-context", platform_id, launch.context_id)
     found = (
         await session.exec(
             select(LtiContext)
-            .where(col(LtiContext.platform_id) == platform.id)
+            .where(col(LtiContext.platform_id) == platform_id)
             .where(col(LtiContext.context_id) == launch.context_id)
         )
     ).first()
     if found is None:
-        found = LtiContext(platform_id=platform.id, context_id=launch.context_id)
+        found = LtiContext(platform_id=platform_id, context_id=launch.context_id)
     found.title = launch.context_title or found.title
     found.label = launch.context_label or found.label
     found.last_launch_at = now()
     session.add(found)
-    try:
-        await session.commit()
-    except IntegrityError:
-        await session.rollback()
-        return await context(session, platform, launch)
+    await session.commit()
     await session.refresh(found)
     return found
 
 
-async def enrol(session: AsyncSession, user: User, course_id) -> None:
+async def enrol(session: AsyncSession, user: User, course_id: ID) -> None:
+    user_id = user.id
+    await _one_at_a_time(session, "enrol", user_id, course_id)
     enrolled = (
         await session.exec(
             select(CourseEnrollment.id)
-            .where(col(CourseEnrollment.user_id) == user.id)
+            .where(col(CourseEnrollment.user_id) == user_id)
             .where(col(CourseEnrollment.course_id) == course_id)
         )
     ).first()
     if enrolled is None:
-        session.add(CourseEnrollment(user_id=user.id, course_id=course_id))
-        try:
-            await session.commit()
-        except IntegrityError:
-            await session.rollback()
+        session.add(CourseEnrollment(user_id=user_id, course_id=course_id))
+    await session.commit()
 
 
 def activity_of(launch: Launch) -> str | None:

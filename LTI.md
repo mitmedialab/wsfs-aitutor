@@ -64,17 +64,19 @@ otherwise the launch says so rather than open it.
 - **A person is who the LMS says**, by the LMS's own id for them (`sub`), never
   by their name. Their first launch links that id to an account here; every
   later launch signs in to that account.
-- **A new account** is named by the email the LMS sends. If it sends none, the
-  account gets a made-up address (`lti-<hash>@lti.invalid`) that only the LMS
-  can sign in to.
-- **An email that already has an account here** is refused by default: an LMS
-  can say any email it likes, so taking its word for one would let it sign
-  in as anybody here. Turn on "Sign people in to the account here that has
-  their email" for an LMS only if it checks its people's emails (an
-  institution's own LMS, with its own sign-on, usually does). Then the first
-  launch links to that account instead.
+- **An LMS's emails count only if you trust it with them.** An LMS can say
+  any email it likes, and the other sign-ins, and the admin pages, find an
+  account by its email. So by default the email names nothing: a new
+  account gets a made-up address (`lti-<hash>@lti.invalid`) that only that
+  LMS can sign in to, and a launch whose email already has an account here
+  is refused, rather than given a second account. Turn on "Sign people in to
+  the account here that has their email" for an LMS only if it checks its
+  people's emails (an institution's own LMS, with its own sign-on, usually
+  does). Then a new account is named by the email, and a first launch whose
+  email has an account links to it. A person's first launch decides; turning
+  it on later doesn't rename accounts already made.
 - **An admin's account is never signed in to from a course**, whatever the
-  setting. Admins sign in directly.
+  setting, and whenever it became an admin's. Admins sign in directly.
 - **A new account is a student,** whatever roles the launch names. A role
   here belongs to the account, not to a course, and anything above student
   holds in every course: it sees activities before their dates, and opens

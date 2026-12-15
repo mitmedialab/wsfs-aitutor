@@ -261,10 +261,12 @@
         <label class="flex gap-2 items-start">
           <input type="checkbox" class="checkbox checkbox-sm" name="trust_email" bind:checked={draft.trust_email} />
           <span>
-            Sign people in to the account here that has their email, if there
-            is one. Only for an LMS that checks its people's emails: whoever it
-            says has an email gets that account. Never an administrator's.
-            Off, someone whose email already has an account is turned away.
+            Trust this LMS with emails: name new accounts by the email it sends,
+            and sign people in to the account here that has their email. Only
+            for an LMS that checks its people's emails: whoever it says has an
+            email gets that account. Never an administrator's. Off, new accounts
+            get a made-up address, and someone whose email already has an
+            account is turned away.
           </span>
         </label>
         <div class="flex gap-2">

@@ -100,7 +100,9 @@ async def overview(db_session: DBSessionDependency, user_id: AdminUserIDDependen
     return LtiOverview(
         tool=LtiTool(**urls()),
         platforms=[
-            LtiPlatformEntry(
+            # As stored, not as an admin must enter it: a platform left with no
+            # deployment is listed, to be fixed, rather than break the page.
+            LtiPlatformEntry.model_construct(
                 id=encode_uuid(platform.id),
                 name=platform.name,
                 issuer=platform.issuer,
@@ -175,7 +177,7 @@ async def save_platform(
         platform.auth_url, platform.jwks_url = body.auth_url, body.jwks_url
         platform.trust_email = body.trust_email
         db_session.add(platform)
-        await db_session.execute(delete(LtiDeployment).where(col(LtiDeployment.platform_id) == platform.id))
+        await db_session.exec(delete(LtiDeployment).where(col(LtiDeployment.platform_id) == platform.id))
     await db_session.flush()
     for deployment in body.deployments:
         db_session.add(LtiDeployment(platform_id=platform.id, deployment_id=deployment))

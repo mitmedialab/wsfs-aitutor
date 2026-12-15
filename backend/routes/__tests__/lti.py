@@ -121,7 +121,19 @@ async def _launch(
     return response, asked, token
 
 
-async def _user(session: TestSession, email: str) -> User | None:
+async def _user(session: TestSession, platform: MockPlatform) -> User | None:
+    """The account the platform's person is linked to, if any."""
+    session.expire_all()
+    return (
+        await session.exec(
+            select(User)
+            .join(LtiPerson, col(LtiPerson.user_id) == col(User.id))
+            .where(col(LtiPerson.sub) == platform.sub)
+        )
+    ).first()
+
+
+async def _by_email(session: TestSession, email: str) -> User | None:
     session.expire_all()
     return (await session.exec(select(User).where(col(User.email) == email))).first()
 
@@ -191,7 +203,7 @@ async def test_a_first_launch_makes_a_student_enrols_them_and_opens_the_activity
     assert any(c.startswith("refresh_token=") for c in cookies)
     assert any(c.startswith(f'lti_state_{asked["state"]}=""') or "Max-Age=0" in c for c in cookies if "lti_state_" in c)
 
-    user = await _user(test_session, lti.email)
+    user = await _user(test_session, lti)
     assert user is not None and user.role == "student"
     user_id = user.id
     enrolled = (
@@ -227,7 +239,7 @@ async def test_a_course_not_yet_connected_signs_in_and_says_so(
         "CS101",
         None,
     )
-    user = await _user(test_session, lti.email)
+    user = await _user(test_session, lti)
     assert user is not None
     assert (
         await test_session.exec(select(CourseEnrollment).where(col(CourseEnrollment.user_id) == user.id))
@@ -306,7 +318,7 @@ async def test_a_login_left_too_long_is_refused(
     )
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert "took too long" in response.text
-    assert await _user(test_session, lti.email) is None
+    assert await _user(test_session, lti) is None
 
 
 async def test_a_refused_token_signs_nobody_in(
@@ -316,7 +328,7 @@ async def test_a_refused_token_signs_nobody_in(
     response, _, _ = await _launch(test_client, lti, **{claim("deployment_id"): "deployment-9"})
     assert response.status_code == status.HTTP_403_FORBIDDEN
     assert not any(c.startswith("refresh_token=") for c in response.headers.get_list("set-cookie"))
-    assert await _user(test_session, lti.email) is None
+    assert await _user(test_session, lti) is None
 
 
 async def test_the_platforms_own_error_is_said(lti: MockPlatform, test_client: TestClient):
@@ -339,6 +351,52 @@ async def test_an_admins_email_is_never_signed_in_from_a_course(
     assert response.status_code == status.HTTP_403_FORBIDDEN
     assert "administrator" in response.text
     assert (await test_session.exec(select(LtiPerson).where(col(LtiPerson.sub) == lti.sub))).first() is None
+
+
+async def test_an_untrusted_platforms_email_names_nothing(
+    lti: MockPlatform, test_session: TestSession, test_client: TestClient
+):
+    """A platform can say any email: until it is trusted, an email it merely
+    claims must not become the address other sign-ins match accounts by."""
+    await _register(test_session, lti)
+    response, _, _ = await _launch(test_client, lti)
+    assert response.status_code == status.HTTP_200_OK
+    user = await _user(test_session, lti)
+    assert user is not None and user.email.endswith("@lti.invalid")
+    assert await _by_email(test_session, lti.email) is None
+
+
+async def test_a_trusted_platforms_email_names_the_account(
+    lti: MockPlatform, test_session: TestSession, test_client: TestClient
+):
+    await _register(test_session, lti, trust_email=True)
+    response, _, _ = await _launch(test_client, lti, email=lti.email.upper())
+    assert response.status_code == status.HTTP_200_OK
+    assert (await _user(test_session, lti)).email == lti.email  # type: ignore[union-attr]
+
+
+async def test_an_admins_email_from_an_untrusted_platform_is_refused_like_any_other(
+    lti: MockPlatform, test_session: TestSession, test_client: TestClient, test_admin: TestAdmin
+):
+    await _register(test_session, lti)
+    response, _, _ = await _launch(test_client, lti, email=test_admin.email.lower())
+    assert response.status_code == status.HTTP_409_CONFLICT
+    assert "already exists" in response.text and "administrator's account" not in response.text
+
+
+async def test_a_linked_account_made_admin_is_never_signed_in_from_a_course(
+    lti: MockPlatform, test_session: TestSession, test_client: TestClient
+):
+    await _register(test_session, lti)
+    await _launch(test_client, lti)
+    user = await _user(test_session, lti)
+    assert user is not None
+    user.role = "admin"
+    test_session.add(user)
+    await test_session.commit()
+    response, _, _ = await _launch(test_client, lti)
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert not any(c.startswith("refresh_token=") for c in response.headers.get_list("set-cookie"))
 
 
 async def test_an_existing_email_is_matched_only_when_the_platform_is_trusted(
@@ -403,7 +461,7 @@ async def test_a_launch_makes_students_whatever_its_roles(
     await _register(test_session, lti)
     response, _, _ = await _launch(test_client, lti, **{claim("roles"): roles})
     assert response.status_code == status.HTTP_200_OK
-    assert (await _user(test_session, lti.email)).role == "student"  # type: ignore[union-attr]
+    assert (await _user(test_session, lti)).role == "student"  # type: ignore[union-attr]
 
 
 async def test_a_launch_never_changes_a_role(
@@ -411,13 +469,13 @@ async def test_a_launch_never_changes_a_role(
 ):
     await _register(test_session, lti)
     await _launch(test_client, lti, **{claim("roles"): [LEARNER]})
-    user = await _user(test_session, lti.email)
+    user = await _user(test_session, lti)
     assert user is not None
     user.role = "instructor"  # raised by an administrator
     test_session.add(user)
     await test_session.commit()
     await _launch(test_client, lti, **{claim("roles"): [LEARNER]})
-    assert (await _user(test_session, lti.email)).role == "instructor"  # type: ignore[union-attr]
+    assert (await _user(test_session, lti)).role == "instructor"  # type: ignore[union-attr]
 
 
 # -- the tool's key ----------------------------------------------------------------
@@ -516,3 +574,22 @@ async def test_registering_a_platform_and_connecting_its_course(
     gone = await test_client.delete("/admin/lti/platform", params={"id": mine["id"]}, headers=admin)
     assert gone.status_code == status.HTTP_204_NO_CONTENT
     assert (await _login(test_client, lti)).status_code == status.HTTP_403_FORBIDDEN
+
+
+async def test_a_platform_left_without_a_deployment_is_listed(
+    lti: MockPlatform, test_session: TestSession, test_client: TestClient, test_admin_header: TestAdminHeader
+):
+    test_session.add(
+        LtiPlatform(
+            name="Example LMS",
+            issuer=lti.issuer,
+            client_id=lti.client_id,
+            auth_url=lti.auth_url,
+            jwks_url=lti.jwks_url,
+        )
+    )
+    await test_session.commit()
+    overview = await test_client.get("/admin/lti", headers=[test_admin_header])
+    assert overview.status_code == status.HTTP_200_OK
+    [mine] = [p for p in overview.json()["platforms"] if p["issuer"] == lti.issuer]
+    assert mine["deployments"] == []
