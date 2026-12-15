@@ -28,6 +28,7 @@ Programming", with a Python and a C++ activity, an admin and two students at
 | The whiteboard, which uses tldraw 3.x (watermark in production without a tldraw license key) | Ships enabled |
 | The vendored test libraries `suede.sweater-vest` and `suede.nests` | Vendored as they are, with their `.gitrepo` files |
 | The owner's `.devcontainer/devcontainer.json`, already on `main` | Clean the current file; its history stays |
+| Where a role lives (after the extraction) | On the course enrolment: student, assistant or instructor. Platform admin is the only thing that's global. See "Roles belong to a course" |
 
 ## Files taken from the source beyond the allowlist
 
@@ -246,6 +247,70 @@ Only with the feature they tested. Backend:
 In the frontend, only the type tests of the `/study` and `/progress` calls went, with
 the calls.
 
+## Roles belong to a course
+
+Decided by the owner after the extraction, and made on its own branch. The source
+kept one role per user, in `users.role`, and that one value answered every
+question about a person in every course. Now:
+
+- **A course role is kept on the enrolment.** `course_enrollments.role` is
+  `student`, `assistant` or `instructor`. The default is `student`, and a check
+  constraint holds the column to those three. Enrolling, one person or a batch,
+  sets it.
+- **Being a platform admin is a boolean, `users.platform_admin`, and
+  `users.role` is gone.** A flag can't hold a value from the old vocabulary for
+  some code to read as a course role, so every question about a course has to
+  go through the enrolment. Old SQL that still sets `users.role` fails loudly
+  rather than writing a value that nothing reads.
+- **"Not a student" in a course** means a platform admin, or an assistant or
+  instructor of that course. It decides who sees an activity before its date,
+  and who may open another student's shared workspace in an activity that isn't
+  peer-to-peer. It is per course: an instructor of one course is a student in
+  another.
+- **Role blocks name a course role.** Any other value is refused with 422.
+- **The admin page.** Assistants and instructors get the course and activity
+  panels and their routes, for the courses they staff and no others. Any other
+  course, or an activity id that doesn't exist, gets 403. Making courses and
+  users, enrolling, and the encode/decode panel are for platform admins only.
+  `/admin/check` lets in staff of any course and platform admins, and says which
+  the caller is. The page offers only the panels the caller may use
+  (`frontend/src/routes/(admin)/admin/offered.ts`).
+- **One module, `backend/routes/roles.py`,** answers "is this person a platform
+  admin?", "what is their role in this course?" and "may they administer this
+  course?". It caches nothing, so a changed role counts from the next request.
+- **The migration** is a new revision, `course_roles`, after `baseline`, with a
+  downgrade. Existing admins stay platform admins. Nobody's course role can be
+  worked out from the old column, so every existing enrolment becomes `student`.
+  No data had to move, because the owner's stack is set up new.
+- **The table-equivalence check changes.** Run again, it gives: 40 tables here,
+  37 identical to the source, 2 different (`users` and `course_enrollments`), 1
+  new (`wsfs_local_rooms`). The two that differ are where the roles moved, and
+  the change is on purpose.
+- **The API changed.**
+  - `/user/info` returns `platform_admin` instead of `role`.
+  - `/admin/check` returns `{platform_admin}`.
+  - Creating a user takes `platform_admin`, and leaves it as it is when the
+    request doesn't give one.
+  - Enrolling takes `role`.
+  - Dropping an enrolment has its own request schema.
+- **The seed.** `admin@example.edu` is a platform admin and the instructor of
+  Intro to Programming. The two students are students.
+  `e2e/browser/enroll.sh <email> [course] [role]` sets a role, and
+  `e2e/browser/course-roles.mjs` checks all of the above in Chromium.
+
+Checked on that branch, under `none`:
+
+| Check | Result |
+|---|---|
+| pytest | 158 passed, including the tests of who may administer which course |
+| vitest | 825 passed, 8 skipped |
+| `svelte-check` | 0 errors, 21 warnings |
+| `vite build` | builds |
+| `course-roles` | 20/20 |
+| `usage` (2 people; then 3 in one workspace) | every mark survived a reload, and each of the 3 saw all 3 |
+| `drive` | 5/5 |
+| By hand | An assistant of one course, who is a student in another, was offered 13 panels and saw only their own course in every picker and list. The platform admin was offered 18 panels and saw every course |
+
 ## Bugs fixed on the way
 
 Each fix has a test that fails without it, except the e2e script fixes and the mode
@@ -343,7 +408,7 @@ and type as a person would.
 | `npm run check` (`svelte-check`) | 0 errors, 21 warnings, once the dev server has run. On a clone where it never has, 4 errors in `src/routes/vests/[...path]` (see "Noticed and left alone"); the same in the source |
 | `./backend/cli/test.sh` (pytest) | 146 passed |
 | The editor-choice test (`chosenView` in `frontend/src/lib/documents/views.ts`, part of `npm test`) | passes: 61 names, each opening in the same view as before the table |
-| The table-equivalence check (section 4) | 40 tables here, 39 identical to the source's, 0 different, 1 new (`wsfs_local_rooms`) |
+| The table-equivalence check (section 4) | 40 tables here, 39 identical to the source's, 0 different, 1 new (`wsfs_local_rooms`). Since roles moved onto the enrolment: 37 identical, and `users` and `course_enrollments` differ on purpose ("Roles belong to a course") |
 
 ### The quick start
 

@@ -45,11 +45,11 @@ you are signed in as whoever you typed. The password is ignored. This form
 works only while `ENVIRONMENT=development`; anywhere else the route behind it
 doesn't exist.
 
-| Email                  | Who                                         |
-| ---------------------- | ------------------------------------------- |
-| `admin@example.edu`    | an admin: `/admin` manages courses and users |
-| `student1@example.edu` | a student in "Intro to Programming"          |
-| `student2@example.edu` | another student in it                        |
+| Email                  | Who                                                                               |
+| ---------------------- | --------------------------------------------------------------------------------- |
+| `admin@example.edu`    | a platform admin, and the course's instructor: `/admin` manages courses and users |
+| `student1@example.edu` | a student in "Intro to Programming"                                               |
+| `student2@example.edu` | another student in it                                                             |
 
 **Working.** Open <http://localhost:5173/app/?activity=week-1-python> or
 `?activity=week-1-cpp`. Edit `main.py` or `main.cpp`, run it (Python and C++

@@ -86,6 +86,20 @@ form and enrols them itself; nothing has to be set up first. Each opens the
 activity's workspace by its link (`ACTIVITY`, default `week-1-python`), and
 with `SHARED=1` everyone after the first follows the first person's share link.
 
+`browser/course-roles.mjs` is roles: a role belongs to a course. The seed's
+platform admin makes two courses and enrols people through the admin page's own
+panels. An instructor of one course, who is a student in the other, is offered
+only the course and activity panels, sees only their course, and is refused
+the other course's activities. An activity dated next week is open to them and
+waits for students. They can follow a student's share link in an activity that
+isn't peer-to-peer, and a classmate following the same link is turned away.
+The student gets no admin page.
+
+```bash
+node e2e/browser/course-roles.mjs
+SHOTS=/some/dir node e2e/browser/course-roles.mjs   # and keep screenshots
+```
+
 `browser/snapshot-on-screen.mjs` checks that a run, and a question, name the
 code that was on screen while saves are still in flight (every write's answer
 is held for `HOLD` ms), against the server's own reconstruction of what was
