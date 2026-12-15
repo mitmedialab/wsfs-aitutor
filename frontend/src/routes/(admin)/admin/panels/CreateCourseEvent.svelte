@@ -1,3 +1,12 @@
+<!--
+  @component
+  Makes a course event in a course: its name, description (the tutor's system
+  prompt), chat endpoint and date. `CourseEventSetup` does this and the rest
+  of an event's setup in one panel.
+
+  **Calls** `POST /admin/course_event/create`.
+  **For** platform admins, and a course's assistants and instructors for that course.
+-->
 <script lang="ts">
   import { request } from "$lib/api";
   import { DateInput } from "date-picker-svelte";

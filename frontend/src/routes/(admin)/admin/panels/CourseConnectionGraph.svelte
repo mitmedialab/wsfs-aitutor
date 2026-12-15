@@ -1,3 +1,13 @@
+<!--
+  @component
+  Draws a course event's associations as a graph, following them out as far as
+  "Depth" says: each step fetches one more event's associations. The elements
+  drawn also go to the History.
+
+  **Calls** `GET /admin/for_course` once, and `GET /admin/course_event/associations`
+  once per event visited.
+  **For** platform admins, and a course's assistants and instructors for that course's events.
+-->
 <script lang="ts">
   import { request } from "$lib/api";
   import Executor from "./utils/Executor.svelte";

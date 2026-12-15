@@ -1,3 +1,10 @@
+<!--
+  @component
+  Turns a UUID into the short encoded id the app and its URLs use, or back.
+
+  **Calls** `GET /admin/encode` or `GET /admin/decode`.
+  **For** platform admins only (`PLATFORM_ONLY` in `offered.ts`).
+-->
 <script lang="ts">
   import { request } from "$lib/api";
   import Executor from "./utils/Executor.svelte";

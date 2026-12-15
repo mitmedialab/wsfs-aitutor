@@ -1,3 +1,12 @@
+<!--
+  @component
+  Blocks, or unblocks, a list of people from one course event, by email: one
+  to a line, with "Email Suffix" added after an `@` when given. Emails with no
+  account here are skipped by the server without a word.
+
+  **Calls** `POST /admin/course_event/block/batch`.
+  **For** platform admins, and a course's assistants and instructors for that course's events.
+-->
 <script lang="ts">
   import { request } from "$lib/api";
   import type { AddHistory } from "..";

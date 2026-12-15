@@ -1,3 +1,12 @@
+<!--
+  @component
+  Associates two course events of one course: "From" is the supporting
+  event, "To" the event it supports. Associating the same pair twice changes
+  nothing. See `GetCourseEventAssociations` and `CourseConnectionGraph`.
+
+  **Calls** `POST /admin/course_event/associate`.
+  **For** platform admins, and a course's assistants and instructors for that course's events. The server checks both events.
+-->
 <script lang="ts">
   import { request } from "$lib/api";
   import Executor from "./utils/Executor.svelte";

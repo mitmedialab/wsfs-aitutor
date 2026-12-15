@@ -1,3 +1,13 @@
+<!--
+  @component
+  Edits a course event's workspace settings (`WorkspaceConfig`, such as
+  whether the tutor answers), as a form drawn from the server's schema. Press
+  the form's own submit first, then Execute.
+
+  **Calls** `GET /admin/workspace/config/schema`, `GET /admin/workspace/config`
+  and `POST /admin/workspace/config`.
+  **For** platform admins, and a course's assistants and instructors for that course's events.
+-->
 <script lang="ts">
   import { request, type APIResponse } from "$lib/api";
   import type { WorkspaceConfig } from "$lib/client";

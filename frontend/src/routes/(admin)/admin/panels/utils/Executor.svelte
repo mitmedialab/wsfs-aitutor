@@ -1,9 +1,22 @@
-<!-- Executor.svelte -->
+<!--
+  @component
+  The frame every simple admin panel sits in: the panel's fields, then an
+  Execute button.
+
+  Execute calls `execute` with the History's `addHistory`, and shows a spinner
+  until it settles. A rejection is shown over the panel, as the error's text,
+  and stays there even after a later run succeeds.
+-->
 <script lang="ts">
     import { getAddHistory, type AddHistory } from "../..";
 
     interface Props {
+        /**
+         * What Execute does. Handed the History's `addHistory`, which is
+         * `undefined` if the panel was mounted without one in its context.
+         */
         execute: (addHistory: AddHistory) => Promise<any>;
+        /** The panel's fields. */
         children?: import('svelte').Snippet;
     }
 

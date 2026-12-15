@@ -1,3 +1,11 @@
+<!--
+  @component
+  Blocks, or unblocks, one course event for one user (by their encoded id) or
+  for one role in the event's course.
+
+  **Calls** `POST /admin/course_event/block`.
+  **For** platform admins, and a course's assistants and instructors for that course's events.
+-->
 <script lang="ts">
   import { request } from "$lib/api";
   import Executor from "./utils/Executor.svelte";

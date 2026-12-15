@@ -1,24 +1,36 @@
+<!--
+  @component
+  One panel for setting up a course event end to end: create it (or pick an
+  existing one), then set its slug, its description -- which is the tutor's
+  system prompt -- and its starter files. Starter files can be added one by
+  one, from a folder, or from a zip.
+
+  THE SAME FOUR ENDPOINTS the single-purpose panels call, in order, so there
+  is nothing new on the server. Two of them need handling here:
+
+  - `courseEventSlugSet` refuses a slug that is taken, including by the very
+    event being saved -- so an unchanged slug is skipped, not re-sent.
+  - `postAdminFsStarter` REPLACES the whole set, deleting anything left out --
+    so it is only called when the files actually differ from what was loaded.
+
+  Every step is skipped when nothing changed, which makes Save safe to press
+  twice and safe to press after editing only one field. See the
+  `savesOnlyWhatChanged` test.
+
+  **Calls** `GET /admin/for_course`; to load an event, `GET /admin/course_event/slug`,
+  `GET /course-event/description` and `GET /admin/fs/starter_files`; to save,
+  `POST /admin/course_event/create`, `POST /admin/course_event/slug`,
+  `POST /admin/description` and `POST /admin/fs/starter_files`.
+  **For** platform admins, and a course's assistants and instructors for that course.
+-->
 <script lang="ts">
-  /**
-   * One panel for setting up a course event end to end: create it (or pick an
-   * existing one), then set its slug, its description -- which is the tutor's
-   * system prompt -- and its starter files.
-   *
-   * THE SAME FOUR ENDPOINTS the single-purpose panels call, in order, so there
-   * is nothing new on the server. Two of them need handling here:
-   *
-   * - `courseEventSlugSet` refuses a slug that is taken, including by the very
-   *   event being saved -- so an unchanged slug is skipped, not re-sent.
-   * - `postAdminFsStarter` REPLACES the whole set, deleting anything left out --
-   *   so it is only called when the files actually differ from what was loaded.
-   *
-   * Every step is skipped when nothing changed, which makes Save safe to press
-   * twice and safe to press after editing only one field.
-   */
   import { request } from "$lib/api";
   import { getAddHistory } from "..";
   import CourseSelect from "./utils/CourseSelect.svelte";
   import SearchSelect from "./utils/SearchSelect.svelte";
+  import type Self from "./CourseEventSetup.svelte";
+  import type { Test } from "../../../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type * as harness from "./panel.harness";
 
   const addHistory = getAddHistory();
 
@@ -46,7 +58,10 @@
   let slug = $state("");
   let description = $state("");
   let files = $state<StarterFile[]>([]);
-  /** Shown on the course landing page; only used for the `courses.ts` line. */
+  /**
+   * The name of the quick link written out under "Landing page", for a
+   * deployment's own course list. Never sent to the server.
+   */
   let label = $state("");
 
   /** What the server held when this event was loaded -- the baseline for "changed". */
@@ -529,3 +544,62 @@
     </section>
   {/if}
 </div>
+
+<!-- TESTS, against the admin routes in memory (see `panel.harness.ts`). -->
+
+<!--
+  Save sends only what changed since the event was loaded or last saved:
+  nothing at all for an event left as it was, and only the description after
+  the description is edited. So a second press sends nothing more, an
+  unchanged slug is never refused as taken by its own event, and the starter
+  files are never replaced by the same set.
+-->
+{#snippet savesOnlyWhatChanged(Panel: typeof Self, h: typeof harness, test: Test)}
+  {test(async ({ expect, user }) => {
+    const server = h.serve({
+      coursesList: () => h.COURSES,
+      courseEventsForCourse: () => [{ id: "E1", name: "Week 1" }],
+      courseEventSlugGet: () => "week-1",
+      courseEventDescriptionGet: () => "Be kind.",
+      getAdminFsStarter: () => ({ "hello.py": { content: "print(1)", metadata: null } }),
+      courseEventCreate: () => ({ id: "E2", slug: null }),
+      courseEventSlugSet: () => null,
+      courseEventDescriptionPost: () => null,
+      postAdminFsStarter: () => ({ actions: [] }),
+    });
+    const writes = () =>
+      server.calls
+        .filter(({ name }) =>
+          ["courseEventCreate", "courseEventSlugSet", "courseEventDescriptionPost", "postAdminFsStarter"].includes(name),
+        )
+        .map(({ name, args }) => [name, args.requestBody ?? args]);
+    const panel = h.mounted(Panel);
+    try {
+      await h.sleep(10);
+      await user.click(panel.combobox("Course"));
+      await user.click(panel.option("Intro to Programming"));
+      await h.sleep(10);
+      await user.click(panel.combobox(1));
+      await user.click(panel.option("Week 1"));
+      await h.sleep(10);
+      expect(panel.root.querySelector("textarea")?.value).toBe("Be kind.");
+
+      await user.click(panel.button("Save changes"));
+      await h.sleep(10);
+      expect(writes()).toEqual([]);
+      expect(panel.root.textContent).toContain("Set slug: unchanged (week-1)");
+
+      await user.type(panel.root.querySelector("textarea")!, " Always.");
+      await user.click(panel.button("Save changes"));
+      await h.sleep(10);
+      await user.click(panel.button("Save changes"));
+      await h.sleep(10);
+      expect(writes()).toEqual([
+        ["courseEventDescriptionPost", { course_event_id: "E1", description: "Be kind. Always." }],
+      ]);
+    } finally {
+      panel.done();
+      server.restore();
+    }
+  })}
+{/snippet}

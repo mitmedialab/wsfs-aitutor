@@ -1,3 +1,11 @@
+<!--
+  @component
+  Shows and sets a course event's slug: the `activity=` in a link to its
+  workspace. The server refuses a slug that is already taken, by any event.
+
+  **Calls** `GET /admin/course_event/slug` and `POST /admin/course_event/slug`.
+  **For** platform admins, and a course's assistants and instructors for that course's events.
+-->
 <script lang="ts">
   import { request } from "$lib/api";
   import Executor from "./utils/Executor.svelte";

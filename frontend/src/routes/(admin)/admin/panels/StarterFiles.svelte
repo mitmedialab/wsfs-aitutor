@@ -1,3 +1,13 @@
+<!--
+  @component
+  Edits a course event's starter files: the files a new workspace for it
+  starts with. Each has a path, its content and optional metadata.
+
+  Execute REPLACES the whole set: a file deleted here is deleted on the server.
+
+  **Calls** `GET /admin/fs/starter_files` and `POST /admin/fs/starter_files`.
+  **For** platform admins, and a course's assistants and instructors for that course's events.
+-->
 <script lang="ts">
   import { request } from "$lib/api";
   import Executor from "./utils/Executor.svelte";

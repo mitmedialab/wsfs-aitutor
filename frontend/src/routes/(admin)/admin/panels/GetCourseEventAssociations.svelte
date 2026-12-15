@@ -1,3 +1,10 @@
+<!--
+  @component
+  Lists the events associated with a course event, into the History.
+
+  **Calls** `GET /admin/course_event/associations`.
+  **For** platform admins, and a course's assistants and instructors for that course's events.
+-->
 <script lang="ts">
   import { request } from "$lib/api";
   import type { AddHistory } from "..";
