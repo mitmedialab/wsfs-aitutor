@@ -24,9 +24,13 @@ from .protocol import ICollaboration
 from .ysweet import YSweet
 
 Kind = Literal["none", "y-sweet", "liveblocks"]
+"""A value `COLLABORATION` may take."""
+
 KINDS: tuple[Kind, ...] = ("none", "y-sweet", "liveblocks")
 
 implementations: list[type[ICollaboration]] = [Liveblocks, YSweet, Local, InMemory]
+"""Every implementation, listed so that the type checker holds each one to
+`ICollaboration`."""
 
 
 def chosen() -> Kind:
@@ -53,7 +57,12 @@ def _required(name: str) -> str:
 
 
 def from_environment(database: Database) -> ICollaboration:
-    """The server-side half of the chosen service."""
+    """The server-side half of the chosen service, built from the environment.
+
+    Connects to nothing yet. Raises `RuntimeError` as `chosen` does, and when
+    the service's own setting (`Y_SWEET_CONNECTION_STRING`,
+    `LIVEBLOCKS_SECRET_KEY`) is missing.
+    """
     kind = chosen()
     if kind == "y-sweet":
         return YSweet(_required("Y_SWEET_CONNECTION_STRING"))

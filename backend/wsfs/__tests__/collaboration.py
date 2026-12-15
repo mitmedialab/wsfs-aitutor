@@ -1,8 +1,9 @@
 """The services the keeper can be handed, checked against one another.
 
 `Local` (what `COLLABORATION=none` uses) against the test database; `YSweet`
-against a recorder, for the shape of what it sends; `chosen` for what the
-environment may and may not ask for.
+and `Liveblocks` against a recorder, for the shape of what they send; `chosen`
+and `from_environment` for what the environment may and may not ask for.
+(`warming.py` has the rest of what `Liveblocks` sends.)
 """
 
 from __future__ import annotations
@@ -20,7 +21,15 @@ from pycrdt import Doc, Text
 from conftest import TestSession
 from database.root import Database
 from database.sqlmodel_utils.management import create_tables_for_models
-from wsfs.collaboration import InMemory, Local, RoomNotFound, YSweet, chosen
+from wsfs.collaboration import (
+    InMemory,
+    Liveblocks,
+    Local,
+    RoomNotFound,
+    YSweet,
+    chosen,
+    from_environment,
+)
 from wsfs.collaboration.ysweet import parse_connection_string
 from wsfs.models import LocalRoom
 
@@ -194,6 +203,29 @@ async def test_y_sweet_is_asked_as_its_api_says():
     await sweet.aclose()
 
 
+# -- Liveblocks: what it sends -------------------------------------------------------------
+
+
+async def test_a_liveblocks_token_is_for_one_person_in_one_room():
+    seen: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"token": "t0k3n"})
+
+    blocks = Liveblocks("sk_test", transport=httpx.MockTransport(answer))
+    assert await blocks.token("someone", "r1") == "t0k3n"
+
+    [asked] = seen
+    assert (asked.method, asked.url.path) == ("POST", "/v2/authorize-user")
+    assert json.loads(asked.content) == {
+        "userId": "someone",
+        "userInfo": {},
+        "permissions": {"r1": ["*:write"]},
+    }
+    await blocks.aclose()
+
+
 # -- which service the environment chooses ------------------------------------------------
 
 
@@ -220,3 +252,16 @@ def test_an_unknown_service_is_refused(monkeypatch):
     monkeypatch.setenv("COLLABORATION", "carrier-pigeon")
     with pytest.raises(RuntimeError, match="expected one of"):
         chosen()
+
+
+def test_a_service_without_its_setting_is_refused(monkeypatch):
+    """Said at once, by name, rather than as a failed request on the first open."""
+    no_database: Any = None  # only `none` would use it
+    monkeypatch.setenv("COLLABORATION", "y-sweet")
+    monkeypatch.delenv("Y_SWEET_CONNECTION_STRING", raising=False)
+    with pytest.raises(RuntimeError, match="needs Y_SWEET_CONNECTION_STRING"):
+        from_environment(no_database)
+    monkeypatch.setenv("COLLABORATION", "liveblocks")
+    monkeypatch.delenv("LIVEBLOCKS_SECRET_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="needs LIVEBLOCKS_SECRET_KEY"):
+        from_environment(no_database)
