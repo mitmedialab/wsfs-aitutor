@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 export type routes__user__UserInfo__Response = {
-    role: 'student' | 'admin' | 'instructor' | 'assistant';
+    platform_admin: boolean;
     email: string;
     encoded_id: string;
 };

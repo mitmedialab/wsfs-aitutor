@@ -1,20 +1,20 @@
 <script lang="ts" module>
-    import type { routes__admin__user__CreateUser__Request } from "$lib/client";
-    export type Role = routes__admin__user__CreateUser__Request["role"];
+    import type { routes__admin__user__EnrollUser__Request } from "$lib/client";
+    /** What somebody is in one course; kept on their enrolment there. */
+    export type Role = NonNullable<routes__admin__user__EnrollUser__Request["role"]>;
+    export const ROLES: Role[] = ["student", "assistant", "instructor"];
 </script>
 
 <script lang="ts">
     interface Props {
-        role: string;
+        role: Role;
     }
 
     let { role = $bindable() }: Props = $props();
-
-    const roles: Role[] = ["student", "admin", "instructor", "assistant"];
 </script>
 
-<select class="select select-bordered" bind:value={role}>
-    {#each roles as role}
-        <option value={role}>{role}</option>
+<select class="select select-bordered" bind:value={role} aria-label="Role in the course">
+    {#each ROLES as one}
+        <option value={one}>{one}</option>
     {/each}
 </select>

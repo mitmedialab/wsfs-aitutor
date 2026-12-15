@@ -5,22 +5,27 @@
   import type { AddHistory } from "..";
   import CourseSelect from "./utils/CourseSelect.svelte";
   import Input from "./utils/Input.svelte";
+  import RoleSelect, { type Role } from "./utils/RoleSelect.svelte";
 
   let courseID = $state("");
   let courseEventID = $state("");
   let type: "user" | "role" = $state("user");
   let action: "add" | "remove" = $state("add");
+  /** A user's id, for a user block. */
   let value: string = $state("");
+  /** A role block hides the activity from that role in its course. */
+  let role: Role = $state("student");
 
   const execute = async (addHistory: AddHistory) => {
-    if (!courseEventID || !Boolean(value)) {
+    const blocked = type === "role" ? role : value;
+    if (!courseEventID || !Boolean(blocked)) {
       return addHistory("error", "Invalid input");
     }
 
     request("courseEventBlockAdd", "body", {
       course_event_id: courseEventID,
       action,
-      value,
+      value: blocked,
       type,
     })
       .then(() => {
@@ -44,5 +49,9 @@
     <option value="add">Add</option>
     <option value="remove">Remove</option>
   </select>
-  <Input label="value" bind:value />
+  {#if type === "role"}
+    <RoleSelect bind:role />
+  {:else}
+    <Input label="value" bind:value />
+  {/if}
 </Executor>

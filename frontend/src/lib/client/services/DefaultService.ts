@@ -28,6 +28,7 @@ import type { RoomRead } from '../models/RoomRead';
 import type { RoomSent } from '../models/RoomSent';
 import type { RoomStanding } from '../models/RoomStanding';
 import type { RoomStored } from '../models/RoomStored';
+import type { routes__admin__auth__AdminCheck__Response } from '../models/routes__admin__auth__AdminCheck__Response';
 import type { routes__admin__course__CreateCourse__Request } from '../models/routes__admin__course__CreateCourse__Request';
 import type { routes__admin__course__CreateCourse__Response } from '../models/routes__admin__course__CreateCourse__Response';
 import type { routes__admin__course__Enroll__Request } from '../models/routes__admin__course__Enroll__Request';
@@ -43,6 +44,7 @@ import type { routes__admin__file_system__SetStarterFiles__Request } from '../mo
 import type { routes__admin__file_system__SetStarterFiles__Response } from '../models/routes__admin__file_system__SetStarterFiles__Response';
 import type { routes__admin__user__CreateUser__Request } from '../models/routes__admin__user__CreateUser__Request';
 import type { routes__admin__user__CreateUser__Response } from '../models/routes__admin__user__CreateUser__Response';
+import type { routes__admin__user__DropUser__Request } from '../models/routes__admin__user__DropUser__Request';
 import type { routes__admin__user__EnrollUser__Request } from '../models/routes__admin__user__EnrollUser__Request';
 import type { routes__admin__user__EnrollUser__Response } from '../models/routes__admin__user__EnrollUser__Response';
 import type { routes__auth__AccessToken__Response } from '../models/routes__auth__AccessToken__Response';
@@ -265,14 +267,15 @@ export class DefaultService {
     }
     /**
      * Check Admin
-     * @returns any Successful Response
+     * 403 unless the admin page has something for this user.
+     * @returns routes__admin__auth__AdminCheck__Response Successful Response
      * @throws ApiError
      */
     public static adminCheck({
         autoconnect,
     }: {
         autoconnect?: any,
-    }): CancelablePromise<any> {
+    }): CancelablePromise<routes__admin__auth__AdminCheck__Response> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/admin/check',
@@ -361,6 +364,8 @@ export class DefaultService {
     }
     /**
      * List Courses
+     * Every course for a platform admin; for anybody else, the courses they
+     * staff.
      * @returns routes__admin__course__ListCourses__Response Successful Response
      * @throws ApiError
      */
@@ -797,7 +802,7 @@ export class DefaultService {
         requestBody,
         autoconnect,
     }: {
-        requestBody: routes__admin__user__EnrollUser__Request,
+        requestBody: routes__admin__user__DropUser__Request,
         autoconnect?: any,
     }): CancelablePromise<routes__admin__user__EnrollUser__Response> {
         return __request(OpenAPI, {
@@ -888,6 +893,9 @@ export class DefaultService {
     }
     /**
      * Get Course Events For User
+     * The activities of every course this user is enrolled in, as they see
+     * them there: a block on their role in that course hides one, and they wait
+     * for its date unless they administer that course (`routes/roles.py`).
      * @returns routes__course_event__GetAllCourseEvents__Response Successful Response
      * @throws ApiError
      */

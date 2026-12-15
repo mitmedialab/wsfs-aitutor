@@ -2,6 +2,9 @@
   import type { AddHistory } from ".";
   import History from "./History.svelte";
   import PanelViewer from "./PanelViewer.svelte";
+  import type { PageProps } from "./$types";
+
+  let { data }: PageProps = $props();
 
   let addHistory: AddHistory | undefined = undefined;
 </script>
@@ -19,6 +22,7 @@
     <h2>Panel Viewer</h2>
     <div class="pane">
       <PanelViewer
+        platformAdmin={data.platformAdmin}
         addHistory={(title, content) => {
           addHistory?.(title, content);
         }}

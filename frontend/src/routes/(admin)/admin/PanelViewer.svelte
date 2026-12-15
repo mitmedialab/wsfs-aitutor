@@ -24,6 +24,7 @@
   import BatchCourseEventBlock from "./panels/BatchCourseEventBlock.svelte";
   import StarterFiles from "./panels/StarterFiles.svelte";
   import CourseEventSetup from "./panels/CourseEventSetup.svelte";
+  import { offered } from "./offered";
 
   const components: Record<string, Component<any, any, string>> = {
     CourseEventSetup,
@@ -48,9 +49,13 @@
 
   interface Props {
     addHistory: AddHistory;
+    /** Every panel; otherwise only the course and activity ones (`offered.ts`). */
+    platformAdmin: boolean;
   }
 
-  let { addHistory }: Props = $props();
+  let { addHistory, platformAdmin }: Props = $props();
+
+  const names = $derived(offered(Object.keys(components), platformAdmin));
 
   addHistoryContext.value = addHistory;
 
@@ -58,17 +63,16 @@
 
   let selected: string | null = $state(page.url.searchParams.get("panel"));
 
+  /** A panel named in the address but not offered is not shown. */
+  const shown = (name: string | null): name is string =>
+    name !== null && names.includes(name) && name in components;
+
   let previousSelected: string | null = null;
 
   let current: ReturnType<typeof mount> | null = null;
 
   $effect(() => {
-    if (
-      selected &&
-      container &&
-      previousSelected != selected &&
-      components[selected]
-    ) {
+    if (shown(selected) && container && previousSelected != selected) {
       if (current) unmount(current);
       current = mount(components[selected], {
         target: container,
@@ -82,7 +86,7 @@
 <div class="h-full w-full flex flex-col font-normal">
   <div class="p-4">
     <select bind:value={selected} class="select select-bordered">
-      {#each Object.keys(components) as key}
+      {#each names as key}
         <option value={key}>{key}</option>
       {/each}
     </select>
