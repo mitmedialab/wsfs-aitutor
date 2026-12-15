@@ -49,15 +49,25 @@ const searchUnder = (root: string) => {
   workspace.imports.addSearchRoot(root);
 };
 
+/**
+ * The editor, its file model, and the workspace every editor on the page
+ * shares: which files exist (for imports), the Python analysis settings, and
+ * diagnostic filters. See this folder's README.
+ */
 export const Editor = {
+  /** The component: `<Editor.Component {file} />`. */
   Component: EditorComponent,
+  /** One file as an editor shows it. */
   Model: EditableFile,
 
+  /** Copy a file's text into the editors' own filesystem, so imports of it resolve. */
   registerFile: ({ path, source }: Registration) =>
     workspace.files.memory.write(path, source),
 
+  /** Take a file registered with `registerFile` back out. */
   unregisterFile: (path: string) => workspace.files.memory.remove(path),
 
+  /** Move a registered file from `oldPath` to `file.path`. */
   renameFile: (file: Registration, oldPath: string) => {
     workspace.files.memory.write(file.path, file.source);
     workspace.files.memory.remove(oldPath);
@@ -66,7 +76,7 @@ export const Editor = {
   /**
    * Hands the editor a filesystem it does not own. Paths are read up front so
    * that imports resolve; content is fetched only for files something opens or
-   * imports, and never copied into the editor.
+   * imports, and never copied into the editor. Resolves to the unmount.
    */
   provideFiles: async (provider: FileProvider, options: MountOptions = {}) => {
     const unmount = await workspace.files.mount(provider);
@@ -75,6 +85,7 @@ export const Editor = {
     return unmount;
   },
 
+  /** Change how Python is analysed, for every editor at once. */
   configure: (analysis: PythonAnalysis) => workspace.settings.update(analysis),
 
   /** Completions, hover and parameter hints, for every editor at once. Remembered per browser. */
@@ -93,9 +104,11 @@ export const Editor = {
   registerDiagnosticFilter: (filter: Filter) =>
     workspace.diagnostics.register(filter),
 
+  /** Take a filter back out. Same as calling the undo `registerDiagnosticFilter` returned. */
   unregisterDiagnosticFilter: (filter: Filter) =>
     workspace.diagnostics.unregister(filter),
 
+  /** Every filter registered now. */
   diagnosticFilters: () => workspace.diagnostics.registered(),
 };
 
@@ -113,6 +126,7 @@ export namespace Editor {
  * and go-to-definition land where the reader is looking.
  */
 export const Chained = {
+  /** Analyse these files as one chain from now on. Returns the undo. */
   register: (chain: Chain) => workspace.chains.add(chain),
 
   /**

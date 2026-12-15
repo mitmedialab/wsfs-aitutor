@@ -1,3 +1,9 @@
+<!--
+  @component
+  A context menu for `Tree.Component`'s `contextMenu` snippet: a list of
+  `actions`, the first focused, Up and Down moving between them. The tree
+  opens and closes it. `ContextMenu.actions` builds the standard four.
+-->
 <script lang="ts" module>
   import type {
     ContextMenuAnchorRect,
@@ -51,7 +57,9 @@
   }>;
 
   export type Props = Variables & {
+    /** What the tree handed the snippet: where to draw, and how to close. */
     context: ContextMenuOpenContext;
+    /** What the menu offers, in order. */
     actions: readonly Action[];
   };
 
