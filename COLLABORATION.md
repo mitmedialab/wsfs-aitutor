@@ -22,22 +22,101 @@ The browser asks `GET /collaboration/token` which service is in use, and with
 `?room=` for the token one room needs. It then joins with the matching module in
 `frontend/src/lib/workspace/collaboration/`.
 
-## Choose before the first file is opened
+## Changing service
 
-The database records which rooms have been created (`wsfs_rooms`), but not which
-service they were created in. Changing `COLLABORATION` on a database that has
-already been used leaves every file opened before the change without a room in
-the new service, while the backend believes it has one. Under `none`, after a stack
-had run under `y-sweet` on the same database, every save of those files answered
-500. The other way round is worse: under `y-sweet`, after `none`, the first session
-on such a file couldn't get a token for its room, and most of what was typed in it
-was lost. The saved file kept only the last few characters. Later sessions saved
-normally.
+Pick a service before the first file is opened, and keep it. Changing it later
+is a planned outage of a few minutes, following the steps below. It is not a
+setting to flip on a running deployment, and the backend won't let it be one:
+once files have been opened, it refuses to start under another service than
+theirs, and says why.
 
-So keep one setting per database. To try another in development, start from an
-empty database: `./dev.sh down`, then remove `backend/docker/.local_db/` (or the
-`wsfs-aitutor_ai_tutor_db` volume, with `AI_TUTOR_DB_DATA=ai_tutor_db`). Nothing
-here moves a deployment's rooms from one service to another.
+**Why.** Each file's room lives in one service. The database remembers which
+rooms it has made (`wsfs_rooms`), but not where. Each browser also keeps its own
+copy of every room it has opened, and merges that copy back in when the file
+opens again. Change `COLLABORATION` and nothing else, and those three disagree:
+
+- Under `none`, after a stack had run under `y-sweet` on the same database, every
+  save of an already-opened file answered 500.
+- Under `y-sweet`, after `none`, the first session on such a file couldn't get a
+  token for its room. Most of what was typed in it was lost.
+- With the rooms cleared by hand, a browser returning with its copy of an old
+  room merged it into the new one, and the file said everything twice.
+
+**What moves is the stored files**, each at its latest saved version. Rooms
+are not moved: each is made again from its file the first time someone opens it.
+History and everything else in the database are untouched.
+
+### The steps
+
+On the production host, from the repository's root, with
+`compose` standing for `docker compose -f backend/docker/prod.compose.yml`:
+
+1. **Get the new service ready, and empty.** Use a Y-Sweet store with nothing in
+   it, or a Liveblocks project never used with this database. If the new service
+   already holds a room for a file (from an earlier time on it), the file's text
+   goes into it a second time. Switching back to a service you used before also
+   needs a fresh store or project.
+2. **Pick a time and tell everyone.** At that time, everyone closes their tabs.
+   A tab left open keeps editing the old room until it is reloaded, and its
+   saves and other people's overwrite each other.
+3. **Stop the backend:** `compose stop app`. The database keeps running.
+4. **Back up the database:**
+   `compose exec -T db pg_dump -Fc -U postgres postgres > before-the-switch.dump`
+   (with your `DB_USER` and `DB_NAME` if you set them).
+5. **Check, with the old settings still in `backend/.env`:**
+
+   ```sh
+   compose run --rm --no-deps app python -m wsfs.collaboration.generation check
+   ```
+
+   It reads every room from the old service and prints the ids of the files
+   whose room holds typing that was never saved, usually from a tab that
+   crashed. When there are none it lists no ids and exits 0. The unsaved
+   typing in each file it lists is lost at the reset unless the file is opened
+   once more first. To keep it, start the backend (`compose start app`), have
+   the file's owner (or anyone it is shared with) open it until it shows as
+   saved, then stop the backend and check again. To find a file's workspace:
+   `SELECT workspace_id FROM wsfs_entries WHERE id = '<id>';`
+6. **Reset the rooms:**
+
+   ```sh
+   compose run --rm --no-deps app python -m wsfs.collaboration.generation reset
+   ```
+
+   This forgets every room (`wsfs_rooms`, and `wsfs_local_rooms` under `none`)
+   and starts a new **generation** of rooms, in one transaction. Browsers learn
+   the generation when a page loads, and keep copies of the current one's rooms
+   only. A copy of an old room is never read again, so it cannot be merged into
+   a new one.
+7. **Switch the settings** in `backend/.env`: `COLLABORATION`, and what the new
+   service needs (see its section below).
+8. **Start:** `./backend/cli/prod.sh`. The first start after a reset claims the
+   service it is given; the next start under any other is refused until the
+   next reset.
+9. **Try it.** Open a file in two windows: its text appears once, and typing in
+   one reaches the other. Everyone else reloads, or simply opens the app again.
+10. **Later, delete the old service's rooms.** Nothing reads them any more. Keep
+    them until you're sure you won't go back.
+
+**To go back soon after,** before much has been saved: stop the backend, restore
+the backup
+(`compose exec -T db pg_restore --clean --if-exists -U postgres -d postgres < before-the-switch.dump`),
+put the old settings back, and start. The old rooms and their generation return
+together, so browsers' copies of them are good again. Anything saved since the
+switch is lost. **To go back later,** follow the steps again in the other
+direction. Step 1 still applies: delete the old service's rooms first, or start
+in a fresh store or project.
+
+**What is lost.** Only typing that never reached the server: whatever the check
+in step 5 listed and you chose not to open, and whatever a browser typed while
+offline and still held at the reset. That stays in the browser's old copy,
+which is never read again.
+
+**In development** it is simpler to start from an empty database: `./dev.sh
+down`, then remove `backend/docker/.local_db/` (or the `wsfs-aitutor_ai_tutor_db`
+volume, with `AI_TUTOR_DB_DATA=ai_tutor_db`). The steps above also work, with
+`compose` standing for `docker compose -f backend/docker/dev.compose.yml` after
+`source backend/cli/instance.sh`.
 
 ## `none`: no service at all
 

@@ -17,6 +17,7 @@ from routes.admin import (
 from mode import test_mode, dev_mode
 from utils.jwt import JWT_Config
 from wsfs.collaboration import chosen as collaboration_chosen
+from wsfs.collaboration import generation as rooms_generation
 
 from wsfs.main import router as wsfs_router
 from llms.tutor.routes import router as tutor_router
@@ -38,6 +39,10 @@ async def lifespan(app: FastAPI):
     JWT_Config.secret_key()  # refuses to start a deployment without JWT_SECRET_KEY
     collaboration_chosen()  # and one that names no collaboration service
     db.connect()
+    # ...or another than the one this database's rooms are in (COLLABORATION.md,
+    # "Changing service").
+    async with db.session() as session:
+        await rooms_generation.claim(session, collaboration_chosen())
     if dev_mode:
         from dev import populate_for_development
 

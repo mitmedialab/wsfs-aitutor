@@ -461,6 +461,32 @@ class LocalRoom(named("local_rooms"), table=True):
     arrives. Empty bytes for a room created and never written."""
 
 
+class RoomsGeneration(named("rooms_generation"), table=True):
+    """Which generation of rooms this deployment's are. One row, ever.
+
+    A browser keeps its own copy of each file's document (IndexedDB, see
+    `frontend/src/lib/workspace/collaborator.ts`) and merges it into the room
+    when the file opens. Right while the room is the one the copy came from;
+    wrong once the rooms have been made anew, after a change of
+    `COLLABORATION` (see `wsfs.collaboration.reset` and COLLABORATION.md). A
+    copy of the old room holds the file's text under identities the new room
+    never saw, so merging it puts the whole text in a second time. The
+    browser is told this value with the service (`GET /collaboration/token`)
+    and drops copies made under any other before it opens a file.
+    """
+
+    id: int = Field(default=1, primary_key=True)
+    generation: str = Field(nullable=False)
+    service: str | None = Field(default=None, nullable=True)
+    """The service this generation's rooms are in (`COLLABORATION`): claimed by
+    the first start after a reset, and null until then. A start under another
+    service, with rooms to lose, is refused (`wsfs.collaboration.generation.claim`)."""
+
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
+        CheckConstraint("id = 1", name="one_generation"),
+    )
+
+
 class LooseBlob(WithID, WithTime, named("loose_blobs"), table=True):
     """Bytes a workspace holds WITHOUT them being a file in it.
 
@@ -712,6 +738,7 @@ TABLES: tuple[type[SQLModel], ...] = (
     StreamToken,
     Room,
     LocalRoom,
+    RoomsGeneration,
     Snapshotted,
     Execution,
     ClonedFrom,
