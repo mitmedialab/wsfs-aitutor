@@ -65,8 +65,10 @@
           Admin access only
         </div>
 
-        <!-- Admin Login Form -->
-        <form>
+        <!-- Admin Login Form. Not submitted as a form: the button signs in
+             with a request, and a submit would reload this page under it,
+             sometimes before the request has answered. -->
+        <form onsubmit={(event) => event.preventDefault()}>
           <div class="form-control mb-3">
             <label class="label">
               <span class="label-text text-xs">Email</span>
