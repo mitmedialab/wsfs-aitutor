@@ -6,6 +6,20 @@ reviewer should know about where it differs from the brief that specified it.
 The source was taken at one pinned commit, by `git archive`, from an allowlist of
 paths. No history came across. Every commit here passes `scripts/scan.sh`.
 
+## How it was made
+
+1. `git archive` of the brief's allowlist at the pinned commit, into a private staging
+   repository that was never pushed anywhere.
+2. The research code was pruned there, one step per commit, with the source's tests
+   run after each step.
+3. Each finished part was brought into this repository as a snapshot of staging's
+   tree, never as staging's history. Staging's first commit is the raw archive, so
+   its history still holds the code that was pruned.
+
+Every fixture, seed and example is made up: the seed is one course, "Intro to
+Programming", with a Python and a C++ activity, an admin and two students at
+`example.edu`.
+
 ## Decisions the owner made
 
 | Question | Answer |
@@ -15,7 +29,43 @@ paths. No history came across. Every commit here passes `scripts/scan.sh`.
 | The vendored test libraries `suede.sweater-vest` and `suede.nests` | Vendored as they are, with their `.gitrepo` files |
 | The owner's `.devcontainer/devcontainer.json`, already on `main` | Clean the current file; its history stays |
 
+## Files taken from the source beyond the allowlist
+
+Each was read before it was added. All come from the same pinned commit.
+
+| File | Why |
+|---|---|
+| `backend/database/models/__init__.py`, `all.py`, `relationships.py` | the model registry and the association tables that kept models import |
+| `backend/database/models/__tests__/` (`__init__`, `fixture`, `relationships`, `utils`) | the models' own tests and their fixtures |
+| `backend/database/utils.py` | table-listing helpers the dev routes and tests use |
+| `backend/__tests__/timestamp.py` | the test of the timestamp helpers kept models use |
+| `backend/.gitignore` | the backend's ignores, with research paths taken out |
+| `backend/routes/desmos.py` | the Desmos proxy, now optional (see below) |
+| `backend/routes/tutor_availability.py` | answers "the tutor is unavailable" when an activity has `tutor_enabled` off |
+| `backend/scripts/__init__.py`, `generate_openapi.py` | how `npm run api` writes `openapi.json` |
+| `e2e/README.md`, `e2e/DRIVING-THE-APP.md` | how to run the e2e scripts, and how an agent drives the app |
+| `e2e/browser/drive.mjs`, `e2e/browser/enroll.sh` | used by the other browser scripts to sign in and enrol |
+
+`README.md` and `.devcontainer/devcontainer.json` also exist in the source under the
+same names. Neither was taken from it: both are the owner's own, already here.
+
+## Left out for being unsure
+
+- **`backend/database/credentials.py`** and its test: two password-hashing helpers
+  that nothing imports. Leaving them out also dropped `bcrypt`.
+- **The production deployment files** `backend/Caddyfile` and
+  `backend/cli/deploy-frontend.sh`. They describe one particular server, and the
+  brief doesn't list them. `prod.compose.yml` is kept, renamed to this repository's
+  stack.
+- **`.docs/`.** Its architecture document describes an earlier design (retrieval over
+  course documents) that isn't in this repository. Comments in `backend/wsfs/` still
+  cite "ARCHITECTURE.md invariant 11", and `room.svelte.ts` cites `SCENARIOS.md`.
+  Those references were already broken in the source, and both comments explain
+  enough without them.
+
 ## Deviations from the brief
+
+### The scan
 
 - **The repository uses SHA-1, not SHA-256,** and `main` had three commits when the work
   began, not one: the initial commit, a README, and the owner's dev-container file. The
@@ -51,22 +101,329 @@ paths. No history came across. Every commit here passes `scripts/scan.sh`.
   environment carry the owner's handle in the author name, as GitHub shows it anyway;
   only the email addresses are checked.
 
+### Setting it up
+
+- **`.env.example` is `backend/.env.example`,** not at the root: the backend's compose
+  files read `backend/.env`, and a second copy at the root would drift. The quick start
+  copies it there.
+- **The quick start has one step more than the brief's:** `(cd frontend && npm ci)`.
+  `./dev.sh` starts the frontend's dev server but doesn't install it.
+- **The stack has its own names and ports:** containers and the compose project are
+  `wsfs-aitutor-*`, the API is on 8001 and the database on 5556, so it can run beside
+  the source app's stack on one machine. `./dev.sh --id NAME` runs further stacks.
+- **`backend/cli/test.sh` always uses its own compose project,** `wsfs-aitutor-test`.
+  Under compose's default project (the directory's name) its
+  `down -v --remove-orphans` could reach another stack started from a directory of the
+  same name.
+- **Postgres's data folder can be a Docker volume:** `AI_TUTOR_DB_DATA=ai_tutor_db`.
+  Postgres can't start on a shared folder whose file owners it can't set, which some VM
+  and container setups have.
+
+### The database (section 4)
+
+- **One baseline migration,** `backend/alembic/versions/baseline.py`, with
+  `backend/database/__tests__/migrations.py` checking that it builds exactly the tables
+  the models declare.
+- **The equivalence check was a script, not a test,** because the test would need the
+  source to compare with. It compiled `CreateTable(table)` and every `CreateIndex` for
+  the postgresql dialect, for every registered table, in the source (96 tables) and
+  here, and compared the text:
+
+  ```
+  40 tables here; 39 identical to the source; 0 differ; new here: ['wsfs_local_rooms']
+  ```
+
+  `wsfs_local_rooms` is the collaboration store described below. `WorkspaceConfig`'s
+  fields don't show up in this comparison, because the column is JSON.
+- **`WorkspaceConfig` keeps only `tutor_enabled`** (section 9). Every other field was
+  for an experiment or a feature that was removed. Rows that hold other keys still load:
+  unknown keys are ignored.
+- **The legacy file system is gone:** `routes/workspace/filesystem.py`, with
+  `bandaids.py` and `utils/delta.py`. `wsfs` had replaced them in the source, and
+  nothing kept still called them.
+
+### Collaboration (section 5)
+
+- **`none` keeps documents in the app's own database, not in memory.** The keeper that
+  writes collaborative documents back to files remembers which rooms it has created and
+  assumes a room is never lost. An in-memory store loses every room on restart, and the
+  keeper would then write to rooms that no longer exist. `wsfs_local_rooms` holds each
+  room as one Yjs update, merged under a row lock.
+- **In the browser, `none` polls:** `GET /collaboration/rooms/{room}?since=` every two
+  seconds (ten when the tab is hidden), and `POST /collaboration/rooms` for its own
+  changes. The room is in the POST's body rather than its path because the generated
+  client can't send a path parameter and a body together. Two tabs see each other
+  within a poll, and a tab that is typing reads straight after each of its own
+  sends, so the last save holds everyone's typing, up to what that tab had heard.
+  For real-time collaboration, use `y-sweet`.
+- **What polling can't do:** a tab that isn't typing hears the others only at its
+  next poll, up to two seconds later (ten when the tab is hidden), and there are no
+  cursors. When two people stop typing within about a second of each other, the
+  saved file can miss the other's last few keystrokes until either saves again: a
+  tab saves half a second after its own last keystroke, and a polled tab may not
+  have heard the other by then. The room and every screen have them. `storm` caught
+  this in one of its two complete runs under `none`, in its JSON check. Closing it
+  would mean changing when every provider saves, which the brief rules out, so it is
+  written down in `COLLABORATION.md` instead. The collaborative scripts were run under
+  `y-sweet` as the brief asks.
+- **`none` is refused anywhere but development and tests,** an unset `ENVIRONMENT`
+  included, so a deployment has to choose a collaboration service.
+- **A room's token, and its reads and writes under `none`, need a subscription** to the
+  workspace the room's file belongs to, whichever service is chosen.
+  `routes/liveblocks.py` is gone; the Liveblocks token now comes from
+  `GET /collaboration/token?room=`, as `{provider: "liveblocks", token}`.
+- **The Y-Sweet image is pinned by digest,**
+  `ghcr.io/jamsocket/y-sweet@sha256:d61ba0fa…`, which reports version 0.9.1. The image
+  has no version tag later than `v0.1.2`, only `main` and `latest`. `@y-sweet/client`
+  is 0.9.1. Its debugger link is turned off, because it would send the room's token to
+  a third-party site.
+
+### Editors and add-ons (sections 6 and 7)
+
+- **Which editor a file opens in** is one function, `chosenView`, over one table,
+  `VIEWS`, in `frontend/src/lib/documents/views.ts`. A row is a name, a test on the path
+  and, for an editor that needs only the file's text, its component. The pinning test
+  came first. It records 61 file names, the view each opens in, and which JSON dialect
+  each parses as, and it passes unchanged after the restructuring.
+- **The workspace's `aside` became `addons`,** an array of `WorkspaceAddOn`s. The first
+  add-on with an `aside` draws it. A file opens read-only if any add-on says so. Banners
+  are drawn by `WorkspacePane` under its own notices. An add-on that throws is caught
+  and logged, and the workspace carries on.
+- **When the events fire:** `acted` on every change the person makes, `ran` when a
+  terminal run finishes, `opened` when a tab opens on a file.
+- **The examples are on in development only,** with `?addons=logger,nudge`. In
+  development the nudge waits 30 seconds rather than its default two minutes. A
+  production build still contains the examples' code, but never runs it.
+
+### Sign-in (section 10)
+
+- **The generic OIDC provider verifies ID tokens with the algorithms its discovery
+  document lists,** or with `OIDC_SIGNING_ALGORITHM` when that is set. GitHub and
+  Microsoft sign-in are as they were. `routes/__tests__/oidc.py` signs in through a
+  made-up provider and checks the refusals.
+- **An institution-specific single sign-on was replaced by the generic OIDC provider,**
+  configured entirely by environment variables.
+- **`JWT_SECRET_KEY` is required outside development:** the backend refuses to start
+  without it. In development, a fixed key is used that is visibly not a secret.
+
+### The tutor (section 11)
+
+- **Each provider is built the first time it is asked for, and only offered when its
+  key is set.** The default model is the first one with a key, in `.env.example`'s
+  order, unless `TUTOR_MODEL` names another.
+- **With no key the tutor still takes questions,** and answers each with "the tutor
+  isn't set up", whichever model or thinking level the panel names.
+
+### Smaller changes
+
+- **CORS:** the source's one production origin was removed. The development origins
+  remain.
+- **Desmos is optional:** without `DESMOS_API_KEY`, `/desmos.js` answers 404 and the
+  whiteboard hides its Desmos tool. In the source the key was required in production.
+- **Admission control:** `WAITS_ON_A_MODEL`, the routes that hold a request open while a
+  model answers, is empty. Its two entries were study routes, and the tutor answers
+  through a stream instead.
+- **Dependencies dropped because nothing kept imports them.** Backend: `polyfactory`,
+  `pygit2`, `tiktoken`, `jsonref`, `bcrypt`, `trio`, `llama-parse`, `pandas`,
+  `slackclient`, `llama-index`, and the whole `notebook` group. Frontend: `turndown`,
+  `@zoom/videosdk`, `dockerode`, `@ant-design/icons`, `@storybook/test`, `y-utility`.
+  `package-lock.json` changed by removals only.
+- **The workspace route is `/app/`,** with `?activity=` as before. A plain landing page is
+  at `/`.
+
+### Tests removed
+
+Only with the feature they tested. Backend:
+
+| Test | Went with |
+|---|---|
+| `routes/__tests__/file_system.py`, `routes/workspace/__tests__/filesystem.py` | the legacy file system |
+| three tests of one dated research experiment, in `routes/__tests__/` | that experiment |
+| `routes/__tests__/queries.py` | the structured-query experiments and their OpenAI helpers |
+| `routes/admin/__tests__/course.py` | chunking and embedding course documents |
+| `utils/__tests__/root.py` | `utils/root.py`, which nothing kept used |
+
+In the frontend, only the type tests of the `/study` and `/progress` calls went, with
+the calls.
+
+## Bugs fixed on the way
+
+Each fix has a test that fails without it, except the e2e script fixes and the mode
+change. The beat fix's test is `e2e/browser/beat.mjs`, which already had the check that
+caught it; it fails without the fix often but not always.
+
+| Bug | Also in the source? |
+|---|---|
+| `Preview.svelte` imported a type through an alias, `$wsfs`, that doesn't exist, so `svelte-check` failed | yes |
+| The dev sign-in form submitted itself, reloading the page under the sign-in request; sometimes the reload won | yes |
+| An activity with an empty description had every tutor question refused: the panel sent `""` as the tutor's instructions, and the server takes `null` and refuses `""` | yes, for an activity without a description |
+| `routes/__tests__/user.py`'s `test_get_info` expected a response without `encoded_id` | yes, the test was stale |
+| `backend/.gitignore`'s `blobs` line also ignored `backend/wsfs/blobs/`, the code that stores blobs | no, the extraction's own |
+| The dev seed added a second subscription each time it ran, after which one activity answered 500 | no, the extraction's own |
+| With no model key, a question that named a model or a thinking level was refused with a validation error, so the panel showed nothing useful | no, the extraction's own |
+| Under `none`, two tabs typing in the same couple of seconds each saved their own half, and the later save overwrote the earlier; both tabs showed the whole text, but the file didn't hold it | no, the extraction's own |
+| `e2e/browser/enroll.sh` reached the backend by its container's name, which resolves only inside Docker's network | yes |
+| `e2e/browser/enroll.sh` had lost its executable bit, so every browser script stopped at its first line | no, the extraction's own |
+| `e2e/browser/lib.mjs` named one Playwright build of Chromium | yes |
+| `agent.mjs` passed its 120-second timeout where Playwright expects the waited-on function's argument, so the wait gave up at the default 30 seconds | yes |
+| Ported e2e scripts opened `demo.py` and `Welcome.py` and signed in as users who existed only in the source's database, so on a fresh clone they stopped before testing anything | no, the extraction's own port |
+| The seed's activities weren't peer-to-peer, so a student's Share link answered "Cannot subscribe to another student's non-peer-to-peer workspace" | no, the extraction's own |
+| `e2e/clients/setup.py` made its workspaces in whichever activity the database listed first | yes, the query is the source's |
+| `e2e/browser/usage.mjs` looked for a list of workspaces by name, which the app doesn't have, and for file names as text, which the tree doesn't render as one piece | yes, the source's copy is the same |
+| `e2e/browser/usage.mjs` waited after a reload for the network to go quiet, which a workspace's open stream never lets it do | yes, the source's copy is the same |
+| A beat track's name lost its caret when somebody else moved the track while it was being typed in, so the next keys went in front of the name: the field was emptied for the moment the track was missing from the text. It shows when the move reaches the other tab in two parts, as it does over `y-sweet` (`beat.mjs` failed three runs in four) | the code is the source's; not checked under Liveblocks |
+| `e2e/browser/collab-host.mjs` left straight wires out of its view of a circuit (a box zero pixels high counts as hidden), clicked parts off their line once readings were shown, dragged parts from a grid dot (which draws a new part), and read the board before any tab had opened it, so its stop report flagged files nobody had touched | yes, the source's copy is the same |
+
+## Noticed and left alone
+
+- **A share link answers 500 when its owner has two workspaces in that activity.**
+  `/workspace/default/owner` expects exactly one. The app only ever makes one, but
+  `/workspace/create` will make a second, and `e2e/clients/setup.py` does: each
+  person's own workspace plus the shared one in the same activity. Checked by asking
+  for the first `setup.py` user's link. The route is the source's, unchanged.
+  `usage.mjs` uses its own users, so it isn't affected.
+- **Running Python writes an empty `__init__.py`** into the workspace, and the file
+  tree shows it. The kernel's `add_to_sys_path` does this, and it is the same in the
+  source.
+- **One C++ run never finished.** It was the first after the dev server started, and it
+  was still running after five minutes. Every later run, including ones started straight
+  after opening the file, finished within ten seconds. It hasn't been reproduced.
+- **The nests test runner can't load any module that reaches the Python kernel:** its
+  plugin drops the `?raw` query on the kernel's `.py` imports. That is why the tutor's
+  instruction rule has a module of its own. The plugin is vendored as it is, so it
+  wasn't changed.
+
 ## Allowed by `scripts/scan-allow.txt`, and why
 
-See the file: each entry carries its reason. At the time of writing:
+Each entry in the file carries its reason. In brief:
 
 - the owner's dev-container file, exactly as already published (pinned to its blob);
-- the no-reply address in the co-author trailer that credits Claude in commit messages.
+- the no-reply address in the co-author trailer that credits Claude in commit messages;
+- the owner's GitHub handle where the vendored libraries name their own repositories;
+- a CI workflow's bot address in a vendored library;
+- the favicons and `package-lock.json`, which the binary and size checks would
+  otherwise flag;
+- six well-known numeric constants in the code (hash and random-number multipliers, an
+  integer limit, a z-index).
 
-## Left out for being unsure
+## Checks
 
-(None yet.)
+Everything below ran on one Linux dev container that drives the host's Docker, against
+the quick-start stack, in Chromium through Playwright. The browser checks sign in, click
+and type as a person would.
+
+### Tests
+
+| Check | Result |
+|---|---|
+| `npm test` (vitest, including the nests tests) | 823 passed, 8 skipped. The 8 need a real browser and are in the next row |
+| `npm run report` (sweater-vest, in Chromium) | 42 passed, 0 failed |
+| `npm run check` (`svelte-check`) | 0 errors, 21 warnings |
+| `./backend/cli/test.sh` (pytest) | 146 passed |
+| The editor-choice test (`chosenView` in `frontend/src/lib/documents/views.ts`, part of `npm test`) | passes: 61 names, each opening in the same view as before the table |
+| The table-equivalence check (section 4) | 40 tables here, 39 identical to the source's, 0 different, 1 new (`wsfs_local_rooms`) |
+
+### The quick start
+
+A fresh clone with a fresh database volume, following the README's steps exactly. The
+check script then confirmed:
+- the sign-in page offers no providers;
+- the dev sign-in works;
+- `week-1-python` opens with its starter `main.py`, and the starter's text is shown;
+- a second tab gets the first tab's typing, both edits survive a reload, and Python
+  runs;
+- the tutor answers that it isn't set up;
+- `week-1-cpp` opens, and C++ compiles and runs in the browser.
+
+It passed under `none` and again under `y-sweet`.
+
+### The e2e scripts
+
+Every script the brief lists, run under both `none` and `y-sweet`, as one person in
+two tabs or as several people. `collab.mjs` isn't a script on its own: it is the
+library that the beat, cards, circuit, molecule, notebook, switching, storm and
+collab-host scripts are built on.
+
+| Script | `none` | `y-sweet` |
+|---|---|---|
+| `json-dual-editing` | 20/20 | 20/20 |
+| `switching` | 7/7 | 7/7 |
+| `storm` | 21/22: the save race under "Collaboration"; 22/22 in its other complete run | 22/22 |
+| `replay-history` (after `storm ONLY=beat` and `ONLY=molecule`) | run on whole-storm recordings, which it isn't made for | both tabs and the stored file end on the same text, for beat and molecule |
+| `board-text` | 18/18 | 18/18 |
+| `notebook` | 34/34 | 34/34 |
+| `cards` | 32/32 | 32/32 |
+| `beat` | 34/34 | 34/34 in six runs of six after the beat fix (1 in 4 before) |
+| `circuit` | 40/40 | 40/40 |
+| `molecule` | 38/38 | 38/38 |
+| `math-tools` | 25/25 | 25/25 |
+| `images` | passed: uploaded, previewed, tutor "not set up" | passed |
+| `preservation` | all scenarios passed | all scenarios passed |
+| `snapshot-on-screen` | 7/7 | 7/7 |
+| `stalled-saves` | passed | passed |
+| `typing-race` | passed | passed |
+| `eol-drift` | passed: screen, collaborator and run agree | passed |
+| `usage` (2 people; then 3 in one workspace) | every mark survived a reload, and each of the 3 saw all 3 | the same |
+| `drive` | 5/5 | 5/5 |
+| `two-questions`, `tutor-documents` | not run: they need a model key (below) | not run |
+
+`collab-host` was also driven by hand under `none`, with two sessions. One typed into a
+notebook cell and the other ran it (`42`); a shape was drawn on the board; circuit
+parts were moved, relabelled and given new values, and a resistor was placed. Its stop
+report found every file the same in every tab and on the server.
+
+### The by-hand list (section 12)
+
+| Check | Result |
+|---|---|
+| Python with `input()` | passed under `none` and `y-sweet`: the prompt shows on the page, and the answer reaches the program |
+| Compile and run C++ | passed (`cpp 42`) |
+| Ask the tutor about the open file | not possible without a model key; the panel shows the "not set up" answer |
+| The tutor edits a `.tree.json` | not run: needs a model key |
+| Draw on a `.board` | passed: `board-text` and `math-tools`, and a shape drawn through `collab-host` showed in both sessions |
+| One file in two browsers under `y-sweet`, each seeing the other's typing | passed: two students, one through the other's share link; typing arrived in 70 ms one way and 130 ms the other, over the websocket to Y-Sweet. Under `none`, 0.4 s and 1.8 s |
+| Go offline, type, come back online | passed under `none` and `y-sweet`: the typing stayed on screen offline, and a second browser saw it on the server once back online |
+
+### The add-ons (section 7)
+
+Both examples, in a real browser, with `?addons=logger,nudge`:
+- `logger` logged the file being opened, 29 actions, and the run;
+- `nudge` showed no banner while the person was busy and a banner after 30 quiet
+  seconds;
+- asking put the banner away, and the question reached the tutor.
+
+Without `?addons=`, nothing was logged and no banner appeared. Passed under `none` and
+again under `y-sweet`.
+
+### The scan
+
+`scripts/scan.sh history --report`, run at `e7d810a` (the commit before these notes),
+scanned 27 commits and found 115 things. Every one is allowed by an entry in
+`scripts/scan-allow.txt` that gives its reason; none failed:
+- 55 traces: the owner's public handle, in the vendored libraries;
+- 40 email addresses:
+  - 24 are the no-reply address in the trailer that credits Claude;
+  - 8 are git's SSH address of the vendored libraries' upstream repositories;
+  - 8 are the GitHub Actions bot, in the vendored release workflows;
+- 14 long digit runs: the numeric constants allowed one by one, each counted once in the commit that
+  added it and once in the tree;
+- 6 for binary content or size: the two favicons and `package-lock.json`, likewise
+  counted twice.
+
+The pre-commit and commit-msg hooks ran the scan on every commit made here.
 
 ## Checks I could not run
 
-- **Collaboration under Liveblocks with a real key.** The only Liveblocks key on the
-  machine is the source app's own, in a file the brief says never to touch, so it was not
-  read or used.
+- **Collaboration under Liveblocks.** No Liveblocks key was available to use. The
+  browser's Liveblocks provider is the source's. Its token now comes from
+  `GET /collaboration/token`, whose tests cover who may have a room's token, but not
+  Liveblocks' own signing, which needs a key. Every collaborative script was run
+  under `y-sweet`, the other provider with a live connection.
+- **Anything that needs a real model:** the `two-questions` and `tutor-documents` e2e
+  scripts, and the by-hand checks "ask the tutor about the open file" and "have the
+  tutor edit a `.tree.json`". No model key was available to use. Without one, every
+  tutor path up to the model was checked: the panel, the question, and the "not set
+  up" answer.
 
 ## Things to know
 
