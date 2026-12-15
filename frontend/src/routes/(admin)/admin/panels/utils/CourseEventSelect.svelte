@@ -1,5 +1,6 @@
 <script lang="ts">
   import { request } from "$lib/api";
+  import SearchSelect from "./SearchSelect.svelte";
 
   interface Props {
     courseID: string;
@@ -19,10 +20,10 @@
 
 {#if promise}
   {#await promise then events}
-    <select class="select select-bordered" bind:value={courseEventID}>
-      {#each events as event}
-        <option value={event.id}>{event.name}</option>
-      {/each}
-    </select>
+    <SearchSelect
+      bind:value={courseEventID}
+      placeholder="Search course events"
+      options={events.map((event) => ({ value: event.id, label: event.name }))}
+    />
   {/await}
 {/if}
