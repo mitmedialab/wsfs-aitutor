@@ -5,11 +5,12 @@
  *
  *   EMAIL=agent@example.edu node browser/two-questions.mjs
  */
-import { launch, newContext, enter, files, openFile, ask } from "./agent.mjs";
+import { launch, newContext, enroll, enter, files, openFile, ask } from "./agent.mjs";
 
 const EMAIL = process.env.EMAIL ?? "agent@example.edu";
 const ACTIVITY = process.env.ACTIVITY ?? "week-1-python";
 
+enroll(EMAIL);
 const browser = await launch();
 try {
   const page = await enter(await newContext(browser), { email: EMAIL, activity: ACTIVITY });

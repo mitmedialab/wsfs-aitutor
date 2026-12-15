@@ -22,7 +22,7 @@ import { execSync } from "node:child_process";
 
 const OUTAGE = Number(process.env.OUTAGE ?? 10_000);
 const WAIT = Number(process.env.WAIT ?? 20_000);
-const FILE = process.env.FILE ?? "demo.py";
+const FILE = process.env.FILE ?? "main.py";
 const stamp = Date.now().toString(36);
 
 const browser = await launch();
@@ -71,7 +71,7 @@ try {
             body: JSON.stringify({ outbox: [] }),
           })
         ).json();
-        const entry = tree.entries.find((one) => one.name === "demo.py");
+        const entry = tree.entries.find((one) => one.name === "main.py");
         const held = await (await fetch(`${url}/entries/${entry.id}/content`, { headers: { authorization } })).json();
         return held.content ?? "";
       },

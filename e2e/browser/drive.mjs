@@ -14,7 +14,7 @@
  *   FILE      which file to open     (default: first non-dunder .py in the tree)
  *   SHOT      screenshot path        (default e2e/drive.png)
  */
-import { launch, newContext, enter, files, openFile, runCode, ask, editorText } from "./agent.mjs";
+import { launch, newContext, enroll, enter, files, openFile, runCode, ask, editorText } from "./agent.mjs";
 
 const EMAIL = process.env.EMAIL ?? "agent@example.edu";
 const ACTIVITY = process.env.ACTIVITY ?? "week-1-python";
@@ -26,6 +26,7 @@ const check = (name, ok, detail) => {
   console.log(`  ${ok ? "ok  " : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
 };
 
+enroll(EMAIL);
 const browser = await launch();
 const context = await newContext(browser);
 

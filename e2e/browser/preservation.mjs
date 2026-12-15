@@ -13,7 +13,7 @@
 import { launch, newContext, enter, openFile, editorText, APP } from "./agent.mjs";
 import { execSync } from "node:child_process";
 
-const FILE = "demo.py";
+const FILE = "main.py";
 const ACTIVITY = "week-1-python";
 const lines = (tag, n, from = 0) =>
   Array.from({ length: n }, (_, i) => `${tag}${String(from + i).padStart(2, "0")} some typed words ${from + i}`);

@@ -11,7 +11,7 @@
  *
  *   EMAIL_A=... EMAIL_B=... node browser/eol-drift.mjs
  */
-import { launch, newContext, enter, openFile, files, editorText, APP } from "./agent.mjs";
+import { launch, newContext, enroll, enter, openFile, files, editorText, APP } from "./agent.mjs";
 
 const A = process.env.EMAIL_A ?? "dummy-a@example.edu";
 const B = process.env.EMAIL_B ?? "dummy-b@example.edu";
@@ -29,6 +29,8 @@ const SOURCE = [
   `print(repr(open("/home/pyodide/${NAME}").read()))`,
 ].join("");
 
+enroll(A);
+enroll(B);
 const browser = await launch();
 const pageA = await enter(await newContext(browser), { email: A, activity });
 
@@ -51,7 +53,7 @@ const ctxB = await newContext(browser);
 const pageB = await ctxB.newPage();
 const url = new URL(link, APP);
 await pageB.goto(`${APP}/backend/dev/session?email=${encodeURIComponent(B)}&route=${encodeURIComponent(url.pathname + url.search)}`, { waitUntil: "domcontentloaded", timeout: 90_000 });
-await pageB.waitForFunction(() => (document.querySelector("file-tree-container")?.shadowRoot?.querySelectorAll("[role=treeitem]").length ?? 0) > 0, { timeout: 120_000 });
+await pageB.waitForFunction(() => (document.querySelector("file-tree-container")?.shadowRoot?.querySelectorAll("[role=treeitem]").length ?? 0) > 0, undefined, { timeout: 120_000 });
 
 await openFile(pageA, NAME);
 await openFile(pageB, NAME);

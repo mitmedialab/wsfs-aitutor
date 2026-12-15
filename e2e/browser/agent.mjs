@@ -12,6 +12,7 @@
  * the comments below, at the line each one saves you from.
  */
 import { chromium } from "playwright-core";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -104,6 +105,14 @@ export const newContext = async (browser) => {
  * "Forbidden" and nothing else; enrolment has no route. See the SQL in
  * DRIVING-THE-APP.md.
  */
+/**
+ * Enrol `email` in the seeded course, so `enter` finds a workspace rather than
+ * "Forbidden". Harmless when already enrolled. See `enroll.sh`, which this
+ * finds beside itself, whatever folder the script runs from.
+ */
+export const enroll = (email) =>
+  execFileSync(new URL("./enroll.sh", import.meta.url).pathname, [email], { stdio: "ignore" });
+
 export const enter = async (context, { email, activity, app = APP }) => {
   const page = await context.newPage();
   const route = encodeURIComponent(`/app/?activity=${activity}`);
@@ -115,6 +124,8 @@ export const enter = async (context, { email, activity, app = APP }) => {
   // waiting on it beats a fixed sleep, which is either too short or too slow.
   await page.waitForFunction(
     () => (document.querySelector("file-tree-container")?.shadowRoot?.querySelectorAll("[role=treeitem]").length ?? 0) > 0,
+    // The options are the THIRD argument; the second is what the function is given.
+    undefined,
     { timeout: 120_000 },
   );
   return page;

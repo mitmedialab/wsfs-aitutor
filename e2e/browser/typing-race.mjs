@@ -34,7 +34,7 @@ page.on("request", (r) => { const u = r.url(); const m = u.match(/workspaces\/([
   if (/\/transactions$/.test(u) && r.method() === "POST") log.push(`${Date.now() - t0}ms -> /transactions ${(r.postData() ?? "").slice(0, 80)}`); });
 page.on("response", (r) => { const u = r.url(); if (/\/rooms\/|\/transactions$/.test(u)) r.text().then((b) => log.push(`${Date.now() - t0}ms <- ${u.replace(/.*workspaces\/[^/]+/, "")} ${r.status()} ${b.slice(0, 80)}`)).catch(() => {}); });
 await page.waitForTimeout(3000);
-await openFile(page, "demo.py");
+await openFile(page, "main.py");
 await page.waitForTimeout(4000);
 const editor = page.locator(".monaco-editor").last();
 await editor.click();

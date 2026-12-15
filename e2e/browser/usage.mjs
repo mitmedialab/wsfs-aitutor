@@ -8,7 +8,7 @@ import { launch, signIn, openWorkspace } from "./lib.mjs";
 
 const PEOPLE = Number(process.env.PEOPLE ?? 3);
 const EVENT = "Week 1 In Class";
-const FILE = process.env.FILE ?? "demo.py";
+const FILE = process.env.FILE ?? "main.py";
 const SHARED = process.env.SHARED === "1";
 const spaceFor = (n) => (SHARED ? "loadtest-browsers-shared" : `loadtest-browsers-own-${n}`);
 

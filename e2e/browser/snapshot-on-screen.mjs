@@ -27,7 +27,7 @@ import { launch, newContext, enter, openFile, write, APP } from "./agent.mjs";
 import { execSync } from "node:child_process";
 
 const HOLD = Number(process.env.HOLD ?? 3000);
-const FILE = process.env.FILE ?? "demo.py";
+const FILE = process.env.FILE ?? "main.py";
 const stamp = Date.now().toString(36);
 
 const browser = await launch();

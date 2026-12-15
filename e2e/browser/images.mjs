@@ -8,13 +8,14 @@
  * is actually given the pixels rather than "(image/png, not text)".
  */
 import path from "node:path";
-import { launch, newContext, enter, files, ask } from "./agent.mjs";
+import { launch, newContext, enroll, enter, files, ask } from "./agent.mjs";
 
 const EMAIL = process.env.EMAIL ?? "image-agent@example.edu";
 const IMAGE = process.env.IMAGE;
 if (!IMAGE) throw new Error("set IMAGE=/path/to/picture.png");
 const name = path.basename(IMAGE);
 
+enroll(EMAIL);
 const browser = await launch();
 const page = await enter(await newContext(browser), {
   email: EMAIL,
