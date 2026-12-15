@@ -19,15 +19,18 @@ import { BeatView, isBeat } from "../beat";
 import { CircuitView, isCircuit } from "../circuit";
 import { MoleculeView, isMolecule } from "../molecule";
 
+/** The editors a file can open in other than Monaco, one per format in {@link VIEWS}. */
 export type ViewName = "board" | "notebook" | "deck" | "beat" | "circuit" | "molecule";
 
 /** What an editor of a document's JSON text is given by `FileView`. */
 export type EditorProps = {
   /** The open file's id, which the editor registers its handle under. */
   entry: string;
+  /** The file's path in the workspace, which the tutor is told and finds it by. */
   path: string;
   /** The file's text, in its room. */
   text: Y.Text;
+  /** Show the document without letting it change: edits through it, the person's or the tutor's, are refused. */
   readonly?: boolean;
   /** Called after each change the person makes, so the file is saved. */
   wrote?: () => void;
@@ -35,6 +38,7 @@ export type EditorProps = {
   reveal?: (offset: number) => void;
 };
 
+/** One row of {@link VIEWS}: a format, how its files are recognised, and its editor. */
 export type DocumentView = {
   /** Also the noun in the editor's toolbar: "Show this deck's text". */
   name: ViewName;
@@ -44,6 +48,11 @@ export type DocumentView = {
   editor?: Component<EditorProps>;
 };
 
+/**
+ * Every format with an editor of its own, in the order they are tried.
+ * A row without an `editor` (the board, the notebook) is mounted by name in
+ * `FileView.svelte`, because its editor needs more than {@link EditorProps}.
+ */
 export const VIEWS: readonly DocumentView[] = [
   { name: "board", matches: isBoard },
   { name: "notebook", matches: isNotebook },

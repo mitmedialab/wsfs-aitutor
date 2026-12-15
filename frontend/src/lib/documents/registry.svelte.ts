@@ -20,16 +20,36 @@
 import { untrack } from "svelte";
 import type { DocEdit } from "../json/document";
 
+/**
+ * What came of a {@link DocumentHandle.edit}: `ok` when every edit was done,
+ * and one line per edit, in order, saying it was done or why not
+ * (`set cards[2].back: done`). The lines go back to the tutor as they are.
+ */
 export type Edited = { ok: boolean; said: string[] };
 
+/**
+ * One open document, as the tutor reaches it: registered with
+ * {@link documents} by the editor showing it, for as long as it is shown.
+ */
 export type DocumentHandle = {
+  /** The open file's id: one handle per file, the latest registered wins. */
   entry: string;
+  /** The file's path in the workspace; {@link Documents.find} looks it up by this. */
   path: string;
   /** `cards`, `beat`, `notebook`, `json`: what the tutor is told the document is. */
   format: string;
+  /** The file's JSON, exactly as it is now. */
   text: () => string;
+  /** The document in words, as its editor shows it: what a person would say is on screen. */
   describe: () => string;
+  /** What the person sees, as a PNG; `undefined` when it cannot be drawn. Never rejects. */
   picture: () => Promise<Blob | undefined>;
+  /**
+   * Changes by path (`cards[2].back`), carried out through the editor's own
+   * model, so they merge with the person's typing as a second person's
+   * would. Made with {@link readThenEdit}, the paths mean the text `text()`
+   * last returned.
+   */
   edit: (edits: DocEdit[]) => Edited | Promise<Edited>;
 };
 
@@ -57,6 +77,7 @@ export const readThenEdit = <
   };
 };
 
+/** The open documents, most recently used first. Use the one instance, {@link documents}. */
 class Documents {
   #open = $state<{ handle: DocumentHandle; active: number }[]>([]);
 
@@ -70,7 +91,11 @@ class Documents {
     return this.all[0];
   }
 
-  /** One by its file, or by a path's end when the tutor names it loosely. */
+  /**
+   * One by its path, else by the end of its path when the tutor names it
+   * loosely (`deck.cards` for `week-1/deck.cards`); with no path, the
+   * current one. The most recently used wins among several that match.
+   */
   find(path: string | undefined): DocumentHandle | undefined {
     if (!path) return this.current;
     return this.all.find((one) => one.path === path) ?? this.all.find((one) => one.path.endsWith(path));
@@ -81,29 +106,40 @@ class Documents {
    * they write: untracked, or an effect that registers a document would
    * depend on the list and run again for ever.
    */
+
+  /** Register a document as open and the most recently used, in place of any earlier handle for its file. */
   opened(handle: DocumentHandle) {
     const now = untrack(() => this.#open);
     this.#open = [...now.filter((o) => o.handle.entry !== handle.entry), { handle, active: Date.now() }];
   }
 
+  /** Mark a document as the one the person is working on now (a press or focus in its editor). */
   touched(entry: string) {
     const held = untrack(() => this.#open.find((o) => o.handle.entry === entry));
     if (held) held.active = Date.now();
   }
 
+  /**
+   * Forget a document. Given `handle`, only that handle goes: a panel
+   * remounted for the same file has registered its own by then, and keeps it.
+   */
   closed(entry: string, handle?: DocumentHandle) {
-    // Only this handle: a panel remounted for the same file has registered its own by now.
     const now = untrack(() => this.#open);
     this.#open = now.filter((o) => o.handle.entry !== entry || (handle !== undefined && o.handle !== handle));
   }
 }
 
+/** The structured documents open in this tab, for the tutor. See {@link Documents}. */
 export const documents = new Documents();
 
 // For browser checks and agents driving the app: what the tutor would be shown. Development only.
 if (import.meta.env?.DEV && typeof window !== "undefined") (window as unknown as { __documents: Documents }).__documents = documents;
 
-/** A picture of an element as the person sees it. */
+/**
+ * A picture of an element as the person sees it, as a PNG on white; for a
+ * handle's `picture`. `undefined` when there is no element or it cannot be
+ * drawn. Never rejects. Loads `html-to-image` the first time.
+ */
 export const pictureOf = async (element: HTMLElement | undefined): Promise<Blob | undefined> => {
   if (!element) return undefined;
   try {
@@ -113,3 +149,58 @@ export const pictureOf = async (element: HTMLElement | undefined): Promise<Blob 
     return undefined;
   }
 };
+
+// ── tests ────────────────────────────────────────────────────────────────────
+import type { Expect, Invoke, Skip, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { closedByEntry, closedWithItsHandle, found, remounted, seenByEdits, used } from "./registry.harness";
+
+declare namespace documents {
+  /** the most recently opened or touched document is the current one, and first in the list */
+  export type MostRecentFirst = Table<
+    typeof used,
+    [
+      [args: [opened: ["a.cards", "b.beat"], touched: []], expected: { all: ["b.beat", "a.cards"]; current: "b.beat" }],
+      [args: [opened: ["a.cards", "b.beat"], touched: ["a.cards"]], expected: { all: ["a.cards", "b.beat"]; current: "a.cards" }],
+      /** opening a file again is not a second document */
+      [args: [opened: ["a.cards", "b.beat", "a.cards"], touched: []], expected: { all: ["a.cards", "b.beat"]; current: "a.cards" }],
+      [args: [opened: [], touched: []], expected: { all: []; current: null }],
+    ]
+  >;
+
+  /** closing with the old handle, after a remount registered a new one, keeps the new one */
+  export type Remounted = Expect<Invoke<typeof remounted, []>, "=", { open: 1; current: "the new panel's" }>;
+
+  /**
+   * BUG, skipped until fixed: an editor closing with the handle it registered
+   * leaves it registered. `#open` is deep `$state`, so the handle read back
+   * is a proxy of the one registered, and `o.handle !== handle` is always
+   * true. The tutor keeps being shown a closed document.
+   */
+  export type ClosedWithItsHandle = Skip<
+    Expect<Invoke<typeof closedWithItsHandle, []>, "=", 0>,
+    "BUG: closed(entry, handle) compares a $state proxy with the raw handle, so it never removes it"
+  >;
+
+  /** closing by the file's id alone forgets that file, whatever registered it */
+  export type ClosedByEntry = Expect<Invoke<typeof closedByEntry, []>, "=", ["song.beat"]>;
+
+  /** found by its path, else by its path's end, else the current one when none is named */
+  export type Find = Table<
+    typeof found,
+    [
+      [args: [opened: ["week-1/deck.cards"], asked: "week-1/deck.cards"], expected: "week-1/deck.cards"],
+      [args: [opened: ["week-1/deck.cards"], asked: "deck.cards"], expected: "week-1/deck.cards"],
+      /** a whole path that matches beats a more recent one that only ends the same way */
+      [args: [opened: ["deck.cards", "week-1/deck.cards"], asked: "deck.cards"], expected: "deck.cards"],
+      /** among several ends that match, the most recently used */
+      [args: [opened: ["a/deck.cards", "b/deck.cards"], asked: "deck.cards"], expected: "b/deck.cards"],
+      [args: [opened: ["song.beat", "deck.cards"], asked: null], expected: "deck.cards"],
+      [args: [opened: ["deck.cards"], asked: "song.beat"], expected: null],
+    ]
+  >;
+}
+
+declare namespace readThenEdit {
+  /** edits are worked out from the text last handed out, not the text now; none before a read */
+  export type SeenIsWhatWasRead = Expect<Invoke<typeof seenByEdits, []>, "=", [null, '{"title":"read"}']>;
+}

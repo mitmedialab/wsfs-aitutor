@@ -299,6 +299,15 @@ export const microphoneAndCamera = async () => {
   return { unmuted, muted, cameraOn, seenWithVideo, cameraOff: call.camera };
 };
 
+/** Audio that will not start: Zoom rejects `startAudio`, as it does when the microphone is refused. */
+export const audioThatWillNotStart = async () => {
+  const { call } = fake(undefined, (client) => {
+    client.audioFails = { type: "INVALID_OPERATION", reason: "Microphone permission denied" };
+  });
+  await call.join("Ada");
+  return { phase: call.phase, notice: call.notice ?? null, people: names(call), microphone: call.microphone };
+};
+
 export const rendering = async () => {
   const { call, client } = fake();
   await call.join("Ada");

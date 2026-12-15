@@ -32,9 +32,18 @@ export type Part =
       input: Record<string, any>;
       result?: ToolAnswer;
     };
+/**
+ * One bubble in the panel: a question, or its answer. A question and its
+ * answer are one turn on the server and two here.
+ */
 export type Turn = {
+  /**
+   * `<message>:asked` or `<message>:answered`. A question still on its way
+   * is `asking-<n>` until the server names it.
+   */
   id: string;
   from: "user" | "assistant";
+  /** The question, or the answer so far: markdown. */
   text: string;
   /** The paths sent along with it. Only ever set on a question. */
   sent: string[];
@@ -77,8 +86,19 @@ const shown = (told: Told, paths: (entry: string) => string): Turn[] => {
   return turns;
 };
 
+/**
+ * The assistant panel's transcript and the one question in flight: read back
+ * from the server once attached, and added to as answers stream in.
+ * Reactive, for the panel (`Assistant.svelte`).
+ */
 export class Conversation {
+  /** Every turn shown, oldest first. */
   turns = $state<Turn[]>([]);
+  /**
+   * `ready` to ask, `submitted` while waiting for the first word, `streaming`
+   * while the answer arrives. One question at a time: `ask` does nothing
+   * unless `ready`.
+   */
   status = $state<ChatStatus>("ready");
 
   /** Whether anything older is worth asking for. Drives the scroll-back. */
@@ -185,6 +205,18 @@ export class Conversation {
    * The question appears immediately and is never taken back: it was asked,
    * the server has it, and a panel that hid it again on a slow answer would be
    * lying about what happened.
+   *
+   * Does nothing for blank text, before {@link attach}, or while another
+   * question is in flight. Never rejects: a failure is shown on the answer
+   * (`Turn.failed`). Tool calls the answer makes in the browser are carried
+   * out as they arrive (`tools.ts`).
+   *
+   * @param attached the files that go with the question, and their runs
+   * @param system the activity's standing instructions; empty for none
+   * @param snapshot the id of the workspace snapshot taken for this question: the files as they were when it was asked
+   * @param model which model answers; the server chooses when absent
+   * @param thinking how hard it thinks: a level the model offers
+   * @param context what goes with this question only (the problem, an open page)
    */
   async ask(
     text: string,
@@ -267,16 +299,17 @@ export class Conversation {
     }
   }
 
-  /** Whether anything is waiting on a reply, which is what the loader shows. */
   /** The workspace this conversation is in, once attached. */
   get workspace(): Workspace | undefined {
     return this.#workspace;
   }
 
+  /** Whether anything is waiting on a reply, which is what the loader shows. */
   get pending(): boolean {
     return this.status === "submitted";
   }
 
+  /** Stop: nothing that arrives afterwards (a page, a delta, a failure) changes what is held. */
   dispose() {
     this.#gone = true;
   }

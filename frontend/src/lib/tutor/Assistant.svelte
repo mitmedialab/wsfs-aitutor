@@ -1,12 +1,13 @@
+<!--
+  @component
+  The assistant panel: what has been said, and the box that says the next
+  thing.
+
+  It is handed the files rather than asking for them, so what a question
+  carries is decided by whoever knows what is on screen -- and so this can
+  be looked at, in a test, with any set of files at all.
+-->
 <script lang="ts">
-  /**
-   * The assistant panel: what has been said, and the box that says the next
-   * thing.
-   *
-   * It is handed the files rather than asking for them, so what a question
-   * carries is decided by whoever knows what is on screen -- and so this can
-   * be looked at, in a test, with any set of files at all.
-   */
   import MessagesSquare from "@lucide/svelte/icons/messages-square";
   import {
     Conversation as Transcript,
@@ -48,16 +49,9 @@
     thinking,
     oninput,
     onAsk,
-    /**
-     * How big this panel's text is.
-     *
-     * Handed in, because a workspace remembers one size for this panel and
-     * the panel is drawn by whoever is holding that. Its own when nobody
-     * says -- which is what makes this component something a test, or any
-     * other host, can put on a page by itself.
-     */
     textSize = new TextSize("assistant"),
   }: {
+    /** The transcript shown, and where a question asked here goes. */
     conversation: Conversation;
     /** What goes with the next question, and how much goes with each. */
     attached: { entry: Id; path: string; executions: number }[];
@@ -69,9 +63,22 @@
      * asked a server what its models offer.
      */
     thinking?: Thinking;
+    /** Each keystroke in the question box, as the textarea's `input` event. */
     oninput?: (input: Event) => void;
-    /** Asks, once whoever knows what is on screen has said what that is. */
+    /**
+     * Called with the question's text when it is sent. The panel does not
+     * ask itself: whoever knows what is on screen calls
+     * {@link Conversation.ask} with it.
+     */
     onAsk?: (text: string) => void;
+    /**
+     * How big this panel's text is.
+     *
+     * Handed in, because a workspace remembers one size for this panel and
+     * the panel is drawn by whoever is holding that. Its own when nobody
+     * says -- which is what makes this component something a test, or any
+     * other host, can put on a page by itself.
+     */
     textSize?: TextSize;
   } = $props();
 

@@ -16,11 +16,15 @@ import type { DocEdit } from "../json/document";
 import { Kernel, type Contents } from "../kernels/python";
 import type { Workspace } from "../wsfs/";
 
+/** What a tool did, as it goes back to the server and on to the model. */
 export type ToolAnswer = {
+  /** False when the tool could not do what was asked; `text` then says why. */
   ok: boolean;
+  /** What the model is told. */
   text: string;
   /** sha256 of pictures the model should see, already stored. */
   images: string[];
+  /** Kept with the answer for the panel to draw from, such as a run's figures. */
   data?: Record<string, unknown> | null;
 };
 
@@ -74,14 +78,23 @@ function scratch() {
 
 const RUN_LIMIT_MS = 90_000;
 
+/** What the tutor's Python did. */
 export type Ran = {
+  /** Everything printed, and each result's text. */
   printed: string;
+  /** `Name: message` of the exception that stopped it, if one did. */
   error?: string;
   /** Each figure, stored: its sha256 (the figure's id) and a data URL. */
   figures: { digest: string; url: string }[];
 };
 
-/** Run the tutor's Python and keep its figures. */
+/**
+ * Run the tutor's Python and keep its figures.
+ *
+ * In a kernel of the tutor's own, which cannot see the student's files.
+ * Interrupted after 90 seconds. Each figure is stored in the workspace's
+ * assets before this resolves.
+ */
 export async function runPython(workspace: Workspace, code: string): Promise<Ran> {
   const job = tutorKernel().run({ code, path: "tutor.py" });
   const timer = setTimeout(() => job.interrupt(), RUN_LIMIT_MS);
@@ -129,6 +142,12 @@ async function lookAt(workspace: Workspace, board: BoardHandle): Promise<ToolAns
   };
 }
 
+/**
+ * Carry out one tool call the tutor made, against what is open in this tab:
+ * `run_python`, the document tools, or the board tools. Never rejects: a
+ * tool that fails, or a call with nothing open to act on, answers `ok: false`
+ * and says why.
+ */
 export async function carryOut(
   workspace: Workspace,
   name: string,

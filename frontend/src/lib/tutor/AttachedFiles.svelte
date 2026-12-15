@@ -1,18 +1,23 @@
+<!--
+  @component
+  What goes with the next message.
+
+  Named rather than counted, and shown against the input rather than in the
+  transcript, because the question it answers is asked before sending: is
+  the thing I am about to ask about actually in front of me?
+-->
 <script lang="ts">
-  /**
-   * What goes with the next message.
-   *
-   * Named rather than counted, and shown against the input rather than in the
-   * transcript, because the question it answers is asked before sending: is
-   * the thing I am about to ask about actually in front of me?
-   */
   import PaperclipIcon from "@lucide/svelte/icons/paperclip";
   import { Badge } from "../components/ui/badge";
   import * as Tooltip from "../components/ui/tooltip";
   import { nameOf } from "../workspace/paths";
 
-  let { attached }: { attached: { path: string; executions: number }[] } =
-    $props();
+  let {
+    attached,
+  }: {
+    /** Each file that goes with the next message, and how many of its runs go too. */
+    attached: { path: string; executions: number }[];
+  } = $props();
 </script>
 
 <div

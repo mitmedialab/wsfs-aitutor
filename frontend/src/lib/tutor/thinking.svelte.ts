@@ -30,6 +30,11 @@
 
 import { THINKING, type Thinking as Level } from "../wsfs/contract";
 
+/**
+ * The thinking levels one model offers, and the one chosen for the next
+ * question: what {@link ThinkingSlider} draws and sets. Made empty and
+ * {@link Thinking.told} what the model offers once the server has said.
+ */
 export class Thinking {
   /**
    * The levels this model has, least first -- empty until told, which is also
@@ -54,14 +59,15 @@ export class Thinking {
    * know -- a level added on a server that has been deployed ahead of this
    * page. Showing a level whose label and meaning are unknown here would be
    * worse than not offering it yet.
+   *
+   * The chosen level is kept if it is still offered, and is otherwise the
+   * least one offered. See the tests under `Thinking` below.
    */
   told(offered: readonly string[]) {
     const levels = THINKING.filter((one) => offered.includes(one));
     this.offered = levels;
-    /**
-     * KEPT IF IT SURVIVED. Somebody who chose `high` should not be dropped to
-     * the default because the list was set again with `high` still in it.
-     */
+    // Somebody who chose `high` is not dropped to the default because the
+    // list was set again with `high` still in it.
     this.level =
       this.level !== undefined && levels.includes(this.level)
         ? this.level
@@ -73,7 +79,10 @@ export class Thinking {
     return this.offered.length > 1;
   }
 
-  /** Where the chosen level sits along `offered` -- what a slider is set to. */
+  /**
+   * Where the chosen level sits along `offered` -- what a slider is set to.
+   * Set past either end, it holds the level at that end.
+   */
   get at(): number {
     const found = this.level === undefined ? -1 : this.offered.indexOf(this.level);
     return found < 0 ? 0 : found;
@@ -83,4 +92,42 @@ export class Thinking {
     const held = this.offered[Math.min(this.offered.length - 1, Math.max(0, index))];
     if (held !== undefined) this.level = held;
   }
+}
+
+// ── tests ────────────────────────────────────────────────────────────────────
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { offered, retold, slid } from "./thinking.harness";
+
+declare namespace Thinking {
+  /** what is offered is in THINKING's order, without words this client does not know, and the least is chosen */
+  export type Offered = Table<
+    typeof offered,
+    [
+      [args: [named: ["high", "off", "medium"]], expected: { offered: ["off", "medium", "high"]; level: "off"; choosable: true }],
+      [args: [named: ["low", "turbo", "high"]], expected: { offered: ["low", "high"]; level: "low"; choosable: true }],
+      /** one level is nothing to choose between, and is not drawn */
+      [args: [named: ["medium"]], expected: { offered: ["medium"]; level: "medium"; choosable: false }],
+      [args: [named: []], expected: { offered: []; level: null; choosable: false }],
+    ]
+  >;
+
+  /** told again, the chosen level is kept while it is still offered, and is otherwise the least one */
+  export type Retold = Table<
+    typeof retold,
+    [
+      [args: [first: ["off", "low", "high"], chosen: "high", then: ["low", "high"]], expected: "high"],
+      [args: [first: ["off", "low", "high"], chosen: "high", then: ["off", "low"]], expected: "off"],
+      [args: [first: ["off", "low", "high"], chosen: "low", then: []], expected: null],
+    ]
+  >;
+
+  /** the slider's position picks a level, held at the ends rather than lost past them */
+  export type Slid = Table<
+    typeof slid,
+    [
+      [args: [to: 1], expected: { level: "low"; at: 1 }],
+      [args: [to: 9], expected: { level: "high"; at: 3 }],
+      [args: [to: -2], expected: { level: "off"; at: 0 }],
+    ]
+  >;
 }

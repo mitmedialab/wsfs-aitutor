@@ -30,15 +30,24 @@ type Stream = ReturnType<Client["getMediaStream"]>;
 /** What the server signs for one person in one workspace's call. */
 export type Ticket = { topic: string; signature: string };
 
+/** Somebody in the call, as the panel draws them. */
 export type Person = {
+  /** Zoom's id for them in this call: what {@link Call.render} takes. */
   id: number;
+  /** The name they joined with. */
   name: string;
+  /** Whether their camera is on. */
   video: boolean;
   /** Not heard: muted, or not connected to audio at all. */
   muted: boolean;
+  /** Whether this is the person using this page. */
   self: boolean;
 };
 
+/**
+ * Where a {@link Call} is: `failed` after a refusal, a lost join, or Zoom
+ * ending the call, with {@link Call.failure} saying which.
+ */
 export type Phase = "idle" | "joining" | "joined" | "failed";
 
 /** The events after which who is here, and what they show, is read again. */
@@ -62,6 +71,15 @@ export const said = (reason: unknown): string => {
   return String(reason);
 };
 
+/**
+ * One person's side of a workspace's call: join, leave, microphone and
+ * camera, and who is here. Reactive, for `Call.svelte`. Never throws: what
+ * goes wrong is in {@link Call.failure} or {@link Call.notice}.
+ *
+ * @example
+ * const call = new Call(() => request("callToken", "query", { workspace }));
+ * await call.join("Ada"); // call.phase is "joined", or "failed" with call.failure
+ */
 export class Call {
   phase = $state<Phase>("idle");
   /** Why the last attempt failed, or why the call ended. */
@@ -96,6 +114,11 @@ export class Call {
   #lettingGo: Promise<void> = Promise.resolve();
   #patience: number;
 
+  /**
+   * @param ticket asks the server to sign this person into this workspace's call; a rejection is the refusal shown
+   * @param load loads the Zoom SDK; a test passes a fake
+   * @param patience how long, in ms, a join waits for the previous client to be let go of
+   */
   constructor(
     ticket: () => Promise<Ticket>,
     load: () => Promise<Zoom> = () => import("@zoom/videosdk"),
@@ -106,6 +129,11 @@ export class Call {
     this.#patience = patience;
   }
 
+  /**
+   * Join as `name` (trimmed): ticket, SDK, then Zoom. Starts muted, with the
+   * camera off. Does nothing while joining or joined; a {@link leave} before
+   * it finishes stops it where it is.
+   */
   join = async (name: string) => {
     if (this.phase === "joining" || this.phase === "joined") return;
     const attempt = ++this.#attempt;
@@ -171,6 +199,7 @@ export class Call {
     await this.#lettingGo;
   };
 
+  /** Mute or unmute. A failure leaves the call up and is said in {@link notice}. */
   toggleMicrophone = async () => {
     const stream = this.#stream;
     if (!stream) return;
@@ -185,6 +214,7 @@ export class Call {
     this.#seen();
   };
 
+  /** Start or stop the camera. A failure leaves the call up and is said in {@link notice}. */
   toggleCamera = async () => {
     const stream = this.#stream;
     if (!stream) return;
@@ -267,6 +297,7 @@ export class Call {
 // `zoom.harness.ts`.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
+  audioThatWillNotStart,
   comingAndGoing,
   endedByZoom,
   joining,
@@ -349,6 +380,18 @@ declare namespace VideoCall {
     Invoke<typeof microphoneAndCamera, []>,
     "=",
     { unmuted: true; muted: false; cameraOn: true; seenWithVideo: true; cameraOff: false }
+  >;
+
+  /** audio that will not start leaves the call up, muted, and says why */
+  export type AudioThatWillNotStart = Expect<
+    Invoke<typeof audioThatWillNotStart, []>,
+    "=",
+    {
+      phase: "joined";
+      notice: "Audio could not start: Microphone permission denied";
+      people: ["Ada (you)"];
+      microphone: false;
+    }
   >;
 
   /** a video is drawn into its player while the player is on the page */
