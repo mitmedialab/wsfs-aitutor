@@ -15,6 +15,7 @@
 import type { ChatStatus } from "../components/ai-elements/prompt-input";
 import type { Attaching, Id, Turn as Told, Workspace } from "../wsfs/";
 import type { BoardShown, DocumentShown } from "../wsfs/contract";
+import { standing } from "./instructions";
 import { carryOut, type ToolAnswer } from "./tools";
 
 /**
@@ -215,7 +216,7 @@ export class Conversation {
     try {
       const { message, token } = await workspace.tutor.ask({
         ...(named === undefined ? {} : { message: named }),
-        system,
+        system: standing(system),
         text: asked,
         /**
          * Which model answers this one, when the caller has an opinion.
