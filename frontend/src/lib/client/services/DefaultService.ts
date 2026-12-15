@@ -7,6 +7,7 @@ import type { Asked } from '../models/Asked';
 import type { Asking } from '../models/Asking';
 import type { Clearing } from '../models/Clearing';
 import type { CollaborationToken } from '../models/CollaborationToken';
+import type { ConnectContext } from '../models/ConnectContext';
 import type { CourseEventEntry } from '../models/CourseEventEntry';
 import type { Create } from '../models/Create';
 import type { Delete } from '../models/Delete';
@@ -17,6 +18,8 @@ import type { History } from '../models/History';
 import type { InitializeRequest } from '../models/InitializeRequest';
 import type { InitializeResponse } from '../models/InitializeResponse';
 import type { LoginProviders } from '../models/LoginProviders';
+import type { LtiOverview } from '../models/LtiOverview';
+import type { LtiPlatformEntry } from '../models/LtiPlatformEntry';
 import type { Move } from '../models/Move';
 import type { Placed } from '../models/Placed';
 import type { PlacementRequest } from '../models/PlacementRequest';
@@ -881,6 +884,105 @@ export class DefaultService {
                 'course_event_id': courseEventId,
                 'autoconnect': autoconnect,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Overview
+     * @returns LtiOverview Successful Response
+     * @throws ApiError
+     */
+    public static adminLti({
+        autoconnect,
+    }: {
+        autoconnect?: any,
+    }): CancelablePromise<LtiOverview> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/admin/lti',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Save Platform
+     * Register a platform, or change one (with `id`).
+     * @returns LtiPlatformEntry Successful Response
+     * @throws ApiError
+     */
+    public static adminLtiPlatformSave({
+        requestBody,
+        autoconnect,
+    }: {
+        requestBody: LtiPlatformEntry,
+        autoconnect?: any,
+    }): CancelablePromise<LtiPlatformEntry> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/admin/lti/platform',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Delete Platform
+     * Unregister a platform. Its launches stop working; the accounts its
+     * launches made stay, with their work.
+     * @returns void
+     * @throws ApiError
+     */
+    public static adminLtiPlatformDelete({
+        id,
+        autoconnect,
+    }: {
+        id: string,
+        autoconnect?: any,
+    }): CancelablePromise<void> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/admin/lti/platform',
+            query: {
+                'id': id,
+                'autoconnect': autoconnect,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Connect Context
+     * Connect a platform's course to a course here, or disconnect it.
+     * @returns void
+     * @throws ApiError
+     */
+    public static adminLtiContextConnect({
+        requestBody,
+        autoconnect,
+    }: {
+        requestBody: ConnectContext,
+        autoconnect?: any,
+    }): CancelablePromise<void> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/admin/lti/context',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

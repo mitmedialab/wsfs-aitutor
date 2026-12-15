@@ -25,6 +25,11 @@ if [ "$COLLABORATION" = y-sweet ]; then
     [ -n "$Y_SWEET_CONNECTION_STRING" ] && export Y_SWEET_CONNECTION_STRING
 fi
 
+# WHERE A LAUNCH FROM A COURSE LANDS (see LTI.md): the compose file's default
+# unless set.
+LTI_TOOL_URL="$(setting LTI_TOOL_URL)"
+[ -n "$LTI_TOOL_URL" ] && export LTI_TOOL_URL
+
 docker compose -f "$DOCKER_DIR/dev.compose.yml" --profile y-sweet down
 
 docker compose -f "$DOCKER_DIR/dev.compose.yml" up --build "${services[@]}"
