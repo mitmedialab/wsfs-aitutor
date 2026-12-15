@@ -177,6 +177,33 @@ same names. Neither was taken from it: both are the owner's own, already here.
   has no version tag later than `v0.1.2`, only `main` and `latest`. `@y-sweet/client`
   is 0.9.1. Its debugger link is turned off, because it would send the room's token to
   a third-party site.
+- **Rooms have a generation, so a change of service can be done safely** (added after
+  the extraction; not in the source). Changing `COLLABORATION` on a used database
+  breaks the files opened before the change: saves answer 500, or typing is lost.
+  Clearing the rooms by hand isn't enough either. In Chromium, a browser that had
+  used Liveblocks came back after a switch to `none` and merged its IndexedDB copy of
+  the old room into the new one, and the file held its whole text twice.
+  - `wsfs_rooms_generation` (one row) names the current generation and the service
+    its rooms are in.
+  - `python -m wsfs.collaboration.generation reset` forgets every room and starts a
+    new generation. Browsers name their copies after the generation (the first
+    generation is empty, so existing copies keep their names), so an old copy is
+    never opened.
+  - `... generation check` lists rooms holding typing their file never got.
+  - A start under another service than the rooms are in is refused while there
+    are rooms.
+  - `COLLABORATION.md`, "Changing service", has the steps.
+  - Checked in Chromium, Liveblocks to `none`, one kept profile:
+    - Starting under `none` without a reset was refused, with the message.
+    - `check` read the room from Liveblocks and found nothing unsaved; `reset` then
+      forgot it.
+    - The returning browser opened `main.py` with its marker once and 10 lines,
+      and the stored file matched. Its old copy was still there under the old
+      name, unread.
+  - **Still true: the new service must not already hold these files' rooms.**
+    Switching back to Liveblocks, whose project still held the old room, put the
+    text in twice. Naming the service's rooms after the generation too would end
+    that; it isn't done.
 
 ### Editors and add-ons (sections 6 and 7)
 
