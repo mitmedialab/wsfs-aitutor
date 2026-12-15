@@ -5,7 +5,6 @@ from database.models.course_enrollment import CourseEnrollment
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.models.file_system import StarterFile
-from utils.common import filter_none
 from database.root import db
 
 
@@ -143,14 +142,17 @@ async def populate_for_development():
             for i, event in enumerate(course_events)
         ]
 
-        workspace_subscriptions = filter_none(
-            [
-                await WorkspaceSubscription(
-                    workspace_id=workspace.id, user_id=workspace.user_id
-                ).try_create(session)
-                for workspace in workspaces
-            ]
-        )
+        # One subscription per owner, however often this runs: nothing makes
+        # (workspace, user) unique, and a second row makes the workspace's
+        # own lookup find two.
+        for workspace in workspaces:
+            await WorkspaceSubscription(
+                workspace_id=workspace.id, user_id=workspace.user_id
+            ).get_or_create(
+                session,
+                lambda cls: cls.workspace_id == workspace.id,
+                lambda cls: cls.user_id == workspace.user_id,
+            )
 
         # enroll admin in all courses
         admin_user = (
