@@ -5,6 +5,8 @@
 import type { Answering } from '../models/Answering';
 import type { Asked } from '../models/Asked';
 import type { Asking } from '../models/Asking';
+import type { CallAvailable } from '../models/CallAvailable';
+import type { CallToken } from '../models/CallToken';
 import type { Clearing } from '../models/Clearing';
 import type { CollaborationToken } from '../models/CollaborationToken';
 import type { CourseEventEntry } from '../models/CourseEventEntry';
@@ -879,6 +881,43 @@ export class DefaultService {
             url: '/admin/fs/starter_files',
             query: {
                 'course_event_id': courseEventId,
+                'autoconnect': autoconnect,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Call Available
+     * Whether calls are configured, so the workspace can offer one or not.
+     * @returns CallAvailable Successful Response
+     * @throws ApiError
+     */
+    public static callAvailable(): CancelablePromise<CallAvailable> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/call/available',
+        });
+    }
+    /**
+     * Call Token
+     * What the browser needs to join the call of `workspace` (its encoded id).
+     * @returns CallToken Successful Response
+     * @throws ApiError
+     */
+    public static callToken({
+        workspace,
+        autoconnect,
+    }: {
+        workspace: string,
+        autoconnect?: any,
+    }): CancelablePromise<CallToken> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/call/token',
+            query: {
+                'workspace': workspace,
                 'autoconnect': autoconnect,
             },
             errors: {
