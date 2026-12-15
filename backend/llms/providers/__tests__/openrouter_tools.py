@@ -289,3 +289,18 @@ async def test_the_last_round_may_offer_no_tools_after_using_some(monkeypatch):
     )
     assert "tools" not in vendor.last
     assert vendor.last["messages"][-1] == {"role": "tool", "tool_call_id": "call_8a07", "content": "sunny"}
+
+
+async def test_a_call_streamed_without_an_id_is_given_one(monkeypatch):
+    """Not every host behind OpenRouter names its calls; a call still needs an
+    id for its result to answer, the same in the call and in the turn."""
+    nameless = [
+        chunk({"tool_calls": [{"index": 0, "type": "function", "function": {"name": "weather", "arguments": '{"city": "Oslo"}'}}]}),
+        chunk({}, finish="tool_calls"),
+    ]
+    install(monkeypatch, openrouter, Vendor(nameless))
+    got = await events(OpenRouterProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
+
+    [call] = of_type(got, "tool_call")
+    [turn] = of_type(got, "turn")
+    assert call.id and turn["tool_calls"][0]["id"] == call.id

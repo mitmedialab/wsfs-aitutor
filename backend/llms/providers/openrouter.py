@@ -24,6 +24,7 @@ import json
 import os
 from pydantic import BaseModel
 from typing import Any, Literal, Sequence
+import uuid
 
 load_dotenv()
 api_key = os.getenv("OPENROUTER_API_KEY")
@@ -150,7 +151,12 @@ class ToolCallCollector:
 
     def finish(self) -> list[Any]:
         calls = [
-            ToolCall(id=call["id"], name=call["name"], input=call_arguments(call["arguments"]))
+            ToolCall(
+                # Not every host behind OpenRouter names its calls.
+                id=call["id"] or f"call_{uuid.uuid4().hex}",
+                name=call["name"],
+                input=call_arguments(call["arguments"]),
+            )
             for _, call in sorted(self.calls.items())
         ]
         turn: dict[str, Any] = {"role": "assistant", "content": self.text}
