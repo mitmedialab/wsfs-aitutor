@@ -30,7 +30,6 @@ import type { RoomStanding } from '../models/RoomStanding';
 import type { RoomStored } from '../models/RoomStored';
 import type { routes__admin__course__CreateCourse__Request } from '../models/routes__admin__course__CreateCourse__Request';
 import type { routes__admin__course__CreateCourse__Response } from '../models/routes__admin__course__CreateCourse__Response';
-import type { routes__admin__course__Enroll__Request } from '../models/routes__admin__course__Enroll__Request';
 import type { routes__admin__course__ListCourses__Response } from '../models/routes__admin__course__ListCourses__Response';
 import type { routes__admin__course_event__AssociateCourseEvent__Request } from '../models/routes__admin__course_event__AssociateCourseEvent__Request';
 import type { routes__admin__course_event__BatchCourseEventBlock__Request } from '../models/routes__admin__course_event__BatchCourseEventBlock__Request';
@@ -53,13 +52,11 @@ import type { routes__workspace__endpoints__CreateWorkspace__Response } from '..
 import type { routes__workspace__endpoints__DefaultWorkspaceForCourseEvent__Response } from '../models/routes__workspace__endpoints__DefaultWorkspaceForCourseEvent__Response';
 import type { routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response } from '../models/routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response';
 import type { routes__workspace__endpoints__GetWorkspace__Response } from '../models/routes__workspace__endpoints__GetWorkspace__Response';
-import type { routes__workspace__endpoints__GetWorkspaceParent__Response } from '../models/routes__workspace__endpoints__GetWorkspaceParent__Response';
 import type { routes__workspace__endpoints__SetWorkspaceReadonly__Request } from '../models/routes__workspace__endpoints__SetWorkspaceReadonly__Request';
 import type { routes__workspace__endpoints__ShareWorkspace__Request } from '../models/routes__workspace__endpoints__ShareWorkspace__Request';
 import type { routes__workspace__endpoints__Subscribed__Response } from '../models/routes__workspace__endpoints__Subscribed__Response';
 import type { routes__workspace__endpoints__SubscribeToWorkspace__Request } from '../models/routes__workspace__endpoints__SubscribeToWorkspace__Request';
 import type { routes__workspace__endpoints__SubscribeToWorkspace__Response } from '../models/routes__workspace__endpoints__SubscribeToWorkspace__Response';
-import type { routes__workspace__endpoints__WorkspacesForEvent__Response } from '../models/routes__workspace__endpoints__WorkspacesForEvent__Response';
 import type { SetConfigRequest } from '../models/SetConfigRequest';
 import type { Snapshot } from '../models/Snapshot';
 import type { SnapshotTaken } from '../models/SnapshotTaken';
@@ -375,31 +372,6 @@ export class DefaultService {
             query: {
                 'autoconnect': autoconnect,
             },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Enroll In Course
-     * @returns any Successful Response
-     * @throws ApiError
-     */
-    public static courseEnroll({
-        requestBody,
-        autoconnect,
-    }: {
-        requestBody: routes__admin__course__Enroll__Request,
-        autoconnect?: any,
-    }): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/admin/course/enroll',
-            query: {
-                'autoconnect': autoconnect,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },
@@ -1049,30 +1021,6 @@ export class DefaultService {
         });
     }
     /**
-     * Get Workspaces For Event
-     * @returns routes__workspace__endpoints__WorkspacesForEvent__Response Successful Response
-     * @throws ApiError
-     */
-    public static workspacesForEvent({
-        eventId,
-        autoconnect,
-    }: {
-        eventId: string,
-        autoconnect?: any,
-    }): CancelablePromise<routes__workspace__endpoints__WorkspacesForEvent__Response> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/workspace/for-event',
-            query: {
-                'event_id': eventId,
-                'autoconnect': autoconnect,
-            },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
      * Get Workspace
      * @returns routes__workspace__endpoints__GetWorkspace__Response Successful Response
      * @throws ApiError
@@ -1166,30 +1114,6 @@ export class DefaultService {
             },
             body: requestBody,
             mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Getcourseeventparent
-     * @returns routes__workspace__endpoints__GetWorkspaceParent__Response Successful Response
-     * @throws ApiError
-     */
-    public static workspaceParent({
-        workspaceId,
-        autoconnect,
-    }: {
-        workspaceId: string,
-        autoconnect?: any,
-    }): CancelablePromise<routes__workspace__endpoints__GetWorkspaceParent__Response> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/workspace/parent',
-            query: {
-                'workspace_id': workspaceId,
-                'autoconnect': autoconnect,
-            },
             errors: {
                 422: `Validation Error`,
             },

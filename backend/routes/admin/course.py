@@ -1,8 +1,7 @@
 from database.models.course import Course
-from database.models.course_enrollment import CourseEnrollment
 from routes.admin.auth import admin_prefix
 from routes.dependencies import DBSessionDependency, AdminUserIDDependency
-from utils.base58 import encode_uuid, decode_uuid
+from utils.base58 import encode_uuid
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -58,26 +57,3 @@ async def list_courses(
             for course in courses
         ]
     )
-
-
-class Enroll:
-    class Request(BaseModel):
-        user_id: str
-        course_id: str
-
-    class Response(BaseModel):
-        id: str
-
-
-@router.post("/course/enroll", operation_id="course.enroll")
-async def enroll_in_course(
-    request: Enroll.Request, db: DBSessionDependency, user_id: AdminUserIDDependency
-):
-    course_id = decode_uuid(request.course_id)
-    user_id = decode_uuid(request.user_id)
-    enrollment = await CourseEnrollment(
-        course_id=course_id, user_id=user_id
-    ).get_or_create(
-        db, lambda cls: cls.course_id == course_id, lambda cls: cls.user_id == user_id
-    )
-    return Enroll.Response(id=encode_uuid(enrollment.id))

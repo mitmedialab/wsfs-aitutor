@@ -9,7 +9,6 @@ from database.models.user import User
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
 from routes.dependencies import DBSessionDependency, UserIDDependency
-from routes.course_event import event_to_entry, CourseEventEntry
 from llms.tutor.deployed import TUTOR
 from utils.base58 import encode_uuid, decode_uuid
 from uuid import UUID
@@ -74,46 +73,6 @@ def tutor_settings_for(forced: str | None = None) -> TutorSettings:
         return _running(forced)
 
     return _running(TUTOR.model)
-
-
-class WorkspacesForEvent:
-    class Request(BaseModel):
-        event_id: str
-
-    class Response(BaseModel):
-        class Entry(BaseModel):
-            id: str
-            name: str
-            shared: bool
-
-        workspaces: list[Entry]
-
-
-@router.get("/for-event", operation_id="workspaces.for_event")
-async def get_workspaces_for_event(
-    request: WorkspacesForEvent.Request = Depends(),
-    *,
-    db_session: DBSessionDependency,
-    user_id: UserIDDependency,
-) -> WorkspacesForEvent.Response:
-    query = (
-        select(Workspace.id, Workspace.shared, Workspace.name)
-        .join(WorkspaceSubscription, WorkspaceSubscription.MatchToWorkspace())
-        .join(CourseEvent, Workspace.MatchToCourseEvent())
-        .where(CourseEvent.id == decode_uuid(request.event_id))
-        .where(WorkspaceSubscription.user_id == user_id)
-    )
-    result = await db_session.exec(query)
-
-    response = WorkspacesForEvent.Response(workspaces=[])
-    for id, shared, name in result.all():
-        response.workspaces.append(
-            WorkspacesForEvent.Response.Entry(
-                id=encode_uuid(id), shared=shared, name=name
-            )
-        )
-
-    return response
 
 
 class GetWorkspace:
@@ -382,39 +341,6 @@ async def share_workspace(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found."
             )
         await workspace.share(db_session)
-
-
-class GetWorkspaceParent:
-    class Request(BaseModel):
-        workspace_id: str
-
-    class Response(CourseEventEntry):
-        pass
-
-
-@router.get("/parent", operation_id="workspace.parent")
-async def getCourseEventParent(
-    request: GetWorkspaceParent.Request = Depends(),
-    *,
-    db_session: DBSessionDependency,
-    user_id: UserIDDependency,
-) -> GetWorkspaceParent.Response:
-    workspace_id = decode_uuid(request.workspace_id)
-    event = (
-        await db_session.exec(
-            select(CourseEvent)
-            .join(Workspace, Workspace.MatchToCourseEvent())
-            .where(Workspace.id == workspace_id)
-        )
-    ).one_or_none()
-    if event is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Course event parent not found.",
-        )
-
-    is_student = await User.Is_Role(db_session, user_id, "student")
-    return GetWorkspaceParent.Response(**event_to_entry(event, is_student).model_dump())
 
 
 class DefaultWorkspaceForCourseEvent:
