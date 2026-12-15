@@ -3,7 +3,7 @@
 A second copy of a contract does not stay a copy. There was one, written as
 TypeScript beside the architecture notes, and by the time anybody checked it
 disagreed with this file about what a draft was. The client's types are
-GENERATED from this one (`release/frontend/generate.py`), so the two cannot
+GENERATED from this one (`wsfs/generate_client.py`), so the two cannot
 drift without the build saying so.
 
 Identity is client-minted throughout. A transaction id is chosen by the client
@@ -32,6 +32,8 @@ from .models import Type
 
 
 class Operation(str, enum.Enum):
+    """What a submitted request does: its `op`."""
+
     CREATE = "create"
     DELETE = "delete"
     RENAME = "rename"
@@ -43,11 +45,15 @@ class Operation(str, enum.Enum):
 
 
 class Kind(str, enum.Enum):
+    """What a file's content is: text, or the bytes of a blob."""
+
     TEXT = "text"
     BINARY = "binary"
 
 
 class Event(str, enum.Enum):
+    """What changed, in a stream event: which property of an entry."""
+
     CREATE = "create"
     NAME = "name"
     PARENT = "parent"
@@ -86,6 +92,8 @@ Berlin in summer is +120, Los Angeles is -420."""
 
 
 class Transacted(BaseModel):
+    """What every submitted request carries: its transaction, and its entry."""
+
     transaction: UUID
     """Client-minted. Becomes the primary key of the row this applies, and the
     CAS token the next mutation of that property must present.
@@ -116,14 +124,20 @@ class Transacted(BaseModel):
 
 
 class TextBody(BaseModel):
+    """A file's content as text."""
+
     type: Literal[Kind.TEXT] = Kind.TEXT
     content: str
 
 
 class BinaryBody(BaseModel):
+    """A file's content as a blob, uploaded first and named by its hash."""
+
     type: Literal[Kind.BINARY] = Kind.BINARY
     hash: str
+    """The blob's sha256, in hex."""
     size: int
+    """In bytes."""
     mime: str
 
 
@@ -131,6 +145,11 @@ Body = Annotated[TextBody | BinaryBody, Field(discriminator="type")]
 
 
 class Create(Transacted):
+    """Make a file or a folder, with the id the client minted for it.
+
+    The transaction is also the new entry's first version of every property.
+    """
+
     op: Literal[Operation.CREATE] = Operation.CREATE
     type: Type
     name: EntryName
@@ -150,18 +169,24 @@ class Create(Transacted):
 
     @model_validator(mode="after")
     def content_belongs_to_files(self) -> "Create":
+        """A file has content and a folder none; anything else fails validation."""
         if (self.content is None) is (self.type is Type.FILE):
             raise ValueError("a file is created with content, a folder without")
         return self
 
 
 class Rename(Transacted):
+    """Give an entry a new name, if its name is still `name_version`."""
+
     op: Literal[Operation.RENAME] = Operation.RENAME
     name: EntryName
     name_version: UUID
 
 
 class Reparent(Transacted):
+    """Put an entry in another folder (None: the workspace's top level), if
+    its parent is still `parent_version`."""
+
     op: Literal[Operation.REPARENT] = Operation.REPARENT
     parent: UUID | None = None
     parent_version: UUID
@@ -183,6 +208,8 @@ class Seen(BaseModel):
 
 
 class Delete(Transacted):
+    """Delete an entry, if it is still the one `seen` describes."""
+
     op: Literal[Operation.DELETE] = Operation.DELETE
     seen: Seen
 
@@ -204,6 +231,8 @@ class Move(Transacted):
 
 
 class Write(Transacted):
+    """Store new content for a file, if its content is still `content_version`."""
+
     op: Literal[Operation.WRITE] = Operation.WRITE
     content_version: UUID
     """Never null: a file is born with content, so there is always a token to
@@ -307,6 +336,9 @@ no longer online-only, because the client already knows the id."""
 
 
 class Acknowledged(BaseModel):
+    """The request was applied, or had been already: a retry is answered the
+    same way. Any events it causes follow on the stream; a `draft` causes none."""
+
     rejected: Literal[False] = False
 
     draft: bool = False
@@ -321,6 +353,9 @@ class Acknowledged(BaseModel):
 
 
 class Rejected(BaseModel):
+    """The request was refused, and changed no entry. `reason` is one of
+    `Refusal`'s when a client may have to route on it."""
+
     rejected: Literal[True] = True
     reason: str
     version: UUID | None = None

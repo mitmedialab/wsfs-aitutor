@@ -1,3 +1,8 @@
+"""The blob stores keep the `Blobs` promises: bytes named by their sha256,
+a store that refuses a name that does not match, and a missing blob read as
+`FileNotFoundError`, on disk and in S3 (against a fake boto3 client).
+"""
+
 import hashlib
 from pathlib import Path
 

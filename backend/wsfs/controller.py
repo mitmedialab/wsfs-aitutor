@@ -33,20 +33,30 @@ from database.root import Database
 
 T = TypeVar("T")
 
-# fn owns its own db session, commits inside, and returns its result plus the
-# events that commit produced.
 SubmitFn = Callable[[], Awaitable[tuple[T, list[Emitted]]]]
+"""One unit of work for `WorkspaceController.submit`. It opens its own
+session, commits inside, and returns its result and the events that commit
+produced."""
 
 
 @final
 class WorkspaceController:
+    """One workspace's writer: runs its writes one at a time, and hands each
+    one's events to every stream open on it. Got from `ControllerRegistry`."""
+
     def __init__(self, workspace_id: UUID, positions: Positions) -> None:
         self.workspace_id = workspace_id
         self.positions = positions
+        """The workspace's position counter, which `service.approve` takes from."""
         self._serial = asyncio.Lock()  # the queue: one write at a time
         self.streams: set[asyncio.Queue[Emitted]] = set()
+        """The queue of each open stream on this workspace."""
 
     async def submit(self, fn: SubmitFn[T]) -> T:
+        """Run `fn` once every write before it has finished, then give its
+        events to every stream, in commit order, before the next write
+        starts. Answers what `fn` answers; raises what it raises, and then
+        gives no events."""
         async with self._serial:
             result, events = await fn()
             # Fan out inside the lock, so stream queues observe events in
@@ -102,6 +112,8 @@ class ControllerRegistry:
     async def acquire_stream(
         self, workspace_id: UUID, queue: asyncio.Queue[Emitted]
     ) -> WorkspaceController:
+        """Open a stream on this workspace: `queue` gets every event committed
+        from now on. Pair with `release_stream`."""
         controller = await self._enter(workspace_id)
         async with self._lock:
             controller.streams.add(queue)
@@ -110,6 +122,8 @@ class ControllerRegistry:
     async def release_stream(
         self, workspace_id: UUID, queue: asyncio.Queue[Emitted]
     ) -> None:
+        """Close a stream `acquire_stream` opened. The controller retires
+        `grace_seconds` after nothing holds it."""
         async with self._lock:
             controller = self._controllers.get(workspace_id)
             if controller is not None:
@@ -216,6 +230,7 @@ class ControllerRegistry:
             )
 
     async def shutdown(self) -> None:
+        """Retire every controller now, without waiting out the grace."""
         async with self._lock:
             for pending in self._pending.values():
                 _ = pending.cancel()
@@ -226,7 +241,9 @@ class ControllerRegistry:
     # -- introspection (tests, ops) ------------------------------------------
 
     def live(self, workspace_id: UUID) -> WorkspaceController | None:
+        """The workspace's controller, if one is alive."""
         return self._controllers.get(workspace_id)
 
     def count(self, workspace_id: UUID) -> int:
+        """How many submissions and streams hold the workspace's controller."""
         return self._counts.get(workspace_id, 0)
