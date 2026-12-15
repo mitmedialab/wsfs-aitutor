@@ -1,5 +1,16 @@
-from ..common import Usage
-from .base import Provider, GetPydanticStream
+from ..common import Msg, Usage
+from .base import (
+    Event,
+    GetPydanticStream,
+    GetTextStream,
+    Provider,
+    Tool,
+    ToolCall,
+    call_arguments,
+    openai_tool_call,
+    uses_tools,
+)
+from .msg_content import Part, extract_text, normalize_parts
 
 from dotenv import load_dotenv
 import instructor
@@ -9,8 +20,9 @@ from pydantic import BaseModel
 
 from dataclasses import dataclass
 import functools
+import json
 import os
-from typing import Any, Literal
+from typing import Any, Literal, Sequence
 
 load_dotenv()
 api_key = os.getenv("OPENAI_API_KEY")
@@ -79,6 +91,197 @@ def _arguments_from_metadata(
     return args
 
 
+# -- tools: the Responses API --------------------------------------------------------
+#
+# WHY A SECOND API FOR TOOLS. Chat Completions refuses function tools from a
+# current model that is asked to reason -- gpt-5.6 answers "Function tools
+# with reasoning_effort are not supported ... use /v1/responses or set
+# reasoning_effort to 'none'" -- and the tutor offers every thinking level
+# with tools. So a conversation with tools in it goes to the Responses API,
+# and one without stays on Chat Completions exactly as it always was.
+#
+# STATELESS, LIKE EVERY OTHER PROVIDER HERE: `store=False`, so nothing is kept
+# at OpenAI between rounds, and the model's reasoning comes back encrypted
+# (`reasoning.encrypted_content`) inside the turn, to be sent back with it.
+
+
+def response_tools(tools: Sequence[Tool]) -> list[dict[str, Any]]:
+    """Ours, as the Responses API takes them -- flat, and NOT STRICT: strict is
+    this API's default, and it would refuse any schema with an optional
+    property, which is most of ours."""
+    return [
+        {
+            "type": "function",
+            "name": tool.name,
+            "description": tool.description,
+            "parameters": tool.input_schema,
+            "strict": False,
+        }
+        for tool in tools
+    ]
+
+
+def response_input(messages: Sequence[Msg]) -> list[dict[str, Any]]:
+    """The conversation as the Responses API's input items.
+
+    The messages are OpenAI's chat messages, as everywhere in this package:
+
+      * System, developer and user messages keep their roles; parts become
+        `input_text` and `input_image`.
+      * An assistant message that carries `openai_output` -- the items this
+        API itself produced (see `ResponseCollector`) -- goes back as exactly
+        those: its reasoning, encrypted, then its text and calls. One without
+        (another provider's turn) is rebuilt from its text and `tool_calls`
+        as a message and `function_call` items.
+      * Each `tool` message becomes a `function_call_output` for its call's
+        `call_id`: its text, or its text and pictures as parts. There is no
+        error flag; a result that failed says so in its text.
+    """
+    items: list[dict[str, Any]] = []
+    for message in messages:
+        role = message.get("role")
+        content = message.get("content")
+        if role == "tool":
+            text = extract_text(content) or "(nothing)"
+            if message.get("is_error"):
+                text = f"ERROR: {text}"
+            pictures = [_input_part(part) for part in normalize_parts(content)]
+            pictures = [part for part in pictures if part["type"] == "input_image"]
+            items.append(
+                {
+                    "type": "function_call_output",
+                    "call_id": message.get("tool_call_id"),
+                    "output": [{"type": "input_text", "text": text}, *pictures] if pictures else text,
+                }
+            )
+            continue
+        if role == "assistant":
+            native = message.get("openai_output")
+            if native:
+                items.extend(native)
+                continue
+            text = extract_text(content)
+            if text:
+                items.append({"role": "assistant", "content": text})
+            for call in message.get("tool_calls") or []:
+                function = call.get("function", {})
+                arguments = function.get("arguments")
+                items.append(
+                    {
+                        "type": "function_call",
+                        "call_id": call.get("id"),
+                        "name": function.get("name"),
+                        "arguments": arguments if isinstance(arguments, str) else json.dumps(arguments or {}),
+                    }
+                )
+            continue
+        if isinstance(content, str):
+            if content:
+                items.append({"role": role, "content": content})
+            continue
+        parts = [_input_part(part) for part in normalize_parts(content)]
+        if parts:
+            items.append({"role": role, "content": parts})
+    return items
+
+
+def _input_part(part: Any) -> dict[str, Any]:
+    if isinstance(part, Part.DataImage):
+        return {"type": "input_image", "image_url": f"data:{part.media_type};base64,{part.data_base64}"}
+    if isinstance(part, Part.UrlImage):
+        return {"type": "input_image", "image_url": part.url}
+    return {"type": "input_text", "text": part.text}
+
+
+class ResponseCollector:
+    """The calls and the turn, from a Responses API stream.
+
+    The model's output is a list of ITEMS -- reasoning, a message, function
+    calls -- each finished at its `response.output_item.done`. A
+    `function_call` item is a whole call then, its `call_id` the id a result
+    answers; it is yielded at once. At the end of the stream the turn is
+    yielded, every item in `openai_output` as it came, to go back verbatim:
+    the reasoning in it is what lets the model carry on where it left off.
+    """
+
+    def __init__(self) -> None:
+        self.text = ""
+        self.items: dict[int, dict[str, Any]] = {}
+        self.calls: list[ToolCall] = []
+
+    def __call__(self, event: Any) -> list[Any]:
+        kind = getattr(event, "type", None)
+        if kind == "response.output_text.delta":
+            self.text += event.delta
+            return []
+        if kind == "response.output_item.done":
+            item = event.item.model_dump(exclude_none=True)
+            self.items[event.output_index] = item
+            if item.get("type") != "function_call":
+                return []
+            call = ToolCall(
+                id=item["call_id"], name=item["name"], input=call_arguments(item.get("arguments", ""))
+            )
+            self.calls.append(call)
+            return [Event.ToolCall(type="tool_call", payload=call)]
+        return []
+
+    def finish(self) -> list[Any]:
+        turn: dict[str, Any] = {"role": "assistant", "content": self.text}
+        if self.calls:
+            turn["tool_calls"] = [openai_tool_call(call) for call in self.calls]
+        turn["openai_output"] = [self.items[index] for index in sorted(self.items)]
+        return [Event.Turn(type="turn", payload=turn)]
+
+
+def delta_content_from_event(event: Any) -> str | None:
+    """The text of a Responses API event: only `response.output_text.delta`
+    carries any. Errors are raised here, so that the stream ends in one."""
+    kind = getattr(event, "type", None)
+    if kind == "response.output_text.delta":
+        return event.delta or None
+    if kind == "error":
+        raise RuntimeError(f"OpenAI: {event.message}")
+    if kind == "response.failed":
+        error = getattr(event.response, "error", None)
+        raise RuntimeError(f"OpenAI: {getattr(error, 'message', None) or 'the response failed'}")
+    return None
+
+
+def usage_from_event(event: Any) -> Usage | None:
+    """The counts on the finished response."""
+    if getattr(event, "type", None) not in ("response.completed", "response.incomplete"):
+        return None
+    counted = getattr(event.response, "usage", None)
+    if counted is None:
+        return None
+    details = getattr(counted, "input_tokens_details", None)
+    return Usage(
+        input_tokens=counted.input_tokens,
+        output_tokens=counted.output_tokens,
+        cache_read_tokens=getattr(details, "cached_tokens", None),
+        cache_write_tokens=getattr(details, "cache_write_tokens", None),
+    )
+
+
+async def produce_response_events(request: "Provider.TextStream.Request"):
+    metadata = Provider.model_metadata(request, OpenAIProvider.ModelMetadata)
+    args: dict[str, Any] = {
+        "model": request.model,
+        "input": response_input(request.messages),
+        "stream": True,
+        "store": False,
+        "include": ["reasoning.encrypted_content"],
+    }
+    if request.tools:
+        args["tools"] = response_tools(request.tools)
+    if metadata is not None and metadata.reasoning_effort is not None:
+        args["reasoning"] = {"effort": metadata.reasoning_effort}
+    if metadata is not None and metadata.max_completion_tokens is not None:
+        args["max_output_tokens"] = metadata.max_completion_tokens
+    return await client().responses.create(**args)
+
+
 async def produce_raw_chunks(request: "Provider.TextStream.Request"):
     return await client().chat.completions.create(
         model=request.model,
@@ -136,16 +339,31 @@ class OpenAIProvider(Provider):
         that does not exist.
         """
 
-    async def try_prepare_text_stream(self, request):
+    async def try_prepare_text_stream(self, request) -> GetTextStream | None:
+        """Chat Completions, streamed, exactly as it always was -- unless the
+        conversation has tools in it, offered or already used. Then the
+        Responses API, which takes them at every reasoning effort (see
+        `response_input` for how the turn and results go back, and
+        `ResponseCollector` for how calls come out)."""
         if not self.serves(request.model):
             return None
 
         async def stream():
+            if not request.tools and not uses_tools(request.messages):
+                return Provider.TextStream.FromChunks(
+                    request,
+                    raw_chunk_producer=produce_raw_chunks,
+                    delta_content_from_chunk=delta_content_from_chunk,
+                    usage_from_chunk=usage_from_chunk,
+                )
+            collector = ResponseCollector() if request.tools else None
             return Provider.TextStream.FromChunks(
                 request,
-                raw_chunk_producer=produce_raw_chunks,
-                delta_content_from_chunk=delta_content_from_chunk,
-                usage_from_chunk=usage_from_chunk,
+                raw_chunk_producer=produce_response_events,
+                delta_content_from_chunk=delta_content_from_event,
+                usage_from_chunk=usage_from_event,
+                events_from_chunk=collector,
+                events_at_end=collector.finish if collector else None,
             )
 
         return stream
