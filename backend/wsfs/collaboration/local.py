@@ -14,10 +14,29 @@ the keeper would then trust an empty room or seed it a second time.
 
 EACH CHANGE UNDER THE ROW'S LOCK: read, merge with pycrdt, write back, in one
 transaction. Two requests (or two workers) sending at once both land.
+
+TOLD, NOT POLLED. A browser holds one `watch` open for all the rooms it has,
+and every write here -- a browser's, or the keeper's own (the tutor's edits, a
+restored version) -- wakes the watches on that room once it is committed. So
+somebody else's typing arrives as fast as it would over a socket, and a tab
+that saves half a second after its own last keystroke has heard the other
+person's by then. What a watch answers is a room's VERSION, not its content:
+the browser reads the room as before, and a version is only "something changed
+since you last looked".
+
+IN THE PROCESS, deliberately, unlike the rooms themselves: a version that a
+restart forgets costs one extra read, because every version carries this
+process's epoch and a browser's last one then no longer matches. One process
+serves the app unless `WEB_CONCURRENCY` says otherwise; with several, a write
+in another process wakes nobody here, and the browser's slow poll is what
+brings it.
 """
 
 from __future__ import annotations
 
+import asyncio
+import secrets
+from collections.abc import Mapping
 from typing import Any, final
 
 from pycrdt import Doc
@@ -44,6 +63,45 @@ def _doc(document: bytes) -> Doc[Any]:
 class Local:
     def __init__(self, database: Database) -> None:
         self._database = database
+        self._epoch = secrets.token_hex(4)
+        self._writes: dict[str, int] = {}
+        """Writes per room since this process started: one int for each room
+        written, which is what `none` (development) can afford."""
+        self._watching: set[tuple[frozenset[str], asyncio.Future[None]]] = set()
+
+    def version(self, room: str) -> str:
+        """Changes with every write to the room, and with every restart."""
+        return f"{self._epoch}.{self._writes.get(room, 0)}"
+
+    def _written(self, room: str) -> None:
+        self._writes[room] = self._writes.get(room, 0) + 1
+        for rooms, woken in list(self._watching):
+            if room in rooms and not woken.done():
+                woken.set_result(None)
+
+    async def watch(self, seen: Mapping[str, str | None], wait: float) -> dict[str, str]:
+        """The rooms in `seen` whose version is no longer the one given, with
+        their versions now: at once if any is, otherwise as soon as one of
+        them is written, or nothing after `wait` seconds.
+
+        Holds no session while it waits; the writes it waits for open their
+        own."""
+
+        def changed() -> dict[str, str]:
+            now = {room: self.version(room) for room in seen}
+            return {room: version for room, version in now.items() if version != seen[room]}
+
+        already = changed()
+        if already or wait <= 0:
+            return already
+        woken: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        watching = (frozenset(seen), woken)
+        self._watching.add(watching)
+        try:
+            await asyncio.wait({woken}, timeout=wait)
+        finally:
+            self._watching.discard(watching)
+        return changed()
 
     async def create(self, room: str) -> None:
         async with self._database.session() as session:
@@ -80,6 +138,8 @@ class Local:
             held.document = doc.get_update()
             session.add(held)
             await session.commit()
+        # Once committed, so a watch it wakes reads what it was woken for.
+        self._written(room)
 
     async def since(self, room: str, state: bytes) -> tuple[bytes, bytes]:
         """What the room holds that a client at `state` (a Yjs state vector)

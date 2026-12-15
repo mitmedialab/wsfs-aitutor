@@ -6,11 +6,16 @@ behind them is `Local`: the database's own rooms.
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import time
 from uuid import uuid4
 
 from fastapi import status
 from pycrdt import Doc, Text
+from pytest import MonkeyPatch
+
+import routes.collaboration as collaboration
 
 import wsfs.models as wsfs
 from conftest import (
@@ -22,6 +27,8 @@ from conftest import (
 )
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
+from wsfs.backend import get_backend
+from wsfs.collaboration import InMemory
 from wsfs.models import Entry, Type
 
 
@@ -132,3 +139,152 @@ async def test_what_one_tab_sends_another_reads(
     # Garbage is refused, not merged.
     bad = await test_client.get(f"/collaboration/rooms/{room}?since=%%%", headers=asking)
     assert bad.status_code == 422
+
+
+# -- watching ----------------------------------------------------------------------
+
+
+def _typed(text: str) -> bytes:
+    doc = Doc()
+    doc["content"] = Text()
+    doc["content"] += text
+    return doc.get_update()
+
+
+async def _watch(test_client: TestClient, asking, rooms: dict[str, str | None]):
+    return await test_client.post("/collaboration/rooms/watch", json={"rooms": rooms}, headers=asking)
+
+
+async def test_a_watch_answers_at_once_for_what_it_has_not_heard_and_waits_otherwise(
+    monkeypatch: MonkeyPatch,
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    room = await _entry_of(test_session, test_workspace)
+    await _member(test_session, test_student, test_workspace)
+    asking = [test_student_header]
+    monkeypatch.setattr(collaboration, "WATCH_SECONDS", 0.3)
+
+    first = await _watch(test_client, asking, {room: None})
+    assert first.status_code == status.HTTP_200_OK, first.text
+    version = first.json()["rooms"][room]
+
+    # Nothing written since: it waits the whole time, then says nothing changed.
+    began = time.monotonic()
+    quiet = await _watch(test_client, asking, {room: version})
+    assert quiet.json() == {"rooms": {}}
+    assert time.monotonic() - began >= 0.3
+
+    # A version from before a restart (another epoch) is not this one.
+    assert (await _watch(test_client, asking, {room: "gone.0"})).json() == {"rooms": {room: version}}
+
+
+async def _woken_by(write, test_client: TestClient, asking, room: str, version: str):
+    """A watch held open, then `write`: how long the watch took to answer once
+    the write was done, and what it said."""
+    watching = asyncio.create_task(_watch(test_client, asking, {room: version}))
+    await asyncio.sleep(0.2)
+    assert not watching.done(), "it answered before anything was written"
+    await write()
+    wrote = time.monotonic()
+    answer = await asyncio.wait_for(watching, 5)
+    return time.monotonic() - wrote, answer.json()
+
+
+async def test_a_watch_wakes_when_a_tab_sends_and_when_the_keeper_writes(
+    monkeypatch: MonkeyPatch,
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    room = await _entry_of(test_session, test_workspace)
+    await _member(test_session, test_student, test_workspace)
+    asking = [test_student_header]
+    monkeypatch.setattr(collaboration, "WATCH_SECONDS", 20.0)
+    version = (await _watch(test_client, asking, {room: None})).json()["rooms"][room]
+
+    async def a_tab_sends():
+        sent = await test_client.post(
+            "/collaboration/rooms",
+            json={"room": room, "update": _b64(_typed("from a tab\n"))},
+            headers=asking,
+        )
+        assert sent.status_code == status.HTTP_200_OK, sent.text
+
+    took, answer = await _woken_by(a_tab_sends, test_client, asking, room, version)
+    assert took < 2, took
+    after_the_tab = answer["rooms"][room]
+    assert after_the_tab != version
+
+    # The tutor's edits and a restored version go through the keeper's service.
+    async def the_keeper_writes():
+        await get_backend().keeper.collaboration.send(room, _typed("from the server\n"))
+
+    took, answer = await _woken_by(the_keeper_writes, test_client, asking, room, after_the_tab)
+    assert took < 2, took
+    assert answer["rooms"][room] not in (version, after_the_tab)
+
+
+async def test_a_watch_is_woken_only_by_its_own_rooms(
+    monkeypatch: MonkeyPatch,
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    watched = await _entry_of(test_session, test_workspace)
+    other = await _entry_of(test_session, test_workspace)
+    await _member(test_session, test_student, test_workspace)
+    asking = [test_student_header]
+    monkeypatch.setattr(collaboration, "WATCH_SECONDS", 0.6)
+    both = (await _watch(test_client, asking, {watched: None, other: None})).json()["rooms"]
+    assert set(both) == {watched, other}
+
+    began = time.monotonic()
+    watching = asyncio.create_task(_watch(test_client, asking, {watched: both[watched]}))
+    await asyncio.sleep(0.1)
+    service = get_backend().keeper.collaboration
+    await service.create(other)
+    await service.send(other, _typed("elsewhere\n"))
+    assert (await watching).json() == {"rooms": {}}
+    assert time.monotonic() - began >= 0.6, "another room's write ended the watch early"
+
+
+async def test_only_somebody_in_the_workspace_may_watch_its_rooms(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    room = await _entry_of(test_session, test_workspace)
+    asking = [test_student_header]
+    assert (await _watch(test_client, asking, {room: None})).status_code == 403
+
+    await _member(test_session, test_student, test_workspace)
+    assert (await _watch(test_client, asking, {room: None})).status_code == 200
+    # One room that is not theirs refuses the lot, as does one that is no room.
+    for other in (str(uuid4()), "not-a-room"):
+        assert (await _watch(test_client, asking, {room: None, other: None})).status_code == 403, other
+    assert (await _watch(test_client, asking, {})).status_code == 422
+    assert (await test_client.post("/collaboration/rooms/watch", json={"rooms": {room: None}})).status_code in (401, 403)
+
+
+async def test_watching_is_for_none_only(
+    monkeypatch: MonkeyPatch,
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    room = await _entry_of(test_session, test_workspace)
+    await _member(test_session, test_student, test_workspace)
+    monkeypatch.setattr(get_backend().keeper, "_collaboration", InMemory())
+    assert (await _watch(test_client, [test_student_header], {room: None})).status_code == 404
