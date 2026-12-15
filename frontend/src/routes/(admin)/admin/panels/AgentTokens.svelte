@@ -322,3 +322,33 @@
     expect(root.querySelector("[data-issued]")).toBeNull();
   })}
 {/snippet}
+
+<!-- The history gets what was done, and never the token: the admin page keeps it in localStorage. -->
+{#snippet keepsTheTokenOutOfTheHistory(Panel: typeof Self, h: typeof harness, test: Test)}
+  {test(async ({ expect, user }) => {
+    const page = h.withHistory(Panel, h.fake().api);
+    try {
+      await h.sleep(10);
+      const form = page.root.querySelector("[data-issue-form]") as HTMLFormElement;
+      await user.type(form.querySelector('[name="name"]')!, "nightly checks");
+      await user.click(form.querySelector('button[type="submit"]')!);
+      await h.sleep(10);
+      expect(page.root.querySelector("[data-token-value]")?.textContent).toBe(h.TOKEN);
+
+      const button = (text: string) =>
+        [...page.root.querySelectorAll("button")].find((b) => b.textContent?.trim() === text)!;
+      await user.click(button("Revoke"));
+      await user.click(button("Revoke: it stops signing in"));
+      await h.sleep(10);
+
+      const kept = page.kept();
+      expect(kept).toContain("Agent token -- issue nightly checks");
+      expect(kept).toContain("Agent token -- revoke nightly checks");
+      expect(kept).not.toContain(h.TOKEN);
+      expect(kept).not.toContain("wsfs_agent_");
+      expect(page.root.querySelector("#jsontree")?.textContent).not.toContain(h.TOKEN);
+    } finally {
+      page.done();
+    }
+  })}
+{/snippet}

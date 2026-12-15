@@ -2,7 +2,10 @@
  * A server for `AgentTokens.svelte`'s tests: the admin routes' answers, kept
  * in memory, and every call recorded.
  */
+import { flushSync, mount, unmount, type Component } from "svelte";
 import type { AgentTokenEntry, AgentTokens, IssueAgentToken } from "$lib/client";
+import { addHistoryContextKey, type AddHistory } from "..";
+import History from "../History.svelte";
 import type { Api } from "./AgentTokens.svelte";
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -55,4 +58,37 @@ export const fake = (start: Partial<AgentTokens> = {}, refuse?: (call: Call) => 
       }),
   };
   return { api, calls, state };
+};
+
+/** Where `History.svelte` keeps what it is given, across visits. */
+export const KEPT = "admin-history";
+
+/**
+ * The panel as the admin page has it: beside the real `History`, and given
+ * its `addHistory` the way `PanelViewer` gives it, in the context. What the
+ * history is given then lands in localStorage, which `kept` reads.
+ */
+export const withHistory = (Panel: Component<{ api?: Api }>, api: Api) => {
+  localStorage.removeItem(KEPT);
+  const root = document.body.appendChild(document.createElement("div"));
+  let add: AddHistory = () => {};
+  const history = mount(History, { target: root, props: { setAddHistory: (given) => (add = given) } });
+  const panel = mount(Panel, {
+    target: root,
+    props: { api },
+    context: new Map([[addHistoryContextKey, (title: string, content: unknown) => add(title, content)]]),
+  });
+  return {
+    root,
+    kept: () => {
+      flushSync();
+      return localStorage.getItem(KEPT) ?? "";
+    },
+    done: () => {
+      unmount(panel);
+      unmount(history);
+      root.remove();
+      localStorage.removeItem(KEPT);
+    },
+  };
 };
