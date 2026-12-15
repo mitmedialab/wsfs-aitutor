@@ -877,18 +877,23 @@ class Generation:
     attaching late is the ordinary case, since the request that starts this
     returns before the client has opened anything. Keeping the deltas means a
     listener replays from the beginning however late it is, and a second
-    listener is free.
+    listener is free (`test_a_listener_who_attaches_after_the_end_still_hears_all_of_it`).
     """
 
     said: list[str | dict[str, Any]] = field(default_factory=list)
     """Text deltas, and -- for an answer using tools -- tool events between
     them (dicts: `{type: "tool" | "tool_result", ...}`)."""
     done: bool = False
+    """The answer has ended, however it ended."""
     failure: str | None = None
+    """Why it ended early, or None."""
     moved: asyncio.Condition = field(default_factory=asyncio.Condition)
+    """Notified whenever `said` grows or the answer ends."""
     finished: datetime | None = None
+    """When it ended, on the wall clock. Read by `Tutoring._forget_the_stale`."""
 
     async def add(self, delta: str) -> None:
+        """Say some more text, and wake every listener."""
         async with self.moved:
             self.said.append(delta)
             self.moved.notify_all()
@@ -897,11 +902,14 @@ class Generation:
     """Tool calls the browser has been asked to carry out, by call id."""
 
     async def event(self, event: dict[str, Any]) -> None:
+        """Say a tool event (`{type: "tool" | "tool_result", ...}`), and wake
+        every listener."""
         async with self.moved:
             self.said.append(event)
             self.moved.notify_all()
 
     def expect(self, call: str) -> asyncio.Future[dict[str, Any]]:
+        """Wait for the browser's result for `call`; `answered` sets it."""
         future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
         self.waiting[call] = future
         return future
@@ -915,6 +923,7 @@ class Generation:
         return True
 
     async def end(self, failure: str | None, when: datetime) -> None:
+        """The answer is over: every listener's `follow` finishes."""
         async with self.moved:
             self.failure = failure
             self.done = True
@@ -939,6 +948,7 @@ class Generation:
 
     @property
     def text(self) -> str:
+        """Everything said so far, without the tool events."""
         return "".join(piece for piece in self.said if isinstance(piece, str))
 
 
@@ -973,6 +983,7 @@ class Tutoring:
 
     @property
     def model(self) -> str:
+        """The model a question that names none gets. See `ITutor.model`."""
         return self._tutor.model
 
     @property
@@ -1211,7 +1222,8 @@ class Tutoring:
         a sequence and spending it twice would replay it; this one names work
         that is happening anyway, and a page that reloaded mid-answer being
         able to pick it up again is a feature rather than a hole. It stops
-        working when the answer is old, not when it is read.
+        working when the answer is old, not when it is read
+        (`test_a_token_names_its_answer_until_the_answer_is_old`).
         """
         return self._live.get(token)
 
@@ -1235,6 +1247,7 @@ class Tutoring:
         recorded at the level it was actually answered at rather than as
         nothing. It is still nullable, for the model that has no levels to
         choose between and for every row written before any of this existed.
+        See `test_a_failed_answer_is_recorded_with_the_model_and_level_it_was_asked_for`.
         """
         failure: str | None = None
         started = self._elapsed()
@@ -1246,13 +1259,9 @@ class Tutoring:
                     usage = delta
                     continue
                 if first is None and delta:
+                    # The first delta that says anything: providers open with
+                    # empty frames. See `test_time_to_first_character_is_counted_from_the_first_that_says_something`.
                     first = self._elapsed()
-                    """THE FIRST DELTA THAT CARRIES ANYTHING, not simply the
-                    first. Providers open a stream with empty frames -- role
-                    announcements, keep-alives -- and timing those measures
-                    when the connection opened rather than when the panel
-                    stopped being blank, which is what a reader means by how
-                    long it took."""
                 await generation.add(delta)
         except asyncio.CancelledError:
             failure = "the answer was interrupted"
@@ -1297,11 +1306,13 @@ class Tutoring:
 
 MOST_TOOL_ROUNDS = 6
 """How many times one answer may stop to use tools before it must finish in
-words -- a bound on cost, and on a tutor stuck redrawing the same graph."""
+words -- a bound on cost, and on a tutor stuck redrawing the same graph.
+See `test_the_last_round_offers_no_tools_so_the_answer_ends_in_words`."""
 
 TOOL_WAIT_SECONDS = 120
 """How long to wait for the browser to carry out a tool (running Python
-the first time loads the kernel, which can take most of a minute)."""
+the first time loads the kernel, which can take most of a minute). After
+that the model is told the browser did not answer, and carries on."""
 
 
 def _summed(a: Usage, b: Usage) -> Usage:
