@@ -23,9 +23,8 @@
  *   node e2e/browser/math-tools.mjs                 # from the repo root, with ./dev.sh up
  *   SHOTS=/some/dir node e2e/browser/math-tools.mjs # and keep screenshots
  */
-import { execSync } from "node:child_process";
 
-import { launch, newContext, enter, APP } from "./agent.mjs";
+import { launch, newContext, enroll, enter, APP } from "./agent.mjs";
 
 const stamp = Date.now().toString(36);
 const NAME = `math-${stamp}.board`;
@@ -61,7 +60,7 @@ try {
   });
   await first.waitForTimeout(1500);
   await first.close();
-  execSync(`./e2e/browser/enroll.sh ${email}`, { stdio: "ignore" });
+  enroll(email);
 
   let authorization;
   let workspace;

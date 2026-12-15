@@ -17,8 +17,7 @@
  *
  *   OUTAGE=10000 WAIT=20000 node e2e/browser/stalled-saves.mjs
  */
-import { launch, newContext, enter, openFile, write, APP } from "./agent.mjs";
-import { execSync } from "node:child_process";
+import { launch, newContext, enroll, enter, openFile, write, APP } from "./agent.mjs";
 
 const OUTAGE = Number(process.env.OUTAGE ?? 10_000);
 const WAIT = Number(process.env.WAIT ?? 20_000);
@@ -36,7 +35,7 @@ try {
   });
   await first.waitForTimeout(1500);
   await first.close();
-  execSync(`./e2e/browser/enroll.sh ${email}`, { stdio: "ignore" });
+  enroll(email);
 
   let failing = false;
   let authorization;

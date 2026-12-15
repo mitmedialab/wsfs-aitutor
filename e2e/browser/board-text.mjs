@@ -18,11 +18,10 @@
  *
  *   node e2e/browser/board-text.mjs      # from the repo root, with ./dev.sh up
  */
-import { launch, newContext, enter, APP } from "./agent.mjs";
+import { launch, newContext, enroll, enter, APP } from "./agent.mjs";
 
 /** Open a board from the explorer. Not `openFile`: a board has no text editor until asked for one. */
 const openBoard = (page, name) => page.getByRole("treeitem", { name, exact: true }).click({ timeout: 30_000 });
-import { execSync } from "node:child_process";
 
 const stamp = Date.now().toString(36);
 const NAME = `sketch-${stamp}.board`;
@@ -52,7 +51,7 @@ try {
   });
   await first.waitForTimeout(1500);
   await first.close();
-  execSync(`./e2e/browser/enroll.sh ${email}`, { stdio: "ignore" });
+  enroll(email);
 
   let authorization;
   let workspace;

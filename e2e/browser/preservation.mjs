@@ -10,8 +10,7 @@
  *
  * Expects the dev app on :5173 (`./dev.sh`); enrols a fresh user per scenario.
  */
-import { launch, newContext, enter, openFile, editorText, APP } from "./agent.mjs";
-import { execSync } from "node:child_process";
+import { launch, newContext, enroll, enter, openFile, editorText, APP } from "./agent.mjs";
 
 const FILE = "main.py";
 const ACTIVITY = "week-1-python";
@@ -28,7 +27,7 @@ const freshUser = async (browser) => {
   const email = `keep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@example.edu`;
   const context = await newContext(browser);
   await signIn(context, email);
-  execSync(`./e2e/browser/enroll.sh ${email}`, { stdio: "ignore" });
+  enroll(email);
   return { context, email };
 };
 const troubles = new WeakMap();
@@ -156,9 +155,17 @@ const scenarios = {
   switchFile: async (browser) => {
     const { context, email } = await freshUser(browser);
     const page = await open(context, email);
+    // Somewhere to switch to: the seed's activity has one file.
+    await page.locator("input.picker").setInputFiles({ name: "other.py", mimeType: "text/x-python", buffer: Buffer.from("# another file\n") });
+    await page.waitForFunction(
+      (name) => [...(document.querySelector("file-tree-container")?.shadowRoot?.querySelectorAll("[role=treeitem]") ?? [])].some((el) => el.getAttribute("aria-label") === name),
+      "other.py",
+      { timeout: 30_000 },
+    );
+    await openFile(page, FILE);
     const first = lines("sw", 6), second = lines("sw", 6, 6);
     await focus(page); await clear(page); await type(page, first, 20);
-    await openFile(page, "Welcome.py"); await page.waitForTimeout(2500);
+    await openFile(page, "other.py"); await page.waitForTimeout(2500);
     await openFile(page, FILE); await page.waitForTimeout(2500);
     await focus(page); await page.keyboard.press("Control+End"); await type(page, second, 20);
     await page.waitForTimeout(6000);

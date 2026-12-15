@@ -6,8 +6,7 @@
  * Two tabs of one user are two Yjs clients in each file's room -- exactly
  * what two people are, as far as a shared text is concerned.
  */
-import { execSync } from "node:child_process";
-import { launch, newContext, enter, APP } from "./agent.mjs";
+import { launch, newContext, enroll, enter, APP } from "./agent.mjs";
 
 export const checks = [];
 export const check = (ok, what, detail = "") => {
@@ -45,7 +44,7 @@ export const session = async (prefix, { tabs = 2, browser } = {}) => {
   });
   await first.waitForTimeout(1500);
   await first.close();
-  execSync(`./e2e/browser/enroll.sh ${email}`, { stdio: "ignore" });
+  enroll(email);
 
   let authorization;
   let workspace;

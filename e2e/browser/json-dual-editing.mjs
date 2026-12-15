@@ -17,8 +17,7 @@
  *
  *   node e2e/browser/json-dual-editing.mjs      # from the repo root, with ./dev.sh up
  */
-import { launch, newContext, enter, openFile, editorText, APP } from "./agent.mjs";
-import { execSync } from "node:child_process";
+import { launch, newContext, enroll, enter, openFile, editorText, APP } from "./agent.mjs";
 
 const stamp = Date.now().toString(36);
 const NAME = `config-${stamp}.tree.json`;
@@ -49,7 +48,7 @@ try {
   });
   await first.waitForTimeout(1500);
   await first.close();
-  execSync(`./e2e/browser/enroll.sh ${email}`, { stdio: "ignore" });
+  enroll(email);
 
   let authorization;
   let workspace;

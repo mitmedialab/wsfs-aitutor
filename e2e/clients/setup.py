@@ -11,6 +11,7 @@ Every row this makes is named with the run id, so cleanup is exact.
 
 import asyncio
 import json
+import os
 import pathlib
 import sys
 import uuid
@@ -23,7 +24,7 @@ from sqlmodel import select, col  # noqa: E402
 from database.root import db  # noqa: E402
 from database.models.user import User  # noqa: E402
 from database.models.course import Course  # noqa: E402
-from database.models.course_event import CourseEvent  # noqa: E402
+from database.models.course_event import CourseEvent, CourseEventSlug  # noqa: E402
 from database.models.course_enrollment import CourseEnrollment  # noqa: E402
 from utils.base58 import encode_uuid, decode_uuid  # noqa: E402
 
@@ -31,6 +32,9 @@ API = "http://localhost:8001"
 RUN = sys.argv[1] if len(sys.argv) > 1 else uuid.uuid4().hex[:8]
 CLIENTS = int(sys.argv[2]) if len(sys.argv) > 2 else 50
 SHARED = int(sys.argv[3]) if len(sys.argv) > 3 else 3
+ACTIVITY = os.environ.get("ACTIVITY", "week-1-python")
+"""Which activity the workspaces are made in, by its slug: the development
+seed's Python one unless said, since the browser scripts open its main.py."""
 
 email_for = lambda n: f"loadtest-{RUN}-{n}@example.edu"
 
@@ -72,10 +76,12 @@ async def main() -> None:
         assert course is not None, "no course to enrol into"
         event = (
             await session.exec(
-                select(CourseEvent).where(CourseEvent.course_id == course.id)
+                select(CourseEvent)
+                .join(CourseEventSlug, CourseEventSlug.course_event_id == CourseEvent.id)
+                .where(CourseEvent.course_id == course.id, CourseEventSlug.slug == ACTIVITY)
             )
         ).first()
-        assert event is not None, "that course has no events"
+        assert event is not None, f"that course has no activity {ACTIVITY!r}"
 
     async with httpx.AsyncClient(timeout=60) as client:
         people = []

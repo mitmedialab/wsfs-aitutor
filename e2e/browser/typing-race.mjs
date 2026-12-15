@@ -10,8 +10,7 @@
  *
  * Expects the dev app on :5173 (`./dev.sh`) and enrols a fresh user.
  */
-import { launch, newContext, enter, openFile, editorText, APP } from "./agent.mjs";
-import { execSync } from "node:child_process";
+import { launch, newContext, enroll, enter, openFile, editorText, APP } from "./agent.mjs";
 const LINES = 24, DELAY = Number(process.env.DELAY ?? 35);
 const expected = Array.from({ length: LINES }, (_, i) => `line${String(i).padStart(2, "0")} the quick brown fox ${i}`);
 const browser = await launch();
@@ -20,7 +19,7 @@ const context = await newContext(browser);
 let p = await context.newPage();
 await p.goto(`${APP}/backend/dev/session?email=${encodeURIComponent(email)}&route=%2Fapp%2F`, { waitUntil: "domcontentloaded", timeout: 90000 });
 await p.waitForTimeout(1500); await p.close();
-execSync(`./e2e/browser/enroll.sh ${email}`, { stdio: "ignore" });
+enroll(email);
 const SETTLE_DELAY = Number(process.env.SETTLE_DELAY ?? 0), STORED_DELAY = Number(process.env.STORED_DELAY ?? 0);
 await context.route(/\/rooms\/[^/]+(\/stored)?$/, async (route) => {
   const stored = route.request().url().endsWith("/stored");

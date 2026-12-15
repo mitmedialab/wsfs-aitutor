@@ -23,8 +23,7 @@
  *
  * Expects the dev app on :5173 (`./dev.sh`) and enrols a fresh user.
  */
-import { launch, newContext, enter, openFile, write, APP } from "./agent.mjs";
-import { execSync } from "node:child_process";
+import { launch, newContext, enroll, enter, openFile, write, APP } from "./agent.mjs";
 
 const HOLD = Number(process.env.HOLD ?? 3000);
 const FILE = process.env.FILE ?? "main.py";
@@ -47,7 +46,7 @@ try {
   });
   await first.waitForTimeout(1500);
   await first.close();
-  execSync(`./e2e/browser/enroll.sh ${email}`, { stdio: "ignore" });
+  enroll(email);
 
   /** Every transaction, in the order it was put on the wire. */
   const sent = [];

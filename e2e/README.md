@@ -45,7 +45,8 @@ cd frontend && npm run dev      # the app :5173 -- /, /app/, /login, /admin
 ```bash
 # Make N users with real sessions and real workspaces. Everything that can go
 # over HTTP does; the database is touched only for course enrolment, which no
-# route exposes.
+# route exposes. Their workspaces are in the seed's week-1-python activity;
+# ACTIVITY=week-1-cpp (or any activity's slug) picks another.
 cd backend && DB_HOST=localhost:5556 DB_USER=postgres DB_PASSWORD=postgres \
   DB_NAME=postgres .venv/bin/python ../e2e/clients/setup.py myrun 50 3 > /tmp/myrun.json
 
