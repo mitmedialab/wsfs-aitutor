@@ -82,10 +82,28 @@ export class Call {
   #stream?: Stream;
   /** Which join is current, so one overtaken by a leave stops where it is. */
   #attempt = 0;
+  /**
+   * The last client being let go of: left, then destroyed.
+   *
+   * NOBODY WAITS FOR IT BUT THE NEXT JOIN. Zoom can take its time over both
+   * (a refused join was seen taking seconds to destroy), and a panel that
+   * said "Joining…" beside Zoom's refusal, or stayed in a call after Leave,
+   * until it finished would be telling the person something untrue. Zoom
+   * keeps one client to a page, though, so a new one waits for the old one
+   * to go -- for `patience` at most, so a destroy that never settles cannot
+   * keep anybody out.
+   */
+  #lettingGo: Promise<void> = Promise.resolve();
+  #patience: number;
 
-  constructor(ticket: () => Promise<Ticket>, load: () => Promise<Zoom> = () => import("@zoom/videosdk")) {
+  constructor(
+    ticket: () => Promise<Ticket>,
+    load: () => Promise<Zoom> = () => import("@zoom/videosdk"),
+    patience = 5000,
+  ) {
     this.#ticket = ticket;
     this.#load = load;
+    this.#patience = patience;
   }
 
   join = async (name: string) => {
@@ -99,6 +117,10 @@ export class Call {
       const { topic, signature } = await this.#ticket();
       if (!current()) return;
       const zoom = (this.#zoom ??= await this.#load());
+      await Promise.race([
+        this.#lettingGo,
+        new Promise((resolve) => setTimeout(resolve, this.#patience)),
+      ]);
       if (!current()) return;
       const client = zoom.default.createClient();
       this.#client = client;
@@ -134,24 +156,19 @@ export class Call {
     } catch (reason) {
       if (!current()) return;
       this.failure = said(reason);
-      await this.#dispose();
       this.phase = "failed";
+      this.#dispose();
     }
   };
 
+  /** Settles once the client is let go of; the call is left before that. */
   leave = async () => {
     this.#attempt++;
-    const client = this.#client;
-    if (client)
-      try {
-        await client.leave();
-      } catch {
-        // Leaving a call that has already gone is still leaving it.
-      }
-    await this.#dispose();
+    this.#dispose(true);
     this.phase = "idle";
     this.failure = undefined;
     this.notice = undefined;
+    await this.#lettingGo;
   };
 
   toggleMicrophone = async () => {
@@ -217,12 +234,13 @@ export class Call {
   #changed = ({ state }: { state: string }) => {
     if (state !== "Closed" || this.phase !== "joined") return;
     this.#attempt++;
-    void this.#dispose();
+    this.#dispose();
     this.phase = "failed";
     this.failure = ENDED;
   };
 
-  async #dispose() {
+  /** Forget the client now, and let Zoom go of it in its own time. */
+  #dispose(leaving = false) {
     const client = this.#client;
     this.#client = undefined;
     this.#stream = undefined;
@@ -232,14 +250,21 @@ export class Call {
     if (!client) return;
     for (const change of CHANGES) client.off(change, this.#seen);
     client.off("connection-change", this.#changed);
-    await this.#zoom?.default.destroyClient().catch(() => {});
+    const zoom = this.#zoom;
+    const before = this.#lettingGo;
+    this.#lettingGo = (async () => {
+      await before;
+      // Leaving a call that has already gone is still leaving it.
+      if (leaving) await client.leave().catch(() => {});
+      await zoom?.default.destroyClient().catch(() => {});
+    })();
   }
 }
 
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. The Zoom they talk to is a fake: see
-// `call.harness.ts`.
+// `zoom.harness.ts`.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
   comingAndGoing,
@@ -251,7 +276,8 @@ import type {
   refusedByTheServer,
   refusedByZoom,
   rendering,
-} from "./call.harness";
+  stuckLettingGo,
+} from "./zoom.harness";
 
 declare namespace VideoCall {
   /** joining asks the server, then Zoom, and starts muted, with nobody but you */
@@ -302,6 +328,13 @@ declare namespace VideoCall {
     Invoke<typeof leavingWhileJoining, []>,
     "=",
     { phase: "idle"; people: 0; leftBefore: 1; leftTheLateJoin: true }
+  >;
+
+  /** a destroy that never settles neither holds up what the panel says nor keeps the next join out */
+  export type StuckLettingGo = Expect<
+    Invoke<typeof stuckLettingGo, []>,
+    "=",
+    { refused: "failed"; left: "idle"; rejoined: "failed"; joins: 2 }
   >;
 
   /** Zoom ending the call says so */

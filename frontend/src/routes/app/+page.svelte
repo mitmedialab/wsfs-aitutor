@@ -138,6 +138,7 @@
   import ShareWorkspace from "./ShareWorkspace.svelte";
   import { setDesmosAvailable, setDesmosScript } from "$lib/whiteboard/desmos";
   import SubscribedWorkspaces from "./SubscribedWorkspaces.svelte";
+  import Call from "$lib/call/Call.svelte";
   import { nameOf } from "$lib/workspace/paths";
   import { dev } from "$app/environment";
   import { examplesNamed } from "$lib/addons/examples";
@@ -147,6 +148,12 @@
   setDesmosScript(API_BASE + "/desmos.js");
   request("desmosAvailable").then(
     ({ available }) => setDesmosAvailable(available),
+    () => {},
+  );
+  /** Whether this deployment offers calls (`ZOOM_VIDEO_SDK_*`). See `Call`. */
+  let callsAvailable = $state(false);
+  request("callAvailable").then(
+    ({ available }) => (callsAvailable = available),
     () => {},
   );
 
@@ -267,6 +274,13 @@
    * and quietly undoing it on the first click.
    */
   let forOthers = $state(false);
+  /**
+   * Whether anybody but its owner can be in this workspace, which is when a
+   * call in it has somebody to talk to. Somebody else's workspace always is:
+   * it could not have opened for you otherwise.
+   */
+  let shared = $state(false);
+  const calling = $derived(callsAvailable && shared && encodedId !== undefined);
 
   const start = async () => {
     try {
@@ -360,6 +374,7 @@
       tutorModel = response.model ?? undefined;
       tutorThinking = response.thinking ?? undefined;
       encodedId = response.workspace_id;
+      shared = Boolean(user) || response.workspace.shared;
 
       if (!user) {
         forOthers = response.workspace.readonly_filesystem;
@@ -554,6 +569,11 @@
   conditional: it appears only once the route has confirmed this workspace is
   the one it hands an owner -- see `sharing` above -- so it never flickers
   into existence beside somebody else's files.
+
+  CALL GOES RIGHT TOO, before Share, for the same reason: it is about the
+  workspace in front of you. It appears only where a call could have somebody
+  in it -- a shared workspace, in a deployment with calls configured -- and
+  for an owner the moment sharing succeeds.
 -->
 {#snippet destinations()}
   <SubscribedWorkspaces />
@@ -568,14 +588,20 @@
   toggle with nothing on the other side of it. A snippet is a value; handing
   over `undefined` when there is nothing to show says so properly.
 -->
-{#snippet share()}
-  <ShareWorkspace
-    workspaceId={sharing!.workspaceId}
-    activity={sharing!.activity}
-    user={sharing!.user}
-    peerToPeer={sharing!.peerToPeer}
-    readonly={forOthers}
-  />
+{#snippet onTheRight()}
+  {#if calling}
+    <Call workspaceId={encodedId!} />
+  {/if}
+  {#if sharing}
+    <ShareWorkspace
+      workspaceId={sharing.workspaceId}
+      activity={sharing.activity}
+      user={sharing.user}
+      peerToPeer={sharing.peerToPeer}
+      readonly={forOthers}
+      onshared={() => (shared = true)}
+    />
+  {/if}
 {/snippet}
 
 <!-- The frame fills whatever it is given, so the page is what says "all of
@@ -586,7 +612,7 @@
     {event}
     {course}
     {destinations}
-    actions={sharing ? share : undefined}
+    actions={sharing || calling ? onTheRight : undefined}
   >
     {#if needsCoursePage}
       <OpenFromCoursePage courses={COURSES} />

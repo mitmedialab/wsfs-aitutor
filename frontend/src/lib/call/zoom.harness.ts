@@ -1,12 +1,14 @@
 /**
- * A Zoom that answers in memory, and what `call.svelte.ts`'s tests call.
- * Imported by `call.svelte.ts` as a type only, and by `Call.svelte`'s tests.
+ * A Zoom that answers in memory, and what `zoom.svelte.ts`'s tests call.
+ * Imported by `zoom.svelte.ts` as a type only, and by `Call.svelte`'s tests.
  *
  * It keeps only what the call uses: who is here, whether each is heard and
  * shows video, and which players videos are drawn into. Nothing is sent
  * anywhere.
  */
-import { Call, type Ticket } from "./call.svelte";
+import { Call, type Ticket } from "./zoom.svelte";
+
+export { sleep } from "$lib/harness";
 
 type Zoom = typeof import("@zoom/videosdk");
 type Listener = (payload: any) => void;
@@ -128,6 +130,9 @@ export const fake = (
   ticket: () => Promise<Ticket> = async () => ({ topic: "TOPIC", signature: "SIGNED" }),
   /** Done to each client as it is made, before the call uses it. */
   prepare: (client: FakeClient) => void = () => {},
+  /** What Zoom's `destroyClient` does; by default, settles at once. */
+  destroy: () => Promise<void> = async () => {},
+  patience = 5000,
 ) => {
   const asked: string[] = [];
   const clients: FakeClient[] = [];
@@ -141,8 +146,9 @@ export const fake = (
         clients.push(client);
         return client;
       },
-      destroyClient: async () => {
+      destroyClient: () => {
         destroyed++;
+        return destroy();
       },
     },
     VideoQuality: { Video_360P: 2 },
@@ -157,6 +163,7 @@ export const fake = (
       loaded = true;
       return zoom;
     },
+    patience,
   );
   return {
     call,
@@ -207,11 +214,17 @@ export const refusedByTheServer = async () => {
   return { phase: call.phase, failure: call.failure, loaded: loaded() };
 };
 
+/** Lets whatever a call started without waiting for finish. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const REFUSAL = { type: "INVALID_PARAMETERS", reason: "Invalid signature", errorCode: 200 };
+
 export const refusedByZoom = async () => {
   const { call, client, destroyed } = fake(undefined, (client) => {
-    client.joinFails = { type: "INVALID_PARAMETERS", reason: "Invalid signature", errorCode: 200 };
+    client.joinFails = REFUSAL;
   });
   await call.join("Ada");
+  await settle();
   return { phase: call.phase, failure: call.failure, destroyed: destroyed(), listening: client().listening() };
 };
 
@@ -247,11 +260,28 @@ export const leavingWhileJoining = async () => {
   return { phase: call.phase, people: call.people.length, leftBefore, leftTheLateJoin: client().left > leftBefore };
 };
 
+export const stuckLettingGo = async () => {
+  const { call, asked } = fake(
+    undefined,
+    (client) => {
+      client.joinFails = REFUSAL;
+    },
+    () => new Promise<void>(() => {}),
+    20,
+  );
+  await call.join("Ada");
+  const refused = call.phase;
+  call.leave(); // never settles: the destroy it waits for does not
+  const left = call.phase;
+  await call.join("Ada");
+  return { refused, left, rejoined: call.phase, joins: asked.filter((step) => step === "join").length };
+};
+
 export const endedByZoom = async () => {
   const { call, client, destroyed } = fake();
   await call.join("Ada");
   client().emit("connection-change", { state: "Closed" });
-  await Promise.resolve();
+  await settle();
   return { phase: call.phase, failure: call.failure, destroyed: destroyed() };
 };
 
