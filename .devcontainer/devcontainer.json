@@ -1,8 +1,5 @@
 {
   "customizations": {
-    "desolate": {
-      "memory": "16g"
-    },
     "vscode": {
       "extensions": [
         "anthropic.claude-code",

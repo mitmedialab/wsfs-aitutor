@@ -19,5 +19,8 @@
 # --- Already published before the extraction began ---------------------------------
 trace | .devcontainer/devcontainer.json | blob:cb5ceeaea9c9cc7bacb5c3c7b35adcc1949f51e4 | The owner's dev-container file as committed in 3bcf6d39, already public before this scan existed; it names the owner's dev environment and handle. Later versions of the file must pass on their own.
 
+# --- Dependencies whose address names the owner (allowed by the brief, section 1) ----
+trace | .devcontainer/devcontainer.json | "ghcr\.io/p[m]alacho-mit/devcontainer-features/git-subrepo:latest" | The dev-container feature that installs git-subrepo, which maintains the vendored test libraries; its address is the owner's public package registry.
+
 # --- Commit metadata ---------------------------------------------------------------
 email | :message | ^Co-Authored-By: Claude [^<]*<noreply@anthropic\.com>$ | The co-author trailer that credits Claude on commits it wrote; a no-reply address, not a person's.
