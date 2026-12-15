@@ -43,3 +43,4 @@ digits | frontend/src/lib/kernels/cpp/runtime.cc | 2147[4]83647 | INT_MAX, the m
 digits | frontend/src/lib/whiteboard/mathcheck.ts | 2166[1]36261|4294[9]67296 | The FNV-1a hash's offset basis, and 2^32.
 digits | frontend/src/lib/whiteboard/text-records.harness.ts | 1103[5]15245 | The multiplier of the C library's linear congruential generator, seeding a test's random input.
 digits | frontend/src/lib/workspace/MenuLayer.svelte | 2147[4]83000 | A z-index just under the largest a browser accepts.
+digits | e2e/browser/storm.mjs | 1103[5]15245 | The multiplier of the C library's linear congruential generator, seeding the stress test's random typing.
