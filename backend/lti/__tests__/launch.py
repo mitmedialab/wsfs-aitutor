@@ -6,10 +6,15 @@ reason (say, a bad signature caught only by accident) fails the test.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
+import httpx
 import pytest
+
+import lti.keys as keys_module
+from lti.keys import KEYSET_BYTES, KeysetUnavailable
 
 from lti.launch import Refused, validate
 from lti.__tests__.mock_platform import (
@@ -157,3 +162,80 @@ async def test_keys_are_kept_and_fetched_again_for_a_new_kid_but_not_too_often()
     platform.clock += 601
     await _validate(platform, platform.token(NONCE), keys=keys)
     assert platform.fetches == 3
+
+
+async def test_a_keyset_that_cannot_be_had_is_refused_and_not_asked_for_again_at_once():
+    platform = MockPlatform()
+    keys = platform.keys()
+    platform.down = True
+    for _ in range(3):
+        with pytest.raises(Refused) as refused:
+            await _validate(platform, platform.token(NONCE), keys=keys)
+        assert refused.value.status == 502 and "couldn't be fetched" in refused.value.reason
+    assert platform.fetches == 1
+
+    platform.down = False
+    platform.clock += 31
+    await _validate(platform, platform.token(NONCE), keys=keys)
+    assert platform.fetches == 2
+
+
+async def test_launches_waiting_on_one_keyset_share_one_fetch():
+    platform = MockPlatform()
+    keys = platform.keys()
+    platform.held = asyncio.Event()
+    waiting = [
+        asyncio.ensure_future(_validate(platform, platform.token(NONCE), keys=keys)) for _ in range(5)
+    ]
+    await asyncio.sleep(0.01)
+    platform.held.set()
+    launched = await asyncio.gather(*waiting)
+    assert len(launched) == 5 and platform.fetches == 1
+
+
+async def test_a_key_this_tool_cannot_read_is_refused():
+    platform = MockPlatform()
+    unreadable = Signer("unreadable")
+    platform.extra = [{k: v for k, v in unreadable.jwk.items() if k != "n"}]  # no modulus
+    with pytest.raises(Refused) as refused:
+        await _validate(platform, platform.token(NONCE, signer=unreadable))
+    assert refused.value.status == 502 and "can't read" in refused.value.reason
+
+
+@pytest.mark.parametrize(
+    "answer, said",
+    [
+        (lambda: httpx.Response(302, headers={"Location": "https://elsewhere.example.org/jwks"}), "answered 302"),
+        (lambda: httpx.Response(500), "answered 500"),
+        (lambda: httpx.Response(200, content=b"<html>"), "not JSON"),
+        (lambda: httpx.Response(200, json=[{"kid": "k"}]), "not a keyset"),
+        (lambda: httpx.Response(200, content=b"{" + b" " * (KEYSET_BYTES + 1)), "too large"),
+    ],
+)
+async def test_what_is_not_a_keyset(monkeypatch: pytest.MonkeyPatch, answer, said: str):
+    """Fetched from where the admin said, and only there: a redirect is not
+    followed, and nothing but a JSON object of modest size is a keyset."""
+    asked: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        asked.append(str(request.url))
+        return answer()
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        keys_module.httpx, "AsyncClient", lambda **given: real(transport=httpx.MockTransport(handle), **given)
+    )
+    with pytest.raises(KeysetUnavailable) as failed:
+        await keys_module._fetch("https://lms.example.edu/jwks")
+    assert said in str(failed.value)
+    assert asked == ["https://lms.example.edu/jwks"]
+
+
+async def test_a_keyset_is_fetched(monkeypatch: pytest.MonkeyPatch):
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        keys_module.httpx,
+        "AsyncClient",
+        lambda **given: real(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"keys": []})), **given),
+    )
+    assert await keys_module._fetch("https://lms.example.edu/jwks") == {"keys": []}

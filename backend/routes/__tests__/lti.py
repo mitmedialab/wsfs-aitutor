@@ -529,6 +529,12 @@ async def test_registering_a_platform_and_connecting_its_course(
     assert again.status_code == status.HTTP_409_CONFLICT
     blank = await test_client.post("/admin/lti/platform", json={**entry, "deployments": [" "]}, headers=admin)
     assert blank.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    # Outside development, the LMS's addresses are https: its keyset is what
+    # every launch is checked against.
+    for field in ("jwks_url", "auth_url"):
+        plain = {**entry, field: entry[field].replace("https://", "http://")}
+        refused = await test_client.post("/admin/lti/platform", json=plain, headers=admin)
+        assert refused.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, field
 
     overview = (await test_client.get("/admin/lti", headers=admin)).json()
     assert overview["tool"] == {

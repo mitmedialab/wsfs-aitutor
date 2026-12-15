@@ -26,10 +26,10 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from jose import JWTError, jws, jwt
-from jose.exceptions import ExpiredSignatureError, JWSError
+from jose import JWTError, jwk, jws, jwt
+from jose.exceptions import ExpiredSignatureError, JWKError, JWSError
 
-from lti.keys import PlatformKeys
+from lti.keys import KeysetUnavailable, PlatformKeys
 
 LTI = "https://purl.imsglobal.org/spec/lti/claim/"
 LEEWAY_SECONDS = 60
@@ -86,15 +86,26 @@ async def validate(
     kid = _text(header.get("kid"))
     if kid is None:
         raise Refused("The launch's token does not say which key signed it.")
-    key = await keys.key(jwks_url, kid)
+    try:
+        key = await keys.key(jwks_url, kid)
+    except KeysetUnavailable:
+        raise Refused(
+            "The platform's keys couldn't be fetched just now, so this launch can't be "
+            "checked. Launch again in a minute.",
+            502,
+        )
     if key is None:
         raise Refused("The launch's token was signed with a key the platform does not publish.")
+    try:
+        jwk.construct(key, "RS256")
+    except Exception:  # noqa: BLE001 -- the platform's own data, in any shape
+        raise Refused("The platform publishes this key in a form this tool can't read.", 502)
 
     # The signature on its own first, so that a token the platform did not
     # sign is never told apart by which of its claims are wrong.
     try:
         jws.verify(id_token, key, algorithms=["RS256"])
-    except JWSError:
+    except (JWSError, JWKError):
         raise Refused("The launch's token is not signed by the platform.")
     try:
         claims: dict[str, Any] = jwt.decode(

@@ -203,6 +203,9 @@ async def launch(request: Request, db_session: DBSessionDependency) -> Response:
             )
         ).all()
     )
+    # The platform's keys may have to be fetched: no transaction, and so no
+    # connection, is held while they are.
+    await db_session.commit()
     try:
         launched = await validate(
             id_token,

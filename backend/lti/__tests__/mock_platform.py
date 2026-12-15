@@ -6,6 +6,7 @@ mistake there cannot be agreed with here. Everything in it is made up.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -18,7 +19,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from jose import jwt
 
-from lti.keys import PlatformKeys
+from lti.keys import KeysetUnavailable, PlatformKeys
 
 LTI = "https://purl.imsglobal.org/spec/lti/claim/"
 LEARNER = "http://purl.imsglobal.org/vocab/lis/v2/membership#Learner"
@@ -66,11 +67,21 @@ class MockPlatform:
         self.published = [self.signer]
         self.fetches = 0
         self.clock = 0.0
+        self.down = False
+        """Its keyset can't be had."""
+        self.held: asyncio.Event | None = None
+        """Set, a fetch waits for it: to have several launches want one at once."""
+        self.extra: list[dict[str, Any]] = []
+        """Published beside its signers' keys."""
 
     async def fetch(self, url: str) -> dict[str, Any]:
         assert url == self.jwks_url, url
         self.fetches += 1
-        return {"keys": [signer.jwk for signer in self.published]}
+        if self.held is not None:
+            await self.held.wait()
+        if self.down:
+            raise KeysetUnavailable("down")
+        return {"keys": [signer.jwk for signer in self.published] + self.extra}
 
     def keys(self) -> PlatformKeys:
         return PlatformKeys(fetch=self.fetch, clock=lambda: self.clock)

@@ -109,8 +109,12 @@ The launch is OpenID Connect's implicit flow, as LTI 1.3 specifies:
    deployment, a resource link launch of LTI 1.3.0 with its link's id, target
    and roles, and about a person (an anonymous launch is refused).
 
-The LMS's keys are fetched from its keyset URL and kept ten minutes; a key
-the tool has not seen makes it fetch again, at most every thirty seconds.
+The LMS's keys are fetched from its keyset URL, exactly there (a redirect
+is not followed), and kept ten minutes; a key the tool has not seen makes it
+fetch again, at most every thirty seconds. Launches waiting on one keyset
+share one fetch, of at most five seconds. One that fails refuses the launch,
+and is not tried again for thirty seconds. Outside development the LMS's
+URLs must be `https://`: its keyset is what every launch is checked against.
 
 The cookie is `SameSite=None; Secure`, because the LMS's post back comes
 from another site. So a deployment must be served over HTTPS; browsers allow

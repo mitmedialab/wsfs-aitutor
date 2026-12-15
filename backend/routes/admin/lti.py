@@ -12,6 +12,7 @@ from sqlmodel import col, select
 
 from database.models.course import Course
 from lti.models import LtiContext, LtiDeployment, LtiPlatform
+from mode import dev_mode
 from routes.admin.auth import admin_prefix
 from routes.dependencies import AdminUserIDDependency, DBSessionDependency
 from routes.lti import urls
@@ -50,8 +51,11 @@ class LtiPlatformEntry(BaseModel):
     @field_validator("auth_url", "jwks_url")
     @classmethod
     def _web(cls, value: str) -> str:
-        if not value.startswith(("https://", "http://")):
-            raise ValueError("must be an http(s) address")
+        # The keyset is what every launch is checked against, so it must come
+        # over a connection nobody between can change. Plain http only in
+        # development, for an LMS on this machine.
+        if not value.startswith(("https://", "http://") if dev_mode else ("https://",)):
+            raise ValueError("must be an https address" + (" (or http, in development)" if dev_mode else ""))
         return value
 
     @field_validator("deployments")

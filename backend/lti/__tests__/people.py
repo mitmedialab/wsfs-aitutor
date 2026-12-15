@@ -1,5 +1,5 @@
-"""Two launches at once: a class clicking a new link together, or one person
-clicking twice. Each pair runs in two sessions of its own, concurrently, as
+"""Two at once: a class clicking a new link together, one person clicking
+twice, or two processes starting. Each pair runs in two sessions of its own, concurrently, as
 two requests would; what they make must be made once.
 """
 
@@ -9,6 +9,7 @@ import asyncio
 import uuid
 
 import pytest
+from sqlalchemy import delete
 from sqlmodel import col, select
 
 from conftest import TestCourse, TestSession
@@ -17,8 +18,9 @@ from database.models.course_enrollment import CourseEnrollment
 from database.models.user import User
 from database.root import Database
 from database.sqlmodel_utils.management import create_tables_for_models
+from lti.keys import tool_private_pem
 from lti.launch import Launch
-from lti.models import TABLES, LtiContext, LtiPerson, LtiPlatform
+from lti.models import TABLES, LtiContext, LtiPerson, LtiPlatform, LtiToolKey
 from lti.people import context, enrol, person
 
 
@@ -104,3 +106,17 @@ async def test_enrolling_twice_at_once_enrols_once(
         await test_session.exec(select(CourseEnrollment).where(col(CourseEnrollment.user_id) == user_id))
     ).all()
     assert len(rows) == 1
+
+
+async def test_the_tools_key_is_made_once_by_two_at_once(test_db: Database, test_session: TestSession):
+    await create_tables_for_models(test_session, *TABLES)
+    await test_session.exec(delete(LtiToolKey))
+    await test_session.commit()
+
+    async def one():
+        async with test_db.session() as session:
+            return await tool_private_pem(session)
+
+    first, second = await asyncio.gather(one(), one())
+    assert first == second
+    assert len((await test_session.exec(select(LtiToolKey))).all()) == 1
