@@ -1,3 +1,25 @@
+<!--
+  @component
+  What a student sees when they reach the workspace without a course event:
+  a dialog pointing them to their course page, with shortcuts to the
+  activities they are most likely after.
+
+  A WORKSPACE IS ALWAYS ABOUT SOMETHING. Every one of them is opened for a
+  particular lecture or problem set, which is what decides the starter
+  files, the problem text and the tutor's instructions -- so arriving with
+  none of that named is not a broken page, it is a page that does not know
+  which of a term's worth of workspaces it should be. There is nothing to
+  recover and nothing to guess at.
+
+  SO IT EXPLAINS RATHER THAN APOLOGISES. What this replaced was a thrown
+  error, which told a student that something had gone wrong with the
+  software when in fact they had simply arrived by the wrong door. What they
+  need is the right door, which is why most of this component is links.
+
+  NOT DISMISSIBLE, and that is not an oversight: there is nothing behind it.
+  A dialog that can be closed onto an empty page would leave somebody
+  looking at a blank screen with no way back.
+-->
 <script lang="ts" module>
   /** A shortcut to one piece of work, by its activity slug. */
   export type QuickLink = { name: string; activity: string };
@@ -8,34 +30,18 @@
    */
   export type Course = {
     name: string;
+    /** A line under the name: what the course is. */
     says: string;
+    /** The course page, which links to every activity. */
     href: string;
+    /** Shortcuts shown under the course's link. */
     quick: QuickLink[];
+    /** More shortcuts, behind "See more". */
     older: QuickLink[];
   };
 </script>
 
 <script lang="ts">
-  /**
-   * What a student sees when they reach the workspace without a course event.
-   *
-   * A WORKSPACE IS ALWAYS ABOUT SOMETHING. Every one of them is opened for a
-   * particular lecture or problem set, which is what decides the starter
-   * files, the problem text and the tutor's instructions -- so arriving with
-   * none of that named is not a broken page, it is a page that does not know
-   * which of a term's worth of workspaces it should be. There is nothing to
-   * recover and nothing to guess at.
-   *
-   * SO IT EXPLAINS RATHER THAN APOLOGISES. What this replaced was a thrown
-   * error, which told a student that something had gone wrong with the
-   * software when in fact they had simply arrived by the wrong door. What they
-   * need is the right door, which is why most of this component is three
-   * links.
-   *
-   * NOT DISMISSIBLE, and that is not an oversight: there is nothing behind it.
-   * A dialog that can be closed onto an empty page would leave somebody
-   * looking at a blank screen with no way back.
-   */
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
   import GraduationCapIcon from "@lucide/svelte/icons/graduation-cap";
@@ -43,7 +49,10 @@
   import { Button } from "$lib/components/ui/button";
   import { NAME } from "$lib/name";
 
-  let { courses }: { courses: Course[] } = $props();
+  let {
+    /** The courses to point to, in order. A deployment lists its own. */
+    courses,
+  }: { courses: Course[] } = $props();
 
   const CHIP =
     "border-input hover:bg-muted hover:text-foreground text-muted-foreground focus-visible:ring-ring rounded-md border px-2 py-0.5 text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none";
