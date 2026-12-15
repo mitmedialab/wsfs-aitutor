@@ -21,6 +21,11 @@ const flow = (part: Part, solution: Solution) => {
   return `${reading(Math.abs(amps), "A")} flowing [${from}] -> [${to}]`;
 };
 
+/**
+ * The circuit in words, for the tutor: its parts by node, with every
+ * current, voltage and power, and what is wrong. Solves it unless a
+ * solution is given.
+ */
 export const describe = (circuit: Circuit, solution: Solution = solve(circuit.parts)) => {
   const lines = [`Circuit: ${circuit.title || "(untitled)"}`];
   if (circuit.notes) lines.push(`Notes: ${circuit.notes}`);

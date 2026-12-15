@@ -34,24 +34,33 @@
 import type { Format, JsonDocument } from "../json/document";
 import { valueOf, type Json, type Segment } from "../json/parse";
 
+/** Every kind of part, in the order the parts tray offers them. */
 export const KINDS = ["wire", "battery", "resistor", "bulb", "switch", "ammeter", "voltmeter"] as const;
+/** What a part is. An unknown kind in a file reads as a wire. */
 export type Kind = (typeof KINDS)[number];
 
 /** The grid: points 0..COLUMNS-1 across, 0..ROWS-1 down. */
 export const COLUMNS = 14;
+/** See {@link COLUMNS}. */
 export const ROWS = 9;
 
+/** A point of the grid, `[column, row]`, whole numbers. Parts that end on one point are joined there. */
 export type Point = [number, number];
 
+/** One part on the breadboard, as {@link CIRCUIT} reads it from the file. */
 export type Part = {
+  /** Tells parts apart, so that two people moving one part at once leave one part. */
   id: string;
   kind: Kind;
+  /** One end. A battery's negative terminal. */
   from: Point;
+  /** The other end. A battery's positive terminal. */
   to: Point;
   /** Volts for a battery, ohms for a resistor or bulb; nothing for the rest. */
   value: number;
   /** A switch: closed conducts. */
   closed: boolean;
+  /** What the person calls it. Text: typing in it merges character by character. */
   label: string;
   /** Who made it, when it was not the person: `tutor`. Empty otherwise. */
   by: string;
@@ -59,11 +68,13 @@ export type Part = {
   at: number;
 };
 
+/** A `.circuit` file, as {@link CIRCUIT} reads it. The title and notes are text. */
 export type Circuit = { title: string; notes: string; parts: Part[] };
 
 /** A circuit as it is written: parts without their places in a list. */
 export type Written = Omit<Circuit, "parts"> & { parts: Omit<Part, "at">[] };
 
+/** A short random id for a new part. */
 export const newId = () => Math.random().toString(36).slice(2, 8);
 
 /** What each kind's `value` means, and what it may be. */
@@ -73,6 +84,7 @@ export const UNITS: Partial<Record<Kind, { unit: string; least: number; most: nu
   bulb: { unit: "Ω", least: 0.1, most: 100_000, start: 10, name: "resistance" },
 };
 
+/** Each kind's name as a person reads it. */
 export const NAMES: Record<Kind, string> = {
   wire: "Wire",
   battery: "Battery",
@@ -83,6 +95,7 @@ export const NAMES: Record<Kind, string> = {
   voltmeter: "Voltmeter",
 };
 
+/** A new part from `from` to `to`: closed, unlabelled, its value its kind's starting one unless given. */
 export const newPart = (kind: Kind, from: Point, to: Point, value?: number): Omit<Part, "at"> => ({
   id: newId(),
   kind,
@@ -114,8 +127,15 @@ const point = (value: unknown): Point | undefined =>
     ? [Math.round(clamp(value[0], 0, COLUMNS - 1, 0)), Math.round(clamp(value[1], 0, ROWS - 1, 0))]
     : undefined;
 
+/** Whether two points are the same point of the grid. */
 export const samePoint = (a: Point, b: Point) => a[0] === b[0] && a[1] === b[1];
 
+/**
+ * The circuit's format, for {@link JsonDocument}: the title, the notes and a
+ * part's label are text; parts are keyed by `id`; a new file is the
+ * {@link starter} circuit; and `read` takes any JSON without throwing (see
+ * the `Read` tests below).
+ */
 export const CIRCUIT = {
   policy: {
     text: (path: Segment[], kind) =>
@@ -346,5 +366,48 @@ declare namespace CircuitFile {
         [args: [seeds: 30, rounds: 30, hear: 0.5, most: 1, crowd: 5, lose: 10], expected: { diverged: 0; fewInvalid: true; unexplained: true }],
       ]
     >
+  >;
+}
+
+declare namespace CIRCUIT {
+  /** reading a file: a part that cannot be placed is left out, and everything else is brought into range */
+  export type Read = Table<
+    typeof CIRCUIT.read,
+    [
+      /** a part with an end missing is not drawn; one with both ends on one point is kept, to be picked up again */
+      [
+        args: [value: { parts: [{ id: "a"; kind: "wire"; from: [1, 1] }, { id: "b"; kind: "bulb"; from: [2, 2]; to: [2, 2] }] }],
+        expected: { title: ""; notes: ""; parts: [{ id: "b"; kind: "bulb"; from: [2, 2]; to: [2, 2]; value: 10; closed: true; label: ""; by: ""; at: 1 }] },
+      ],
+      /** an unknown kind is a wire; points are rounded onto the grid; a value is held to its kind's range */
+      [
+        args: [
+          value: {
+            parts: [
+              { id: "x"; kind: "capacitor"; from: [-3, 2.6]; to: [99, 99] },
+              { id: "y"; kind: "battery"; from: [0, 0]; to: [0, 4]; value: 500; closed: false },
+            ];
+          },
+        ],
+        expected: {
+          title: "";
+          notes: "";
+          parts: [
+            { id: "x"; kind: "wire"; from: [0, 3]; to: [13, 8]; value: 0; closed: true; label: ""; by: ""; at: 0 },
+            { id: "y"; kind: "battery"; from: [0, 0]; to: [0, 4]; value: 120; closed: false; label: ""; by: ""; at: 1 },
+          ];
+        },
+      ],
+      /** junk and a part with no id are skipped, the first copy of an id is the one read, and `at` is the place in the file's list */
+      [
+        args: [
+          value: {
+            title: "Lab";
+            parts: [null, "x", { id: "a"; kind: "wire"; from: [1, 1]; to: [2, 1] }, { id: "a"; kind: "bulb"; from: [3, 3]; to: [4, 3] }, { kind: "wire"; from: [1, 1]; to: [2, 1] }];
+          },
+        ],
+        expected: { title: "Lab"; notes: ""; parts: [{ id: "a"; kind: "wire"; from: [1, 1]; to: [2, 1]; value: 0; closed: true; label: ""; by: ""; at: 2 }] },
+      ],
+    ]
   >;
 }

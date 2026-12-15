@@ -32,11 +32,16 @@
 import type { Format, JsonDocument } from "../json/document";
 import type { Json, Segment } from "../json/parse";
 
+/** Sounds whose steps are 1 (hit) or 0. */
 export const DRUMS = ["kick", "snare", "hat", "clap"] as const;
+/** Sounds whose steps are a scale degree 0 to 7, or null for silence. */
 export const MELODIC = ["bass", "lead", "pluck"] as const;
+/** A track's instrument: a drum or a melodic sound, each synthesized (`audio.ts`). */
 export type Sound = (typeof DRUMS)[number] | (typeof MELODIC)[number];
+/** Every sound, drums first: the order the editor offers them in. */
 export const SOUNDS: Sound[] = [...DRUMS, ...MELODIC];
 
+/** Whether a sound's steps are hits (1/0) rather than degrees. */
 export const isDrum = (sound: Sound) => (DRUMS as readonly string[]).includes(sound);
 
 /** Semitones above the root, per scale. */
@@ -47,7 +52,9 @@ export const SCALES = {
   minor: [0, 2, 3, 5, 7, 8, 10],
   blues: [0, 3, 5, 6, 7, 10],
 } as const;
+/** A scale's name in the file: a key of {@link SCALES}. */
 export type Scale = keyof typeof SCALES;
+/** Each scale's name as a person reads it. */
 export const SCALE_NAMES: Record<Scale, string> = {
   "major-pentatonic": "Major pentatonic",
   "minor-pentatonic": "Minor pentatonic",
@@ -56,19 +63,28 @@ export const SCALE_NAMES: Record<Scale, string> = {
   blues: "Blues",
 };
 
+/** The notes a scale can start on, a semitone apart. */
 export const ROOTS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"] as const;
+/** The note a beat's scale starts on: degree 0. */
 export type Root = (typeof ROOTS)[number];
 
 /** Degrees a melodic step can be: 0 (the root) up to 7. */
 export const DEGREES = 8;
+/** The loop lengths the editor offers, in steps. A file may say any whole number from 1 to 64. */
 export const LENGTHS = [8, 16, 32] as const;
 
+/** One sixteenth note of a track: 1 or 0 for a drum, a degree 0 to 7 or `null` for a melodic sound. */
 export type Step = number | null;
+/** One row of the grid, as {@link BEAT} reads it from the file. */
 export type Track = {
+  /** Tells tracks apart, so that two people moving one track at once leave one track. */
   id: string;
+  /** What the person calls it. Text: typing in it merges character by character. */
   name: string;
   sound: Sound;
+  /** 0 to 1. */
   volume: number;
+  /** Silent while true, steps and all kept. */
   mute: boolean;
   /** Exactly `length` of them, as read: 1/0 for a drum, a degree or null for a melodic track. */
   steps: Step[];
@@ -79,10 +95,15 @@ export type Track = {
    */
   at: number;
 };
+/** A `.beat` file, as {@link BEAT} reads it. */
 export type Beat = {
+  /** Text: typing in it merges character by character. */
   title: string;
+  /** Beats per minute, 40 to 220. */
   tempo: number;
+  /** Steps to a loop, 1 to 64; every track has exactly this many. */
   length: number;
+  /** The scale melodic steps' degrees are notes of. */
   scale: Scale;
   root: Root;
   tracks: Track[];
@@ -91,6 +112,7 @@ export type Beat = {
 /** A beat as it is written: tracks without their places in a list. */
 export type Written = Omit<Beat, "tracks"> & { tracks: Omit<Track, "at">[] };
 
+/** A short random id for a new track. */
 export const newId = () => Math.random().toString(36).slice(2, 8);
 
 const NAMES: Record<Sound, string> = {
@@ -106,6 +128,7 @@ const NAMES: Record<Sound, string> = {
 /** A rest for a sound: 0 for a drum, null for a melody. */
 export const rest = (sound: Sound): Step => (isDrum(sound) ? 0 : null);
 
+/** A new track of `sound`, named after it: silent unless `steps` are given. */
 export const newTrack = (sound: Sound, length = 16, steps?: Step[]): Omit<Track, "at"> => ({
   id: newId(),
   name: NAMES[sound],
@@ -145,6 +168,12 @@ export const stepOf = (sound: Sound, value: unknown): Step => {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < DEGREES ? value : null;
 };
 
+/**
+ * The beat's format, for {@link JsonDocument}: the title and a track's name
+ * are text; tracks are keyed by `id`; a new file is the {@link starter}
+ * groove; and `read` takes any JSON without throwing (see the `Read` tests
+ * below).
+ */
 export const BEAT = {
   policy: {
     text: (path: Segment[], kind) =>
@@ -362,4 +391,55 @@ declare namespace BeatFile {
       [args: [seeds: 30, rounds: 40, hear: 0.5, crowd: 5, most: 0], expected: { lost: true }],
     ]
   >>;
+}
+
+declare namespace BEAT {
+  /** reading a file: what is missing is filled in, junk is skipped, and every number is brought into range */
+  export type Read = Table<
+    typeof BEAT.read,
+    [
+      /** nothing at all reads as an empty beat with the defaults */
+      [args: [value: undefined], expected: { title: ""; tempo: 96; length: 16; scale: "minor-pentatonic"; root: "A"; tracks: [] }],
+      /** tempo 40 to 220 and a whole length; an unknown scale or root is the default one */
+      [
+        args: [value: { title: "Fast"; tempo: 500; length: 3.6; scale: "dorian"; root: "H"; tracks: [] }],
+        expected: { title: "Fast"; tempo: 220; length: 4; scale: "minor-pentatonic"; root: "A"; tracks: [] },
+      ],
+      /** steps as each sound reads them, exactly `length` of them: a drum hits or not, a melody plays a degree 0 to 7 or rests */
+      [
+        args: [
+          value: {
+            length: 4;
+            tracks: [
+              { id: "d"; name: "Kick"; sound: "kick"; steps: [2, true, -1] },
+              { id: "m"; sound: "bass"; volume: 3; mute: true; steps: [0, 7, 8, 2.5, 1] },
+            ];
+          },
+        ],
+        expected: {
+          title: "";
+          tempo: 96;
+          length: 4;
+          scale: "minor-pentatonic";
+          root: "A";
+          tracks: [
+            { id: "d"; name: "Kick"; sound: "kick"; volume: 0.8; mute: false; steps: [1, 1, 0, 0]; at: 0 },
+            { id: "m"; name: ""; sound: "bass"; volume: 1; mute: true; steps: [0, 7, null, null]; at: 1 },
+          ];
+        },
+      ],
+      /** junk is skipped, the first copy of an id is the one read, and `at` is the place in the file's list */
+      [
+        args: [value: { length: 2; tracks: [null, { id: "a"; sound: "hat" }, { id: "a"; sound: "snare" }, { sound: "clap" }] }],
+        expected: {
+          title: "";
+          tempo: 96;
+          length: 2;
+          scale: "minor-pentatonic";
+          root: "A";
+          tracks: [{ id: "a"; name: ""; sound: "hat"; volume: 0.8; mute: false; steps: [0, 0]; at: 1 }];
+        },
+      ],
+    ]
+  >;
 }

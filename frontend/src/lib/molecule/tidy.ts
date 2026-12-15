@@ -91,9 +91,11 @@ export const untidyCount = (text: string) => {
   }
 };
 
+/** How a {@link Tidier} waits, and whom it tells. */
 export type TidyOptions = {
   /** How long the text must be left alone first, in ms; this client waits up to as long again. Default 2000. False: only when `tidy()` is called. */
   after?: number | false;
+  /** Called after it writes, so the file gets stored. */
   wrote?: () => void;
 };
 
@@ -153,6 +155,7 @@ export class Tidier {
     return wrote;
   }
 
+  /** Stop watching the text. */
   destroy() {
     clearTimeout(this.#quiet);
     this.#unsubscribe();

@@ -66,6 +66,7 @@ export const bondAtoms = (doc: JsonDocument<Molecule>, a: string, b: string, id 
   return { ok: doc.edit([{ op: "insert", path: ["bonds"], index: length(doc, "bonds"), value: newBond(a, b, 1, id) as Json }]).ok, made: id };
 };
 
+/** Take a bond away; its atoms stay. */
 export const unbond = (doc: JsonDocument<Molecule>, id: string): Done => {
   const at = placeOf(doc, "bonds", id);
   return { ok: at !== undefined && doc.edit([{ op: "remove", path: ["bonds", at] }]).ok };
@@ -79,6 +80,7 @@ export const cycleBond = (doc: JsonDocument<Molecule>, id: string): Done => {
   return { ok: doc.edit([{ op: "set", path: ["bonds", at, "order"], value: (bond.order % 3) + 1 }]).ok };
 };
 
+/** Make an atom another element, keeping its bonds, place and charge. */
 export const setElement = (doc: JsonDocument<Molecule>, id: string, element: string): Done => {
   const at = placeOf(doc, "atoms", id);
   return { ok: at !== undefined && doc.edit([{ op: "set", path: ["atoms", at, "element"], value: element }]).ok };
