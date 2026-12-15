@@ -16,6 +16,9 @@ would hand an agent a secret or a credential of its own refuses it outright,
 admin or not (`routes.dependencies.refuse_agent_sessions`: the agent-token
 routes do).
 
+EACH HEADER ONCE. Sent twice, the server would read the first and a proxy
+might check the last: an admin's email ahead of the placeholder the proxy
+allowed. Either header twice is refused.
 
 WHY THE EMAIL IS A HEADER OF ITS OWN, and the token belongs to nobody. An
 agent is expected to reach this server through a proxy that swaps
@@ -46,7 +49,7 @@ import logging
 import os
 from typing import Annotated
 
-from fastapi import APIRouter, Header, HTTPException, status
+from fastapi import APIRouter, Header, HTTPException, Request, status
 from sqlmodel import col, select
 
 from database.models.agent_token import AgentToken, digest
@@ -74,6 +77,10 @@ def _refused(reason: str, *args: object) -> HTTPException:
     )
 
 
+ONCE = ("authorization", "x-agent-email")
+"""The headers a sign-in refuses to be given more than once."""
+
+
 def _presented(authorization: str | None) -> str | None:
     """The token in `Authorization: Agent <token>`; the scheme in any case."""
     scheme, _, credentials = (authorization or "").strip().partition(" ")
@@ -91,12 +98,17 @@ def _presented(authorization: str | None) -> str | None:
     },
 )
 async def agent_login(
+    request: Request,
     db_session: DBSessionDependency,
     authorization: Annotated[str | None, Header()] = None,
     x_agent_email: Annotated[str | None, Header()] = None,
 ) -> AccessToken.Response:
     if not enabled():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
+
+    for header in ONCE:
+        if len(request.headers.getlist(header)) > 1:
+            raise _refused("%s given twice or more", header)
 
     # Lower-cased, as the other sign-ins lower-case what their provider says.
     email = (x_agent_email or "").strip().lower()

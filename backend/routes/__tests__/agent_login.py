@@ -329,3 +329,36 @@ async def test_only_an_agent_session_pays_a_query_for_that(
     # `/user/info` makes one query of its own, and a person's request no more.
     assert person == 1, statements
     assert agent == person + 1
+
+
+@pytest.mark.parametrize("twice", ["X-Agent-Email", "Authorization"])
+async def test_a_header_given_twice_is_refused(
+    twice: str,
+    agents,
+    test_client: TestClient,
+    test_session: TestSession,
+    test_admin: TestAdmin,
+    caplog: pytest.LogCaptureFixture,
+):
+    """Whichever of the two a proxy checked, the server would read the
+    first: an admin's email ahead of the placeholder the proxy let through."""
+    _, admin_email = await _person(test_session, "admin")
+    _, student_email = await _person(test_session)
+    live = await _token(test_session, test_admin)
+    headers = (
+        [("Authorization", f"Agent {live}"), ("X-Agent-Email", admin_email), ("X-Agent-Email", student_email)]
+        if twice == "X-Agent-Email"
+        else [("Authorization", f"Agent {live}"), ("Authorization", f"Agent {mint()}"), ("X-Agent-Email", student_email)]
+    )
+    before = await _people(test_session)
+
+    with caplog.at_level(logging.INFO, logger="routes.agent_login"):
+        answer = await test_client.post(SIGN_IN, headers=headers)
+
+    assert answer.status_code == status.HTTP_401_UNAUTHORIZED
+    assert answer.json() == {"detail": "Agent sign-in refused."}
+    assert await _people(test_session) == before
+    assert (await _row(test_session, live)).last_used_at is None
+    lines = [r.getMessage() for r in caplog.records if r.name == "routes.agent_login"]
+    assert len(lines) == 1 and twice.lower() in lines[0].lower() and "twice" in lines[0], lines
+    assert live not in lines[0] and admin_email not in lines[0]
