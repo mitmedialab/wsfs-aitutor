@@ -106,9 +106,15 @@ async def populate_for_development():
             for user in users
         ]
 
+        # Peer-to-peer, so that one student can share a workspace with another
+        # (the Share button) -- which is how collaboration is tried out here.
         course_events = [
             await CourseEvent(
-                name=event.name, description="", course_id=course.id, chat_endpoint=""
+                name=event.name,
+                description="",
+                course_id=course.id,
+                chat_endpoint="",
+                peer_to_peer=True,
             ).get_or_create(session, lambda cls: cls.name == event.name)
             for event in data.course_events
         ]

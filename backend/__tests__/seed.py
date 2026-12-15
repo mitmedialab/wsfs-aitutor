@@ -52,3 +52,15 @@ async def test_seeding_twice_is_seeding_once(test_session: TestSession):
     # Every seeded workspace has its owner subscribed exactly once.
     pairs = (await test_session.exec(select(WorkspaceSubscription.workspace_id, WorkspaceSubscription.user_id))).all()
     assert len(pairs) == len(set(pairs))
+
+
+async def test_seeded_activities_can_be_shared_between_students(test_session: TestSession):
+    """Sharing a workspace with another student needs a peer-to-peer
+    activity, and the seed is where collaboration is first tried out."""
+    await create_tables_for_models(test_session, *SEEDED)
+    await populate_for_development()
+
+    course = (await test_session.exec(select(Course).where(col(Course.name) == "Intro to Programming"))).one()
+    events = (await test_session.exec(select(CourseEvent).where(col(CourseEvent.course_id) == course.id))).all()
+    assert len(events) == 2
+    assert all(event.peer_to_peer for event in events), [event.name for event in events]
