@@ -123,7 +123,9 @@ const beatView = async (page) => {
 /** What a tab's circuit shows: each part, where it is, and what it carries. */
 const circuitView = async (page) => {
   await ensure(page, "circuit");
-  return visible(page, '[data-region="part"]').evaluateAll((parts) =>
+  // Within the circuit on screen, but not `:visible` part by part: a straight
+  // wire's box is a line, zero pixels across, which Playwright counts as hidden.
+  return visible(page, '[data-region="circuit"]').first().locator('[data-region="part"]').evaluateAll((parts) =>
     parts.map((part) => ({
       id: part.dataset.id,
       kind: part.dataset.kind,
@@ -148,10 +150,25 @@ const dragBetween = async (page, [x1, y1], [x2, y2]) => {
   await page.mouse.move(x2, y2, { steps: 6 });
   await page.mouse.up();
 };
+/**
+ * Where a part is on screen: the line drawn to grab it by, whose middle is on
+ * the part. The whole part's middle is not, once its reading ("0 A") widens
+ * its box to one side.
+ *
+ * Found within the circuit on screen, as in `circuitView`, and not by its own
+ * visibility: a straight line's box is zero pixels across, which Playwright
+ * counts as hidden and would wait on forever.
+ */
+const partBox = (page, id) =>
+  visible(page, '[data-region="circuit"]')
+    .first()
+    .locator(`[data-region="part"][data-id="${id}"] :is(line.hit, circle.folded)`)
+    .first()
+    .boundingBox({ timeout: 5000 });
 /** Select a part by id (clicking its middle): the inspector opens on it. */
 const selectPart = async (page, id) => {
   await ensure(page, "circuit");
-  const box = await visible(page, `[data-region="part"][data-id="${id}"]`).first().boundingBox();
+  const box = await partBox(page, id).catch(() => null);
   if (!box) throw new Error(`no part "${id}" -- ids are in look`);
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await visible(page, `[data-region="inspector"][data-id="${id}"]`).first().waitFor({ timeout: 5000 });
@@ -545,9 +562,17 @@ const ACTIONS = {
     await selectPart(page, part);
     const shown = (await circuitView(page)).find((one) => one.id === part);
     const [x, y] = shown.from.split(",").map(Number);
-    const box = await visible(page, `[data-region="part"][data-id="${part}"]`).first().boundingBox();
-    const [px, py] = [box.x + box.width / 2, box.y + box.height / 2];
+    const [tx, ty] = shown.to.split(",").map(Number);
+    /**
+     * Grabbed BETWEEN TWO DOTS, never on one: a press on a dot draws a new
+     * part from it (see `press` in CircuitView.svelte), and the middle of a
+     * part an even number of dots long is a dot.
+     */
+    const steps = Math.max(Math.abs(tx - x), Math.abs(ty - y)) || 1;
+    const along = (Math.floor(steps / 2) + 0.5) / steps;
     const [ax, ay] = await gridPoint(page, [x, y]);
+    const [ex, ey] = await gridPoint(page, [tx, ty]);
+    const [px, py] = [ax + (ex - ax) * along, ay + (ey - ay) * along];
     const [bx, by] = await gridPoint(page, [Math.min(13, Math.max(0, x + dx)), Math.min(8, Math.max(0, y + dy))]);
     await dragBetween(page, [px, py], [px + bx - ax, py + by - ay]);
   },
@@ -804,7 +829,6 @@ const verify = async () => {
     parses,
   };
   // Board: the server's file is a board, and every tab draws its shapes.
-  const shapes = await boardView();
   const drawn = {};
   for (const [name, page] of Object.entries(pages)) {
     await ensure(page, "board");
@@ -813,6 +837,9 @@ const verify = async () => {
       all.map((one) => one.dataset.shapeId).sort(),
     );
   }
+  // Read after every tab has it open: a board nobody has opened is still the
+  // empty file it was made as, which is not a board yet.
+  const shapes = await boardView();
   result.board = {
     readable: Array.isArray(shapes),
     shapes: Array.isArray(shapes) ? shapes.length : 0,
