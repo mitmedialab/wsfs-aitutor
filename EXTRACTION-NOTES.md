@@ -272,6 +272,7 @@ caught it; it fails without the fix often but not always.
 | `e2e/browser/usage.mjs` looked for a list of workspaces by name, which the app doesn't have, and for file names as text, which the tree doesn't render as one piece | yes, the source's copy is the same |
 | `e2e/browser/usage.mjs` waited after a reload for the network to go quiet, which a workspace's open stream never lets it do | yes, the source's copy is the same |
 | A beat track's name lost its caret when somebody else moved the track while it was being typed in, so the next keys went in front of the name: the field was emptied for the moment the track was missing from the text. It shows when the move reaches the other tab in two parts, as it does over `y-sweet` (`beat.mjs` failed three runs in four) | the code is the source's; not checked under Liveblocks |
+| `./dev.sh down` left Y-Sweet running after a stack started with `COLLABORATION=y-sweet`: compose leaves alone the services of a profile it isn't told about | no, the extraction's own |
 | `e2e/browser/collab-host.mjs` left straight wires out of its view of a circuit (a box zero pixels high counts as hidden), clicked parts off their line once readings were shown, dragged parts from a grid dot (which draws a new part), and read the board before any tab had opened it, so its stop report flagged files nobody had touched | yes, the source's copy is the same |
 
 ## Noticed and left alone

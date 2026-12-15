@@ -111,7 +111,10 @@ stack_down() {
         done
     fi
 
-    docker compose -f backend/docker/dev.compose.yml down --remove-orphans
+    # Every profile, as `backend/cli/dev.sh` does: compose leaves alone the
+    # services of a profile it isn't told about, so a stack started under
+    # COLLABORATION=y-sweet would keep its Y-Sweet running.
+    docker compose -f backend/docker/dev.compose.yml --profile y-sweet down --remove-orphans
     docker rm -f "$AI_TUTOR_API_CONTAINER" >/dev/null 2>&1
     rm -f "$PIDFILE"
     echo "stopped."
