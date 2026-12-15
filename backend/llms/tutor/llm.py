@@ -384,12 +384,20 @@ class Tutor(ITutor):
     ) -> AsyncIterator[str | Usage | ToolCall | dict[str, Any]]:
         """`answer`, with tools, over messages already in the library's shape.
 
-        Yields text deltas, a `Usage`, every `ToolCall` the model made, and --
-        last -- the turn as a dict (`Event.Turn`), which the caller sends back
-        as the assistant's message if it answers the calls and goes on.
+        Yields text deltas as they stream, a `Usage`, every `ToolCall` the
+        model made, and -- once it has finished -- the turn as a dict
+        (`Event.Turn`): the assistant's message. To answer the calls and go
+        on, append that dict to `messages` as it is, then one
+        `{"role": "tool", "tool_call_id": call.id, "content": ...}` per call
+        (`"is_error": True` for one that failed), and call this again. Offer
+        no tools to make the model finish in words.
 
-        ONLY ANTHROPIC CALLS TOOLS so far (see `Tool` in the library); any
-        other model answers in text as though none were offered.
+        THE SAME FOR EVERY MODEL HERE. Each provider sends the tools, reads
+        the calls and takes the results back in its own API's shape --
+        Anthropic's blocks, OpenAI's `tool_calls`, Gemini's function calls
+        with their thought signatures, OpenRouter's reasoning -- and none of
+        that reaches this side of the dict. See `Tool` in the library for
+        what each of them does.
         """
         chosen = model or self._model
         offer = self._offered.get(chosen)

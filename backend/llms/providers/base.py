@@ -40,10 +40,45 @@ class Tool:
     """A tool the model may call: a name, what it is for, and the JSON schema
     of its input.
 
-    TOOLS ARE ONLY IMPLEMENTED FOR ANTHROPIC so far. Every other provider is
-    still given the request and simply answers in text, as if no tools were
-    offered. TODO: OpenAI (`tools`/`tool_calls`), Gemini (function
-    declarations), OpenRouter (OpenAI's shape).
+    EVERY PROVIDER TAKES IT, and a caller never needs to know which one is
+    answering. One round of tool use, the same everywhere:
+
+      1. Offer tools in `Provider.TextStream.Request.tools`.
+      2. The stream yields text chunks as it always does, an `Event.ToolCall`
+         for each call the model makes, and -- once the model has finished --
+         one `Event.Turn`: the assistant's message, ready to send back.
+      3. To answer, append that message AS IT IS, then one message per call,
+         in order: `{"role": "tool", "tool_call_id": call.id, "content": ...}`
+         -- content a string, or OpenAI-style parts (`text`, and `image_url`
+         for pictures) -- plus `"is_error": True` for a call that failed.
+         Then ask again, with the same tools; offer none to make it answer.
+
+    The messages stay in OpenAI's shape, as everywhere in this package: the
+    turn carries `tool_calls` in OpenAI's form, which any provider can read,
+    and beside them the provider's own record of the turn, which only it
+    reads. Each provider turns all of it into what its API wants:
+
+      * Anthropic -- `tools` with `input_schema`; the turn's content blocks go
+        back verbatim (`anthropic_content`: thinking and its signature
+        included, which the API requires), and every result after a turn goes
+        in one user message of `tool_result` blocks. See `anthropic.py`.
+      * OpenAI -- THE RESPONSES API whenever tools are in the conversation,
+        because Chat Completions refuses them from a model asked to reason.
+        Nothing is stored at OpenAI: the turn's output items, encrypted
+        reasoning included, go back verbatim (`openai_output`), and each
+        result is a `function_call_output`, pictures inside. See `openai.py`.
+      * Gemini -- function declarations (`parameters_json_schema`); the
+        model's parts go back verbatim (`gemini_parts`: Gemini 3 refuses a
+        call sent back without its thought signature), and one user turn of
+        `function_response` parts answers them, pictures inside. See
+        `google.py`.
+      * OpenRouter -- Chat Completions: the assistant message with
+        `tool_calls` and the model's `reasoning_details`, then a `tool`
+        message per result. Results hold text only, so pictures follow in a
+        user message. See `openrouter.py`.
+
+    The tests in `providers/__tests__` (`*_tools.py`) show each of these
+    against the shapes the real APIs stream.
     """
 
     name: str
@@ -72,10 +107,11 @@ class Event:
 
         `{"role": "assistant", "content": <its text>, "tool_calls": [...]}`
         -- `tool_calls` in OpenAI's shape, and only when it made some -- plus
-        whatever the provider needs back of its own, such as Anthropic's
-        `anthropic_content`. That is why the caller should not build this
-        message itself: Anthropic, with thinking on, refuses to go on from a
-        turn that lost any of it.
+        whatever the provider needs back of its own: `anthropic_content`,
+        `gemini_parts`, `openai_output`, OpenRouter's `reasoning_details`.
+        Those are why the caller should not build this message itself:
+        Anthropic with thinking, and Gemini 3 always, refuse to go on from a
+        turn that lost any of it, and the others lose their reasoning.
 
         Only when tools are offered; a plain text stream has no turn."""
 
