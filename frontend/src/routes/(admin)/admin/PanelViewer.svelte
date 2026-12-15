@@ -1,3 +1,12 @@
+<!--
+  @component
+  A searchable list of the admin panels this person is offered, and the one
+  chosen, mounted below it.
+
+  The first choice comes from the address (`?panel=CreateCourse`). A panel
+  named there that this person is not offered is not shown. Each panel is
+  mounted with `addHistory` in its context, where `getAddHistory()` finds it.
+-->
 <script lang="ts">
   import { mount, unmount, untrack, type Component } from "svelte";
   import {
@@ -55,6 +64,7 @@
   };
 
   interface Props {
+    /** Where each panel reports what it did: the History pane. */
     addHistory: AddHistory;
     /** Every panel; otherwise only the course and activity ones (`offered.ts`). */
     platformAdmin: boolean;

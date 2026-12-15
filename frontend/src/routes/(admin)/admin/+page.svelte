@@ -10,7 +10,10 @@
 </script>
 
 <!--
-  The panel on the left, what it answered on the right.
+  @component
+  The admin page, at `/admin/` (or `/admin/?panel=<Name>` to open one panel).
+  The panel on the left, what it answered on the right. `+page.ts` decides
+  who gets in, and `offered.ts` which panels they see.
 
   PLAIN SVELTE, where the collaborative app drew these two as tabs of a
   flexlayout-react layout bridged in through svelte-preprocess-react. Two

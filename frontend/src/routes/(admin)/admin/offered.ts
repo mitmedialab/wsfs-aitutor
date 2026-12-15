@@ -22,6 +22,11 @@ export const PLATFORM_ONLY = [
 
 const platformOnly: ReadonlySet<string> = new Set(PLATFORM_ONLY);
 
+/**
+ * The panels from `names` that this person is offered, in the order given:
+ * all of them for a platform admin, and all but {@link PLATFORM_ONLY} for
+ * anybody else.
+ */
 export const offered = <Name extends string>(names: readonly Name[], platformAdmin: boolean): Name[] =>
   platformAdmin ? [...names] : names.filter((name) => !platformOnly.has(name));
 
