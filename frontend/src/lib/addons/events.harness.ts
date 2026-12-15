@@ -20,3 +20,24 @@ export const heard = (throwing: boolean) => {
   events.say("ping", 2);
   return { got, reported };
 };
+
+/**
+ * Two listeners, the first of which, the first time it hears, adds a third
+ * and stops the second; said twice.
+ */
+export const changedWhileSaying = () => {
+  const events = new Events<{ ping: number }>();
+  const got: string[] = [];
+  let changed = false;
+  events.on("ping", (n) => {
+    got.push(`first ${n}`);
+    if (changed) return;
+    changed = true;
+    events.on("ping", (m) => got.push(`added ${m}`));
+    stopSecond();
+  });
+  const stopSecond = events.on("ping", (n) => got.push(`second ${n}`));
+  events.say("ping", 1);
+  events.say("ping", 2);
+  return got;
+};

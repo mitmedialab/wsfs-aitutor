@@ -1,14 +1,3 @@
-/**
- * AN IDLE NUDGE: after `seconds` in which the person has done nothing in the
- * workspace, a banner offers to ask the tutor for a hint, and asks when it
- * is clicked. Anything the person does puts the banner away and starts the
- * count again.
- *
- * What it shows of the seam: hearing `acted`, a `banner` drawn from state
- * the add-on keeps, and `tutor.ask` with `looking()` as context.
- *
- * Turn it on in development with `?addons=nudge`.
- */
 import type { WorkspaceAddOn, WorkspaceHandle } from "../index";
 import { drawn } from "../drawn";
 import NudgeBanner from "./NudgeBanner.svelte";
@@ -20,9 +9,11 @@ export type NudgeOptions = {
   question?: string;
 };
 
+/** What the nudge puts to the tutor unless given another `question`. */
 export const QUESTION =
   "I have been stuck for a little while. Can you give me a small hint about what to try next, without giving the answer away?";
 
+/** The idle nudge itself; see {@link nudge}. `idle` is what its banner draws from. */
 export class Nudge implements WorkspaceAddOn {
   /** Whether the person has done nothing for `seconds`: the banner shows while it is so. */
   idle = $state(false);
@@ -71,6 +62,17 @@ export class Nudge implements WorkspaceAddOn {
   }
 }
 
+/**
+ * AN IDLE NUDGE: after `seconds` in which the person has done nothing in the
+ * workspace, a banner offers to ask the tutor for a hint, and asks when it
+ * is clicked. Anything the person does puts the banner away and starts the
+ * count again.
+ *
+ * What it shows of the seam: hearing `acted`, a `banner` drawn from state
+ * the add-on keeps, and `tutor.ask` with `looking()` as context.
+ *
+ * Turn it on in development with `?addons=nudge`.
+ */
 export const nudge = (options?: NudgeOptions): WorkspaceAddOn => new Nudge(options);
 
 import type { Expect, Invoke } from "../../../../suede.nests/dsl.import.meta.vitest.ts";

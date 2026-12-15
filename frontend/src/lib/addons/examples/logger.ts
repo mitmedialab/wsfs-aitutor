@@ -1,12 +1,15 @@
+import type { WorkspaceAddOn } from "../index";
+
 /**
  * AN EVENT LOGGER: prints what the workspace says -- `acted`, `ran`,
  * `opened` -- to the console. The smallest add-on there is, and the one to
  * start from: attach, listen, give back what undoes it.
  *
  * Turn it on in development with `?addons=logger`.
+ *
+ * @param print Where each line goes; `console.info` unless a test hands in
+ * its own.
  */
-import type { WorkspaceAddOn } from "../index";
-
 export const logger = (
   print: (...line: unknown[]) => void = (...line) => console.info(...line),
 ): WorkspaceAddOn => ({

@@ -1,12 +1,19 @@
+import { Events } from "./events";
+import type { Looking, WorkspaceEvents, WorkspaceHandle } from "./index";
+
 /**
  * A workspace handle with no workspace behind it, for testing an add-on:
  * say events to it as the workspace would, and read back what it was asked
  * to do. `asked` is every question put to the tutor, `opened` every path
  * opened, `highlighted` every range marked.
+ *
+ * @param looking What `handle.looking()` answers: the file on screen, or
+ * none.
+ * @example
+ * const { handle, say, asked } = fakeWorkspace();
+ * const detach = myAddOn.attach(handle);
+ * say("acted", { kind: "edit", what: {} });
  */
-import { Events } from "./events";
-import type { Looking, WorkspaceEvents, WorkspaceHandle } from "./index";
-
 export const fakeWorkspace = (looking?: Looking) => {
   const events = new Events<WorkspaceEvents>();
   const asked: { prompt: string; context?: string }[] = [];

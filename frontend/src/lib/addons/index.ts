@@ -61,6 +61,10 @@ export interface WorkspaceHandle extends Studying {
   };
 }
 
+/**
+ * An add-on, as the workspace's `addons` prop takes it. Only `attach` is
+ * required; see `examples/` for two.
+ */
 export interface WorkspaceAddOn {
   /**
    * Called once the workspace is ready, with the handle; returns what undoes

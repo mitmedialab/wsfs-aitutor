@@ -1,8 +1,9 @@
+<!--
+  @component
+  The idle nudge's banner: nothing at all until the person has been idle,
+  then one line and a button that asks the tutor. See `nudge.svelte.ts`.
+-->
 <script lang="ts">
-  /**
-   * The idle nudge's banner: nothing at all until the person has been idle,
-   * then one line and a button that asks the tutor. See `nudge.svelte.ts`.
-   */
   import type { Nudge } from "./nudge.svelte";
   import type Self from "./NudgeBanner.svelte";
   import type { Test } from "../../../../suede.sweater-vest/dsl.import.meta.vitest";
