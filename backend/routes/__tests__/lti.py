@@ -489,6 +489,12 @@ async def test_registering_a_platform_and_connecting_its_course(
     assert connected.status_code == status.HTTP_204_NO_CONTENT
     relaunched, _, _ = await _launch(test_client, lti, **{claim("custom"): DROP})
     assert relaunched.status_code == status.HTTP_303_SEE_OTHER
+    # Left out, the course disconnects (as the client sends it).
+    disconnected = await test_client.post("/admin/lti/context", json={"id": context["id"]}, headers=admin)
+    assert disconnected.status_code == status.HTTP_204_NO_CONTENT
+    overview = (await test_client.get("/admin/lti", headers=admin)).json()
+    [context] = [c for c in overview["contexts"] if c["platform_id"] == mine["id"]]
+    assert context["course_id"] is None
 
     # Changed: trusted, and a second deployment.
     changed = await test_client.post(

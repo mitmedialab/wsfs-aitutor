@@ -24,6 +24,7 @@
   import BatchCourseEventBlock from "./panels/BatchCourseEventBlock.svelte";
   import StarterFiles from "./panels/StarterFiles.svelte";
   import CourseEventSetup from "./panels/CourseEventSetup.svelte";
+  import LtiSetup from "./panels/LtiSetup.svelte";
 
   const components: Record<string, Component<any, any, string>> = {
     CourseEventSetup,
@@ -44,6 +45,7 @@
     UpdateCourseEventDetails,
     UpdateWorkspaceConfig,
     StarterFiles,
+    LtiSetup,
   };
 
   interface Props {

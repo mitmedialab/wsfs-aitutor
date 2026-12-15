@@ -4,6 +4,6 @@
 /* eslint-disable */
 export type ConnectContext = {
     id: string;
-    course_id: (string | null);
+    course_id?: (string | null);
 };
 

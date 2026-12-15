@@ -83,8 +83,8 @@ class LtiOverview(BaseModel):
 
 class ConnectContext(BaseModel):
     id: str
-    course_id: str | None
-    """The course here, or null to disconnect."""
+    course_id: str | None = None
+    """The course here; none (null, or left out) disconnects."""
 
 
 @router.get("", operation_id="admin.lti")
