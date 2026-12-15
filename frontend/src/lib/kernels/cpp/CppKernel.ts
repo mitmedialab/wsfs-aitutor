@@ -29,8 +29,12 @@ import type {
  */
 export const END_OF_INPUT = "\u0004";
 
+/** What a {@link CppKernel} reads the workspace through, and asks `cin` of. */
 export type Environment = {
-  /** Paths are relative to the workspace root. */
+  /**
+   * Paths are relative to the workspace root. Without `put`, files the
+   * program writes are not kept.
+   */
   fs: Pick<FileSystem.Read, "get" | "listDirectory"> &
     Partial<Pick<FileSystem.Write, "put">>;
   /** Asked when the program reads `cin`; `prompt` is what it printed since its last newline. */
@@ -102,6 +106,14 @@ const stored = (bytes: Uint8Array) => {
 
 const MAIN = /\bmain\s*\(/;
 
+/**
+ * Compiles and runs one C or C++ file per `run`, in a fresh worker each time.
+ * See this folder's README for what a program can and cannot do.
+ *
+ * @example
+ * const kernel = new CppKernel({ fs, input });
+ * const outputs = await kernel.run({ code, path: "main.cpp" }).result;
+ */
 export default class CppKernel {
   private worker: Worker | undefined;
   private disposed = false;
@@ -110,8 +122,18 @@ export default class CppKernel {
 
   /** Fetch the toolchain now rather than at the first Run. */
   static readonly warm = warm;
+  /** See {@link runnable}. */
   static readonly runnable = runnable;
 
+  /**
+   * Compile `code` as the file at `path` and run it.
+   *
+   * Every workspace file is copied in first, and sibling sources without a
+   * `main` are linked in. Returns at once. `result` never rejects: a compile
+   * error, a crash, a non-zero exit and a stop all end it with an `error`
+   * output. Files the program wrote are put back into the workspace before
+   * it settles.
+   */
   run(request: { code: string; path: string; on?: On }) {
     const { code, path, on } = request;
     const outputs: Output.Specific[] = [];
@@ -304,6 +326,7 @@ export default class CppKernel {
     }
   }
 
+  /** Stop any program running, and refuse to start one that is compiling. */
   dispose() {
     this.disposed = true;
     this.worker?.terminate();
