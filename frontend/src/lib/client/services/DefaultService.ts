@@ -33,6 +33,8 @@ import type { routes__admin__course__CreateCourse__Response } from '../models/ro
 import type { routes__admin__course__ListCourses__Response } from '../models/routes__admin__course__ListCourses__Response';
 import type { routes__admin__course_event__AssociateCourseEvent__Request } from '../models/routes__admin__course_event__AssociateCourseEvent__Request';
 import type { routes__admin__course_event__BatchCourseEventBlock__Request } from '../models/routes__admin__course_event__BatchCourseEventBlock__Request';
+import type { routes__admin__course_event__CloneCourseEvent__Request } from '../models/routes__admin__course_event__CloneCourseEvent__Request';
+import type { routes__admin__course_event__CloneCourseEvent__Response } from '../models/routes__admin__course_event__CloneCourseEvent__Response';
 import type { routes__admin__course_event__CourseEventBlock__Request } from '../models/routes__admin__course_event__CourseEventBlock__Request';
 import type { routes__admin__course_event__CreateCourseEvent__Request } from '../models/routes__admin__course_event__CreateCourseEvent__Request';
 import type { routes__admin__course_event__PostDescription__Request } from '../models/routes__admin__course_event__PostDescription__Request';
@@ -416,6 +418,35 @@ export class DefaultService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/admin/course_event/create',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Clone Course Event
+     * A new course event with the original's description, settings and
+     * starter files (with their metadata), and a slug of its own. Workspaces,
+     * access blocks and associations stay with the original: they belong to the
+     * people and the course events of its own run.
+     * @returns routes__admin__course_event__CloneCourseEvent__Response Successful Response
+     * @throws ApiError
+     */
+    public static courseEventClone({
+        requestBody,
+        autoconnect,
+    }: {
+        requestBody: routes__admin__course_event__CloneCourseEvent__Request,
+        autoconnect?: any,
+    }): CancelablePromise<routes__admin__course_event__CloneCourseEvent__Response> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/admin/course_event/clone',
             query: {
                 'autoconnect': autoconnect,
             },

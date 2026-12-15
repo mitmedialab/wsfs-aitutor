@@ -294,6 +294,16 @@ node e2e/browser/tutor-documents.mjs
 agents driving it can ask the tutor about any of the files while the others
 work.
 
+`browser/admin-clone.mjs` drives the admin page's CloneCourseEvent panel as
+the seeded admin. It copies the Python activity, checks that the same name is
+refused the second time, copies the C++ one into a course chosen explicitly,
+and opens the Python copy as a new student, whose starter file must be the
+original's. Each run adds two activities to the seeded course:
+
+```bash
+node e2e/browser/admin-clone.mjs
+```
+
 **If Chromium will not start** (`libcairo.so.2: cannot open shared object
 file`), the full build is missing system libraries. `agent.mjs`'s `launch`
 falls back to the cached headless shell, which needs far fewer; `CHROME=` picks
