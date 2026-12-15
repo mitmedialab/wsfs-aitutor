@@ -28,14 +28,39 @@ export const warmRoom = async (
 };
 
 /**
- * This machine's own copy, kept under the entry's id.
+ * Which generation of rooms this page's copies belong to: what the backend
+ * said with the service (`collaboration/index.ts`), before any file opened.
+ *
+ * A COPY IS OF ONE ROOM, NOT OF ONE FILE. Its text carries the identities of
+ * the room it was typed into, and a room made anew from the stored file --
+ * after a change of service, `wsfs.collaboration.generation` on the backend --
+ * is another document that happens to say the same words. Merged into it, the
+ * old copy says everything twice. So each generation's copies have names of
+ * their own, and a copy from another generation is never opened.
+ *
+ * Empty for the first generation, whose copies keep the names they always
+ * had: putting this in place costs nobody their copies.
+ */
+let generation = "";
+
+/** Keep copies of this generation's rooms from now on (see `generation`). */
+export const keepCopiesOf = (current: string | null | undefined) => {
+  generation = current ?? "";
+};
+
+/** The name of this machine's copy of one room, in the current generation. */
+export const copyName = (entry: string) =>
+  generation ? `wsfs:${generation}:${entry}` : `wsfs:${entry}`;
+
+/**
+ * This machine's own copy, kept under the entry's id (and the generation's).
  *
  * Keyed by entry rather than by session so that the next tab to open the same
  * file finds it -- which is the whole point: work reaches here the moment it
  * is typed, and outlives the tab that typed it.
  */
 export const persisting: Persist = (entry, doc) => {
-  const kept = new IndexeddbPersistence(`wsfs:${entry}`, doc);
+  const kept = new IndexeddbPersistence(copyName(entry), doc);
   return {
     loaded: kept.whenSynced.then(() => undefined),
     stop: async () => {
@@ -76,3 +101,31 @@ export const hostedIn = (workspace: Pick<Workspace, "room">): Host => ({
   stored: (entry, version) => workspace.room.stored(entry, version),
   handOver: (entry, update) => workspace.room.handOver(entry, update),
 });
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`). Erased like
+// every other type: nothing here reaches a build.
+import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { acrossGenerations, namesOf } from "./collaborator.harness";
+
+declare namespace keepCopiesOf {
+  /**
+   * WHAT THIS IS FOR: a copy is only ever read back into its own generation's
+   * rooms. After a reset this machine starts afresh, with what it typed before
+   * left where it was -- not merged into a room made anew, where it would say
+   * everything twice -- and it is found again if that generation comes back.
+   */
+  export type AcrossAReset = Expect<
+    Invoke<typeof acrossGenerations, []>,
+    "=",
+    { first: "typed before "; next: ""; nextAgain: "typed after"; back: "typed before " }
+  >;
+}
+
+declare namespace copyName {
+  /** the first generation's copies keep the names they had before generations */
+  export type First = Expect<Invoke<typeof namesOf, [generation: null]>, "=", "wsfs:E-1">;
+
+  /** a later generation's never meet them */
+  export type Later = Expect<Invoke<typeof namesOf, [generation: "G-2"]>, "=", "wsfs:G-2:E-1">;
+}
