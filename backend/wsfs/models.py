@@ -477,6 +477,10 @@ class RoomsGeneration(named("rooms_generation"), table=True):
 
     id: int = Field(default=1, primary_key=True)
     generation: str = Field(nullable=False)
+    service: str | None = Field(default=None, nullable=True)
+    """The service this generation's rooms are in (`COLLABORATION`): claimed by
+    the first start after a reset, and null until then. A start under another
+    service, with rooms to lose, is refused (`wsfs.collaboration.generation.claim`)."""
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         CheckConstraint("id = 1", name="one_generation"),

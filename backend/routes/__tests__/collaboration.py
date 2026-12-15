@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 
 from fastapi import status
 from pycrdt import Doc, Text
+import pytest
 from sqlmodel import select
 
 import wsfs.models as wsfs
@@ -91,6 +92,35 @@ async def test_a_reset_forgets_every_room_and_starts_a_new_generation(
         "client_token": None,
         "generation": None,
     }
+
+
+async def test_a_start_under_another_service_is_refused_while_there_are_rooms(
+    test_session: TestSession,
+    test_workspace: TestWorkspace,
+):
+    """Changing COLLABORATION and restarting would leave the database believing
+    in rooms the new service lacks, and browsers merging old rooms' copies into
+    new ones. So the start stops, until a reset."""
+    await create_tables_for_models(test_session, wsfs.RoomsGeneration)
+    room = await _entry_of(test_session, test_workspace)
+    # Nothing to lose yet: the first start claims its service, and a change
+    # before any room exists is allowed.
+    await generation.claim(test_session, "none")
+    await generation.claim(test_session, "y-sweet")
+    await generation.claim(test_session, "y-sweet")
+
+    test_session.add(wsfs.Room(entry_id=UUID(room), base=None))
+    await test_session.commit()
+
+    with pytest.raises(generation.ServiceChanged, match="rooms are in y-sweet"):
+        await generation.claim(test_session, "liveblocks")
+    # Still y-sweet's, and y-sweet still starts.
+    await generation.claim(test_session, "y-sweet")
+
+    await generation.reset(test_session)
+    await generation.claim(test_session, "liveblocks")
+    held = (await test_session.exec(select(wsfs.RoomsGeneration))).one()
+    assert held.service == "liveblocks"
 
 
 async def test_only_somebody_in_the_workspace_may_have_its_rooms(

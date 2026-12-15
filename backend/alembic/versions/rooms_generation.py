@@ -24,11 +24,13 @@ def upgrade() -> None:
     op.create_table('wsfs_rooms_generation',
     sa.Column('id', sa.Integer(), nullable=False),
     sa.Column('generation', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
+    sa.Column('service', sqlmodel.sql.sqltypes.AutoString(), nullable=True),
     sa.CheckConstraint('id = 1', name=op.f('wsfs_rooms_generation_one_generation_check')),
     sa.PrimaryKeyConstraint('id', name=op.f('wsfs_rooms_generation_pkey'))
     )
     # The first generation is empty: its copies, in browsers, keep the names
-    # they always had, so the rooms a database already has stay good.
+    # they always had, so the rooms a database already has stay good. Its
+    # service is claimed by the next start.
     op.execute("INSERT INTO wsfs_rooms_generation (id, generation) VALUES (1, '')")
 
 

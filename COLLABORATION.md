@@ -26,7 +26,9 @@ The browser asks `GET /collaboration/token` which service is in use, and with
 
 Pick a service before the first file is opened, and keep it. Changing it later
 is a planned outage of a few minutes, following the steps below. It is not a
-setting to flip on a running deployment.
+setting to flip on a running deployment, and the backend won't let it be one:
+once files have been opened, it refuses to start under another service than
+theirs, and says why.
 
 **Why.** Each file's room lives in one service. The database remembers which
 rooms it has made (`wsfs_rooms`), but not where. Each browser also keeps its own
@@ -88,7 +90,9 @@ On the production host, from the repository's root, with
    a new one.
 7. **Switch the settings** in `backend/.env`: `COLLABORATION`, and what the new
    service needs (see its section below).
-8. **Start:** `./backend/cli/prod.sh`.
+8. **Start:** `./backend/cli/prod.sh`. The first start after a reset claims the
+   service it is given; the next start under any other is refused until the
+   next reset.
 9. **Try it.** Open a file in two windows: its text appears once, and typing in
    one reaches the other. Everyone else reloads, or simply opens the app again.
 10. **Later, delete the old service's rooms.** Nothing reads them any more. Keep

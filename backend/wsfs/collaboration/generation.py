@@ -17,6 +17,12 @@ it, and only there: after a reset the room is made anew from the stored file,
 and the typing is gone. `check` lists those files, reading every room from
 the service `COLLABORATION` names now.
 
+A START UNDER ANOTHER SERVICE IS REFUSED (`claim`, from the app's lifespan)
+while this generation has rooms: the one row also records which service they
+are in. So changing `COLLABORATION` and restarting stops with a message,
+rather than losing typing or doubling files; after a reset, the next start
+claims whatever service it is given.
+
 RUN `reset` WITH THE BACKEND STOPPED. The keeper keeps what it knows about
 each room in memory (`Keeper._known`); a backend running through a reset
 would go on believing in rooms the database has forgotten. The procedure
@@ -34,7 +40,7 @@ import uuid
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
-from sqlalchemy import delete
+from sqlalchemy import delete, exists, or_
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -68,6 +74,53 @@ async def current(session: AsyncSession) -> str:
     return held
 
 
+class ServiceChanged(RuntimeError):
+    """`COLLABORATION` names another service than this generation's rooms are in."""
+
+
+async def claim(session: AsyncSession, kind: str) -> None:
+    """Start under `kind`, or refuse to.
+
+    The service this generation's rooms are in is the first one a start
+    names after a reset. Another one is refused while there are rooms: the
+    database would believe in rooms the new service lacks (saves answering
+    500, typing lost), and browsers would merge their copies of the old rooms
+    into new ones (the text twice). With no rooms there is nothing to
+    disagree, and the start claims the new service.
+    """
+    await session.exec(
+        insert(RoomsGeneration)
+        .values(id=1, generation="")
+        .on_conflict_do_nothing(index_elements=["id"])
+    )
+    held = (await session.exec(select(RoomsGeneration).with_for_update())).one()
+    claimed = held.service
+    if claimed == kind:
+        await session.commit()
+        return
+    if claimed is not None and await _any_rooms(session):
+        await session.rollback()
+        raise ServiceChanged(
+            f"COLLABORATION={kind}, but this database's rooms are in {claimed}. "
+            "Starting would lose typing, or put files' text in twice. Set "
+            f"COLLABORATION={claimed} again, or change service as "
+            "COLLABORATION.md says (\"Changing service\")."
+        )
+    held.service = kind
+    session.add(held)
+    await session.commit()
+
+
+async def _any_rooms(session: AsyncSession) -> bool:
+    return bool(
+        (
+            await session.exec(
+                select(or_(exists(select(Room.id)), exists(select(LocalRoom.room))))
+            )
+        ).one()
+    )
+
+
 async def reset(session: AsyncSession) -> tuple[str, int, int]:
     """Forget every room, in every service, and start a new generation.
 
@@ -78,10 +131,13 @@ async def reset(session: AsyncSession) -> tuple[str, int, int]:
     forgotten = (await session.exec(delete(Room))).rowcount
     local = (await session.exec(delete(LocalRoom))).rowcount
     fresh = str(uuid.uuid4())
+    # No service yet: the next start claims whichever it is given.
     await session.exec(
         insert(RoomsGeneration)
-        .values(id=1, generation=fresh)
-        .on_conflict_do_update(index_elements=["id"], set_={"generation": fresh})
+        .values(id=1, generation=fresh, service=None)
+        .on_conflict_do_update(
+            index_elements=["id"], set_={"generation": fresh, "service": None}
+        )
     )
     await session.commit()
     return fresh, forgotten, local
