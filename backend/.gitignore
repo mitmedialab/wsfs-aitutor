@@ -8,4 +8,4 @@ backend_logs/**
 .ipynb_checkpoints
 backend_logs
 **/__pycache__
-blobs
+/blobs
