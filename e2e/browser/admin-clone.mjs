@@ -3,11 +3,12 @@
  *
  *   node browser/admin-clone.mjs
  *
- * Signs in as the seeded admin, copies the seeded Python activity under a new
- * name, checks that the same name is then refused, copies the C++ one into a
- * course chosen explicitly, and opens the Python copy as a new student, whose
- * starter file must be the original's. Each run adds two activities to the
- * seeded course, named with the time of the run.
+ * Signs in as the seeded admin and finds the seeded Python activity by typing
+ * part of its name. It copies it under a new name, checks that the same name
+ * is then refused, copies the C++ one into a course chosen explicitly, and
+ * opens the Python copy as a new student, whose starter file must be the
+ * original's. Each run adds two activities to the seeded course, named with
+ * the time of the run.
  *
  * Options, all environment:
  *   SHOTS     a folder for screenshots   (default: none)
@@ -22,9 +23,14 @@ const check = (name, ok, detail = "") => {
 
 const stamp = Date.now().toString(36);
 
-// An option by its whole text: earlier runs' copies start with the original's name.
-const exactly = (text) => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
-const option = (select, text) => select.locator("option", { hasText: exactly(text) });
+// The admin's pickers are comboboxes: type, then click the option whose whole
+// text is wanted (earlier runs' copies have every word of the original's name).
+const pick = async (page, box, text) => {
+  await box.click();
+  await box.fill(text);
+  await page.getByRole("option", { name: text, exact: true }).click({ timeout: 30_000 });
+};
+const shownOptions = (page) => page.getByRole("option").allInnerTexts();
 const browser = await launch();
 try {
   const admin = await newContext(browser);
@@ -35,13 +41,21 @@ try {
     { waitUntil: "domcontentloaded", timeout: 90_000 },
   );
   const panel = page.locator("section").first();
-  const selects = panel.locator("select");
-  await option(selects.nth(1), "Intro to Programming").waitFor({ state: "attached", timeout: 60_000 });
-  check("the panel is listed and opens", (await selects.nth(0).inputValue()) === "CloneCourseEvent");
+  const boxes = panel.getByRole("combobox");
+  await boxes.nth(1).waitFor({ timeout: 60_000 });
+  check("the panel is listed and opens", (await boxes.nth(0).inputValue()) === "CloneCourseEvent");
 
-  await selects.nth(1).selectOption({ label: "Intro to Programming" });
-  await option(selects.nth(2), "Week 1: Hello, Python").waitFor({ state: "attached", timeout: 30_000 });
-  await selects.nth(2).selectOption({ label: "Week 1: Hello, Python" });
+  await pick(page, boxes.nth(1), "Intro to Programming");
+  await boxes.nth(2).waitFor({ timeout: 30_000 });
+  await boxes.nth(2).click();
+  await boxes.nth(2).fill("hello PYTHON");
+  const narrowed = await shownOptions(page);
+  check(
+    "typing narrows the course events",
+    narrowed.length > 0 && narrowed.every((text) => /hello/i.test(text) && /python/i.test(text)) && !narrowed.some((text) => text.includes("C++")),
+    JSON.stringify(narrowed.slice(0, 3)),
+  );
+  await page.getByRole("option", { name: "Week 1: Hello, Python", exact: true }).click();
 
   const nameInput = panel.getByLabel("Name", { exact: true });
   await page.waitForFunction(
@@ -75,14 +89,13 @@ try {
 
   // into a course chosen explicitly (the same one, under another name)
   await page.reload({ waitUntil: "domcontentloaded" });
-  await option(selects.nth(1), "Intro to Programming").waitFor({ state: "attached", timeout: 60_000 });
-  await selects.nth(1).selectOption({ label: "Intro to Programming" });
-  await option(selects.nth(2), "Week 1: Hello, C++").waitFor({ state: "attached", timeout: 30_000 });
-  await selects.nth(2).selectOption({ label: "Week 1: Hello, C++" });
+  await boxes.nth(1).waitFor({ timeout: 60_000 });
+  await pick(page, boxes.nth(1), "Intro to Programming");
+  await boxes.nth(2).waitFor({ timeout: 30_000 });
+  await pick(page, boxes.nth(2), "Week 1: Hello, C++");
   await panel.getByLabel("Into another course").check();
-  await selects.nth(3).waitFor({ state: "visible", timeout: 30_000 });
-  await option(selects.nth(3), "Intro to Programming").waitFor({ state: "attached", timeout: 30_000 });
-  await selects.nth(3).selectOption({ label: "Intro to Programming" });
+  await boxes.nth(3).waitFor({ timeout: 30_000 });
+  await pick(page, boxes.nth(3), "Intro to Programming");
   const cppName = `Week 1: Hello, C++ (copy ${stamp})`;
   await nameInput.fill(cppName);
   const n2 = (await history()).length;

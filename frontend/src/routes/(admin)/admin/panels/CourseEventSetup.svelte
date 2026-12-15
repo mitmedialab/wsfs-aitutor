@@ -18,6 +18,7 @@
   import { request } from "$lib/api";
   import { getAddHistory } from "..";
   import CourseSelect from "./utils/CourseSelect.svelte";
+  import SearchSelect from "./utils/SearchSelect.svelte";
 
   const addHistory = getAddHistory();
 
@@ -376,16 +377,15 @@
     <h2 class="font-semibold">1. Course event</h2>
     <CourseSelect bind:courseID />
     {#if courseID}
-      <select
-        class="select select-bordered w-full"
+      <SearchSelect
         value={choice}
-        onchange={(e) => choose(e.currentTarget.value)}
-      >
-        <option value={NEW}>+ New course event</option>
-        {#each events as event (event.id)}
-          <option value={event.id}>{event.name}</option>
-        {/each}
-      </select>
+        onchange={choose}
+        placeholder="Search course events"
+        options={[
+          { value: NEW, label: "+ New course event" },
+          ...events.map((event) => ({ value: event.id, label: event.name })),
+        ]}
+      />
       {#if choice === NEW}
         <label class="input input-bordered flex items-center gap-2 w-full">
           Name

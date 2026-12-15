@@ -25,6 +25,7 @@
   import StarterFiles from "./panels/StarterFiles.svelte";
   import CourseEventSetup from "./panels/CourseEventSetup.svelte";
   import CloneCourseEvent from "./panels/CloneCourseEvent.svelte";
+  import SearchSelect from "./panels/utils/SearchSelect.svelte";
 
   const components: Record<string, Component<any, any, string>> = {
     CourseEventSetup,
@@ -83,11 +84,12 @@
 
 <div class="h-full w-full flex flex-col font-normal">
   <div class="p-4">
-    <select bind:value={selected} class="select select-bordered">
-      {#each Object.keys(components) as key}
-        <option value={key}>{key}</option>
-      {/each}
-    </select>
+    <SearchSelect
+      value={selected ?? ""}
+      onchange={(key) => (selected = key)}
+      placeholder="Search panels"
+      options={Object.keys(components).map((key) => ({ value: key, label: key }))}
+    />
   </div>
   <div bind:this={container} class="flex-grow"></div>
 </div>
