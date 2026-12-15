@@ -258,15 +258,29 @@ names. No deep linking, grades (AGS), rosters (NRPS) or launches in a frame.
 - **An LMS is used only once an admin registers it,** with its deployments. Nothing
   registers itself.
 - **A person is the LMS's `sub`,** linked to an account on their first launch.
-- **An email is matched to an existing account only if the admin trusts that LMS
-  with emails,** and never to an admin's account. Otherwise a launch whose email
-  has an account here is refused, and one with no email gets a made-up address.
+- **An LMS's emails count only if the admin trusts it with them.** Untrusted, a new
+  account gets a made-up address rather than the email the LMS claims, since the
+  other sign-ins and the admin pages find accounts by email; and a launch whose
+  email has an account here is refused. Trusted, the email names a new account or
+  matches an existing one. Never an admin's account, on any launch.
+- **A course launched from is kept per deployment,** as LTI only promises its id
+  unique within one; and once anybody has launched from an LMS, its issuer and
+  client id can't be changed.
 - **A launch makes only students,** and never changes a role. A role here is per
   account and holds in every course, so an LMS's Instructor in one course is not
   made one here; an admin raises it.
 - **Enrolment happens only in a course an admin has connected,** and only adds.
 - **The tool's key comes from `LTI_PRIVATE_KEY`,** or is made and kept in the
   database. Nothing signs with it yet.
+- **A review of the launch code, by a second agent given the code and not my
+  conclusions, found eight problems,** each fixed with a test that fails without
+  the fix: the email rule above; the admin rule checked only on a first launch;
+  two first launches or enrolments at once (a 500, and a duplicate enrolment that
+  breaks the course for that person); key fetches that answered 500 on failure,
+  followed redirects and weren't shared; a cookie per login, which a page
+  elsewhere could pile up; the platform's error text repeated on this site's
+  page; courses keyed per platform rather than per deployment; and an LMS's
+  identity changeable under its people.
 - **Hand-written on `python-jose`,** which the backend already used, rather than an
   LTI library: the established Python one is no longer maintained, and its
   maintained fork is synchronous. `cryptography` became a direct dependency, for
