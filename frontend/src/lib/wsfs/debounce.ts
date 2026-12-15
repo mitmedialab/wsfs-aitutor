@@ -1,3 +1,7 @@
+/**
+ * How long a key waits: `idleMs` after its last enqueue, and never more than
+ * `maxWaitMs` after the first enqueue of the burst. Defaults 5s and 20s.
+ */
 export type Config = { idleMs: number; maxWaitMs: number };
 
 export type Options = Partial<Config> & {
@@ -29,7 +33,11 @@ const DEFAULTS: Config = { idleMs: 5_000, maxWaitMs: 20_000 };
  * A key's callback fires after `idleMs` with no further `enqueue` calls for
  * that key, but no later than `maxWaitMs` after the *first* `enqueue` of the
  * current burst. Pending work is also flushed when the page is hidden or
- * unloaded.
+ * unloaded, unless `flushWhenHidden` is false.
+ *
+ * @example
+ * const saves = new MappedDebouncer<string>({ idleMs: 1_000 });
+ * editor.onChange((path, text) => saves.enqueue(path, () => save(path, text)));
  */
 export class MappedDebouncer<T> {
   readonly #entries = new Map<T, Entry>();
@@ -42,28 +50,38 @@ export class MappedDebouncer<T> {
     this.#detach = flushWhenHidden ? this.#attachTeardownListeners() : () => {};
   }
 
+  /** How many keys have a callback waiting. */
   get size(): number {
     return this.#entries.size;
   }
 
+  /** Whether `key` has a callback waiting. */
   has(key: T): boolean {
     return this.#entries.has(key);
   }
 
+  /**
+   * Run `callback` for `key` once `key` goes quiet, replacing any callback
+   * already waiting for it: only the last one of a burst runs.
+   *
+   * @param config Overrides for this burst, checked merged with the
+   *   debouncer's own. Read only by the enqueue that starts a burst.
+   * @throws RangeError for a config that could never fire sensibly, and
+   *   Error after `dispose`.
+   */
   enqueue(key: T, callback: () => void, config?: Partial<Config>): void {
     if (this.#disposed)
       throw new Error("MappedDebouncer: enqueue after dispose()");
 
-    // Validate the *merged* config, not the partial override.
+    // See `MappedDebouncer.MergedOverride`.
     const { idleMs, maxWaitMs } = config
       ? MappedDebouncer.validateConfig({ ...this.#opts, ...config })
       : this.#opts;
 
     const existing = this.#entries.get(key);
     if (existing) {
-      // Only the idle timer resets; the max timer keeps running so a steady
-      // stream of enqueues can't starve the callback indefinitely. A new
-      // maxWaitMs passed here therefore has no effect until the next burst.
+      // Only the idle timer resets, so a steady stream of enqueues cannot
+      // starve the callback. See `MappedDebouncer.MaxWaitIsTheBursts`.
       clearTimeout(existing.idleTimer);
       existing.callback = callback;
       existing.idleTimer = setTimeout(() => this.flush(key), idleMs);
@@ -160,6 +178,7 @@ export class MappedDebouncer<T> {
     };
   }
 
+  /** `config`, if both waits are finite and non-negative and `maxWaitMs >= idleMs`; else a RangeError. */
   static validateConfig(config: Config): Config {
     const entries = [
       ["idleMs", config.idleMs],
@@ -198,6 +217,8 @@ import type {
   oneThrowsTheRestRun,
   rejected,
   reentrant,
+  shorterMaxWaitMidBurst,
+  overrideAgainstItsOwn,
 } from "./debounce.harness";
 
 declare namespace MappedDebouncer {
@@ -215,6 +236,28 @@ declare namespace MappedDebouncer {
     Invoke<typeof burst, [every: 50, count: 30]>,
     "=",
     { fired: ["call 20 at 1000", "call 30 at 1550"]; pending: 0 }
+  >;
+
+  /**
+   * A burst's deadline is set by the enqueue that STARTS it. A `maxWaitMs`
+   * passed to a later enqueue in the same burst is ignored; only the idle
+   * timer is reset. Here the first burst keeps its own 1s, and every burst
+   * after it, started by an enqueue asking for 200ms, gets 200ms.
+   */
+  export type MaxWaitIsTheBursts = Expect<
+    Invoke<typeof shorterMaxWaitMidBurst, []>,
+    "=",
+    [1_000, 1_200, 1_400, 1_600]
+  >;
+
+  /**
+   * An `enqueue` override is checked merged with the debouncer's own config,
+   * so a `maxWaitMs` shorter than the inherited `idleMs` is refused.
+   */
+  export type MergedOverride = Expect<
+    Invoke<typeof overrideAgainstItsOwn, []>,
+    "=",
+    "MappedDebouncer: maxWaitMs must be greater than or equal to idleMs"
   >;
 
   /** flush runs now; clear drops without running; has and size follow along */

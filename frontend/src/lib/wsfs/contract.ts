@@ -9,10 +9,21 @@ import type { components } from "./schema.generated";
 
 type Schemas = components["schemas"];
 
+/** An entry's id (a UUID). It stays the same across renames and moves. */
 export type Id = string;
+/**
+ * A version token: the id of the transaction that last set a property.
+ * Every mutation presents the tokens it saw, and is refused if one moved.
+ */
 export type Version = string;
+/** A transaction's id: a UUIDv7 minted by the client, so it carries its time. */
 export type Transaction = string;
 
+/**
+ * One entry's name, parent, type and four version tokens, without its
+ * content. `content_version` names the write to fetch; it is null for a
+ * folder.
+ */
 export type Metadata = Schemas["Metadata"];
 export type Occurrence = Schemas["Occurrence"];
 export type Type = Schemas["Type"];
@@ -32,6 +43,7 @@ export type Snapshotting = Schemas["Snapshot"];
 export type Executing = Schemas["Execute"];
 export type Seen_ = Schemas["Seen_"];
 
+/** Every request that goes through the outbox, told apart by `op`. */
 export type Submitted =
   | Create
   | Delete
@@ -43,6 +55,11 @@ export type Submitted =
   | Executing;
 
 export type Initialize = Schemas["InitializeRequest"];
+/**
+ * Initialize's answer: every entry as the server holds it, which of the
+ * replayed transactions it applied or rejected, and the one-use `token` that
+ * opens the event stream.
+ */
 export type Snapshot = Schemas["InitializeResponse"];
 export type Rejection = Schemas["Rejection"];
 
@@ -55,8 +72,14 @@ export type ReconstructionRequest = Schemas["ReconstructionRequest"];
 export type ReconstructionResponse = Schemas["ReconstructionResponse"];
 
 export type Event = Schemas["Event"];
+/** One accepted transaction, as the event stream carries it to every client. */
 export type StreamEvent = Schemas["StreamEvent"];
 
+/**
+ * The server's answer to one submitted transaction. `rejected: false` with
+ * `draft: true` is a draft, recorded and not made the file's content; see
+ * {@link refused}, {@link kept} and {@link UNSOUND}.
+ */
 export type Response =
   | { rejected: false; draft?: boolean }
   | { rejected: true; reason: string; version?: Version | null };
@@ -68,6 +91,7 @@ export type Response =
  */
 export const UNSOUND = "the version presented was never issued";
 
+/** Whether the server refused the transaction. */
 export const refused = (response: Response): response is Extract<Response, { rejected: true }> =>
   response.rejected;
 

@@ -20,12 +20,18 @@
  * between, and gives a merge nothing to work with.
  */
 
+/** Skip this many UTF-16 code units of the base, unchanged. */
 export type Retain = { retain: number };
+/** Add this text here. */
 export type Insert = { insert: string };
 /** The removed text, not its length -- see the note about inverting above. */
 export type Remove = { delete: string };
 
 export type Operation = Retain | Insert | Remove;
+/**
+ * The operations that take one text to another, in order from the start.
+ * Base past the last operation is kept. Made by {@link deltaBetween}.
+ */
 export type Delta = Operation[];
 
 /**

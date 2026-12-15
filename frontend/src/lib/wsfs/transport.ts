@@ -23,6 +23,13 @@ import type {
   Transcript,
 } from "./contract";
 
+/**
+ * The headers that authenticate a request, asked for before every request.
+ *
+ * Called per request rather than once, so a token refreshed between two
+ * requests is used by the second. See {@link Reauthorized} for a token the
+ * server refused.
+ */
 export type Authorized = () => HeadersInit | Promise<HeadersInit>;
 
 /**
@@ -37,16 +44,39 @@ export type Reauthorized = () => Promise<boolean>;
 
 const REFUSED_AUTH = 401;
 
+/** What {@link Transport.follow} reports to, as the event stream is read. */
 export type Reading = {
   /** Any traffic at all, heartbeats included -- what a watchdog is armed on. */
   alive: () => void;
+  /** One event from the stream, in the order the server sent it. */
   event: (event: StreamEvent) => void;
+  /**
+   * The stream is over: refused, broken, or ended by the server. Called at
+   * most once, and never after `close`.
+   */
   failed: (reason: unknown) => void;
 };
 
+/** An open event stream. `close` ends it without calling `failed`. */
 export type Subscription = { close: () => void };
 
+/**
+ * Every request the workspace client makes, scoped by workspace and
+ * authorised alike. {@link http} is the one implementation that talks to a
+ * server; a test hands `connect` a fake of its own.
+ *
+ * `submit` answers a refusal (409) as a rejected `Response` rather than
+ * throwing. Any other failure, from any method, rejects.
+ */
 export type Transport = {
+  /**
+   * Replay the outbox and get the whole tree as the server holds it.
+   *
+   * The server applies what it has not seen and says which transactions it
+   * applied or rejected. The snapshot's `token` is what {@link follow} opens
+   * the event stream with, and it is good for one stream. Not retried here:
+   * the sync loop retries it.
+   */
   initialize: (workspace: Id, outbox: Submitted[]) => Promise<Snapshot>;
   /**
    * `keepalive` is for the last write of a session, made as the page is going
@@ -61,13 +91,26 @@ export type Transport = {
     request: Submitted,
     options?: { keepalive?: boolean },
   ) => Promise<Response>;
+  /**
+   * A file's content: as it stands, or at `version`.
+   *
+   * Bytes whose row is kept and whose blob is gone come back with
+   * `missing: true` rather than as an error.
+   */
   content: (workspace: Id, entry: Id, version?: Version) => Promise<Payload>;
+  /**
+   * Upload bytes under their sha256, before a write names them.
+   *
+   * Idempotent. Throws if the server refuses them (a hash that does not
+   * match, say), so no write ever names bytes the server does not hold.
+   */
   store: (
     workspace: Id,
     digest: string,
     bytes: Uint8Array,
     mime: string,
   ) => Promise<void>;
+  /** Tell the server these drafts' work has since reached everybody else. */
   cleared: (workspace: Id, transactions: Transaction[]) => Promise<void>;
   /**
    * Bytes that belong to the workspace without being a FILE in it: a picture
@@ -82,6 +125,7 @@ export type Transport = {
     mime: string,
     purpose: string,
   ) => Promise<void>;
+  /** Bytes stored with {@link storeAsset}, by their sha256. */
   fetchAsset: (workspace: Id, digest: string) => Promise<Blob>;
   /**
    * The collaboration room for one entry, as this host serves it.
@@ -91,10 +135,28 @@ export type Transport = {
    * on calling routes that had moved -- and, once found, how they went on
    * calling them without the caller's authorisation. One door, one base URL,
    * one auth story.
+   *
+   * Makes the room exist and fills it if it has to. Resolves to the version
+   * of the file the room now holds, or null for a file no room can hold
+   * (bytes, or a deleted entry).
    */
   settleRoom: (workspace: Id, entry: Id) => Promise<Version | null>;
+  /**
+   * Ask the server to fill this entry's room in the background, so the first
+   * open is quick. Resolves once the server has accepted the job, not once
+   * the room is full.
+   */
   warmRoom: (workspace: Id, entry: Id) => Promise<void>;
+  /**
+   * Tell the server a member of this room just wrote the file at `version`,
+   * so other members settling afterwards find nothing to do.
+   */
   roomStored: (workspace: Id, entry: Id, version: Version) => Promise<void>;
+  /**
+   * Have the server put this client's own Yjs update into the room, for when
+   * the server is reachable and the collaboration service is not. Safe to
+   * send more than once: an update merges once however it arrives.
+   */
   handOver: (workspace: Id, entry: Id, update: Uint8Array) => Promise<void>;
   /** What this file has said, newest first, as far back as `before`. */
   history: (
@@ -102,6 +164,13 @@ export type Transport = {
     entry: Id,
     asking: { before?: string; limit?: number },
   ) => Promise<History>;
+  /**
+   * Open the event stream with the token {@link initialize} handed back.
+   *
+   * Returns at once; what arrives is reported to `reading`. A stream that
+   * ends for any reason is reported as `failed`, and the caller goes back
+   * through `initialize` for a new token: a token is good for one stream.
+   */
   follow: (workspace: Id, token: string, reading: Reading) => Subscription;
   /** Put a question to the tutor, and be told where to hear the answer. */
   ask: (workspace: Id, asking: Asking) => Promise<Asked>;
@@ -323,6 +392,20 @@ const read = async (body: ReadableStream<Uint8Array>, reading: Reading) => {
   }
 };
 
+/**
+ * The {@link Transport} that talks to a wsfs router over HTTP.
+ *
+ * @param base Where the router is mounted. A trailing slash is ignored.
+ * @param authorize Headers for each request.
+ * @param reauthorize Called once when a request is refused with 401; true
+ *   means try again with whatever `authorize` now returns.
+ * @param retrying How transient failures (no answer, 408/425/429/502/503/504)
+ *   are retried. Only GET, HEAD, PUT and the POSTs marked replayable are
+ *   retried; 500 never is.
+ *
+ * @example
+ * const transport = http(API_BASE + "/wsfs", authorizedHeaders, reauthorize);
+ */
 export const http = (
   base: string,
   authorize: Authorized,

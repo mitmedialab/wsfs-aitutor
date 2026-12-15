@@ -16,6 +16,11 @@
  */
 import { v7 } from "uuid";
 
+/**
+ * A new UUIDv7 for an entry or a transaction. Ids minted here sort in the
+ * order they were minted, even within one millisecond, and carry the time
+ * they were minted (see `mintedAt`).
+ */
 export const mint = v7;
 
 /**

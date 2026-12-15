@@ -29,6 +29,14 @@ const sized = (held: Contents) =>
     ? new TextEncoder().encode(held).byteLength
     : held.byteLength;
 
+/**
+ * The Python kernel's filesystem over `workspace`, by path.
+ *
+ * Reads prefer `fileOverride` (an open document) to stored content. A blob
+ * whose bytes the server has lost reads as no file at all, and `stat` answers
+ * only from what is already in hand. Writes go through `fileOverride` first,
+ * as they do for the editor, and every change waits for the server's answer.
+ */
 export const filesystem = (
   workspace: Workspace,
   fileOverride?: FileOverride,

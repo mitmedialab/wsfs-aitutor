@@ -79,6 +79,7 @@ export type Headroom = { usage: number; quota: number } | undefined;
  */
 export const CROWDED = 0.85;
 
+/** Whether the origin is more than {@link CROWDED} full. False when the browser will not say. */
 export const crowded = (room: Headroom): boolean =>
   room !== undefined && room.quota > 0 && room.usage / room.quota > CROWDED;
 

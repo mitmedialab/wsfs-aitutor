@@ -137,3 +137,34 @@ export const rejected = (config: Config) => {
     return (error as Error).message;
   }
 };
+
+/**
+ * Enqueues 50ms apart for 1.5s, the first with the debouncer's own 1s
+ * `maxWaitMs` and every later one asking for 200ms: when it fired, measured
+ * from the first enqueue.
+ */
+export const shorterMaxWaitMidBurst = () => {
+  faked();
+  const debouncer = made({ idleMs: 100, maxWaitMs: 1_000 });
+  const started = Date.now();
+  const fired: number[] = [];
+  const fire = () => void fired.push(Date.now() - started);
+  debouncer.enqueue("k", fire);
+  for (let n = 0; n < 30; n += 1) {
+    vi.advanceTimersByTime(50);
+    debouncer.enqueue("k", fire, { maxWaitMs: 200 });
+  }
+  vi.runAllTimers();
+  return fired;
+};
+
+/** An `enqueue` override that is fine alone and not beside the debouncer's own. */
+export const overrideAgainstItsOwn = () => {
+  const debouncer = made({ idleMs: 5_000, maxWaitMs: 20_000 });
+  try {
+    debouncer.enqueue("k", () => {}, { maxWaitMs: 3_000 });
+    return "accepted";
+  } catch (error) {
+    return (error as Error).message;
+  }
+};
