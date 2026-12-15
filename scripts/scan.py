@@ -8,7 +8,7 @@ What it looks for, in every file of a tree and in every line a commit adds
 (and in every commit message):
 
   secret       key-shaped strings: provider key prefixes, production key prefixes,
-               AWS key ids, PEM blocks, api_key = "...", other credential assignments
+               AWS key ids, agent sign-in tokens, PEM blocks, api_key = "...", other credential assignments
   gitleaks     anything gitleaks finds with its default rules
   suppression  inline gitleaks allow-markers (they would silence gitleaks)
   email        any address that is not at example.com, example.edu or example.org
@@ -58,6 +58,7 @@ TEXT_CHECKS: List[Tuple[str, "re.Pattern[str]", str]] = [
     ("secret", _rx(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9]"), "an sk- key prefix"),
     ("secret", _rx(r"[s]k_prod|[p]k_prod", re.I), "a production key prefix"),
     ("secret", _rx(r"AKIA[0-9A-Z]{16}"), "an AWS access key id"),
+    ("secret", _rx(r"wsfs_agent_[A-Za-z0-9_-]{40,}"), "an agent sign-in token"),
     ("secret", _rx(r"-{5}BEGIN"), "a PEM block"),
     ("secret", _rx(r"""api_key\s*[=:]\s*['"][^'"]{8,}""", re.I), "an api_key assignment"),
     (
