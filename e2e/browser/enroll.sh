@@ -19,7 +19,13 @@ set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/../../backend/cli/instance.sh"
 DB_CONTAINER="${DB_CONTAINER:-$AI_TUTOR_DB_CONTAINER}"
-BACKEND="${BACKEND_URL:-http://$AI_TUTOR_BACKEND_CONTAINER:80}"
+# The backend as this machine reaches it: by the port docker published, which
+# works from the host and from a dev container on the host's network. The
+# container's own name resolves only inside docker's network, so it is the
+# last resort.
+published="$(docker port "$AI_TUTOR_BACKEND_CONTAINER" 80 2>/dev/null | head -1 || true)"
+BACKEND="${BACKEND_URL:-${published:+http://localhost:${published##*:}}}"
+BACKEND="${BACKEND:-http://$AI_TUTOR_BACKEND_CONTAINER:80}"
 psql_() { docker exec "$DB_CONTAINER" psql -U postgres -d postgres "$@"; }
 
 if [ "${1:-}" = "--list" ]; then
@@ -38,7 +44,7 @@ COURSE="${2:-Intro to Programming}"
 
 # The user has to exist first, and `/dev/login` is the route that makes one --
 # cheaper and less brittle than reproducing whatever the model does on insert.
-curl -sS --max-time 30 "$BACKEND/dev/login?email=$(printf %s "$EMAIL" | sed 's/@/%40/')" \
+curl -fsS --max-time 30 "$BACKEND/dev/login?email=$(printf %s "$EMAIL" | sed 's/@/%40/')" \
     >/dev/null || { echo "could not reach the backend at $BACKEND -- is ./dev.sh running?" >&2; exit 1; }
 
 psql_ -v ON_ERROR_STOP=1 -c "

@@ -1,7 +1,5 @@
 import { chromium } from "playwright-core";
-export const CHROME =
-  process.env.CHROME ??
-  `${process.env.HOME}/.cache/ms-playwright/chromium-1234/chrome-linux/chrome`;
+import { chromePath } from "./agent.mjs";
 /**
  * `--ignore-certificate-errors` is not laziness: every request out of this
  * container is TLS-intercepted by the devcontainer proxy, and Chromium ships
@@ -11,7 +9,8 @@ export const CHROME =
  */
 export const launch = () =>
   chromium.launch({
-    executablePath: CHROME,
+    // Found rather than named: see `chromePaths` in agent.mjs. CHROME= still wins.
+    executablePath: chromePath(),
     args: ["--no-sandbox", "--disable-dev-shm-usage", "--ignore-certificate-errors"],
   });
 
