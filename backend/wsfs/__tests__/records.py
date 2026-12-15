@@ -1,0 +1,168 @@
+"""What a snapshot may name, through the routes a client uses.
+
+A snapshot names what was on somebody's screen: for a run, the code that ran;
+for a question, the code the tutor is shown. That is not always a version the
+file has. Text kept as a draft, and a write that was refused, are both what a
+client was showing, and both are rebuilt by `reconstruct` -- so a snapshot
+naming either is kept, and reads back as that text. A version nobody ever
+sent, or another workspace's draft, is still refused.
+"""
+
+from uuid import UUID
+
+from conftest import (
+    TestClient,
+    TestCourseEvent,
+    TestSession,
+    TestStudent,
+    TestStudentHeader,
+    TestWorkspace,
+)
+from database.models.workspace import Workspace
+from database.models.workspace_subscription import WorkspaceSubscription
+from database.sqlmodel_utils.management import create_tables_for_models
+from llms.tutor import tutor
+from llms.tutor.contract import Asking, Attaching
+from wsfs import models as wsfs
+from wsfs.backend import get_backend
+from wsfs.minted import mint
+
+
+class _Client:
+    """One student's view of one workspace, through the transaction route."""
+
+    def __init__(self, client: TestClient, header: tuple[str, str], workspace: UUID):
+        self.client = client
+        self.header = header
+        self.at = f"/wsfs/workspaces/{workspace}"
+
+    async def submit(self, **request: object) -> tuple[UUID, dict]:
+        transaction = mint()
+        body = {"transaction": str(transaction), **request}
+        response = await self.client.post(
+            f"{self.at}/transactions", json=body, headers=[self.header]
+        )
+        return transaction, response.json()
+
+    async def create(self, name: str, text: str) -> tuple[UUID, UUID]:
+        """The new entry, and its first versions: a create's transaction is
+        all four of them."""
+        entry = mint()
+        transaction, answer = await self.submit(
+            op="create",
+            id=str(entry),
+            type="file",
+            name=name,
+            content={"type": "text", "content": text},
+        )
+        assert answer["rejected"] is False, answer
+        return entry, transaction
+
+    async def write(self, entry: UUID, against: UUID, text: str, **more: object):
+        return await self.submit(
+            op="write",
+            id=str(entry),
+            content_version=str(against),
+            content={"type": "text", "content": text},
+            **more,
+        )
+
+    async def snapshot(self, entry: UUID, created: UUID, content: UUID) -> tuple[UUID, dict]:
+        return await self.submit(
+            op="snapshot",
+            id=str(entry),
+            entries=[
+                {
+                    "id": str(entry),
+                    "name_version": str(created),
+                    "parent_version": str(created),
+                    "deleted_version": str(created),
+                    "content_version": str(content),
+                }
+            ],
+        )
+
+    async def text_of(self, entry: UUID, content: UUID) -> str | None:
+        response = await self.client.post(
+            f"{self.at}/reconstruction",
+            json={"entries": [{"id": str(entry), "content_version": str(content)}]},
+            headers=[self.header],
+        )
+        body = response.json()["entries"][0]["content"]
+        return body and body["content"]
+
+
+async def _student_in(
+    session: TestSession,
+    client: TestClient,
+    student: TestStudent,
+    header: tuple[str, str],
+    workspace: UUID,
+) -> _Client:
+    await WorkspaceSubscription(user_id=student.id, workspace_id=workspace).create(session)
+    return _Client(client, header, workspace)
+
+
+async def test_a_snapshot_may_name_what_the_server_kept_but_did_not_apply(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+    test_course_event: TestCourseEvent,
+):
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(
+        test_session, test_client, test_student, test_student_header, test_workspace.id
+    )
+
+    entry, created = await me.create("main.py", "one")
+
+    saved, answer = await me.write(entry, created, "two")
+    assert answer["rejected"] is False, answer
+    refused, answer = await me.write(entry, created, "three, against a stale token")
+    assert answer["rejected"] is True, answer
+    draft, answer = await me.write(entry, saved, "four, reached nobody", draft=True)
+    assert answer.get("draft") is True, answer
+
+    # Kept, and each reads back as the text that was on screen -- through
+    # the route, and through what the tutor is shown for a question asking
+    # with that snapshot.
+    backend = get_backend()
+    for named, text in [
+        (saved, "two"),
+        (refused, "three, against a stale token"),
+        (draft, "four, reached nobody"),
+    ]:
+        taken, answer = await me.snapshot(entry, created, named)
+        assert answer["rejected"] is False, (text, answer)
+        assert await me.text_of(entry, named) == text
+        async with backend.database.session() as session:
+            shown, _ = await tutor._shown(  # pyright: ignore[reportPrivateUsage]
+                session,
+                backend.schema.text,
+                backend.blobs,
+                test_workspace.id,
+                Asking(message=mint(), text="why?", snapshot=taken, attached=[Attaching(entry=entry)]),
+            )
+        assert f"\n{text}\n" in shown, shown
+
+    # A version nobody sent is still a state that never existed.
+    _, answer = await me.snapshot(entry, created, mint())
+    assert answer["rejected"] is True
+    assert "never issued" in answer["reason"]
+
+    # Another workspace's draft is not this workspace's to name.
+    elsewhere = await Workspace(
+        name=f"elsewhere {mint()}",
+        user_id=test_student.id,
+        course_event_id=test_course_event.id,
+    ).create(test_session)
+    them = await _student_in(
+        test_session, test_client, test_student, test_student_header, elsewhere.id
+    )
+    theirs, theirs_created = await them.create("main.py", "theirs")
+    their_draft, answer = await them.write(theirs, theirs_created, "x", draft=True)
+    assert answer.get("draft") is True, answer
+    _, answer = await me.snapshot(entry, created, their_draft)
+    assert answer["rejected"] is True

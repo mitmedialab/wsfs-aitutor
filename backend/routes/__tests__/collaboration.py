@@ -1,0 +1,134 @@
+"""The collaboration routes: who may have a room, and the rooms `none` keeps.
+
+Run as the test environment runs, with `COLLABORATION` unset, so the service
+behind them is `Local`: the database's own rooms.
+"""
+
+from __future__ import annotations
+
+import base64
+from uuid import uuid4
+
+from fastapi import status
+from pycrdt import Doc, Text
+
+import wsfs.models as wsfs
+from conftest import (
+    TestClient,
+    TestSession,
+    TestStudent,
+    TestStudentHeader,
+    TestWorkspace,
+)
+from database.models.workspace_subscription import WorkspaceSubscription
+from database.sqlmodel_utils.management import create_tables_for_models
+from wsfs.models import Entry, Type
+
+
+async def _entry_of(session: TestSession, workspace: TestWorkspace) -> str:
+    await create_tables_for_models(session, WorkspaceSubscription, *wsfs.TABLES)
+    entry = Entry(id=uuid4(), workspace_id=workspace.id, type=Type.FILE)
+    session.add(entry)
+    await session.commit()
+    return str(entry.id)
+
+
+async def _member(session: TestSession, student: TestStudent, workspace: TestWorkspace) -> None:
+    await WorkspaceSubscription(user_id=student.id, workspace_id=workspace.id).create(session)
+
+
+def _b64(update: bytes) -> str:
+    return base64.b64encode(update).decode()
+
+
+async def test_without_a_room_the_answer_is_which_service(
+    test_client: TestClient, test_student_header: TestStudentHeader
+):
+    response = await test_client.get("/collaboration/token", headers=[test_student_header])
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json() == {"provider": "none", "token": None, "client_token": None}
+
+
+async def test_only_somebody_in_the_workspace_may_have_its_rooms(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    room = await _entry_of(test_session, test_workspace)
+    asking = [test_student_header]
+
+    # The workspace's owner, not (yet) subscribed: no.
+    for url in (f"/collaboration/token?room={room}", f"/collaboration/rooms/{room}"):
+        assert (await test_client.get(url, headers=asking)).status_code == 403, url
+    sent = await test_client.post(
+        "/collaboration/rooms", json={"room": room, "update": _b64(b"\x00\x00")}, headers=asking
+    )
+    assert sent.status_code == 403
+
+    await _member(test_session, test_student, test_workspace)
+    assert (await test_client.get(f"/collaboration/token?room={room}", headers=asking)).json() == {
+        "provider": "none",
+        "token": None,
+        "client_token": None,
+    }
+
+    # Not an entry at all, and an entry nobody made.
+    for other in ("not-a-room", str(uuid4())):
+        assert (
+            await test_client.get(f"/collaboration/token?room={other}", headers=asking)
+        ).status_code == 403
+    assert (await test_client.get(f"/collaboration/token?room={room}")).status_code in (401, 403)
+
+
+async def test_what_one_tab_sends_another_reads(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    room = await _entry_of(test_session, test_workspace)
+    await _member(test_session, test_student, test_workspace)
+    asking = [test_student_header]
+
+    one = Doc()
+    one["content"] = Text()
+    one["content"] += "print('hello')\n"
+    sent = await test_client.post(
+        "/collaboration/rooms", json={"room": room, "update": _b64(one.get_update())}, headers=asking
+    )
+    assert sent.status_code == status.HTTP_200_OK, sent.text
+
+    other = Doc()
+    other["content"] = Text()
+    read = await test_client.get(f"/collaboration/rooms/{room}", headers=asking)
+    other.apply_update(base64.b64decode(read.json()["update"]))
+    assert str(other["content"]) == "print('hello')\n"
+    assert one.get_update(base64.b64decode(read.json()["state"])) == b"\x00\x00"  # nothing to send
+
+    # Caught up, a tab is sent nothing new; after another edit, only that.
+    caught_up = _b64(other.get_state())
+    # As a parameter, so it is URL-encoded as the browser's client does: a
+    # state vector's base64 can hold `+`, which a raw query reads as a space.
+    since = {"since": caught_up}
+    again = await test_client.get(f"/collaboration/rooms/{room}", params=since, headers=asking)
+    unchanged = Doc()
+    unchanged.apply_update(base64.b64decode(again.json()["update"]))
+    assert unchanged.get_state() == Doc().get_state()
+
+    before = one.get_state()
+    one["content"] += "print('again')\n"
+    await test_client.post(
+        "/collaboration/rooms",
+        json={"room": room, "update": _b64(one.get_update(before))},
+        headers=asking,
+    )
+    newer = await test_client.get(f"/collaboration/rooms/{room}", params=since, headers=asking)
+    other.apply_update(base64.b64decode(newer.json()["update"]))
+    assert str(other["content"]) == "print('hello')\nprint('again')\n"
+
+    # Garbage is refused, not merged.
+    bad = await test_client.get(f"/collaboration/rooms/{room}?since=%%%", headers=asking)
+    assert bad.status_code == 422

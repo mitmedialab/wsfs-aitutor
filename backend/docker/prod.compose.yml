@@ -1,0 +1,45 @@
+# Runtime services for the production host.
+#
+# The frontend is NOT built here -- it is built on a dev machine and shipped
+# over (see backend/cli/deploy-frontend.sh), then mounted into `app` below.
+# The build services live in build-frontend.compose.yml.
+services:
+  app:
+    extends:
+      file: common.compose.yml
+      service: app
+    volumes:
+      - ${HOST_STATIC_DIR:-../static}:/app/static
+      - ../backend_logs:/app/logs
+      - ../blobs:/app/blobs
+    env_file:
+      - ../.env
+    networks: &app-network
+      - app-network
+
+  db:
+    extends:
+      file: common.compose.yml
+      service: db
+    networks: *app-network
+
+  caddy:
+    container_name: wsfs-aitutor-caddy-server
+    image: caddy:latest
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ../Caddyfile:/etc/caddy/Caddyfile
+      - ../caddy_logs:/var/log/caddy
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: *app-network
+
+networks:
+  app-network:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:

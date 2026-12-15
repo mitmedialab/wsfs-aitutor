@@ -1,0 +1,1323 @@
+"""The tutor: what it is asked, what it is shown, and what it says back.
+
+NOTHING HERE IMPORTS A MODEL LIBRARY. What a tutor is, to this package, is one
+method: given what has been said, produce more text. `ITutor` is that method,
+the host supplies it (`backend/tutoring.py`), and `llm.py` is the one that
+actually talks to anybody.
+
+That seam is not ceremony. It is what lets the whole feature be driven in a
+test, on a machine with no API key, against a tutor that says what the test
+told it to.
+
+WHAT A GENERATION IS. Answering is slower than a request should be, so asking
+and reading the answer are two calls: the first records the question and starts
+the work, the second attaches to it. In between, the work belongs to nobody --
+which is the point. A person who asks and closes the tab has still asked, and
+the answer is written down whether or not anyone was listening. Losing the
+connection loses the live text and nothing else; the transcript has it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import secrets
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any, AsyncIterator, Awaitable, Callable, Iterable, Literal, Mapping, Protocol, Sequence, cast
+from uuid import UUID
+
+from sqlmodel import col, desc, func, select
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from wsfs import reconstruct
+from wsfs.blobs import Blobs
+from wsfs.contract import Executed, Occurrence, Versions
+from wsfs.minted import minted_at
+from wsfs.models import Execution, Snapshotted
+from wsfs.text import Text
+
+from .contract import Asking, Attached, Transcript, Turn
+from .models import ChatAnswered, ChatAsked, ChatAttachment
+
+TOKEN_TTL = timedelta(minutes=10)
+"""How long a token to listen may go unclaimed. Generous: a slow page load
+should not cost somebody the answer they are already paying for."""
+
+KEPT_AFTER_FINISHING = timedelta(minutes=5)
+"""How long a finished generation stays attachable.
+
+Long enough for a client that asked and was slow to attach; short enough that
+a process answering all day does not hold every answer it ever gave. What is
+dropped is only the live copy -- the answer itself is a row.
+"""
+
+Role = Literal["system", "user", "assistant"]
+
+Thinking = Literal["default", "off", "low", "medium", "high"]
+"""How hard the model should think before it answers.
+
+`default` IS NOT A CHOICE, and no panel draws it: it is what a question that
+names no level gets on a model whose own default is left to its provider --
+nothing is said about thinking at all, and the model does whatever it does
+when nobody asks. It is a word rather than a null so that an answer given that
+way is written down as exactly that, distinct from `off`, which is a request
+not to think. See `Offer.default` in `llm.py`.
+
+ONE VOCABULARY FOR ALL OF THEM, and it is deliberately not any provider's. No
+two of the models this can be pointed at agree on what the levels are called or
+how many there are -- see `llm.py`, which is where each of these becomes an
+argument somebody's API recognises. Here it is four words, ordered least to
+most, because that is what a person is choosing between: how long they are
+willing to wait.
+
+WHICH OF THE FOUR A MODEL ACTUALLY HAS IS A QUESTION FOR THE TUTOR. Gemini
+cannot be told not to think, so it has no `off`; nothing in this package knows
+that, and `ITutor.thinking` is how a panel finds out what to draw.
+"""
+
+
+@dataclass(frozen=True)
+class Image:
+    """A picture the student is looking at, handed over with the question."""
+
+    name: str
+    mime: str
+    data: bytes
+
+
+@dataclass(frozen=True)
+class Said:
+    """One line of the conversation as a model will be given it.
+
+    This package's own type rather than any library's, so that nothing about
+    which model is in use reaches the rest of the code. Images come before
+    the text in what the model is given, each introduced by its name.
+    """
+
+    role: Role
+    text: str
+    images: tuple[Image, ...] = ()
+
+
+@dataclass(frozen=True)
+class Usage:
+    """What one answer cost in tokens, as the provider counted it.
+
+    This package's own type, like `Said`. Any field may be `None`: providers
+    report different subsets, and a blank is the record that one did not say.
+    """
+
+    input_tokens: int | None
+    output_tokens: int | None
+    cache_read_tokens: int | None
+    cache_write_tokens: int | None
+
+
+class ITutor(Protocol):
+    """Whatever actually answers. See `llm.py` for the one that does."""
+
+    @property
+    def model(self) -> str:
+        """Which model answers when a question does not name one.
+
+        Still the thing the transcript records for those questions -- see
+        `Tutoring._write`, which writes down whichever of the two was used.
+        """
+        ...
+
+    def thinking(self, model: str | None = None) -> Sequence[Thinking]:
+        """Which levels that model offers, least first.
+
+        EMPTY MEANS IT HAS NO SAY -- a model with nothing to choose between --
+        and a panel handed an empty list draws no control rather than a dead
+        one.
+        """
+        ...
+
+    def level(self, model: str | None = None) -> "Thinking | None":
+        """What that model thinks at when a question names no level."""
+        ...
+
+    def nearest(self, model: str | None, level: Thinking) -> Thinking:
+        """The closest level that model has to the one asked for.
+
+        For a level arriving from a configuration rather than from somebody's
+        click -- see `Offer.nearest` in `llm.py` for why that is clamped
+        rather than refused.
+        """
+        ...
+
+    @property
+    def offered(self) -> Sequence[str]:
+        """Every model a question is allowed to name, `model` among them.
+
+        A LIST RATHER THAN A GUESS, because the alternative is finding out at
+        the far end of a stream. A name that is not here is refused by the
+        route before a generation starts, so a client that typoed one is told
+        so instead of watching an empty panel and then reading a provider's
+        error in it.
+
+        STILL NOTHING ABOUT WHICH MODELS THOSE ARE. This package holds the
+        strings a caller may send and compares them; what they mean is
+        `llm.py`'s business, exactly as it was when there was one.
+        """
+        ...
+
+    def answer(
+        self,
+        said: Sequence[Said],
+        model: str | None = None,
+        thinking: Thinking | None = None,
+    ) -> AsyncIterator[str | Usage]:
+        """Deltas, in order, until there are no more -- and, if the provider
+        counts, one `Usage` among them, ordinarily last.
+
+        `model` is one of `offered`, and `thinking` one of that model's
+        `thinking` -- or nothing at all for either, which is the default and
+        that model's own default level. Both are per-call rather than
+        per-tutor because two people in the same workspace may be asking two
+        different things of two different models, and one process answers
+        both.
+        """
+        ...
+
+
+SYSTEM = """\
+You are the tutor embedded in a coding workspace. The person you are helping is \
+learning, and they are looking at the files you have been shown.
+
+Be direct and brief. Answer the question that was asked, in the fewest words \
+that actually answer it. Prefer showing the line that matters to restating the \
+whole file back at them.
+
+When something is wrong, say what is wrong and why, then how to fix it. When \
+they are close, say what is already right before what is missing. Do not \
+rewrite their work in your own style; it is theirs.
+
+If you have been shown output from running their code, read it before \
+answering -- the error is usually in it.
+
+If you have been shown an image, it is something they are looking at -- a \
+screenshot, a photo of a worksheet, a plot their code drew. Read it as \
+carefully as the files.
+
+If you have not been shown enough to answer, say what you would need to see.\
+"""
+
+
+# -- what a question is shown ---------------------------------------------------------
+
+
+def _fenced(name: str, body: str) -> str:
+    """A file, marked so a model can tell where it starts and stops.
+
+    Backticks counted rather than assumed: a markdown file containing a fence
+    would otherwise close ours, and everything after it would read as prose.
+    """
+    longest = 0
+    run = 0
+    for character in body:
+        run = run + 1 if character == "`" else 0
+        longest = max(longest, run)
+    fence = "`" * max(3, longest + 1)
+    return f"{name}\n{fence}\n{body}\n{fence}"
+
+
+MOST_CHARACTERS = 12_000
+"""How much of one attachment a question may carry -- roughly 3,000 tokens,
+or a 300-line file.
+
+PER ATTACHMENT, NOT PER QUESTION. What is being guarded against is one item
+that is enormous, which is much the commonest way a prompt gets out of hand: a
+data file somebody opened, or the output of a loop that printed for a minute.
+Ten ordinary files are not a problem; one runaway log is.
+
+Generous ON PURPOSE. Everything here is code a student is working on, and a
+tutor that cannot see the function being asked about is worse than a slow one.
+This is a ceiling on the pathological case rather than a budget the ordinary
+case is expected to live within.
+"""
+
+
+def _abridged(text: str, name: str, most: int = MOST_CHARACTERS) -> str:
+    """`text`, with the middle removed if it is too long to send.
+
+    THE MIDDLE, KEEPING BOTH ENDS. A file's top says what it imports and what
+    it defines; its bottom is usually what the student just typed. Truncating
+    at the end would throw away the half most likely to hold the bug, so what
+    goes is the part in between.
+
+    AND IT SAYS WHAT IT DROPPED, by line number. A model that has been told
+    exactly which lines are missing can ask for those lines; one handed a
+    silently shortened file cannot tell the difference between code that is
+    absent and code that was never written, and will confidently explain the
+    wrong program. The marker is the whole point of this function -- the saving
+    is incidental.
+    """
+    if len(text) <= most:
+        return text
+
+    lines = text.splitlines()
+    half = most // 2
+
+    def kept(over: Iterable[str]) -> list[str]:
+        taken, held = 0, []
+        for line in over:
+            taken += len(line) + 1
+            if taken > half:
+                break
+            held.append(line)
+        return held
+
+    head = kept(lines)
+    tail = kept(reversed(lines))
+    tail.reverse()
+
+    if not head and not tail:
+        """ONE LINE, LONGER THAN THE WHOLE BUDGET -- a minified file, or a
+        program that printed without newlines. There is no middle to cut, so
+        the cut is made mid-line and said so."""
+        return (
+            text[:most]
+            + f"\n{_ELIDED} the rest of {name} ({len(text) - most:,} more"
+            " characters, no line breaks to cut on). Ask the student to show"
+            " the part you need."
+        )
+
+    first, last = len(head) + 1, len(lines) - len(tail)
+    gone = len("\n".join(lines[len(head) : last]))
+    return "\n".join(
+        [
+            *head,
+            f"{_ELIDED} lines {first:,}-{last:,} of {len(lines):,} in {name}"
+            f" ({gone:,} characters). If you need this part, ask the student to"
+            " show it -- name the file and the line numbers.",
+            *tail,
+        ]
+    )
+
+
+_ELIDED = "... [PYTUTOR ABRIDGED]"
+"""Deliberately unlike anything a student writes, and it names this program so
+that a model meeting it cannot read it as a comment somebody left in the
+code."""
+
+
+def _outputs(outputs: Iterable[Any]) -> str:
+    """Whatever the kernel produced, as text.
+
+    Opaque to this server -- see `Execution.outputs` -- so it is rendered
+    rather than interpreted: a dict with a `text` in it is almost always the
+    interesting part, and anything else is shown as it stands.
+    """
+    lines: list[str] = []
+    for output in outputs:
+        if isinstance(output, str):
+            lines.append(output)
+        elif isinstance(output, dict):
+            said = output.get("text") or output.get("data") or output
+            lines.append(said if isinstance(said, str) else repr(said))
+        else:
+            lines.append(repr(output))
+    return "\n".join(lines).strip()
+
+
+IMAGE_MIMES = ("image/jpeg", "image/png", "image/gif", "image/webp")
+"""What every provider in `llm.py` accepts as an image."""
+
+MOST_IMAGE_BYTES = 4 * 1024 * 1024
+"""The largest image sent as it stands; a bigger one is shrunk first. Under
+the 5 MB the strictest provider refuses, with room for base64."""
+
+LONGEST_EDGE = 1568
+"""Pixels. Providers downscale to about this anyway, so a picture shrunk to
+it loses nothing the model would have seen, costs fewer tokens, and can never
+hit the edge limit a provider refuses outright."""
+
+
+def fitted(name: str, mime: str, data: bytes) -> Image | None:
+    """`data` as an image a provider will take, or nothing if it cannot be made one.
+
+    Decodes and re-encodes, so call it off the event loop.
+    """
+    if mime not in IMAGE_MIMES:
+        return None
+    try:
+        from PIL import Image as Pillow
+
+        with Pillow.open(io.BytesIO(data)) as opened:
+            if len(data) <= MOST_IMAGE_BYTES and max(opened.size) <= LONGEST_EDGE:
+                return Image(name=name, mime=mime, data=data)
+            picture = opened.convert("RGBA")
+        picture.thumbnail((LONGEST_EDGE, LONGEST_EDGE))
+        flat = Pillow.new("RGB", picture.size, "white")
+        flat.paste(picture, mask=picture.getchannel("A"))
+        for quality in (85, 70, 50):
+            out = io.BytesIO()
+            flat.save(out, format="JPEG", quality=quality, optimize=True)
+            if out.tell() <= MOST_IMAGE_BYTES:
+                return Image(name=name, mime="image/jpeg", data=out.getvalue())
+    except Exception:  # noqa: BLE001 -- a picture that cannot be read is just not shown
+        return None
+    return None
+
+
+async def _shown(
+    session: AsyncSession,
+    text: Text,
+    blobs: Blobs,
+    workspace_id: UUID,
+    request: Asking,
+) -> tuple[str, list[Image]]:
+    """The attached files and runs, written out for the current question only,
+    and the images among them.
+
+    ONLY THE CURRENT ONE, deliberately. A transcript ten questions long that
+    carried every file it ever mentioned would spend most of its context on
+    copies of files that have since changed -- and the older copy is the one
+    that is wrong. What a past turn contributes is what was said.
+    """
+    if not request.attached:
+        return "", []
+
+    wanted = [one.entry for one in request.attached]
+    versions = await _versions_in(session, workspace_id, request, wanted)
+    rebuilt = {
+        held.id: held
+        for held in await reconstruct.reconstructed(session, text, workspace_id, versions)
+    }
+    runs = await _runs(session, workspace_id, request)
+
+    blocks: list[str] = []
+    images: list[Image] = []
+    for one in request.attached:
+        held = rebuilt.get(one.entry)
+        name = (held.name if held else None) or str(one.entry)
+        body = held.content if held else None
+        if body is None:
+            blocks.append(f"{name}\n(this file's contents could not be recovered)")
+        elif body.type == "text":
+            blocks.append(_fenced(name, _abridged(body.content, name)))
+        elif body.mime not in IMAGE_MIMES:
+            blocks.append(f"{name}\n({body.mime}, not text)")
+        else:
+            try:
+                data = await blobs.read(body.hash)
+            except FileNotFoundError:
+                blocks.append(f"{name}\n(an image, but its contents could not be recovered)")
+                continue
+            image = await asyncio.to_thread(fitted, name, body.mime, data)
+            if image is None:
+                blocks.append(f"{name}\n({body.mime}, could not be read as an image)")
+            else:
+                images.append(image)
+                blocks.append(f"{name}\n(attached above as Image {len(images)})")
+
+        for execution in one.executions:
+            row = runs.get(execution)
+            if row is None:
+                continue
+            said = _abridged(_outputs(row.outputs), f"the output of {name}")
+            ended = "ran without error" if row.ok else "raised"
+            blocks.append(
+                f"Output of running {name} ({ended}):\n"
+                + (_fenced("", said) if said else "(no output)")
+            )
+
+    return "\n\n".join(blocks), images
+
+
+async def _versions_in(
+    session: AsyncSession,
+    workspace_id: UUID,
+    request: Asking,
+    wanted: Sequence[UUID],
+) -> list[Versions]:
+    """The tokens the snapshot recorded for the entries being asked about.
+
+    A question with no snapshot has none, and is answered from its text alone.
+    """
+    if request.snapshot is None:
+        return []
+    rows = (
+        await session.exec(
+            select(Snapshotted).where(
+                col(Snapshotted.snapshot) == request.snapshot,
+                col(Snapshotted.workspace_id) == workspace_id,
+                col(Snapshotted.entry_id).in_(wanted),
+            )
+        )
+    ).all()
+    return [
+        Versions(
+            id=row.entry_id,
+            name_version=row.name_version,
+            parent_version=row.parent_version,
+            deleted_version=row.deleted_version,
+            content_version=row.content_version,
+        )
+        for row in rows
+    ]
+
+
+async def _runs(
+    session: AsyncSession, workspace_id: UUID, request: Asking
+) -> dict[UUID, Any]:
+    asked = {one for attached in request.attached for one in attached.executions}
+    if not asked:
+        return {}
+    rows = (
+        await session.exec(
+            select(Execution).where(
+                col(Execution.id).in_(asked),
+                col(Execution.workspace_id) == workspace_id,
+            )
+        )
+    ).all()
+    return {row.id: row for row in rows}
+
+
+# -- what was asked before ------------------------------------------------------------
+
+
+async def _before(
+    session: AsyncSession,
+    workspace_id: UUID,
+    user_id: UUID,
+    until: datetime,
+) -> list[Said]:
+    """The conversation up to this question, oldest first.
+
+    WHOSE conversation: this person's, in this workspace. Both, because a
+    workspace can have more than one person in it and a tutor that answered
+    somebody with a colleague's half-finished question would be reading out
+    private work.
+
+    TEXT ONLY. What a past turn contributes is what was said -- see `_shown`.
+    """
+    mine = (
+        col(ChatAsked.workspace_id) == workspace_id,
+        col(ChatAsked.user_id) == user_id,
+        col(ChatAsked.timestamp) < until,
+    )
+    total = (
+        await session.exec(select(func.count()).select_from(ChatAsked).where(*mine))
+    ).one()
+    rows = (
+        await session.exec(
+            select(ChatAsked)
+            .where(*mine)
+            .order_by(desc(col(ChatAsked.timestamp)))
+            .limit(carried(total))
+        )
+    ).all()
+    answers = await _answers(session, [row.id for row in rows])
+
+    said: list[Said] = []
+    for row in reversed(rows):
+        said.append(Said(role="user", text=row.text))
+        answer = answers.get(row.id)
+        if answer is not None and answer.text:
+            said.append(Said(role="assistant", text=answer.text + _tools_used(answer.parts)))
+    return said
+
+
+def _tools_used(parts: list[dict[str, Any]] | None) -> str:
+    """A line saying which tools an earlier answer used, so the tutor knows
+    what it already showed and did -- the calls themselves are not replayed.
+    Empty for every answer that used none, which is every answer but a
+    whiteboard tutor's."""
+    if not parts:
+        return ""
+    used = []
+    for part in parts:
+        if part.get("type") != "tool":
+            continue
+        name, given = part.get("name", ""), part.get("input") or {}
+        ok = (part.get("result") or {}).get("ok", True)
+        if name == "show_graph":
+            latex = ", ".join(e.get("latex", "") for e in given.get("expressions", []))
+            used.append(f"showed a graph ({latex})")
+        elif name == "run_python":
+            used.append(f"ran Python ({given.get('caption', '')})" + ("" if ok else " -- it failed"))
+        else:
+            used.append(name.replace("_", " ") + ("" if ok else " (failed)"))
+    return f"\n\n[You used tools in this answer: {'; '.join(used)}.]" if used else ""
+
+
+TURNS_CARRIED = 20
+"""How far back a question can see, at the least.
+
+A limit rather than the whole transcript, because context is paid for by the
+token and a conversation has no natural end. Twenty turns is a long tutoring
+session and still a small prompt, since only the current turn carries files.
+"""
+
+TURNS_DROPPED_AT_ONCE = 10
+"""How many of the oldest turns go at a time once there are too many.
+
+IN A BLOCK RATHER THAN ONE PER QUESTION, for the provider's cache. What a
+question carries is read back at a fraction of the price when it begins
+exactly as the last one did; a window that slid by one would begin differently
+every time and never be read back. So the start stays put for this many
+questions, then jumps, and the conversation carried runs between
+`TURNS_CARRIED` and the two added together.
+"""
+
+
+def carried(total: int) -> int:
+    """How many of `total` earlier turns a question carries. See above."""
+    if total <= TURNS_CARRIED:
+        return total
+    return total - (total - TURNS_CARRIED) // TURNS_DROPPED_AT_ONCE * TURNS_DROPPED_AT_ONCE
+
+
+async def _answers(
+    session: AsyncSession, messages: Sequence[UUID]
+) -> dict[UUID, Any]:
+    if not messages:
+        return {}
+    rows = (
+        await session.exec(
+            select(ChatAnswered).where(col(ChatAnswered.message_id).in_(messages))
+        )
+    ).all()
+    return {row.message_id: row for row in rows}
+
+
+async def prompt(
+    session: AsyncSession,
+    text: Text,
+    blobs: Blobs,
+    workspace_id: UUID,
+    user_id: UUID,
+    request: Asking,
+    until: datetime,
+) -> list[Said]:
+    """Everything the model is given, in the order it is given it.
+
+    THE CALLER'S SYSTEM MESSAGE, IF IT SENT ONE, goes after this package's and
+    before the conversation. After, because `SYSTEM` says what a tutor is and
+    the caller's says what this particular one is teaching -- the narrower of
+    two instructions is the one that should be read last. Before the turns,
+    because instructions that arrive halfway through a conversation read as
+    something somebody said in it.
+    """
+    shown, images = await _shown(session, text, blobs, workspace_id, request)
+    context = (request.context or "").strip()
+    asking = "\n\n".join(part for part in (request.text, shown, context) if part)
+    standing = (request.system or "").strip()
+    return [
+        Said(role="system", text=SYSTEM),
+        *([Said(role="system", text=standing)] if standing else []),
+        *await _before(session, workspace_id, user_id, until),
+        Said(role="user", text=asking, images=tuple(images)),
+    ]
+
+
+# -- writing it down ------------------------------------------------------------------
+
+
+async def already_asked(
+    session: AsyncSession, message: UUID
+) -> bool:
+    """Whether this question is already here.
+
+    The same rule as everywhere else: a client whose connection dropped
+    re-sends what it sent, and the second copy is answered rather than asked
+    again -- which would cost a second generation and put two of the same
+    question in the transcript.
+    """
+    found = (
+        await session.exec(
+            select(ChatAsked.id).where(col(ChatAsked.id) == message).limit(1)
+        )
+    ).first()
+    return found is not None
+
+
+def rows_for(
+    workspace_id: UUID, user_id: UUID, request: Asking
+) -> list[ChatAsked | ChatAttachment]:
+    """The question and everything attached to it, as rows."""
+    rows: list[ChatAsked | ChatAttachment] = [
+        ChatAsked(
+            id=request.message,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            snapshot=request.snapshot,
+            text=request.text,
+            utc_offset=request.offset,
+        )
+    ]
+    for attached in request.attached:
+        if not attached.executions:
+            rows.append(
+                ChatAttachment(
+                    message_id=request.message,
+                    entry_id=attached.entry,
+                    execution_id=None,
+                )
+            )
+            continue
+        rows.extend(
+            ChatAttachment(
+                message_id=request.message,
+                entry_id=attached.entry,
+                execution_id=execution,
+            )
+            for execution in attached.executions
+        )
+    return rows
+
+
+# -- reading the transcript back ------------------------------------------------------
+
+
+async def transcript(
+    session: AsyncSession,
+    workspace_id: UUID,
+    user_id: UUID,
+    before: datetime | None,
+    limit: int,
+) -> Transcript:
+    """This person's conversation here, newest first.
+
+    Paged the same way the file history is, and for the same reason: a panel
+    shows the last few and asks for more when somebody scrolls past them. The
+    cursor is a time rather than an offset, so a question arriving while
+    somebody is reading does not shift the page under them.
+    """
+    conditions = [
+        col(ChatAsked.workspace_id) == workspace_id,
+        col(ChatAsked.user_id) == user_id,
+    ]
+    if before is not None:
+        conditions.append(col(ChatAsked.timestamp) < before)
+
+    rows = (
+        await session.exec(
+            select(ChatAsked)
+            .where(*conditions)
+            .order_by(desc(col(ChatAsked.timestamp)), desc(col(ChatAsked.id)))
+            .limit(limit + 1)
+        )
+    ).all()
+    more = len(rows) > limit
+    rows = list(rows[:limit])
+
+    answers = await _answers(session, [row.id for row in rows])
+    attached = await _attached(session, [row.id for row in rows])
+
+    return Transcript(
+        turns=[
+            Turn(
+                message=row.id,
+                at=Occurrence(
+                    minted=minted_at(row.id),
+                    offset=row.utc_offset,
+                    accepted=row.timestamp,
+                ),
+                text=row.text,
+                snapshot=row.snapshot,
+                attached=attached.get(row.id, []),
+                answer=None if row.id not in answers else answers[row.id].text,
+                failure=None if row.id not in answers else answers[row.id].failure,
+                model=None if row.id not in answers else answers[row.id].model,
+                thinking=(
+                    None if row.id not in answers else answers[row.id].thinking
+                ),
+                parts=None if row.id not in answers else answers[row.id].parts,
+            )
+            for row in rows
+        ],
+        more=more,
+    )
+
+
+async def _attached(
+    session: AsyncSession, messages: Sequence[UUID]
+) -> dict[UUID, list[Attached]]:
+    """What went with each of these questions, folded back into files.
+
+    Stored one row per file-and-run precisely so this can be asked by index;
+    read back, the rows for one file become one `Attached` with its runs in
+    it, which is the shape the panel drew them in.
+    """
+    if not messages:
+        return {}
+    rows = (
+        await session.exec(
+            select(ChatAttachment).where(col(ChatAttachment.message_id).in_(messages))
+        )
+    ).all()
+    runs = await _executions(
+        session,
+        [row.execution_id for row in rows if row.execution_id is not None],
+    )
+
+    folded: dict[UUID, dict[UUID, Attached]] = {}
+    for row in rows:
+        files = folded.setdefault(row.message_id, {})
+        held = files.setdefault(row.entry_id, Attached(entry=row.entry_id))
+        run = runs.get(row.execution_id) if row.execution_id is not None else None
+        if run is not None:
+            held.executions.append(run)
+    return {
+        message: list(files.values()) for message, files in folded.items()
+    }
+
+
+async def _executions(
+    session: AsyncSession, wanted: Sequence[UUID]
+) -> dict[UUID, Executed]:
+    if not wanted:
+        return {}
+    rows = (
+        await session.exec(
+            select(Execution).where(col(Execution.id).in_(set(wanted)))
+        )
+    ).all()
+    return {
+        row.id: Executed(
+            transaction=row.id,
+            snapshot=row.snapshot,
+            entry=row.entry_id,
+            at=Occurrence(
+                minted=minted_at(row.id),
+                offset=row.utc_offset,
+                accepted=row.timestamp,
+            ),
+            outputs=row.outputs,
+            ok=row.ok,
+        )
+        for row in rows
+    }
+
+
+# -- the answer being written ---------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Finished:
+    """One completed generation, as the thing that records it needs it.
+
+    ONE OBJECT RATHER THAN SIX ARGUMENTS. What is written down about an answer
+    has grown twice now -- the model, then the level, then what it cost -- and
+    each time it grew through a callback signature that every host implements.
+    A record of what happened is a thing; passing it as one means the next
+    measurement is a field here rather than a break for everybody.
+    """
+
+    text: str
+    """What was produced, including a partial when something went wrong."""
+
+    failure: str | None
+    """Null when it finished. Otherwise why it did not."""
+
+    model: str
+    """Which model said it -- resolved, never the caller's `None`."""
+
+    thinking: "Thinking | None"
+    """How hard it was asked to think, or null if that model has no say."""
+
+    first_ms: int | None
+    """Milliseconds until the first character. Null if there never was one."""
+
+    total_ms: int
+    """Milliseconds until the answer ended, however it ended."""
+
+    usage: Usage | None
+    """What it cost in tokens, if the provider said."""
+
+    parts: list[dict[str, Any]] | None = None
+    """The answer in order, when it used tools; null when it was only text.
+    See `ChatAnswered.parts`."""
+
+
+@dataclass(frozen=True)
+class Exchange:
+    """One finished question and its answer, for a host that wants telling.
+
+    WHY A HOST WOULD WANT TELLING. Everything this package does with an answer
+    is write it down; a host may also want to DO something with it -- put it in
+    front of staff, count it, alert on it -- and none of that belongs in here.
+    This is what such a listener would be handed; nothing here hands it on yet.
+
+    EVERYTHING IN ONE OBJECT, including the question. A listener that had to go
+    back to the database to find out what was asked would be re-reading a row
+    this process wrote a moment ago, and would have to be given a session to do
+    it -- which is how a notification hook turns into a second copy of the
+    transcript reader.
+    """
+
+    workspace: UUID
+    user: UUID
+    message: UUID
+    """The question's id, which is also the answer's -- one answer per
+    question. Enough to find the rows if a listener wants more than this."""
+
+    asked: str
+    """What the person typed. NOT what the model was shown: the files, the run
+    output and the system prompt are all absent, because a listener wants the
+    conversation rather than the prompt."""
+
+    answer: Finished
+    """What came back, and what it cost. See `Finished`."""
+
+
+@dataclass
+class Generation:
+    """One answer as it is produced, and everything a listener needs.
+
+    ACCUMULATED RATHER THAN QUEUED. A queue is consumed, so an answer that
+    finished before anybody attached would be delivered to nobody -- and
+    attaching late is the ordinary case, since the request that starts this
+    returns before the client has opened anything. Keeping the deltas means a
+    listener replays from the beginning however late it is, and a second
+    listener is free.
+    """
+
+    said: list[str | dict[str, Any]] = field(default_factory=list)
+    """Text deltas, and -- for an answer using tools -- tool events between
+    them (dicts: `{type: "tool" | "tool_result", ...}`)."""
+    done: bool = False
+    failure: str | None = None
+    moved: asyncio.Condition = field(default_factory=asyncio.Condition)
+    finished: datetime | None = None
+
+    async def add(self, delta: str) -> None:
+        async with self.moved:
+            self.said.append(delta)
+            self.moved.notify_all()
+
+    waiting: dict[str, asyncio.Future[dict[str, Any]]] = field(default_factory=dict)
+    """Tool calls the browser has been asked to carry out, by call id."""
+
+    async def event(self, event: dict[str, Any]) -> None:
+        async with self.moved:
+            self.said.append(event)
+            self.moved.notify_all()
+
+    def expect(self, call: str) -> asyncio.Future[dict[str, Any]]:
+        future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
+        self.waiting[call] = future
+        return future
+
+    def answered(self, call: str, result: dict[str, Any]) -> bool:
+        """The browser's result for a call. False if nothing is waiting."""
+        future = self.waiting.pop(call, None)
+        if future is None or future.done():
+            return False
+        future.set_result(result)
+        return True
+
+    async def end(self, failure: str | None, when: datetime) -> None:
+        async with self.moved:
+            self.failure = failure
+            self.done = True
+            self.finished = when
+            self.moved.notify_all()
+
+    async def follow(self) -> AsyncIterator[str | dict[str, Any]]:
+        """Every delta from the first, then every one as it arrives."""
+        at = 0
+        while True:
+            async with self.moved:
+                await self.moved.wait_for(
+                    lambda: len(self.said) > at or self.done
+                )
+                deltas = self.said[at:]
+                at = len(self.said)
+                ended = self.done
+            for delta in deltas:
+                yield delta
+            if ended:
+                return
+
+    @property
+    def text(self) -> str:
+        return "".join(piece for piece in self.said if isinstance(piece, str))
+
+
+class Tutoring:
+    """Every answer being written in this process, by the token that names it.
+
+    IN MEMORY, AND THAT IS THE POINT. A token here is not a durable fact like
+    the stream's -- it names a generation running in THIS process, and one
+    claimed anywhere else would name work that host is not doing. What is
+    durable is the answer, which is a row, written when the generation ends
+    whether or not anybody was listening.
+    """
+
+    def __init__(
+        self,
+        tutor: ITutor,
+        now: Any,
+        elapsed: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._tutor = tutor
+        self._now = now
+        self._elapsed = elapsed
+        """A MONOTONIC CLOCK, and separate from `now` on purpose. `now` says
+        when a thing happened and has to be a wall clock to be comparable with
+        every other timestamp here; a DURATION measured on a wall clock is
+        wrong whenever one is adjusted underneath it, which is rare, silent,
+        and exactly the kind of outlier that would survive into a study. Taken
+        as an argument for the same reason `now` is: so a test can say how long
+        something took instead of waiting for it to take that long."""
+        self._live: dict[str, Generation] = {}
+        self._running: set[asyncio.Task[None]] = set()
+
+    @property
+    def model(self) -> str:
+        return self._tutor.model
+
+    @property
+    def offered(self) -> Sequence[str]:
+        """What a question may name. See `ITutor.offered`."""
+        return self._tutor.offered
+
+    def thinking(self, model: str | None = None) -> Sequence[Thinking]:
+        """Which levels a model offers. See `ITutor.thinking`."""
+        return self._tutor.thinking(model)
+
+    def level(self, model: str | None = None) -> Thinking | None:
+        """A model's own default level. See `ITutor.level`."""
+        return self._tutor.level(model)
+
+    @property
+    def tutor(self) -> ITutor:
+        """The tutor itself, for the one caller that is not a conversation."""
+        return self._tutor
+
+    def start(
+        self,
+        said: Sequence[Said],
+        record: Any,
+        model: str | None = None,
+        thinking: Thinking | None = None,
+    ) -> str:
+        """Begin answering, and answer with the token to listen on.
+
+        `record` is handed a `Finished` and is what writes it down. It is
+        passed in rather than done here so this class owns the generation and
+        nothing else -- it has no session, and should not have one.
+
+        `model` and `thinking` are what this question asked for, if it asked.
+        Nothing here checks either against what is offered: the route does,
+        before this is reached, because a refusal is an answer to a REQUEST and
+        by the time there is a generation there is nobody left to refuse.
+        """
+        return self._launch(
+            lambda generation: self._write(generation, said, record, model, thinking)
+        )
+
+    def start_with_tools(
+        self,
+        said: Sequence[Said],
+        record: Any,
+        model: str | None,
+        thinking: Thinking | None,
+        tools: Sequence[Any],
+        server: Mapping[str, Callable[[dict[str, Any]], dict[str, Any]]],
+        pictures: Callable[[Sequence[str]], Awaitable[list[dict[str, Any]]]],
+    ) -> str:
+        """`start`, for a tutor that may use tools. See `board_tutor.py`.
+
+        `server` does the tools that need nothing from the browser; every
+        other call goes to the browser in the answer stream and waits for its
+        result. `pictures` turns the sha256s a result names into image parts
+        the model can see.
+        """
+        return self._launch(
+            lambda generation: self._converse(
+                generation, said, record, model, thinking, tools, server, pictures
+            )
+        )
+
+    async def _converse(
+        self,
+        generation: Generation,
+        said: Sequence[Said],
+        record: Any,
+        model: str | None,
+        thinking: Thinking | None,
+        tools: Sequence[Any],
+        server: Mapping[str, Callable[[dict[str, Any]], dict[str, Any]]],
+        pictures: Callable[[Sequence[str]], Awaitable[list[dict[str, Any]]]],
+    ) -> None:
+        tutor = cast(Any, self._tutor)
+        answered = model or tutor.model
+        hard = thinking or tutor.level(model)
+        failure: str | None = None
+        started = self._elapsed()
+        first: float | None = None
+        usage: Usage | None = None
+        parts: list[dict[str, Any]] = []
+        messages: list[Any] = tutor.messages(said)
+        try:
+            for round_ in range(MOST_TOOL_ROUNDS + 1):
+                calls: list[Any] = []
+                turn: dict[str, Any] | None = None
+                text = ""
+                # The last round offers no tools, so the answer ends in words.
+                offered = tools if round_ < MOST_TOOL_ROUNDS else ()
+                async for piece in tutor.converse(messages, offered, model, thinking):
+                    if isinstance(piece, Usage):
+                        usage = piece if usage is None else _summed(usage, piece)
+                    elif isinstance(piece, str):
+                        if first is None and piece:
+                            first = self._elapsed()
+                        text += piece
+                        await generation.add(piece)
+                    elif isinstance(piece, dict):
+                        turn = piece
+                    else:
+                        calls.append(piece)
+                if text:
+                    if parts and parts[-1]["type"] == "text":
+                        parts[-1]["text"] += text
+                    else:
+                        parts.append({"type": "text", "text": text})
+                if not calls:
+                    break
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": text,
+                        **({"anthropic_content": turn["anthropic_content"]} if turn else {}),
+                    }
+                )
+                for call in calls:
+                    on_server = call.name in server
+                    await generation.event(
+                        {
+                            "type": "tool",
+                            "id": call.id,
+                            "name": call.name,
+                            "input": call.input,
+                            "client": not on_server,
+                        }
+                    )
+                    if on_server:
+                        result = server[call.name](call.input)
+                    else:
+                        try:
+                            result = await asyncio.wait_for(
+                                generation.expect(call.id), TOOL_WAIT_SECONDS
+                            )
+                        except asyncio.TimeoutError:
+                            generation.waiting.pop(call.id, None)
+                            result = {
+                                "ok": False,
+                                "text": "The student's browser did not answer (the page may be "
+                                "closed, or the board not open). Carry on without this.",
+                            }
+                    result = {
+                        "ok": bool(result.get("ok", True)),
+                        "text": str(result.get("text", ""))[:32_000],
+                        "images": list(result.get("images") or [])[:8],
+                        "data": result.get("data"),
+                    }
+                    await generation.event({"type": "tool_result", "id": call.id, **result})
+                    parts.append(
+                        {
+                            "type": "tool",
+                            "id": call.id,
+                            "name": call.name,
+                            "input": call.input,
+                            "result": result,
+                        }
+                    )
+                    content: list[dict[str, Any]] = [
+                        {"type": "text", "text": result["text"] or ("done" if result["ok"] else "failed")}
+                    ]
+                    if result["images"]:
+                        content.extend(await pictures(result["images"]))
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": call.id,
+                            "content": content,
+                            **({} if result["ok"] else {"is_error": True}),
+                        }
+                    )
+        except asyncio.CancelledError:
+            failure = "the answer was interrupted"
+            raise
+        except Exception as reason:  # noqa: BLE001 -- reported, not swallowed
+            failure = str(reason) or reason.__class__.__name__
+        finally:
+            for waiting in generation.waiting.values():
+                waiting.cancel()
+            ended = self._elapsed()
+            await generation.end(failure, self._now())
+            try:
+                await record(
+                    Finished(
+                        text=generation.text,
+                        failure=failure,
+                        model=answered,
+                        thinking=hard,
+                        first_ms=None if first is None else round((first - started) * 1000),
+                        total_ms=round((ended - started) * 1000),
+                        usage=usage,
+                        parts=parts if any(p["type"] == "tool" for p in parts) else None,
+                    )
+                )
+            except Exception:  # noqa: BLE001 -- see `_write`
+                pass
+
+    def canned(self, text: str, record: Any) -> str:
+        """Answer with fixed text, without asking the tutor.
+
+        Used when the host refuses the question -- the student still gets a
+        turn in their transcript, and it says why.
+        """
+        return self._launch(lambda generation: self._say(generation, text, record))
+
+    def _launch(self, work: Callable[[Generation], Any]) -> str:
+        self._forget_the_stale()
+        token = secrets.token_hex(nbytes=16)
+        generation = Generation()
+        self._live[token] = generation
+        task = asyncio.create_task(work(generation))
+        self._running.add(task)
+        task.add_done_callback(self._running.discard)
+        return token
+
+    async def _say(self, generation: Generation, text: str, record: Any) -> None:
+        await generation.add(text)
+        await generation.end(None, self._now())
+        try:
+            await record(
+                Finished(
+                    text=text,
+                    failure=None,
+                    model=self._tutor.model,
+                    thinking=None,
+                    first_ms=0,
+                    total_ms=0,
+                    usage=None,
+                )
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def claim(self, token: str) -> Generation | None:
+        """The generation a token names, or nothing if it names none.
+
+        NOT single-use, unlike the stream's. A stream token buys a position in
+        a sequence and spending it twice would replay it; this one names work
+        that is happening anyway, and a page that reloaded mid-answer being
+        able to pick it up again is a feature rather than a hole. It stops
+        working when the answer is old, not when it is read.
+        """
+        return self._live.get(token)
+
+    async def _write(
+        self,
+        generation: Generation,
+        said: Sequence[Said],
+        record: Any,
+        model: str | None = None,
+        thinking: Thinking | None = None,
+    ) -> None:
+        answered = model or self._tutor.model
+        hard = thinking or self._tutor.level(model)
+        """WHAT IS RECORDED IS WHAT WAS ASKED FOR, resolved here rather than
+        read off the tutor afterwards -- the tutor's own `model` is the default
+        and would name the wrong one on every question that chose. Written down
+        even when the generation fails, because a failed turn whose model is
+        blank is the one turn a comparison most wants to see.
+
+        THE LEVEL IS RESOLVED THE SAME WAY, so a question that named none is
+        recorded at the level it was actually answered at rather than as
+        nothing. It is still nullable, for the model that has no levels to
+        choose between and for every row written before any of this existed.
+        """
+        failure: str | None = None
+        started = self._elapsed()
+        first: float | None = None
+        usage: Usage | None = None
+        try:
+            async for delta in self._tutor.answer(said, model, thinking):
+                if isinstance(delta, Usage):
+                    usage = delta
+                    continue
+                if first is None and delta:
+                    first = self._elapsed()
+                    """THE FIRST DELTA THAT CARRIES ANYTHING, not simply the
+                    first. Providers open a stream with empty frames -- role
+                    announcements, keep-alives -- and timing those measures
+                    when the connection opened rather than when the panel
+                    stopped being blank, which is what a reader means by how
+                    long it took."""
+                await generation.add(delta)
+        except asyncio.CancelledError:
+            failure = "the answer was interrupted"
+            raise
+        except Exception as reason:  # noqa: BLE001 -- reported, not swallowed
+            failure = str(reason) or reason.__class__.__name__
+        finally:
+            ended = self._elapsed()
+            await generation.end(failure, self._now())
+            try:
+                await record(
+                    Finished(
+                        text=generation.text,
+                        failure=failure,
+                        model=answered,
+                        thinking=hard,
+                        first_ms=None if first is None else round((first - started) * 1000),
+                        total_ms=round((ended - started) * 1000),
+                        usage=usage,
+                    )
+                )
+            except Exception:  # noqa: BLE001
+                """The answer is lost from the transcript and was still shown.
+
+                Nothing better is available here: the person is reading it, and
+                raising would only turn a database problem into an unhandled
+                task exception nobody sees.
+                """
+
+    def _forget_the_stale(self) -> None:
+        """Drop finished generations nobody is coming back for.
+
+        Only the live copy: the answer is a row, and `KEPT_AFTER_FINISHING` is
+        about how long a listener may be late, not about how long an answer
+        lasts.
+        """
+        cutoff = self._now() - KEPT_AFTER_FINISHING
+        for token, generation in list(self._live.items()):
+            if generation.finished is not None and generation.finished < cutoff:
+                del self._live[token]
+
+
+MOST_TOOL_ROUNDS = 6
+"""How many times one answer may stop to use tools before it must finish in
+words -- a bound on cost, and on a tutor stuck redrawing the same graph."""
+
+TOOL_WAIT_SECONDS = 120
+"""How long to wait for the browser to carry out a tool (running Python
+the first time loads the kernel, which can take most of a minute)."""
+
+
+def _summed(a: Usage, b: Usage) -> Usage:
+    """Two rounds' usage as one answer's: every round is billed."""
+
+    def add(x: int | None, y: int | None) -> int | None:
+        return None if x is None and y is None else (x or 0) + (y or 0)
+
+    return Usage(
+        input_tokens=add(a.input_tokens, b.input_tokens),
+        output_tokens=add(a.output_tokens, b.output_tokens),
+        cache_read_tokens=add(a.cache_read_tokens, b.cache_read_tokens),
+        cache_write_tokens=add(a.cache_write_tokens, b.cache_write_tokens),
+    )
+
+

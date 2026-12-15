@@ -1,0 +1,131 @@
+from database.root import db, CAPACITY
+from utils.admission import Admission, RESERVED
+from routes import (
+    auth,
+    collaboration,
+    course_event,
+    desmos,
+    user,
+)
+from routes.admin import (
+    course_event as admin_course_event,
+    auth as admin_auth,
+    user as admin_user,
+    course as admin_course,
+    file_system as admin_file_system,
+)
+from mode import test_mode, dev_mode
+from utils.jwt import JWT_Config
+from wsfs.collaboration import chosen as collaboration_chosen
+
+from wsfs.main import router as wsfs_router
+from llms.tutor.routes import router as tutor_router
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+
+from contextlib import asynccontextmanager
+import os
+
+
+from routes.workspace import endpoints as workspace
+from starlette.middleware.base import BaseHTTPMiddleware
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    JWT_Config.secret_key()  # refuses to start a deployment without JWT_SECRET_KEY
+    collaboration_chosen()  # and one that names no collaboration service
+    db.connect()
+    if dev_mode:
+        from dev import populate_for_development
+
+        await populate_for_development()
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+class CrossOriginIsolationHeaders(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        response = await call_next(request)
+
+        response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        response.headers["Cross-Origin-Resource-Policy"] = "cross-origin"
+
+        return response
+
+
+app.add_middleware(CrossOriginIsolationHeaders)
+
+app.add_middleware(Admission, limit=CAPACITY - RESERVED)
+"""ADDED BEFORE CORS, which means CORS wraps it: middleware added later sits
+further out, and a 503 that reaches a browser without the CORS headers cannot
+be read by the page that asked for it. It arrives as an opaque network error
+instead of the one status a client is supposed to know how to wait out.
+
+THE CLIENT HONOURS THIS. `transport.send` resends a 503 with jittered
+exponential backoff, waiting at least as long as `Retry-After` asks, and
+`content.ts` forgets a failed read so a later one reaches the network again.
+Above that, `loop.ts` re-enters Initialize on its own 500ms-to-30s ladder --
+which is why Initialize is deliberately NOT marked replayable at the
+transport, so a shed reconnect backs off once rather than four times.
+
+`WAIT_SECONDS` is therefore a latency choice and not a safety margin: two
+seconds is how long a request may sit before the client is told to come back,
+not the point past which something breaks.
+"""
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://localhost:5174",
+        "http://localhost:6006",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# @app.middleware("http")
+# async def add_process_time_header(request: Request, call_next):
+#     start_time = time.perf_counter()
+#     response = await call_next(request)
+#     process_time = time.perf_counter() - start_time
+#     response.headers["X-Process-Time"] = str(process_time)
+#     print(f"Request to {request.url.path} took {process_time} seconds")
+#     return response
+
+app.include_router(auth.router)
+
+app.include_router(admin_auth.router)
+app.include_router(admin_course.router)
+app.include_router(admin_course_event.router)
+app.include_router(admin_user.router)
+app.include_router(admin_file_system.router)
+
+app.include_router(course_event.router)
+app.include_router(collaboration.router)
+app.include_router(desmos.router)
+app.include_router(user.router)
+app.include_router(workspace.router)
+
+app.include_router(wsfs_router)
+# The tutor, at the same prefix: asking, the transcript, progress.
+app.include_router(tutor_router)
+
+static_frontend = os.path.join(os.getcwd(), "static")
+
+if dev_mode:
+    from routes.dev import router
+
+    app.include_router(router)
+elif not os.path.exists(static_frontend):
+    print("No static directory -- could this be a mistake?")
+elif not test_mode:
+    app.mount("/", StaticFiles(directory=static_frontend, html=True), name="frontend")

@@ -1,0 +1,667 @@
+from database.models.auth import AfterAuthRedirect
+from utils.jwt import create_token, decode_token
+from routes.dependencies import DBSessionDependency, UserIDDependency
+from database.root import db
+from database.models.user import User
+from database.sqlmodel_utils.associations import ID
+
+from fastapi import (
+    Depends,
+    APIRouter,
+    BackgroundTasks,
+    HTTPException,
+    status,
+    HTTPException,
+    Request,
+    Response,
+)
+from fastapi.responses import RedirectResponse
+from sqlmodel import col, delete, select
+from httpx import AsyncClient
+from dotenv import load_dotenv
+
+from pydantic import BaseModel
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+import base64
+import logging
+from typing import Annotated, Optional, Dict
+from urllib.parse import urlencode
+import os
+from datetime import timedelta
+import secrets
+from jose import ExpiredSignatureError, JWTError, jwt
+
+load_dotenv()
+
+base_uri = os.getenv("URL_BASE", "http://localhost:8001")
+login_page = base_uri + "/login"
+
+refresh_token_cookie_key = "refresh_token"
+user_id_in_token_key = "sub"
+version_in_token_key = "version"
+refresh_token_expiration = timedelta(days=7)
+access_token_expiration = timedelta(minutes=15)
+state_length_bytes = 16
+state_length_chars = state_length_bytes * 2
+
+prefix = "/login"
+
+router = APIRouter(prefix=prefix)
+
+logger = logging.getLogger(__name__)
+
+
+def get_refresh_token(
+    user_id: ID,
+    version: int,
+):
+    return create_token(
+        {user_id_in_token_key: str(user_id), version_in_token_key: version},
+        refresh_token_expiration,
+    )
+
+
+def set_refresh_token_cookie(response: Response, user_id: ID, version: int):
+    response.set_cookie(
+        key=refresh_token_cookie_key,
+        value=get_refresh_token(user_id, version),
+        secure=True,
+        httponly=True,
+        samesite="lax",
+        max_age=int(refresh_token_expiration.total_seconds()),
+    )
+
+
+def b64url_decode_to_str(data: str) -> str | None:
+    # pad to multiple of 4
+    data += "=" * ((4 - (len(data) % 4)) % 4)
+    try:
+        return base64.urlsafe_b64decode(data.encode()).decode()
+    except Exception:
+        return None
+
+
+async def create_state(db_session: AsyncSession, route: Optional[str]) -> str:
+    route = b64url_decode_to_str(route) if route else None
+    if route is not None:
+        max_attempts = 10
+        for _ in range(max_attempts):
+            state = secrets.token_hex(state_length_bytes)
+            redirect = await AfterAuthRedirect(state=state, route=route).try_create(
+                db_session
+            )
+            if redirect is not None:
+                return state
+    return secrets.token_hex(state_length_bytes)
+
+
+def check_state(request: Request):
+    if request.query_params.get("state") != request.cookies.get("state"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="State mismatch"
+        )
+
+
+async def delete_redirect(redirect_id: ID):
+    async with db.session() as session:
+        await session.execute(
+            delete(AfterAuthRedirect).where(col(AfterAuthRedirect.id) == redirect_id)
+        )
+
+
+async def get_redirect_uri(
+    request: Request, db_session: AsyncSession, background_tasks: BackgroundTasks
+) -> str:
+    redirect_uri = base_uri
+    state = request.cookies.get("state")
+    if state is None:
+        return redirect_uri
+
+    redirect_entry = (
+        await db_session.exec(
+            select(AfterAuthRedirect).where(AfterAuthRedirect.state == state)
+        )
+    ).one_or_none()
+
+    if redirect_entry is not None:
+        redirect_uri += redirect_entry.route
+        background_tasks.add_task(delete_redirect, redirect_entry.id)
+
+    return redirect_uri
+
+
+unauthorized_exception = HTTPException(
+    status_code=status.HTTP_401_UNAUTHORIZED,
+    detail="Not authenticated",
+    headers={"Location": login_page},
+)
+
+redirect_to_login_exception = HTTPException(
+    status_code=status.HTTP_302_FOUND,
+    detail="Redirecting to login",
+    headers={"Location": login_page},
+)
+
+
+class RefreshTokenData(BaseModel):
+    user_id: ID
+    version: int
+
+
+async def get_refresh_token_or_exception(request: Request, exception: HTTPException):
+    """The refresh cookie, or the caller's answer for not having one.
+
+    Every branch here says why in the log. A client whose refresh stops being
+    answered stops being able to renew anything, and goes on presenting a dead
+    access token to every loop that retries -- so which branch refused is the
+    difference between a visitor who has never logged in, a session that has
+    aged out after a week, and a cookie this server cannot read.
+    """
+    refresh_token_jwt = request.cookies.get(refresh_token_cookie_key)
+    if refresh_token_jwt is None:
+        logger.warning("refresh refused on %s: no refresh cookie", request.url.path)
+        raise exception
+    try:
+        failure: JWTError | None = None
+
+        def remember(error: JWTError):
+            nonlocal failure
+            failure = error
+
+        token_data = decode_token(refresh_token_jwt, on_exception=remember)
+        if token_data is None:
+            logger.warning(
+                "refresh refused on %s: %s",
+                request.url.path,
+                (
+                    "refresh cookie expired"
+                    if isinstance(failure, ExpiredSignatureError)
+                    else f"refresh cookie rejected ({failure})"
+                ),
+            )
+            raise exception
+        return RefreshTokenData(
+            user_id=ID(token_data[user_id_in_token_key]),
+            version=int(token_data[version_in_token_key]),
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning(
+            "refresh refused on %s: malformed refresh cookie (%s)", request.url.path, e
+        )
+        raise exception
+
+
+async def get_refresh_token_or_unauthorized(request: Request):
+    return await get_refresh_token_or_exception(request, unauthorized_exception)
+
+
+async def get_refresh_token_or_redirect(request: Request):
+    return await get_refresh_token_or_exception(request, redirect_to_login_exception)
+
+
+RefreshTokenOrUnauthorizedDependency = Annotated[
+    RefreshTokenData, Depends(get_refresh_token_or_unauthorized)
+]
+
+RefreshTokenOrRedirectDependency = Annotated[
+    RefreshTokenData, Depends(get_refresh_token_or_redirect)
+]
+
+
+def create_access_token(user_id: ID):
+    return create_token({user_id_in_token_key: str(user_id)}, access_token_expiration)
+
+
+class AccessToken:
+    class Response(BaseModel):
+        access_token: str
+        expiration_milliseconds: float
+
+
+@router.get("/access_token", operation_id="auth.token")
+async def get_access_token(
+    response: Response,
+    refresh_token: RefreshTokenOrUnauthorizedDependency,
+    db_session: DBSessionDependency,
+) -> AccessToken.Response:
+    user_id = refresh_token.user_id
+    version = refresh_token.version
+
+    user = (await User.Get(db_session, lambda cls: cls.id == user_id)).one_or_none()
+    if user is None or user.refresh_token_version != version:
+        # A version behind the user's own is a session that was ENDED rather
+        # than one that expired: `logout` bumps the version, and it bumps it
+        # for every device at once. That is the case that leaves somebody
+        # else's tab holding a token it can never renew -- worth being able
+        # to count, because a client cannot tell you it is in that state.
+        logger.warning(
+            "refresh refused for %s: %s",
+            user_id,
+            (
+                "no such user"
+                if user is None
+                else f"logged out elsewhere (token version {version}, now {user.refresh_token_version})"
+            ),
+        )
+        raise unauthorized_exception
+    set_refresh_token_cookie(response, user_id, version)
+    return AccessToken.Response(
+        access_token=create_access_token(user_id),
+        expiration_milliseconds=access_token_expiration.total_seconds() * 1000,
+    )
+
+
+class OIDCConfig(BaseModel):
+    client_id: str
+    client_secret: str
+    redirect_uri: str
+    auth_url: str
+    token_url: str
+    scope: str
+    response_type: str
+    signing_algorithm: str
+
+    def get_auth_url(self, state: str):
+        params = {
+            "client_id": self.client_id,
+            "response_type": "code",
+            "scope": self.scope,
+            "redirect_uri": self.redirect_uri,
+            "state": state,
+        }
+        return f"{self.auth_url}?{urlencode(params)}"
+
+    def get_token_request(
+        self,
+        client: AsyncClient,
+        code: str,
+        *,
+        grant_type: Optional[str] = "authorization_code",
+        headers: Optional[dict] = None,
+    ):
+        body = {
+            "code": code,
+            "redirect_uri": self.redirect_uri,
+            "client_id": self.client_id,
+            "client_secret": self.client_secret,
+        }
+        if grant_type is not None:
+            body["grant_type"] = grant_type
+
+        return client.post(self.token_url, data=body, headers=headers)
+
+
+# -- your own OpenID Connect provider -------------------------------------------
+# One single sign-on of your choosing (a university's, a company's), described by
+# environment variables: OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and
+# OIDC_BUTTON_LABEL. Its endpoints and keys come from the issuer's discovery
+# document. Like every provider here, it is offered only when it has credentials,
+# and it signs in only people who already have an account (an admin adds them).
+
+oidc_redirect_path = "/oidc/callback"
+oidc_issuer = os.getenv("OIDC_ISSUER", "").rstrip("/")
+oidc_button_label = os.getenv("OIDC_BUTTON_LABEL", "") or "Sign in with single sign-on"
+oidc_config = OIDCConfig(
+    client_id=os.getenv("OIDC_CLIENT_ID", ""),
+    client_secret=os.getenv("OIDC_CLIENT_SECRET", ""),
+    signing_algorithm=os.getenv("OIDC_SIGNING_ALGORITHM", ""),
+    redirect_uri=base_uri + prefix + oidc_redirect_path,
+    auth_url="",
+    token_url="",
+    scope="openid email",
+    response_type="code",
+)
+
+_oidc_discovered: dict | None = None
+
+
+async def oidc_discovery(client: AsyncClient) -> dict:
+    """The issuer's discovery document, fetched once."""
+    global _oidc_discovered
+    if _oidc_discovered is None:
+        response = await client.get(
+            oidc_issuer + "/.well-known/openid-configuration"
+        )
+        if response.status_code != 200:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="The sign-on provider's discovery document is unavailable",
+            )
+        _oidc_discovered = response.json()
+    return _oidc_discovered
+
+
+async def oidc_endpoints(client: AsyncClient) -> OIDCConfig:
+    discovered = await oidc_discovery(client)
+    return oidc_config.model_copy(
+        update={
+            "auth_url": discovered["authorization_endpoint"],
+            "token_url": discovered["token_endpoint"],
+        }
+    )
+
+
+@router.get("/oidc")
+async def login_oidc(route: Optional[str], db_session: DBSessionDependency):
+    if not oidc_offered():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    state = await create_state(db_session, route)
+    async with AsyncClient() as client:
+        config = await oidc_endpoints(client)
+    response = RedirectResponse(
+        config.get_auth_url(state), status_code=status.HTTP_302_FOUND
+    )
+    response.set_cookie(key="state", value=state, httponly=True)
+    return response
+
+
+@router.get(oidc_redirect_path)
+async def oidc_callback(
+    request: Request, db_session: DBSessionDependency, background_tasks: BackgroundTasks
+):
+    if not oidc_offered():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    async with AsyncClient() as client:
+        check_state(request)
+        code = request.query_params.get("code")
+        if code is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="Code not found"
+            )
+
+        config = await oidc_endpoints(client)
+        response = await config.get_token_request(client, code)
+
+        if response.status_code != 200:
+            raise HTTPException(status_code=response.status_code, detail=response.text)
+
+        json = response.json()
+        id_token = json["id_token"]
+
+        header = jwt.get_unverified_header(id_token)
+        kid = header["kid"]
+
+        discovered = await oidc_discovery(client)
+        response = await client.get(discovered["jwks_uri"])
+        jwks = response.json()
+
+        key = None
+        for jwk in jwks["keys"]:
+            if jwk["kid"] == kid:
+                key = jwk
+                break
+
+        if not key:
+            raise Exception("Public key not found in JWKS")
+
+        # The algorithms this provider says it signs with (or the one
+        # OIDC_SIGNING_ALGORITHM names), never just what the token's own
+        # header claims.
+        algorithms = (
+            [config.signing_algorithm]
+            if config.signing_algorithm
+            else discovered.get("id_token_signing_alg_values_supported") or ["RS256"]
+        )
+        decoded_token = jwt.decode(
+            id_token,
+            key,
+            algorithms=algorithms,
+            audience=config.client_id,
+            issuer=discovered["issuer"],
+            access_token=json["access_token"],
+        )
+
+        email: str = decoded_token["email"]
+        email = email.lower()
+
+        user = (
+            await User.Get(db_session, lambda cls: cls.email == email)
+        ).one_or_none()
+
+        if user is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="User not found"
+            )
+
+        redirect = RedirectResponse(
+            await get_redirect_uri(request, db_session, background_tasks)
+        )
+
+        set_refresh_token_cookie(redirect, user.id, user.refresh_token_version)
+
+        return redirect
+
+
+microsoft_redirect_path = "/microsoft/callback"
+microsoft_config = OIDCConfig(
+    client_id=os.getenv("MICROSOFT_CLIENT_ID", ""),
+    client_secret=os.getenv("MICROSOFT_CLIENT_SECRET", ""),
+    signing_algorithm=os.getenv("MICROSOFT_SIGNING_ALGORITHM", "RS256"),
+    redirect_uri=base_uri + prefix + microsoft_redirect_path,
+    auth_url=f"https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize",
+    token_url=f"https://login.microsoftonline.com/organizations/oauth2/v2.0/token",
+    scope="openid email profile",
+    response_type="code",
+)
+
+
+@router.get("/microsoft")
+async def login_microsoft(route: Optional[str], db_session: DBSessionDependency):
+    state = await create_state(db_session, route)
+    response = RedirectResponse(
+        microsoft_config.get_auth_url(state), status_code=status.HTTP_302_FOUND
+    )
+    response.set_cookie(key="state", value=state, httponly=True)
+    return response
+
+
+@router.get(microsoft_redirect_path)
+async def microsoft_callback(
+    request: Request, db_session: DBSessionDependency, background_tasks: BackgroundTasks
+):
+    async with AsyncClient() as client:
+        check_state(request)
+        code = request.query_params.get("code")
+        if code is None:
+            raise HTTPException(status_code=400, detail="Code not found")
+
+        response = await microsoft_config.get_token_request(client, code)
+        if response.status_code != 200:
+            raise HTTPException(status_code=response.status_code, detail=response.text)
+
+        json = response.json()
+        id_token = json["id_token"]
+
+        header = jwt.get_unverified_header(id_token)
+        jwks_resp = await client.get(
+            f"https://login.microsoftonline.com/common/discovery/v2.0/keys"
+        )
+        jwks = jwks_resp.json()
+
+        key = next((k for k in jwks["keys"] if k["kid"] == header["kid"]), None)
+        if not key:
+            raise HTTPException(status_code=400, detail="Public key not found in JWKS")
+
+        decoded_token = jwt.decode(
+            id_token,
+            key,
+            algorithms=[header["alg"]],
+            audience=microsoft_config.client_id,
+        )
+
+        email = decoded_token.get("email") or decoded_token.get("preferred_username")
+        if not email:
+            raise HTTPException(status_code=400, detail="No email in token")
+        email = email.lower()
+
+        user = (
+            await User.Get(db_session, lambda cls: cls.email == email)
+        ).one_or_none()
+
+        if user is None:
+            raise HTTPException(status_code=400, detail="User not found")
+
+        redirect = RedirectResponse(
+            await get_redirect_uri(request, db_session, background_tasks)
+        )
+        set_refresh_token_cookie(redirect, user.id, user.refresh_token_version)
+        return redirect
+
+
+github_redirect_path = "/github/callback"
+github_config = OIDCConfig(
+    client_id=os.getenv("GITHUB_CLIENT_ID", ""),
+    client_secret=os.getenv("GITHUB_CLIENT_SECRET", ""),
+    signing_algorithm=os.getenv("GITHUB_SIGNING_ALGORITHM", ""),
+    redirect_uri=base_uri + prefix + github_redirect_path,
+    auth_url=os.getenv("GITHUB_AUTH_URL", ""),
+    token_url=os.getenv("GITHUB_TOKEN_URL", ""),
+    scope="user:email",
+    response_type="code",
+)
+
+
+@router.get("/github")
+async def login_github(route: Optional[str], db_session: DBSessionDependency):
+    # encode route into state
+    state = await create_state(db_session, route)
+    response = RedirectResponse(
+        github_config.get_auth_url(state), status_code=status.HTTP_302_FOUND
+    )
+    response.set_cookie(key="state", value=state, httponly=True)
+    return response
+
+
+@router.get(github_redirect_path)
+async def github_callback(
+    request: Request, db_session: DBSessionDependency, background_tasks: BackgroundTasks
+):
+    async with AsyncClient() as client:
+        check_state(request)
+        code = request.query_params.get("code")
+        if code is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="Code not found"
+            )
+
+        response = await github_config.get_token_request(
+            client, code, grant_type=None, headers={"Accept": "application/json"}
+        )
+
+        if response.status_code != 200:
+            raise HTTPException(status_code=response.status_code, detail=response.text)
+
+        json = response.json()
+
+        github_headers = {
+            "Authorization": f"Bearer {json['access_token']}",
+            "Accept": "application/json",
+        }
+        response = await client.get(
+            "https://api.github.com/user", headers=github_headers
+        )
+
+        if response.status_code != 200:
+            raise HTTPException(status_code=response.status_code, detail=response.text)
+
+        user_data: Dict = response.json()
+        email = user_data.get("email")
+        if not email:
+            email_response = await client.get(
+                "https://api.github.com/user/emails", headers=github_headers
+            )
+
+            if email_response.status_code != 200:
+                raise HTTPException(
+                    status_code=email_response.status_code, detail=email_response.text
+                )
+
+            emails: list[Dict] = email_response.json()
+            primary_emails = [
+                e for e in emails if e.get("primary") and e.get("verified")
+            ]
+            email = (
+                primary_emails[0]["email"]
+                if primary_emails
+                else emails[0]["email"] if emails else None
+            )
+
+        if not email:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="No email found"
+            )
+
+        email = email.lower()
+        user = (
+            await User.Get(db_session, lambda cls: cls.email == email)
+        ).one_or_none()
+
+        user_id = user.id if user else None
+        refresh_token_version = user.refresh_token_version if user else None
+
+        if user_id is None or refresh_token_version is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="User not found",
+            )
+
+        redirect = RedirectResponse(
+            await get_redirect_uri(request, db_session, background_tasks)
+        )
+
+        set_refresh_token_cookie(redirect, user_id, refresh_token_version)
+
+        return redirect
+
+
+class DevRefreshToken:
+    class Response(BaseModel):
+        refresh_token: str
+
+
+@router.post("/logout", operation_id="auth.logout")
+async def logout(
+    response: Response, db_session: DBSessionDependency, user_id: UserIDDependency
+):
+    response.delete_cookie(refresh_token_cookie_key)
+    user = (await User.Get(db_session, lambda cls: cls.id == user_id)).one_or_none()
+
+    if user is not None:
+        # logs out all devices (once their access tokens expire)
+        user.refresh_token_version += 1
+        await db_session.commit()
+
+
+# -- which providers to offer ----------------------------------------------------
+
+
+def oidc_offered() -> bool:
+    return bool(oidc_issuer and oidc_config.client_id)
+
+
+class LoginProvider(BaseModel):
+    path: str
+    """Under the API's `/login`: where the button sends people."""
+    label: str
+
+
+class LoginProviders(BaseModel):
+    providers: list[LoginProvider]
+
+
+@router.get("/providers", operation_id="auth.providers")
+async def login_providers() -> LoginProviders:
+    """The sign-in buttons to show: only the providers that have credentials."""
+    providers: list[LoginProvider] = []
+    if oidc_offered():
+        providers.append(LoginProvider(path="oidc", label=oidc_button_label))
+    if github_config.client_id:
+        providers.append(LoginProvider(path="github", label="Sign in with GitHub"))
+    if microsoft_config.client_id:
+        providers.append(
+            LoginProvider(path="microsoft", label="Sign in with Microsoft")
+        )
+    return LoginProviders(providers=providers)

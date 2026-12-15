@@ -1,0 +1,77 @@
+"""Which sign-in buttons the login page is told to show, and the signing key.
+
+A provider is offered only when it has credentials, so a fresh clone shows none
+of them (dev login is the way in), and one institution's single sign-on is a
+matter of four environment variables, not of code.
+"""
+
+from conftest import TestClient
+from routes.__tests__.fixture import get_url_to_route_method
+import routes.auth as auth
+from routes.auth import router, login_providers
+import utils.environment_variable
+from utils.jwt import JWT_Config, DEVELOPMENT_SIGNING_KEY
+
+from fastapi import status
+from pytest import MonkeyPatch, raises
+
+providers_endpoint = get_url_to_route_method(router, login_providers)
+
+
+async def test_nothing_is_offered_without_credentials(
+    test_client: TestClient, monkeypatch: MonkeyPatch
+):
+    monkeypatch.setattr(auth, "oidc_issuer", "")
+    monkeypatch.setattr(auth.github_config, "client_id", "")
+    monkeypatch.setattr(auth.microsoft_config, "client_id", "")
+
+    response = await test_client.get(providers_endpoint)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json() == {"providers": []}
+    assert (await test_client.get("/login/oidc?route=")).status_code == 404
+
+
+async def test_each_configured_provider_is_offered_with_its_label(
+    test_client: TestClient, monkeypatch: MonkeyPatch
+):
+    monkeypatch.setattr(auth, "oidc_issuer", "https://sso.example.edu")
+    monkeypatch.setattr(auth, "oidc_button_label", "Sign in with Example SSO")
+    monkeypatch.setattr(auth.oidc_config, "client_id", "example-client")
+    monkeypatch.setattr(auth.github_config, "client_id", "example-github")
+    monkeypatch.setattr(auth.microsoft_config, "client_id", "")
+
+    response = await test_client.get(providers_endpoint)
+
+    assert response.json() == {
+        "providers": [
+            {"path": "oidc", "label": "Sign in with Example SSO"},
+            {"path": "github", "label": "Sign in with GitHub"},
+        ]
+    }
+
+
+def test_a_deployment_must_bring_its_own_signing_key(monkeypatch: MonkeyPatch):
+    import utils.jwt as jwt_module
+
+    monkeypatch.setattr(JWT_Config, "_secret_key", None)
+    monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
+    monkeypatch.setattr(jwt_module, "dev_mode", False)
+    monkeypatch.setattr(jwt_module, "test_mode", False)
+    monkeypatch.setattr(utils.environment_variable, "test_override", False)
+
+    with raises(RuntimeError, match="JWT_SECRET_KEY"):
+        JWT_Config.secret_key()
+
+    monkeypatch.setenv("JWT_SECRET_KEY", "a-key-of-this-deployment")
+    assert JWT_Config.secret_key() == "a-key-of-this-deployment"
+
+
+def test_development_falls_back_to_the_public_key(monkeypatch: MonkeyPatch):
+    import utils.jwt as jwt_module
+
+    monkeypatch.setattr(JWT_Config, "_secret_key", None)
+    monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
+    monkeypatch.setattr(jwt_module, "dev_mode", True)
+
+    assert JWT_Config.secret_key() == DEVELOPMENT_SIGNING_KEY

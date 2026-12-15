@@ -1,0 +1,11 @@
+generated
+logs
+feedback
+static
+.test.env
+caddy_logs/**
+backend_logs/**
+.ipynb_checkpoints
+backend_logs
+**/__pycache__
+blobs
