@@ -293,6 +293,14 @@ caught it; it fails without the fix often but not always.
   plugin drops the `?raw` query on the kernel's `.py` imports. That is why the tutor's
   instruction rule has a module of its own. The plugin is vendored as it is, so it
   wasn't changed.
+- **`npm run check` on a clone that has never run the dev server reports 4 errors**,
+  all in `src/routes/vests/[...path]`, all "Cannot find module './$types'" or follow
+  from it. With no `svelte.config.js`, `svelte-kit sync` reads `vite.config.ts` as a
+  build's config, and for a build the sweater-vest plugin hides that route, so sync
+  writes no types for it. The dev server writes them, and they stay: after one
+  `./dev.sh`, `npm run check` reports 0 errors. The source's `vite.config.ts`, check
+  script and SvelteKit version are the same, so it does the same. CI runs only the
+  scan, so it isn't affected. The plugin is vendored as it is, so it wasn't changed.
 
 ## Allowed by `scripts/scan-allow.txt`, and why
 
@@ -319,7 +327,7 @@ and type as a person would.
 |---|---|
 | `npm test` (vitest, including the nests tests) | 823 passed, 8 skipped. The 8 need a real browser and are in the next row |
 | `npm run report` (sweater-vest, in Chromium) | 42 passed, 0 failed |
-| `npm run check` (`svelte-check`) | 0 errors, 21 warnings |
+| `npm run check` (`svelte-check`) | 0 errors, 21 warnings, once the dev server has run. On a clone where it never has, 4 errors in `src/routes/vests/[...path]` (see "Noticed and left alone"); the same in the source |
 | `./backend/cli/test.sh` (pytest) | 146 passed |
 | The editor-choice test (`chosenView` in `frontend/src/lib/documents/views.ts`, part of `npm test`) | passes: 61 names, each opening in the same view as before the table |
 | The table-equivalence check (section 4) | 40 tables here, 39 identical to the source's, 0 different, 1 new (`wsfs_local_rooms`) |

@@ -117,6 +117,9 @@ repository was taken from the app it came from.
 (cd frontend && npm run check)    # type-checking
 ```
 
+Type-check after `./dev.sh` has run at least once: the dev server writes the
+types of one test route that `npm run check` can't write by itself.
+
 `npm test` runs everything that doesn't need a browser. The rest run in a real
 one: start the stack, then `(cd frontend && npm run report)`.
 
