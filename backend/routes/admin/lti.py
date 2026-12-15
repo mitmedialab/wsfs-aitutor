@@ -11,7 +11,8 @@ from sqlalchemy import delete
 from sqlmodel import col, select
 
 from database.models.course import Course
-from lti.models import LtiContext, LtiDeployment, LtiPlatform
+from database.sqlmodel_utils.associations import ID
+from lti.models import LtiContext, LtiDeployment, LtiPerson, LtiPlatform
 from mode import dev_mode
 from routes.admin.auth import admin_prefix
 from routes.dependencies import AdminUserIDDependency, DBSessionDependency
@@ -72,6 +73,7 @@ class LtiContextEntry(BaseModel):
     platform_id: str
     platform: str
     """The platform's name."""
+    deployment_id: str
     context_id: str
     title: str | None
     label: str | None
@@ -123,6 +125,7 @@ async def overview(db_session: DBSessionDependency, user_id: AdminUserIDDependen
                 id=encode_uuid(found.id),
                 platform_id=encode_uuid(found.platform_id),
                 platform=names.get(found.platform_id, "?"),
+                deployment_id=found.deployment_id,
                 context_id=found.context_id,
                 title=found.title,
                 label=found.label,
@@ -139,6 +142,13 @@ def _id(encoded: str, what: str):
         return decode_uuid(encoded)
     except Exception:  # noqa: BLE001 -- not an id is the same as not found
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No such {what}.")
+
+
+async def _in_use(db_session: DBSessionDependency, platform_id: ID) -> bool:
+    for table in (LtiPerson, LtiContext):
+        if (await db_session.exec(select(table.id).where(col(table.platform_id) == platform_id))).first():
+            return True
+    return False
 
 
 @router.post("/platform", operation_id="admin.lti.platform.save")
@@ -176,6 +186,17 @@ async def save_platform(
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Another platform has this issuer and client id.",
+            )
+        if (body.issuer, body.client_id) != (platform.issuer, platform.client_id) and await _in_use(
+            db_session, platform.id
+        ):
+            # Its people and courses are ids in THAT platform: under another
+            # issuer, user 57 there would sign in as user 57 here.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="People and courses have launched from this platform, so its issuer and "
+                "client id can't change: they say which LMS those are in. Register the other "
+                "LMS as a new platform.",
             )
         platform.name, platform.issuer, platform.client_id = body.name, body.issuer, body.client_id
         platform.auth_url, platform.jwks_url = body.auth_url, body.jwks_url

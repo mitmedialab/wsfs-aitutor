@@ -34,6 +34,7 @@ export const context = (changes: Partial<LtiContextEntry> = {}): LtiContextEntry
   id: "C1",
   platform_id: "P1",
   platform: "Example LMS",
+  deployment_id: "deployment-1",
   context_id: "course-101",
   title: "Intro to Programming",
   label: "CS101",

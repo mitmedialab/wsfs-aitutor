@@ -51,6 +51,7 @@ def upgrade() -> None:
     op.create_table('lti_contexts',
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('platform_id', sa.Uuid(), nullable=False),
+    sa.Column('deployment_id', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
     sa.Column('context_id', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
     sa.Column('title', sqlmodel.sql.sqltypes.AutoString(), nullable=True),
     sa.Column('label', sqlmodel.sql.sqltypes.AutoString(), nullable=True),
@@ -59,7 +60,7 @@ def upgrade() -> None:
     sa.ForeignKeyConstraint(['course_id'], ['courses.id'], name=op.f('lti_contexts_course_id_fkey'), ondelete='SET NULL'),
     sa.ForeignKeyConstraint(['platform_id'], ['lti_platforms.id'], name=op.f('lti_contexts_platform_id_fkey'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('lti_contexts_pkey')),
-    sa.UniqueConstraint('platform_id', 'context_id', name=op.f('lti_contexts_platform_id_key'))
+    sa.UniqueConstraint('platform_id', 'deployment_id', 'context_id', name=op.f('lti_contexts_platform_id_key'))
     )
     op.create_index(op.f('ix_lti_contexts_course_id'), 'lti_contexts', ['course_id'], unique=False)
     op.create_index(op.f('ix_lti_contexts_id'), 'lti_contexts', ['id'], unique=False)

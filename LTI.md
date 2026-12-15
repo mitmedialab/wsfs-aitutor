@@ -59,6 +59,14 @@ You need an admin account here and an LMS administrator's help there.
 An activity a link names must belong to the course it is connected to;
 otherwise the launch says so rather than open it.
 
+A course is listed per deployment: LTI promises a course's id is unique only
+within one, so the same id from two deployments is two courses, connected
+separately.
+
+Once anybody has launched from an LMS, its issuer and client ID can't be
+changed: the people and courses linked to it are ids in that LMS. To use
+another, register it as a new platform.
+
 ## Who is signed in
 
 - **A person is who the LMS says**, by the LMS's own id for them (`sub`), never
@@ -98,7 +106,8 @@ The launch is OpenID Connect's implicit flow, as LTI 1.3 specifies:
 1. The LMS sends the browser to the login URL. The LMS must be registered
    here (by issuer, and client ID if it gives one), and so must the
    deployment. The tool answers with a one-use `state`, a `nonce`, and a
-   cookie that ties them to this browser, and sends the browser to the LMS.
+   cookie that ties them to this browser (one cookie, holding the browser's
+   five most recent), and sends the browser to the LMS.
 2. The LMS posts back a signed token to the launch URL. The `state` is used
    up at once, whatever happens next; it must be at most ten minutes old,
    and the cookie must be there, so a launch begun in one browser cannot be

@@ -308,7 +308,10 @@
                 <td>{found.platform}</td>
                 <td>
                   {title}{#if found.label && found.label !== title}&nbsp;({found.label}){/if}
-                  <div class="opacity-60">{found.context_id}</div>
+                  <div class="opacity-60">
+                    {found.context_id}{#if (overview.platforms.find((p) => p.id === found.platform_id)?.deployments.length ?? 0) > 1}, in
+                      {found.deployment_id}{/if}
+                  </div>
                 </td>
                 <td>{when(found.last_launch_at)}</td>
                 <td>

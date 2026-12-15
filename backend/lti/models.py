@@ -87,13 +87,18 @@ class LtiContext(WithID, _named("contexts"), table=True):
     it is connected to, once an administrator connects it.
 
     Only a connected context enrols the people it launches.
+
+    Per deployment: LTI promises a context's id is unique only within one, and
+    a platform that serves several institutions under one registration tells
+    them apart by deployment alone.
     """
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
-        UniqueConstraint("platform_id", "context_id"),
+        UniqueConstraint("platform_id", "deployment_id", "context_id"),
     )
 
     platform_id: ID = ForeignKeyField(LtiPlatform)
+    deployment_id: str = Field(nullable=False)
     context_id: str = Field(nullable=False)
     title: str | None = Field(default=None, nullable=True)
     label: str | None = Field(default=None, nullable=True)

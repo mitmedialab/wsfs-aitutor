@@ -26,7 +26,8 @@ course, or a Teaching Assistant, must not make somebody one here in every
 other; an administrator raises a role, as for any account. A launch never
 changes an account's role.
 
-WHERE. The launch's course in the platform (its *context*) is remembered,
+WHERE. The launch's course in the platform (its *context*, in the launch's
+deployment) is remembered,
 and enrols people only once an administrator has connected it to a course
 here. The link's custom parameter `activity` (or an `activity` in the URL the
 link targets) names the course event to open.
@@ -135,17 +136,18 @@ async def context(session: AsyncSession, platform: LtiPlatform, launch: Launch) 
     """The launch's course in the platform, remembered (with its latest title)."""
     if launch.context_id is None:
         return None
-    platform_id = platform.id
-    await _one_at_a_time(session, "lti-context", platform_id, launch.context_id)
+    platform_id, deployment = platform.id, launch.deployment_id
+    await _one_at_a_time(session, "lti-context", platform_id, deployment, launch.context_id)
     found = (
         await session.exec(
             select(LtiContext)
             .where(col(LtiContext.platform_id) == platform_id)
+            .where(col(LtiContext.deployment_id) == deployment)
             .where(col(LtiContext.context_id) == launch.context_id)
         )
     ).first()
     if found is None:
-        found = LtiContext(platform_id=platform_id, context_id=launch.context_id)
+        found = LtiContext(platform_id=platform_id, deployment_id=deployment, context_id=launch.context_id)
     found.title = launch.context_title or found.title
     found.label = launch.context_label or found.label
     found.last_launch_at = now()

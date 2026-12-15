@@ -6,6 +6,7 @@ export type LtiContextEntry = {
     id: string;
     platform_id: string;
     platform: string;
+    deployment_id: string;
     context_id: string;
     title: (string | null);
     label: (string | null);

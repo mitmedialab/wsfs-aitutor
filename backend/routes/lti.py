@@ -10,12 +10,17 @@ Three addresses an LMS's administrator is given (all under `LTI_TOOL_URL`):
   the other sign-ins do it -- the same cookie -- and sent on (`lti.people`).
 - `/lti/jwks.json`, this tool's public key.
 
-THE STATE IS TIED TO THE BROWSER by a cookie named after it, so a launch
-cannot be finished in a browser that did not start it. The platform's form
-post back is a cross-site POST, which a `SameSite=Lax` cookie would not ride,
-so this one is `SameSite=None; Secure` (browsers allow `Secure` cookies over
-http://localhost, so this works in development too). It lasts ten minutes,
-and the launch row it names is deleted the moment a launch uses it.
+THE STATE IS TIED TO THE BROWSER by a cookie holding it, so a launch cannot
+be finished in a browser that did not start it. The platform's form post
+back is a cross-site POST, which a `SameSite=Lax` cookie would not ride, so
+this one is `SameSite=None; Secure` (browsers allow `Secure` cookies over
+http://localhost, so this works in development too). One cookie holds the
+few most recent states, not one cookie each: a page elsewhere can make a
+browser begin logins here, and a cookie per login would let it pile them up
+until the browser drops the session cookie or the site refuses the headers.
+`__Host-` keeps a neighbouring subdomain from setting it. It lasts ten
+minutes, and the launch row a state names is deleted the moment a launch
+uses it.
 
 WHAT IS SAID GOES TO A PERSON in their browser, as a small page rather than
 JSON: a refused launch is somebody who clicked a link in their course.
@@ -26,6 +31,7 @@ from __future__ import annotations
 import html
 import logging
 import os
+import re
 import secrets
 from datetime import timedelta
 from urllib.parse import urlencode
@@ -64,8 +70,32 @@ def urls() -> dict[str, str]:
     }
 
 
-def _state_cookie(state: str) -> str:
-    return f"lti_state_{state}"
+STATE_COOKIE = "__Host-lti_states"
+PENDING = 5
+"""How many logins one browser may have under way at once (several tabs)."""
+_STATE = re.compile(r"^[A-Za-z0-9_-]{20,100}$")
+_ERROR = re.compile(r"^[a-z_]{1,64}$")
+
+
+def _pending(request: Request) -> list[str]:
+    """The states this browser began, oldest first."""
+    held = request.cookies.get(STATE_COOKIE, "")
+    return [state for state in held.split(".") if _STATE.match(state)][-PENDING:]
+
+
+def _hold(response: Response, states: list[str]) -> None:
+    if states:
+        response.set_cookie(
+            STATE_COOKIE,
+            ".".join(states[-PENDING:]),
+            max_age=LOGIN_SECONDS,
+            httponly=True,
+            secure=True,
+            samesite="none",
+            path="/",
+        )
+    else:
+        response.delete_cookie(STATE_COOKIE, path="/", secure=True, httponly=True, samesite="none")
 
 
 def page(message: str, status: int = 400, home: bool = False) -> HTMLResponse:
@@ -152,15 +182,7 @@ async def login(request: Request, db_session: DBSessionDependency) -> Response:
         asked["lti_message_hint"] = params["lti_message_hint"]
     joiner = "&" if "?" in platform.auth_url else "?"
     response = RedirectResponse(platform.auth_url + joiner + urlencode(asked), status_code=302)
-    response.set_cookie(
-        _state_cookie(state),
-        "1",
-        max_age=LOGIN_SECONDS,
-        httponly=True,
-        secure=True,
-        samesite="none",
-        path="/",
-    )
+    _hold(response, _pending(request) + [state])
     return response
 
 
@@ -169,8 +191,12 @@ async def launch(request: Request, db_session: DBSessionDependency) -> Response:
     params = await _params(request)
     if params.get("error"):
         # The platform would not vouch: most often, nobody is signed in to it.
-        described = params.get("error_description") or params["error"]
-        return page(f"Your course's platform did not complete the launch: {described}")
+        # Its own description is not repeated: anybody can post one here, and
+        # this page speaks as this site.
+        code = params["error"] if _ERROR.match(params["error"]) else "unknown"
+        if code == "login_required":
+            return page("Your course's platform says you aren't signed in to it. Sign in there, then launch again.")
+        return page(f"Your course's platform did not complete the launch ({code}). Launch again from your course.")
     state, id_token = params.get("state"), params.get("id_token")
     if not state or not id_token:
         return page("This address is for launching from a course, and the launch was incomplete.")
@@ -187,7 +213,8 @@ async def launch(request: Request, db_session: DBSessionDependency) -> Response:
         return page("This launch was already used, or wasn't begun here. Launch again from your course.")
     if begun.expires_at < now():
         return page("This launch took too long. Launch again from your course.")
-    if request.cookies.get(_state_cookie(state)) != "1":
+    pending = _pending(request)
+    if state not in pending:
         return page(
             "This launch was begun in another browser, or this browser refused its cookie. "
             "Launch again from your course, in this browser.",
@@ -231,7 +258,7 @@ async def launch(request: Request, db_session: DBSessionDependency) -> Response:
         else page(where[1], 200, home=True)
     )
     set_refresh_token_cookie(response, user.id, user.refresh_token_version)
-    response.delete_cookie(_state_cookie(state), path="/", secure=True, httponly=True, samesite="none")
+    _hold(response, [held for held in pending if held != state])
     return response
 
 
