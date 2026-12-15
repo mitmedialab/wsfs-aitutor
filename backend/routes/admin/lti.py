@@ -1,0 +1,213 @@
+"""Administering LTI: the addresses to give an LMS, the LMSs registered, and
+which of their courses are connected to courses here. See `LTI.md`."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from fastapi import APIRouter, HTTPException, status
+from pydantic import BaseModel, field_validator
+from sqlalchemy import delete
+from sqlmodel import col, select
+
+from database.models.course import Course
+from lti.models import LtiContext, LtiDeployment, LtiPlatform
+from routes.admin.auth import admin_prefix
+from routes.dependencies import AdminUserIDDependency, DBSessionDependency
+from routes.lti import urls
+from utils.base58 import decode_uuid, encode_uuid
+
+router = APIRouter(prefix=admin_prefix + "/lti")
+
+
+class LtiTool(BaseModel):
+    """What an LMS's administrator enters when registering this tool."""
+
+    login_url: str
+    launch_url: str
+    jwks_url: str
+
+
+class LtiPlatformEntry(BaseModel):
+    id: str | None = None
+    """Absent to register a new platform; present to change one."""
+    name: str
+    issuer: str
+    client_id: str
+    auth_url: str
+    jwks_url: str
+    deployments: list[str]
+    trust_email: bool = False
+
+    @field_validator("name", "issuer", "client_id", "auth_url", "jwks_url")
+    @classmethod
+    def _filled(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be blank")
+        return value
+
+    @field_validator("auth_url", "jwks_url")
+    @classmethod
+    def _web(cls, value: str) -> str:
+        if not value.startswith(("https://", "http://")):
+            raise ValueError("must be an http(s) address")
+        return value
+
+    @field_validator("deployments")
+    @classmethod
+    def _deployments(cls, value: list[str]) -> list[str]:
+        kept = sorted({deployment.strip() for deployment in value if deployment.strip()})
+        if not kept:
+            raise ValueError("at least one deployment id is needed")
+        return kept
+
+
+class LtiContextEntry(BaseModel):
+    id: str
+    platform_id: str
+    platform: str
+    """The platform's name."""
+    context_id: str
+    title: str | None
+    label: str | None
+    course_id: str | None
+    last_launch_at: datetime
+
+
+class LtiOverview(BaseModel):
+    tool: LtiTool
+    platforms: list[LtiPlatformEntry]
+    contexts: list[LtiContextEntry]
+
+
+class ConnectContext(BaseModel):
+    id: str
+    course_id: str | None
+    """The course here, or null to disconnect."""
+
+
+@router.get("", operation_id="admin.lti")
+async def overview(db_session: DBSessionDependency, user_id: AdminUserIDDependency) -> LtiOverview:
+    platforms = (await db_session.exec(select(LtiPlatform).order_by(col(LtiPlatform.name)))).all()
+    deployments: dict = {}
+    for row in (await db_session.exec(select(LtiDeployment))).all():
+        deployments.setdefault(row.platform_id, []).append(row.deployment_id)
+    names = {platform.id: platform.name for platform in platforms}
+    contexts = (
+        await db_session.exec(select(LtiContext).order_by(col(LtiContext.last_launch_at).desc()))
+    ).all()
+    return LtiOverview(
+        tool=LtiTool(**urls()),
+        platforms=[
+            LtiPlatformEntry(
+                id=encode_uuid(platform.id),
+                name=platform.name,
+                issuer=platform.issuer,
+                client_id=platform.client_id,
+                auth_url=platform.auth_url,
+                jwks_url=platform.jwks_url,
+                deployments=sorted(deployments.get(platform.id, [])),
+                trust_email=platform.trust_email,
+            )
+            for platform in platforms
+        ],
+        contexts=[
+            LtiContextEntry(
+                id=encode_uuid(found.id),
+                platform_id=encode_uuid(found.platform_id),
+                platform=names.get(found.platform_id, "?"),
+                context_id=found.context_id,
+                title=found.title,
+                label=found.label,
+                course_id=encode_uuid(found.course_id) if found.course_id else None,
+                last_launch_at=found.last_launch_at,
+            )
+            for found in contexts
+        ],
+    )
+
+
+def _id(encoded: str, what: str):
+    try:
+        return decode_uuid(encoded)
+    except Exception:  # noqa: BLE001 -- not an id is the same as not found
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No such {what}.")
+
+
+@router.post("/platform", operation_id="admin.lti.platform.save")
+async def save_platform(
+    body: LtiPlatformEntry, db_session: DBSessionDependency, user_id: AdminUserIDDependency
+) -> LtiPlatformEntry:
+    """Register a platform, or change one (with `id`)."""
+    clash = (
+        await db_session.exec(
+            select(LtiPlatform.id)
+            .where(col(LtiPlatform.issuer) == body.issuer)
+            .where(col(LtiPlatform.client_id) == body.client_id)
+        )
+    ).first()
+    if body.id is None:
+        if clash is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A platform with this issuer and client id is already registered.",
+            )
+        platform = LtiPlatform(
+            name=body.name,
+            issuer=body.issuer,
+            client_id=body.client_id,
+            auth_url=body.auth_url,
+            jwks_url=body.jwks_url,
+            trust_email=body.trust_email,
+        )
+        db_session.add(platform)
+    else:
+        platform = await db_session.get(LtiPlatform, _id(body.id, "platform"))
+        if platform is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such platform.")
+        if clash is not None and clash != platform.id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Another platform has this issuer and client id.",
+            )
+        platform.name, platform.issuer, platform.client_id = body.name, body.issuer, body.client_id
+        platform.auth_url, platform.jwks_url = body.auth_url, body.jwks_url
+        platform.trust_email = body.trust_email
+        db_session.add(platform)
+        await db_session.execute(delete(LtiDeployment).where(col(LtiDeployment.platform_id) == platform.id))
+    await db_session.flush()
+    for deployment in body.deployments:
+        db_session.add(LtiDeployment(platform_id=platform.id, deployment_id=deployment))
+    await db_session.commit()
+    return body.model_copy(update={"id": encode_uuid(platform.id)})
+
+
+@router.delete("/platform", operation_id="admin.lti.platform.delete", status_code=204)
+async def delete_platform(id: str, db_session: DBSessionDependency, user_id: AdminUserIDDependency):
+    """Unregister a platform. Its launches stop working; the accounts its
+    launches made stay, with their work."""
+    platform = await db_session.get(LtiPlatform, _id(id, "platform"))
+    if platform is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such platform.")
+    await db_session.delete(platform)
+    await db_session.commit()
+
+
+@router.post("/context", operation_id="admin.lti.context.connect", status_code=204)
+async def connect_context(
+    body: ConnectContext, db_session: DBSessionDependency, user_id: AdminUserIDDependency
+):
+    """Connect a platform's course to a course here, or disconnect it."""
+    found = await db_session.get(LtiContext, _id(body.id, "course in a platform"))
+    if found is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such course in a platform.")
+    if body.course_id is None:
+        found.course_id = None
+    else:
+        course = await db_session.get(Course, _id(body.course_id, "course"))
+        if course is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such course.")
+        found.course_id = course.id
+    db_session.add(found)
+    await db_session.commit()
