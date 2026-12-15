@@ -3,7 +3,8 @@ from database.models.course_event import (
     CourseEvent,
 )
 from routes.admin.auth import admin_prefix
-from routes.dependencies import DBSessionDependency, PlatformAdminIDDependency
+from routes import roles
+from routes.dependencies import DBSessionDependency, CourseAdminIDDependency
 from utils.base58 import decode_uuid
 
 from fastapi import APIRouter
@@ -51,8 +52,9 @@ async def get_existing(
 async def populate_starter_files(
     request: SetStarterFiles.Request,
     db_session: DBSessionDependency,
-    admin_id: PlatformAdminIDDependency,
+    admin_id: CourseAdminIDDependency,
 ) -> SetStarterFiles.Response:
+    await roles.require_event(db_session, admin_id, decode_uuid(request.course_event_id))
     existing = await get_existing(request.course_event_id, db_session)
 
     response = SetStarterFiles.Response(actions=[])
@@ -113,8 +115,9 @@ async def populate_starter_files(
 async def get_starter_files(
     course_event_id: str,
     db_session: DBSessionDependency,
-    admin_id: PlatformAdminIDDependency,
+    admin_id: CourseAdminIDDependency,
 ) -> Dict[str, SetStarterFiles.Entry]:
+    await roles.require_event(db_session, admin_id, decode_uuid(course_event_id))
     existing = await get_existing(course_event_id, db_session)
 
     return {
