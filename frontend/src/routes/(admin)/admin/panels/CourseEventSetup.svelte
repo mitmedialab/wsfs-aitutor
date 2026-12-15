@@ -1,0 +1,531 @@
+<script lang="ts">
+  /**
+   * One panel for setting up a course event end to end: create it (or pick an
+   * existing one), then set its slug, its description -- which is the tutor's
+   * system prompt -- and its starter files.
+   *
+   * THE SAME FOUR ENDPOINTS the single-purpose panels call, in order, so there
+   * is nothing new on the server. Two of them need handling here:
+   *
+   * - `courseEventSlugSet` refuses a slug that is taken, including by the very
+   *   event being saved -- so an unchanged slug is skipped, not re-sent.
+   * - `postAdminFsStarter` REPLACES the whole set, deleting anything left out --
+   *   so it is only called when the files actually differ from what was loaded.
+   *
+   * Every step is skipped when nothing changed, which makes Save safe to press
+   * twice and safe to press after editing only one field.
+   */
+  import { request } from "$lib/api";
+  import { getAddHistory } from "..";
+  import CourseSelect from "./utils/CourseSelect.svelte";
+
+  const addHistory = getAddHistory();
+
+  /** The event list's option for making a new one, rather than editing. */
+  const NEW = "__new__";
+
+  type Option = { id: string; name: string };
+  type Step = {
+    label: string;
+    status: "ok" | "skipped" | "error";
+    detail?: string;
+  };
+
+  class StarterFile {
+    path = $state("");
+    content = $state("");
+    metadata = $state("");
+  }
+
+  let courseID = $state("");
+  let events = $state<Option[]>([]);
+  let choice = $state(NEW);
+
+  let name = $state("");
+  let slug = $state("");
+  let description = $state("");
+  let files = $state<StarterFile[]>([]);
+  /** Shown on the course landing page; only used for the `courses.ts` line. */
+  let label = $state("");
+
+  /** What the server held when this event was loaded -- the baseline for "changed". */
+  let loaded = $state({ slug: "", description: "", files: "[]" });
+
+  let loading = $state(false);
+  let saving = $state(false);
+  let steps = $state<Step[]>([]);
+
+  const errorText = (e: any): string =>
+    e?.body?.detail
+      ? typeof e.body.detail === "string"
+        ? e.body.detail
+        : JSON.stringify(e.body.detail)
+      : (e?.message ?? String(e));
+
+  const serialize = (list: StarterFile[]) =>
+    JSON.stringify(
+      list.map(({ path, content, metadata }) => ({ path, content, metadata }))
+    );
+
+  const refreshEvents = async () => {
+    if (!courseID) return (events = []);
+    const all = await request("courseEventsForCourse", "query", {
+      courseIdStr: courseID,
+    });
+    events = [...all].sort((a, b) => a.name.localeCompare(b.name));
+  };
+
+  $effect(() => {
+    void courseID;
+    choice = NEW;
+    reset();
+    void refreshEvents();
+  });
+
+  const reset = () => {
+    name = slug = description = label = "";
+    files = [];
+    loaded = { slug: "", description: "", files: "[]" };
+    steps = [];
+    skipped = [];
+  };
+
+  /**
+   * Everything the server has for one event. A counter guards against a slow
+   * answer for the previous choice landing on top of the current one.
+   */
+  let generation = 0;
+  const load = async (id: string) => {
+    const mine = ++generation;
+    loading = true;
+    try {
+      const [currentSlug, currentDescription, starter] = await Promise.all([
+        request("courseEventSlugGet", "query", { courseEventId: id }),
+        request("courseEventDescriptionGet", "query", { courseEventId: id }),
+        request("getAdminFsStarter", "query", { courseEventId: id }),
+      ]);
+      if (mine !== generation) return;
+      name = events.find((e) => e.id === id)?.name ?? "";
+      slug = currentSlug ?? "";
+      description = currentDescription ?? "";
+      files = Object.entries(starter).map(([path, entry]) => {
+        const file = new StarterFile();
+        file.path = path;
+        file.content = entry.content;
+        file.metadata = entry.metadata ?? "";
+        return file;
+      });
+      loaded = { slug, description, files: serialize(files) };
+    } catch (e) {
+      if (mine === generation)
+        steps = [{ label: "Load", status: "error", detail: errorText(e) }];
+    } finally {
+      if (mine === generation) loading = false;
+    }
+  };
+
+  const choose = (value: string) => {
+    choice = value;
+    reset();
+    if (value !== NEW) void load(value);
+  };
+
+  type InputEvent = Event & { currentTarget: HTMLInputElement };
+  type Picked = { path: string; bytes: Uint8Array };
+
+  /** What an upload left out, and why -- shown under the file list. */
+  let skipped = $state<string[]>([]);
+
+  /** Operating-system and editor clutter, never coursework. */
+  const JUNK = /(^|\/)(\.DS_Store|Thumbs\.db|__MACOSX|__pycache__|\.ipynb_checkpoints)(\/|$)/;
+
+  const strict = new TextDecoder("utf-8", { fatal: true });
+
+  const withoutTop = (path: string) => path.slice(path.indexOf("/") + 1);
+
+  /**
+   * A zip's paths as the workspace will show them.
+   *
+   * ONE SHARED TOP FOLDER IS DROPPED, because zipping a folder puts the folder
+   * itself at the top: `ps3.zip` holding `ps3/test.py` and `ps3/data/test.json`
+   * should give `test.py` and `data/test.json`. A zip made of the folder's
+   * CONTENTS has no shared top and is left alone. (A zip holding only one
+   * subfolder is indistinguishable from the first case -- zip its parent.)
+   */
+  const relativeToRoot = (picked: Picked[]): Picked[] => {
+    const tops = new Set(picked.map(({ path }) => path.split("/")[0]));
+    const shared = tops.size === 1 && picked.every(({ path }) => path.includes("/"));
+    return shared ? picked.map(({ path, bytes }) => ({ path: withoutTop(path), bytes })) : picked;
+  };
+
+  /** Adds or overwrites by path; text only, since starter files hold text. */
+  const addPicked = (picked: Picked[]) => {
+    const notes: string[] = [];
+    for (const { path, bytes } of picked) {
+      if (JUNK.test(path)) continue;
+      let content: string;
+      try {
+        content = strict.decode(bytes);
+      } catch {
+        notes.push(`${path} (not text)`);
+        continue;
+      }
+      const existing = files.find((f) => f.path === path);
+      if (existing) existing.content = content;
+      else {
+        const added = new StarterFile();
+        added.path = path;
+        added.content = content;
+        files.push(added);
+      }
+    }
+    // Added to, not replaced: a folder and then a zip should both be accounted for.
+    skipped = [...skipped, ...notes];
+  };
+
+  /**
+   * Loose files keep their own names. A folder pick reports each file as
+   * `webkitRelativePath`, which always starts with the picked folder's own
+   * name -- dropped, so `ps3/data/test.json` lands as `data/test.json`.
+   *
+   * THE INPUT IS HELD BEFORE ANY AWAIT: `event.currentTarget` is cleared once
+   * the event has finished dispatching, so reading it afterwards to reset the
+   * picker would throw.
+   */
+  const addFromInput = async (event: InputEvent) => {
+    const input = event.currentTarget;
+    const picked = await Promise.all(
+      [...(input.files ?? [])].map(async (file) => ({
+        path: file.webkitRelativePath ? withoutTop(file.webkitRelativePath) : file.name,
+        bytes: new Uint8Array(await file.arrayBuffer()),
+      }))
+    );
+    input.value = "";
+    addPicked(picked);
+  };
+
+  const addFromZip = async (event: InputEvent) => {
+    const input = event.currentTarget;
+    const archive = input.files?.[0];
+    input.value = "";
+    if (!archive) return;
+    const { default: JSZip } = await import("jszip");
+    const zip = await JSZip.loadAsync(await archive.arrayBuffer());
+    const entries = Object.values(zip.files).filter((entry) => !entry.dir);
+    addPicked(
+      relativeToRoot(
+        await Promise.all(
+          entries.map(async (entry) => ({
+            path: entry.name,
+            bytes: await entry.async("uint8array"),
+          }))
+        )
+      )
+    );
+  };
+
+  const loadDescriptionFromDisk = async (event: InputEvent) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = "";
+    if (file) description = await file.text();
+  };
+
+  /** Why Save would be refused, or nothing if it is good to go. */
+  const problem = $derived.by(() => {
+    if (!courseID) return "Pick a course.";
+    if (choice === NEW && !name.trim()) return "Give the new event a name.";
+    if (/\s/.test(slug.trim())) return "A slug cannot contain spaces.";
+    const paths = files.map((f) => f.path.trim());
+    if (paths.some((p) => !p)) return "Every starter file needs a path.";
+    if (new Set(paths).size !== paths.length)
+      return "Two starter files share a path.";
+    return undefined;
+  });
+
+  const filesChanged = $derived(serialize(files) !== loaded.files);
+  const removesAllFiles = $derived(
+    filesChanged && files.length === 0 && loaded.files !== "[]"
+  );
+
+  const save = async () => {
+    if (problem || saving) return;
+    saving = true;
+    steps = [];
+    const record = (step: Step) => (steps = [...steps, step]);
+
+    let id = choice === NEW ? undefined : choice;
+    let currentSlug = loaded.slug;
+    let savedDescription = loaded.description;
+
+    try {
+      // 1. The event itself.
+      if (!id) {
+        const midnight = new Date();
+        midnight.setHours(0, 0, 0, 0);
+        // Typed here because the route declares no response model, so the
+        // client calls it `any`; this is `CreateCourseEvent.Response`.
+        const created: { id: string; slug: string | null } = await request("courseEventCreate", "body", {
+          course_id: courseID,
+          name: name.trim(),
+          description,
+          chat_endpoint: "",
+          iso_date: midnight.toISOString(),
+          // A name that already exists means the wrong option was picked, not
+          // that the existing event should be quietly edited.
+          error_on_duplicate: true,
+        });
+        id = created.id;
+        currentSlug = created.slug ?? "";
+        savedDescription = description;
+        record({
+          label: "Create course event",
+          status: "ok",
+          detail: `${name.trim()} (auto slug: ${currentSlug || "none"})`,
+        });
+      } else record({ label: "Create course event", status: "skipped", detail: "existing event" });
+
+      const eventId: string = id;
+
+      // 2. Slug -- left blank keeps whatever the event already has.
+      const wanted = slug.trim();
+      if (wanted && wanted !== currentSlug) {
+        await request("courseEventSlugSet", "query", {
+          courseEventId: eventId,
+          slug: wanted,
+        });
+        currentSlug = wanted;
+        record({ label: "Set slug", status: "ok", detail: wanted });
+      } else
+        record({ label: "Set slug", status: "skipped", detail: `unchanged (${currentSlug || "none"})` });
+
+      // 3. Description, the tutor's system prompt.
+      if (description !== savedDescription) {
+        await request("courseEventDescriptionPost", "body", {
+          course_event_id: eventId,
+          description,
+        });
+        record({
+          label: "Set description",
+          status: "ok",
+          detail: `${description.length.toLocaleString()} characters`,
+        });
+      } else record({
+          label: "Set description",
+          status: "skipped",
+          detail: choice === NEW ? "sent with the new event" : "unchanged",
+        });
+
+      // 4. Starter files, replaced as a set.
+      if (filesChanged) {
+        const { actions } = await request("postAdminFsStarter", "body", {
+          course_event_id: eventId,
+          starter_files: Object.fromEntries(
+            files.map((f) => [
+              f.path.trim(),
+              {
+                content: f.content,
+                metadata: f.metadata.trim() ? f.metadata : undefined,
+              },
+            ])
+          ),
+        });
+        record({ label: "Set starter files", status: "ok", detail: actions.join("; ") || "none" });
+      } else record({ label: "Set starter files", status: "skipped", detail: "unchanged" });
+
+      addHistory(`Course Event Setup -- ${name.trim()}`, steps);
+
+      // Becomes the event being edited, so a second Save compares against
+      // what was just written rather than re-creating it.
+      await refreshEvents();
+      choice = id!;
+      slug = currentSlug;
+      loaded = { slug: currentSlug, description, files: serialize(files) };
+    } catch (e) {
+      record({ label: "Stopped", status: "error", detail: errorText(e) });
+      addHistory(`Course Event Setup -- ${name.trim()} (failed)`, steps);
+      // A create that succeeded before a later step failed must not be
+      // re-created on retry: switch to editing it.
+      if (id && choice === NEW) {
+        await refreshEvents();
+        choice = id;
+        loaded = { slug: currentSlug, description: savedDescription, files: loaded.files };
+      }
+    } finally {
+      saving = false;
+    }
+  };
+
+  const activity = $derived(slug.trim() || loaded.slug);
+  const link = $derived(
+    activity
+      ? `${window.location.origin}/app/?activity=${encodeURIComponent(activity)}`
+      : ""
+  );
+  const quickLink = $derived(
+    activity
+      ? `{ name: ${JSON.stringify(label.trim() || name.trim())}, activity: ${JSON.stringify(activity)} },`
+      : ""
+  );
+
+  const copy = (text: string) => navigator.clipboard?.writeText(text);
+</script>
+
+<div class="h-full overflow-y-auto p-4 flex flex-col gap-4">
+  <section class="flex flex-col gap-2">
+    <h2 class="font-semibold">1. Course event</h2>
+    <CourseSelect bind:courseID />
+    {#if courseID}
+      <select
+        class="select select-bordered w-full"
+        value={choice}
+        onchange={(e) => choose(e.currentTarget.value)}
+      >
+        <option value={NEW}>+ New course event</option>
+        {#each events as event (event.id)}
+          <option value={event.id}>{event.name}</option>
+        {/each}
+      </select>
+      {#if choice === NEW}
+        <label class="input input-bordered flex items-center gap-2 w-full">
+          Name
+          <input type="text" class="grow" bind:value={name} placeholder="e.g. Lecture 16 in class" />
+        </label>
+      {/if}
+      {#if loading}
+        <span class="loading loading-spinner loading-sm"></span>
+      {/if}
+    {/if}
+  </section>
+
+  {#if courseID}
+    <section class="flex flex-col gap-2">
+      <h2 class="font-semibold">2. Slug</h2>
+      <label class="input input-bordered flex items-center gap-2 w-full">
+        activity=
+        <input
+          type="text"
+          class="grow font-mono"
+          bind:value={slug}
+          placeholder={choice === NEW ? "blank = generated from the name" : "blank = keep current"}
+        />
+      </label>
+    </section>
+
+    <section class="flex flex-col gap-2">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="font-semibold">3. Description (system prompt)</h2>
+        <label class="btn btn-sm">
+          Load from file
+          <input type="file" accept=".md,.txt,text/*" class="hidden" onchange={loadDescriptionFromDisk} />
+        </label>
+      </div>
+      <textarea
+        class="textarea textarea-bordered w-full min-h-64 font-mono text-xs"
+        bind:value={description}
+      ></textarea>
+      <span class="text-xs opacity-60">
+        {description.length.toLocaleString()} characters{description !== loaded.description ? " · changed" : ""}
+      </span>
+    </section>
+
+    <section class="flex flex-col gap-2">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="font-semibold">4. Starter files</h2>
+        <div class="flex gap-2">
+          <label class="btn btn-sm">
+            Add files
+            <input type="file" multiple class="hidden" onchange={addFromInput} />
+          </label>
+          <label class="btn btn-sm">
+            Add folder
+            <input type="file" webkitdirectory class="hidden" onchange={addFromInput} />
+          </label>
+          <label class="btn btn-sm">
+            Add zip
+            <input type="file" accept=".zip,application/zip" class="hidden" onchange={addFromZip} />
+          </label>
+          <button class="btn btn-sm" onclick={() => files.push(new StarterFile())}>Add empty</button>
+        </div>
+      </div>
+      {#if files.length === 0}
+        <span class="text-xs opacity-60">None. Students start with an empty workspace.</span>
+      {/if}
+      {#each files as file, index (index)}
+        <div class="border border-base-300 rounded p-2 flex flex-col gap-2">
+          <div class="flex gap-2">
+            <label class="input input-bordered input-sm flex items-center gap-2 grow">
+              path
+              <input type="text" class="grow font-mono" bind:value={file.path} />
+            </label>
+            <button class="btn btn-sm btn-error" onclick={() => files.splice(index, 1)}>Remove</button>
+          </div>
+          <textarea
+            class="textarea textarea-bordered w-full min-h-32 font-mono text-xs"
+            placeholder="content"
+            bind:value={file.content}
+          ></textarea>
+          <details>
+            <summary class="text-xs opacity-60 cursor-pointer">metadata (optional)</summary>
+            <textarea
+              class="textarea textarea-bordered w-full font-mono text-xs mt-1"
+              bind:value={file.metadata}
+            ></textarea>
+          </details>
+        </div>
+      {/each}
+      {#if skipped.length}
+        <div class="alert alert-info text-sm">Skipped: {skipped.join(", ")}</div>
+      {/if}
+      {#if removesAllFiles}
+        <div class="alert alert-warning text-sm">
+          Saving will delete all of this event's existing starter files.
+        </div>
+      {/if}
+    </section>
+
+    <section class="flex flex-col gap-2">
+      <h2 class="font-semibold">5. Landing page</h2>
+      <label class="input input-bordered flex items-center gap-2 w-full">
+        Label
+        <input type="text" class="grow" bind:value={label} placeholder={name || "e.g. In Class 16"} />
+      </label>
+      {#if quickLink}
+        <div class="flex items-center gap-2">
+          <code class="grow text-xs bg-base-200 rounded p-2 overflow-x-auto whitespace-nowrap">{quickLink}</code>
+          <button class="btn btn-sm" onclick={() => copy(quickLink)}>Copy</button>
+        </div>
+        <span class="text-xs opacity-60">
+          Paste into <code>quick</code> in <code>src/routes/courses.ts</code>.
+        </span>
+      {/if}
+    </section>
+
+    <section class="flex flex-col gap-2 pb-4">
+      <button class="btn btn-primary w-full" disabled={Boolean(problem) || saving || loading} onclick={save}>
+        {#if saving}<span class="loading loading-spinner loading-sm"></span>{/if}
+        {choice === NEW ? "Create and save" : "Save changes"}
+      </button>
+      {#if problem}
+        <span class="text-xs opacity-60">{problem}</span>
+      {/if}
+      {#each steps as step}
+        <div
+          class="text-sm"
+          class:text-success={step.status === "ok"}
+          class:text-error={step.status === "error"}
+          class:opacity-60={step.status === "skipped"}
+        >
+          {step.status === "ok" ? "✓" : step.status === "error" ? "✗" : "–"}
+          {step.label}{step.detail ? `: ${step.detail}` : ""}
+        </div>
+      {/each}
+      {#if link && choice !== NEW && steps.length > 0 && !steps.some((s) => s.status === "error")}
+        <div class="flex items-center gap-2">
+          <a class="link text-sm font-mono break-all grow" href={link} target="_blank" rel="noopener noreferrer">{link}</a>
+          <button class="btn btn-sm" onclick={() => copy(link)}>Copy</button>
+        </div>
+      {/if}
+    </section>
+  {/if}
+</div>

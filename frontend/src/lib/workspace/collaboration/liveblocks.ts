@@ -1,0 +1,73 @@
+/**
+ * THE ONE PLACE LIVEBLOCKS IS NAMED: its client and its Yjs provider, turned
+ * into the `Enter` a room asks for (`room.svelte.ts`).
+ *
+ * Nothing else in the app knows which service carries the documents. A room
+ * needs a Yjs provider that can say four things -- synced, still holding
+ * changes the server has not confirmed (`ahead`), a promise for when it no
+ * longer is (`handedOver`), and a way to be told when that changes (`watch`)
+ * -- plus, for the whiteboard's cursors, a Yjs awareness. Any provider that
+ * can say them is a drop-in replacement: `ysweet.ts` and `local.ts` beside
+ * this one are two, and Hocuspocus (`unsyncedChanges`) or y-websocket with an
+ * acknowledgement would be others. `index.ts` picks one, as the backend's
+ * `COLLABORATION` says. See `COLLABORATION.md`.
+ *
+ * The backend's half is `backend/wsfs/collaboration/` -- create a room, read
+ * its document, send it an update -- and is just as replaceable.
+ */
+import { createClient } from "@liveblocks/client";
+import { LiveblocksYjsProvider } from "@liveblocks/yjs";
+import type { Enter } from "../room.svelte";
+
+type LiveblocksClient = ReturnType<typeof createClient>;
+
+const synchronized = (provider: LiveblocksYjsProvider) =>
+  provider.getStatus() === "synchronized";
+
+/**
+ * Settles once Liveblocks has confirmed everything this client is holding.
+ *
+ * Subscribed rather than polled. What matters is that the SERVER has the
+ * changes, not that other browsers have applied them: the host reads a room
+ * through the same service, so once it has them, a read will see them.
+ */
+const untilSynchronized = (liveblocks: LiveblocksClient, provider: LiveblocksYjsProvider) =>
+  new Promise<void>((done) => {
+    if (synchronized(provider)) return done();
+    const unsubscribe = liveblocks.events.syncStatus.subscribe(() => {
+      if (!synchronized(provider)) return;
+      unsubscribe();
+      done();
+    });
+  });
+
+/**
+ * Rooms on Liveblocks, each joined with a token the backend issues for it.
+ *
+ * `token` asks the backend for one room's token (it decides who may enter
+ * which room); the room's name is the entry's id.
+ */
+export const liveblocks = ({ token }: { token: (room: string) => Promise<{ token: string }> }): Enter => {
+  const client = createClient({
+    authEndpoint: async (room) => {
+      if (!room) return { token: "invalid" };
+      try {
+        return await token(room);
+      } catch {
+        throw new Error("Unable to fetch a collaboration token");
+      }
+    },
+  });
+  return (entry, doc) => {
+    const entered = client.enterRoom(entry);
+    const provider = new LiveblocksYjsProvider(entered.room, doc);
+    return {
+      provider: Object.assign(provider, {
+        ahead: () => provider.getStatus() === "synchronizing",
+        handedOver: () => untilSynchronized(client, provider),
+        watch: (changed: () => void) => client.events.syncStatus.subscribe(changed),
+      }),
+      leave: () => entered.leave(),
+    };
+  };
+};

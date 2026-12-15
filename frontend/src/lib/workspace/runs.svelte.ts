@@ -1,0 +1,77 @@
+/**
+ * How much of a file's run history goes on screen.
+ *
+ * A terminal that keeps every run is the right default for somebody working
+ * through a program in steps -- the log reads as a record of what they tried.
+ * It is the wrong one for somebody running the same file over and over to
+ * chase one number, who then has to scroll past nine dead runs to read the
+ * tenth. Neither is a mistake, so this is a setting rather than a decision.
+ *
+ * REMEMBERED, per browser. Whichever way somebody works, they work that way
+ * for the whole sitting, and asking again on every reload -- or every file
+ * they open -- is asking them to re-answer a question they have answered.
+ *
+ * NOT ONLY A VIEW. What the panel shows is also what a question to the tutor
+ * carries: `Workspace.svelte` builds the runs it attaches through `shown`,
+ * so a student who has hidden eight runs is not quietly sending them anyway.
+ * The runs themselves are kept either way -- turning this back off brings the
+ * history back, because nothing was thrown away to hide it.
+ */
+
+const KEY = "wsfs:runs:only-latest";
+
+/**
+ * Nothing at all when there is no storage to read, which is both a page being
+ * rendered on a server and a browser that has been told to keep nothing.
+ * Neither is a reason to fail to draw a terminal.
+ */
+const stored = (): boolean | undefined => {
+  try {
+    const held = globalThis.localStorage?.getItem(KEY);
+    if (held === null || held === undefined) return undefined;
+    return held === "true";
+  } catch {
+    return undefined;
+  }
+};
+
+const keep = (only: boolean) => {
+  try {
+    globalThis.localStorage?.setItem(KEY, String(only));
+  } catch {
+    /** A browser refusing to store this is not a reason to refuse to show it. */
+  }
+};
+
+export class RunHistory {
+  readonly #remember: boolean;
+  #onlyLatest = $state(false);
+
+  constructor({ remember = true }: { remember?: boolean } = {}) {
+    this.#remember = remember;
+    if (remember) this.#onlyLatest = stored() ?? false;
+  }
+
+  /** Whether only the most recent run is shown. */
+  get onlyLatest(): boolean {
+    return this.#onlyLatest;
+  }
+
+  set onlyLatest(to: boolean) {
+    if (to === this.#onlyLatest) return;
+    this.#onlyLatest = to;
+    if (this.#remember) keep(to);
+  }
+
+  /**
+   * The runs a panel shows, out of every run a file has.
+   *
+   * Generic because the two callers hold different things: the terminal has
+   * runs paired with the number it draws beside each, and the question-asker
+   * has the runs themselves. Both want the same slice of the same list, and
+   * the rule for which slice lives here so they cannot drift apart.
+   */
+  shown<T>(runs: readonly T[]): T[] {
+    return this.#onlyLatest ? runs.slice(-1) : [...runs];
+  }
+}

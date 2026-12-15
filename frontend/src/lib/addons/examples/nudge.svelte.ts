@@ -1,0 +1,106 @@
+/**
+ * AN IDLE NUDGE: after `seconds` in which the person has done nothing in the
+ * workspace, a banner offers to ask the tutor for a hint, and asks when it
+ * is clicked. Anything the person does puts the banner away and starts the
+ * count again.
+ *
+ * What it shows of the seam: hearing `acted`, a `banner` drawn from state
+ * the add-on keeps, and `tutor.ask` with `looking()` as context.
+ *
+ * Turn it on in development with `?addons=nudge`.
+ */
+import type { WorkspaceAddOn, WorkspaceHandle } from "../index";
+import { drawn } from "../drawn";
+import NudgeBanner from "./NudgeBanner.svelte";
+
+export type NudgeOptions = {
+  /** How long without anything done before the banner shows. */
+  seconds?: number;
+  /** What is put to the tutor, as if the person had asked it. */
+  question?: string;
+};
+
+export const QUESTION =
+  "I have been stuck for a little while. Can you give me a small hint about what to try next, without giving the answer away?";
+
+export class Nudge implements WorkspaceAddOn {
+  /** Whether the person has done nothing for `seconds`: the banner shows while it is so. */
+  idle = $state(false);
+  readonly seconds: number;
+  readonly question: string;
+  readonly banner = drawn(NudgeBanner, { nudge: this });
+
+  #workspace: WorkspaceHandle | undefined;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor({ seconds = 120, question = QUESTION }: NudgeOptions = {}) {
+    this.seconds = seconds;
+    this.question = question;
+  }
+
+  attach = (workspace: WorkspaceHandle) => {
+    this.#workspace = workspace;
+    this.#wait();
+    const stop = workspace.on("acted", () => this.#wait());
+    return () => {
+      stop();
+      clearTimeout(this.#timer);
+      this.#workspace = undefined;
+      this.idle = false;
+    };
+  };
+
+  /** The banner's button: put the question to the tutor, and start counting again. */
+  ask = async () => {
+    const workspace = this.#workspace;
+    if (workspace === undefined) return;
+    const looking = workspace.looking();
+    this.#wait();
+    await workspace.tutor.ask(
+      this.question,
+      `The student had done nothing in the workspace for ${this.seconds} seconds, ` +
+        `then asked for a hint from a banner` +
+        (looking ? `, with ${looking.path} on screen.` : "."),
+    );
+  };
+
+  #wait() {
+    this.idle = false;
+    clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => (this.idle = true), this.seconds * 1_000);
+  }
+}
+
+export const nudge = (options?: NudgeOptions): WorkspaceAddOn => new Nudge(options);
+
+import type { Expect, Invoke } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { timeline } from "./nudge.harness";
+
+declare namespace nudge {
+  /**
+   * On a clock: quiet for the whole of `seconds` shows the banner, and
+   * anything done puts it away and starts the count again -- so somebody
+   * who keeps working never sees it. Asking puts it away too, and once
+   * detached it never comes back.
+   */
+  export type Timeline = Expect<
+    Invoke<typeof timeline, []>,
+    "=",
+    {
+      attached: false;
+      quietForTwentyNine: false;
+      quietForThirty: true;
+      afterActing: false;
+      busyForAMinute: false;
+      quietAgain: true;
+      afterAsking: false;
+      asked: [
+        {
+          prompt: "Any hint?";
+          context: "The student had done nothing in the workspace for 30 seconds, then asked for a hint from a banner.";
+        },
+      ];
+      longAfterDetaching: false;
+    }
+  >;
+}

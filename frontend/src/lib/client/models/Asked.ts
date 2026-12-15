@@ -1,0 +1,16 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+/**
+ * Where to listen for the answer.
+ *
+ * The message id comes back too, though the client minted it: a client that
+ * asked twice is told which question this is the answer to, rather than
+ * having to assume.
+ */
+export type Asked = {
+    message: string;
+    token: string;
+};
+

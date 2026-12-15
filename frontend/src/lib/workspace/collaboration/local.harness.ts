@@ -1,0 +1,106 @@
+/** What `local.ts`'s tests call. Imported by it as a type only. */
+import * as Y from "yjs";
+
+import { provide, type Rooms } from "./local";
+
+const FAST = { every: 5, slowest: 20 };
+
+const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+const unb64 = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+const text = (doc: Y.Doc) => doc.getText("content").toString();
+const later = () => new Promise((done) => setTimeout(done, 1));
+
+/** The backend's rooms, as a Y.Doc each: what `routes/collaboration.py` does. */
+const server = (failures = 0) => {
+  const room = new Y.Doc();
+  const rooms: Rooms = {
+    read: async (_room, since) => {
+      await later();
+      return {
+        update: b64(Y.encodeStateAsUpdate(room, since ? unb64(since) : undefined)),
+        state: b64(Y.encodeStateVector(room)),
+      };
+    },
+    send: async (_room, update) => {
+      await later();
+      if (failures-- > 0) throw new Error("offline");
+      Y.applyUpdate(room, unb64(update));
+    },
+  };
+  return { room, rooms };
+};
+
+const synced = (provider: ReturnType<typeof provide>) =>
+  new Promise<void>((done) => provider.once("synced", done));
+
+const until = async (condition: () => boolean) => {
+  for (let tries = 0; tries < 400 && !condition(); tries++) await later();
+};
+
+export const twoTabsConverge = async () => {
+  const { room, rooms } = server();
+  room.getText("content").insert(0, "print(1)\n");
+
+  const mine = new Y.Doc();
+  const one = provide(rooms, "r", mine, FAST);
+  await synced(one);
+  const opened = text(mine);
+
+  mine.getText("content").insert(text(mine).length, "print(2)\n");
+  const aheadWhileSending = one.ahead();
+  await one.handedOver();
+  const settled = one.ahead();
+
+  const theirs = new Y.Doc();
+  const two = provide(rooms, "r", theirs, FAST);
+  await synced(two);
+  one.destroy();
+  two.destroy();
+  return { opened, aheadWhileSending, settled, other: text(theirs) };
+};
+
+export const entersCarryingWhatTheRoomLacks = async () => {
+  const { room, rooms } = server();
+  const mine = new Y.Doc();
+  mine.getText("content").insert(0, "typed offline\n");
+
+  const first = provide(rooms, "r", mine, FAST);
+  await synced(first);
+  const aheadOnceSynced = first.ahead();
+  await first.handedOver();
+  first.destroy();
+
+  const again = provide(rooms, "r", mine, FAST);
+  await synced(again);
+  await again.handedOver();
+  again.destroy();
+  return { aheadOnceSynced, room: text(room), twice: text(room) !== "typed offline\n" };
+};
+
+export const hearsTheServer = async () => {
+  const { room, rooms } = server();
+  room.getText("content").insert(0, "x = 1\n");
+  const mine = new Y.Doc();
+  const provider = provide(rooms, "r", mine, FAST);
+  await synced(provider);
+
+  room.getText("content").insert(0, "# hint\n");
+  await until(() => text(mine) !== "x = 1\n");
+  provider.destroy();
+  return text(mine);
+};
+
+export const keepsWhatItCouldNotSend = async () => {
+  const { room, rooms } = server(1);
+  const mine = new Y.Doc();
+  const provider = provide(rooms, "r", mine, FAST);
+  await synced(provider);
+
+  mine.getText("content").insert(0, "kept\n");
+  await later();
+  await later();
+  const aheadAfterFailure = provider.ahead();
+  await provider.handedOver();
+  provider.destroy();
+  return { aheadAfterFailure, landed: text(room) };
+};

@@ -1,0 +1,181 @@
+/**
+ * LOSS ACCOUNTING for the soaks: of everything people typed, what is still
+ * there at the end -- and for what is not, WHY.
+ *
+ * A soak that ends with every client on one valid file can still have thrown
+ * away somebody's typing on the way: a last-resort repair writes a list back
+ * from its last clean reading, and a keystroke made since then is gone. Valid
+ * and convergent says nothing about that. This does.
+ *
+ * Every letter a soak types is a character used once in the whole session
+ * (`fresh`), so at the end each is either in the file or not. One that is not
+ * was deleted -- the ledger watches each client's own transactions and notes
+ * who deleted which, doing what (`cause`). Then each missing character is
+ * one of:
+ *
+ *   intended    somebody who could see it erased it, or removed its item
+ *   withItem    its item is gone: typed into something somebody else
+ *               removed at the same moment -- removing beats changing,
+ *               by design
+ *   moved       typed into an item while somebody else moved it, without
+ *               having seen the typing -- what was typed into the old place
+ *               goes, by design
+ *   repaired    deleted by a last-resort repair, its item still there
+ *   settled     deleted by settling, its item still there
+ *   other       deleted by anything else
+ *
+ * The last three are LOSS: typing in an item that survived, gone without
+ * anybody having seen it and chosen to remove it.
+ *
+ * Moving an item rewrites it -- its text is deleted and written again -- so
+ * a character counts as kept if the same character is in the final file,
+ * whatever Yjs item holds it. A character in the final file more than once
+ * is counted as `doubled`.
+ */
+import * as Y from "yjs";
+
+export type Cause = "type" | "erase" | "remove" | "move" | "settle" | "repair" | "tutor" | "raw" | "other";
+
+type Typed = {
+  container: string | null;
+  /** The Yjs id of the character once it is in a document, and of every copy a move wrote of it. */
+  client?: number;
+  clock?: number;
+  copies: { client: number; clock: number }[];
+  deleted: { cause: Cause; person: number }[];
+};
+
+export type Account = {
+  typed: number;
+  kept: number;
+  doubled: number;
+  intended: number;
+  withItem: number;
+  moved: number;
+  repaired: number;
+  settled: number;
+  other: number;
+  /** Lost characters, their item and who deleted them doing what -- for looking at. */
+  examples: string[];
+};
+
+/** The first of a run of characters nobody types otherwise: CJK ideographs. */
+const FIRST = 0x4e00;
+const LAST = 0x9fff;
+
+export class Ledger {
+  cause: Cause = "other";
+  #typed = new Map<string, Typed>();
+  #next = FIRST;
+  /** Moves and removals of each item: by whom, and what they had seen when they did it. */
+  #destroyed = new Map<string, { kind: "move" | "remove"; seen: Map<number, number> }[]>();
+
+  /** A character not used before in this session, to be typed into `container`. */
+  fresh(container: string | null): string {
+    if (this.#next > LAST) throw new Error("ledger: out of characters");
+    const char = String.fromCharCode(this.#next++);
+    this.#typed.set(char, { container, deleted: [], copies: [] });
+    return char;
+  }
+
+  /** `typed` with every ASCII letter made fresh: quotes, Enter and the rest stay, so escaping is still exercised. */
+  freshen(typed: string, container: string | null): string {
+    return [...typed].map((char) => (/[a-z]/i.test(char) ? this.fresh(container) : char)).join("");
+  }
+
+  /** Note what `person`'s own transactions on `text` add and delete. Give the doc `gc: false`, so deleted content can be read. */
+  watch(text: Y.Text, person: number) {
+    text.observe((event, transaction) => {
+      if (!transaction.local) return;
+      // A text event's `changes` leaves `added` and `deleted` empty: walk the items, as `YEvent.changes` does.
+      for (let item = (text as unknown as { _start: Y.Item | null })._start; item !== null; item = item.right) {
+        const added = event.adds(item);
+        const deleted = event.deletes(item);
+        if (!added && !deleted) continue;
+        const chars = item.content.getContent() as string[];
+        chars.forEach((char, n) => {
+          const typed = this.#typed.get(char);
+          if (!typed) return;
+          const client = item!.id.client;
+          const clock = item!.id.clock + n;
+          if (added) {
+            if (typed.client === undefined) {
+              typed.client = client;
+              typed.clock = clock;
+            } else typed.copies.push({ client, clock });
+          }
+          if (deleted) {
+            const mine = (typed.client === client && typed.clock === clock) || typed.copies.some((one) => one.client === client && one.clock === clock);
+            if (mine) typed.deleted.push({ cause: this.cause, person });
+          }
+        });
+      }
+    });
+  }
+
+  /** Somebody moved or removed `container`, having seen this much of everybody's typing (a state vector). */
+  destroying(container: string, kind: "move" | "remove", vector: Uint8Array) {
+    const seen = Y.decodeStateVector(vector);
+    this.#destroyed.set(container, [...(this.#destroyed.get(container) ?? []), { kind, seen }]);
+  }
+
+  /** Whether `typed` was done without the person destroying its item having seen it. */
+  #unseenBy(typed: Typed, kind: "move" | "remove") {
+    if (typed.container === null || typed.client === undefined) return false;
+    return (this.#destroyed.get(typed.container) ?? []).some(
+      (one) => one.kind === kind && (one.seen.get(typed.client!) ?? 0) <= typed.clock!,
+    );
+  }
+
+  /** What became of everything typed, given the final text and which items are in it. */
+  account(final: string, alive: (container: string) => boolean): Account {
+    const counts = new Map<string, number>();
+    for (const char of final) if (this.#typed.has(char)) counts.set(char, (counts.get(char) ?? 0) + 1);
+    const result: Account = { typed: 0, kept: 0, doubled: 0, intended: 0, withItem: 0, moved: 0, repaired: 0, settled: 0, other: 0, examples: [] };
+    for (const [char, typed] of this.#typed) {
+      // Made but never typed (the act could not be done): not counted.
+      if (typed.client === undefined) continue;
+      result.typed++;
+      const count = counts.get(char) ?? 0;
+      if (count > 0) {
+        result.kept++;
+        if (count > 1) {
+          result.doubled++;
+          if (result.examples.length < 8) result.examples.push(`${char} in ${typed.container}: in the file ${count} times`);
+        }
+        continue;
+      }
+      const by = (cause: Cause) => typed.deleted.some((one) => one.cause === cause);
+      const kind = by("erase") || by("remove")
+        ? "intended"
+        : typed.container !== null && !alive(typed.container)
+          ? "withItem"
+          : this.#unseenBy(typed, "move")
+            ? "moved"
+            : by("repair")
+              ? "repaired"
+              : by("settle")
+                ? "settled"
+                : "other";
+      result[kind]++;
+      if (kind !== "intended" && kind !== "withItem" && result.examples.length < 8)
+        result.examples.push(
+          `${char} in ${typed.container}: ${typed.deleted.map((one) => `${one.cause} by ${one.person}`).join(", ") || "deleted by nobody watched"}`,
+        );
+    }
+    return result;
+  }
+}
+
+/** The sum of several sessions' accounts. */
+export const total = (accounts: Account[]): Account => {
+  const sum: Account = { typed: 0, kept: 0, doubled: 0, intended: 0, withItem: 0, moved: 0, repaired: 0, settled: 0, other: 0, examples: [] };
+  for (const one of accounts) {
+    for (const key of ["typed", "kept", "doubled", "intended", "withItem", "moved", "repaired", "settled", "other"] as const) sum[key] += one[key];
+    sum.examples.push(...one.examples.slice(0, Math.max(0, 12 - sum.examples.length)));
+  }
+  return sum;
+};
+
+/** Characters lost: typed into something that survived, and gone without anybody choosing it. */
+export const lost = (account: Account) => account.repaired + account.settled + account.other;

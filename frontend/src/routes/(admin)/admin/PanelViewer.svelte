@@ -1,0 +1,91 @@
+<script lang="ts">
+  import { mount, unmount, untrack, type Component } from "svelte";
+  import {
+    addHistory as addHistoryContext,
+    type AddHistory,
+    addHistoryContextKey,
+  } from ".";
+  import GetCourses from "./panels/GetCourses.svelte";
+  import CreateCourseEvent from "./panels/CreateCourseEvent.svelte";
+  import CourseEventSlug from "./panels/CourseEventSlug.svelte";
+  import CreateCourse from "./panels/CreateCourse.svelte";
+  import AssociateCourseEventToCourseEvent from "./panels/AssociateCourseEventToCourseEvent.svelte";
+  import CourseConnectionGraph from "./panels/CourseConnectionGraph.svelte";
+  import GetCourseEventAssociations from "./panels/GetCourseEventAssociations.svelte";
+  import CreateUser from "./panels/CreateUser.svelte";
+  import EnrollUser from "./panels/EnrollUser.svelte";
+  import EncodeDecode from "./panels/EncodeDecode.svelte";
+  import BatchCreateEnrollUsers from "./panels/BatchCreateEnrollUsers.svelte";
+  import UpdateWorkspaceConfig from "./panels/UpdateWorkspaceConfig.svelte";
+  import { page } from "$app/state";
+  import CourseEventBlock from "./panels/CourseEventBlock.svelte";
+  import UpdateCourseEventDescription from "./panels/UpdateCourseEventDescription.svelte";
+  import UpdateCourseEventDetails from "./panels/UpdateCourseEventDetails.svelte";
+  import BatchCourseEventBlock from "./panels/BatchCourseEventBlock.svelte";
+  import StarterFiles from "./panels/StarterFiles.svelte";
+  import CourseEventSetup from "./panels/CourseEventSetup.svelte";
+
+  const components: Record<string, Component<any, any, string>> = {
+    CourseEventSetup,
+    AssociateCourseEventToCourseEvent,
+    CourseConnectionGraph,
+    BatchCreateEnrollUsers,
+    CourseEventBlock,
+    BatchCourseEventBlock,
+    CourseEventSlug,
+    CreateCourse,
+    CreateCourseEvent,
+    CreateUser,
+    EncodeDecode,
+    EnrollUser,
+    GetCourseEventAssociations,
+    GetCourses,
+    UpdateCourseEventDescription,
+    UpdateCourseEventDetails,
+    UpdateWorkspaceConfig,
+    StarterFiles,
+  };
+
+  interface Props {
+    addHistory: AddHistory;
+  }
+
+  let { addHistory }: Props = $props();
+
+  addHistoryContext.value = addHistory;
+
+  let container = $state<HTMLElement>();
+
+  let selected: string | null = $state(page.url.searchParams.get("panel"));
+
+  let previousSelected: string | null = null;
+
+  let current: ReturnType<typeof mount> | null = null;
+
+  $effect(() => {
+    if (
+      selected &&
+      container &&
+      previousSelected != selected &&
+      components[selected]
+    ) {
+      if (current) unmount(current);
+      current = mount(components[selected], {
+        target: container,
+        context: new Map([[addHistoryContextKey, addHistory]]),
+      });
+      previousSelected = selected;
+    }
+  });
+</script>
+
+<div class="h-full w-full flex flex-col font-normal">
+  <div class="p-4">
+    <select bind:value={selected} class="select select-bordered">
+      {#each Object.keys(components) as key}
+        <option value={key}>{key}</option>
+      {/each}
+    </select>
+  </div>
+  <div bind:this={container} class="flex-grow"></div>
+</div>
