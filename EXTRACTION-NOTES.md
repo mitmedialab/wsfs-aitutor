@@ -303,6 +303,28 @@ Only with the feature they tested. Backend:
 In the frontend, only the type tests of the `/study` and `/progress` calls went, with
 the calls.
 
+### Calls, restored afterwards
+
+The brief removed the source's Zoom route and `@zoom/videosdk`. After the
+extraction, the owner asked for calls in shared workspaces back, and allowed the
+archived Zoom code to be read for it. Nothing of that code was copied: it was a
+React wrapper round Zoom's sample app (antd, immer, lodash, its own copy of the
+SDK's media files). What is here was written anew and does less:
+
+- `GET /call/available` and `GET /call/token?workspace=`, in `backend/routes/call.py`.
+  The token is the Video SDK JWT, signed by the backend with `ZOOM_VIDEO_SDK_SECRET`,
+  for the workspace's own session (its encoded id). Only somebody subscribed to a
+  shared workspace gets one. Its owner joins as host and everybody else as a
+  participant. The token has only the fields Zoom requires; nothing about the
+  person is in it.
+- `frontend/src/lib/call/`: a `Call` that uses the SDK directly, and a panel with
+  join, mute, camera and leave. No screen share, recording, chat or settings. The
+  SDK loads on join, as its own chunk, and fetches its media workers from Zoom's CDN.
+- The name shown in a call is typed by the person, and remembered in their
+  browser. The account's email is not sent to Zoom.
+- `@zoom/videosdk` is 2.6.10, the current release; the source pinned 2.3.0. It is
+  under Zoom's own terms (see `THIRD_PARTY.md`).
+
 ## Roles belong to a course
 
 Decided by the owner after the extraction, and made on its own branch. The source
@@ -567,6 +589,11 @@ The pre-commit and commit-msg hooks ran the scan on every commit made here.
   tutor edit a `.tree.json`". No model key was available to use. Without one, every
   tutor path up to the model was checked: the panel, the question, and the "not set
   up" answer.
+
+- **A real Zoom call.** No Video SDK key was available. With a made-up key, two
+  browsers were checked as far as Zoom refusing it (`e2e/browser/call.mjs`): the
+  tickets, the roles, the SDK and its CDN assets, the refusal shown, a second try.
+  Video tiles, mute and the camera were checked against a fake Zoom only.
 
 ## Things to know
 

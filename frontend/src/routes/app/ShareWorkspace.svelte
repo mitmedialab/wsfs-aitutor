@@ -48,12 +48,15 @@
      * whole reason this reaches the panel.
      */
     peerToPeer = true,
+    /** Told once the server has said this workspace is shared. */
+    onshared,
   }: {
     workspaceId: string;
     activity: string;
     user: string;
     readonly?: boolean;
     peerToPeer?: boolean;
+    onshared?: () => void;
   } = $props();
 
   let open = $state(false);
@@ -93,7 +96,9 @@
       sharing = undefined;
       return;
     }
-    sharing = shareWorkspace(workspaceId).catch((trouble) => {
+    sharing = shareWorkspace(workspaceId).then(
+      () => onshared?.(),
+    ).catch((trouble) => {
       toast.error("This workspace could not be shared", {
         description:
           "The link will not open for anyone else until it has been. Close this and try again.",

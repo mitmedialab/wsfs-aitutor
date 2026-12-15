@@ -14,6 +14,8 @@ export type { Attached } from './models/Attached';
 export type { Attaching } from './models/Attaching';
 export type { BinaryBody } from './models/BinaryBody';
 export type { BoardShown } from './models/BoardShown';
+export type { CallAvailable } from './models/CallAvailable';
+export type { CallToken } from './models/CallToken';
 export type { Change } from './models/Change';
 export type { Clearing } from './models/Clearing';
 export type { CollaborationToken } from './models/CollaborationToken';

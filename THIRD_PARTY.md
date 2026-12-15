@@ -18,6 +18,13 @@ list everything.
   at runtime from desmos.com, using a key the deployment brings
   (`DESMOS_API_KEY`), under Desmos's API terms. Without a key the whiteboard
   hides it.
+- **Zoom's Video SDK** (`@zoom/videosdk`: calls beside a shared workspace) is
+  under [Zoom's Video SDK terms](https://explore.zoom.us/en/video-sdk-terms/),
+  not an open-source licence. It is installed by `npm`, and nothing of it is
+  copied into this repository. At runtime it loads its media workers from
+  Zoom's CDN, and calls go through Zoom's service, using a Video SDK app the
+  deployment brings (`ZOOM_VIDEO_SDK_KEY`, `ZOOM_VIDEO_SDK_SECRET`). Without
+  one, the workspace offers no call and the SDK is never fetched.
 - **Liveblocks** (`COLLABORATION=liveblocks`) is a hosted service with its own
   terms. Its client libraries (`@liveblocks/client`, `@liveblocks/yjs`) are
   Apache-2.0.

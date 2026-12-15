@@ -118,6 +118,19 @@ a student typed sat in the outbox until their next keystroke:
 OUTAGE=10000 WAIT=20000 node e2e/browser/stalled-saves.mjs
 ```
 
+`browser/call.mjs` is a shared workspace's call, in two browsers. It checks
+three things. An unshared workspace offers no call, and sharing it brings the
+Call button. The owner is signed as the host and the visitor as a
+participant, both for one session. A join then goes through the SDK and its
+assets from Zoom's CDN to Zoom itself. It needs `ZOOM_VIDEO_SDK_KEY` and
+`ZOOM_VIDEO_SDK_SECRET` set in `backend/.env`, and made-up values are enough.
+Zoom then refuses the key, and the check is that the panel says so and a
+second try gets as far again:
+
+```bash
+SECRET=<the made-up secret> node e2e/browser/call.mjs
+```
+
 `browser/json-dual-editing.mjs` opens one `.tree.json` file in two tabs -- two
 Yjs clients in its room -- and checks the structured editor end to end: a
 structured edit reaches the text and is stored, typing in one tab updates the

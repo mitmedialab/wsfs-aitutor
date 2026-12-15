@@ -2,6 +2,7 @@ from database.root import db, CAPACITY
 from utils.admission import Admission, RESERVED
 from routes import (
     auth,
+    call,
     collaboration,
     course_event,
     desmos,
@@ -114,6 +115,7 @@ app.include_router(admin_course_event.router)
 app.include_router(admin_user.router)
 app.include_router(admin_file_system.router)
 
+app.include_router(call.router)
 app.include_router(course_event.router)
 app.include_router(collaboration.router)
 app.include_router(desmos.router)
