@@ -59,6 +59,24 @@ async def test_local_rooms_read_empty_until_written(test_session: TestSession, t
     assert _text(await local.document(room)) == "print(1)\n"
 
 
+async def test_a_restart_never_looks_like_no_change(test_session: TestSession, test_db: Database):
+    """A version is counted in the process, and a restart counts again from
+    nothing: three writes before and three after must not read as the same."""
+    await create_tables_for_models(test_session, LocalRoom)
+    room = str(uuid4())
+    before = Local(test_db)
+    await before.create(room)
+    for n in range(3):
+        await before.send(room, _typed(f"before {n}\n")[1])
+    heard = before.version(room)
+
+    after = Local(test_db)  # the next process
+    for n in range(3):
+        await after.send(room, _typed(f"after {n}\n")[1])
+    assert await after.watch({room: heard}, 0) == {room: after.version(room)}
+    assert await after.watch({room: after.version(room)}, 0) == {}
+
+
 async def test_a_local_room_nobody_created_refuses_a_write(test_session: TestSession, test_db: Database):
     await create_tables_for_models(test_session, LocalRoom)
     with pytest.raises(RoomNotFound):

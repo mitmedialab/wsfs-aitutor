@@ -91,14 +91,16 @@ exist. It is here so that adding the route is all anybody has to remember,
 and it is listed as insurance rather than as a protection now in force.
 """
 
-LONG_LIVED = ("/stream",)
+LONG_LIVED = ("/stream", "/collaboration/rooms/watch")
 """Suffixes of routes that are held open rather than answered and closed.
 
 An SSE stream lives for minutes. Counting one against a concurrency limit
 would mean a handful of connected clients exhausting the gate while doing
 nothing at all -- so these are not admitted, they are waved through. They are
 cheap to leave out: a stream reads the database once, during replay, and then
-holds no connection for the rest of its life.
+holds no connection for the rest of its life. A room watch (`COLLABORATION=none`)
+is the same shape: one short query to check who is asking, then up to half a
+minute holding nothing.
 """
 
 

@@ -25,9 +25,11 @@ import type { ReconstructionResponse } from '../models/ReconstructionResponse';
 import type { Rename } from '../models/Rename';
 import type { Reparent } from '../models/Reparent';
 import type { RoomRead } from '../models/RoomRead';
+import type { RoomsChanged } from '../models/RoomsChanged';
 import type { RoomSent } from '../models/RoomSent';
 import type { RoomStanding } from '../models/RoomStanding';
 import type { RoomStored } from '../models/RoomStored';
+import type { RoomsWatched } from '../models/RoomsWatched';
 import type { routes__admin__auth__AdminCheck__Response } from '../models/routes__admin__auth__AdminCheck__Response';
 import type { routes__admin__course__CreateCourse__Request } from '../models/routes__admin__course__CreateCourse__Request';
 import type { routes__admin__course__CreateCourse__Response } from '../models/routes__admin__course__CreateCourse__Response';
@@ -1011,6 +1013,34 @@ export class DefaultService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/collaboration/rooms',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Rooms Watch
+     * Answer as soon as any of these rooms has changed since the version
+     * given, rather than every time a tab asks.
+     *
+     * ONE PER TAB, for all its rooms: a browser keeps about six connections to
+     * a host, the workspace's event stream holds one, and a watch per open file
+     * would take the rest. Held open like a stream, so the admission gate waves
+     * it through (`utils.admission.LONG_LIVED`): it holds no connection to the
+     * database while it waits.
+     * @returns RoomsChanged Successful Response
+     * @throws ApiError
+     */
+    public static collaborationRoomsWatch({
+        requestBody,
+    }: {
+        requestBody: RoomsWatched,
+    }): CancelablePromise<RoomsChanged> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/collaboration/rooms/watch',
             body: requestBody,
             mediaType: 'application/json',
             errors: {

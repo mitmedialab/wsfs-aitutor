@@ -55,6 +55,13 @@ export const collaboration = async (): Promise<{ kind: Collaboration; enter: Ent
         enter: local({
           read: (room, since) => request("collaborationRoomRead", "query", { room, since }),
           send: (room, update) => request("collaborationRoomSend", "body", { room, update }),
+          watch: (rooms) => {
+            const call = request("collaborationRoomsWatch", "body", { rooms });
+            return Object.assign(
+              call.then((answer) => answer.rooms),
+              { cancel: call.cancel },
+            );
+          },
         }),
       };
     }

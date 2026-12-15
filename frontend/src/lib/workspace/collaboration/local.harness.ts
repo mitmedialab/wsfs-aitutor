@@ -179,3 +179,167 @@ export const pollsOnce = async () => {
     vi.useRealTimers();
   }
 };
+
+/**
+ * The backend's rooms with its watch: a Y.Doc and a version per room, and a
+ * watch that answers at once, when a room it names changes, or with nothing
+ * after a while -- what `routes/collaboration.py` does.
+ */
+const watched = (options: { failing?: () => boolean } = {}) => {
+  const docs = new Map<string, Y.Doc>();
+  const versions = new Map<string, number>();
+  const waiting = new Set<() => void>();
+  const stats = { watching: 0, mostAtOnce: 0, failed: 0, reads: 0, asked: [] as string[] };
+  const doc = (name: string) => {
+    let one = docs.get(name);
+    if (!one) {
+      docs.set(name, (one = new Y.Doc()));
+      one.on("update", () => {
+        versions.set(name, (versions.get(name) ?? 0) + 1);
+        waiting.forEach((check) => check());
+      });
+    }
+    return one;
+  };
+  const version = (name: string) => `epoch.${versions.get(name) ?? 0}`;
+  const rooms: Rooms = {
+    read: async (name, since) => {
+      stats.reads += 1;
+      await later();
+      const room = doc(name);
+      return {
+        update: b64(Y.encodeStateAsUpdate(room, since ? unb64(since) : undefined)),
+        state: b64(Y.encodeStateVector(room)),
+      };
+    },
+    send: async (name, update) => {
+      await later();
+      Y.applyUpdate(doc(name), unb64(update));
+    },
+    watch: (seen) => {
+      let cancel = () => {};
+      const answer = new Promise<Record<string, string>>((done, fail) => {
+        stats.asked.push(Object.keys(seen).sort().join(","));
+        if (options.failing?.()) {
+          stats.failed += 1;
+          void later().then(() => fail(new Error("no such route")));
+          return;
+        }
+        stats.watching += 1;
+        stats.mostAtOnce = Math.max(stats.mostAtOnce, stats.watching);
+        let settled = false;
+        const settle = (changed?: Record<string, string>) => {
+          if (settled) return;
+          settled = true;
+          stats.watching -= 1;
+          waiting.delete(check);
+          clearTimeout(timeout);
+          if (changed) done(changed);
+          else fail(new Error("cancelled"));
+        };
+        const check = () => {
+          const changed = Object.fromEntries(
+            Object.keys(seen)
+              .map((name) => [name, version(name)])
+              .filter(([name, now]) => now !== seen[name]),
+          );
+          if (Object.keys(changed).length > 0) settle(changed);
+        };
+        const timeout = setTimeout(() => settle({}), 200);
+        cancel = () => settle();
+        waiting.add(check);
+        void later().then(check);
+      });
+      return Object.assign(answer, { cancel: () => cancel() });
+    },
+  };
+  return { doc, rooms, stats };
+};
+
+/** Never polling soon enough to matter: what arrives, the watch told. */
+const PUSHED = { every: 60_000, slowest: 60_000, safety: 60_000 };
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/** Two tabs (each its own `Rooms`, as two pages are), neither polling: one
+ *  hears the other's typing, and both the server's own edit, from the watch. */
+export const hearsWhatTheWatchTells = async () => {
+  const server = watched();
+  server.doc("r").getText("content").insert(0, "x = 1\n");
+  const a = new Y.Doc();
+  const b = new Y.Doc();
+  const fromA = provide({ ...server.rooms }, "r", a, PUSHED);
+  const fromB = provide({ ...server.rooms }, "r", b, PUSHED);
+  await Promise.all([synced(fromA), synced(fromB)]);
+
+  b.getText("content").insert(text(b).length, "y = 2\n");
+  await until(() => text(a).includes("y = 2"));
+  const heardByA = text(a);
+
+  server.doc("r").getText("content").insert(0, "# hint\n");
+  await until(() => text(a).startsWith("# hint") && text(b).startsWith("# hint"));
+  fromA.destroy();
+  fromB.destroy();
+  return { heardByA, a: text(a), b: text(b) };
+};
+
+/** Three rooms open in one tab: one watch at a time, naming all three; the
+ *  rooms that leave drop out of it, and when the last leaves it is given up. */
+export const oneWatchForEveryRoom = async () => {
+  const server = watched();
+  const tab = { ...server.rooms };
+  const names = ["one", "two", "three"];
+  const providers = names.map((name) => provide(tab, name, new Y.Doc(), PUSHED));
+  await Promise.all(providers.map(synced));
+  await pause(300);
+  const asked = server.stats.asked.at(-1);
+
+  providers[0].destroy();
+  await pause(300);
+  const afterOneLeft = server.stats.asked.at(-1);
+
+  providers.slice(1).forEach((provider) => provider.destroy());
+  await later();
+  await later();
+  return {
+    mostAtOnce: server.stats.mostAtOnce,
+    asked,
+    afterOneLeft,
+    inFlightAfterAllLeft: server.stats.watching,
+  };
+};
+
+/** `until`, with a deadline in time rather than in turns. */
+const within = async (ms: number, condition: () => boolean) => {
+  const deadline = Date.now() + ms;
+  while (!condition() && Date.now() < deadline) await later();
+};
+
+/** A watch that stops answering (an older backend has no such route): the
+ *  room reads at once, and polls from then on -- at its own pace, not at the
+ *  pace the failing watch retries, which backs off. */
+export const pollsWhenTheWatchFails = async () => {
+  let failing = false;
+  const server = watched({ failing: () => failing });
+  const mine = new Y.Doc();
+  const provider = provide({ ...server.rooms }, "r", mine, { every: 5, slowest: 1_000, safety: 60_000 });
+  await synced(provider);
+
+  server.doc("r").getText("content").insert(0, "told\n");
+  await until(() => text(mine) === "told\n");
+  const whileAnswering = text(mine);
+  // Told, it does not also poll: `every` is 5 ms, and nothing changes here.
+  await pause(20);
+  const before = server.stats.reads;
+  await pause(150);
+  const quietReads = server.stats.reads - before;
+
+  failing = true;
+  // Five failures in, the watch next retries some 160 ms later: whatever
+  // arrives before then, polling brought.
+  await within(2_000, () => server.stats.failed >= 5);
+  await pause(20);
+  server.doc("r").getText("content").insert(text(server.doc("r")).length, "polled\n");
+  await pause(60);
+  provider.destroy();
+  return { whileAnswering, quietReads, afterFailing: text(mine) };
+};
