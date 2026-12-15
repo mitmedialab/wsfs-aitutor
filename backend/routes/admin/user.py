@@ -19,6 +19,7 @@ router = APIRouter(prefix=admin_prefix)
 class CreateUser:
     class Request(BaseModel):
         email: str
+        """Stored lowercased, as every sign-in lowercases what it is given."""
         platform_admin: bool | None = None
         """Make (True) or unmake (False) a platform admin. Left out, a new
         user isn't one and an existing user stays as they are -- so a roster
@@ -26,6 +27,7 @@ class CreateUser:
 
     class Response(BaseModel):
         id: str
+        """The user's encoded id."""
 
 
 @router.post("/user/create", operation_id="user.create")
@@ -36,7 +38,12 @@ async def create_user(
     http: Request,
     claims: TokenClaimsDependency,
 ) -> CreateUser.Response:
-    """The user with this email, made if there is none.
+    """The user with this email, made if there is none. Platform admins only.
+
+    The lookup is by the email exactly as given, while a new user is stored
+    lowercased: an email with capitals in it makes its user the first time
+    and fails the second. See
+    `test_creating_a_user_twice_with_capitals_finds_the_first`.
 
     An agent signed in as an admin may make users, but not say who is a
     platform admin: that would let it make an account that keeps an admin's
@@ -56,13 +63,16 @@ async def create_user(
 class EnrollUser:
     class Request(BaseModel):
         user_id: str
+        """The user's encoded id."""
         course_id: str
+        """The course's encoded id."""
         role: CourseRole = "student"
         """In this course. Enrolling somebody already enrolled gives them
         this role there."""
 
     class Response(BaseModel):
         id: str
+        """The enrolment's encoded id."""
 
 
 async def enrolled(
@@ -86,6 +96,8 @@ async def enrolled(
 async def enroll_user(
     request: EnrollUser.Request, db: DBSessionDependency, user_id: PlatformAdminIDDependency
 ) -> EnrollUser.Response:
+    """Enrol a user in a course with a role, or change the role they have
+    there. Platform admins only."""
     enrollment = await enrolled(db, request.user_id, request.course_id, request.role)
     return EnrollUser.Response(id=encode_uuid(enrollment.id))
 
@@ -93,13 +105,18 @@ async def enroll_user(
 class DropUser:
     class Request(BaseModel):
         user_id: str
+        """The user's encoded id."""
         course_id: str
+        """The course's encoded id."""
 
 
 @router.post("/user/enroll/drop", operation_id="user.drop.course")
 async def drop_user(
     request: DropUser.Request, db: DBSessionDependency, user_id: PlatformAdminIDDependency
 ) -> EnrollUser.Response:
+    """Take a user out of a course; the answer names the enrolment that went.
+    Their workspaces stay. 404 if they were not enrolled. Platform admins
+    only."""
     user_id = decode_uuid(request.user_id)
     course_id = decode_uuid(request.course_id)
     enrollment = (
@@ -120,6 +137,8 @@ async def drop_user(
 async def get_user_id(
     email: str, db: DBSessionDependency, admin_id: PlatformAdminIDDependency
 ) -> str:
+    """The encoded id of the user with exactly this email (no lowercasing).
+    404 if there is none. Platform admins only."""
     user = (await User.Get(db, lambda cls: cls.email == email)).one_or_none()
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")

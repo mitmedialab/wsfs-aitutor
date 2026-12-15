@@ -17,7 +17,11 @@ TSomeModel = TypeVar("TSomeModel", bound=SQLModel)
 async def try_create(
     db: AsyncSession, element: TSomeModel, raise_on_exception=False
 ) -> TSomeModel | None:
-    """Tries to add an element to the database and returns it if successful."""
+    """Insert and commit `element`, and return it refreshed.
+
+    On any error the session is rolled back and the error printed; then
+    None, or the error itself with `raise_on_exception`.
+    """
     try:
         db.add(element)
         await db.commit()
@@ -34,7 +38,8 @@ async def try_create(
 async def try_create_all(
     db: AsyncSession, *elements: TSomeModel, raise_on_exception=False
 ) -> list[TSomeModel] | None:
-    """Tries to add an element to the database and returns it if successful."""
+    """`try_create` for several elements, in one commit: all are made, or
+    none and None."""
     try:
         db.add_all(elements)
         await db.commit()
@@ -54,7 +59,14 @@ TSomeModelWithID = TypeVar("TSomeModelWithID", bound=WithID)
 async def repeated_try_create(
     db: AsyncSession, element: TSomeModelWithID, max_attempts=5
 ) -> TSomeModelWithID | None:
-    """Tries to add an element to the database and returns it if successful."""
+    """`try_create`, retried with a new id after each `IntegrityError`, up to
+    `max_attempts` times; then None.
+
+    ANY integrity error is retried, not only an id that collided: a row that
+    breaks another unique constraint (an email already taken, say) is tried
+    `max_attempts` times and gives None. Any other error is raised, wrapped.
+    See `test_a_clash_on_another_unique_column_gives_none`.
+    """
     for _ in range(max_attempts):
         try:
             attempt = await try_create(db, element, True)
@@ -78,28 +90,26 @@ DEFAULT_TRY_CREATE_MAX_ATTEMPTS = 5
 
 
 class Factory(WithID, IsAbstractClass):
-    """
-    A mixin class for adding helpful creation and accessor class
-    (ie static) methods to model classes.
+    """A UUID `id`, and helpers to find, make and delete rows of a model.
 
-    This allows you to then take advantage of the class methods provided by this mixin class, like so:
-    ```python
-        instance = await MyClass.Try_Create(session, MyClass())
-    ```
+    CONDITIONS ARE LAMBDAS, one per condition, each given the model class:
+
+        await User.Get(session, lambda cls: cls.email == email)
+        await Enrollment.Get(session, lambda cls: cls.user_id == u, lambda cls: cls.course_id == c)
+
+    Every condition must hold. Never join two with Python's `and` inside one
+    lambda: `and` asks the first comparison for a bool, which SQLAlchemy
+    cannot honestly give. For `==` it answers False, and only the first
+    comparison reaches the query. See
+    `test_every_condition_given_narrows_the_rows_and_python_and_does_not`.
     """
 
     @classmethod
     def Get(
         cls, db_session: AsyncSession, *conditions: Callable[[type[Self]], bool]
     ) -> Coroutine[Any, Any, ScalarResult[Self]]:
-        """
-        Gets an instance of the derived class with the given condition(s) (asynchronously).
-
-        NOTE: The condition paramater is a variable number of lambdas
-        that take the derived class as a parameter and return a boolean.
-        The reasons it accepts one or more lambdas lambda is because `and` & `or`
-        operations in a single lambda seem to not play nicely with SQL Model WHERE clauses.
-        """
+        """The rows matching every condition, as a result to call `.one()`,
+        `.first()` or `.all()` on. No conditions: every row."""
         if len(conditions) == 0:
             return db_session.exec(select(cls))
         query = select(cls)
@@ -114,9 +124,8 @@ class Factory(WithID, IsAbstractClass):
         instance: Self,
         max_attempts=DEFAULT_TRY_CREATE_MAX_ATTEMPTS,
     ) -> Coroutine[Any, Any, Self | None]:
-        """
-        Tries to add an instance of the derived class to the database and returns it if successful.
-        """
+        """Insert `instance`: see `repeated_try_create`. None if it could
+        not be made."""
         return repeated_try_create(
             db_session,
             instance,
@@ -127,21 +136,14 @@ class Factory(WithID, IsAbstractClass):
     def Try_Create_All(
         cls, db_session: AsyncSession, *instances: Self
     ) -> Coroutine[Any, Any, list[Self] | None]:
-        """
-        Tries to add an instance of the derived class to the database and returns it if successful.
-        """
+        """Insert every instance in one commit: see `try_create_all`."""
         return try_create_all(db_session, *instances)
 
     @classmethod
     async def Try_Get_Single(
         cls, db_session: AsyncSession, *conditions: Callable[[type[Self]], bool]
     ) -> Self | None:
-        """
-        Tries to get an instance of the derived class with the given condition(s).
-
-        NOTE: The condition paramater is a variable number of lambdas that take the derived class as a parameter and return a boolean.
-        The reasons it accepts one or more lambdas lambda is because `and` and `or` operations in a single lambda seem to not play nicely with SQL Model WHERE clauses.
-        """
+        """The first row matching every condition, or None."""
         query = await cls.Get(db_session, *conditions)
         return query.first()
 
@@ -152,11 +154,11 @@ class Factory(WithID, IsAbstractClass):
         instance: Self,
         *conditions: Callable[[type[Self]], bool],
     ) -> Self:
-        """
-        Gets or creates an instance of the derived class with the given condition and instance.
+        """The first row matching every condition, or else `instance`, made.
 
-        NOTE: The condition paramater is a variable number of lambdas that take the derived class as a parameter and return a boolean.
-        The reasons it accepts one or more lambdas is because `and` and `or` operations in a single lambda seem to not play nicely with SQL Model WHERE clauses.
+        Not atomic: two callers at once may both make one. `ValueError` if
+        `instance` can't be made, such as when the conditions miss a row
+        that a unique column then clashes with.
         """
         result = await cls.Try_Get_Single(db_session, *conditions)
         result = (
@@ -168,9 +170,8 @@ class Factory(WithID, IsAbstractClass):
 
     @classmethod
     async def Delete(cls, db_session: AsyncSession, *instances: Self) -> None:
-        """
-        Deletes the given instances of the derived class.
-        """
+        """Delete the instances and commit. On an error the session is rolled
+        back and the error printed, not raised."""
         try:
             for instance in instances:
                 await db_session.delete(instance)
@@ -180,11 +181,13 @@ class Factory(WithID, IsAbstractClass):
             await db_session.rollback()
 
     async def delete(self, db_session: AsyncSession) -> None:
+        """Delete this row and commit; see `Delete`."""
         await self.Delete(db_session, self)
 
     async def try_create(
         self, db_session: AsyncSession, max_attemps=DEFAULT_TRY_CREATE_MAX_ATTEMPTS
     ) -> Self | None:
+        """Insert this instance; None if it could not be made."""
         return await self.Try_Create(db_session, self, max_attemps)
 
     async def create(
@@ -192,8 +195,9 @@ class Factory(WithID, IsAbstractClass):
     ) -> Self:
         """`try_create`, typed for the caller that treats the row as made.
 
-        Still None at runtime if every insert attempt collided -- which, with
-        a fresh uuid4 per attempt, is the case nobody writes code for.
+        Still None at runtime if every attempt hit an integrity error. An id
+        colliding five times is the case nobody writes code for; a clash on
+        another unique column is not (see `repeated_try_create`).
         """
         return await self.Try_Create(  # pyright: ignore[reportReturnType]
             db_session, self, max_attempts
@@ -202,4 +206,5 @@ class Factory(WithID, IsAbstractClass):
     async def get_or_create(
         self, db_session: AsyncSession, *conditions: Callable[[type[Self]], bool]
     ) -> Self:
+        """`Get_Or_Create`, with this instance as the one to make."""
         return await self.Get_Or_Create(db_session, self, *conditions)

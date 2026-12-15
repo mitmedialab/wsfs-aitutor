@@ -1,3 +1,11 @@
+"""Administering activities (course events): making, copying and changing
+them, their settings, slugs, associations and access blocks.
+
+Every route here answers a platform admin, or the staff of the activity's
+course (`routes.roles.require_course` / `require_event`), and 403s anybody
+else. Ids are encoded (`utils.base58`).
+"""
+
 from database.models.course import Course
 from database.models.course_enrollment import COURSE_ROLES
 from database.models.file_system import StarterFile, StarterFileMetaData
@@ -32,15 +40,25 @@ router = APIRouter(prefix=admin_prefix)
 class CreateCourseEvent:
     class Request(BaseModel):
         course_id: str
+        """The course's encoded id."""
         name: str
+        """Unique within the course."""
         description: str
+        """What the tutor is told about the activity."""
         chat_endpoint: str
+        """Unused: kept for the column of the same name."""
         iso_date: str
+        """When students may open it, as ISO 8601 (`Z` accepted)."""
         error_on_duplicate: bool = False
+        """True: a name the course already has is a 409. False: that
+        activity is answered, as if just made."""
 
     class Response(BaseModel):
         id: str
+        """The activity's encoded id."""
         slug: str | None
+        """Its slug, which links open it by. Null only for an existing
+        activity that has none."""
 
 
 async def assign_slug(db: DBSessionDependency, course_event: CourseEvent) -> str:
@@ -74,6 +92,7 @@ async def assign_slug(db: DBSessionDependency, course_event: CourseEvent) -> str
 async def get_course_events_for_course(
     course_id_str: str, db_session: DBSessionDependency, user_id: CourseAdminIDDependency
 ) -> List[CourseEventEntry]:
+    """A course's activities, every one marked available, whatever its date."""
     course_id = decode_uuid(course_id_str)
     await roles.require_course(db_session, user_id, course_id)
     current = now()
@@ -90,6 +109,8 @@ async def create_course_event(
     db: DBSessionDependency,
     user_id: CourseAdminIDDependency,
 ):
+    """A new activity in a course, with a slug made from its name (see
+    `assign_slug`). Answers `CreateCourseEvent.Response`."""
     course_id = decode_uuid(request.course_id)
     await roles.require_course(db, user_id, course_id)
     existing = (
@@ -230,10 +251,13 @@ async def clone_course_event(
 class AssociateCourseEvent:
     class Request(BaseModel):
         support: str
+        """The encoded id of the activity whose work is shown."""
         target: str
+        """The encoded id of the activity it is shown beside."""
 
     class Response(BaseModel):
         id: str
+        """The association's encoded id."""
 
 
 @router.post("/course_event/associate", operation_id="course_event.associate")
@@ -242,6 +266,9 @@ async def associate_course_event(
     db: DBSessionDependency,
     user_id: CourseAdminIDDependency,
 ):
+    """Show one activity's work beside another's. Associating twice is
+    harmless. The caller must administer both activities' courses.
+    Answers `AssociateCourseEvent.Response`."""
     supporting_course_id = decode_uuid(request.support)
     course_event_id = decode_uuid(request.target)
     # Both ends: an association shows one activity's work beside the other's.
@@ -261,7 +288,9 @@ class GetCourseEventAssociations:
     class Response(BaseModel):
         class Entry(BaseModel):
             name: str
+            """The supporting activity's name."""
             course_event_id: str
+            """The supporting activity's encoded id."""
 
         associations: list[Entry]
 
@@ -270,6 +299,8 @@ class GetCourseEventAssociations:
 async def get_associations(
     course_event_id_str: str, db: DBSessionDependency, user_id: CourseAdminIDDependency
 ):
+    """The activities whose work is shown beside this one's. Answers
+    `GetCourseEventAssociations.Response`."""
     course_event_id = decode_uuid(course_event_id_str)
     await roles.require_event(db, user_id, course_event_id)
     associations = await CoursEventAssociation.Get_Associations(db, course_event_id)
@@ -286,7 +317,9 @@ async def get_associations(
 class PostDescription:
     class Request(BaseModel):
         course_event_id: str
+        """The activity's encoded id."""
         description: str
+        """What the tutor is told about the activity."""
 
 
 @router.post("/description", operation_id="course_event.description.post")
@@ -295,6 +328,7 @@ async def set_course_event_description(
     db_session: DBSessionDependency,
     user_id: CourseAdminIDDependency,
 ):
+    """Replace an activity's description. 404 if there is no such activity."""
     await roles.require_event(db_session, user_id, decode_uuid(request.course_event_id))
     course_event = (
         await CourseEvent.Get(
@@ -309,6 +343,8 @@ async def set_course_event_description(
 
 @router.get("/workspace/config/schema", operation_id="workspace.config.schema")
 async def get_workspace_config_schema() -> dict[str, Any]:
+    """`WorkspaceConfig`'s JSON schema, which the admin page draws its form
+    from. Asks for no sign-in."""
     return WorkspaceConfig.model_json_schema()
 
 
@@ -318,6 +354,7 @@ async def get_workspace_config(
     db_session: DBSessionDependency,
     user_id: CourseAdminIDDependency,
 ) -> WorkspaceConfig:
+    """An activity's settings, or the defaults when none are set."""
     await roles.require_event(db_session, user_id, decode_uuid(course_event_id))
     config = await CourseEvent.Get_Config(db_session, decode_uuid(course_event_id))
     return (
@@ -329,7 +366,9 @@ async def get_workspace_config(
 
 class SetConfigRequest(BaseModel):
     course_event_id: str
+    """The activity's encoded id."""
     config: WorkspaceConfig
+    """The whole of the new settings: a field left out takes its default."""
 
 
 @router.post("/workspace/config", operation_id="workspace.config.set")
@@ -338,6 +377,8 @@ async def set_workspace_config(
     db_session: DBSessionDependency,
     user_id: CourseAdminIDDependency,
 ) -> WorkspaceConfig:
+    """Replace an activity's settings, and answer them as stored. 404 if
+    there is no such activity; 500 if what reads back is not what was sent."""
     course_event_id = decode_uuid(request.course_event_id)
     await roles.require_event(db_session, user_id, course_event_id)
     result = (
@@ -373,8 +414,11 @@ async def set_workspace_config(
 class CourseEventBlock:
     class Request(BaseModel):
         course_event_id: str
+        """The activity's encoded id."""
         type: Literal["role", "user"]
         value: str
+        """A course role (`student`, `assistant`, `instructor`) for a role
+        block; a user's encoded id for a user block."""
         action: Literal["add", "remove"]
 
 
@@ -384,6 +428,13 @@ async def add_course_event_block(
     db_session: DBSessionDependency,
     user_id: CourseAdminIDDependency,
 ):
+    """Hide an activity from one role in its course, or from one user; or
+    lift such a block. Hiding is from the list `/course-event/all` gives.
+    422 for a role block that names no course role.
+
+    Nothing makes a block unique: adding one twice stores two, and lifting
+    it then fails (500). Lifting one that isn't there does nothing.
+    """
     course_event_id = decode_uuid(request.course_event_id)
     await roles.require_event(db_session, user_id, course_event_id)
     if request.type == "role" and request.value not in COURSE_ROLES:
@@ -432,6 +483,8 @@ class UpdatableCourseEventDetails(BaseModel):
     name: str
     description: str
     peer2peer: bool
+    """Whether students may join one another's shared workspaces in it
+    (`CourseEvent.peer_to_peer`)."""
 
 
 @router.get("/course_event/update", operation_id="course_event.update.get")
@@ -440,6 +493,8 @@ async def get_course_event_details_to_update(
     db_session: DBSessionDependency,
     user_id: CourseAdminIDDependency,
 ) -> UpdatableCourseEventDetails:
+    """An activity's name, description and peer-to-peer setting, to edit.
+    404 if there is no such activity."""
     course_event_id = decode_uuid(course_event_id_str)
     await roles.require_event(db_session, user_id, course_event_id)
     course_event = (
@@ -459,6 +514,7 @@ async def get_course_event_details_to_update(
 class UpdateCourseEvent:
     class Request(UpdatableCourseEventDetails):
         course_event_id: str
+        """The activity's encoded id."""
 
 
 @router.post("/course_event/update", operation_id="course_event.update")
@@ -467,6 +523,8 @@ async def update_course_event(
     db_session: DBSessionDependency,
     user_id: CourseAdminIDDependency,
 ):
+    """Replace an activity's name, description and peer-to-peer setting. Its
+    slug stays. 404 if there is no such activity."""
     course_event_id = decode_uuid(request.course_event_id)
     await roles.require_event(db_session, user_id, course_event_id)
 
@@ -486,7 +544,9 @@ async def update_course_event(
 class BatchCourseEventBlock:
     class Request(BaseModel):
         course_event_id: str
+        """The activity's encoded id."""
         emails: list[str]
+        """Matched exactly. An email with no account is skipped."""
         action: Literal["add", "remove"]
 
 
@@ -496,6 +556,12 @@ async def batch_course_event_block(
     db_session: DBSessionDependency,
     user_id: CourseAdminIDDependency,
 ):
+    """Block, or unblock, the users with these emails from an activity.
+
+    Best effort, one user at a time: a failure for one is printed and the
+    rest carry on. Adding a block a user already has stores a second, and
+    removing then fails for that user, silently. Answers nothing.
+    """
     course_event_id = decode_uuid(request.course_event_id)
     await roles.require_event(db_session, user_id, course_event_id)
 
@@ -538,6 +604,7 @@ async def get_course_event_slug(
     db_session: DBSessionDependency,
     user_id: CourseAdminIDDependency,
 ):
+    """An activity's slug, or null if it has none."""
     event_id = decode_uuid(course_event_id)
     await roles.require_event(db_session, user_id, event_id)
     course_event_slug = (
@@ -555,6 +622,9 @@ async def set_course_event_slug(
     db_session: DBSessionDependency,
     user_id: CourseAdminIDDependency,
 ):
+    """Give an activity this slug, replacing any it had. Links made with the
+    old slug stop working. 400 if any activity already has it, this one
+    included. Answers `{"status": "ok"}`."""
     await roles.require_event(db_session, user_id, decode_uuid(course_event_id))
     taken = (
         await CourseEventSlug.Get(db_session, lambda cls: cls.slug == slug)

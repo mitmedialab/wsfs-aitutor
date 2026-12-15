@@ -18,13 +18,13 @@ off until turned on):
 
 A platform that sends no email gets the made-up address too.
 
-WHAT ROLE. A new account is a `student`, whatever roles the launch names. A
-role here is one per account, not one per course, and anything above student
-holds in every course: it sees a course's activities before their dates, and
-opens any shared workspace by its link. So being an Instructor in one LMS
-course, or a Teaching Assistant, must not make somebody one here in every
-other; an administrator raises a role, as for any account. A launch never
-changes an account's role.
+WHAT ROLE. None that the launch names. A new account is no platform admin,
+and an enrolment a launch makes is as a `student`, whatever roles the LMS
+sends: an LMS's Instructor is not trusted to be one here, and staff of a
+course may see its activities early and join its students' workspaces. An
+administrator gives course roles, as for any account. A launch never changes
+a role: not an account's platform-admin flag, nor an enrolment's role
+(`test_a_launch_never_changes_a_role`).
 
 WHERE. The launch's course in the platform (its *context*, in the launch's
 deployment) is remembered,
@@ -58,6 +58,8 @@ from lti.models import LtiContext, LtiPerson, LtiPlatform
 from utils.time import now
 
 def made_up_email(platform_id: ID, sub: str) -> str:
+    """The address an account gets when its platform's email is not
+    trusted: the same for the same person, and unable to receive mail."""
     digest = hashlib.sha256(f"{platform_id}:{sub}".encode()).hexdigest()[:24]
     return f"lti-{digest}@lti.invalid"
 
@@ -158,6 +160,8 @@ async def context(session: AsyncSession, platform: LtiPlatform, launch: Launch) 
 
 
 async def enrol(session: AsyncSession, user: User, course_id: ID) -> None:
+    """Enrol the user in the course as a `student`, unless they are enrolled
+    there already, in whatever role. Commits."""
     user_id = user.id
     await _one_at_a_time(session, "enrol", user_id, course_id)
     enrolled = (
@@ -183,6 +187,8 @@ def activity_of(launch: Launch) -> str | None:
 
 
 Landing = tuple[Literal["go"], str] | tuple[Literal["say"], str]
+"""`("go", path)` to redirect to a page of the app; `("say", message)` to
+tell the person something instead."""
 
 
 async def landing(

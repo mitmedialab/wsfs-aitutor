@@ -1,3 +1,6 @@
+"""The admin page's own routes: whether it opens for this user, and turning
+ids between their two spellings. Every admin router shares `admin_prefix`."""
+
 from routes import roles
 from routes.dependencies import (
     DBSessionDependency,
@@ -9,6 +12,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 admin_prefix = "/admin"
+"""Where every admin route lives."""
 
 router = APIRouter(prefix=admin_prefix)
 
@@ -34,6 +38,7 @@ async def check_admin(
     description="From the UUID equivalent string to its base58 representation",
 )
 async def encode_id(uuid: str, user_id: PlatformAdminIDDependency) -> str:
+    """A UUID (`8-4-4-4-12` hex) as the API spells ids. Platform admins only."""
     return encode_uuid(UUID(uuid))
 
 
@@ -43,4 +48,5 @@ async def encode_id(uuid: str, user_id: PlatformAdminIDDependency) -> str:
     description="From base58, to the UUID equivalent string",
 )
 async def decode_id(encoded: str, user_id: PlatformAdminIDDependency) -> str:
+    """An id as the API spells it, as a UUID. Platform admins only."""
     return str(decode_uuid(encoded))

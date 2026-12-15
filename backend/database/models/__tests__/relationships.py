@@ -1,3 +1,6 @@
+"""Associations between activities: each shows only the activity directly
+supporting it, not that one's own supports."""
+
 from conftest import TestSession
 from database.models.__tests__.fixture import dummy_uuid
 from database.models.course import Course
@@ -9,6 +12,8 @@ from pydantic import BaseModel
 
 
 async def test_family(test_session: TestSession):
+    """Three activities in one new course. Also a helper: other tests call it
+    for the family it returns."""
     await create_tables_for_models(test_session, Course, CourseEvent, CoursEventAssociation)
     course = await Course(name=f"Test Course{dummy_uuid()}", description="").create(test_session)
     course_id = course.id

@@ -35,6 +35,11 @@ class CourseEvent(
     tablename("plural"),
     table=True,
 ):
+    """An activity in a course: what a link opens, and what each student
+    gets a workspace in. Its `timestamp` is when it opens to students; staff
+    see it at once (`routes.roles`). Its name is unique within its course
+    only by the admin routes' choice; the database doesn't insist."""
+
     name: str = Field(nullable=False, description="The name of the course event.")
 
     description: str = Field(nullable=False, description="A description of the event.")
@@ -57,11 +62,19 @@ class CourseEvent(
         default=None,
         sa_column=Column(PydanticAsJSONColumn(WorkspaceConfig, none_as_null=False), nullable=True),
     )
+    """The activity's settings; None for the defaults. Stored as a JSON
+    `null` rather than SQL NULL (`none_as_null=False`), so `IS NULL` does not
+    find an activity without settings."""
 
     peer_to_peer_cache: ClassVar = LruCache[bool](100)
 
     @classmethod
     async def Supports_Peer_to_Peer(cls, db_session: AsyncSession, course_event_id: ID):
+        """The activity's `peer_to_peer`. `Exception` if there is no such activity.
+
+        Cached for the life of the process, and an update does not touch the
+        cache: see `test_turning_peer_to_peer_on_holds_from_the_next_request`.
+        """
         if cls.peer_to_peer_cache.has(course_event_id):
             value = cls.peer_to_peer_cache.get(course_event_id)
             return value if value is not None else False
@@ -78,6 +91,8 @@ class CourseEvent(
     async def Get_Config(
         cls, db_session: AsyncSession, course_event_id: ID
     ) -> Optional[WorkspaceConfig]:
+        """The activity's settings; None for the defaults. `Exception` if
+        there is no such activity."""
         course_event = (
             await db_session.exec(select(cls).where(cls.id == course_event_id))
         ).one_or_none()
@@ -98,6 +113,7 @@ class WithCourseEventReference(SQLModel, IsAbstractClass):
 
     @classmethod
     def MatchToCourseEvent(cls):
+        """The join condition to `CourseEvent`."""
         return and_(cls.course_event_id == CourseEvent.id)
 
 
@@ -107,11 +123,9 @@ class CourseEventRoleAccessBlock(
     tablename("plural"),
     table=True,
 ):
-    """
-    A model that represents a restriction on the access to a course event based on a role.
-
-    If a model exists for a given role tied to a course event, then that role CANNOT access the course event.
-    """
+    """Hides an activity from the list everybody with this role in its
+    course sees (`/course-event/all`). A platform admin is judged by their
+    role there too."""
 
     role: str = Field(
         nullable=False,
@@ -126,13 +140,8 @@ class CourseEventUserAccessBlock(
     tablename("plural"),
     table=True,
 ):
-    """
-    A model that represents a restriction on the access to a course event based on a user.
-
-    If a model exists for a given user tied to a course event, then that user CANNOT access the course event.
-    """
-
-    pass
+    """Hides an activity from one user, in the list they see
+    (`/course-event/all`)."""
 
 
 class CourseEventSlug(
@@ -141,6 +150,9 @@ class CourseEventSlug(
     tablename("plural"),
     table=True,
 ):
+    """The name an activity's links open it by (`/app/?activity=<slug>`),
+    unique across every course."""
+
     slug: str = Field(
         nullable=False,
         unique=True,

@@ -14,6 +14,8 @@ class StarterFile(
     tablename("plural"),
     table=True,
 ):
+    """A file every new workspace in an activity starts with."""
+
     path: str
     content: str
 
@@ -38,4 +40,6 @@ class StarterFileMetaData(
     tablename("singular"),
     table=True,
 ):
+    """Text an instructor attaches to a starter file, read by the client."""
+
     content: str

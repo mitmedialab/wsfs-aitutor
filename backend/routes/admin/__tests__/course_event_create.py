@@ -1,3 +1,6 @@
+"""Making an activity: its slug comes from its name, numbered when taken,
+and making it twice answers the first."""
+
 from conftest import TestSession, TestClient, TestAdminHeader, TestCourse
 from database.models.course import Course
 from database.models.course_event import CourseEvent, CourseEventSlug

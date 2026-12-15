@@ -1,3 +1,10 @@
+"""The FastAPI app: its startup, its middleware and every router.
+
+Run with `fastapi run main.py` (or `dev`). In development it also mounts
+`/dev` and seeds a made-up class (`dev.populate_for_development`); in a
+deployment it serves the built frontend from `./static` at `/`.
+"""
+
 from database.root import db, CAPACITY
 from utils.admission import Admission, RESERVED
 from routes import (
@@ -41,6 +48,9 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """Refuse to start without what a deployment needs, connect, claim this
+    database's rooms for the chosen collaboration service, and in
+    development seed a made-up class."""
     JWT_Config.secret_key()  # refuses to start a deployment without JWT_SECRET_KEY
     collaboration_chosen()  # and one that names no collaboration service
     db.connect()
@@ -59,6 +69,14 @@ app = FastAPI(lifespan=lifespan)
 
 
 class CrossOriginIsolationHeaders(BaseHTTPMiddleware):
+    """Make every page cross-origin isolated.
+
+    Browsers give `SharedArrayBuffer` only to an isolated page, and the
+    Python and C++ kernels run in workers that share memory through one.
+    `require-corp` means everything the page loads from elsewhere must
+    allow it. See `test_every_response_is_cross_origin_isolated`.
+    """
+
     async def dispatch(self, request, call_next):
         response = await call_next(request)
 
@@ -72,7 +90,8 @@ class CrossOriginIsolationHeaders(BaseHTTPMiddleware):
 app.add_middleware(CrossOriginIsolationHeaders)
 
 app.add_middleware(Admission, limit=CAPACITY - RESERVED)
-"""ADDED BEFORE CORS, which means CORS wraps it: middleware added later sits
+"""ADDED BEFORE CORS, which means CORS wraps it (see
+`test_cors_wraps_the_admission_gate`): middleware added later sits
 further out, and a 503 that reaches a browser without the CORS headers cannot
 be read by the page that asked for it. It arrives as an opaque network error
 instead of the one status a client is supposed to know how to wait out.

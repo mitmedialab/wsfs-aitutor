@@ -47,7 +47,9 @@ SKEW_SECONDS = 30
 see a token from the future (Zoom's own samples do the same)."""
 
 HOST = 1
+"""Zoom's `role_type` for the session's host: the workspace's owner."""
 PARTICIPANT = 0
+"""Zoom's `role_type` for everybody else."""
 
 
 def _credentials() -> tuple[str, str] | None:
@@ -100,7 +102,12 @@ async def call_available() -> CallAvailable:
 async def call_token(
     workspace: str, user_id: UserIDDependency, db_session: DBSessionDependency
 ) -> CallToken:
-    """What the browser needs to join the call of `workspace` (its encoded id)."""
+    """What the browser needs to join the call of `workspace` (its encoded id).
+
+    404 when calls are not configured. 403 unless the caller is subscribed
+    to the workspace (an id that does not decode counts as not), and 403 if
+    it is not shared yet.
+    """
     credentials = _credentials()
     if credentials is None:
         raise HTTPException(

@@ -19,21 +19,31 @@ router = APIRouter(prefix=admin_prefix)
 
 class SetStarterFiles:
     class Entry(BaseModel):
+        """One starter file."""
+
         content: str
         metadata: str | None = None
+        """Anything the instructor attaches to the file, as text. Left out,
+        the file's metadata is removed."""
 
     class Request(BaseModel):
         course_event_id: str
+        """The activity's encoded id."""
         starter_files: Dict[str, "SetStarterFiles.Entry"]
+        """Every starter file the activity should have, by path. A file not
+        named here is deleted."""
 
     class Response(BaseModel):
         actions: List[str]
+        """What was done, one line per file and per metadata, for showing to
+        the admin: `Created a.py`, `Updated a.py`, `No update to a.py`..."""
 
 
 async def get_existing(
     course_event_id: str,
     db_session: DBSessionDependency,
 ) -> Sequence[Tuple[StarterFile, StarterFileMetaData | None]]:
+    """An activity's starter files, each with its metadata or None."""
     return (
         await db_session.exec(
             select(StarterFile, StarterFileMetaData)
@@ -54,6 +64,9 @@ async def populate_starter_files(
     db_session: DBSessionDependency,
     admin_id: CourseAdminIDDependency,
 ) -> SetStarterFiles.Response:
+    """Make an activity's starter files exactly these: create, update and
+    delete to match. Workspaces already made keep the files they started
+    with. 403 unless the caller administers the activity's course."""
     await roles.require_event(db_session, admin_id, decode_uuid(request.course_event_id))
     existing = await get_existing(request.course_event_id, db_session)
 
@@ -117,6 +130,8 @@ async def get_starter_files(
     db_session: DBSessionDependency,
     admin_id: CourseAdminIDDependency,
 ) -> Dict[str, SetStarterFiles.Entry]:
+    """An activity's starter files, by path. 403 unless the caller
+    administers the activity's course."""
     await roles.require_event(db_session, admin_id, decode_uuid(course_event_id))
     existing = await get_existing(course_event_id, db_session)
 

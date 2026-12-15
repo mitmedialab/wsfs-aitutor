@@ -21,10 +21,10 @@ class Workspace(
     tablename("plural"),
     table=True,
 ):
-    """
-    A model for a workspace.
+    """One person's files and tutor conversation in one activity.
 
-    NOTE: The user_id field is a foreign key to the user that "owns" the workspace.
+    `user_id` is its owner. Who else may open it is who holds a
+    `WorkspaceSubscription` to it, which joining a shared one makes.
     """
 
     shared: bool = Field(
@@ -43,6 +43,7 @@ class Workspace(
     name: str = Field(nullable=False, description="The name of the workspace.")
 
     async def share(self, session: AsyncSession, commit=True):
+        """Share it, so others may join it. Nothing unshares a workspace."""
         self.shared = True
         Workspace.shared_cache.insert(self.id, True)
         if commit:
@@ -52,7 +53,9 @@ class Workspace(
     async def Is_Shared(
         cls, session: AsyncSession, workspace_id: ID, raise_on_not_found: bool = False
     ) -> bool:
-        """Check if a workspace is shared."""
+        """Whether a workspace is shared; False for none, unless
+        `raise_on_not_found`. A True is cached for the life of the process,
+        which is safe only because nothing unshares."""
         if cls.shared_cache.has(workspace_id):
             return cls.shared_cache.get(workspace_id)  # type: ignore
         query = select(Workspace.shared).where(Workspace.id == workspace_id)
@@ -66,6 +69,7 @@ class Workspace(
 
     @property
     def owner_id(self):
+        """`user_id`, by what it means."""
         return self.user_id
 
 
@@ -81,4 +85,5 @@ class WithWorkspaceReference(SQLModel, IsAbstractClass):
 
     @classmethod
     def MatchToWorkspace(cls):
+        """The join condition to `Workspace`."""
         return and_(cls.workspace_id == Workspace.id)

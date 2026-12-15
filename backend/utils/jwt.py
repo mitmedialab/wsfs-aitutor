@@ -15,6 +15,9 @@ public, so a token signed with it proves nothing: a deployment must set its own.
 
 
 class JWT_Config:
+    """How this server signs its own tokens: `JWT_ALGORITHM` (HS256 by
+    default) and `JWT_SECRET_KEY`."""
+
     load_dotenv()
     ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
     _secret_key: str | None = None
@@ -37,6 +40,7 @@ class JWT_Config:
 
 
 user_key = "sub"
+"""In every access and refresh token: the user's id, as a UUID string."""
 
 agent_key = "agent"
 """In an access token an agent's sign-in made (`routes/agent_login.py`), and
@@ -44,6 +48,9 @@ in no other: the id of the agent token it was made with."""
 
 
 def create_token(data: dict, expires_delta_minutes: timedelta | None = None):
+    """A token carrying `data`, signed with `JWT_Config`, expiring after
+    `expires_delta_minutes` (a `timedelta`, despite the name; 15 minutes
+    when falsy). A negative one makes a token that has already expired."""
     to_encode = data.copy()
     if expires_delta_minutes:
         expire = datetime.now(timezone.utc) + expires_delta_minutes
@@ -56,6 +63,9 @@ def create_token(data: dict, expires_delta_minutes: timedelta | None = None):
 
 
 def decode_token(token: str, secret_key: str | None = None, algorithm: str = JWT_Config.ALGORITHM, audience: Optional[str] = None, on_exception: Callable[[JWTError], None] = lambda e: None):
+    """The claims of a token this server signed, or None if it is expired,
+    forged or unreadable. `on_exception` is handed the reason, to say which
+    in a log (`routes.dependencies.get_token_claims` does)."""
     try:
         return jwt.decode(token, secret_key or JWT_Config.secret_key(), algorithms=[algorithm], audience=audience)
     except JWTError as e:

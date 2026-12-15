@@ -1,3 +1,8 @@
+"""Naming a model's table: mix in `tablename(...)`.
+
+    class Course(Factory, tablename("plural"), table=True): ...   # courses
+"""
+
 from typing import TypeAlias, overload, Literal, NamedTuple
 from uuid import uuid4
 
@@ -25,9 +30,12 @@ def tablename_mixin(*parts: str | None) -> type[WithTableName]:
 
 
 Settings: TypeAlias = Literal["plural", "uuid", "custom", "singular"]
+"""How `tablename` names a table: see its overloads."""
 
 
 def parts_from_setting(setting: Settings, name: str | None = None) -> list[str | None]:
+    """The parts a setting joins into a table name; None stands for the
+    class's name, snake_cased."""
     if setting == "plural":
         return [None, "s"]
     elif setting == "singular":
@@ -43,7 +51,7 @@ def parts_from_setting(setting: Settings, name: str | None = None) -> list[str |
 @overload
 def tablename(setting: Literal["singular"]) -> type[WithTableName]:
     """
-    Names the corresponding table (i.e. `__tablename__` property) to be the plural form of the classname (as well as 'sanitized').
+    Names the corresponding table (i.e. `__tablename__` property) to be the classname, snake_cased (as well as 'sanitized').
     """
     ...
 
@@ -51,7 +59,7 @@ def tablename(setting: Literal["singular"]) -> type[WithTableName]:
 @overload
 def tablename(setting: Literal["plural"]) -> type[WithTableName]:
     """
-    Names the corresponding table (i.e. `__tablename__` property) to be the plural form of the classname (as well as 'sanitized').
+    Names the corresponding table (i.e. `__tablename__` property) to be the classname, snake_cased, plus `s` -- or `ies` for one ending in `y` (as well as 'sanitized').
     """
     ...
 
@@ -59,7 +67,7 @@ def tablename(setting: Literal["plural"]) -> type[WithTableName]:
 @overload
 def tablename(setting: Literal["uuid"]) -> type[WithTableName]:
     """
-    Names the corresponding table (i.e. `__tablename__` property) to have a trailing UUID after the classname (as well as 'sanitized').
+    Names the corresponding table (i.e. `__tablename__` property) to have a trailing UUID after the classname (as well as 'sanitized'): a new one per call, so a table no other test shares.
     """
     ...
 
@@ -73,22 +81,27 @@ def tablename(setting: Literal["custom"], name: str) -> type[WithTableName]:
 
 
 def tablename(setting: Settings, name: str | None = None) -> type[WithTableName]:
+    """A mixin naming the model's table; see the overloads for each setting."""
     return tablename_mixin(*parts_from_setting(setting, name))
 
 
 def computed_tablename(cls: str, setting: Settings, name: str | None = None) -> str:
     """
-    Computes what a tablename will becomoe when using the `tablename` mixin.
+    Computes what a tablename will become when using the `tablename` mixin.
 
     This is useful for when you need to reference a table name before the class is defined,
     such as when defining a foreign key relationship to one's self.
 
-    But CAUTION: It is your responisbility to keep the `cls` parameter in sync with the actualy name of your file
+    But CAUTION: it is your responsibility to keep `cls` in sync with the actual name of the class.
+    A `"uuid"` setting makes a new name on every call, so it never matches the class's.
     """
     return compute_tablename(cls, parts_from_setting(setting, name))
 
 
 class ExplicitTablename(NamedTuple):
+    """A table name worked out ahead of its class, and the mixin that gives
+    the class exactly that name."""
+
     tablename: str
     mixin: type[WithTableName]
 
@@ -96,7 +109,7 @@ class ExplicitTablename(NamedTuple):
 @overload
 def explicit_tablename(cls: str, setting: Literal["singular"]) -> ExplicitTablename:
     """
-    Names the corresponding table (i.e. `__tablename__` property) to be the plural form of the classname (as well as 'sanitized').
+    Names the corresponding table (i.e. `__tablename__` property) to be the classname, snake_cased (as well as 'sanitized').
     """
     ...
 
@@ -130,6 +143,8 @@ def explicit_tablename(
 def explicit_tablename(
     cls: str, setting: Settings, name: str | None = None
 ) -> ExplicitTablename:
+    """`computed_tablename`, with a mixin that names the class's table the
+    same: a `"uuid"` name is drawn once, so the two agree."""
     parts = parts_from_setting(setting, name)
     custom = compute_tablename(cls, parts)
     return ExplicitTablename(

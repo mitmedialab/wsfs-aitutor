@@ -20,10 +20,14 @@ router = APIRouter(prefix=admin_prefix)
 class CreateCourse:
     class Request(BaseModel):
         name: str
+        """Unique across the platform."""
         error_on_duplicate: bool = False
+        """True: a name already taken is a 409. False: the course that has
+        it is answered, as if just made."""
 
     class Response(BaseModel):
         id: str
+        """The course's encoded id."""
 
 
 @router.post("/course/create", operation_id="create.course")
@@ -32,6 +36,7 @@ async def create_course(
     db: DBSessionDependency,
     user_id: PlatformAdminIDDependency,
 ) -> CreateCourse.Response:
+    """A course of this name, made unless there is one. Platform admins only."""
     name = request.name
     existing = (await Course.Get(db, lambda cls: cls.name == name)).one_or_none()
     if existing:
@@ -46,6 +51,7 @@ class ListCourses:
     class Response(BaseModel):
         class Entry(BaseModel):
             id: str
+            """The course's encoded id."""
             name: str
 
         courses: List[Entry]

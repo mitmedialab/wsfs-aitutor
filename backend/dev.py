@@ -1,3 +1,7 @@
+"""The development seed. `main.py` runs it at every start under
+`ENVIRONMENT=development`; it must stay safe to run again (see
+`__tests__/seed.py`)."""
+
 from database.models.user import User
 from database.models.course import Course
 from database.models.course_event import CourseEvent, CourseEventSlug

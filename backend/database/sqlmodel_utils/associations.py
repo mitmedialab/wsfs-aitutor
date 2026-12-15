@@ -10,8 +10,10 @@ from sqlalchemy.orm import declared_attr
 from .sanitize import snake_and_sanitize
 
 ID = UUID
+"""Every model's id type."""
 
 get_id = uuid4
+"""Makes a new id."""
 
 
 class WithID(  # pyright: ignore[reportUnsafeMultipleInheritance]
@@ -54,8 +56,13 @@ class WithTime(  # pyright: ignore[reportUnsafeMultipleInheritance]
 
 
 def compute_tablename(name: str, parts: list[str | None]) -> str:
+    """Join `parts` into a table name, each None standing for `name`
+    snake_cased. `ValueError` past Postgres's 63 characters.
+
+    `[None, "s"]` of a name ending in `y` gives `ies`
+    (`test_a_class_ending_in_y_names_a_plural_table_ending_in_ies`).
+    """
     name = snake_and_sanitize(name)
-    # hack for plural table names with class names ending in 'y'
     if len(parts) >= 2 and parts[0] is None and parts[1] == "s" and name[-1] == "y":
         name = name[:-1] + "ie"
     joined = "".join(
@@ -89,6 +96,7 @@ class WithTableName(  # pyright: ignore[reportUnsafeMultipleInheritance]
 
     @classmethod
     def Get_Tablename(cls) -> str:
+        """The model's table name."""
         return (
             cls.__tablename__
         )  # pyright: ignore[reportUnknownMemberType, reportReturnType, reportUnknownVariableType]
@@ -112,6 +120,7 @@ def get_tablename(table: type[TWithTablename | TWithTableNameAndID]):
 
 
 OnDelete: TypeAlias = Literal["CASCADE", "SET NULL", "RESTRICT"]
+"""What happens to a row when the row its foreign key points at is deleted."""
 
 
 def ForeignKeyField(
@@ -122,10 +131,16 @@ def ForeignKeyField(
     description: str | None = None,
     ondelete: OnDelete | None = "CASCADE",
 ) -> Any:
-    """Creates a foreign key field for the given table.
+    """A column holding the id of a row of `table` (a model, or a table's name).
 
-    Note: It is critical that consumers of this function explicitly type the property as `ID`
-    to ensure correct typing and behavior with SQLModel/SQLAlchemy.
+    Indexed and not nullable unless told otherwise. A deleted parent takes
+    the row with it (`CASCADE`) unless `ondelete` says otherwise; `SET NULL`
+    needs `nullable=True` (`ValueError` without).
+
+    Type the attribute as `ID` (`ID | None` when nullable): the annotation,
+    not this function, is what SQLModel gives the column its type from.
+
+        course_id: ID = ForeignKeyField(Course)
     """
 
     if isinstance(table, str):

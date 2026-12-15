@@ -9,9 +9,8 @@ from typing import Optional
 
 
 class Course(Factory, tablename("plural"), table=True):
-    """
-    A model for a course.
-    """
+    """A course: people are enrolled in it (`CourseEnrollment`) and its
+    activities are `CourseEvent`s. Its name is unique."""
 
     name: str = Field(
         unique=True,
@@ -22,10 +21,8 @@ class Course(Factory, tablename("plural"), table=True):
 
     description: Optional[str] = Field(description="A description of the course.")
 
-    # documents: list["Document"] = Relationship(back_populates="course")
-    """All documents associated with a given course."""
-
     def description_or_default(self) -> str:
+        """The description, or a stock sentence naming the course."""
         return (
             self.description
             if self.description is not None
@@ -45,4 +42,5 @@ class WithCourseReference(SQLModel, IsAbstractClass):
 
     @classmethod
     def MatchToCourse(cls):
+        """The join condition to `Course`: `.join(Course, X.MatchToCourse())`."""
         return and_(cls.course_id == Course.id)

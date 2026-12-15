@@ -1,3 +1,5 @@
+"""`/user/info`: who is signed in."""
+
 from conftest import TestClient, TestSession
 from routes.__tests__.fixture import get_url_to_route_method, add_user_and_get_auth_header
 from database.sqlmodel_utils.management import create_tables_for_models
@@ -16,6 +18,8 @@ async def test_user_authorization(
         test_client: TestClient,
         test_session: TestSession,
 ):
+    """A token outlives its account: the route, not the token check, finds
+    the account gone, and answers 400."""
     await create_tables_for_models(test_session, User)
 
     user, header = await add_user_and_get_auth_header(test_session, uuid4().hex)

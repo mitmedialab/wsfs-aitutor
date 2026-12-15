@@ -1,3 +1,6 @@
+"""Where the database is: `DB_USER`, `DB_PASSWORD`, `DB_HOST` (`host:port`)
+and `DB_NAME`."""
+
 import os
 from dotenv import load_dotenv
 from typing import Protocol, Union, Literal
@@ -11,7 +14,7 @@ class Config(Protocol):
 
 
 class LocalConnectionConfig:
-    """Configuration class for local database connection."""
+    """The defaults: the development stack's database on `localhost:5556`."""
 
     DB_USER: str = "postgres"
     DB_PASSWORD: str = "postgres"
@@ -20,7 +23,8 @@ class LocalConnectionConfig:
 
 
 class ConfigFromEnvironment:
-    """Configuration class for database connection from environment variables."""
+    """The `DB_*` environment variables (and `.env`), each defaulting to
+    `LocalConnectionConfig`'s. Read once, when this module is imported."""
     load_dotenv()
 
     DB_USER = os.getenv("DB_USER", LocalConnectionConfig.DB_USER)
@@ -30,7 +34,7 @@ class ConfigFromEnvironment:
 
 
 class CustomConfig:
-    """Custom configuration class for database connection."""
+    """A connection given in code, as a test gives one."""
     DB_USER: str
     DB_PASSWORD: str
     DB_HOST: str
@@ -44,8 +48,10 @@ class CustomConfig:
 
 
 PostgresAddOn = Union[Literal['asyncpg'], Literal['psycopg'], None]
+"""The driver in a SQLAlchemy url; None for SQLAlchemy's default."""
 
 
 def config_to_url(config: Config, addon: PostgresAddOn = 'asyncpg') -> str:
+    """A SQLAlchemy url, password and all: never log it as it is."""
     driver = '' if addon is None else f'+{addon}'
     return f"postgresql{driver}://{config.DB_USER}:{config.DB_PASSWORD}@{config.DB_HOST}/{config.DB_NAME}"

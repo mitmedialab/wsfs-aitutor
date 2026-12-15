@@ -118,6 +118,13 @@ async def agent_login(
     authorization: Annotated[str | None, Header()] = None,
     x_agent_email: Annotated[str | None, Header()] = None,
 ) -> AccessToken.Response:
+    """Sign in as the account `X-Agent-Email` names, with the agent token in
+    `Authorization: Agent <token>`. Answers an access token, and leaves no
+    refresh cookie.
+
+    404 unless the deployment sets `AGENT_LOGIN=1`. Every refusal is the same
+    401; the log says which it was. See the module's docstring.
+    """
     if not enabled():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
 

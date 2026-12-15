@@ -1,3 +1,10 @@
+"""What a route asks FastAPI for: a database session, and who is calling
+and whether they may.
+
+Each `...Dependency` is an `Annotated` type: a route parameter typed with one
+receives its value, or the request is refused before the route runs.
+"""
+
 from utils.jwt import agent_key, decode_token, user_key
 from utils.time import now
 from database.models.agent_token import AgentToken
@@ -21,9 +28,14 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-# A dependency for retrieving an (async) database session.
-# This type alias is used to inject a database session into path operation functions.
 DBSessionDependency = Annotated[AsyncSession, Depends(db.session_dependency)]
+"""A session for the route's own work, closed after the response is sent.
+
+Held for the whole request, streaming included: a route that waits on
+something slow should open its own with `db.session()` instead (see
+`authorize_workspace_access`). One per request: every dependency that asks
+for it gets the same session.
+"""
 
 token_prefix = "Bearer "
 
@@ -87,6 +99,11 @@ TokenClaimsDependency = Annotated[dict, Depends(get_token_claims)]
 
 
 async def get_user_from_token(request: Request, claims: TokenClaimsDependency):
+    """The user the access token names, or a 401. An agent's session is also
+    refused once the agent token it was made with no longer stands.
+
+    The user is not looked up: a token for an account since deleted passes.
+    """
     user_id = claims.get(user_key)
     if user_id is None:
         raise refused(request, "token carries no subject", "User not found")
@@ -119,12 +136,12 @@ async def agent_token_stands(id: str) -> bool:
         return held is not None and held.live(now())
 
 
-# A dependency to extract the current user from the auth token.
-# This type alias is used to inject the current user into path operation functions.
 UserIDDependency = Annotated[ID, Depends(get_user_from_token)]
+"""The signed-in user's id, from `Authorization: Bearer`; else a 401."""
 
 
 async def verify_platform_admin(user_id: UserIDDependency, db_session: DBSessionDependency):
+    """The caller's id if they are a platform admin; else a 403."""
     if not await roles.is_platform_admin(db_session, user_id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -138,6 +155,7 @@ PlatformAdminIDDependency = Annotated[ID, Depends(verify_platform_admin)]
 
 
 async def verify_admin_page_user(user_id: UserIDDependency, db_session: DBSessionDependency):
+    """The caller's id if the admin page has anything for them; else a 403."""
     if not await roles.may_use_admin(db_session, user_id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -221,6 +239,6 @@ async def authorize_workspace_access(
     return user_id
 
 
-# A dependency that resolves to the current user only if they may reach the
-# workspace named in the request path.
 WorkspaceUserIDDependency = Annotated[ID, Depends(authorize_workspace_access)]
+"""The signed-in user's id, if they are in the workspace the path's
+`{workspace_id}` names; else a 401 or 403."""

@@ -1,3 +1,6 @@
+"""Copying an activity: what the copy takes with it, where it may go, and
+what is refused."""
+
 from conftest import TestSession, TestClient, TestAdminHeader, TestCourse
 from database.models.course import Course
 from database.models.course_event import (

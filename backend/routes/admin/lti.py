@@ -31,15 +31,22 @@ class LtiTool(BaseModel):
 
 
 class LtiPlatformEntry(BaseModel):
+    """A registered LMS, as the admin page shows and edits it. Fields are
+    those of `lti.models.LtiPlatform`; blanks are refused (422)."""
+
     id: str | None = None
     """Absent to register a new platform; present to change one."""
     name: str
     issuer: str
     client_id: str
     auth_url: str
+    """Must be https, except in development."""
     jwks_url: str
+    """Must be https, except in development."""
     deployments: list[str]
+    """Its deployment ids: at least one. Saving replaces them all."""
     trust_email: bool = False
+    """See `LtiPlatform.trust_email`."""
 
     @field_validator("name", "issuer", "client_id", "auth_url", "jwks_url")
     @classmethod
@@ -69,22 +76,28 @@ class LtiPlatformEntry(BaseModel):
 
 
 class LtiContextEntry(BaseModel):
+    """A course in an LMS that has launched this tool (`LtiContext`)."""
+
     id: str
     platform_id: str
     platform: str
     """The platform's name."""
     deployment_id: str
     context_id: str
+    """The course's id in the LMS."""
     title: str | None
     label: str | None
     course_id: str | None
+    """The course here it is connected to; null until an admin connects it."""
     last_launch_at: datetime
 
 
 class LtiOverview(BaseModel):
     tool: LtiTool
     platforms: list[LtiPlatformEntry]
+    """By name."""
     contexts: list[LtiContextEntry]
+    """Most recently launched first."""
 
 
 class ConnectContext(BaseModel):
@@ -95,6 +108,8 @@ class ConnectContext(BaseModel):
 
 @router.get("", operation_id="admin.lti")
 async def overview(db_session: DBSessionDependency, user_id: PlatformAdminIDDependency) -> LtiOverview:
+    """Everything the LTI panel shows: this tool's addresses, the platforms
+    registered, and the LMS courses that have launched it."""
     platforms = (await db_session.exec(select(LtiPlatform).order_by(col(LtiPlatform.name)))).all()
     deployments: dict = {}
     for row in (await db_session.exec(select(LtiDeployment))).all():
@@ -155,7 +170,11 @@ async def _in_use(db_session: DBSessionDependency, platform_id: ID) -> bool:
 async def save_platform(
     body: LtiPlatformEntry, db_session: DBSessionDependency, user_id: PlatformAdminIDDependency
 ) -> LtiPlatformEntry:
-    """Register a platform, or change one (with `id`)."""
+    """Register a platform, or change one (with `id`); answers it with its id.
+
+    409 if another platform has the same issuer and client id, or if this
+    one's would change after people or courses have launched from it.
+    """
     clash = (
         await db_session.exec(
             select(LtiPlatform.id)

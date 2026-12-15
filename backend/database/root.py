@@ -19,6 +19,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
 extensions = ["vector"]
+"""Postgres extensions made sure of on the first session."""
 
 POOL_SIZE = 10
 """Connections kept open and reused."""
@@ -55,6 +56,12 @@ extension_commands = [
 
 
 class Database:
+    """One Postgres database: its engine, and sessions on it.
+
+    `connect` once (the app's lifespan does), then open sessions with
+    `session()`, or have a route given one with `DBSessionDependency`.
+    """
+
     engine: AsyncEngine
     sessionmaker: async_sessionmaker[AsyncSession]
     sessionmaker_no_expire: async_sessionmaker[AsyncSession]
@@ -80,6 +87,16 @@ class Database:
         max_overflow=MAX_OVERFLOW,
         null_pool=False,
     ):
+        """Make the engine and session makers. Connections are opened only as
+        sessions need them. A second call does nothing.
+
+        `config`: where to connect; by default `DB_*` from the environment,
+        as read when `database.config` was imported. `expire_on_commit`:
+        whether committing expires what sessions hold (off by default, so
+        attributes stay readable after a commit). `null_pool`: open a
+        connection per checkout and close it after, as the tests do. A pooled
+        engine must total `CAPACITY`, or `ValueError`.
+        """
         if self.__connected:
             return  # Should raise error? Or log? Currently helpful for testing, where the connection is made in a fixture
         if not null_pool and pool_size + max_overflow != CAPACITY:
@@ -122,9 +139,12 @@ class Database:
         self.__connected = True
 
     async def disconnect(self):
+        """Close every pooled connection."""
         await self.engine.dispose()
 
     def sync_session(self, autoconnect=True) -> Session:
+        """A synchronous session on the same database, for code that can't
+        await. Close it, or use it in a `with`."""
         if not self.__connected and autoconnect:
             self.connect()
         return Session(self.engine.sync_engine)
@@ -133,8 +153,12 @@ class Database:
     async def session(
         self, autoconnect=True, *, force_no_expire_on_commit=False
     ) -> AsyncGenerator[AsyncSession, None]:
-        """
-        Returns an async session. If autoconnect is True, the database will be connected if it is not already connected (using a configuration retrieved from environment variables).
+        """A session, as `async with db.session() as session:`.
+
+        Connects first if need be and `autoconnect`. An exception inside the
+        block rolls back; leaving it closes the session, and what was not
+        committed is lost. `force_no_expire_on_commit`: keep attributes
+        readable after a commit even if `connect` said otherwise.
         """
         if not self.__connected and autoconnect:
             self.connect()
@@ -160,10 +184,11 @@ class Database:
     async def session_dependency(
         self, autoconnect=True
     ) -> AsyncGenerator[AsyncSession, None]:
-        """
-        Session dependency for FastAPI.
-        The only difference from `self.session(...)` (beyond logging) is that this function is not decorated as `asynccontextmanager`, since FastAPI wants/needs to do that for us.
-        @see https://github.com/tiangolo/fastapi/discussions/9054
+        """`session()`, as a FastAPI dependency (`DBSessionDependency`).
+
+        Not decorated as an `asynccontextmanager`, since FastAPI does that
+        itself (https://github.com/tiangolo/fastapi/discussions/9054). Prints
+        the pool's status before and after every request.
         """
         print(f"Before session checkout: {self.pool_status()}")
         async with self.session(autoconnect=autoconnect) as session:
@@ -171,13 +196,16 @@ class Database:
         print(f"After session checkout: {self.pool_status()}")
 
     def pool_status(self):
-        # if engine exists
+        """The pool's own one-line summary; None before `connect`."""
         if hasattr(self, "engine"):
             return self.engine.pool.status()
 
 
 db = Database()
+"""The app's one database. See the module's docstring."""
 
 
 def create_all_registered_tables_sync(database: Database):
+    """Create every registered table that doesn't exist yet. Not how the app's
+    tables are made: that is alembic's migrations."""
     SQLModel.metadata.create_all(database.engine.sync_engine)

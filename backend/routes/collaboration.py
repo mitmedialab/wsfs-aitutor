@@ -39,7 +39,10 @@ router = APIRouter(prefix="/collaboration")
 
 
 class CollaborationToken(BaseModel):
+    """Which service carries rooms here, and what its browser client needs."""
+
     provider: Kind
+    """The service this deployment uses (`COLLABORATION`)."""
     token: str | None = None
     """Liveblocks: the token for this person in this room."""
     client_token: dict[str, Any] | None = None
@@ -100,6 +103,9 @@ async def may_enter_all(user_id: UUID, rooms: Collection[str]) -> None:
 async def collaboration_token(
     user_id: UserIDDependency, room: str | None = None
 ) -> CollaborationToken:
+    """Which service this deployment uses and, with `room` (an entry's id),
+    what the browser needs to join that room. 403 unless the room is an
+    entry in a workspace the caller is in."""
     kind = chosen()
     if room is None:
         async with db.session() as session:
@@ -114,6 +120,7 @@ async def collaboration_token(
 
 
 def _local() -> Local:
+    """This backend's own rooms, or a 404 when another service keeps them."""
     service = get_backend().keeper.collaboration
     if not isinstance(service, Local):
         raise HTTPException(
@@ -128,6 +135,7 @@ def _encoded(data: bytes) -> str:
 
 
 def _decoded(text: str) -> bytes:
+    """Base64 from a client, or a 422."""
     try:
         return base64.b64decode(text, validate=True)
     except (binascii.Error, ValueError):
@@ -148,6 +156,7 @@ async def room_read(
 
 class RoomSent(RoomUpdate):
     room: str
+    """The room: an entry's id."""
 
 
 @router.post("/rooms", operation_id="collaboration.room.send")

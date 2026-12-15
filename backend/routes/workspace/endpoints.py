@@ -1,3 +1,11 @@
+"""A person's workspaces: opening one, making one, sharing one, and joining
+somebody else's.
+
+Ids travel base58-encoded (`utils.base58`). A user reaches a workspace
+through a `WorkspaceSubscription`: its owner holds one from the start, and
+joining a shared workspace makes another.
+"""
+
 from database.models.course import Course
 from database.models.course_enrollment import CourseEnrollment
 from database.models.course_event import CourseEvent, CourseEventSlug, WorkspaceConfig
@@ -79,17 +87,32 @@ def tutor_settings_for(forced: str | None = None) -> TutorSettings:
 class GetWorkspace:
     class Request(BaseModel):
         workspace_id: str
+        """The workspace's encoded id."""
 
     class Response(BaseModel):
+        """A workspace, as one subscriber sees it."""
+
         shared: bool
+        """Whether its owner has shared it, so others may join."""
         peer_to_peer: bool
+        """Whether its activity lets students join one another's workspaces
+        (`CourseEvent.peer_to_peer`)."""
         public: str
+        """The workspace's encoded id, the same for everybody in it."""
         private: str
+        """The caller's subscription to it, encoded: one per person in it."""
         name: str
         is_owner: bool
+        """Whether the caller owns it."""
         config: WorkspaceConfig
+        """Its activity's settings, or the defaults when none are set."""
         user_id: str
+        """The owner's encoded id, except from `/workspace/subscribe`, which
+        answers with the subscriber's."""
         readonly_filesystem: bool
+        """Whether the owner has made the files read-only for everybody else
+        (`Workspace.force_readonly_for_others`). The same value whoever asks,
+        the owner included."""
 
 
 @router.get("/", operation_id="workspace.get")
@@ -99,6 +122,10 @@ async def get_workspace(
     db_session: DBSessionDependency,
     user_id: UserIDDependency,
 ) -> GetWorkspace.Response:
+    """A workspace the caller is subscribed to.
+
+    403 if they are not, or if it does not exist: the two are not told apart.
+    """
     query = (
         select(Workspace, WorkspaceSubscription.id)
         .join(
@@ -151,6 +178,7 @@ async def get_workspace(
 class CreateWorkspace:
     class Request(BaseModel):
         course_event_id: str
+        """The activity's encoded id."""
         name: str
 
     class Response(GetWorkspace.Response):
@@ -163,6 +191,14 @@ async def create_workspace(
     db_session: DBSessionDependency,
     user_id: UserIDDependency,
 ) -> CreateWorkspace.Response:
+    """A new workspace for the caller in an activity of a course they are
+    enrolled in, and their subscription to it.
+
+    403 unless they are enrolled in the activity's course. Neither the
+    activity's date nor its access blocks are checked here (see the TODOs).
+    Nothing stops a second workspace in the same activity; `/workspace/default`
+    opens the first it finds.
+    """
     # TODO: For extra security
     # - Check if the course event is in the future (which is not allowed unless the user has elevated permissions)
     course_event_id = decode_uuid(request.course_event_id)
@@ -239,6 +275,7 @@ async def create_workspace(
 class SubscribeToWorkspace:
     class Request(BaseModel):
         workspace_id: str
+        """The shared workspace's encoded id."""
 
     class Response(GetWorkspace.Response):
         pass
@@ -250,6 +287,17 @@ async def subscribe_to_workspace(
     db_session: DBSessionDependency,
     user_id: UserIDDependency,
 ) -> SubscribeToWorkspace.Response:
+    """Join somebody else's shared workspace. Joining twice is harmless.
+
+    Refused with 400 when the workspace is the caller's own or is not shared,
+    and when a student would join another student's workspace in an activity
+    that is not peer-to-peer. "Student" is relative to the workspace's course
+    (`routes.roles.is_student_in`): staff there, and platform admins, may
+    join any shared workspace in it. 404 if there is no such workspace.
+
+    Enrolment in the course is not checked: whoever has a shared link may
+    join, within those rules. See `test_who_may_join_a_shared_workspace`.
+    """
     # TODO: For extra security
     # - Check if the workspace belongs to a course event in the future (which would not be allowed unless the user has elevated permissions)
     workspace_id = decode_uuid(request.workspace_id)
@@ -328,6 +376,7 @@ async def subscribe_to_workspace(
 class ShareWorkspace:
     class Request(BaseModel):
         workspace_id: str
+        """The workspace's encoded id."""
 
 
 @router.post(
@@ -338,6 +387,9 @@ async def share_workspace(
     db_session: DBSessionDependency,
     user_id: UserIDDependency,
 ):
+    """Share a workspace, so others may join it with `/workspace/subscribe`.
+    Sharing is never undone. 404 if there is no such workspace.
+    """
     workspace_id = decode_uuid(request.workspace_id)
     if not await Workspace.Is_Shared(db_session, workspace_id):
         workspace = (
@@ -357,6 +409,11 @@ class DefaultWorkspaceForCourseEvent:
         slug_or_course_event_id: str,
         db_session: AsyncSession,
     ):
+        """The course event a slug names, or else the one an encoded id names.
+
+        A slug wins over an id that happens to spell the same. 404 when it is
+        neither; an id is not checked to exist.
+        """
         from_slug = await CourseEventSlug.Try_Get_Single(
             db_session, lambda cls: cls.slug == slug_or_course_event_id
         )
@@ -372,9 +429,13 @@ class DefaultWorkspaceForCourseEvent:
 
     class Response(BaseModel):
         class StarterFile(BaseModel):
+            """A file every new workspace in the activity starts with."""
+
             path: str
             content: str
             metadata: str | None
+            """Whatever the instructor attached to the file, as text; null for
+            nothing."""
 
             @classmethod
             async def FromQuery(
@@ -382,6 +443,7 @@ class DefaultWorkspaceForCourseEvent:
                 course_event_id: UUID,
                 db_session: AsyncSession,
             ):
+                """The activity's starter files, each with its metadata."""
                 starter_files = (
                     await db_session.exec(
                         select(StarterFile, StarterFileMetaData)
@@ -405,22 +467,28 @@ class DefaultWorkspaceForCourseEvent:
                 ]
 
         workspace_id: str
+        """The workspace's encoded id."""
         raw_workspace_id: UUID
-        course_name: str  # TODO
+        """The same id, as a UUID."""
+        course_name: str
         course_event_name: str
         workspace: GetWorkspace.Response
         new: bool
+        """Whether this request made the workspace. A new one has no files
+        yet: the client places `starter_files` in it."""
         starter_files: list["DefaultWorkspaceForCourseEvent.Response.StarterFile"]
         course_event_description: str
+        """The activity's description, which the tutor is given as its
+        instructions."""
         encoded_user_id: str
+        """The workspace owner's encoded id."""
 
         model: str | None = None
-        """Which model answers questions in this workspace, or null for none.
+        """Which model answers questions in this workspace: the configured
+        one, or the one the request's `model` forced.
 
-        NULL IS NOT A DEFAULT, it is "this sitting was not given one" -- the
-        tutor then answers with whatever it answers with, exactly as it did
-        before a workspace could name a model. See `tutor_settings_for`, which
-        is the one place that decides.
+        Nullable in the schema, but `tutor_settings_for`, the one place that
+        decides, always names a model.
         """
 
         thinking: list[str] | None = None
@@ -542,10 +610,14 @@ async def get_course_event_default(
 
 class DefaultWorkspaceForCourseEventOfUser:
     class Response(DefaultWorkspaceForCourseEvent.Response):
+        """`/workspace/default`'s answer, for somebody else's workspace."""
+
         email: str | None = None
-        """email should only be None if this user is the owner"""
+        """The owner's email; null when the caller is the owner."""
 
         readonly: bool = False
+        """Whether the owner has made the files read-only for others. Always
+        false when the caller is the owner."""
 
         @classmethod
         def FromDefaultWorkspace(
@@ -581,7 +653,12 @@ async def get_course_event_default_for_owner(
     user_id: UserIDDependency,
     model: str | None = None,
 ) -> DefaultWorkspaceForCourseEventOfUser.Response:
-    """Access the default workspace of another user you subscribed to.
+    """`owner`'s workspace in an activity, joined if the caller is not in it yet.
+
+    `owner` is an encoded user id; when it is the caller's own, this is
+    `/workspace/default`. Otherwise the caller joins the owner's workspace by
+    the rules of `/workspace/subscribe`, which may refuse (400). 404 if the
+    owner has no workspace in the activity.
 
     `model` forces which model answers, exactly as it does on the route above
     -- and it is handed on to both of the calls below, so that looking at
@@ -640,7 +717,10 @@ async def get_course_event_default_for_owner(
 class SetWorkspaceReadonly:
     class Request(BaseModel):
         workspace_id: str
+        """The workspace's encoded id."""
         readonly: bool
+        """True: others in the workspace may read its files but not change
+        them. The owner may always change them."""
 
 
 @router.post("/set-readonly", operation_id="workspace.set_readonly")
@@ -649,6 +729,8 @@ async def set_workspace_readonly(
     db_session: DBSessionDependency,
     user_id: UserIDDependency,
 ):
+    """Make a workspace's files read-only, or writable again, for everybody
+    but its owner. 403 unless the caller owns it; 404 if there is none."""
     workspace_id = decode_uuid(request.workspace_id)
     workspace = (
         await Workspace.Get(db_session, lambda cls: cls.id == workspace_id)
@@ -668,13 +750,19 @@ async def set_workspace_readonly(
 
 class Subscribed:
     class Workspace(BaseModel):
+        """One workspace the caller is in."""
+
         owner_email: str
         is_owner: bool
+        """Whether the caller owns it."""
         owner_encoded_id: str
         course_event_slug: str
+        """Its activity's slug: with `owner_encoded_id`, what
+        `/workspace/default/owner` opens it by."""
 
     class Response(BaseModel):
-        byCourse: dict[str, list["Subscribed.Workspace"]]  # keyed by course name
+        byCourse: dict[str, list["Subscribed.Workspace"]]
+        """Keyed by course name; each list by owner's email."""
 
 
 @router.get("/subscribed", operation_id="workspace.subscribed")
@@ -682,7 +770,8 @@ async def get_subscribed_workspaces(
     user_id: UserIDDependency,
     db_session: DBSessionDependency,
 ) -> Subscribed.Response:
-    """Every workspace this user may move to from here."""
+    """Every workspace this user may move to from here: their own and those
+    they have joined. A workspace whose activity has no slug is left out."""
     rows = (
         await db_session.exec(
             select(

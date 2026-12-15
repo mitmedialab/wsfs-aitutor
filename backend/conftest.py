@@ -1,5 +1,17 @@
-from cgi import test
-from re import T
+"""The fixtures every backend test can ask for, by parameter name.
+
+The database is the test stack's own Postgres (`cli/test.sh`), with no
+migrations run on it: each fixture makes the tables it needs with
+`create_tables_for_models`, and so must a test for any other table it uses.
+
+Rows a fixture makes outlive the test: each teardown calls `delete` but
+never commits it. Every name and email is made unique, so tests don't
+collide.
+
+The `Test...` names beside the fixtures are for annotating a test's
+parameters: `test_course: TestCourse`.
+"""
+
 from database.root import db, Database
 from database.sqlmodel_utils.management import create_tables_for_models, ModelTracker
 from database.models.user import User
@@ -24,11 +36,14 @@ from typing import Tuple
 
 monkeypatch = MonkeyPatch()
 
+# Environment variables a deployment must set may be missing under test.
 set_test_override(True)
 
 
 @fixture(scope="session")
 async def test_db():
+    """The app's own `db`, connected once for the whole run and without a
+    pool, so a connection never outlives the event loop that opened it."""
     echo = False  # can set to True for debugging
     null_pool = True  # necessary to ensure tests can be ran async
     db.connect(echo=echo, null_pool=null_pool)
@@ -38,6 +53,8 @@ async def test_db():
 
 @fixture(scope="function")
 async def test_session(test_db: Database):
+    """A session of the test's own. What it commits is seen by the routes,
+    which use sessions of their own."""
     async with test_db.session() as session:
         yield session
 
@@ -47,6 +64,11 @@ TestSession = AsyncSession
 
 @fixture(scope="session")
 async def test_client():
+    """An HTTP client calling `main.app` in-process, at `http://test`.
+
+    The app's lifespan does not run, so nothing it does at startup is done.
+    An exception a route raises reaches the test rather than becoming a 500.
+    """
     os.environ.setdefault("ENVIRONMENT", "test")
     from main import app
 
@@ -64,6 +86,7 @@ TestClient = AsyncClient
 
 @fixture(scope="function")
 async def test_model_tracker(test_session: TestSession):
+    """A `ModelTracker` the other fixtures add what they make to."""
     yield ModelTracker(test_session)
 
 
@@ -72,6 +95,8 @@ TestModelTracker = ModelTracker
 
 @fixture(scope="function")
 async def test_student(test_session: TestSession, test_model_tracker: TestModelTracker):
+    """A new user who is not a platform admin and is enrolled nowhere. Their
+    email is a random string, not an address."""
     await create_tables_for_models(test_session, User)
     user = await User(email=encode_uuid(uuid.uuid4())).create(
         test_session
@@ -86,6 +111,7 @@ TestStudent = User
 
 @fixture(scope="function")
 async def test_admin(test_session: TestSession):
+    """A new platform admin, enrolled nowhere."""
     await create_tables_for_models(test_session, User)
     user = await User(email=encode_uuid(uuid.uuid4()), platform_admin=True).create(
         test_session
@@ -99,6 +125,7 @@ TestAdmin = User
 
 @fixture(scope="function")
 async def test_course(test_session: TestSession, test_model_tracker: TestModelTracker):
+    """A new course with nobody enrolled."""
     await create_tables_for_models(test_session, Course)
     course = await Course(
         name=f"Test Course{encode_uuid(uuid.uuid4())}", description=""
@@ -117,6 +144,8 @@ async def test_course_event(
     test_course: TestCourse,
     test_model_tracker: TestModelTracker,
 ):
+    """A new activity in `test_course`, dated now (so open to students), not
+    peer-to-peer, with no slug, settings or starter files."""
     await create_tables_for_models(test_session, CourseEvent)
     course_event = await CourseEvent(
         name=f"Test Course Event{encode_uuid(uuid.uuid4())}",
@@ -139,6 +168,12 @@ async def test_workspace(
     test_course_event: TestCourseEvent,
     test_model_tracker: TestModelTracker,
 ):
+    """`test_student`'s workspace in `test_course_event`, not shared.
+
+    No `WorkspaceSubscription` is made, so routes that check one (most
+    under `/workspace` and `/wsfs`) refuse even its owner until the test
+    makes it. `test_student` is not enrolled in the course either.
+    """
     await create_tables_for_models(test_session, Workspace)
     workspace = await Workspace(
         name=f"Test Workspace{encode_uuid(uuid.uuid4())}",
@@ -155,11 +190,14 @@ TestWorkspace = Workspace
 
 @fixture(scope="function")
 async def test_admin_token(test_admin: TestAdmin):
+    """An access token for `test_admin`."""
     yield create_access_token(test_admin.id)
 
 
 @fixture(scope="function")
 async def test_admin_header(test_admin_token: str):
+    """`test_admin`'s `Authorization` header, as a `(name, value)` pair:
+    pass `headers=[test_admin_header]`."""
     yield ("Authorization", f"Bearer {test_admin_token}")
 
 
@@ -168,11 +206,14 @@ TestAdminHeader = Tuple[str, str]
 
 @fixture(scope="function")
 async def test_student_token(test_student: TestStudent):
+    """An access token for `test_student`."""
     yield create_access_token(test_student.id)
 
 
 @fixture(scope="function")
 async def test_student_header(test_student_token: str):
+    """`test_student`'s `Authorization` header, as a `(name, value)` pair:
+    pass `headers=[test_student_header]`."""
     yield ("Authorization", f"Bearer {test_student_token}")
 
 

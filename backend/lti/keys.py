@@ -58,6 +58,7 @@ def public_jwk(private_pem: str) -> dict[str, str]:
 
 
 def new_private_pem() -> str:
+    """A new 2048-bit RSA private key, as unencrypted PKCS#8 PEM."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     return key.private_bytes(
         serialization.Encoding.PEM,
@@ -92,6 +93,8 @@ async def tool_private_pem(session: AsyncSession) -> str:
 
 
 async def tool_jwks(session: AsyncSession) -> dict[str, list[dict[str, str]]]:
+    """This tool's public key set, as `/lti/jwks.json` serves it. May make
+    and commit the key (`tool_private_pem`)."""
     return {"keys": [public_jwk(await tool_private_pem(session))]}
 
 

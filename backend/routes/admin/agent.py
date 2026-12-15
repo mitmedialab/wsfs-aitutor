@@ -39,14 +39,19 @@ should not work forever."""
 
 
 class AgentTokenEntry(BaseModel):
+    """An agent token as the admin page lists it: never the token itself."""
+
     id: str
+    """Its encoded id: what `/admin/agent/token/revoke` takes."""
     name: str
     issued_by: str
     """The issuing admin's email."""
     created_at: datetime
     expires_at: datetime
     revoked_at: datetime | None
+    """When it was revoked; null while it stands."""
     last_used_at: datetime | None
+    """Its last sign-in; null if it has made none."""
 
 
 class AgentTokens(BaseModel):
@@ -71,6 +76,7 @@ class IssuedAgentToken(BaseModel):
 
 class RevokeAgentToken(BaseModel):
     id: str
+    """The token's encoded id, from its entry (not the token itself)."""
 
 
 def _entry(token: AgentToken, issuer: str) -> AgentTokenEntry:
@@ -87,6 +93,7 @@ def _entry(token: AgentToken, issuer: str) -> AgentTokenEntry:
 
 @router.get("/tokens", operation_id="admin.agent.tokens")
 async def agent_tokens(db: DBSessionDependency, user_id: PlatformAdminIDDependency) -> AgentTokens:
+    """Every agent token ever issued, revoked and expired ones too."""
     rows = (
         await db.exec(
             select(AgentToken, User.email)
@@ -101,6 +108,7 @@ async def agent_tokens(db: DBSessionDependency, user_id: PlatformAdminIDDependen
 async def issue_agent_token(
     request: IssueAgentToken, db: DBSessionDependency, user_id: PlatformAdminIDDependency
 ) -> IssuedAgentToken:
+    """A new agent token, shown in this answer and never again."""
     issuer = await User.Get_Email(db, user_id)
     token = mint()
     row = AgentToken(

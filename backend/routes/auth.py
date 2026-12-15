@@ -1,3 +1,16 @@
+"""Signing in: the providers' redirects and callbacks, renewing an access
+token, and logging out.
+
+A SESSION IS TWO TOKENS. A sign-in sets a week-long refresh token in an
+`HttpOnly` cookie (`refresh_token`). The page trades it at
+`/login/access_token` for a 15-minute access token, which every other route
+takes as `Authorization: Bearer`. Logging out bumps the user's
+`refresh_token_version`, which ends every refresh token they hold.
+
+EVERY PROVIDER SIGNS IN ONLY PEOPLE WHO HAVE AN ACCOUNT. An admin makes
+accounts; a provider's email is lowercased and matched exactly.
+"""
+
 from database.models.auth import AfterAuthRedirect
 from utils.jwt import agent_key, create_token, decode_token
 from routes.dependencies import DBSessionDependency, UserIDDependency, refuse_agent_sessions
@@ -35,6 +48,8 @@ from jose import ExpiredSignatureError, JWTError, jwt
 load_dotenv()
 
 base_uri = os.getenv("URL_BASE", "http://localhost:8001")
+"""Where browsers reach the app (`URL_BASE`): callbacks are built on it, and
+a sign-in lands back on it."""
 login_page = base_uri + "/login"
 
 refresh_token_cookie_key = "refresh_token"
@@ -56,6 +71,8 @@ def get_refresh_token(
     user_id: ID,
     version: int,
 ):
+    """A refresh token for this user, good for a week while `version` is
+    still their `refresh_token_version`."""
     return create_token(
         {user_id_in_token_key: str(user_id), version_in_token_key: version},
         refresh_token_expiration,
@@ -63,6 +80,10 @@ def get_refresh_token(
 
 
 def set_refresh_token_cookie(response: Response, user_id: ID, version: int):
+    """Sign the browser in: the refresh cookie every sign-in leaves.
+
+    `Secure`, so browsers drop it over plain http anywhere but `localhost`.
+    """
     response.set_cookie(
         key=refresh_token_cookie_key,
         value=get_refresh_token(user_id, version),
@@ -83,6 +104,9 @@ def b64url_decode_to_str(data: str) -> str | None:
 
 
 async def create_state(db_session: AsyncSession, route: Optional[str]) -> str:
+    """A fresh OAuth `state`, remembering `route` (base64url) as where the
+    sign-in should land. A `route` that does not decode is dropped, and the
+    sign-in lands on the home page."""
     route = b64url_decode_to_str(route) if route else None
     if route is not None:
         max_attempts = 10
@@ -97,6 +121,8 @@ async def create_state(db_session: AsyncSession, route: Optional[str]) -> str:
 
 
 def check_state(request: Request):
+    """400 unless the callback's `state` is the one this browser's cookie
+    holds: a callback begun in another browser is refused."""
     if request.query_params.get("state") != request.cookies.get("state"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="State mismatch"
@@ -113,6 +139,9 @@ async def delete_redirect(redirect_id: ID):
 async def get_redirect_uri(
     request: Request, db_session: AsyncSession, background_tasks: BackgroundTasks
 ) -> str:
+    """Where a finished sign-in lands: the route its state remembered, under
+    `base_uri`, else `base_uri` itself. The remembered route is deleted once
+    the response is sent."""
     redirect_uri = base_uri
     state = request.cookies.get("state")
     if state is None:
@@ -145,8 +174,11 @@ redirect_to_login_exception = HTTPException(
 
 
 class RefreshTokenData(BaseModel):
+    """What a refresh cookie says."""
+
     user_id: ID
     version: int
+    """The user's `refresh_token_version` when it was made."""
 
 
 async def get_refresh_token_or_exception(request: Request, exception: HTTPException):
@@ -205,14 +237,19 @@ async def get_refresh_token_or_redirect(request: Request):
 RefreshTokenOrUnauthorizedDependency = Annotated[
     RefreshTokenData, Depends(get_refresh_token_or_unauthorized)
 ]
+"""The refresh cookie, or a 401."""
 
 RefreshTokenOrRedirectDependency = Annotated[
     RefreshTokenData, Depends(get_refresh_token_or_redirect)
 ]
+"""The refresh cookie, or a 302 to the login page."""
 
 
 def create_access_token(user_id: ID, agent: ID | None = None):
-    """`agent`: the agent token an agent signed in with, which the access
+    """A 15-minute access token for this user, which every route takes as
+    `Authorization: Bearer`.
+
+    `agent`: the agent token an agent signed in with, which the access
     token then names (see `routes.dependencies.refuse_agent_sessions`)."""
     claims = {user_id_in_token_key: str(user_id)}
     if agent is not None:
@@ -223,7 +260,9 @@ def create_access_token(user_id: ID, agent: ID | None = None):
 class AccessToken:
     class Response(BaseModel):
         access_token: str
+        """Sent as `Authorization: Bearer <access_token>`."""
         expiration_milliseconds: float
+        """How long it lasts from now; renew before then."""
 
 
 @router.get("/access_token", operation_id="auth.token")
@@ -232,6 +271,12 @@ async def get_access_token(
     refresh_token: RefreshTokenOrUnauthorizedDependency,
     db_session: DBSessionDependency,
 ) -> AccessToken.Response:
+    """A new access token for the browser's refresh cookie, and the cookie
+    renewed for another week.
+
+    401 with no cookie, an expired or unreadable one, or one a logout has
+    ended (the reason is logged: see `routes/__tests__/auth.py`).
+    """
     user_id = refresh_token.user_id
     version = refresh_token.version
 
@@ -260,16 +305,23 @@ async def get_access_token(
 
 
 class OIDCConfig(BaseModel):
+    """One sign-in provider: this app's credentials there, and its endpoints."""
+
     client_id: str
+    """Empty when the provider is not configured."""
     client_secret: str
     redirect_uri: str
+    """This app's callback for the provider, under `base_uri`."""
     auth_url: str
     token_url: str
     scope: str
     response_type: str
     signing_algorithm: str
+    """The algorithm id tokens must be signed with; empty for those the
+    provider's discovery document names. Read by the OpenID Connect callback."""
 
     def get_auth_url(self, state: str):
+        """The provider's sign-in page, to send the browser to."""
         params = {
             "client_id": self.client_id,
             "response_type": "code",
@@ -287,6 +339,8 @@ class OIDCConfig(BaseModel):
         grant_type: Optional[str] = "authorization_code",
         headers: Optional[dict] = None,
     ):
+        """Trade an authorization `code` for the provider's tokens (a POST,
+        not yet awaited). `grant_type=None` leaves it out, as GitHub wants."""
         body = {
             "code": code,
             "redirect_uri": self.redirect_uri,
@@ -340,6 +394,7 @@ async def oidc_discovery(client: AsyncClient) -> dict:
 
 
 async def oidc_endpoints(client: AsyncClient) -> OIDCConfig:
+    """`oidc_config`, with the endpoints its discovery document names."""
     discovered = await oidc_discovery(client)
     return oidc_config.model_copy(
         update={
@@ -351,6 +406,11 @@ async def oidc_endpoints(client: AsyncClient) -> OIDCConfig:
 
 @router.get("/oidc")
 async def login_oidc(route: Optional[str], db_session: DBSessionDependency):
+    """Begin signing in with the deployment's own OpenID Connect provider.
+
+    `route` (base64url) is where to land afterwards. 404 unless the provider
+    is configured.
+    """
     if not oidc_offered():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     state = await create_state(db_session, route)
@@ -367,6 +427,13 @@ async def login_oidc(route: Optional[str], db_session: DBSessionDependency):
 async def oidc_callback(
     request: Request, db_session: DBSessionDependency, background_tasks: BackgroundTasks
 ):
+    """Where the OpenID Connect provider sends the browser back: sets the
+    refresh cookie and redirects on.
+
+    The id token is checked against the provider's published keys, issuer
+    and this client. 400 for a state that is not this browser's, or an email
+    with no account here. See `routes/__tests__/oidc.py`.
+    """
     if not oidc_offered():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     async with AsyncClient() as client:
@@ -455,6 +522,9 @@ microsoft_config = OIDCConfig(
 
 @router.get("/microsoft")
 async def login_microsoft(route: Optional[str], db_session: DBSessionDependency):
+    """Begin signing in with Microsoft. `route` (base64url) is where to land
+    afterwards. Not refused when Microsoft is unconfigured: the provider
+    then refuses instead."""
     state = await create_state(db_session, route)
     response = RedirectResponse(
         microsoft_config.get_auth_url(state), status_code=status.HTTP_302_FOUND
@@ -467,6 +537,9 @@ async def login_microsoft(route: Optional[str], db_session: DBSessionDependency)
 async def microsoft_callback(
     request: Request, db_session: DBSessionDependency, background_tasks: BackgroundTasks
 ):
+    """Where Microsoft sends the browser back: sets the refresh cookie and
+    redirects on. 400 for a state that is not this browser's, or an email
+    with no account here."""
     async with AsyncClient() as client:
         check_state(request)
         code = request.query_params.get("code")
@@ -531,7 +604,9 @@ github_config = OIDCConfig(
 
 @router.get("/github")
 async def login_github(route: Optional[str], db_session: DBSessionDependency):
-    # encode route into state
+    """Begin signing in with GitHub. `route` (base64url) is where to land
+    afterwards. Not refused when GitHub is unconfigured: the provider then
+    refuses instead."""
     state = await create_state(db_session, route)
     response = RedirectResponse(
         github_config.get_auth_url(state), status_code=status.HTTP_302_FOUND
@@ -544,6 +619,10 @@ async def login_github(route: Optional[str], db_session: DBSessionDependency):
 async def github_callback(
     request: Request, db_session: DBSessionDependency, background_tasks: BackgroundTasks
 ):
+    """Where GitHub sends the browser back: sets the refresh cookie and
+    redirects on. The account is the one with the email GitHub gives for
+    the user. 400 for a state that is not this browser's, or an email with no account
+    here."""
     async with AsyncClient() as client:
         check_state(request)
         code = request.query_params.get("code")
@@ -624,6 +703,8 @@ async def github_callback(
 
 class DevRefreshToken:
     class Response(BaseModel):
+        """What `/dev/login` answers, in development only."""
+
         refresh_token: str
 
 
@@ -649,6 +730,7 @@ async def logout(
 
 
 def oidc_offered() -> bool:
+    """Whether the deployment names an OpenID Connect issuer and client."""
     return bool(oidc_issuer and oidc_config.client_id)
 
 
@@ -656,6 +738,7 @@ class LoginProvider(BaseModel):
     path: str
     """Under the API's `/login`: where the button sends people."""
     label: str
+    """The button's text."""
 
 
 class LoginProviders(BaseModel):

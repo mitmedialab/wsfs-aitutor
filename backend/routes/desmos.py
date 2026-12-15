@@ -1,3 +1,6 @@
+"""Desmos for the whiteboard: whether it is configured, and its script,
+which this server fetches with the deployment's API key."""
+
 import asyncio
 import os
 
@@ -21,6 +24,7 @@ appeared. The version is pinned in the URL, so what is kept cannot go stale.
 """
 
 TRIES = 3
+"""Attempts at fetching the script before answering 502."""
 
 
 class DesmosAvailable(BaseModel):
@@ -35,6 +39,11 @@ async def available() -> DesmosAvailable:
 
 @router.get("/desmos.js")
 async def get_():
+    """The Desmos API script, with the deployment's key.
+
+    404 when `DESMOS_API_KEY` is unset; 502 when desmos.com could not be
+    reached in `TRIES` attempts. Fetched once per process and kept.
+    """
     global _script
     if desmos_api_key is None:
         raise HTTPException(404, "Desmos is not configured: set DESMOS_API_KEY")

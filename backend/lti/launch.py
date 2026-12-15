@@ -32,8 +32,11 @@ from jose.exceptions import ExpiredSignatureError, JWKError, JWSError
 from lti.keys import KeysetUnavailable, PlatformKeys
 
 LTI = "https://purl.imsglobal.org/spec/lti/claim/"
+"""The prefix of every LTI claim's name."""
 LEEWAY_SECONDS = 60
+"""How far the platform's clock may be from ours, either way."""
 RESOURCE_LINK = "LtiResourceLinkRequest"
+"""The one `message_type` taken: somebody following a link in their course."""
 
 
 class Refused(Exception):
@@ -48,17 +51,24 @@ class Refused(Exception):
 
 @dataclass(frozen=True)
 class Launch:
+    """What a believed launch says. Strings are non-empty or None."""
+
     sub: str
+    """The platform's id for the person: stable, opaque, never an email."""
     deployment_id: str
     roles: list[str]
+    """The LMS's role URIs, as sent. Read by nothing here: see `lti.people`."""
     resource_link_id: str
     target_link_uri: str
+    """The page the link asks for."""
     email: str | None = None
     name: str | None = None
     context_id: str | None = None
+    """The course in the platform; None for a launch outside a course."""
     context_title: str | None = None
     context_label: str | None = None
     custom: dict[str, str] = field(default_factory=dict)
+    """The link's custom parameters, string values only."""
 
 
 def _text(value: Any) -> str | None:
@@ -76,7 +86,13 @@ async def validate(
     keys: PlatformKeys,
     now: float | None = None,
 ) -> Launch:
-    """The launch `id_token` carries, or `Refused` saying why not."""
+    """The launch `id_token` carries, or `Refused` saying why not.
+
+    `nonce` is the one the login sent, `deployments` the platform's
+    registered deployment ids, and `keys` the cache its keys come from (one
+    fetch when the token names a key not yet seen). `now` (epoch seconds)
+    is for tests; by default, the clock.
+    """
     try:
         header = jwt.get_unverified_header(id_token)
     except JWTError:

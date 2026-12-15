@@ -1,3 +1,5 @@
+"""The activities (course events) a signed-in user sees."""
+
 from database.models.course import Course
 from database.models.course_enrollment import CourseEnrollment
 from database.models.course_event import (
@@ -20,13 +22,24 @@ router = APIRouter(prefix="/course-event")
 
 
 class CourseEventEntry(BaseModel):
+    """An activity in a list."""
+
     id: str
+    """Its encoded id."""
     name: str
     iso_date: str
+    """When it opens to students, ISO 8601 with its offset."""
     available: bool
+    """Whether the asker may open it now: always, for somebody who
+    administers its course; for a student, once its date has passed."""
 
 
 def event_to_entry(event: CourseEvent, is_student: bool, current=now()):
+    """`event` as a list shows it, judged available as of `current`.
+
+    Always pass `current`: its default is the moment this module was
+    imported, not the moment of the call.
+    """
     available = not is_student or has_passed(current, event.timestamp)
     return CourseEventEntry(
         id=encode_uuid(event.id),
@@ -100,6 +113,7 @@ async def get_course_events_for_user(
 async def get_course_event_description(
     course_event_id: str, db_session: DBSessionDependency, user_id: UserIDDependency
 ) -> str:
+    """An activity's description, by its encoded id. 404 if there is none."""
     course_event = (
         await CourseEvent.Get(
             db_session, lambda cls: cls.id == decode_uuid(course_event_id)

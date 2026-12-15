@@ -1,3 +1,5 @@
+"""Associating activities through the admin routes, and reading them back."""
+
 from conftest import TestSession, TestClient, TestAdminHeader
 from database.models.course_event import CourseEvent
 from database.models.__tests__.relationships import test_family

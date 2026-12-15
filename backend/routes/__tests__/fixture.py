@@ -1,3 +1,5 @@
+"""Helpers for the route tests."""
+
 from utils.jwt import create_token, decode_token
 from conftest import TestSession
 from database.models.user import User
@@ -9,10 +11,9 @@ from typing import Callable
 
 from routes.auth import user_id_in_token_key
 
-# 'method' arg is a function type
-
-
 def get_url_to_route_method(router: APIRouter, method: Callable) -> str:
+    """The path `router` serves the handler `method` at, so a test names a
+    route by its function. Raises (as a 404) if the router has none."""
     method_name = method.__name__
     for route in router.routes:
         name = route.name  # type: ignore
@@ -23,6 +24,8 @@ def get_url_to_route_method(router: APIRouter, method: Callable) -> str:
 
 
 async def add_user_and_get_auth_header(session: TestSession, email: str, platform_admin: bool = False):
+    """A new user and an `Authorization` header for them, as a dict. Raises
+    (as a 400) if the email is taken."""
     user = await User.Try_Create(session, User(email=email, platform_admin=platform_admin))
     if user is None:
         raise HTTPException(

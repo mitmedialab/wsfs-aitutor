@@ -62,6 +62,8 @@ def tool_url() -> str:
 
 
 def urls() -> dict[str, str]:
+    """The three addresses an LMS's administrator enters: `login_url`,
+    `launch_url` and `jwks_url`."""
     base = tool_url()
     return {
         "login_url": f"{base}/lti/login",
@@ -71,6 +73,8 @@ def urls() -> dict[str, str]:
 
 
 STATE_COOKIE = "__Host-lti_states"
+"""The cookie holding the states this browser began, oldest first, joined by
+`.`. See the module's docstring."""
 PENDING = 5
 """How many logins one browser may have under way at once (several tabs)."""
 _STATE = re.compile(r"^[A-Za-z0-9_-]{20,100}$")
@@ -84,6 +88,7 @@ def _pending(request: Request) -> list[str]:
 
 
 def _hold(response: Response, states: list[str]) -> None:
+    """Set the state cookie to the newest `PENDING` of `states`, or clear it."""
     if states:
         response.set_cookie(
             STATE_COOKIE,
@@ -112,6 +117,7 @@ def page(message: str, status: int = 400, home: bool = False) -> HTMLResponse:
 
 
 async def _params(request: Request) -> dict[str, str]:
+    """The query's parameters, and a POST's form fields over them."""
     params = dict(request.query_params)
     if request.method == "POST":
         form = await request.form()
@@ -121,6 +127,13 @@ async def _params(request: Request) -> dict[str, str]:
 
 @router.api_route("/login", methods=["GET", "POST"], include_in_schema=False)
 async def login(request: Request, db_session: DBSessionDependency) -> Response:
+    """Begin a launch: remember a state and a nonce, and send the browser to
+    the platform to vouch for its user.
+
+    GET or POST, as platforms do both. Needs `iss`, `login_hint` and
+    `target_link_uri`; `client_id` and the deployment id, when sent, must
+    match a registration. Refusals are small pages, 400 or 403.
+    """
     params = await _params(request)
     issuer, hint, target = params.get("iss"), params.get("login_hint"), params.get("target_link_uri")
     if not (issuer and hint and target):
@@ -188,6 +201,12 @@ async def login(request: Request, db_session: DBSessionDependency) -> Response:
 
 @router.post("/launch", include_in_schema=False)
 async def launch(request: Request, db_session: DBSessionDependency) -> Response:
+    """Finish a launch: check the platform's `id_token` (`lti.launch.validate`),
+    sign its person in (`lti.people`), enrol them if the course is
+    connected, and send them on (303) or tell them why not (a page).
+
+    A state is used once, and only in the browser whose cookie holds it.
+    """
     params = await _params(request)
     if params.get("error"):
         # The platform would not vouch: most often, nobody is signed in to it.
@@ -264,5 +283,7 @@ async def launch(request: Request, db_session: DBSessionDependency) -> Response:
 
 @router.get("/jwks.json", include_in_schema=False)
 async def jwks(db_session: DBSessionDependency) -> Response:
+    """This tool's public key, as a JWK set (`lti.keys.tool_jwks`). Cached by
+    browsers and proxies for an hour."""
     return JSONResponse(await tool_jwks(db_session), headers={"Cache-Control": "public, max-age=3600"})
 

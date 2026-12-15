@@ -27,6 +27,8 @@ class UserInfo:
 
 @router.get("/info", operation_id="user.info")
 async def get_info(db_session: DBSessionDependency, user_id: UserIDDependency) -> UserInfo.Response:
+    """Who is signed in. 400 if their account no longer exists, though their
+    access token still stands."""
     result = (await db_session.exec(select(User.platform_admin, User.email).where(User.id == user_id))).one_or_none()
     if result is None:
         raise HTTPException(

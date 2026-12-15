@@ -41,7 +41,8 @@ class PydanticJSONType(TypeDecorator[V]):
         self.is_list: bool = is_list
         # SQLAlchemy's JSON default (False) writes a *JSON* null for `None`, so a
         # nullable column never actually holds SQL NULL and `IS NULL` never
-        # matches. For a column holding a model, None means "no value".
+        # matches. For a column holding a model, None means "no value". See
+        # `test_a_nullable_json_field_stores_none_as_sql_null`.
         self.none_as_null: bool = none_as_null
         self._adapter: TypeAdapter[Any] = TypeAdapter(
             list[model_class] if is_list else model_class  # type: ignore[valid-type]
@@ -254,8 +255,9 @@ def PydanticJSONBField(
 
 def enum_values(enum_class: type[enum.Enum]) -> list[str]:
     """
-    The values persisted for an enum. We store `.value` rather than the default
-    `.name`, so renaming a member is a code-only change.
+    The values persisted for an enum: `.value` rather than SQLAlchemy's
+    default `.name`, so renaming a member is a code-only change
+    (`test_an_enum_is_stored_by_value_not_by_name`).
     """
     return [member.value for member in enum_class]
 
@@ -304,7 +306,8 @@ def EnumField(
         unique=unique,
         # `sa_type` (not `sa_column`) so SQLModel builds a fresh Column per model:
         # a Column instance can only be attached to one Table, so an `EnumField`
-        # declared on a shared base class would fail on the second subclass.
+        # declared on a shared base class would fail on the second subclass
+        # (`test_a_field_declared_on_a_shared_base_serves_every_table`).
         #
         # SQLModel annotates `sa_type` as `type[Any]`, but hands it straight to
         # `Column(...)`, which takes a TypeEngine instance just as happily as a

@@ -10,11 +10,13 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 DEFAULT_MESSAGE = "The tutor is currently unavailable"
+"""What a student is told when the tutor is off for their activity."""
 
 
 async def course_event_of_workspace(
     session: AsyncSession, workspace_id: UUID
 ) -> CourseEvent | None:
+    """The activity a workspace belongs to; None if there is no such workspace."""
     return (
         await session.exec(
             select(CourseEvent)

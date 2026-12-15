@@ -35,6 +35,7 @@ STAFF: frozenset[CourseRole] = frozenset({"assistant", "instructor"})
 
 
 async def is_platform_admin(session: AsyncSession, user_id: ID) -> bool:
+    """Whether the user is a platform admin; False for no such user."""
     flag = (
         await session.exec(select(User.platform_admin).where(User.id == user_id))
     ).one_or_none()
@@ -100,6 +101,7 @@ async def may_use_admin(session: AsyncSession, user_id: ID) -> bool:
 
 
 async def course_of_event(session: AsyncSession, course_event_id: ID) -> ID | None:
+    """The course an activity belongs to; None if there is no such activity."""
     return (
         await session.exec(
             select(CourseEvent.course_id).where(CourseEvent.id == course_event_id)
@@ -108,6 +110,7 @@ async def course_of_event(session: AsyncSession, course_event_id: ID) -> ID | No
 
 
 NOT_YOURS = "You do not administer this course."
+"""The detail of every 403 `require_course` and `require_event` raise."""
 
 
 async def require_course(session: AsyncSession, user_id: ID, course_id: ID) -> None:

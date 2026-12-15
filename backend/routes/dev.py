@@ -1,7 +1,12 @@
-# These routes hand out sessions for arbitrary emails, so they must never exist
-# in a deployed process. `main.py` mounts them only under `ENVIRONMENT=development`,
-# but that is one `if` at one call site; this makes a future accidental import a
-# loud crash at boot rather than a silent backdoor.
+"""Routes for development only: become anybody, and look at the tables.
+
+These routes hand out sessions for arbitrary emails, so they must never exist
+in a deployed process. `main.py` mounts them only under `ENVIRONMENT=development`,
+but that is one `if` at one call site; importing this module anywhere else
+raises, so a future accidental import is a loud crash at boot rather than a
+silent backdoor.
+"""
+
 from mode import dev_mode
 
 if not dev_mode:
@@ -28,6 +33,8 @@ router = APIRouter(prefix="/dev")
 
 @router.get("/login", operation_id="dev.auth")
 async def development_login(email: str, db_session: DBSessionDependency):
+    """A refresh token for `email`, made a user if new, in the body. For
+    scripts; a browser wants `/dev/session`."""
     user = await User.Get_Or_Create(
         db_session, User(email=email), lambda cls: cls.email == email
     )
@@ -71,6 +78,8 @@ async def development_session(
 
 @router.get("/code", operation_id="dev.status")
 async def code(status_code: int, response: Response):
+    """Answer with `status_code`: a message for 2xx and 3xx, an error for
+    anything else. For trying how the client handles each."""
     if 200 <= status_code < 400:
         response.status_code = status_code
         return {"message": f"Successful response with status {status_code}"}
@@ -88,10 +97,10 @@ async def db(
     value: str | None = Query(None, description="Value to filter for"),
     full: bool = Query(False, description="Whether to show full entries"),
 ):
-    """
-    Returns HTML displaying the table name of the model and all its entries.
-    Optionally filters by a specific column value.
-    """
+    """An HTML table of every row of `model` (a class name in
+    `database.models.all`), optionally only those whose `column` contains
+    `value`, case-insensitively. Cells are cut at 100 characters unless
+    `full`. Values are not escaped."""
     try:
         Model = getattr(database.models.all, model)
 

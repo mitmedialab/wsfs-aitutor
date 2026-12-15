@@ -13,7 +13,11 @@ class CoursEventAssociation(
     tablename("plural"),
     table=True,
 ):
-    """TODO: Rename to CourseEventToCourseEvent. Also note misspelling in cours(e)."""
+    """Shows the work of one activity (`supporting_course_event_id`) beside
+    another's (`course_event_id`).
+
+    TODO: Rename to CourseEventToCourseEvent. Also note misspelling in cours(e).
+    """
 
     supporting_course_event_id: ID = ForeignKeyField(
         CourseEvent,
@@ -23,6 +27,7 @@ class CoursEventAssociation(
 
     @classmethod
     async def Get_Associations(cls, db_session: AsyncSession, course_event_id: ID):
+        """The activities whose work is shown beside this one's."""
         return (
             await db_session.exec(
                 select(CourseEvent)
