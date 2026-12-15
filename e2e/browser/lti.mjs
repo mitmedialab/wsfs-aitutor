@@ -15,6 +15,7 @@
 //  - a launch then lands in the activity's workspace, enrolled, and a login
 //    begun by a POST from the LMS (rather than a link) does the same;
 //  - a launch carried to a second browser is refused there, and used up;
+//  - however many logins a browser begins, it holds one cookie of five;
 //  - the backend fetched the LMS's keys; and the tool's keyset is served.
 //
 //   DEV_ID=lti ./dev.sh                        # any stack; then, from the repo root:
@@ -314,6 +315,20 @@ try {
   check(
     "and the browser that began it finds it used up",
     (await held_page.textContent("body")).includes("already used"),
+  );
+
+  // However many logins a browser begins, it holds one cookie of the newest
+  // few, and keeps its session.
+  for (let n = 0; n < 7; n += 1) await (await launchAs(ada, "ada", { hold: true })).close();
+  const jar = await ada.cookies(APP);
+  const states = jar.filter((c) => c.name.includes("lti_state"));
+  check(
+    "seven logins begun leave one cookie of five states, and the session",
+    states.length === 1 &&
+      states[0].name === "__Host-lti_states" &&
+      states[0].value.split(".").length === 5 &&
+      jar.some((c) => c.name === "refresh_token"),
+    jar.map((c) => `${c.name}(${c.value.length})`).join(", "),
   );
 
   // The tool's own keyset.

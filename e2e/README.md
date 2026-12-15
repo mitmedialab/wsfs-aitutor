@@ -296,7 +296,8 @@ LMS that the script runs itself: real LTI 1.3, its own RSA keys, its pages on
 admin registers it in the admin panel; a launch from a course not connected
 yet signs in and says so; the admin connects the course; launches (one begun
 by a link, one by a POST) then land in the activity's workspace, enrolled; a
-launch carried to a second browser is refused there and used up. The backend
+launch carried to a second browser is refused there and used up; seven logins
+begun in one browser leave it one state cookie, of five, and its session. The backend
 fetches the LMS's keys from the stack's docker network gateway, where the
 script serves them, so NETWORK names that network. It leaves nothing
 registered.
