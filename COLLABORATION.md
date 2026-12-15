@@ -30,8 +30,13 @@ backend (`/collaboration/rooms`), and polls about every two seconds for changes
 it did not make. Everything works: opening, typing, saving, reloading,
 history, running, the tutor. Two people in one file see each other's typing a
 moment late, and without cursors. While a tab is typing it reads the room
-straight after each of its own sends, so when two people type at once,
-whoever saves last saves both people's typing.
+straight after each of its own sends, so when two people type at once, the
+last save holds both people's typing, up to what that tab had heard. If both
+stop within about a second of each other, the saved file can miss the other
+person's last few keystrokes. The room still has them, every screen shows
+them, and the next save from either tab stores them. Over a socket (`y-sweet`,
+`liveblocks`) typing arrives in a tenth of a second or so, well inside the half
+second a tab waits before saving, so the window is far narrower.
 
 **The backend refuses `none` outside development and tests.** With
 `ENVIRONMENT=production`, or with `ENVIRONMENT` unset, it stops at startup and
