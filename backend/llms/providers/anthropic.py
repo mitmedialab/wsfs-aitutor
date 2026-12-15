@@ -1,5 +1,5 @@
 from ..common import Usage
-from .base import Event, GetPydanticStream, GetTextStream, Provider, ToolCall
+from .base import Event, GetPydanticStream, GetTextStream, Provider, ToolCall, openai_tool_call
 from .msg_content import Part, normalize_messages, normalize_parts
 
 from anthropic import AsyncAnthropic
@@ -82,10 +82,13 @@ def _to_tool_messages(request: "Provider.TextStream.Request") -> list[MessagePar
     The messages are OpenAI's, as everywhere in this package, with one
     addition: an assistant message may carry `anthropic_content`, the blocks
     this API itself produced (see `Event.Turn`), which are sent back exactly
-    -- thinking and its signature included, which this API requires.
+    -- thinking and its signature included, which this API requires. One
+    without them (another provider's turn) is rebuilt from its text and
+    `tool_calls`; any other provider's own record on it is ignored.
 
     Every `tool` message after an assistant turn is gathered into ONE user
-    message of `tool_result` blocks, which is the only shape accepted.
+    message of `tool_result` blocks, which is the only shape accepted. A
+    result's pictures go inside its block, and `is_error` is this API's own.
     """
     out: list[dict[str, Any]] = []
     for message in request.messages:
@@ -230,12 +233,19 @@ def _mark_cacheable(messages: list[MessageParam]) -> None:
 
 class _TurnCollector:
     """Rebuilds the assistant's content blocks from the stream, so that tool
-    calls come out whole and the turn can be sent back verbatim."""
+    calls come out whole and the turn can be sent back verbatim.
+
+    A call is whole at its block's `content_block_stop`, its input having
+    arrived as fragments of JSON (`input_json_delta`), and is yielded then.
+    The turn is yielded at `message_stop`: the assistant's message, its calls
+    in OpenAI's shape for anybody, and the blocks themselves in
+    `anthropic_content` for this API, which with thinking on refuses a
+    conversation whose earlier turns lost any block -- or a signature.
+    """
 
     def __init__(self) -> None:
         self.blocks: list[dict[str, Any]] = []
         self.partial_json: dict[int, str] = {}
-        self.stop_reason: str | None = None
 
     def __call__(self, chunk: RawMessageStreamEvent) -> list[Any]:
         kind = getattr(chunk, "type", None)
@@ -277,16 +287,21 @@ class _TurnCollector:
                     )
                 ]
             return []
-        if kind == "message_delta":
-            self.stop_reason = getattr(chunk.delta, "stop_reason", None)  # type: ignore[union-attr]
-            return []
         if kind == "message_stop":
+            blocks = [b for b in self.blocks if b]
+            calls = [
+                openai_tool_call(ToolCall(id=b["id"], name=b["name"], input=b["input"]))
+                for b in blocks
+                if b.get("type") == "tool_use"
+            ]
             return [
                 Event.Turn(
                     type="turn",
                     payload={
-                        "anthropic_content": [b for b in self.blocks if b],
-                        "stop_reason": self.stop_reason,
+                        "role": "assistant",
+                        "content": "".join(b.get("text", "") for b in blocks if b.get("type") == "text"),
+                        **({"tool_calls": calls} if calls else {}),
+                        "anthropic_content": blocks,
                     },
                 )
             ]
