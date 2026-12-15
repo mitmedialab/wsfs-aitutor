@@ -63,9 +63,9 @@ up. With several, the first in `.env.example`'s order answers unless
 `TUTOR_MODEL` names another.
 
 **Collaboration** is `none` by default: the documents being edited are kept
-in the app's own database, and other tabs on the same file catch up every
-couple of seconds. That is enough for development, and a deployment refuses
-it. For real-time shared editing, run Y-Sweet beside the app:
+in the app's own database, and the backend tells the other tabs on the same
+file as soon as one changes. That is enough for development, and a deployment
+refuses it. For cursors, and for any deployment, run Y-Sweet beside the app:
 
 ```bash
 COLLABORATION=y-sweet ./dev.sh

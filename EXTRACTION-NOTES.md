@@ -178,6 +178,35 @@ same names. Neither was taken from it: both are the owner's own, already here.
   is 0.9.1. Its debugger link is turned off, because it would send the room's token to
   a third-party site.
 
+### `none` is told rather than polled, added afterwards
+
+The two bullets above on polling describe `none` as extracted. Since then:
+
+- **A tab holds one watch open for all its rooms,** `POST /collaboration/rooms/watch`.
+  The backend answers it as soon as one of those rooms is written to, by a browser or
+  by the keeper (the tutor's edits, a restored version), and the tab then reads that
+  room. A room's version is counted in the backend's process and carries an epoch, so
+  a restart reads as a change. One watch per tab, not per room: a browser keeps about
+  six connections to a host. It waits up to 25 s holding no database connection, so
+  the admission gate waves it through as it does streams.
+- **The poll stays, slower.** While the watch answers, each room reads every 20 s, for
+  anything missed. When it fails (a backend without the route), every room reads at
+  once and then every 2 s, as before.
+- **What it changed,** in Chromium on one stack, the backend the same and only the
+  browser's client swapped: typing between two tabs took a median of 295 ms one way
+  and 1,046 ms the other when polled, and 80 ms and 88 ms told. Storm's JSON part,
+  where the save race showed, with seeds 1 to 6: told, all six passed (seed 3 on a
+  second run; its first never signed in, a page load timing out). With polling, the one
+  failure in five complete runs (seed 4) was the check, not the race: the server held
+  49 lines and both tabs the same first 46, because the check reads the lines Monaco
+  has drawn and the list had grown past the editor. Seed 5 never signed in (a page
+  load timed out). So these runs don't show the race closing, since polling didn't
+  hit it here either; the timings are the evidence: a tab now hears the other well
+  inside the half second it waits before saving.
+- **Still one process.** With `WEB_CONCURRENCY` above 1, a change made in another
+  process reaches a tab only at its 20 s read, and `none` is still refused outside
+  development.
+
 ### Editors and add-ons (sections 6 and 7)
 
 - **Which editor a file opens in** is one function, `chosenView`, over one table,

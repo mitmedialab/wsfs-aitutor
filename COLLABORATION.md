@@ -13,7 +13,7 @@ COLLABORATION=none        # or y-sweet, or liveblocks
 | | `none` (the default) | `y-sweet` | `liveblocks` |
 |---|---|---|---|
 | Runs | nothing extra | one container | a hosted service |
-| Typing reaches others | within ~2 s (polled) | at once | at once |
+| Typing reaches others | at once (the backend tells each tab) | at once | at once |
 | Cursors on the whiteboard | no | yes | yes |
 | For | development, trying it out | self-hosted deployments | hosted deployments |
 
@@ -42,23 +42,32 @@ here moves a deployment's rooms from one service to another.
 ## `none`: no service at all
 
 The backend keeps the rooms in its own database, one row each in
-`wsfs_local_rooms`. The browser reads and writes them over two routes on the
-backend (`/collaboration/rooms`), and polls about every two seconds for changes
-it did not make. Everything works: opening, typing, saving, reloading,
-history, running, the tutor. Two people in one file see each other's typing a
-moment late, and without cursors. While a tab is typing it reads the room
-straight after each of its own sends, so when two people type at once, the
-last save holds both people's typing, up to what that tab had heard. If both
-stop within about a second of each other, the saved file can miss the other
-person's last few keystrokes. The room still has them, every screen shows
-them, and the next save from either tab stores them. Over a socket (`y-sweet`,
-`liveblocks`) typing arrives in a tenth of a second or so, well inside the half
-second a tab waits before saving, so the window is far narrower.
+`wsfs_local_rooms`. The browser reads and writes them over routes on the
+backend (`/collaboration/rooms`), and keeps one more request open for all of
+a tab's rooms, `POST /collaboration/rooms/watch`. The backend answers it as
+soon as one of those rooms changes, the server's own edits (the tutor's, a
+restored version) included, and the tab then reads that room. Everything
+works: opening, typing, saving, reloading, history, running, the tutor. Two
+people in one file see each other's typing as they would over a socket, but
+without cursors.
+
+So when two people type at once, each tab hears the other within a round trip,
+well inside the half second a tab waits before saving, and the last save
+holds both people's typing, as under `y-sweet` or `liveblocks`.
+
+A tab also reads each room every twenty seconds, in case a change was missed.
+If the watch fails, as it does against a backend without that route, the tab
+reads every room at once and then every two seconds until the watch answers
+again.
 
 **The backend refuses `none` outside development and tests.** With
 `ENVIRONMENT=production`, or with `ENVIRONMENT` unset, it stops at startup and
-asks for a service. Polling is the reason: every open file is a request every
-two seconds, which a class of thirty would turn into a steady load.
+asks for a service. `none` is built for one process: the backend that holds a
+tab's watch is the only one that can wake it, so with more than one backend
+process (`WEB_CONCURRENCY`) a change made in another reaches the tab only at
+its twenty-second read. Every keystroke is also a database transaction that
+rewrites the room's whole document under a row lock, and there are no cursors.
+A service is built for all three.
 
 ## `y-sweet`: self-hosted, open source
 
