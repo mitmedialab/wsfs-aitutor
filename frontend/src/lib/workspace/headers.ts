@@ -20,9 +20,44 @@ import { nameOf } from "./paths";
 
 const byName = new Map<string, string>();
 
+/** Show `content` (markdown) above every file with this path's name, in any folder. */
 export const setHeaderFor = (path: string, content: string) =>
   byName.set(nameOf(path), content);
 
 /** The problem this file is an answer to, if anybody wrote one down. */
 export const headerFor = (path: string): string | undefined =>
   byName.get(nameOf(path));
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build. See `headers.harness.ts`.
+import type { Skip, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { headerAt } from "./headers.harness";
+
+declare namespace headerFor {
+  /**
+   * Keyed by NAME rather than path: a header answers for a file wherever it
+   * sits, and two files with the same name share one.
+   */
+  export type ByName = Table<
+    typeof headerAt,
+    [
+      [args: [written: "week1/greet.py", asked: "greet.py"], expected: "## Greet somebody"],
+      [args: [written: "solve.py", asked: "drafts/solve.py"], expected: "## Greet somebody"],
+      [args: [written: "add.py", asked: "add.c"], expected: undefined],
+    ]
+  >;
+
+  /**
+   * THE MODULE'S NOTE SAYS a name is "matched without regard for case", and
+   * it is not: both sides are looked up exactly as typed. Skipped until
+   * somebody decides which of the two is the intent.
+   */
+  export type WithoutRegardForCase = Skip<
+    Table<
+      typeof headerAt,
+      [[args: [written: "Hello.py", asked: "hello.py"], expected: "## Greet somebody"]]
+    >,
+    "headers are matched case-sensitively, unlike the module note says"
+  >;
+}

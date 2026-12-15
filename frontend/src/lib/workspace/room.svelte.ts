@@ -299,6 +299,7 @@ export class Room {
     if (import.meta.env?.DEV && typeof window !== "undefined" && (window as unknown as { __record?: boolean }).__record) record(entry, this.doc);
   }
 
+  /** The shared text an editor binds to. Bind only once `ready`. */
   get text(): Y.Text {
     return this.doc.getText(CONTENT);
   }
@@ -323,13 +324,6 @@ export class Room {
     return this.#withheld === undefined;
   }
 
-  /**
-   * What stands between this room and the file, if anything does.
-   *
-   * Reactive, because a person typing into a document that is reaching
-   * nobody should be told so -- and because the alternative to one answer is
-   * two, one for the rule and one for the banner, drifting apart.
-   */
   /**
    * Why this room may not write the file back, if it may not.
    *
@@ -366,7 +360,15 @@ export class Room {
     };
   }
 
-  /** What is worth telling the person at the keyboard, if anything. */
+  /**
+   * What stands between this room and the file that is worth telling the
+   * person at the keyboard, if anything. Undefined while all is well, and
+   * also for the fraction of a second after typing while it is handed over.
+   *
+   * Reactive, because a person typing into a document that is reaching
+   * nobody should be told so -- and because the alternative to one answer is
+   * two, one for the rule and one for the banner, drifting apart.
+   */
   get trouble(): Trouble | undefined {
     const held = this.#withheld;
     if (held === undefined || !held.sayable) return undefined;
@@ -391,6 +393,7 @@ export class Room {
    * to be merged with everybody else's.
    */
   heard(transaction: contract.Transaction) {
+    // See `Room.HeardWhileDetached`.
     if (!this.attached) {
       this.#missed = true;
       return;
@@ -674,6 +677,12 @@ export class Room {
     return transaction;
   }
 
+  /**
+   * Join the collaboration service and wait for the document, up to 30s.
+   *
+   * Callers at the same time share one attempt; after a failed one, the next
+   * call tries again. See `Room.AttachedOnce` and `Room.AgainAfterGivingUp`.
+   */
   attach(): Promise<void> {
     return (this.#attaching ??= this.#attached());
   }
@@ -740,14 +749,6 @@ export class Room {
   }
 
   /**
-   * Put the document down, having finished writing it.
-   *
-   * The flush is awaited before the document is destroyed, because the whole
-   * point of the rung below the room is that a tab going away does not take
-   * the work with it -- and an update still on its way to storage when the
-   * document is torn down is exactly that loss.
-   */
-  /**
    * Whether this room is on its way out.
    *
    * Set before the flush rather than after it, because the flush is the slow
@@ -757,6 +758,14 @@ export class Room {
    */
   going = false;
 
+  /**
+   * Put the document down, having finished writing it.
+   *
+   * The flush is awaited before the document is destroyed, because the whole
+   * point of the rung below the room is that a tab going away does not take
+   * the work with it -- and an update still on its way to storage when the
+   * document is torn down is exactly that loss.
+   */
   async dispose(): Promise<void> {
     this.going = true;
     this.detach();
@@ -839,6 +848,7 @@ export class Rooms {
     return index.paths().find((path) => index.at(path)?.id === entry);
   }
 
+  /** The room open for this entry, if one is -- including one being put down. */
   get(entry: string): Room | undefined {
     return this.held.get(entry);
   }
@@ -893,20 +903,13 @@ export class Rooms {
   }
 
   /**
-   * Put this file's room down.
+   * Put this file's room down: flush it, destroy it, and then take it out
+   * of the register -- if it is still the one registered.
    *
-   * OUT OF THE REGISTER FIRST, then closed -- and that order is the whole
-   * point. Closing a room flushes what it is holding, which takes as long as
-   * a write to storage takes, and shutting a tab and opening the same file
-   * again is something a person does inside that. Deleting afterwards deleted
-   * whatever was registered by THEN, which was the room the reopen had just
-   * made: the file ended up with a live room and an editor bound to it that
-   * the register did not know about, so nothing told it when the file
-   * changed, no write was allowed to go around it, and the next close found
-   * nothing to close and never flushed it.
-   *
-   * Taking it out first also means a reopen during the flush builds a fresh
-   * room rather than adopting one that is being put down.
+   * Shutting a tab and opening the same file again inside the flush is
+   * ordinary. The reopen builds a fresh room, because the closing one is
+   * marked `going`, and the close leaves that fresh room registered. See
+   * `Rooms.ReopenedWhileClosing`.
    */
   async close(entry: string): Promise<void> {
     const room = this.held.get(entry);
@@ -932,6 +935,11 @@ export class Rooms {
     if (this.held.get(entry) === room) this.held.delete(entry);
   }
 
+  /**
+   * Put every room down and stop hearing the workspace. Resolves once every
+   * room has been flushed or failed to be; never rejects. See
+   * `Rooms.OneBrokenFlush`.
+   */
   async dispose(): Promise<void> {
     this.#gone = true;
     this.#watching();
@@ -948,4 +956,73 @@ export class Rooms {
     );
     this.held.clear();
   }
+}
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build. The service, host and disk they talk to
+// answer in memory: see `room.harness.ts`.
+import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type {
+  attachedAgainAfterGivingUp,
+  attachedTwiceAtOnce,
+  disposedWithOneBrokenFlush,
+  heardWhileDetached,
+  reopenedWhileClosing,
+} from "./room.harness";
+
+declare namespace Rooms {
+  /**
+   * Reopening a file while its last room is still flushing gets a FRESH room,
+   * never the one being put down -- and the close, when its flush ends,
+   * leaves that fresh room registered. Removing it would leave an editor
+   * bound to a room nothing tells about changes, and text free to be written
+   * around it.
+   */
+  export type ReopenedWhileClosing = Expect<
+    Invoke<typeof reopenedWhileClosing, []>,
+    "=",
+    { fresh: true; registered: true; speaksFor: true }
+  >;
+
+  /**
+   * Putting the rooms away flushes EVERY one, whatever any one does: a room
+   * whose copy cannot be flushed does not take the others' unsaved work with
+   * it, and does not make the teardown fail.
+   */
+  export type OneBrokenFlush = Expect<
+    Invoke<typeof disposedWithOneBrokenFlush, []>,
+    "=",
+    { settled: "resolved"; flushed: ["E-2"]; held: 0; gone: true }
+  >;
+}
+
+declare namespace Room {
+  /** two callers attaching at once share one attempt, and join the service once */
+  export type AttachedOnce = Expect<
+    Invoke<typeof attachedTwiceAtOnce, []>,
+    "=",
+    { entered: 1; attached: true }
+  >;
+
+  /**
+   * An attach whose provider never receives the document gives up after 30s,
+   * and the NEXT attach tries again rather than being handed the same failure.
+   */
+  export type AgainAfterGivingUp = Expect<
+    Invoke<typeof attachedAgainAfterGivingUp, []>,
+    "=",
+    { first: "never synced"; second: "attached"; entered: 2; attached: true }
+  >;
+
+  /**
+   * A detached room that hears its file was written does not act on it -- it
+   * reads nothing -- and may not write the file back until it has attached
+   * AND caught up.
+   */
+  export type HeardWhileDetached = Expect<
+    Invoke<typeof heardWhileDetached, []>,
+    "=",
+    { readThen: 0; speaksOnAttaching: false; speaksAfterCatchingUp: true }
+  >;
 }
