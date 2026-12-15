@@ -1,3 +1,8 @@
+"""Pictures handed to the tutor: which go as they are, which are shrunk to
+what a provider takes (`fitted`), and where they go in the message the model
+is given (`_messages`).
+"""
+
 import base64
 import io
 
