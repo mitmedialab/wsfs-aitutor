@@ -18,3 +18,117 @@
   - Can be shared collaboratively (i.e. collaborative file editing, and 
 
 - 
+
+## Quick start
+
+You need Docker with Compose v2, Node 24 with npm, git and bash. Linux and
+macOS work as they are; on Windows, use WSL 2 or the devcontainer in
+`.devcontainer/`.
+
+```bash
+git clone <this repository's URL> wsfs-aitutor
+cd wsfs-aitutor
+cp backend/.env.example backend/.env
+(cd frontend && npm ci)
+./dev.sh
+```
+
+The first run builds the backend's images, which takes a few minutes. Once
+both sides are up, open <http://localhost:5173/login>. That one address is the
+whole app: the frontend's dev server passes `/backend` through to the API on
+port 8001.
+
+**Signing in.** On a fresh clone no sign-in provider is configured, so the
+page shows only the small form at the bottom. Type one of the seeded emails,
+tick **Dev Mode** and press **Sign in as Admin**. Despite the button's name,
+you are signed in as whoever you typed. The password is ignored. This form
+works only while `ENVIRONMENT=development`; anywhere else the route behind it
+doesn't exist.
+
+| Email                  | Who                                         |
+| ---------------------- | ------------------------------------------- |
+| `admin@example.edu`    | an admin: `/admin` manages courses and users |
+| `student1@example.edu` | a student in "Intro to Programming"          |
+| `student2@example.edu` | another student in it                        |
+
+**Working.** Open <http://localhost:5173/app/?activity=week-1-python> or
+`?activity=week-1-cpp`. Edit `main.py` or `main.cpp`, run it (Python and C++
+both run in the browser), close the tab and come back: your work and its
+history are kept.
+
+**The tutor** needs one model provider's key. Put it in `backend/.env`
+(`CLAUDE_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` or `OPENROUTER_API_KEY`)
+and restart `./dev.sh`. Without one, the tutor panel answers that it isn't set
+up. With several, the first in `.env.example`'s order answers unless
+`TUTOR_MODEL` names another.
+
+**Collaboration** is off by default: each workspace's documents are kept in
+the app's own database, which is right for one person per workspace on one
+server. For shared workspaces, run Y-Sweet beside the app:
+
+```bash
+COLLABORATION=y-sweet ./dev.sh
+```
+
+[COLLABORATION.md](COLLABORATION.md) covers the choices, including Liveblocks,
+and how to run Y-Sweet in a deployment.
+
+**Stopping.** Ctrl-C stops both sides. `./dev.sh down` also stops the
+containers. The database is kept for next time.
+
+### If something goes wrong
+
+- **Postgres fails with "permission denied"** when it first starts. Its data
+  folder is on file sharing whose owners it can't set, which happens with
+  some VM and container mounts. Keep it in a Docker volume instead:
+  `AI_TUTOR_DB_DATA=ai_tutor_db ./dev.sh`.
+- **A port is already in use** (5173, 8001, 5556, or 8002 with Y-Sweet). Stop
+  whatever holds it, or start a second, separate stack with its own ports:
+  `./dev.sh --id demo`. A clone inside `.worktrees/` gets its own stack
+  automatically.
+- **The dev form does nothing.** Check `ENVIRONMENT=development` in
+  `backend/.env`.
+
+## What is where
+
+| Path                        | What                                                                                                   |
+| --------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `backend/wsfs/`             | the workspace filesystem: files, history, collaboration                                                 |
+| `backend/llms/tutor/`       | the tutor: providers, prompts, tools                                                                    |
+| `backend/routes/`           | the HTTP API, sign-in included                                                                          |
+| `backend/database/`         | tables and migrations                                                                                   |
+| `frontend/src/lib/wsfs/`    | the browser's side of the filesystem                                                                    |
+| `frontend/src/lib/workspace/` | the workspace page: file tree, editors, run                                                           |
+| `frontend/src/lib/addons/`  | the add-on seam, with two examples ([ADDONS.md](ADDONS.md))                                             |
+| `frontend/suede.*`          | small libraries vendored from their own repositories                                                    |
+| `e2e/`                      | real-browser and many-client checks against a running stack ([e2e/README.md](e2e/README.md))           |
+| `scripts/`                  | the secret and personal-data scan every commit and push runs                                            |
+
+[THIRD_PARTY.md](THIRD_PARTY.md) lists what this depends on and what to read
+before deploying. [EXTRACTION-NOTES.md](EXTRACTION-NOTES.md) records how this
+repository was taken from the app it came from.
+
+## Tests
+
+```bash
+./backend/cli/test.sh             # the backend's tests, in containers of their own
+(cd frontend && npm test)         # the frontend's
+(cd frontend && npm run check)    # type-checking
+```
+
+`npm test` runs everything that doesn't need a browser. The rest run in a real
+one: start the stack, then `(cd frontend && npm run report)`.
+
+## Contributing
+
+Run this once after cloning:
+
+```bash
+scripts/install-hooks.sh
+```
+
+Every commit and push then runs `scripts/scan.sh`, which looks for keys,
+tokens and personal data, and CI runs the same scan. This repository is public
+and must never hold any of those. Test data, fixtures and examples are always
+made up. If the scan flags something that is safe, add a line to
+`scripts/scan-allow.txt` saying why, rather than going around the hooks.
