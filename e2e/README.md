@@ -118,17 +118,22 @@ a student typed sat in the outbox until their next keystroke:
 OUTAGE=10000 WAIT=20000 node e2e/browser/stalled-saves.mjs
 ```
 
-`browser/call.mjs` is a shared workspace's call, in two browsers. It checks
-three things. An unshared workspace offers no call, and sharing it brings the
-Call button. The owner is signed as the host and the visitor as a
-participant, both for one session. A join then goes through the SDK and its
-assets from Zoom's CDN to Zoom itself. It needs `ZOOM_VIDEO_SDK_KEY` and
-`ZOOM_VIDEO_SDK_SECRET` set in `backend/.env`, and made-up values are enough.
-Zoom then refuses the key, and the check is that the panel says so and a
-second try gets as far again:
+`browser/call.mjs` is a shared workspace's call, in two browsers with
+Chromium's fake camera and microphone. An unshared workspace offers no call,
+and sharing it brings the Call button. The owner is signed as the host and the
+visitor as a participant, both for one session, and the join reaches Zoom. It
+needs `ZOOM_VIDEO_SDK_KEY` and `ZOOM_VIDEO_SDK_SECRET` in `backend/.env`. Then:
+
+- **A real Video SDK key:** both join; each panel lists both people; with one
+  person's camera and microphone on, the other receives them (counted in
+  bytes, since headless Chromium draws video tiles blank) and is given a tile
+  for them; when one leaves, the other's panel lists only themself. About two
+  minutes of a two-person call on the key's account.
+- **Made-up values:** Zoom refuses the key; the panel says so, and a second
+  try gets as far again.
 
 ```bash
-SECRET=<the made-up secret> node e2e/browser/call.mjs
+SECRET=<the secret> node e2e/browser/call.mjs   # checked absent from all the browsers received
 ```
 
 `browser/json-dual-editing.mjs` opens one `.tree.json` file in two tabs -- two
@@ -321,7 +326,8 @@ node e2e/browser/tutor-documents.mjs
 on a stack started with `AGENT_LOGIN=1` in `backend/.env`. An admin issues a
 token in the `AgentTokens` panel, which shows it once; the script, outside the
 browser, signs in with it as a student and as the admin, by email in a header,
-and calls the API as each; as the admin it still can't issue itself a token;
+and calls the API as each; as the admin it still can't issue itself a token,
+make an admin, or log the person out;
 an email with no account is refused and makes none, and so is an email header
 given twice; the panel then shows the token used, and revoked there, it is
 refused and the session it made has ended. It reads the backend's log, to see
@@ -330,6 +336,7 @@ backend's container. It revokes what it issued, whatever happens.
 
 ```bash
 BACKEND=wsfs-aitutor-backend node e2e/browser/agent-login.mjs   # docker ps for the name
+BACKEND_LOG=/path/to/backend.log node e2e/browser/agent-login.mjs  # a backend run outside docker
 
 `browser/lti.mjs` is launching from a course (see `LTI.md`), from a made-up
 LMS that the script runs itself: real LTI 1.3, its own RSA keys, its pages on

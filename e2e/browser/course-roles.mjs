@@ -36,7 +36,7 @@ const STUDENT = `student-${RUN}@example.edu`;
 const CLASSMATE = `classmate-${RUN}@example.edu`;
 
 /** What only a platform admin is offered (`frontend/.../admin/offered.ts`). */
-const PLATFORM_ONLY = ["BatchCreateEnrollUsers", "CreateCourse", "CreateUser", "EncodeDecode", "EnrollUser"];
+const PLATFORM_ONLY = ["AgentTokens", "BatchCreateEnrollUsers", "CreateCourse", "CreateUser", "EncodeDecode", "EnrollUser", "LtiSetup"];
 
 const failures = [];
 const check = (ok, what, detail) => {
@@ -75,24 +75,34 @@ const openAdmin = async (page, panel) => {
   await page.goto(`${APP}/admin${panel ? `?panel=${panel}` : ""}`, { waitUntil: "networkidle", timeout: 90_000 });
 };
 
-/** The panel picker is the page's first select. */
-const panelPicker = (page) => page.locator("select").first();
-const panelsOffered = async (page) => {
-  await panelPicker(page).waitFor({ timeout: 30_000 });
-  return panelPicker(page).locator("option").allTextContents();
+/** The pickers are searchable lists (`SearchSelect.svelte`), each named for what it picks. */
+const panelPicker = (page) => page.getByRole("combobox", { name: "Panel", exact: true });
+
+/** Every option a picker lists, read with its list open, then closed again. */
+const optionsOf = async (page, picker) => {
+  await picker.waitFor({ timeout: 30_000 });
+  await picker.click();
+  const list = page.getByRole("listbox");
+  await list.getByRole("option").first().waitFor({ timeout: 30_000 });
+  const labels = (await list.getByRole("option").allTextContents()).map((label) => label.trim());
+  await picker.press("Escape");
+  return labels;
 };
 
+const choose = async (page, picker, label) => {
+  await picker.click();
+  await page.getByRole("listbox").getByRole("option", { name: label, exact: true }).click();
+};
+
+const panelsOffered = (page) => optionsOf(page, panelPicker(page));
+
 const choosePanel = async (page, name) => {
-  await panelPicker(page).selectOption(name);
+  await choose(page, panelPicker(page), name);
   await page.getByRole("button", { name: "Execute" }).waitFor({ timeout: 30_000 });
 };
 
 /** The course picker a panel shows, once its list of courses has come back. */
-const coursePicker = async (page) => {
-  const picker = page.locator("select").nth(1);
-  await picker.locator("option").first().waitFor({ state: "attached", timeout: 30_000 });
-  return picker;
-};
+const coursePicker = (page) => page.getByRole("combobox", { name: "Course", exact: true });
 
 /** How many history entries are titled `title`. */
 const entries = (page, title) =>
@@ -152,7 +162,7 @@ try {
     [A, "student", [STUDENT, CLASSMATE]],
     [B, "student", [INSTRUCTOR]],
   ]) {
-    await (await coursePicker(admin)).selectOption({ label: course });
+    await choose(admin, coursePicker(admin), course);
     await admin.getByLabel("Role in the course").selectOption(role);
     await admin.getByPlaceholder("Bio").fill(emails.join("\n"));
     await execute(admin, `Done -- ${emails.length}/${emails.length} enrolled`);
@@ -184,7 +194,7 @@ try {
   );
 
   await choosePanel(instructor, "CreateCourseEvent");
-  const theirs = await (await coursePicker(instructor)).locator("option").allTextContents();
+  const theirs = await optionsOf(instructor, coursePicker(instructor));
   check(theirs.length === 1 && theirs[0] === A, "an instructor's course picker lists the course they teach, alone", theirs);
   await shot(instructor, "instructor");
 
@@ -276,7 +286,7 @@ try {
     openAdmin(student),
   ]);
   check(gate.status() === 403, "a student is refused the admin page", gate.status());
-  check((await student.locator("select").count()) === 0, "...and is offered no panels");
+  check((await student.getByRole("combobox").count()) === 0, "...and is offered no panels");
   await shot(student, "student-admin");
 } finally {
   for (const context of contexts) await context.close().catch(() => {});

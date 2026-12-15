@@ -30,6 +30,8 @@
     options: Option[];
     value: string;
     placeholder?: string;
+    /** What it chooses ("Course"), for screen readers and tests: its accessible name. */
+    label?: string;
     /** Told when a choice changes the value, with the value chosen. */
     onchange?: (value: string) => void;
   }
@@ -38,6 +40,7 @@
     options,
     value = $bindable(),
     placeholder = "Type to search",
+    label,
     onchange,
   }: Props = $props();
 
@@ -110,6 +113,7 @@
     bind:this={input}
     type="text"
     role="combobox"
+    aria-label={label}
     class="input input-bordered w-full"
     aria-expanded={open}
     aria-controls={`${id}-list`}
@@ -289,5 +293,21 @@
 
     expect(pocket.value).toBe("y");
     expect(box.value).toBe("CloneCourseEvent");
+  })}
+{/snippet}
+
+<!-- Its label is its accessible name: what a screen reader says, and what a test finds it by. -->
+{#snippet foundByItsLabel(
+  SearchSelect: typeof Self,
+  pocket: { el: HTMLDivElement; value: Widen<""> },
+  test: Test,
+)}
+  <div bind:this={pocket.el}>
+    <SearchSelect bind:value={pocket.value} label="Panel" options={[{ value: "x", label: "CreateCourse" }]} />
+    <SearchSelect bind:value={pocket.value} label="Course" options={[{ value: "a", label: "Intro" }]} />
+  </div>
+  {test(async ({ expect }) => {
+    const boxes = [...pocket.el.querySelectorAll('[role="combobox"]')];
+    expect(boxes.map((box) => box.getAttribute("aria-label"))).toEqual(["Panel", "Course"]);
   })}
 {/snippet}

@@ -23,6 +23,7 @@
     <SearchSelect
       bind:value={courseEventID}
       placeholder="Search course events"
+      label="Course event"
       options={events.map((event) => ({ value: event.id, label: event.name }))}
     />
   {/await}

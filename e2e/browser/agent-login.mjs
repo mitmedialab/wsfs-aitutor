@@ -20,14 +20,17 @@
 //   BACKEND=wsfs-aitutor-backend-x node e2e/browser/agent-login.mjs
 //   SHOTS=/some/dir ...                                # and keep screenshots
 //
-// BACKEND is the backend's container (`docker ps`), whose log is read. The
-// token it issues is revoked before it ends, whatever happens.
+// BACKEND is the backend's container (`docker ps`), whose log is read; for a
+// backend run outside docker, BACKEND_LOG names the file its output goes to
+// instead. The token it issues is revoked before it ends, whatever happens.
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { request } from "node:http";
 
 const { launch, newContext, APP } = await import("./agent.mjs");
 
 const BACKEND = process.env.BACKEND ?? "wsfs-aitutor-backend";
+const BACKEND_LOG = process.env.BACKEND_LOG;
 const SHOTS = process.env.SHOTS;
 const API = `${APP}/backend`;
 const ADMIN = "admin@example.edu";
@@ -182,7 +185,9 @@ try {
   check("and the session it made has ended at once", ended.status === 401, `${ended.status}`);
 
   // Both streams: the backend's own lines are warnings, which go to stderr.
-  const log = spawnSync("docker", ["logs", "--since", "10m", BACKEND], { encoding: "utf8" });
+  const log = BACKEND_LOG
+    ? { stdout: readFileSync(BACKEND_LOG, "utf8"), stderr: "" }
+    : spawnSync("docker", ["logs", "--since", "10m", BACKEND], { encoding: "utf8" });
   const logged = `${log.stdout}${log.stderr}`;
   const lines = logged.split("\n").filter((l) => l.includes("agent sign-in"));
   check(

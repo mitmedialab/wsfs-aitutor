@@ -96,6 +96,7 @@
       value={selected ?? ""}
       onchange={(key) => (selected = key)}
       placeholder="Search panels"
+      label="Panel"
       options={names.map((key) => ({ value: key, label: key }))}
     />
   </div>

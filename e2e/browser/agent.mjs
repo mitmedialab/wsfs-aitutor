@@ -64,8 +64,10 @@ export const chromePath = () => chromePaths()[0];
  * The launch flag covers the browser process; `ignoreHTTPSErrors` on the
  * context covers requests Playwright routes itself. Without such a proxy
  * both are unnecessary and harmless.
+ *
+ * `args` are more Chromium flags, such as a fake camera (`call.mjs`).
  */
-export const launch = async () => {
+export const launch = async ({ args = [] } = {}) => {
   /**
    * The first that STARTS, not the first that exists: a full build whose
    * system libraries are missing (`libcairo.so.2`, say) fails at launch, and
@@ -76,7 +78,7 @@ export const launch = async () => {
     try {
       return await chromium.launch({
         executablePath,
-        args: ["--no-sandbox", "--disable-dev-shm-usage", "--ignore-certificate-errors"],
+        args: ["--no-sandbox", "--disable-dev-shm-usage", "--ignore-certificate-errors", ...args],
       });
     } catch (error) {
       failure = error;
