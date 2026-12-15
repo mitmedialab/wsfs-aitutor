@@ -1,3 +1,18 @@
+<!--
+  @component
+  The whole workspace: a dock of files, the file tree, the terminal that runs
+  them, and the tutor, over one open `Workspace`.
+
+  Each open text file is bound to a shared document (a room), so what is
+  typed reaches the file and everybody else with it open. Runs are recorded
+  against a snapshot of what was on screen, and announced on `model` as
+  `executed`. Most hosts want `shell/WorkspacePane.svelte`, which wraps this
+  with the notices that belong above it.
+
+  ```svelte
+  <Workspace {workspace} {entering} model={new Model()} system="" />
+  ```
+-->
 <script lang="ts" module>
   import { Output } from "../kernels/python";
   import { Editor } from "../editor";
@@ -27,6 +42,7 @@
   import { cleaner } from "./utils";
 
 
+  /** Every editor prop except the file, which each panel supplies itself. */
   export type NonModelEditorProps = Omit<Editor.Props, "file">;
 
   /**
@@ -618,6 +634,11 @@
     use: <R>(use: (kernel: CppKernel) => Promise<R> | R) => Promise<R>;
   };
 
+  /**
+   * What a workspace tells its host. `executed` fires each time a file has
+   * been run, with the snapshot it ran against, what it printed and how it
+   * ended -- before the run is recorded on the server.
+   */
   export class Model extends WithEvents<{
     executed: [
       entry: Id,
@@ -687,7 +708,9 @@
     readonly = false,
     addons = [],
   }: {
+    /** Where this workspace announces runs. See {@link Model}. */
     model: Model;
+    /** The open workspace, from `connect`. */
     workspace: Workspace;
     /**
      * How a room joins the shared document: the collaboration service, as
@@ -716,7 +739,10 @@
      * the student was working on, rather than a coin toss between two panels.
      */
     oneFileAtATime?: boolean;
-    /** system prompt */
+    /**
+     * Standing instructions sent with every question to the tutor, after its
+     * own system prompt. Empty for none.
+     */
     system: string;
     /**
      * Which model answers questions here, by the name its provider gives it.
@@ -754,7 +780,10 @@
      * this existed.
      */
     tutorThinking?: string[];
-    /** whether or not the workspace is written in readonly mode */
+    /**
+     * Nothing can be changed: every editor is read-only, and the tree offers
+     * no create, rename, delete or upload.
+     */
     readonly?: boolean;
     /**
      * Experiments beside the workspace, each handed a `WorkspaceHandle` once

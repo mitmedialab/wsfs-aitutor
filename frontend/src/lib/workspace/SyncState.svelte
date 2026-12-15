@@ -1,3 +1,9 @@
+<!--
+  @component
+  A word or two in the editor's toolbar for whether the text on screen is
+  the file yet -- Syncing, Catching up, Synced, Offline or Not syncing -- with
+  the reason in its title. Always there, so it never moves the code.
+-->
 <script lang="ts">
   /**
    * Whether what is on screen is the file yet.
@@ -95,7 +101,7 @@
      * Left in place because it is the correct rendering of the correct fact,
      * and because the fix is upstream of here: give `Provider` a status
      * subscription (Liveblocks has one -- `getStatus()` and
-     * `events.syncStatus`, both already used in `collaborator.ts`) and clear
+     * `events.syncStatus`, both already used in `collaboration/liveblocks.ts`) and clear
      * `attached` from it. This branch then starts working on its own.
      */
     if (!room.attached)

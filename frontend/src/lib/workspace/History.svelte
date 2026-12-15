@@ -1,3 +1,13 @@
+<!--
+  @component
+  A dialog listing what one file has said, newest first -- unsent work, then
+  the server's versions, drafts and refusals -- with a way to look at any of
+  them and to restore one as a new write. Open it by binding `open`.
+
+  ```svelte
+  <History {workspace} entry={id} path="main.py" bind:open />
+  ```
+-->
 <script lang="ts">
   /**
    * What this file has said, and a way back to any of it.
@@ -32,9 +42,13 @@
     open = $bindable(false),
     onRestored,
   }: {
+    /** The open workspace. */
     workspace: Workspace;
+    /** The file, by id: its history follows it through renames. */
     entry: Id;
+    /** Its path now, for the dialog's title. */
     path: string;
+    /** Whether the dialog is showing. Bindable; the list loads each time it opens. */
     open?: boolean;
     /** Told what was put back, so a caller can say so where the file is. */
     onRestored?: (version: string) => void;

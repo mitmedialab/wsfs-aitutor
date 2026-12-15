@@ -1,3 +1,9 @@
+<!--
+  @component
+  Draws `children` in the browser's top layer, at `anchor`, so a menu opened
+  inside a panel is neither clipped by it nor cut by the dock's dividers. The
+  element stays where it is in the DOM, so it keeps inheriting the theme.
+-->
 <script lang="ts" module>
   import type { Snippet } from "svelte";
 
@@ -9,7 +15,12 @@
     height: number;
   };
 
-  export type Props = { anchor: Anchor; children: Snippet };
+  export type Props = {
+    /** Where the menu hangs from. */
+    anchor: Anchor;
+    /** The menu. */
+    children: Snippet;
+  };
 
   const supported = () =>
     typeof HTMLElement !== "undefined" && "popover" in HTMLElement.prototype;

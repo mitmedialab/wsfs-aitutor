@@ -1,3 +1,9 @@
+<!--
+  @component
+  The strip above a workspace: the app's navigation on the left, the
+  workspace's title with its event and course in the middle, and the host's
+  `actions` beside the light/dark toggle on the right.
+-->
 <script lang="ts">
   /**
    * What sits above a workspace: where you can go, what you are looking at,
@@ -22,6 +28,15 @@
     title,
     event,
     course,
+    destinations,
+    actions,
+  }: {
+    /** The workspace's own name. */
+    title: string;
+    /** The course event it belongs to: the same workspace can serve several. */
+    event: string;
+    /** The course the event is part of. */
+    course: string;
     /**
      * MORE PLACES TO GO, beside the ones this shell knows about.
      *
@@ -30,7 +45,7 @@
      * other controls that take you somewhere, under the same landmark a
      * screen reader is given to find them by.
      */
-    destinations,
+    destinations?: Snippet;
     /**
      * What the HOST does to THIS workspace, beside the one control this shell
      * owns.
@@ -44,12 +59,6 @@
      * are subscribed to. None of that is something a shell can answer or
      * should have to carry.
      */
-    actions,
-  }: {
-    title: string;
-    event: string;
-    course: string;
-    destinations?: Snippet;
     actions?: Snippet;
   } = $props();
 </script>
