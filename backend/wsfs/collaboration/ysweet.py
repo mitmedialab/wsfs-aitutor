@@ -44,6 +44,14 @@ def parse_connection_string(connection: str) -> tuple[str, str | None]:
 
 @final
 class YSweet:
+    """An `ICollaboration` over a Y-Sweet server's document API.
+
+    `connection` is a `Y_SWEET_CONNECTION_STRING` (see
+    `parse_connection_string`). `transport` replaces the network, for tests.
+    Every method raises `RuntimeError` when Y-Sweet answers 4xx or 5xx,
+    except `document`, which reads such an answer as an empty room.
+    """
+
     def __init__(
         self, connection: str, *, transport: httpx.AsyncBaseTransport | None = None
     ) -> None:
@@ -67,6 +75,7 @@ class YSweet:
         return self._client
 
     async def aclose(self) -> None:
+        """Close the kept connection. The next call opens a new one."""
         if self._client is not None and not self._client.is_closed:
             await self._client.aclose()
         self._client = None
@@ -75,7 +84,8 @@ class YSweet:
         await self._sent("POST", "/doc/new", json={"docId": room})
 
     async def document(self, room: str) -> bytes:
-        """A room nobody has written to reads as nothing, not as an error."""
+        """A room nobody has written to reads as nothing, not as an error.
+        So does any answer but 200."""
         answer = await self._connection().get(f"/doc/{room}/as-update")
         if answer.status_code != 200:
             return b""
@@ -90,7 +100,10 @@ class YSweet:
         )
 
     async def token(self, room: str) -> dict[str, Any]:
-        """A client token for this one room, for the browser's provider."""
+        """A client token for this one room, for the browser's provider.
+
+        Full access to the room. Who may have one is the caller's decision
+        (`routes/collaboration.py`)."""
         answer = await self._sent(
             "POST", f"/doc/{room}/auth", json={"authorization": "full"}
         )

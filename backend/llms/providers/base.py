@@ -1,3 +1,16 @@
+"""One way to stream from any model: `Provider`, its requests, and the events
+its streams yield.
+
+A caller builds a `Provider.TextStream.Request` and hands it to
+`Provider.TextStream.Select` with the providers it has. The first that
+serves the model starts the stream; the caller reads `Event`s from it and
+never learns which vendor answered. `Tool` says how tool use goes through it.
+Each vendor's module (`anthropic.py`, `google.py`, `openai.py`,
+`openrouter.py`) is one `Provider`.
+
+`__tests__/streams.py` specifies what every stream promises.
+"""
+
 from ..common import Msg, Chunk, Usage as TokenUsage
 from ..utils import build_from_json_schema
 
@@ -96,7 +109,17 @@ class ToolCall:
 
 
 class Event:
+    """What a stream yields. Each has a `type` to switch on and a `payload`.
+
+    A text stream yields, in order: `Text` chunks, with `ToolCall`s among
+    them when tools were offered; then a `Turn`, when tools were offered and
+    the stream finished; then `Error`, if it failed; then `Usage`, if the
+    vendor counted. An interrupted or failed stream has no `Turn`.
+    """
+
     class ToolCall(NamedTuple):
+        """A call the model made, whole: its arguments are all there."""
+
         payload: "ToolCall"
         type: Literal["tool_call"]
 
@@ -119,18 +142,27 @@ class Event:
         type: Literal["turn"]
 
     class Text(NamedTuple):
+        """Some more of the answer. A vendor's empty frames may arrive as empty deltas."""
+
         payload: Chunk.Text
         type: Literal["chunk"]
 
     class Pydantic[ModelT: BaseModel](NamedTuple):
+        """The structured answer so far, as a partly filled model."""
+
         payload: Chunk.Pydantic[ModelT]
         type: Literal["chunk"]
 
     class Usage(NamedTuple):
+        """What the request cost, merged from every count the vendor sent.
+        Last in the stream, even after an `Error`."""
+
         payload: TokenUsage
         type: Literal["usage"]
 
     class Error(NamedTuple):
+        """The stream failed, with what it raised. Nothing but `Usage` follows."""
+
         payload: Exception
         type: Literal["error"]
 
@@ -199,14 +231,31 @@ def openai_tool_call(call: ToolCall) -> dict[str, Any]:
 class Base:
     @dataclass(frozen=True, kw_only=True)
     class Request:
+        """What every request has, whatever it streams."""
+
         messages: List[Msg]
+        """The conversation, in OpenAI's Chat Completions shape."""
         model: str
+        """The model's id. Its prefix picks the provider (`Provider.PREFIXES`)."""
         model_metadata: List[ModelMetadata] = field(default_factory=list)
+        """Settings for particular providers: each reads its own
+        `ModelMetadata` from this list and ignores the others."""
         interrupt: Optional[Interrupt] = None
+        """Asked before each chunk. True stops the stream there."""
         fallback_model: Optional[str] = None
+        """Asked for once, when no provider serves `model`."""
 
 
 class Provider(ABC):
+    """One vendor's models, behind the same streams as every other's.
+
+    A subclass says which models it serves (`PREFIXES`, `configured`) and
+    prepares streams for them (`try_prepare_text_stream`,
+    `try_prepare_pydantic_stream`). Callers use the classmethods on
+    `TextStream`, `PydanticStream` and `SchemaStream`, never a provider's own
+    methods.
+    """
+
     PREFIXES: tuple[str, ...] = ()
     """The model ids this provider serves, by prefix."""
     KEY: str = ""
@@ -264,6 +313,7 @@ class Provider(ABC):
         request: Base.Request,
         metadata_type: type[MetadataT],
     ) -> MetadataT | None:
+        """The first entry of `request.model_metadata` of this type, or None."""
         return next(
             (
                 metadata
@@ -274,6 +324,8 @@ class Provider(ABC):
         )
 
     class TextStream:
+        """A stream of text, and of tool calls when tools are offered."""
+
         @dataclass(frozen=True, kw_only=True)
         class Request(Base.Request):
             tools: Sequence[Tool] = ()
@@ -297,6 +349,9 @@ class Provider(ABC):
             `events_at_end` is asked once the stream has run out -- not after
             an error or an interrupt -- for what can only be known then: a
             call whose arguments came in pieces, or the turn as a whole.
+
+            Never raises: a failure is yielded as `Event.Error`. See
+            `__tests__/streams.py`.
             """
             i = 0
             accumulated = ""
@@ -343,6 +398,13 @@ class Provider(ABC):
             request: "Provider.TextStream.Request",
             *providers: "Provider",
         ) -> TextStream:
+            """Start the stream with the first of `providers` that serves the
+            model; no other starts.
+
+            If none does, the same with `request.fallback_model`, once.
+            Raises `ValueError` if nobody serves that either. Errors after the
+            start arrive in the stream, as `Event.Error`.
+            """
             return await Provider._Select(
                 request,
                 providers,
@@ -356,12 +418,16 @@ class Provider(ABC):
         ) -> list[
             Event.Text | Event.Usage | Event.Error | Event.ToolCall | Event.Turn
         ]:
+            """Every event of the stream, in order, once it has ended."""
             return await Provider._Collect(stream)
 
     class PydanticStream:
+        """A stream of one structured answer, as it fills in a pydantic model."""
+
         @dataclass(frozen=True, kw_only=True)
         class Request[ModelT: BaseModel](Base.Request):
             type: type[ModelT]
+            """The model the answer must fit."""
 
         @classmethod
         async def FromModels[ModelT: BaseModel](
@@ -370,6 +436,8 @@ class Provider(ABC):
             *,
             model_producer: ModelProducer[ModelT],
         ) -> PydanticStream[ModelT]:
+            """Events from a provider's stream of partial models. Never
+            raises: a failure is yielded as `Event.Error`."""
             i = 0
             previous_model: ModelT | None = None
             try:
@@ -394,6 +462,7 @@ class Provider(ABC):
             request: "Provider.PydanticStream.Request[ModelT]",
             *providers: "Provider",
         ) -> PydanticStream[ModelT]:
+            """As `TextStream.Select`, for a structured answer."""
             return await Provider._Select(
                 request,
                 providers,
@@ -405,12 +474,16 @@ class Provider(ABC):
             cls,
             stream: PydanticStream[ModelT],
         ) -> list[Event.Pydantic[ModelT] | Event.Error]:
+            """Every event of the stream, in order, once it has ended."""
             return await Provider._Collect(stream)
 
     class SchemaStream:
+        """A `PydanticStream` for a model given as a JSON schema."""
+
         @dataclass(frozen=True, kw_only=True)
         class Request(Base.Request):
             schema: str
+            """A JSON schema, as text. Its `title`, if any, names the model to answer with."""
 
         @classmethod
         async def Select(
@@ -418,6 +491,8 @@ class Provider(ABC):
             request: "Provider.SchemaStream.Request",
             *providers: "Provider",
         ) -> SchemaStream:
+            """As `PydanticStream.Select`, with the model built from
+            `request.schema` (see `build_from_json_schema`)."""
             model_type = build_from_json_schema(request.schema)
             pydantic_request = Provider.PydanticStream.Request[BaseModel](
                 messages=request.messages,
@@ -434,6 +509,7 @@ class Provider(ABC):
             cls,
             stream: SchemaStream,
         ) -> list[Event.Pydantic[BaseModel] | Event.Error]:
+            """Every event of the stream, in order, once it has ended."""
             return await Provider._Collect(stream)
 
     @abstractmethod
@@ -441,6 +517,8 @@ class Provider(ABC):
         self,
         request: "Provider.TextStream.Request",
     ) -> Optional[GetTextStream]:
+        """None if this provider does not serve `request.model`; otherwise a
+        function that starts the stream. Nothing is sent until it is called."""
         raise NotImplementedError
 
     @abstractmethod
@@ -448,4 +526,5 @@ class Provider(ABC):
         self,
         request: "Provider.PydanticStream.Request[ModelT]",
     ) -> Optional[GetPydanticStream[ModelT]]:
+        """As `try_prepare_text_stream`, for a structured answer."""
         raise NotImplementedError

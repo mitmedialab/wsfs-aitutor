@@ -1,3 +1,12 @@
+"""Liveblocks (https://liveblocks.io), hosted: `COLLABORATION=liveblocks` with
+`LIVEBLOCKS_SECRET_KEY`.
+
+  create    POST /v2/rooms?idempotent=true   {"id": room, ...}
+  document  GET  /v2/rooms/{room}/ydoc-binary
+  send      PUT  /v2/rooms/{room}/ydoc       the update's bytes
+  token     POST /v2/authorize-user          one user, one room
+"""
+
 from __future__ import annotations
 
 import asyncio
@@ -11,10 +20,13 @@ API = "https://api.liveblocks.io"
 
 @final
 class Liveblocks:
-    """Liveblocks over plain HTTP, as the token mint already reaches it.
+    """An `ICollaboration` over Liveblocks' REST API, in plain HTTP.
 
-    Not through the published SDK: it asserts the shape of the secret before
-    sending anything (disabling attempts to use a secret poxy).
+    Not through the published SDK: it checks the shape of the secret before
+    sending anything, which rules out a proxy's secret. `transport` replaces
+    the network, for tests. Every method raises `RuntimeError` when Liveblocks
+    answers 4xx or 5xx, except `document`, which reads such an answer as an
+    empty room.
 
     ONE CLIENT, KEPT, rather than one per call. A fresh `httpx.AsyncClient`
     builds an SSL context (~20 ms of CPU, on the event loop) and opens a new
@@ -51,6 +63,7 @@ class Liveblocks:
         return self._client
 
     async def aclose(self) -> None:
+        """Close the kept connection. The next call opens a new one."""
         if self._client is not None and not self._client.is_closed:
             await self._client.aclose()
         self._client = None
@@ -76,7 +89,10 @@ class Liveblocks:
         )
 
     async def token(self, user: str, room: str) -> str:
-        """A token for one person in one room, for the browser's provider."""
+        """A token for one person in one room, for the browser's provider.
+
+        Write access to that room only. Who may have one is the caller's
+        decision (`routes/collaboration.py`)."""
         answer = await self._asked(
             "POST",
             "/v2/authorize-user",

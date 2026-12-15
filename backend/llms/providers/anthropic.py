@@ -1,3 +1,10 @@
+"""Claude, through Anthropic's Messages API: `AnthropicProvider`.
+
+Serves model ids beginning `claude`, when `CLAUDE_API_KEY` is set. Tool use
+is as `base.Tool` describes; `__tests__/anthropic_tools.py` shows it against
+the shapes the API streams.
+"""
+
 from ..common import Usage
 from .base import Event, GetPydanticStream, GetTextStream, Provider, ToolCall, openai_tool_call
 from .msg_content import Part, normalize_messages, normalize_parts
@@ -36,6 +43,7 @@ still starts, and simply does not offer its models (`configured` below)."""
 
 @functools.cache
 def instructor_client():
+    """`client()` wrapped by instructor, for structured answers. Built on first use."""
     return instructor.from_anthropic(client())
 
 
@@ -115,10 +123,8 @@ def _to_tool_messages(request: "Provider.TextStream.Request") -> list[MessagePar
         if role == "assistant":
             native = message.get("anthropic_content")
             if native:
-                # A COPY, deep: `_mark_cacheable` writes into the last block of
-                # the request it is building, and these blocks are the
-                # caller's -- sent again next round, they would arrive still
-                # marked, and the API refuses more than four marks.
+                # A deep copy, because `_mark_cacheable` writes into it. See
+                # `test_the_cache_mark_never_reaches_the_turn_the_caller_holds`.
                 out.append({"role": "assistant", "content": copy.deepcopy(list(native))})
                 continue
             blocks = _blocks_of(normalize_parts(message.get("content")))
@@ -309,6 +315,7 @@ class _TurnCollector:
 
 
 def delta_content_from_chunk(chunk: RawMessageStreamEvent) -> str | None:
+    """The answer's text in an event, if it carries any. Thinking is not text."""
     if not isinstance(chunk, RawContentBlockDeltaEvent):
         return None
 
@@ -376,6 +383,7 @@ def usage_from_chunk(chunk: RawMessageStreamEvent) -> Usage | None:
 
 
 async def produce_raw_chunks(request: "Provider.TextStream.Request"):
+    """Start a streamed `messages.create` for the request."""
     anthropic_metadata = Provider.model_metadata(
         request, AnthropicProvider.ModelMetadata
     )
@@ -429,15 +437,21 @@ async def produce_pydantic_models[ModelT: BaseModel](
 
 
 class AnthropicProvider(Provider):
+    """Claude models (`claude...`), through Anthropic's Messages API."""
+
     PREFIXES = ("claude",)
     KEY = "CLAUDE_API_KEY"
 
     @property
     def configured(self) -> bool:
+        """Whether `CLAUDE_API_KEY` is set."""
         return bool(api_key)
 
     @dataclass(frozen=True, kw_only=True)
     class ModelMetadata:
+        """Settings for a request to Claude, in `Request.model_metadata`.
+        Without one: no thinking said, no cache marks, 4096 tokens at most."""
+
         max_tokens: int | None = None
         """The cap on everything the model produces -- and on these models
         thinking is part of that, so a caller raising `effort` should raise

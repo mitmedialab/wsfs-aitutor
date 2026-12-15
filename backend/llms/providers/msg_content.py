@@ -1,3 +1,10 @@
+"""OpenAI-shaped message content, read into parts any provider can send on.
+
+Messages arrive in Chat Completions' shape (`Msg`): content a string, or a
+list of `text` and `image_url` parts. A provider whose API wants something
+else reads them through here and builds its own from the parts.
+"""
+
 from ..common import Msg
 
 import base64
@@ -8,19 +15,29 @@ Role = Literal["user", "assistant"]
 
 
 class Part:
+    """One piece of a message's content."""
+
     @dataclass(frozen=True)
     class Text:
+        """Some text. Never empty."""
+
         text: str
 
     @dataclass(frozen=True)
     class UrlImage:
+        """A picture at a URL the vendor fetches itself."""
+
         url: str
 
     @dataclass(frozen=True)
     class DataImage:
+        """A picture given inline, from a base64 `data:` URL."""
+
         media_type: str
+        """Its MIME type, as the URL said (`image/png` when it said none)."""
         data_base64: str
         data_bytes: bytes
+        """The same picture, decoded."""
 
 
 type PartUnion = Part.Text | Part.UrlImage | Part.DataImage
@@ -28,6 +45,8 @@ type PartUnion = Part.Text | Part.UrlImage | Part.DataImage
 
 @dataclass(frozen=True)
 class NormalizedMessage:
+    """A message as `normalize_messages` reads it: a role, and its parts."""
+
     role: Role
     parts: tuple[PartUnion, ...]
 
@@ -68,6 +87,13 @@ def _parse_data_url(url: str) -> Part.DataImage | None:
 
 
 def normalize_parts(content: object) -> tuple[PartUnion, ...]:
+    """A message's content as parts, in order.
+
+    A string is one `Part.Text`. From a list, `text` parts and `image_url`
+    (or `input_image`) parts are kept; empty text, parts of any other type,
+    and anything that is not a part are dropped. A base64 `data:` URL becomes
+    a `Part.DataImage`, any other URL a `Part.UrlImage`.
+    """
     if isinstance(content, str):
         return (Part.Text(text=content),) if content else ()
 
@@ -102,6 +128,9 @@ def normalize_parts(content: object) -> tuple[PartUnion, ...]:
 
 
 def extract_text(content: object) -> str:
+    """The text of a message's content, its text parts joined with nothing
+    between them. Pictures are dropped; content of any other shape reads as
+    empty."""
     if isinstance(content, str):
         return content
 
@@ -123,6 +152,13 @@ def extract_text(content: object) -> str:
 
 
 def normalize_messages(messages: Sequence[Msg]) -> tuple[str, list[NormalizedMessage]]:
+    """The system prompt, and the conversation without it.
+
+    Every `system` and `developer` message's text, joined by blank lines,
+    is the system prompt, wherever it was. Each other message keeps its
+    place as `assistant`, or as `user` for any other role (`tool` included);
+    one with no parts is dropped.
+    """
     system_chunks: list[str] = []
     normalized_messages: list[NormalizedMessage] = []
 

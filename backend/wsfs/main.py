@@ -330,7 +330,8 @@ def _room_holds(request: Submitted, outcome: service.Outcome) -> bool:
 
     Recorded here, with the write, rather than left to the client's later
     note. Between the two a settle would see the file ahead of the room's
-    standing and carry the room's own change back into it.
+    standing and carry the room's own change back into it. See
+    `__tests__/stored.py`.
     """
     return (
         isinstance(request, Write)

@@ -15,6 +15,13 @@ MISSING = {"404", "NoSuchKey", "NotFound"}
 
 @final
 class S3Blobs:
+    """`Blobs` as objects in an S3 bucket, each keyed by its digest under
+    `prefix`.
+
+    `client` is a boto3 S3 client; `connect` makes one. Errors other than a
+    missing object are raised as boto3 raises them.
+    """
+
     def __init__(self, client: Any, bucket: str, prefix: str = "") -> None:
         self.client = client
         self.bucket = bucket
@@ -31,6 +38,8 @@ class S3Blobs:
         access_key_id: str | None = None,
         secret_access_key: str | None = None,
     ) -> S3Blobs:
+        """A store over a new boto3 client. Credentials left out are found as
+        boto3 finds them. Connects to nothing until used; `check` does."""
         import boto3
         from botocore.config import Config
 
@@ -45,6 +54,8 @@ class S3Blobs:
         return cls(client, bucket, prefix)
 
     def key(self, digest: str) -> str:
+        """The object key for a digest. Raises `ValueError` for anything that
+        is not a sha256."""
         if not names_bytes(digest):
             raise ValueError(f"not a sha256: {digest!r}")
         return f"{self.prefix}/{digest}" if self.prefix else digest

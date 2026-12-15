@@ -303,6 +303,7 @@ class Tutor(ITutor):
 
     @property
     def model(self) -> str:
+        """The default model: `model` as given, else the first offered."""
         return self._model
 
     @property
@@ -343,6 +344,11 @@ class Tutor(ITutor):
         model: str | None = None,
         thinking: Thinking | None = None,
     ) -> AsyncIterator[str | Usage]:
+        """See `ITutor.answer`. Without tools; `converse` is the same with them.
+
+        Raises what the provider's stream failed with, as it arrives. Text
+        already yielded stays said.
+        """
         chosen = model or self._model
         offer = self._offered.get(chosen)
         level = thinking or (offer.default if offer else "off")

@@ -16,6 +16,7 @@ SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
 def digest_of(data: bytes) -> str:
+    """The name these bytes are stored under: their sha256, in lowercase hex."""
     return hashlib.sha256(data).hexdigest()
 
 
@@ -30,9 +31,13 @@ class Blobs(Protocol):
     """Async because a real store is a network away, even when the first one
     written is not."""
 
-    async def holds(self, digest: str) -> bool: ...
+    async def holds(self, digest: str) -> bool:
+        """Whether bytes with this digest are stored."""
+        ...
 
-    async def read(self, digest: str) -> bytes: ...
+    async def read(self, digest: str) -> bytes:
+        """The bytes with this digest. Raises `FileNotFoundError` when none are stored."""
+        ...
 
     async def store(self, digest: str, data: bytes) -> bool:
         """False when the bytes are not what the name claims -- nothing written."""

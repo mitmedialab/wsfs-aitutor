@@ -1,3 +1,10 @@
+"""OpenAI's models: `OpenAIProvider`.
+
+Serves model ids beginning `gpt`, when `OPENAI_API_KEY` is set. Chat
+Completions for a plain conversation; the Responses API once tools are in it
+(see the section on tools below). `__tests__/openai_tools.py` shows both.
+"""
+
 from ..common import Msg, Usage
 from .base import (
     Event,
@@ -38,10 +45,12 @@ still starts, and simply does not offer its models (`configured` below)."""
 
 @functools.cache
 def instructor_client():
+    """`client()` wrapped by instructor, for structured answers. Built on first use."""
     return instructor.from_openai(client())
 
 
 def delta_content_from_chunk(chunk: ChatCompletionChunk) -> str | None:
+    """The text in a Chat Completions chunk, if it carries any. May be empty."""
     if not getattr(chunk, "choices", None):
         return None
 
@@ -227,6 +236,7 @@ class ResponseCollector:
         return []
 
     def finish(self) -> list[Any]:
+        """The turn, with every output item in `openai_output` in order."""
         turn: dict[str, Any] = {"role": "assistant", "content": self.text}
         if self.calls:
             turn["tool_calls"] = [openai_tool_call(call) for call in self.calls]
@@ -265,6 +275,7 @@ def usage_from_event(event: Any) -> Usage | None:
 
 
 async def produce_response_events(request: "Provider.TextStream.Request"):
+    """Start a streamed `responses.create`, storing nothing at OpenAI."""
     metadata = Provider.model_metadata(request, OpenAIProvider.ModelMetadata)
     args: dict[str, Any] = {
         "model": request.model,
@@ -283,6 +294,7 @@ async def produce_response_events(request: "Provider.TextStream.Request"):
 
 
 async def produce_raw_chunks(request: "Provider.TextStream.Request"):
+    """Start a streamed `chat.completions.create`, with usage on its last chunk."""
     return await client().chat.completions.create(
         model=request.model,
         messages=request.messages,
@@ -308,15 +320,22 @@ async def produce_pydantic_models[ModelT: BaseModel](
 
 
 class OpenAIProvider(Provider):
+    """OpenAI's models (`gpt...`): Chat Completions, or the Responses API once
+    the conversation has tools in it."""
+
     PREFIXES = ("gpt",)
     KEY = "OPENAI_API_KEY"
 
     @property
     def configured(self) -> bool:
+        """Whether `OPENAI_API_KEY` is set."""
         return bool(api_key)
 
     @dataclass(frozen=True, kw_only=True)
     class ModelMetadata:
+        """Settings for a request to OpenAI, in `Request.model_metadata`.
+        A setting left as None is not sent at all."""
+
         max_completion_tokens: int | None = None
         """The most it may produce, thinking included where that counts.
 

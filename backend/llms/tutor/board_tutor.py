@@ -9,7 +9,7 @@ The tools are carried out in two places:
   SERVER   `show_graph` -- nothing to do but say it was shown; the browser
            draws the graph from the call itself.
   BROWSER  everything else -- the board lives in the browser (tldraw, synced
-           through Liveblocks) and so does Python (Pyodide). The call goes to
+           through its collaboration room) and so does Python (Pyodide). The call goes to
            the browser in the answer stream, and the answer waits for the
            browser to post the result back. See `Tutoring.start_with_tools`.
 """

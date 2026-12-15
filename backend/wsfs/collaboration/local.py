@@ -61,6 +61,14 @@ def _doc(document: bytes) -> Doc[Any]:
 
 @final
 class Local:
+    """An `ICollaboration` with no service: rooms kept in this backend's
+    database (`COLLABORATION=none`).
+
+    Besides the three operations every service has, it answers what a browser
+    would otherwise ask a service: `since` to sync, and `version` and `watch`
+    to hear about changes. `routes/collaboration.py` serves them.
+    """
+
     def __init__(self, database: Database) -> None:
         self._database = database
         self._epoch = secrets.token_hex(4)
@@ -70,7 +78,10 @@ class Local:
         self._watching: set[tuple[frozenset[str], asyncio.Future[None]]] = set()
 
     def version(self, room: str) -> str:
-        """Changes with every write to the room, and with every restart."""
+        """An opaque token that changes with every write to the room, and with
+        every restart. Only compare it for equality.
+
+        See `test_a_restart_never_looks_like_no_change`."""
         return f"{self._epoch}.{self._writes.get(room, 0)}"
 
     def _written(self, room: str) -> None:
@@ -104,6 +115,7 @@ class Local:
         return changed()
 
     async def create(self, room: str) -> None:
+        """Insert the room's row, empty, unless it already has one."""
         async with self._database.session() as session:
             await session.execute(
                 insert(LocalRoom)
@@ -123,6 +135,12 @@ class Local:
         return held or b""
 
     async def send(self, room: str, update: bytes) -> None:
+        """Merge `update` into the room under its row lock, then wake the
+        watches on it.
+
+        Raises `RoomNotFound` for a room nobody created. Updates sent at the
+        same time all land (`test_updates_sent_at_once_all_land`).
+        """
         async with self._database.session() as session:
             held = (
                 await session.exec(

@@ -13,6 +13,12 @@ from .protocol import digest_of, names_bytes
 
 @final
 class FilesystemBlobs:
+    """`Blobs` as files in one directory, each named by its digest.
+
+    Made if missing. A store writes a staged file and renames it into place,
+    so a reader never sees half a blob.
+    """
+
     def __init__(self, root: Path) -> None:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)

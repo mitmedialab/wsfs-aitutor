@@ -1,3 +1,11 @@
+"""Other vendors' models through OpenRouter, which speaks OpenAI's Chat
+Completions: `OpenRouterProvider`.
+
+Serves model ids beginning `qwen`, `moonshot` or `openrouter/`, when
+`OPENROUTER_API_KEY` is set. `__tests__/openrouter_tools.py` shows tool use
+against the shapes it streams.
+"""
+
 from ..common import Msg
 from .base import (
     Event,
@@ -43,6 +51,7 @@ still starts, and simply does not offer its models (`configured` below)."""
 
 @functools.cache
 def instructor_client():
+    """`client()` wrapped by instructor, for structured answers. Built on first use."""
     return instructor.from_openai(client())
 
 
@@ -150,6 +159,9 @@ class ToolCallCollector:
                 same[key] = value
 
     def finish(self) -> list[Any]:
+        """Every call, whole and in the order the model made them, then the
+        turn. A call with arguments that are not a JSON object fails the
+        stream (`call_arguments`)."""
         calls = [
             ToolCall(
                 # Not every host behind OpenRouter names its calls.
@@ -274,6 +286,7 @@ streams as fragments keyed by `index`, joined back into whole details by
 
 
 async def produce_raw_chunks(request: "Provider.TextStream.Request"):
+    """Start a streamed `chat.completions.create` at OpenRouter."""
     openrouter_metadata = Provider.model_metadata(
         request, OpenRouterProvider.ModelMetadata
     )
@@ -319,15 +332,21 @@ async def produce_pydantic_models[ModelT: BaseModel](
 
 
 class OpenRouterProvider(Provider):
+    """Models served through OpenRouter (`qwen...`, `moonshot...`,
+    `openrouter/...`), over OpenAI's Chat Completions."""
+
     PREFIXES = ("qwen", "moonshot", "openrouter/")
     KEY = "OPENROUTER_API_KEY"
 
     @property
     def configured(self) -> bool:
+        """Whether `OPENROUTER_API_KEY` is set."""
         return bool(api_key)
 
     @dataclass(frozen=True, kw_only=True)
     class ModelMetadata:
+        """Settings for a request through OpenRouter, in `Request.model_metadata`."""
+
         max_tokens: int | None = None
         """The most it may produce, thinking included where that counts.
 
@@ -339,10 +358,12 @@ class OpenRouterProvider(Provider):
         """
 
         reasoning_enabled: bool | None = None
+        """False turns reasoning off, whatever else is said."""
         reasoning_effort: (
             Literal["xhigh", "high", "medium", "low", "minimal", "none"] | None
         ) = None
         reasoning_max_tokens: int | None = None
+        """The most tokens it may reason with."""
 
     async def try_prepare_text_stream(self, request) -> GetTextStream | None:
         """OpenAI's Chat Completions, through OpenRouter. With tools, calls
