@@ -13,6 +13,7 @@ document the service holds.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -34,9 +35,10 @@ class _Room:
         self.doc: Doc[Any] = Doc()
         self.doc[CONTENT] = Text()
         self.sent = 0
+        self.created = 0
 
     async def create(self, room: str) -> None:
-        pass
+        self.created += 1
 
     async def document(self, room: str) -> bytes:
         return self.doc.get_update()
@@ -98,6 +100,7 @@ class _Served:
         self.service = service
         self._rooms = rooms
         self.sent = 0
+        self.created = 0
 
     @property
     def doc(self) -> Doc[Any]:
@@ -106,6 +109,7 @@ class _Served:
         return _rooted(self._rooms[ENTRY])
 
     async def create(self, room: str) -> None:
+        self.created += 1
         await self.service.create(room)
 
     async def document(self, room: str) -> bytes:
@@ -314,6 +318,109 @@ async def test_a_base_nobody_can_read_carries_nothing() -> None:
     before = room.sent
     assert await keeper.ensure(ENTRY) == "v2"
     assert room.sent == before
+
+
+async def test_a_file_that_is_not_text_has_no_room() -> None:
+    """Bytes written over it, or a deletion: `ensure` answers None, and asks
+    the service for nothing."""
+    keeper, room, file = _keeper()
+    assert await keeper.ensure(ENTRY) is None
+    assert (room.created, room.sent) == (0, 0)
+
+
+async def test_a_room_is_created_once_ever_even_after_a_restart() -> None:
+    """Nothing destroys a room, so the standings remember that it was made,
+    and the next process does not ask the service again."""
+    room, file, standings = _room(), _File(), _Standings()
+    keeper = Keeper(collaboration=room, files=file, standings=standings)
+    await _opened(keeper, room, file)
+    assert room.created == 1
+
+    restarted = Keeper(collaboration=room, files=file, standings=standings)
+    file.store("v2", "print(1)\nprint(0)\n")  # a stranger's write
+    assert await restarted.ensure(ENTRY) == "v2"
+    assert room.text() == "print(1)\nprint(0)\n"
+    assert room.created == 1
+
+
+class _SlowStandings(_Standings):
+    """Standings whose `remember` waits while `slow` is clear."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.slow = asyncio.Event()
+        self.slow.set()
+
+    async def remember(self, entry: str, base: str | None) -> None:
+        await self.slow.wait()
+        await super().remember(entry, base)
+
+
+async def test_a_settle_during_a_slow_note_finds_the_new_standing() -> None:
+    """`stored` moves the keeper's own memory before it writes the standings
+    down. A settle arriving while that write is under way finds the room
+    where the note put it, and carries nothing."""
+    room, file, standings = _room(), _File(), _SlowStandings()
+    keeper = Keeper(collaboration=room, files=file, standings=standings)
+    await _opened(keeper, room, file)
+
+    room.type("print(2)\n")
+    file.store("v2", room.text())
+    standings.slow.clear()
+    note = asyncio.create_task(keeper.stored(ENTRY, "v2"))
+    await asyncio.sleep(0)  # the note is now writing the standings down
+    room.type("print(3)\n")
+
+    before = room.sent
+    assert await asyncio.wait_for(keeper.ensure(ENTRY), 1) == "v2"
+    assert room.sent == before
+    assert room.text() == "print(1)\nprint(2)\nprint(3)\n"
+    standings.slow.set()
+    await note
+
+
+class _Meanwhile(_File):
+    """A file whose `at` does `then` first, once: something happening while
+    the keeper builds a carry."""
+
+    def __init__(self, then: Any) -> None:
+        super().__init__()
+        self.then = then
+
+    async def at(self, entry: str, version: str) -> str | None:
+        then, self.then = self.then, None
+        if then is not None:
+            then()
+        return await super().at(entry, version)
+
+
+async def test_a_room_that_catches_up_while_a_carry_is_built_is_sent_nothing() -> None:
+    """The room is read once to decide and again to build the update. If it
+    caught up in between, there is nothing left to send."""
+    room = _room()
+    file = _Meanwhile(lambda: room.type("print(9)\n"))  # a member types it too
+    keeper = Keeper(collaboration=room, files=file, standings=_Standings())
+    await _opened(keeper, room, file)
+
+    file.store("v2", "print(1)\nprint(9)\n")  # a stranger's write
+    before = room.sent
+    assert await keeper.ensure(ENTRY) == "v2"
+    assert room.sent == before
+    assert room.text() == "print(1)\nprint(9)\n"
+
+
+async def test_a_hand_over_to_a_room_nobody_opened_creates_it_first() -> None:
+    """A client that reached this host but not the service. The room may not
+    exist yet, and a service refuses a write to a room nobody created."""
+    keeper, room, _ = _keeper()
+    member: Doc[Any] = _rooted(Doc())
+    member[CONTENT] += "print(1)\n"
+    update = member.get_update()
+
+    await keeper.hand_over(ENTRY, update)
+    await keeper.hand_over(ENTRY, update)  # the same update, by another route
+    assert room.created == 1
+    assert room.text() == "print(1)\n"
 
 
 def test_a_write_from_a_client_that_predates_the_flag_still_validates() -> None:

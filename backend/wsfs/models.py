@@ -428,8 +428,10 @@ class TextContentCache(WithID, named("text_cache"), table=True):
 class Room(WithID, named("rooms"), table=True):
     """One entry's shared room, as this host knows it.
 
-    A row EXISTING means the room has been created in liveblocks.
-    (Implicit assumption is that nothing will delete the rooms from liveblocks)
+    A row EXISTING means the room has been created in the collaboration
+    service. Nothing deletes a room there, so the row is never wrong about
+    that. `collaboration.generation.reset` deletes every row, and starts a
+    generation in which each room is made afresh.
     """
 
     entry_id: ID = ForeignKeyField(Entry)
@@ -468,7 +470,7 @@ class RoomsGeneration(named("rooms_generation"), table=True):
     `frontend/src/lib/workspace/collaborator.ts`) and merges it into the room
     when the file opens. Right while the room is the one the copy came from;
     wrong once the rooms have been made anew, after a change of
-    `COLLABORATION` (see `wsfs.collaboration.reset` and COLLABORATION.md). A
+    `COLLABORATION` (see `wsfs.collaboration.generation.reset` and COLLABORATION.md). A
     copy of the old room holds the file's text under identities the new room
     never saw, so merging it puts the whole text in a second time. The
     browser is told this value with the service (`GET /collaboration/token`)
@@ -477,6 +479,7 @@ class RoomsGeneration(named("rooms_generation"), table=True):
 
     id: int = Field(default=1, primary_key=True)
     generation: str = Field(nullable=False)
+    """Empty until the first reset, then a new uuid at each one."""
     service: str | None = Field(default=None, nullable=True)
     """The service this generation's rooms are in (`COLLABORATION`): claimed by
     the first start after a reset, and null until then. A start under another
