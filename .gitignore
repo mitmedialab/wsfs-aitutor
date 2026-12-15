@@ -47,3 +47,8 @@ e2e/*.png
 
 # The filesystem blob store (a deployment mounts its own here; tests write theirs)
 /backend/blobs/
+
+# The dev database's own files, where docker keeps Postgres by default
+# (`AI_TUTOR_DB_DATA` in backend/docker/common.compose.yml): whatever was typed
+# into the app, never committed
+/backend/docker/.local_db/
