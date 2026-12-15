@@ -102,13 +102,14 @@ A user who is not enrolled in the course gets a workspace that renders the
 single word **`Forbidden`**. `/dev/session` will happily create the user and
 sign them in first, so this looks like a broken app rather than a missing row.
 
-Enrolment is exposed only behind an admin session, and an admin session is
-itself a database flag — so bootstrapping an admin to make one row costs more
-than making the row. [`browser/enroll.sh`](browser/enroll.sh) does it:
+Enrolment is exposed only behind a platform admin's session, and being a
+platform admin is itself a database flag — so bootstrapping one to make one row
+costs more than making the row. [`browser/enroll.sh`](browser/enroll.sh) does it:
 
 ```bash
 ./e2e/browser/enroll.sh agent@example.edu                 # defaults to Intro to Programming
 ./e2e/browser/enroll.sh agent@example.edu "Another Course"
+./e2e/browser/enroll.sh agent@example.edu "Intro" instructor   # a role in that course: student (default), assistant, instructor
 ./e2e/browser/enroll.sh --list                             # courses and activity slugs
 ```
 
