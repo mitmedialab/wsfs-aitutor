@@ -8,22 +8,25 @@ from sqlmodel import SQLModel, Field, and_, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from abc import ABC as IsAbstractClass
-from typing import Annotated, ClassVar, Literal, cast
-
-RoleType = Literal["student", "admin", "instructor", "assistant"]
+from typing import ClassVar
 
 
 class User(Factory, tablename("plural"), table=True):
     email: str = Field(index=True, unique=True, nullable=False)
-    # NOTE: Currently the role does not have this enum constraint for RoleType
-    role: str = Field(nullable=False, default="student")
+    platform_admin: bool = Field(
+        nullable=False,
+        default=False,
+        sa_column_kwargs={"server_default": "false"},
+        description=(
+            "Administers every course and the platform itself. The only role"
+            " a user has outside a course; course roles are on enrolments."
+        ),
+    )
     refresh_token_version: int = Field(
         nullable=False, default=0, description="The version of the refresh token."
     )
 
     email_cache: ClassVar = LruCache[str](200)
-    role_cache: ClassVar = LruCache[RoleType](200)
-    is_admin_cache: ClassVar = LruCache[bool](20)
 
     @classmethod
     async def Get_Email(cls, session: AsyncSession, id: ID):
@@ -36,35 +39,6 @@ class User(Factory, tablename("plural"), table=True):
             return None
         cls.email_cache.insert(id, value)
         return value
-
-    @classmethod
-    async def Is_Role(cls, session: AsyncSession, id: ID, query: RoleType):
-        if cls.role_cache.has(id):
-            return cls.role_cache.get(id) == query
-        role = (
-            await session.exec(select(User.role).where(User.id == id))
-        ).one_or_none()
-        if role is None:
-            return False
-        value = role == query
-        cls.role_cache.insert(id, role)  # type: ignore
-        return value
-
-    @classmethod
-    async def Get_Role(cls, session: AsyncSession, id: ID) -> RoleType | None:
-        if cls.role_cache.has(id):
-            return cls.role_cache.get(id)
-        role = (
-            await session.exec(select(User.role).where(User.id == id))
-        ).one_or_none()
-        if role is None:
-            return None
-        role = cast(RoleType, role)
-        cls.role_cache.insert(id, role)
-        return role
-
-    async def is_role(self, session: AsyncSession, query: RoleType):
-        return await User.Is_Role(session, self.id, query)
 
 
 class WithUserReference(SQLModel, IsAbstractClass):

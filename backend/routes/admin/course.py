@@ -1,11 +1,16 @@
 from database.models.course import Course
+from routes import roles
 from routes.admin.auth import admin_prefix
-from routes.dependencies import DBSessionDependency, AdminUserIDDependency
+from routes.dependencies import (
+    DBSessionDependency,
+    CourseAdminIDDependency,
+    PlatformAdminIDDependency,
+)
 from utils.base58 import encode_uuid
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from sqlmodel import select
+from sqlmodel import col, select
 
 from typing import List
 
@@ -25,7 +30,7 @@ class CreateCourse:
 async def create_course(
     request: CreateCourse.Request,
     db: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: PlatformAdminIDDependency,
 ) -> CreateCourse.Response:
     name = request.name
     existing = (await Course.Get(db, lambda cls: cls.name == name)).one_or_none()
@@ -48,9 +53,14 @@ class ListCourses:
 
 @router.get("/course/list", operation_id="courses.list")
 async def list_courses(
-    db: DBSessionDependency, user_id: AdminUserIDDependency
+    db: DBSessionDependency, user_id: CourseAdminIDDependency
 ) -> ListCourses.Response:
-    courses = await db.exec(select(Course))
+    """Every course for a platform admin; for anybody else, the courses they
+    staff."""
+    query = select(Course)
+    if not await roles.is_platform_admin(db, user_id):
+        query = query.where(col(Course.id).in_(await roles.staffed_courses(db, user_id)))
+    courses = await db.exec(query)
     return ListCourses.Response(
         courses=[
             ListCourses.Response.Entry(id=encode_uuid(course.id), name=course.name)

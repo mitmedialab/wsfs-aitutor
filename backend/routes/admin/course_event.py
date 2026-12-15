@@ -1,4 +1,5 @@
 from database.models.course import Course
+from database.models.course_enrollment import COURSE_ROLES
 from database.models.file_system import StarterFile, StarterFileMetaData
 from database.models.user import User
 from database.models.course_event import (
@@ -12,7 +13,8 @@ from database.models.relationships import CoursEventAssociation
 from routes.admin.auth import admin_prefix
 from routes.admin.file_system import get_existing
 from routes.course_event import CourseEventEntry, event_to_entry
-from routes.dependencies import DBSessionDependency, AdminUserIDDependency
+from routes import roles
+from routes.dependencies import DBSessionDependency, CourseAdminIDDependency
 from utils.base58 import encode_uuid, decode_uuid
 from utils.time import now, iso_to_datetime
 
@@ -70,9 +72,10 @@ async def assign_slug(db: DBSessionDependency, course_event: CourseEvent) -> str
 
 @router.get("/for_course", operation_id="course_events.for_course")
 async def get_course_events_for_course(
-    course_id_str: str, db_session: DBSessionDependency, user_id: AdminUserIDDependency
+    course_id_str: str, db_session: DBSessionDependency, user_id: CourseAdminIDDependency
 ) -> List[CourseEventEntry]:
     course_id = decode_uuid(course_id_str)
+    await roles.require_course(db_session, user_id, course_id)
     current = now()
 
     query = select(CourseEvent).where(CourseEvent.course_id == course_id)
@@ -85,9 +88,10 @@ async def get_course_events_for_course(
 async def create_course_event(
     request: CreateCourseEvent.Request,
     db: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: CourseAdminIDDependency,
 ):
     course_id = decode_uuid(request.course_id)
+    await roles.require_course(db, user_id, course_id)
     existing = (
         await CourseEvent.Get(
             db,
@@ -146,16 +150,20 @@ class CloneCourseEvent:
 async def clone_course_event(
     request: CloneCourseEvent.Request,
     db: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: CourseAdminIDDependency,
 ) -> CloneCourseEvent.Response:
     """A new course event with the original's description, settings and
     starter files (with their metadata), and a slug of its own. Workspaces,
     access blocks and associations stay with the original: they belong to the
-    people and the course events of its own run."""
+    people and the course events of its own run.
+
+    Course staff may copy an event of a course they staff into a course they
+    staff (the same one, or another); a platform admin, any into any."""
     name = request.name.strip()
     if not name:
         raise HTTPException(status_code=422, detail="The copy needs a name")
 
+    await roles.require_event(db, user_id, decode_uuid(request.course_event_id))
     source = (
         await CourseEvent.Get(
             db, lambda cls: cls.id == decode_uuid(request.course_event_id)
@@ -167,6 +175,7 @@ async def clone_course_event(
     course_id = (
         source.course_id if request.course_id is None else decode_uuid(request.course_id)
     )
+    await roles.require_course(db, user_id, course_id)
     course = (await Course.Get(db, lambda cls: cls.id == course_id)).one_or_none()
     if course is None:
         raise HTTPException(status_code=404, detail="Course not found")
@@ -231,10 +240,13 @@ class AssociateCourseEvent:
 async def associate_course_event(
     request: AssociateCourseEvent.Request,
     db: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: CourseAdminIDDependency,
 ):
     supporting_course_id = decode_uuid(request.support)
     course_event_id = decode_uuid(request.target)
+    # Both ends: an association shows one activity's work beside the other's.
+    await roles.require_event(db, user_id, course_event_id)
+    await roles.require_event(db, user_id, supporting_course_id)
     association = await CoursEventAssociation(
         supporting_course_event_id=supporting_course_id, course_event_id=course_event_id
     ).get_or_create(
@@ -256,9 +268,10 @@ class GetCourseEventAssociations:
 
 @router.get("/course_event/associations", operation_id="course_event.associations")
 async def get_associations(
-    course_event_id_str: str, db: DBSessionDependency, user_id: AdminUserIDDependency
+    course_event_id_str: str, db: DBSessionDependency, user_id: CourseAdminIDDependency
 ):
     course_event_id = decode_uuid(course_event_id_str)
+    await roles.require_event(db, user_id, course_event_id)
     associations = await CoursEventAssociation.Get_Associations(db, course_event_id)
     return GetCourseEventAssociations.Response(
         associations=[
@@ -280,8 +293,9 @@ class PostDescription:
 async def set_course_event_description(
     request: PostDescription.Request,
     db_session: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: CourseAdminIDDependency,
 ):
+    await roles.require_event(db_session, user_id, decode_uuid(request.course_event_id))
     course_event = (
         await CourseEvent.Get(
             db_session, lambda cls: cls.id == decode_uuid(request.course_event_id)
@@ -302,8 +316,9 @@ async def get_workspace_config_schema() -> dict[str, Any]:
 async def get_workspace_config(
     course_event_id: str,
     db_session: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: CourseAdminIDDependency,
 ) -> WorkspaceConfig:
+    await roles.require_event(db_session, user_id, decode_uuid(course_event_id))
     config = await CourseEvent.Get_Config(db_session, decode_uuid(course_event_id))
     return (
         WorkspaceConfig(**config.model_dump())
@@ -321,9 +336,10 @@ class SetConfigRequest(BaseModel):
 async def set_workspace_config(
     request: SetConfigRequest,
     db_session: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: CourseAdminIDDependency,
 ) -> WorkspaceConfig:
     course_event_id = decode_uuid(request.course_event_id)
+    await roles.require_event(db_session, user_id, course_event_id)
     result = (
         await db_session.exec(
             select(CourseEvent).where(CourseEvent.id == course_event_id)
@@ -366,9 +382,17 @@ class CourseEventBlock:
 async def add_course_event_block(
     request: CourseEventBlock.Request,
     db_session: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: CourseAdminIDDependency,
 ):
     course_event_id = decode_uuid(request.course_event_id)
+    await roles.require_event(db_session, user_id, course_event_id)
+    if request.type == "role" and request.value not in COURSE_ROLES:
+        # A role block matches the role in the activity's course; anything
+        # else would block nobody.
+        raise HTTPException(
+            status_code=422,
+            detail=f"A role block names a course role: {', '.join(COURSE_ROLES)}.",
+        )
     if request.action == "add":
         if request.type == "role":
             await CourseEventRoleAccessBlock(
@@ -414,9 +438,10 @@ class UpdatableCourseEventDetails(BaseModel):
 async def get_course_event_details_to_update(
     course_event_id_str: str,
     db_session: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: CourseAdminIDDependency,
 ) -> UpdatableCourseEventDetails:
     course_event_id = decode_uuid(course_event_id_str)
+    await roles.require_event(db_session, user_id, course_event_id)
     course_event = (
         await CourseEvent.Get(db_session, lambda cls: cls.id == course_event_id)
     ).one_or_none()
@@ -440,9 +465,10 @@ class UpdateCourseEvent:
 async def update_course_event(
     request: UpdateCourseEvent.Request,
     db_session: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: CourseAdminIDDependency,
 ):
     course_event_id = decode_uuid(request.course_event_id)
+    await roles.require_event(db_session, user_id, course_event_id)
 
     course_event = (
         await CourseEvent.Get(db_session, lambda cls: cls.id == course_event_id)
@@ -468,15 +494,16 @@ class BatchCourseEventBlock:
 async def batch_course_event_block(
     request: BatchCourseEventBlock.Request,
     db_session: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: CourseAdminIDDependency,
 ):
+    course_event_id = decode_uuid(request.course_event_id)
+    await roles.require_event(db_session, user_id, course_event_id)
+
     ids = (
         await db_session.exec(
             select(User.id).where(col(User.email).in_(request.emails))
         )
     ).all()
-
-    course_event_id = decode_uuid(request.course_event_id)
 
     if request.action == "add":
         for id in ids:
@@ -509,9 +536,10 @@ async def batch_course_event_block(
 async def get_course_event_slug(
     course_event_id: str,
     db_session: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: CourseAdminIDDependency,
 ):
     event_id = decode_uuid(course_event_id)
+    await roles.require_event(db_session, user_id, event_id)
     course_event_slug = (
         await CourseEventSlug.Get(
             db_session, lambda cls: cls.course_event_id == event_id
@@ -525,8 +553,9 @@ async def set_course_event_slug(
     course_event_id: str,
     slug: str,
     db_session: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: CourseAdminIDDependency,
 ):
+    await roles.require_event(db_session, user_id, decode_uuid(course_event_id))
     taken = (
         await CourseEventSlug.Get(db_session, lambda cls: cls.slug == slug)
     ).one_or_none()

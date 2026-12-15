@@ -1,7 +1,6 @@
 from utils.jwt import create_token, decode_token
 from conftest import TestSession
 from database.models.user import User
-from routes.user import RoleType
 
 
 from fastapi import APIRouter, HTTPException, status
@@ -23,8 +22,8 @@ def get_url_to_route_method(router: APIRouter, method: Callable) -> str:
         status_code=status.HTTP_404_NOT_FOUND, detail="Route not found.")
 
 
-async def add_user_and_get_auth_header(session: TestSession, email: str, role: RoleType = 'student'):
-    user = await User.Try_Create(session, User(email=email, role=role))
+async def add_user_and_get_auth_header(session: TestSession, email: str, platform_admin: bool = False):
+    user = await User.Try_Create(session, User(email=email, platform_admin=platform_admin))
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="User already exists.")

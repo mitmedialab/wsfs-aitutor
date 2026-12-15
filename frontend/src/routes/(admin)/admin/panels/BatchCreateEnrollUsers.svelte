@@ -119,7 +119,8 @@
   const enrol = async (email: string, add: AddHistory) => {
     const create = await insist(
       `create ${email}`,
-      () => request("userCreate", "body", { email, role }),
+      // No platform role: an import makes nobody an admin, and demotes nobody.
+      () => request("userCreate", "body", { email }),
       add,
     );
     if (!create?.id) throw new Error(`No id came back for ${email}`);
@@ -127,11 +128,11 @@
 
     const enroll = await insist(
       `enrol ${email}`,
-      () => request("userEnroll", "body", { user_id: create.id, course_id }),
+      () => request("userEnroll", "body", { user_id: create.id, course_id, role }),
       add,
     );
     if (!enroll?.id) throw new Error(`No enrolment id came back for ${email}`);
-    add(`Enroll User -- ${email} to ${course_id}`, enroll);
+    add(`Enroll User -- ${email} to ${course_id} as ${role}`, enroll);
   };
 
   const execute = async (add: AddHistory) => {

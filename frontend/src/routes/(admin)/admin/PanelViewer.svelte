@@ -26,6 +26,7 @@
   import CourseEventSetup from "./panels/CourseEventSetup.svelte";
   import CloneCourseEvent from "./panels/CloneCourseEvent.svelte";
   import SearchSelect from "./panels/utils/SearchSelect.svelte";
+  import { offered } from "./offered";
 
   const components: Record<string, Component<any, any, string>> = {
     CourseEventSetup,
@@ -51,9 +52,13 @@
 
   interface Props {
     addHistory: AddHistory;
+    /** Every panel; otherwise only the course and activity ones (`offered.ts`). */
+    platformAdmin: boolean;
   }
 
-  let { addHistory }: Props = $props();
+  let { addHistory, platformAdmin }: Props = $props();
+
+  const names = $derived(offered(Object.keys(components), platformAdmin));
 
   addHistoryContext.value = addHistory;
 
@@ -61,17 +66,16 @@
 
   let selected: string | null = $state(page.url.searchParams.get("panel"));
 
+  /** A panel named in the address but not offered is not shown. */
+  const shown = (name: string | null): name is string =>
+    name !== null && names.includes(name) && name in components;
+
   let previousSelected: string | null = null;
 
   let current: ReturnType<typeof mount> | null = null;
 
   $effect(() => {
-    if (
-      selected &&
-      container &&
-      previousSelected != selected &&
-      components[selected]
-    ) {
+    if (shown(selected) && container && previousSelected != selected) {
       if (current) unmount(current);
       current = mount(components[selected], {
         target: container,
@@ -88,7 +92,7 @@
       value={selected ?? ""}
       onchange={(key) => (selected = key)}
       placeholder="Search panels"
-      options={Object.keys(components).map((key) => ({ value: key, label: key }))}
+      options={names.map((key) => ({ value: key, label: key }))}
     />
   </div>
   <div bind:this={container} class="flex-grow"></div>
