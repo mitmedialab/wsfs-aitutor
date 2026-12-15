@@ -9,6 +9,7 @@ from routes import (
     user,
 )
 from routes.admin import (
+    agent as admin_agent,
     course_event as admin_course_event,
     auth as admin_auth,
     user as admin_user,
@@ -110,6 +111,7 @@ app.include_router(admin_course.router)
 app.include_router(admin_course_event.router)
 app.include_router(admin_user.router)
 app.include_router(admin_file_system.router)
+app.include_router(admin_agent.router)
 
 app.include_router(course_event.router)
 app.include_router(collaboration.router)
