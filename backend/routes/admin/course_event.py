@@ -1,3 +1,5 @@
+from database.models.course import Course
+from database.models.file_system import StarterFile, StarterFileMetaData
 from database.models.user import User
 from database.models.course_event import (
     CourseEvent,
@@ -8,6 +10,7 @@ from database.models.course_event import (
 )
 from database.models.relationships import CoursEventAssociation
 from routes.admin.auth import admin_prefix
+from routes.admin.file_system import get_existing
 from routes.course_event import CourseEventEntry, event_to_entry
 from routes.dependencies import DBSessionDependency, AdminUserIDDependency
 from utils.base58 import encode_uuid, decode_uuid
@@ -120,6 +123,99 @@ async def create_course_event(
     slug = await assign_slug(db, course_event)
 
     return CreateCourseEvent.Response(id=encode_uuid(course_event.id), slug=slug)
+
+
+class CloneCourseEvent:
+    class Request(BaseModel):
+        course_event_id: str
+        """The course event to copy."""
+        name: str
+        """The copy's name: it must be free in the course the copy goes to."""
+        course_id: str | None = None
+        """The course the copy goes to; by default, the original's."""
+        iso_date: str | None = None
+        """The copy's date; by default, now."""
+
+    class Response(BaseModel):
+        id: str
+        slug: str
+        starter_files: int
+
+
+@router.post("/course_event/clone", operation_id="course_event.clone")
+async def clone_course_event(
+    request: CloneCourseEvent.Request,
+    db: DBSessionDependency,
+    user_id: AdminUserIDDependency,
+) -> CloneCourseEvent.Response:
+    """A new course event with the original's description, settings and
+    starter files (with their metadata), and a slug of its own. Workspaces,
+    access blocks and associations stay with the original: they belong to the
+    people and the course events of its own run."""
+    name = request.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="The copy needs a name")
+
+    source = (
+        await CourseEvent.Get(
+            db, lambda cls: cls.id == decode_uuid(request.course_event_id)
+        )
+    ).one_or_none()
+    if source is None:
+        raise HTTPException(status_code=404, detail="Course event not found")
+
+    course_id = (
+        source.course_id if request.course_id is None else decode_uuid(request.course_id)
+    )
+    course = (await Course.Get(db, lambda cls: cls.id == course_id)).one_or_none()
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found")
+
+    taken = (
+        await CourseEvent.Get(
+            db,
+            lambda cls: cls.course_id == course_id,
+            lambda cls: cls.name == name,
+        )
+    ).one_or_none()
+    if taken is not None:
+        raise HTTPException(
+            status_code=409, detail="That course already has a course event of that name"
+        )
+
+    files = await get_existing(request.course_event_id, db)
+    config = (
+        None
+        if source.workspace_config is None
+        else WorkspaceConfig(**source.workspace_config.model_dump())
+    )
+
+    copy = await CourseEvent(
+        course_id=course_id,
+        name=name,
+        description=source.description,
+        chat_endpoint=source.chat_endpoint,
+        peer_to_peer=source.peer_to_peer,
+        workspace_config=config,
+        timestamp=(
+            now() if request.iso_date is None else iso_to_datetime(request.iso_date)
+        ),
+    ).create(db)
+
+    for file, metadata in files:
+        new_file = await StarterFile(
+            course_event_id=copy.id, path=file.path, content=file.content
+        ).create(db)
+        if metadata is not None:
+            await StarterFileMetaData(
+                starter_file_id=new_file.id, content=metadata.content
+            ).create(db)
+
+    slug = await assign_slug(db, copy)
+
+    return CloneCourseEvent.Response(
+        id=encode_uuid(copy.id), slug=slug, starter_files=len(files)
+    )
 
 
 class AssociateCourseEvent:

@@ -59,6 +59,8 @@ export type { routes__admin__course__ListCourses__Response } from './models/rout
 export type { routes__admin__course__ListCourses__Response__Entry } from './models/routes__admin__course__ListCourses__Response__Entry';
 export type { routes__admin__course_event__AssociateCourseEvent__Request } from './models/routes__admin__course_event__AssociateCourseEvent__Request';
 export type { routes__admin__course_event__BatchCourseEventBlock__Request } from './models/routes__admin__course_event__BatchCourseEventBlock__Request';
+export type { routes__admin__course_event__CloneCourseEvent__Request } from './models/routes__admin__course_event__CloneCourseEvent__Request';
+export type { routes__admin__course_event__CloneCourseEvent__Response } from './models/routes__admin__course_event__CloneCourseEvent__Response';
 export type { routes__admin__course_event__CourseEventBlock__Request } from './models/routes__admin__course_event__CourseEventBlock__Request';
 export type { routes__admin__course_event__CreateCourseEvent__Request } from './models/routes__admin__course_event__CreateCourseEvent__Request';
 export type { routes__admin__course_event__PostDescription__Request } from './models/routes__admin__course_event__PostDescription__Request';
