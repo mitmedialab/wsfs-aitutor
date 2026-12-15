@@ -18,7 +18,7 @@ from sqlmodel import col, func, select
 from sqlalchemy import event
 
 from conftest import TestAdmin, TestClient, TestSession
-from database.models.agent_token import AgentToken, digest, mint
+from database.models.agent_token import PREFIX, AgentToken, digest, mint
 from database.models.user import RoleType, User
 from database.root import db
 from database.sqlmodel_utils.management import create_tables_for_models
@@ -362,3 +362,56 @@ async def test_a_header_given_twice_is_refused(
     lines = [r.getMessage() for r in caplog.records if r.name == "routes.agent_login"]
     assert len(lines) == 1 and twice.lower() in lines[0].lower() and "twice" in lines[0], lines
     assert live not in lines[0] and admin_email not in lines[0]
+
+
+async def _logged(caplog: pytest.LogCaptureFixture, client: TestClient, headers) -> list[str]:
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="routes.agent_login"):
+        await client.post(SIGN_IN, headers=headers)
+    return [r.getMessage() for r in caplog.records if r.name == "routes.agent_login"]
+
+
+@pytest.mark.parametrize("presented", ["a live token", "no token", "an unknown token"])
+@pytest.mark.parametrize("shape", ["bare", "with its scheme"])
+async def test_a_token_where_the_email_goes_is_never_logged(
+    presented: str,
+    shape: str,
+    agents,
+    test_client: TestClient,
+    test_session: TestSession,
+    test_admin: TestAdmin,
+    caplog: pytest.LogCaptureFixture,
+):
+    """A proxy that swaps the wrong header puts a token in `X-Agent-Email`;
+    the log line that refuses it must not then hold it."""
+    live = await _token(test_session, test_admin)
+    misplaced = mint()
+    email = misplaced if shape == "bare" else f"Agent {misplaced}"
+    headers = {"X-Agent-Email": email}
+    if presented == "a live token":
+        headers["Authorization"] = f"Agent {live}"
+    elif presented == "an unknown token":
+        headers["Authorization"] = f"Agent {mint()}"
+
+    lines = await _logged(caplog, test_client, headers)
+
+    assert len(lines) == 1, lines
+    assert PREFIX not in lines[0] and misplaced[len(PREFIX) :][:8] not in lines[0], lines
+    assert "not shown" in lines[0]
+
+
+async def test_the_email_is_logged_quoted_and_cut_short(
+    agents, test_client: TestClient, test_session: TestSession, test_admin: TestAdmin, caplog: pytest.LogCaptureFixture
+):
+    """Quoted, so a control character in it is seen for what it is rather
+    than acted on; cut short, so a header holding something long and
+    unexpected isn't all copied into the log."""
+    live = await _token(test_session, test_admin)
+    tabbed = "some\tone@example.org"
+    long = "x" * 300 + "@example.org"
+
+    [quoted] = await _logged(caplog, test_client, _headers(live, tabbed))
+    [cut] = await _logged(caplog, test_client, _headers(live, long))
+
+    assert repr(tabbed) in quoted and "\t" not in quoted
+    assert "'" + "x" * 80 in cut and "x" * 81 not in cut and "@example.org" not in cut

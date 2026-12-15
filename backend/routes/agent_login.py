@@ -35,7 +35,9 @@ every device.
 
 EVERY REFUSAL IS THE SAME 401, so a caller learns nothing from the difference
 between a wrong token and a wrong email. The log says which it was, and names
-the token by the name it was issued under, never by its value.
+the token by the name it was issued under, never by its value. The email is
+logged quoted and cut short, and not at all when it holds something shaped
+like a token, as it does when a proxy swaps the wrong header.
 
 EVERY USE IS A WARNING in the log, a sign-in as much as a refusal. Not because
 a sign-in is wrong: the server runs under `fastapi run`, which gives the root
@@ -52,7 +54,7 @@ from typing import Annotated
 from fastapi import APIRouter, Header, HTTPException, Request, status
 from sqlmodel import col, select
 
-from database.models.agent_token import AgentToken, digest
+from database.models.agent_token import PREFIX, AgentToken, digest
 from database.models.user import User
 from routes.auth import AccessToken, access_token_expiration, create_access_token, prefix
 from routes.dependencies import DBSessionDependency
@@ -77,8 +79,21 @@ def _refused(reason: str, *args: object) -> HTTPException:
     )
 
 
+SHOWN = 80
+"""Characters of an email the log shows at most."""
+
 ONCE = ("authorization", "x-agent-email")
 """The headers a sign-in refuses to be given more than once."""
+
+
+def _shown(email: str | None) -> str:
+    """An email as the log may show it: quoted, so a control character in it
+    is seen rather than acted on; cut short; and never a token."""
+    if not email:
+        return "(no email)"
+    if PREFIX in email.lower():
+        return "(not shown: it holds what looks like an agent token)"
+    return repr(email[:SHOWN]) + ("..." if len(email) > SHOWN else "")
 
 
 def _presented(authorization: str | None) -> str | None:
@@ -112,7 +127,7 @@ async def agent_login(
 
     # Lower-cased, as the other sign-ins lower-case what their provider says.
     email = (x_agent_email or "").strip().lower()
-    asked = email or "(no email)"
+    asked = _shown(email)
 
     token = _presented(authorization)
     if token is None:
@@ -125,10 +140,10 @@ async def agent_login(
         raise _refused("unknown token, as %s", asked)
     name = held.name
     at = now()
-    if held.revoked_at is not None:
-        raise _refused("token %r is revoked, as %s", name, asked)
-    if at >= held.expires_at:
-        raise _refused("token %r expired, as %s", name, asked)
+    if not held.live(at):
+        raise _refused(
+            "token %r is %s, as %s", name, "revoked" if held.revoked_at is not None else "expired", asked
+        )
     if not email:
         raise _refused("token %r named no email", name)
 
@@ -142,7 +157,7 @@ async def agent_login(
     db_session.add(held)
     await db_session.commit()
 
-    logger.warning("agent sign-in: token %r signed in as %s", name, email)
+    logger.warning("agent sign-in: token %r signed in as %s", name, asked)
     return AccessToken.Response(
         access_token=create_access_token(user_id, agent=held_id),
         expiration_milliseconds=access_token_expiration.total_seconds() * 1000,
