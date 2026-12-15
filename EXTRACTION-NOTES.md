@@ -33,6 +33,10 @@ paths. No history came across. Every commit here passes `scripts/scan.sh`.
   - The course code also matches with `_` or `-` between its parts.
   - npm integrity hashes (`sha512-…`) are blanked before matching: long base64 strings
     contain every short letter sequence by chance.
+  - A long digit run inside a UUID is not reported: a UUID's last group is twelve hex
+    digits, often all decimal, and it is an identifier, not a number anybody holds.
+    Everywhere else nine digits or more are reported, and the few well-known constants in the code (hash and
+    random-number multipliers, a z-index) are allowed one by one in the allow file.
 - **Checks beyond the brief's list:** any file over 1 MB; Git LFS pointers (LFS content is
   pushed outside of git, where the scan cannot see it); submodules; credential-shaped
   assignments (`password = "…"`, `client_secret: "…"`); inline gitleaks allow-markers,

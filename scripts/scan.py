@@ -101,6 +101,9 @@ ALLOWED_EMAIL_DOMAINS = re.compile(r"(?:^|\.)example\.(?:com|edu|org)$", re.I)
 RETINA = re.compile(r"@\d+(?:\.\d+)?x\.(?:png|jpe?g|gif|webp|svg|avif)$", re.I)
 # npm integrity hashes are base64, and long ones contain every short letter sequence.
 INTEGRITY = re.compile(r"sha(?:1|256|384|512)-[A-Za-z0-9+/]{16,}={0,2}")
+# A UUID's last group is twelve hex digits, and often all of them are decimal:
+# an identifier, not a number anybody holds. Only the digits check looks past these.
+UUID = re.compile(r"(?<![0-9A-Fa-f-])[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}(?![0-9A-Fa-f-])")
 
 ALLOWED_IDENTITY = re.compile(
     r"(?:@users\.noreply\.github\.com|^noreply@github\.com|@example\.(?:com|edu|org))$", re.I
@@ -285,9 +288,12 @@ def scan_line(path: str, lineno: int, line: str, where: str, commit: str = "") -
     clean = INTEGRITY.sub("sha-integrity", line)
     if not PREFILTER.search(clean) and not PREFILTER_I.search(clean):
         return
+    uuids = [m.span() for m in UUID.finditer(clean)] if "-" in clean else []
     for check, rx, _ in TEXT_CHECKS:
         for m in rx.finditer(clean):
             text = m.group(0)
+            if check == "digits" and any(a <= m.start() and m.end() <= b for a, b in uuids):
+                continue
             if check == "email":
                 domain = text.rsplit("@", 1)[1]
                 if ALLOWED_EMAIL_DOMAINS.search(domain) or RETINA.search(text):
