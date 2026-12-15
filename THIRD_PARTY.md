@@ -80,4 +80,4 @@ list everything.
 `frontend/suede.nests`, `frontend/suede.nests.sweater-vest` and
 `frontend/suede.sweater-vest` are copies of small libraries by this project's
 author. Each folder's `.gitrepo` names its upstream repository. They are
-included as they are, under this repository's licence.
+included as they are, under the MIT license, as this repository is.
