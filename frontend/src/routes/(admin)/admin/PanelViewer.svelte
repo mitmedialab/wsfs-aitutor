@@ -28,6 +28,7 @@
   import AgentTokens from "./panels/AgentTokens.svelte";
   import SearchSelect from "./panels/utils/SearchSelect.svelte";
   import { offered } from "./offered";
+  import LtiSetup from "./panels/LtiSetup.svelte";
 
   const components: Record<string, Component<any, any, string>> = {
     CourseEventSetup,
@@ -50,6 +51,7 @@
     UpdateWorkspaceConfig,
     StarterFiles,
     AgentTokens,
+    LtiSetup,
   };
 
   interface Props {

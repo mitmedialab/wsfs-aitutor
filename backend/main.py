@@ -7,6 +7,7 @@ from routes import (
     collaboration,
     course_event,
     desmos,
+    lti,
     user,
 )
 from routes.admin import (
@@ -16,6 +17,7 @@ from routes.admin import (
     user as admin_user,
     course as admin_course,
     file_system as admin_file_system,
+    lti as admin_lti,
 )
 from mode import test_mode, dev_mode
 from utils.jwt import JWT_Config
@@ -118,11 +120,13 @@ app.include_router(admin_course_event.router)
 app.include_router(admin_user.router)
 app.include_router(admin_file_system.router)
 app.include_router(admin_agent.router)
+app.include_router(admin_lti.router)
 
 app.include_router(call.router)
 app.include_router(course_event.router)
 app.include_router(collaboration.router)
 app.include_router(desmos.router)
+app.include_router(lti.router)
 app.include_router(user.router)
 app.include_router(workspace.router)
 

@@ -415,6 +415,46 @@ Checked on that branch, under `none`:
 | `drive` | 5/5 |
 | By hand | An assistant of one course, who is a student in another, was offered 13 panels and saw only their own course in every picker and list. The platform admin was offered 18 panels and saw every course |
 
+### Launching from a course (LTI), added afterwards
+
+The source had no LTI code; the owner asked for it after the extraction, on by
+default. It is written here from the LTI 1.3 and OpenID Connect specifications and
+does the least that is useful: a resource link launch signs a person in, enrols them
+in the course the LMS's course is connected to, and opens the activity the link
+names. No deep linking, grades (AGS), rosters (NRPS) or launches in a frame.
+[LTI.md](LTI.md) is the documentation. The choices, each the cautious one:
+
+- **An LMS is used only once an admin registers it,** with its deployments. Nothing
+  registers itself.
+- **A person is the LMS's `sub`,** linked to an account on their first launch.
+- **An LMS's emails count only if the admin trusts it with them.** Untrusted, a new
+  account gets a made-up address rather than the email the LMS claims, since the
+  other sign-ins and the admin pages find accounts by email; and a launch whose
+  email has an account here is refused. Trusted, the email names a new account or
+  matches an existing one. Never an admin's account, on any launch.
+- **A course launched from is kept per deployment,** as LTI only promises its id
+  unique within one; and once anybody has launched from an LMS, its issuer and
+  client id can't be changed.
+- **A launch enrols only students,** and never changes a role. Merged after course
+  roles, it reads no LMS role: the owner chose that admins say who staffs a course
+  (the enrolment's role), rather than mapping an LMS's Instructor onto one.
+- **Enrolment happens only in a course an admin has connected,** and only adds.
+- **The tool's key comes from `LTI_PRIVATE_KEY`,** or is made and kept in the
+  database. Nothing signs with it yet.
+- **A review of the launch code, by a second agent given the code and not my
+  conclusions, found eight problems,** each fixed with a test that fails without
+  the fix: the email rule above; the admin rule checked only on a first launch;
+  two first launches or enrolments at once (a 500, and a duplicate enrolment that
+  breaks the course for that person); key fetches that answered 500 on failure,
+  followed redirects and weren't shared; a cookie per login, which a page
+  elsewhere could pile up; the platform's error text repeated on this site's
+  page; courses keyed per platform rather than per deployment; and an LMS's
+  identity changeable under its people.
+- **Hand-written on `python-jose`,** which the backend already used, rather than an
+  LTI library: the established Python one is no longer maintained, and its
+  maintained fork is synchronous. `cryptography` became a direct dependency, for
+  the keys.
+
 ## Bugs fixed on the way
 
 Each fix has a test that fails without it, except the e2e script fixes and the mode
@@ -616,10 +656,19 @@ The pre-commit and commit-msg hooks ran the scan on every commit made here.
   tutor path up to the model was checked: the panel, the question, and the "not set
   up" answer.
 
-- **A real Zoom call.** No Video SDK key was available. With a made-up key, two
-  browsers were checked as far as Zoom refusing it (`e2e/browser/call.mjs`): the
-  tickets, the roles, the SDK and its CDN assets, the refusal shown, a second try.
-  Video tiles, mute and the camera were checked against a fake Zoom only.
+- **Video in a real Zoom call, seen on screen.** With the owner's Video SDK key,
+  two Chromium browsers with fake camera and microphone joined the same call
+  through Zoom, each listed both people, and one received the other's camera and
+  microphone (about 2.5 MB in 20 seconds, over Zoom's media gateway and WebRTC).
+  Headless Chromium draws the video tiles blank, its own view included, so the
+  picture itself was not seen.
+
+- **A real LMS.** None was available to use. Launches were checked against a made-up
+  LMS that runs real LTI 1.3 with its own keys, in memory for the backend's tests and
+  as a server for real Chromium (`e2e/browser/lti.mjs`), its pages on another site
+  than the app's, so the launch's cookie was checked crossing sites. Where `LTI.md`
+  says Canvas and Moodle show each value, and what they call it, was not checked
+  against either.
 
 ## Things to know
 

@@ -16,6 +16,10 @@ services:
       # on compose's network whatever a host-side `.env` says.
       COLLABORATION: ${COLLABORATION:-none}
       Y_SWEET_CONNECTION_STRING: ${Y_SWEET_CONNECTION_STRING:-ys://y-sweet:8080}
+      # A launch from a course (LTI.md) lands where the app is served, which
+      # under `./dev.sh` is the frontend, reaching this backend through its
+      # `/backend` proxy.
+      LTI_TOOL_URL: ${LTI_TOOL_URL:-http://localhost:5173/backend}
     env_file: &optional-env-file
       - path: ../.env
         required: false

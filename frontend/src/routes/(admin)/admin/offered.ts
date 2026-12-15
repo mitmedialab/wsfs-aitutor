@@ -6,7 +6,8 @@
  * activity panels; the routes behind them answer only for the courses that
  * person staffs (`backend/routes/roles.py`), and the course pickers list only
  * those. Running the platform -- making courses and users, enrolling people,
- * the encode/decode panel -- is for platform admins alone, so those panels
+ * issuing agent tokens, registering LMSs, the encode/decode panel -- is for
+ * platform admins alone, so those panels
  * are not offered to staff: each would only ever answer 403.
  */
 export const PLATFORM_ONLY = [
@@ -16,6 +17,7 @@ export const PLATFORM_ONLY = [
   "CreateUser",
   "EncodeDecode",
   "EnrollUser",
+  "LtiSetup",
 ] as const;
 
 const platformOnly: ReadonlySet<string> = new Set(PLATFORM_ONLY);
