@@ -246,6 +246,31 @@ Only with the feature they tested. Backend:
 In the frontend, only the type tests of the `/study` and `/progress` calls went, with
 the calls.
 
+### Launching from a course (LTI), added afterwards
+
+The source had no LTI code; the owner asked for it after the extraction, on by
+default. It is written here from the LTI 1.3 and OpenID Connect specifications and
+does the least that is useful: a resource link launch signs a person in, enrols them
+in the course the LMS's course is connected to, and opens the activity the link
+names. No deep linking, grades (AGS), rosters (NRPS) or launches in a frame.
+[LTI.md](LTI.md) is the documentation. The choices, each the cautious one:
+
+- **An LMS is used only once an admin registers it,** with its deployments. Nothing
+  registers itself.
+- **A person is the LMS's `sub`,** linked to an account on their first launch.
+- **An email is matched to an existing account only if the admin trusts that LMS
+  with emails,** and never to an admin's account. Otherwise a launch whose email
+  has an account here is refused, and one with no email gets a made-up address.
+- **A role is set once, when the account is made,** from the launch's context
+  roles; never admin, and never changed by a later launch.
+- **Enrolment happens only in a course an admin has connected,** and only adds.
+- **The tool's key comes from `LTI_PRIVATE_KEY`,** or is made and kept in the
+  database. Nothing signs with it yet.
+- **Hand-written on `python-jose`,** which the backend already used, rather than an
+  LTI library: the established Python one is no longer maintained, and its
+  maintained fork is synchronous. `cryptography` became a direct dependency, for
+  the keys.
+
 ## Bugs fixed on the way
 
 Each fix has a test that fails without it, except the e2e script fixes and the mode
@@ -446,6 +471,13 @@ The pre-commit and commit-msg hooks ran the scan on every commit made here.
   tutor edit a `.tree.json`". No model key was available to use. Without one, every
   tutor path up to the model was checked: the panel, the question, and the "not set
   up" answer.
+
+- **A real LMS.** None was available to use. Launches were checked against a made-up
+  LMS that runs real LTI 1.3 with its own keys, in memory for the backend's tests and
+  as a server for real Chromium (`e2e/browser/lti.mjs`), its pages on another site
+  than the app's, so the launch's cookie was checked crossing sites. Where `LTI.md`
+  says Canvas and Moodle show each value, and what they call it, was not checked
+  against either.
 
 ## Things to know
 

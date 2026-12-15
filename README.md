@@ -97,6 +97,7 @@ containers. The database is kept for next time.
 | `backend/wsfs/`             | the workspace filesystem: files, history, collaboration                                                 |
 | `backend/llms/tutor/`       | the tutor: providers, prompts, tools                                                                    |
 | `backend/routes/`           | the HTTP API, sign-in included                                                                          |
+| `backend/lti/`              | launching from a course in an LMS, LTI 1.3 ([LTI.md](LTI.md))                                           |
 | `backend/database/`         | tables and migrations                                                                                   |
 | `frontend/src/lib/wsfs/`    | the browser's side of the filesystem                                                                    |
 | `frontend/src/lib/workspace/` | the workspace page: file tree, editors, run                                                           |
