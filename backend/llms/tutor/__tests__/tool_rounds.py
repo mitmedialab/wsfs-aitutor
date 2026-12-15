@@ -1,0 +1,123 @@
+"""The tutor's tool loop, over every provider, with the vendor faked.
+
+`Tutoring.start_with_tools` asks, runs the calls the model made, sends the
+results back and asks again. These run that loop end to end for each provider
+-- a call, its result, then an answer that uses it -- with the same streams
+the provider tests use (see `llms/providers/__tests__`), and check the second
+request carried the result in that provider's own form.
+"""
+
+import asyncio
+from datetime import datetime, timezone
+from types import ModuleType
+from typing import Any, Callable
+
+import pytest
+
+from llms.providers import anthropic, google, openai, openrouter
+from llms.providers.__tests__ import anthropic_tools, gemini_tools, openai_tools, openrouter_tools
+from llms.providers.__tests__.fakes import WEATHER, Vendor, install
+from llms.providers.anthropic import AnthropicProvider
+from llms.providers.google import GoogleProvider
+from llms.providers.openai import OpenAIProvider
+from llms.providers.openrouter import OpenRouterProvider
+from llms.tutor.llm import Tutor
+from llms.tutor.tutor import Finished, Said, Tutoring
+
+
+def anthropic_answered(request: dict[str, Any]) -> bool:
+    """The turn's blocks, then the result as a `tool_result` block. (The
+    tutor asks for prefix caching, so the call's block also carries the
+    cache mark.)"""
+    called, answered = request["messages"][-2:]
+    [result] = answered["content"]
+    call = called["content"][-1]
+    return (
+        (call["type"], call["id"], call["input"]) == ("tool_use", "toolu_01", {"city": "Paris"})
+        and result["tool_use_id"] == "toolu_01"
+        and result["content"][0]["text"] == "sunny in Paris"
+    )
+
+
+def openai_answered(request: dict[str, Any]) -> bool:
+    """The turn's items, then the result as a `function_call_output`."""
+    called, answered = request["input"][-2:]
+    return called == openai_tools.CALL and answered == {
+        "type": "function_call_output",
+        "call_id": "call_3eec",
+        "output": "sunny in Paris",
+    }
+
+
+def gemini_answered(request: dict[str, Any]) -> bool:
+    """The model's signed call, then the result as a `function_response`."""
+    called, answered = request["contents"][-2:]
+    [call] = [part for part in called.parts if part.function_call]
+    [part] = answered.parts
+    return (
+        call.thought_signature == gemini_tools.SIGNATURE
+        and part.function_response.name == "weather"
+        and part.function_response.response == {"output": "sunny in Paris"}
+    )
+
+
+def openrouter_answered(request: dict[str, Any]) -> bool:
+    """`tool_calls` and the reasoning, then the result as a `tool` message."""
+    called, answered = request["messages"][-2:]
+    return (
+        called["tool_calls"][0]["id"] == "call_8a07"
+        and bool(called["reasoning_details"])
+        and answered["content"] == "sunny in Paris"
+    )
+
+
+CASES = {
+    "anthropic": (anthropic, AnthropicProvider, anthropic_tools, anthropic_tools.THINKS_THEN_CALLS, anthropic_answered),
+    "openai": (openai, OpenAIProvider, openai_tools, openai_tools.ONE_CALL, openai_answered),
+    "gemini": (google, GoogleProvider, gemini_tools, gemini_tools.SIGNED_CALL, gemini_answered),
+    "openrouter": (openrouter, OpenRouterProvider, openrouter_tools, openrouter_tools.KIMI_CALLS, openrouter_answered),
+}
+"""Per provider: its module, its class, its tests (for `MODEL` and `ANSWER`),
+the stream in which the model calls `weather` for Paris, and how to tell the
+follow-up request carried the result."""
+
+
+@pytest.mark.parametrize("name", CASES)
+async def test_a_call_is_run_and_its_result_answered(monkeypatch, name):
+    module, Provider, script, calls, answered = CASES[name]
+    install(monkeypatch, module, vendor := Vendor(calls, script.ANSWER))
+    finished = await _run(Tutor(model=script.MODEL, providers=(Provider(),), fallback=None))
+
+    assert finished.failure is None
+    assert finished.text.endswith(_text(script.ANSWER, module))
+    [tool] = [part for part in finished.parts or [] if part["type"] == "tool"]
+    assert (tool["name"], tool["input"]) == ("weather", {"city": "Paris"})
+    assert tool["result"]["text"] == "sunny in Paris"
+    assert len(vendor.requests) == 2
+    assert answered(vendor.last)
+
+
+async def _run(tutor: Tutor) -> Finished:
+    done: asyncio.Future[Finished] = asyncio.get_running_loop().create_future()
+
+    async def record(finished: Finished) -> None:
+        done.set_result(finished)
+
+    async def pictures(_: Any) -> list[dict[str, Any]]:
+        return []
+
+    Tutoring(tutor, now=lambda: datetime.now(timezone.utc)).start_with_tools(
+        [Said(role="user", text="Weather in Paris?")],
+        record,
+        None,
+        None,
+        [WEATHER],
+        {"weather": lambda input: {"ok": True, "text": f"sunny in {input['city']}"}},
+        pictures,
+    )
+    return await asyncio.wait_for(done, 5)
+
+
+def _text(chunks: list[Any], module: ModuleType) -> str:
+    said: Callable[[Any], str | None] = module.delta_content_from_chunk
+    return "".join(filter(None, map(said, chunks)))

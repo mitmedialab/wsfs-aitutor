@@ -1084,13 +1084,10 @@ class Tutoring:
                         parts.append({"type": "text", "text": text})
                 if not calls:
                     break
-                messages.append(
-                    {
-                        "role": "assistant",
-                        "content": text,
-                        **({"anthropic_content": turn["anthropic_content"]} if turn else {}),
-                    }
-                )
+                # The model's turn goes back as the provider gave it: its
+                # calls, and whatever of its own it needs to go on from them
+                # (see `Tool` in `llms/providers/base.py`).
+                messages.append(turn or {"role": "assistant", "content": text})
                 for call in calls:
                     on_server = call.name in server
                     await generation.event(

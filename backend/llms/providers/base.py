@@ -2,6 +2,7 @@ from ..common import Msg, Chunk, Usage as TokenUsage
 from ..utils import build_from_json_schema
 
 from dataclasses import dataclass, field, replace
+import json
 from pydantic import BaseModel
 
 from abc import ABC, abstractmethod
@@ -39,10 +40,45 @@ class Tool:
     """A tool the model may call: a name, what it is for, and the JSON schema
     of its input.
 
-    TOOLS ARE ONLY IMPLEMENTED FOR ANTHROPIC so far. Every other provider is
-    still given the request and simply answers in text, as if no tools were
-    offered. TODO: OpenAI (`tools`/`tool_calls`), Gemini (function
-    declarations), OpenRouter (OpenAI's shape).
+    EVERY PROVIDER TAKES IT, and a caller never needs to know which one is
+    answering. One round of tool use, the same everywhere:
+
+      1. Offer tools in `Provider.TextStream.Request.tools`.
+      2. The stream yields text chunks as it always does, an `Event.ToolCall`
+         for each call the model makes, and -- once the model has finished --
+         one `Event.Turn`: the assistant's message, ready to send back.
+      3. To answer, append that message AS IT IS, then one message per call,
+         in order: `{"role": "tool", "tool_call_id": call.id, "content": ...}`
+         -- content a string, or OpenAI-style parts (`text`, and `image_url`
+         for pictures) -- plus `"is_error": True` for a call that failed.
+         Then ask again, with the same tools; offer none to make it answer.
+
+    The messages stay in OpenAI's shape, as everywhere in this package: the
+    turn carries `tool_calls` in OpenAI's form, which any provider can read,
+    and beside them the provider's own record of the turn, which only it
+    reads. Each provider turns all of it into what its API wants:
+
+      * Anthropic -- `tools` with `input_schema`; the turn's content blocks go
+        back verbatim (`anthropic_content`: thinking and its signature
+        included, which the API requires), and every result after a turn goes
+        in one user message of `tool_result` blocks. See `anthropic.py`.
+      * OpenAI -- THE RESPONSES API whenever tools are in the conversation,
+        because Chat Completions refuses them from a model asked to reason.
+        Nothing is stored at OpenAI: the turn's output items, encrypted
+        reasoning included, go back verbatim (`openai_output`), and each
+        result is a `function_call_output`, pictures inside. See `openai.py`.
+      * Gemini -- function declarations (`parameters_json_schema`); the
+        model's parts go back verbatim (`gemini_parts`: Gemini 3 refuses a
+        call sent back without its thought signature), and one user turn of
+        `function_response` parts answers them, pictures inside. See
+        `google.py`.
+      * OpenRouter -- Chat Completions: the assistant message with
+        `tool_calls` and the model's `reasoning_details`, then a `tool`
+        message per result. Results hold text only, so pictures follow in a
+        user message. See `openrouter.py`.
+
+    The tests in `providers/__tests__` (`*_tools.py`) show each of these
+    against the shapes the real APIs stream.
     """
 
     name: str
@@ -65,11 +101,19 @@ class Event:
         type: Literal["tool_call"]
 
     class Turn(NamedTuple):
-        """The whole of what the model said this turn, in the provider's own
-        form, once it has finished saying it. A caller continuing after tool
-        calls sends this back as the assistant's message (see
-        `assistant_turn`), because some providers -- Anthropic, with thinking
-        on -- refuse to continue a conversation that lost any of it."""
+        """The whole of what the model said this turn, once it has finished
+        saying it: the assistant's message, to append to the conversation as
+        it is before the results of its calls (see `Tool`).
+
+        `{"role": "assistant", "content": <its text>, "tool_calls": [...]}`
+        -- `tool_calls` in OpenAI's shape, and only when it made some -- plus
+        whatever the provider needs back of its own: `anthropic_content`,
+        `gemini_parts`, `openai_output`, OpenRouter's `reasoning_details`.
+        Those are why the caller should not build this message itself:
+        Anthropic with thinking, and Gemini 3 always, refuse to go on from a
+        turn that lost any of it, and the others lose their reasoning.
+
+        Only when tools are offered; a plain text stream has no turn."""
 
         payload: dict[str, Any]
         type: Literal["turn"]
@@ -114,7 +158,42 @@ type ModelProducer[ModelT: BaseModel] = Callable[
 ]
 type DeltaContentFromChunk[T] = Callable[[T], str | None]
 type EventsFromChunk[T] = Callable[[T], list["Event.ToolCall | Event.Turn"]]
+type EventsAtEnd = Callable[[], list["Event.ToolCall | Event.Turn"]]
 type UsageFromChunk[T] = Callable[[T], TokenUsage | None]
+
+
+def uses_tools(messages: Sequence[Any]) -> bool:
+    """Whether a conversation has tool calls or their results in it -- which
+    a provider must send in its API's own shape even when no tools are
+    offered, as on the tutor's last round."""
+    return any(
+        message.get("role") == "tool" or message.get("tool_calls")
+        for message in messages
+    )
+
+
+def call_arguments(raw: str) -> dict[str, Any]:
+    """A call's arguments, from the JSON the model streamed. Empty is no
+    arguments; anything that is not a JSON object fails the stream, as a
+    broken call does on any provider."""
+    if not raw.strip():
+        return {}
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise ValueError(f"tool call arguments are not an object: {raw[:200]}")
+    return parsed
+
+
+def openai_tool_call(call: ToolCall) -> dict[str, Any]:
+    """One call as an entry of an assistant message's `tool_calls`, in
+    OpenAI's shape -- arguments as a JSON string -- which is how every
+    provider's `Event.Turn` records its calls, so that any of them can read
+    a conversation another wrote."""
+    return {
+        "id": call.id,
+        "type": "function",
+        "function": {"name": call.name, "arguments": json.dumps(call.input)},
+    }
 
 
 class Base:
@@ -210,14 +289,24 @@ class Provider(ABC):
             delta_content_from_chunk: DeltaContentFromChunk[ChunkT],
             usage_from_chunk: UsageFromChunk[ChunkT] | None = None,
             events_from_chunk: EventsFromChunk[ChunkT] | None = None,
+            events_at_end: EventsAtEnd | None = None,
         ) -> TextStream:
+            """Events from a provider's raw stream.
+
+            `events_from_chunk` sees every chunk before its text is yielded;
+            `events_at_end` is asked once the stream has run out -- not after
+            an error or an interrupt -- for what can only be known then: a
+            call whose arguments came in pieces, or the turn as a whole.
+            """
             i = 0
             accumulated = ""
             usage: TokenUsage | None = None
+            interrupted = False
 
             try:
                 async for chunk in await raw_chunk_producer(request):
                     if request.interrupt and request.interrupt():
+                        interrupted = True
                         break
 
                     if usage_from_chunk is not None:
@@ -239,6 +328,9 @@ class Provider(ABC):
                         payload=Chunk.Text(delta=content, accumulated=accumulated, i=i),
                     )
                     i += 1
+                if events_at_end is not None and not interrupted:
+                    for event in events_at_end():
+                        yield event
             except Exception as e:
                 yield Event.Error(type="error", payload=e)
 
