@@ -29,7 +29,7 @@ from database.models.workspace_subscription import WorkspaceSubscription
 from database.root import db
 from routes.dependencies import UserIDDependency
 from wsfs.backend import get_backend
-from wsfs.collaboration import Kind, Liveblocks, Local, YSweet, chosen
+from wsfs.collaboration import Kind, Liveblocks, Local, YSweet, chosen, generation
 from wsfs.models import Entry
 
 router = APIRouter(prefix="/collaboration")
@@ -41,6 +41,10 @@ class CollaborationToken(BaseModel):
     """Liveblocks: the token for this person in this room."""
     client_token: dict[str, Any] | None = None
     """Y-Sweet: the client token `@y-sweet/client` connects with."""
+    generation: str | None = None
+    """Without a room: which generation of rooms this deployment's are. A
+    browser keeps its own copies of rooms from this generation only (see
+    `wsfs.collaboration.generation`)."""
 
 
 class RoomUpdate(BaseModel):
@@ -84,7 +88,8 @@ async def collaboration_token(
 ) -> CollaborationToken:
     kind = chosen()
     if room is None:
-        return CollaborationToken(provider=kind)
+        async with db.session() as session:
+            return CollaborationToken(provider=kind, generation=await generation.current(session))
     await may_enter(user_id, room)
     service = get_backend().keeper.collaboration
     if isinstance(service, Liveblocks):

@@ -7,10 +7,11 @@ behind them is `Local`: the database's own rooms.
 from __future__ import annotations
 
 import base64
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import status
 from pycrdt import Doc, Text
+from sqlmodel import select
 
 import wsfs.models as wsfs
 from conftest import (
@@ -22,6 +23,7 @@ from conftest import (
 )
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
+from wsfs.collaboration import generation
 from wsfs.models import Entry, Type
 
 
@@ -42,11 +44,53 @@ def _b64(update: bytes) -> str:
 
 
 async def test_without_a_room_the_answer_is_which_service(
-    test_client: TestClient, test_student_header: TestStudentHeader
+    test_session: TestSession, test_client: TestClient, test_student_header: TestStudentHeader
 ):
+    await create_tables_for_models(test_session, wsfs.RoomsGeneration)
     response = await test_client.get("/collaboration/token", headers=[test_student_header])
     assert response.status_code == status.HTTP_200_OK
-    assert response.json() == {"provider": "none", "token": None, "client_token": None}
+    answer = response.json()
+    generation = answer.pop("generation")
+    assert answer == {"provider": "none", "token": None, "client_token": None}
+    # The first generation, and the same every time it is asked for. Empty, so
+    # that browsers' copies keep the names they had before generations existed.
+    assert generation == ""
+    again = await test_client.get("/collaboration/token", headers=[test_student_header])
+    assert again.json()["generation"] == generation
+
+
+async def test_a_reset_forgets_every_room_and_starts_a_new_generation(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    """What a change of service asks for (COLLABORATION.md): the next open of
+    any file makes its room afresh, and browsers drop the copies they kept of
+    the old one, which would otherwise be merged into the new one twice over."""
+    room = await _entry_of(test_session, test_workspace)
+    await _member(test_session, test_student, test_workspace)
+    test_session.add(wsfs.Room(entry_id=UUID(room), base=None))
+    test_session.add(wsfs.LocalRoom(room=room, document=b""))
+    await test_session.commit()
+    asking = [test_student_header]
+    before = (await test_client.get("/collaboration/token", headers=asking)).json()["generation"]
+
+    fresh, forgotten, local = await generation.reset(test_session)
+
+    assert (forgotten, local) == (1, 1)
+    assert (await test_session.exec(select(wsfs.Room))).all() == []
+    assert (await test_session.exec(select(wsfs.LocalRoom))).all() == []
+    after = (await test_client.get("/collaboration/token", headers=asking)).json()["generation"]
+    assert after == fresh != before
+    # A room's own answer is unchanged by it.
+    assert (await test_client.get(f"/collaboration/token?room={room}", headers=asking)).json() == {
+        "provider": "none",
+        "token": None,
+        "client_token": None,
+        "generation": None,
+    }
 
 
 async def test_only_somebody_in_the_workspace_may_have_its_rooms(
@@ -72,6 +116,7 @@ async def test_only_somebody_in_the_workspace_may_have_its_rooms(
         "provider": "none",
         "token": None,
         "client_token": None,
+        "generation": None,
     }
 
     # Not an entry at all, and an entry nobody made.
