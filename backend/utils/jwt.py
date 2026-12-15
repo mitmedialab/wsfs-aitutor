@@ -38,6 +38,10 @@ class JWT_Config:
 
 user_key = "sub"
 
+agent_key = "agent"
+"""In an access token an agent's sign-in made (`routes/agent_login.py`), and
+in no other: the id of the agent token it was made with."""
+
 
 def create_token(data: dict, expires_delta_minutes: timedelta | None = None):
     to_encode = data.copy()

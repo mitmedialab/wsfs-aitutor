@@ -7,6 +7,9 @@ an agent uses it, is in `routes/agent_login.py` and `AGENT-LOGIN.md`.
 Issuing works whether or not this deployment lets agents sign in
 (`AGENT_LOGIN`), so tokens can be ready before it is switched on; the list
 says which it is.
+
+NOT FOR AN AGENT, even one signed in as an admin: all three refuse an
+agent's session (`routes.dependencies.refuse_agent_sessions`).
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, StringConstraints
 from sqlmodel import col, select
 
@@ -22,11 +25,13 @@ from database.models.agent_token import AgentToken, digest, mint
 from database.models.user import User
 from routes.admin.auth import admin_prefix
 from routes.agent_login import enabled
-from routes.dependencies import AdminUserIDDependency, DBSessionDependency
+from routes.dependencies import AdminUserIDDependency, DBSessionDependency, refuse_agent_sessions
 from utils.base58 import decode_uuid, encode_uuid
 from utils.time import now
 
-router = APIRouter(prefix=admin_prefix + "/agent")
+# Never an agent's: an agent signed in as an admin would be handed a token of
+# its own here, seen, and outliving the one it signed in with.
+router = APIRouter(prefix=admin_prefix + "/agent", dependencies=[Depends(refuse_agent_sessions)])
 
 LONGEST = 365
 """Days a token may last at most. Every token runs out: a forgotten one

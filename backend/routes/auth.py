@@ -1,5 +1,5 @@
 from database.models.auth import AfterAuthRedirect
-from utils.jwt import create_token, decode_token
+from utils.jwt import agent_key, create_token, decode_token
 from routes.dependencies import DBSessionDependency, UserIDDependency
 from database.root import db
 from database.models.user import User
@@ -211,8 +211,13 @@ RefreshTokenOrRedirectDependency = Annotated[
 ]
 
 
-def create_access_token(user_id: ID):
-    return create_token({user_id_in_token_key: str(user_id)}, access_token_expiration)
+def create_access_token(user_id: ID, agent: ID | None = None):
+    """`agent`: the agent token an agent signed in with, which the access
+    token then names (see `routes.dependencies.refuse_agent_sessions`)."""
+    claims = {user_id_in_token_key: str(user_id)}
+    if agent is not None:
+        claims[agent_key] = str(agent)
+    return create_token(claims, access_token_expiration)
 
 
 class AccessToken:

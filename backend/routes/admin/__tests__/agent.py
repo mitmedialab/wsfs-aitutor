@@ -192,3 +192,37 @@ async def test_only_an_admin_reaches_them(
     assert as_student.status_code == status.HTTP_403_FORBIDDEN
     assert as_nobody.status_code == status.HTTP_401_UNAUTHORIZED
     assert await _tokens(test_session) == before
+
+
+@pytest.mark.parametrize("route", ["issue", "list", "revoke"])
+async def test_an_agent_session_reaches_none_of_them_even_as_an_admin(
+    route: str,
+    agents,
+    test_client: TestClient,
+    test_session: TestSession,
+    test_admin_header: TestAdminHeader,
+):
+    """An agent signed in as an admin is admin everywhere else. Here it would
+    be handed a token of its own, which would outlive revoking the one it
+    signed in with, and which it would have seen: so here it is refused."""
+    admin_email = f"agent-admin-{uuid.uuid4().hex[:8]}@example.org"
+    await User(email=admin_email, role="admin").create(test_session)
+    issued = (await _issue(test_client, test_admin_header, name=_unique("as an admin"))).json()
+    token, id = issued["token"], issued["entry"]["id"]
+    signed = await test_client.post(SIGN_IN, headers={"Authorization": f"Agent {token}", "X-Agent-Email": admin_email})
+    agent = {"Authorization": f"Bearer {signed.json()['access_token']}"}
+    assert (await test_client.get("/admin/check", headers=agent)).status_code == status.HTTP_200_OK
+    before = await _tokens(test_session)
+
+    answer = {
+        "issue": lambda: test_client.post(ISSUE, headers=agent, json={"name": _unique("mine now"), "days": 365}),
+        "list": lambda: test_client.get(LIST, headers=agent),
+        "revoke": lambda: test_client.post(REVOKE, headers=agent, json={"id": id}),
+    }[route]
+    refused = await answer()
+
+    assert refused.status_code == status.HTTP_403_FORBIDDEN
+    assert PREFIX not in refused.text and issued["entry"]["name"] not in refused.text
+    assert await _tokens(test_session) == before
+    still = (await test_client.get(LIST, headers=[test_admin_header])).json()["tokens"]
+    assert next(t for t in still if t["id"] == id)["revoked_at"] is None

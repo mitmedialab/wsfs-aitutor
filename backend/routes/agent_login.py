@@ -5,9 +5,17 @@
     Authorization: Agent <token>        a token a platform admin issued
     X-Agent-Email: <email>              the account to sign in as
 
-and answers with the ordinary access token, as `/login/access_token` does, so
-every other route treats the agent as that person, no more and no less. Admin
-is had by naming an admin's email; nothing here grants anything.
+and answers with an access token like the one `/login/access_token` gives, so
+every other route treats the agent as that person. Admin is had by naming an
+admin's email; nothing here grants anything.
+
+THE SESSION SAYS IT IS AN AGENT'S: its access token also names the agent
+token it was made with. Every request it makes then asks whether that token
+still stands, so revoking one ends its sessions at once; and a route that
+would hand an agent a secret or a credential of its own refuses it outright,
+admin or not (`routes.dependencies.refuse_agent_sessions`: the agent-token
+routes do).
+
 
 WHY THE EMAIL IS A HEADER OF ITS OWN, and the token belongs to nobody. An
 agent is expected to reach this server through a proxy that swaps
@@ -20,8 +28,7 @@ NO REFRESH COOKIE. The other sign-ins leave a week-long refresh cookie; this
 one leaves nothing, and an agent signs in again when its access token runs
 out. A refresh cookie would outlive the token that got it: revoking the token
 would not end it, and ending it means logging out the person it names on
-every device. Without one, a revoked token's last access token is dead within
-`access_token_expiration`.
+every device.
 
 EVERY REFUSAL IS THE SAME 401, so a caller learns nothing from the difference
 between a wrong token and a wrong email. The log says which it was, and names
@@ -117,6 +124,7 @@ async def agent_login(
     if user is None:
         raise _refused("token %r, as %s: no account has that email", name, asked)
     user_id = user.id
+    held_id = held.id
 
     held.last_used_at = at
     db_session.add(held)
@@ -124,6 +132,6 @@ async def agent_login(
 
     logger.warning("agent sign-in: token %r signed in as %s", name, email)
     return AccessToken.Response(
-        access_token=create_access_token(user_id),
+        access_token=create_access_token(user_id, agent=held_id),
         expiration_milliseconds=access_token_expiration.total_seconds() * 1000,
     )

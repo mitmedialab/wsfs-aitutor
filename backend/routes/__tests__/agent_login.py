@@ -15,10 +15,15 @@ import pytest
 from fastapi import status
 from sqlmodel import col, func, select
 
+from sqlalchemy import event
+
 from conftest import TestAdmin, TestClient, TestSession
 from database.models.agent_token import AgentToken, digest, mint
 from database.models.user import RoleType, User
+from database.root import db
 from database.sqlmodel_utils.management import create_tables_for_models
+from routes.auth import create_access_token
+from utils.jwt import decode_token
 from utils.time import now
 
 SIGN_IN = "/login/agent"
@@ -255,3 +260,72 @@ async def test_every_use_is_logged_by_name_and_never_by_token(
         for secret in (token, revoked, stranger):
             assert secret not in line
             assert secret[len("wsfs_agent_") :][:12] not in line
+
+
+async def test_the_session_names_the_token_that_made_it(
+    agents, test_client: TestClient, test_session: TestSession, test_admin: TestAdmin
+):
+    """So a route can tell an agent's session from the person's own, and
+    refuse it what an agent should never be handed (`/admin/agent/*`)."""
+    _, email = await _person(test_session)
+    token = await _token(test_session, test_admin)
+    held = (await _row(test_session, token)).id
+
+    answer = await test_client.post(SIGN_IN, headers=_headers(token, email))
+
+    claims = decode_token(answer.json()["access_token"])
+    assert claims is not None and claims["agent"] == str(held)
+
+
+@pytest.mark.parametrize("ending", ["revoked", "expired", "deleted"])
+async def test_an_agent_session_ends_the_moment_its_token_does(
+    ending: str, agents, test_client: TestClient, test_session: TestSession, test_admin: TestAdmin
+):
+    """Not when its access token runs out: every request an agent's session
+    makes asks whether the token that made it still stands."""
+    _, email = await _person(test_session)
+    token = await _token(test_session, test_admin)
+    answer = await test_client.post(SIGN_IN, headers=_headers(token, email))
+    assert (await test_client.get("/user/info", headers=_bearing(answer))).status_code == 200
+
+    held = await _row(test_session, token)
+    if ending == "deleted":
+        await test_session.delete(held)
+    elif ending == "revoked":
+        held.revoked_at = now()
+    else:
+        held.expires_at = now() - timedelta(seconds=1)
+    await test_session.commit()
+
+    assert (await test_client.get("/user/info", headers=_bearing(answer))).status_code == 401
+
+
+async def test_only_an_agent_session_pays_a_query_for_that(
+    agents, test_client: TestClient, test_session: TestSession, test_admin: TestAdmin
+):
+    """A person's request makes the queries it always made; an agent's, one more."""
+    user_id, email = await _person(test_session)
+    token = await _token(test_session, test_admin)
+    signed = await test_client.post(SIGN_IN, headers=_headers(token, email))
+    ordinary = {"Authorization": f"Bearer {create_access_token(user_id)}"}
+
+    statements: list[str] = []
+
+    def counted(conn, cursor, statement, *rest):
+        statements.append(statement)
+
+    async def queries(headers: dict[str, str]) -> int:
+        statements.clear()
+        event.listen(db.engine.sync_engine, "before_cursor_execute", counted)
+        try:
+            assert (await test_client.get("/user/info", headers=headers)).status_code == 200
+        finally:
+            event.remove(db.engine.sync_engine, "before_cursor_execute", counted)
+        return len(statements)
+
+    person = await queries(ordinary)
+    agent = await queries(_bearing(signed))
+
+    # `/user/info` makes one query of its own, and a person's request no more.
+    assert person == 1, statements
+    assert agent == person + 1
