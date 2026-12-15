@@ -29,7 +29,9 @@ The backend keeps the rooms in its own database, one row each in
 backend (`/collaboration/rooms`), and polls about every two seconds for changes
 it did not make. Everything works: opening, typing, saving, reloading,
 history, running, the tutor. Two people in one file see each other's typing a
-moment late, and without cursors.
+moment late, and without cursors. Before saving, a tab reads what the room
+holds, so when two people type at once, whoever saves last saves both
+people's typing.
 
 **The backend refuses `none` outside development and tests.** With
 `ENVIRONMENT=production`, or with `ENVIRONMENT` unset, it stops at startup and

@@ -104,3 +104,27 @@ export const keepsWhatItCouldNotSend = async () => {
   provider.destroy();
   return { aheadAfterFailure, landed: text(room) };
 };
+
+/** Polling far too slowly to help: whatever a tab has heard by the time it
+ *  stores came from handing over, not from the poll. */
+const SLOW = { every: 60_000, slowest: 60_000 };
+
+export const storesWhatTheRoomHolds = async () => {
+  const { room, rooms } = server();
+  room.getText("content").insert(0, "x = 41\n");
+  const a = new Y.Doc();
+  const b = new Y.Doc();
+  const fromA = provide(rooms, "r", a, SLOW);
+  const fromB = provide(rooms, "r", b, SLOW);
+  await Promise.all([synced(fromA), synced(fromB)]);
+
+  b.getText("content").insert(text(b).length, "y = x  # from B\n");
+  await fromB.handedOver();
+  a.getText("content").insert(0, "# from A\n");
+  await fromA.handedOver();
+  const stored = text(a);
+
+  fromA.destroy();
+  fromB.destroy();
+  return { stored, room: text(room) };
+};

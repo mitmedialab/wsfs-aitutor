@@ -127,6 +127,31 @@ export const provide = (rooms: Rooms, room: string, doc: Y.Doc, timing = TIMING)
     timer = setTimeout(read, wait);
   };
 
+  /**
+   * Hear, now, whatever reached the room before this tab's own work did.
+   *
+   * WHY HANDING OVER ENDS WITH THIS. A tab stores straight after handing over
+   * (`Room.store`), and stores the text it holds. Over a live connection the
+   * other tabs' typing is already in that text; here it may be a poll away,
+   * and two people typing in the same couple of seconds would each store
+   * their own half, the later store overwriting the earlier. Heard first, the
+   * tab that hands over last stores everything the room holds.
+   *
+   * A failure is left to the next poll: the store goes ahead with what this
+   * tab has, as it would have without this.
+   */
+  const caughtUp = async () => {
+    if (!synced || destroyed) return;
+    try {
+      const { update } = await rooms.read(room, encoded(Y.encodeStateVector(doc)));
+      if (destroyed) return;
+      const bytes = decoded(update);
+      if (!empty(bytes)) Y.applyUpdate(doc, bytes, origin);
+    } catch {
+      // The poll will bring it.
+    }
+  };
+
   doc.on("update", typed);
   void read();
 
@@ -149,7 +174,7 @@ export const provide = (rooms: Rooms, room: string, doc: Y.Doc, timing = TIMING)
           done();
         };
         watchers.add(watcher);
-      }),
+      }).then(caughtUp),
     destroy: () => {
       destroyed = true;
       clearTimeout(timer);
@@ -176,6 +201,7 @@ import type {
   entersCarryingWhatTheRoomLacks,
   hearsTheServer,
   keepsWhatItCouldNotSend,
+  storesWhatTheRoomHolds,
   twoTabsConverge,
 } from "./local.harness";
 
@@ -205,5 +231,15 @@ declare namespace provide {
     Invoke<typeof keepsWhatItCouldNotSend, []>,
     "=",
     { aheadAfterFailure: true; landed: "kept\n" }
+  >;
+  /**
+   * A tab that has handed over has also heard what reached the room before
+   * it, so the text it then stores is the room's -- the other tab's typing
+   * included, however slowly it polls.
+   */
+  export type Stored = Expect<
+    Invoke<typeof storesWhatTheRoomHolds, []>,
+    "=",
+    { stored: "# from A\nx = 41\ny = x  # from B\n"; room: "# from A\nx = 41\ny = x  # from B\n" }
   >;
 }

@@ -62,9 +62,10 @@ and restart `./dev.sh`. Without one, the tutor panel answers that it isn't set
 up. With several, the first in `.env.example`'s order answers unless
 `TUTOR_MODEL` names another.
 
-**Collaboration** is off by default: each workspace's documents are kept in
-the app's own database, which is right for one person per workspace on one
-server. For shared workspaces, run Y-Sweet beside the app:
+**Collaboration** is `none` by default: the documents being edited are kept
+in the app's own database, and other tabs on the same file catch up every
+couple of seconds. That is enough for development, and a deployment refuses
+it. For real-time shared editing, run Y-Sweet beside the app:
 
 ```bash
 COLLABORATION=y-sweet ./dev.sh
