@@ -15,6 +15,7 @@ export const frames = async (n = 2) => {
     await new Promise<void>((next) => requestAnimationFrame(() => next()));
 };
 
+/** Resolves after `milliseconds`, on whatever clock the test is using. */
 export const sleep = (milliseconds: number) =>
   new Promise<void>((wake) => setTimeout(wake, milliseconds));
 

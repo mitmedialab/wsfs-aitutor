@@ -22,6 +22,11 @@ type ErrorHandler = { onError: (error: ApiError) => any };
 
 type OptionalErrorHandler = Partial<ErrorHandler>;
 
+/**
+ * What `request` takes after the endpoint's name: how the generated client
+ * wants its argument (`"body"`, `"form"` or `"query"`), then the argument,
+ * plus an optional `onError`.
+ */
 export type APIRequestBody<Key extends keyof typeof DefaultService> =
   (typeof DefaultService)[Key] extends Method
     ? RequestBodyKey extends keyof Parameters<(typeof DefaultService)[Key]>[0]
@@ -55,6 +60,7 @@ type MaybeNullable<T, Optional extends boolean> = Optional extends true
   ? T | null
   : T;
 
+/** What endpoint `Key` answers with: awaited, as a promise, or as the client's cancellable promise. */
 export type APIResponse<
   Key extends keyof typeof DefaultService,
   AwaitedOrNot extends "promise" | "awaited" | "cancellable" = "awaited",
@@ -134,6 +140,19 @@ const handled = <T>(call: Cancelable<T>, onError: ErrorHandler["onError"]) =>
     { cancel: call.cancel },
   );
 
+/**
+ * Call the backend through the generated client, by endpoint name, with a
+ * live token.
+ *
+ * Waits for a token first (except for the endpoints that issue one), and on
+ * a 401 re-authorises once and sends the request once more. The result can
+ * be cancelled with `.cancel()`, even before the request has been made. With
+ * `onError`, an `ApiError` resolves to what it returns instead of rejecting.
+ *
+ * @example
+ * const courses = await request("coursesList");
+ * const { token } = await request("collaborationToken", "query", { room });
+ */
 export function request<
   Key extends Endpoint,
   Entry = (typeof DefaultService)[Key],
@@ -366,6 +385,14 @@ const watchForMissedRefreshes = () => {
   });
 };
 
+/**
+ * Get a new access token from the refresh cookie, and keep it renewed.
+ *
+ * True on success. False if the server refused (the session is over: a tab
+ * that held a token is sent to `/login`) or could not be asked (retried
+ * later, with backoff). Most callers want {@link fresh} instead, which
+ * reuses a live token.
+ */
 export const authorize = async (): Promise<boolean> => {
   OpenAPI.CREDENTIALS = "include"; // make configured based on dev?
   OpenAPI.WITH_CREDENTIALS = true;
@@ -478,3 +505,45 @@ export const authorizeOrRedirect = async ({
   if (!authorized) window.location.href = loginHref(id ? id + url.search : undefined);
   return authorized;
 };
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build.
+import type { Expect, Invoke, Table } from "../../suede.nests/dsl.import.meta.vitest.ts";
+
+declare namespace base64Encode {
+  /**
+   * URL-safe and unpadded, so the route survives a query string untouched:
+   * `+` and `/` become `-` and `_`, and the trailing `=` go.
+   */
+  export type UrlSafe = Table<
+    typeof base64Encode,
+    [
+      [args: [query: "/app/?w=1"], expected: "L2FwcC8_dz0x"],
+      [args: [query: ">>>?"], expected: "Pj4-Pw"],
+    ]
+  >;
+}
+
+declare namespace base64Decode {
+  /** reads back what `base64Encode` wrote, padding and all, in any script */
+  export type RoundTrip = Table<
+    typeof base64Decode,
+    [
+      [args: [encoded: "L2FwcC8_dz0x"], expected: "/app/?w=1"],
+      [args: [encoded: "Pj4-Pw"], expected: ">>>?"],
+      [args: [encoded: "L2FwcC8_bmFtZT3DqQ"], expected: "/app/?name=é"],
+    ]
+  >;
+}
+
+declare namespace loginHref {
+  /** with somewhere to go back to, it travels encoded in `?route=`; without, the bare page */
+  export type Back = Table<
+    typeof loginHref,
+    [
+      [args: [returnTo: "/app/?w=1"], expected: "/login?route=L2FwcC8_dz0x"],
+      [args: [], expected: "/login"],
+    ]
+  >;
+}
