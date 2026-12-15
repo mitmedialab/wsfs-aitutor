@@ -231,6 +231,27 @@ same names. Neither was taken from it: both are the owner's own, already here.
 - **The workspace route is `/app/`,** with `?activity=` as before. A plain landing page is
   at `/`.
 
+### Signing in as an AI agent, added afterwards
+
+The owner asked for a way for AI agents to sign in to a deployed server, where
+`/dev/session` doesn't exist. Nothing of it is from the source. [AGENT-LOGIN.md](AGENT-LOGIN.md)
+is the documentation. The choices:
+
+- **Off unless `AGENT_LOGIN=1`.** The route answers 404 otherwise.
+- **A platform admin issues tokens,** in the `AgentTokens` panel: 32 random bytes
+  after a `wsfs_agent_` prefix, shown once, kept only as their SHA-256, with a name,
+  the issuing admin, and an expiry of 1 to 365 days that can't be left out. Revoked
+  in the same panel. The scan refuses a token's shape.
+- **A token names nobody** (the owner's choice): the agent names the account in
+  `X-Agent-Email`, so an egress proxy that swaps placeholders for real values can
+  hold the emails too and decide which accounts an agent may become. Admin is had by
+  naming an admin's email. Only existing accounts, matched by email as the other
+  sign-ins match it; none is ever made.
+- **The ordinary access token, and no refresh cookie,** so nothing else changes, and
+  revoking a token ends its access within one access token's life.
+- **One undifferentiated 401** for every refusal; the log says which, naming the
+  token by its name and never by its value.
+
 ### Tests removed
 
 Only with the feature they tested. Backend:
