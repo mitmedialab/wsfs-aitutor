@@ -18,3 +18,5 @@ from database.models.workspace import *
 # side effect: registering the tables, so that alembic sees every one.
 import wsfs.models  # noqa: F401
 import llms.tutor.models  # noqa: F401
+# LTI 1.3: the LMSs registered to launch this app, and what their launches left.
+import lti.models  # noqa: F401

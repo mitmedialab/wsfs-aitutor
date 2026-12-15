@@ -1,4 +1,4 @@
-"""The one migration builds exactly the tables the models declare.
+"""The migrations build exactly the tables the models declare.
 
 A fresh database is upgraded to head, and then `alembic check` asks autogenerate
 whether the models hold anything that database lacks: it must find nothing. The
