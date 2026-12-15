@@ -81,8 +81,10 @@ PEOPLE=2 node browser/usage.mjs           # sign in, type, reload, check it surv
 SHARED=1 PEOPLE=3 node browser/usage.mjs  # three people in one workspace
 ```
 
-The users must exist and be enrolled first — run `setup.py` with the run name
-`browsers`, which is what `usage.mjs` expects.
+It signs its own users in (`loadtest-usage-N@example.edu`) through the login
+form and enrols them itself; nothing has to be set up first. Each opens the
+activity's workspace by its link (`ACTIVITY`, default `week-1-python`), and
+with `SHARED=1` everyone after the first follows the first person's share link.
 
 `browser/snapshot-on-screen.mjs` checks that a run, and a question, name the
 code that was on screen while saves are still in flight (every write's answer

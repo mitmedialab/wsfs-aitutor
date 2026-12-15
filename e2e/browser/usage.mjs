@@ -5,12 +5,29 @@
  * reached the server, or was replayed out of the outbox that survived it.
  */
 import { launch, signIn, openWorkspace } from "./lib.mjs";
+import { enroll, openFile } from "./agent.mjs";
 
 const PEOPLE = Number(process.env.PEOPLE ?? 3);
-const EVENT = "Week 1 In Class";
+const ACTIVITY = process.env.ACTIVITY ?? "week-1-python";
 const FILE = process.env.FILE ?? "main.py";
 const SHARED = process.env.SHARED === "1";
-const spaceFor = (n) => (SHARED ? "loadtest-browsers-shared" : `loadtest-browsers-own-${n}`);
+/**
+ * Everybody in their own workspace for the activity -- or, with SHARED=1, the
+ * first person in theirs and everybody else following the link they share.
+ */
+const OWN = `/app/?activity=${ACTIVITY}`;
+
+/** The link the Share button hands out, read off the popover it opens. */
+const shareLink = async (page) => {
+  await page.locator("button[data-slot=popover-trigger]").filter({ hasText: /^\s*Share\s*$/ }).click();
+  await page.waitForTimeout(2000);
+  const link = await page
+    .locator("input[readonly], input[value*='user=']")
+    .evaluateAll((els) => els.map((e) => e.value).find((v) => v.includes("user=")));
+  await page.keyboard.press("Escape");
+  if (!link) throw new Error("no share link found");
+  return link;
+};
 
 const dismiss = async (page) => {
   for (const name of ["Try it out!", "Close"]) {
@@ -49,12 +66,14 @@ const shown = async (page, waitFor, within = 12_000) => {
   }
 };
 
-/** Open `FILE` from the tree and wait for the editor to mount. */
+/**
+ * Open `FILE` from the tree and wait for the editor to mount. By its label:
+ * the tree draws a name in pieces, so its text is not the file's name. See
+ * `files` in agent.mjs.
+ */
 const open = async (page) => {
   await dismiss(page);
-  await page.getByText(FILE, { exact: true }).first().click({ timeout: 45_000 });
-  await page.waitForSelector(".monaco-editor", { timeout: 30_000 });
-  await page.waitForTimeout(2_500);
+  await openFile(page, FILE);
 };
 
 const main = async () => {
@@ -63,7 +82,11 @@ const main = async () => {
   const sessions = [];
 
   for (let n = 0; n < PEOPLE; n += 1) {
-    const email = `loadtest-browsers-${n}@example.edu`;
+    // Not `loadtest-browsers-*`: setup.py gives those a second, named
+    // workspace in the same activity, and a link to somebody's workspace for
+    // an activity has to mean exactly one.
+    const email = `loadtest-usage-${n}@example.edu`;
+    enroll(email);
     const context = await browser.newContext({ viewport: { width: 1400, height: 950 } });
     const page = await signIn(context, email);
     page.on("pageerror", (e) => problems.push(`${email}: ${String(e).slice(0, 110)}`));
@@ -78,9 +101,11 @@ const main = async () => {
   }
   console.log(`signed in: ${sessions.length}/${PEOPLE}`);
 
+  let link;
   for (const s of sessions) {
     try {
-      await openWorkspace(s.page, EVENT, spaceFor(s.n));
+      await openWorkspace(s.page, SHARED && s.n > 0 ? link : OWN);
+      if (SHARED && s.n === 0) link = await shareLink(s.page);
       await open(s.page);
       await s.page.locator(".monaco-editor").first().click();
       await s.page.keyboard.press("Control+End");

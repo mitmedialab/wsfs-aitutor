@@ -1,5 +1,5 @@
 import { chromium } from "playwright-core";
-import { chromePath } from "./agent.mjs";
+import { chromePath, APP } from "./agent.mjs";
 /**
  * `--ignore-certificate-errors` is not laziness: every request out of this
  * container is TLS-intercepted by the devcontainer proxy, and Chromium ships
@@ -14,7 +14,7 @@ export const launch = () =>
     args: ["--no-sandbox", "--disable-dev-shm-usage", "--ignore-certificate-errors"],
   });
 
-export const signIn = async (context, email, app = "http://localhost:5173") => {
+export const signIn = async (context, email, app = APP) => {
   const page = await context.newPage();
   await page.goto(`${app}/login`, { waitUntil: "networkidle", timeout: 90_000 });
   await page.getByPlaceholder("Enter username").fill(email);
@@ -26,14 +26,20 @@ export const signIn = async (context, email, app = "http://localhost:5173") => {
   return page;
 };
 
-export const openWorkspace = async (page, event, workspace) => {
-  await page.waitForTimeout(5_000);
-  await page.getByRole("button", { name: "Close" }).click().catch(() => {});
-  await page.waitForTimeout(1_200);
-  await page.getByText("Workspaces", { exact: true }).first().click();
-  await page.waitForTimeout(1_800);
-  await page.getByText(event, { exact: true }).first().click();
-  await page.waitForTimeout(2_500);
-  await page.getByText(workspace, { exact: true }).first().click();
-  await page.waitForTimeout(12_000);
+/**
+ * Open the workspace at `route` -- `/app/?activity=<slug>` for your own, or a
+ * share link for somebody else's -- and wait for its file tree.
+ *
+ * BY LINK, because that is the only way anybody reaches one: the app has no
+ * list of workspaces to pick from. A course page links to an activity by its
+ * slug, and a classmate's workspace is reached by the link they share.
+ */
+export const openWorkspace = async (page, route, app = APP) => {
+  await page.goto(new URL(route, app).href, { waitUntil: "domcontentloaded", timeout: 90_000 });
+  await page.waitForFunction(
+    () => (document.querySelector("file-tree-container")?.shadowRoot?.querySelectorAll("[role=treeitem]").length ?? 0) > 0,
+    // The options are the THIRD argument; the second is what the function is given.
+    undefined,
+    { timeout: 120_000 },
+  );
 };
