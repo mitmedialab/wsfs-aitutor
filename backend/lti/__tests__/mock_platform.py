@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import time
+import uuid
 from typing import Any
 
 from cryptography.hazmat.primitives import serialization
@@ -48,13 +49,19 @@ class Signer:
 
 
 class MockPlatform:
-    issuer = "https://lms.example.edu"
+    """One LMS. Each is its own (issuer, person, email), so tests that share a
+    database do not meet each other's rows."""
+
     client_id = "tool-client-1"
     deployment = "deployment-1"
-    auth_url = "https://lms.example.edu/auth"
-    jwks_url = "https://lms.example.edu/.well-known/jwks.json"
 
     def __init__(self):
+        self.suffix = uuid.uuid4().hex[:8]
+        self.issuer = f"https://lms-{self.suffix}.example.edu"
+        self.auth_url = f"{self.issuer}/auth"
+        self.jwks_url = f"{self.issuer}/.well-known/jwks.json"
+        self.sub = f"lms-user-{self.suffix}"
+        self.email = f"ada-{self.suffix}@example.edu"
         self.signer = Signer("platform-key-1")
         self.published = [self.signer]
         self.fetches = 0
@@ -73,11 +80,11 @@ class MockPlatform:
         claims: dict[str, Any] = {
             "iss": self.issuer,
             "aud": self.client_id,
-            "sub": "lms-user-42",
+            "sub": self.sub,
             "iat": issued,
             "exp": issued + 300,
             "nonce": login_nonce,
-            "email": "ada@example.edu",
+            "email": self.email,
             "name": "Ada Example",
             LTI + "deployment_id": self.deployment,
             LTI + "message_type": "LtiResourceLinkRequest",

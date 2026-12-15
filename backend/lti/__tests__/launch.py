@@ -38,11 +38,11 @@ async def _validate(platform: MockPlatform, token: str, **given: Any):
 async def test_a_good_launch_says_who_where_and_what():
     platform = MockPlatform()
     launch = await _validate(platform, platform.token(NONCE, **{claim("roles"): [INSTRUCTOR]}))
-    assert launch.sub == "lms-user-42"
+    assert launch.sub == platform.sub
     assert launch.deployment_id == "deployment-1"
     assert launch.roles == [INSTRUCTOR]
     assert launch.resource_link_id == "link-7"
-    assert launch.email == "ada@example.edu"
+    assert launch.email == platform.email
     assert (launch.context_id, launch.context_title, launch.context_label) == (
         "course-101",
         "Intro to Programming",
@@ -54,7 +54,7 @@ async def test_a_good_launch_says_who_where_and_what():
 async def test_an_audience_list_holding_only_this_tool_is_fine():
     platform = MockPlatform()
     launch = await _validate(platform, platform.token(NONCE, aud=[platform.client_id], azp=platform.client_id))
-    assert launch.sub == "lms-user-42"
+    assert launch.sub == platform.sub
 
 
 async def test_a_launch_outside_a_course_has_no_context():
