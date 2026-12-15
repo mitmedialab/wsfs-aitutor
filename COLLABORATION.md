@@ -22,6 +22,20 @@ The browser asks `GET /collaboration/token` which service is in use, and with
 `?room=` for the token one room needs. It then joins with the matching module in
 `frontend/src/lib/workspace/collaboration/`.
 
+## Choose before the first file is opened
+
+The database records which rooms have been created (`wsfs_rooms`), but not which
+service they were created in. Changing `COLLABORATION` on a database that has
+already been used leaves every file opened before the change without a room in
+the new service, while the backend believes it has one. Under `none`, after a stack
+had run under `y-sweet` on the same database, every save of those files answered
+500.
+
+So keep one setting per database. To try another in development, start from an
+empty database: `./dev.sh down`, then remove `backend/docker/.local_db/` (or the
+`wsfs-aitutor_ai_tutor_db` volume, with `AI_TUTOR_DB_DATA=ai_tutor_db`). Nothing
+here moves a deployment's rooms from one service to another.
+
 ## `none`: no service at all
 
 The backend keeps the rooms in its own database, one row each in

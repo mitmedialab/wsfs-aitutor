@@ -294,6 +294,15 @@ caught it; it fails without the fix often but not always.
   plugin drops the `?raw` query on the kernel's `.py` imports. That is why the tutor's
   instruction rule has a module of its own. The plugin is vendored as it is, so it
   wasn't changed.
+- **Changing `COLLABORATION` on a database already used breaks the files opened
+  before.** `wsfs_rooms` records that a file's room was created, not in which
+  service, and the keeper trusts it across restarts. Found when a stack that had
+  run under `y-sweet` was started under `none` on the same volume: 97 of 106
+  remembered rooms were missing from `wsfs_local_rooms`, and every save of those
+  files answered 500. The table and the keeper are the source's; with three
+  services to choose from, it is easier to run into here. `COLLABORATION.md` now
+  says to keep one setting per database. Keying the table by service would change
+  a table the equivalence check holds to the source's, so it wasn't done.
 - **`npm run check` on a clone that has never run the dev server reports 4 errors**,
   all in `src/routes/vests/[...path]`, all "Cannot find module './$types'" or follow
   from it. With no `svelte.config.js`, `svelte-kit sync` reads `vite.config.ts` as a
