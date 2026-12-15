@@ -1,0 +1,67 @@
+{
+  "customizations": {
+    "desolate": {
+      "memory": "16g"
+    },
+    "vscode": {
+      "extensions": [
+        "anthropic.claude-code",
+        "detachhead.basedpyright",
+        "esbenp.prettier-vscode",
+        "ms-azuretools.vscode-containers",
+        "ms-python.python",
+        "ms-python.black-formatter",
+        "svelte.svelte-vscode"
+      ],
+      "settings": {
+        "[javascript]": {
+          "editor.defaultFormatter": "esbenp.prettier-vscode",
+          "editor.formatOnSave": true
+        },
+        "[markdown]": {
+          "editor.defaultFormatter": null
+        },
+        "[python]": {
+          "editor.defaultFormatter": "ms-python.black-formatter",
+          "editor.formatOnSave": true
+        },
+        "[svelte]": {
+          "editor.defaultFormatter": "svelte.svelte-vscode"
+        },
+        "[typescript]": {
+          "editor.defaultFormatter": "esbenp.prettier-vscode",
+          "editor.formatOnSave": true
+        },
+        "editor.formatOnSave": true,
+        "editor.tabSize": 2,
+        "python.defaultInterpreterPath": "backend/.venv/bin/python",
+        "python-envs.defaultEnvManager": "ms-python.python:poetry",
+        "python-envs.defaultPackageManager": "ms-python.python:poetry",
+        "python.terminal.activateEnvInCurrentTerminal": true,
+        "files.autoSave": "off",
+        "svelte.enable-ts-plugin": true,
+        "svelte.plugin.typescript.enable": true,
+        "svelte.ask-to-enable-ts-plugin": false
+      }
+    }
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {},
+    "ghcr.io/devcontainers/features/node:latest": {
+      "version": "24"
+    },
+    "ghcr.io/devcontainers/features/python:latest": {
+      "version": "3.12"
+    },
+    "ghcr.io/guiyomh/features/vim:0": {},
+    "ghcr.io/pmalacho-mit/devcontainer-features/git-subrepo:latest": {},
+    "ghcr.io/robbert229/devcontainer-features/postgresql-client:1": {}
+  },
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "postCreateCommand": "curl -sSL https://install.python-poetry.org | python3 - && export PATH=\"$HOME/.local/bin:$PATH\" && bash -c 'if [ -f \"./install.sh\" ]; then echo \"Found install.sh, executing...\" && bash ./install.sh && echo \"install.sh completed successfully\" || exit 1; else echo \"No install.sh found at project root, skipping\"; fi' && git config core.editor '/usr/bin/vim' && git config pull.rebase false",
+  "remoteEnv": {
+    "PATH": "${containerEnv:PATH}:/home/vscode/.local/bin",
+    "POETRY_VIRTUALENVS_IN_PROJECT": "true",
+    "DB_HOST": "host.docker.internal:5555"
+  }
+}
