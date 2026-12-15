@@ -373,14 +373,20 @@ async def share_workspace(
     user_id: UserIDDependency,
 ):
     workspace_id = decode_uuid(request.workspace_id)
+    workspace = (
+        await Workspace.Get(db_session, lambda cls: cls.id == workspace_id)
+    ).one_or_none()
+    if workspace is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found."
+        )
+    # The owner's to do, as making it read-only is (`set-readonly`, below).
+    if workspace.owner_id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to share this workspace.",
+        )
     if not await Workspace.Is_Shared(db_session, workspace_id):
-        workspace = (
-            await Workspace.Get(db_session, lambda cls: cls.id == workspace_id)
-        ).one_or_none()
-        if workspace is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found."
-            )
         await workspace.share(db_session)
 
 
