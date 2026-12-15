@@ -1,3 +1,10 @@
+"""Gemini, through the google-genai SDK: `GoogleProvider`.
+
+Serves model ids beginning `gemini` or `learnlm`, when `GEMINI_API_KEY` is
+set. Tool use is as `base.Tool` describes; `__tests__/gemini_tools.py` shows
+it against the shapes the API streams.
+"""
+
 from ..common import Msg, Usage
 from .base import Event, GetPydanticStream, GetTextStream, Provider, Tool, ToolCall, openai_tool_call
 from .msg_content import Part, PartUnion, extract_text, normalize_parts
@@ -30,6 +37,7 @@ still starts, and simply does not offer its models (`configured` below)."""
 
 @functools.cache
 def instructor_client():
+    """`client()` wrapped by instructor, for structured answers. Built on first use."""
     return instructor.from_genai(client(), use_async=True)
 
 
@@ -390,6 +398,7 @@ def usage_from_chunk(chunk: genai_types.GenerateContentResponse) -> Usage | None
 
 
 async def produce_raw_chunks(request: "Provider.TextStream.Request"):
+    """Start a `generate_content_stream` for the request."""
     contents, config = _to_messages(request)
     return await client().aio.models.generate_content_stream(
         model=request.model,
@@ -411,16 +420,22 @@ async def produce_pydantic_models[ModelT: BaseModel](
 
 
 class GoogleProvider(Provider):
+    """Gemini models (`gemini...`, `learnlm...`), through the google-genai SDK."""
+
     PREFIXES = ("gemini", "learnlm")
     KEY = "GEMINI_API_KEY"
 
     @property
     def configured(self) -> bool:
+        """Whether `GEMINI_API_KEY` is set."""
         return bool(api_key)
 
     @dataclass(frozen=True, kw_only=True)
     class ModelMetadata:
+        """Settings for a request to Gemini, in `Request.model_metadata`."""
+
         thinking_level: ThinkingLevelValue | None = None
+        """How hard to think. None leaves it to the model."""
 
         max_output_tokens: int | None = None
         """The most it may produce, thinking included where that counts.

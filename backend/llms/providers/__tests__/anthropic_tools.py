@@ -180,3 +180,26 @@ async def test_results_go_back_in_one_user_message_of_blocks(monkeypatch):
             ],
         },
     ]
+
+
+async def test_the_cache_mark_never_reaches_the_turn_the_caller_holds(monkeypatch):
+    """With `cache_prefix`, the last block before the final message is marked
+    for the cache, and in a tool round that block is the turn's own. The
+    caller sends the same turn again next round; had the mark stayed on it,
+    the marks would add up, and the API refuses more than four."""
+    install(monkeypatch, anthropic, vendor := Vendor(THINKS_THEN_CALLS, ANSWER))
+    [turn] = of_type(
+        await events(AnthropicProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,)), "turn"
+    )
+
+    await events(
+        AnthropicProvider(),
+        model=MODEL,
+        tools=(WEATHER,),
+        model_metadata=[AnthropicProvider.ModelMetadata(cache_prefix=True)],
+        messages=[*ASKED, turn, {"role": "tool", "tool_call_id": "toolu_01", "content": "sunny"}],
+    )
+
+    sent = vendor.last["messages"][-2]["content"][-1]
+    assert (sent["type"], sent["cache_control"]) == ("tool_use", {"type": "ephemeral"})
+    assert all("cache_control" not in block for block in turn["anthropic_content"])
