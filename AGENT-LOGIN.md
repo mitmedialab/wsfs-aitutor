@@ -19,8 +19,9 @@ In `/admin`, the `AgentTokens` panel:
   revoke it and issue another.
 - **The list:** each token's name, who issued it, when it runs out, when it
   was last used, and whether it is active, expired or revoked.
-- **Revoke:** the token stops signing in at once. An access token it already
-  got lasts out its few minutes.
+- **Revoke:** the token stops signing in, and the sessions it signed in to
+  end, at once; all but the collaboration room tokens they already got
+  ([below](#what-revoking-ends)).
 
 A token starts with `wsfs_agent_`. The repository's scan refuses one in any
 file or commit message, as it refuses other keys.
@@ -40,22 +41,53 @@ answers
 ```
 
 From then on, `Authorization: Bearer <access_token>` on any route acts as that
-person, exactly as their own sign-in would. When it runs out (15 minutes),
-sign in again.
+person, as their own sign-in would, with one exception below. When it runs
+out (15 minutes), sign in again.
 
 - **Who.** Any account that already exists, matched by email as the other
   sign-ins match it (in any case). An admin's email gives admin. A sign-in
   never makes an account.
+- **Not the agent-token routes.** The access token also names the agent
+  token it was made with, and `/admin/agent/*` refuses any session that
+  carries one, with a `403`, even one signed in as an admin. There an agent
+  would be handed a token of its own: one it had seen, and one that would
+  outlive revoking the token it signed in with.
 - **No refresh cookie.** The other sign-ins leave one that lasts a week. A
   refresh cookie would outlive the token that got it: revoking the token
   would not end it, and ending it would log the person out on every device.
-  Without one, a revoked token's last access token is dead within 15 minutes.
-- **Refusals.** A missing, unknown, expired or revoked token, and an email
-  with no account, all get the same `401 Agent sign-in refused.`, so a caller
-  can't tell a wrong email from a wrong token. With `AGENT_LOGIN` off the
-  route answers `404`.
+- **Each header once.** Either header given twice is refused: the server
+  would read the first, and a proxy might have checked the last.
+- **Refusals.** A missing, unknown, expired or revoked token, an email with
+  no account, and a header given twice all get the same
+  `401 Agent sign-in refused.`, so a caller can't tell a wrong email from a
+  wrong token. With `AGENT_LOGIN` off the route answers `404`.
 - **The log.** Every attempt is logged with the token's name, the email asked
-  for, and the outcome. The token itself is never logged.
+  for, and the outcome. The token itself is never logged. The email is
+  quoted and cut at 80 characters, and not shown at all if it holds
+  something shaped like a token, as it would if a proxy swapped the wrong
+  header.
+
+## What revoking ends
+
+Every request an agent's session makes asks whether the agent token it was
+made with still stands. Revoking the token, or its running out, ends the
+session on this server at once, not when its access token would have run
+out. A person's own requests don't pay for that check: it is made only for
+an access token that names an agent token.
+
+What this server can't take back is a collaboration room token the session
+already got from `GET /collaboration/token`. The collaboration service checks
+those, not this server, and they last as long as the service says:
+
+- **Y-Sweet:** an hour. That is Y-Sweet's default for a client token, and
+  this server doesn't ask for less.
+- **Liveblocks:** Liveblocks sets its access tokens' lifetime, and its
+  documentation doesn't say what it is. Its client asks this server for a new
+  one when one runs out, and an ended session can't get one.
+
+A connection to a room that is already open may last as long as the service
+keeps it open. Under `COLLABORATION=none` there are no room tokens: the rooms
+are this server's own routes, and they end with the session.
 
 ## Keeping the secrets away from the agent
 
@@ -64,18 +96,29 @@ signs in as. They are separate so that something other than the agent can
 hold both.
 
 The intended setup is an egress proxy that substitutes secrets. The agent's
-environment holds placeholders. The proxy, between the agent and the network,
-replaces a placeholder in an outgoing request to this server with the real
-value:
+environment holds placeholders: one for the token, and one for each account
+the agent may become. The proxy, between the agent and the network, puts the
+real values in their place, and it has to do that narrowly:
 
-- one placeholder for the token, in `Authorization`;
-- one placeholder for each account the agent may become, in `X-Agent-Email`.
+- **The token's placeholder: only in the `Authorization` header of
+  `POST /login/agent`.** Swapped anywhere else, it's a way to read the token.
+  An agent that writes the placeholder into a file here, or anything else
+  this server keeps and gives back, gets the real token kept in its place,
+  and reads it back.
+- **An email's placeholder: only in the `X-Agent-Email` header of that same
+  request, and only when the header's whole value is exactly one
+  placeholder.** A proxy that swaps a placeholder wherever it appears in the
+  header passes on whatever the agent wrote around it.
+- **Refuse the request otherwise:** when `X-Agent-Email` is missing, is given
+  more than once, or isn't exactly one of the placeholders. **This server
+  checks only that the account exists**, so a proxy that passes a typed email
+  through lets the agent sign in as anyone. (This server refuses either
+  header given twice, too.)
 
-The agent never sees a value it could leak, and which accounts it can become
-is the proxy's list, kept where the agent can't change it. **The proxy must
-also refuse an `X-Agent-Email` that isn't one of its placeholders.** This
-server checks only that the account exists, so a proxy that passes a typed
-email through lets the agent sign in as anyone.
+Then the agent never holds the token or a real email, and which accounts it
+can become is the proxy's list, kept where the agent can't change it. What
+the agent does hold is the access token each sign-in gives it, which lasts
+15 minutes and ends when the token is revoked.
 
 Without such a proxy, the agent holds the real token and can sign in as
 anyone with an account here. Issue it for as few days as the work needs, and

@@ -247,10 +247,15 @@ is the documentation. The choices:
   hold the emails too and decide which accounts an agent may become. Admin is had by
   naming an admin's email. Only existing accounts, matched by email as the other
   sign-ins match it; none is ever made.
-- **The ordinary access token, and no refresh cookie,** so nothing else changes, and
-  revoking a token ends its access within one access token's life.
-- **One undifferentiated 401** for every refusal; the log says which, naming the
-  token by its name and never by its value.
+- **An access token that names the agent token, and no refresh cookie.** Every
+  request an agent's session makes checks that its agent token still stands, so
+  revoking one ends its sessions at once (a person's requests skip the check).
+  The agent-token routes refuse any agent's session, admin or not, so an agent
+  can't issue itself a token. Room tokens it already got from the collaboration
+  service last as long as that service says.
+- **One undifferentiated 401** for every refusal, a header given twice included;
+  the log says which, naming the token by its name and never by its value, and
+  never showing an email header that holds a token.
 
 ### Tests removed
 
