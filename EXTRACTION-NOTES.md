@@ -261,8 +261,9 @@ names. No deep linking, grades (AGS), rosters (NRPS) or launches in a frame.
 - **An email is matched to an existing account only if the admin trusts that LMS
   with emails,** and never to an admin's account. Otherwise a launch whose email
   has an account here is refused, and one with no email gets a made-up address.
-- **A role is set once, when the account is made,** from the launch's context
-  roles; never admin, and never changed by a later launch.
+- **A launch makes only students,** and never changes a role. A role here is per
+  account and holds in every course, so an LMS's Instructor in one course is not
+  made one here; an admin raises it.
 - **Enrolment happens only in a course an admin has connected,** and only adds.
 - **The tool's key comes from `LTI_PRIVATE_KEY`,** or is made and kept in the
   database. Nothing signs with it yet.

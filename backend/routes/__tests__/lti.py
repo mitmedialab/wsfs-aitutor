@@ -43,7 +43,6 @@ from lti.__tests__.mock_platform import (
 )
 from lti.keys import new_private_pem, public_jwk
 from lti.models import TABLES, LtiContext, LtiDeployment, LtiLaunch, LtiPerson, LtiPlatform
-from lti.people import role_for
 from utils.base58 import encode_uuid
 from utils.time import now
 
@@ -386,31 +385,39 @@ async def test_no_email_is_a_made_up_one(lti: MockPlatform, test_session: TestSe
     assert user is not None and user.email.startswith("lti-") and user.email.endswith("@lti.invalid")
 
 
-async def test_a_new_accounts_role_comes_from_the_launch_and_stays(
+@pytest.mark.parametrize(
+    "roles",
+    [
+        [INSTRUCTOR],
+        [TEACHING_ASSISTANT],
+        ["Instructor"],
+        ["http://purl.imsglobal.org/vocab/lis/v2/system/person#Administrator"],
+        ["http://purl.imsglobal.org/vocab/lis/v2/membership#Administrator"],
+    ],
+)
+async def test_a_launch_makes_students_whatever_its_roles(
+    lti: MockPlatform, test_session: TestSession, test_client: TestClient, roles: list[str]
+):
+    """A role here holds in every course, so one course's role in the LMS
+    must not make it; an administrator raises a role."""
+    await _register(test_session, lti)
+    response, _, _ = await _launch(test_client, lti, **{claim("roles"): roles})
+    assert response.status_code == status.HTTP_200_OK
+    assert (await _user(test_session, lti.email)).role == "student"  # type: ignore[union-attr]
+
+
+async def test_a_launch_never_changes_a_role(
     lti: MockPlatform, test_session: TestSession, test_client: TestClient
 ):
     await _register(test_session, lti)
-    await _launch(test_client, lti, **{claim("roles"): [INSTRUCTOR]})
-    assert (await _user(test_session, lti.email)).role == "instructor"  # type: ignore[union-attr]
+    await _launch(test_client, lti, **{claim("roles"): [LEARNER]})
+    user = await _user(test_session, lti.email)
+    assert user is not None
+    user.role = "instructor"  # raised by an administrator
+    test_session.add(user)
+    await test_session.commit()
     await _launch(test_client, lti, **{claim("roles"): [LEARNER]})
     assert (await _user(test_session, lti.email)).role == "instructor"  # type: ignore[union-attr]
-
-
-@pytest.mark.parametrize(
-    "roles, role",
-    [
-        ([LEARNER], "student"),
-        ([INSTRUCTOR], "instructor"),
-        ([INSTRUCTOR, TEACHING_ASSISTANT], "assistant"),
-        (["Instructor"], "instructor"),
-        (["http://purl.imsglobal.org/vocab/lis/v2/institution/person#Faculty"], "student"),
-        (["http://purl.imsglobal.org/vocab/lis/v2/system/person#Administrator"], "student"),
-        (["http://purl.imsglobal.org/vocab/lis/v2/membership#Administrator"], "student"),
-        ([], "student"),
-    ],
-)
-def test_roles(roles: list[str], role: str):
-    assert role_for(roles) == role
 
 
 # -- the tool's key ----------------------------------------------------------------

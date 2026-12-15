@@ -1,4 +1,4 @@
-"""Who a launch signs in, what role a new account gets, and where it lands.
+"""Who a launch signs in, and where it lands.
 
 WHO. A platform's user is its `sub`, linked once to an account here
 (`LtiPerson`). On a first launch:
@@ -13,12 +13,13 @@ WHO. A platform's user is its `sub`, linked once to an account here
   platform sends none, a made-up address that cannot receive mail
   (`lti-…@lti.invalid`).
 
-WHAT ROLE. Only a new account's, from the launch's roles in its course:
-an Instructor is an `instructor`, a Teaching Assistant an `assistant`, and
-everybody else a `student`. Never `admin`. Roles here are one per account,
-not one per course, so a later launch never changes an account's role: an
-instructor in one course who is a student in another would otherwise change
-role with every link they followed.
+WHAT ROLE. A new account is a `student`, whatever roles the launch names. A
+role here is one per account, not one per course, and anything above student
+holds in every course: it sees a course's activities before their dates, and
+opens any shared workspace by its link. So being an Instructor in one LMS
+course, or a Teaching Assistant, must not make somebody one here in every
+other; an administrator raises a role, as for any account. A launch never
+changes an account's role.
 
 WHERE. The launch's course in the platform (its *context*) is remembered,
 and enrols people only once an administrator has connected it to a course
@@ -38,41 +39,10 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from database.models.course_enrollment import CourseEnrollment
 from database.models.course_event import CourseEvent, CourseEventSlug
-from database.models.user import RoleType, User
+from database.models.user import User
 from lti.launch import Launch, Refused
 from lti.models import LtiContext, LtiPerson, LtiPlatform
 from utils.time import now
-
-MEMBERSHIP = "http://purl.imsglobal.org/vocab/lis/v2/membership"
-
-
-def context_roles(roles: list[str]) -> set[str]:
-    """The course roles a launch names, by their short names.
-
-    `…/membership#Instructor` is `Instructor`; a sub-role,
-    `…/membership/Instructor#TeachingAssistant`, is `TeachingAssistant`; and
-    a bare `Instructor`, which older platforms send, is itself. Institution and
-    system roles are left out: being faculty somewhere is not teaching this.
-    """
-    names: set[str] = set()
-    for role in roles:
-        if role.startswith(MEMBERSHIP + "#"):
-            names.add(role[len(MEMBERSHIP) + 1 :])
-        elif role.startswith(MEMBERSHIP + "/") and "#" in role:
-            names.add(role.rsplit("#", 1)[1])
-        elif "/" not in role and "#" not in role and ":" not in role:
-            names.add(role)
-    return names
-
-
-def role_for(roles: list[str]) -> RoleType:
-    names = context_roles(roles)
-    if "TeachingAssistant" in names:
-        return "assistant"
-    if "Instructor" in names:
-        return "instructor"
-    return "student"
-
 
 def made_up_email(platform: LtiPlatform, sub: str) -> str:
     digest = hashlib.sha256(f"{platform.id}:{sub}".encode()).hexdigest()[:24]
@@ -123,7 +93,7 @@ async def person(session: AsyncSession, platform: LtiPlatform, launch: Launch) -
             )
         user = existing
     else:
-        user = User(email=email or made_up_email(platform, launch.sub), role=role_for(launch.roles))
+        user = User(email=email or made_up_email(platform, launch.sub), role="student")
         session.add(user)
     session.add(LtiPerson(platform_id=platform.id, sub=launch.sub, user_id=user.id))
     try:

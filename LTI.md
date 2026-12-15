@@ -75,11 +75,13 @@ otherwise the launch says so rather than open it.
   launch links to that account instead.
 - **An admin's account is never signed in to from a course**, whatever the
   setting. Admins sign in directly.
-- **A new account's role** comes from the launch: `Instructor` makes an
-  instructor, `TeachingAssistant` an assistant, anything else a student.
-  Institution and system roles are ignored; no launch makes an admin. A role
-  is set once, when the account is made; later launches never change it, and
-  an account linked by email keeps its own.
+- **A new account is a student,** whatever roles the launch names. A role
+  here belongs to the account, not to a course, and anything above student
+  holds in every course: it sees activities before their dates, and opens
+  shared workspaces by their links. So an LMS's Instructor or Teaching
+  Assistant in one course is not made one here; an admin raises the role
+  (the `CreateUser` panel, with the account's email), as for any account. A
+  launch never changes a role, and an account linked by email keeps its own.
 - **Enrolment** only ever adds: a course connected here enrols whoever
   launches from it. Leaving the LMS course does not unenrol anybody here.
 
