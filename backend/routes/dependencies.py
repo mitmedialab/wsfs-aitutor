@@ -1,7 +1,8 @@
 from utils.jwt import decode_token, user_key
-from database.models.user import ID, User
+from database.models.user import ID
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.root import db
+from routes import roles
 
 
 from fastapi import Depends, HTTPException, status, Request
@@ -89,17 +90,32 @@ async def get_user_from_token(request: Request):
 UserIDDependency = Annotated[ID, Depends(get_user_from_token)]
 
 
-async def verify_admin_user(user_id: UserIDDependency, db_session: DBSessionDependency):
-    is_admin = await User.Is_Role(db_session, user_id, "admin")
-    if not is_admin:
+async def verify_platform_admin(user_id: UserIDDependency, db_session: DBSessionDependency):
+    if not await roles.is_platform_admin(db_session, user_id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="User is not an admin",
+            detail="User is not a platform admin",
         )
     return user_id
 
 
-AdminUserIDDependency = Annotated[ID, Depends(verify_admin_user)]
+PlatformAdminIDDependency = Annotated[ID, Depends(verify_platform_admin)]
+"""Running the platform: making courses and users, enrolling people."""
+
+
+async def verify_admin_page_user(user_id: UserIDDependency, db_session: DBSessionDependency):
+    if not await roles.may_use_admin(db_session, user_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User administers no course",
+        )
+    return user_id
+
+
+CourseAdminIDDependency = Annotated[ID, Depends(verify_admin_page_user)]
+"""A platform admin, or somebody who staffs a course. Only the gate: a route
+that touches a course also asks `roles.require_course` (or `require_event`)
+whether this user administers THAT one."""
 
 
 async def authorize_workspace_access(

@@ -73,7 +73,7 @@ TestModelTracker = ModelTracker
 @fixture(scope="function")
 async def test_student(test_session: TestSession, test_model_tracker: TestModelTracker):
     await create_tables_for_models(test_session, User)
-    user = await User(email=encode_uuid(uuid.uuid4()), role="student").create(
+    user = await User(email=encode_uuid(uuid.uuid4())).create(
         test_session
     )
     test_model_tracker.track(user)
@@ -87,7 +87,7 @@ TestStudent = User
 @fixture(scope="function")
 async def test_admin(test_session: TestSession):
     await create_tables_for_models(test_session, User)
-    user = await User(email=encode_uuid(uuid.uuid4()), role="admin").create(
+    user = await User(email=encode_uuid(uuid.uuid4()), platform_admin=True).create(
         test_session
     )
     yield user

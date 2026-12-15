@@ -9,7 +9,7 @@ from database.models.course_event import (
 from database.models.relationships import CoursEventAssociation
 from routes.admin.auth import admin_prefix
 from routes.course_event import CourseEventEntry, event_to_entry
-from routes.dependencies import DBSessionDependency, AdminUserIDDependency
+from routes.dependencies import DBSessionDependency, PlatformAdminIDDependency
 from utils.base58 import encode_uuid, decode_uuid
 from utils.time import now, iso_to_datetime
 
@@ -40,7 +40,7 @@ class CreateCourseEvent:
 
 @router.get("/for_course", operation_id="course_events.for_course")
 async def get_course_events_for_course(
-    course_id_str: str, db_session: DBSessionDependency, user_id: AdminUserIDDependency
+    course_id_str: str, db_session: DBSessionDependency, user_id: PlatformAdminIDDependency
 ) -> List[CourseEventEntry]:
     course_id = decode_uuid(course_id_str)
     current = now()
@@ -55,7 +55,7 @@ async def get_course_events_for_course(
 async def create_course_event(
     request: CreateCourseEvent.Request,
     db: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: PlatformAdminIDDependency,
 ):
     course_id = decode_uuid(request.course_id)
     existing = (
@@ -128,7 +128,7 @@ class AssociateCourseEvent:
 async def associate_course_event(
     request: AssociateCourseEvent.Request,
     db: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: PlatformAdminIDDependency,
 ):
     supporting_course_id = decode_uuid(request.support)
     course_event_id = decode_uuid(request.target)
@@ -153,7 +153,7 @@ class GetCourseEventAssociations:
 
 @router.get("/course_event/associations", operation_id="course_event.associations")
 async def get_associations(
-    course_event_id_str: str, db: DBSessionDependency, user_id: AdminUserIDDependency
+    course_event_id_str: str, db: DBSessionDependency, user_id: PlatformAdminIDDependency
 ):
     course_event_id = decode_uuid(course_event_id_str)
     associations = await CoursEventAssociation.Get_Associations(db, course_event_id)
@@ -177,7 +177,7 @@ class PostDescription:
 async def set_course_event_description(
     request: PostDescription.Request,
     db_session: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: PlatformAdminIDDependency,
 ):
     course_event = (
         await CourseEvent.Get(
@@ -199,7 +199,7 @@ async def get_workspace_config_schema() -> dict[str, Any]:
 async def get_workspace_config(
     course_event_id: str,
     db_session: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: PlatformAdminIDDependency,
 ) -> WorkspaceConfig:
     config = await CourseEvent.Get_Config(db_session, decode_uuid(course_event_id))
     return (
@@ -218,7 +218,7 @@ class SetConfigRequest(BaseModel):
 async def set_workspace_config(
     request: SetConfigRequest,
     db_session: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: PlatformAdminIDDependency,
 ) -> WorkspaceConfig:
     course_event_id = decode_uuid(request.course_event_id)
     result = (
@@ -263,7 +263,7 @@ class CourseEventBlock:
 async def add_course_event_block(
     request: CourseEventBlock.Request,
     db_session: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: PlatformAdminIDDependency,
 ):
     course_event_id = decode_uuid(request.course_event_id)
     if request.action == "add":
@@ -311,7 +311,7 @@ class UpdatableCourseEventDetails(BaseModel):
 async def get_course_event_details_to_update(
     course_event_id_str: str,
     db_session: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: PlatformAdminIDDependency,
 ) -> UpdatableCourseEventDetails:
     course_event_id = decode_uuid(course_event_id_str)
     course_event = (
@@ -337,7 +337,7 @@ class UpdateCourseEvent:
 async def update_course_event(
     request: UpdateCourseEvent.Request,
     db_session: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: PlatformAdminIDDependency,
 ):
     course_event_id = decode_uuid(request.course_event_id)
 
@@ -365,7 +365,7 @@ class BatchCourseEventBlock:
 async def batch_course_event_block(
     request: BatchCourseEventBlock.Request,
     db_session: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: PlatformAdminIDDependency,
 ):
     ids = (
         await db_session.exec(
@@ -406,7 +406,7 @@ async def batch_course_event_block(
 async def get_course_event_slug(
     course_event_id: str,
     db_session: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: PlatformAdminIDDependency,
 ):
     event_id = decode_uuid(course_event_id)
     course_event_slug = (
@@ -422,7 +422,7 @@ async def set_course_event_slug(
     course_event_id: str,
     slug: str,
     db_session: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: PlatformAdminIDDependency,
 ):
     taken = (
         await CourseEventSlug.Get(db_session, lambda cls: cls.slug == slug)

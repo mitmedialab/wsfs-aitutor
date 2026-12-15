@@ -5,14 +5,14 @@ from database.models.course_event import (
     CourseEventRoleAccessBlock,
     CourseEventUserAccessBlock,
 )
-from database.models.user import User
+from routes import roles
 from routes.dependencies import DBSessionDependency, UserIDDependency
 from utils.time import now, has_passed
 from utils.base58 import encode_uuid, decode_uuid
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from sqlmodel import select, and_
+from sqlmodel import col, select
 
 from typing import Dict, List
 
@@ -36,33 +36,6 @@ def event_to_entry(event: CourseEvent, is_student: bool, current=now()):
     )
 
 
-async def get_course_event_blocks_for_user(
-    db_session: DBSessionDependency, user_id: UserIDDependency
-):
-    role = await User.Get_Role(db_session, user_id)
-
-    return set(
-        list(
-            (
-                await db_session.exec(
-                    select(CourseEventRoleAccessBlock.course_event_id).where(
-                        CourseEventRoleAccessBlock.role == role
-                    )
-                )
-            ).all()
-        )
-        + list(
-            (
-                await db_session.exec(
-                    select(CourseEventUserAccessBlock.course_event_id).where(
-                        CourseEventUserAccessBlock.user_id == user_id
-                    )
-                )
-            ).all()
-        )
-    )
-
-
 class GetAllCourseEvents:
     class Response(BaseModel):
         course_events_by_course: Dict[str, List[CourseEventEntry]]
@@ -72,29 +45,52 @@ class GetAllCourseEvents:
 async def get_course_events_for_user(
     db_session: DBSessionDependency, user_id: UserIDDependency
 ) -> GetAllCourseEvents.Response:
+    """The activities of every course this user is enrolled in, as they see
+    them there: a block on their role in that course hides one, and they wait
+    for its date unless they administer that course (`routes/roles.py`)."""
     query = (
-        select(CourseEvent, Course.name)
+        select(CourseEvent, Course.name, CourseEnrollment.role)
         .join(Course, CourseEvent.MatchToCourse())
         .join(CourseEnrollment, CourseEnrollment.MatchToCourse())
         .where(CourseEnrollment.user_id == user_id)
     )
+    rows = (await db_session.exec(query)).all()
 
-    result = await db_session.exec(query)
-
-    blocks = await get_course_event_blocks_for_user(db_session, user_id)
+    blocked_for_me = set(
+        (
+            await db_session.exec(
+                select(CourseEventUserAccessBlock.course_event_id).where(
+                    CourseEventUserAccessBlock.user_id == user_id
+                )
+            )
+        ).all()
+    )
+    blocked_for_roles = set(
+        (
+            await db_session.exec(
+                select(
+                    CourseEventRoleAccessBlock.course_event_id,
+                    CourseEventRoleAccessBlock.role,
+                ).where(
+                    col(CourseEventRoleAccessBlock.course_event_id).in_(
+                        [event.id for event, _, _ in rows]
+                    )
+                )
+            )
+        ).all()
+    )
+    platform_admin = await roles.is_platform_admin(db_session, user_id)
 
     current = now()
     response = GetAllCourseEvents.Response(course_events_by_course={})
 
-    is_student = await User.Is_Role(db_session, user_id, "student")
-
-    for event, course_name in result.all():
-        if event.id in blocks:
+    for event, course_name, role in rows:
+        if event.id in blocked_for_me or (event.id, role) in blocked_for_roles:
             continue
         if course_name not in response.course_events_by_course:
             response.course_events_by_course[course_name] = []
         response.course_events_by_course[course_name].append(
-            event_to_entry(event, is_student, current)
+            event_to_entry(event, not roles.administers(platform_admin, role), current)
         )
 
     return response

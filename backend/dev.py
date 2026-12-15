@@ -1,7 +1,7 @@
-from database.models.user import User, RoleType
+from database.models.user import User
 from database.models.course import Course
 from database.models.course_event import CourseEvent, CourseEventSlug
-from database.models.course_enrollment import CourseEnrollment
+from database.models.course_enrollment import CourseEnrollment, CourseRole
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.models.file_system import StarterFile
@@ -42,7 +42,8 @@ int main() {
 
 async def populate_for_development():
     """A small, made-up class to develop against: one course, two activities
-    (one Python, one C++, each with a starter file), an admin and two students.
+    (one Python, one C++, each with a starter file), a platform admin who is
+    also the course's instructor, and two students.
     Every name and address here is invented. Sign in as any of them from
     `/login` in development; re-running this changes nothing that exists."""
 
@@ -55,15 +56,17 @@ async def populate_for_development():
     class DevData(BaseModel):
         course_name: str
         course_events: list[DevActivity]
-        user_roles: dict[str, RoleType]
+        user_roles: dict[str, CourseRole]
+        platform_admins: set[str]
 
     data = DevData(
         course_name="Intro to Programming",
         user_roles={
-            "admin@example.edu": "admin",
+            "admin@example.edu": "instructor",
             "student1@example.edu": "student",
             "student2@example.edu": "student",
         },
+        platform_admins={"admin@example.edu"},
         course_events=[
             DevActivity(
                 name="Week 1: Hello, Python",
@@ -91,19 +94,21 @@ async def populate_for_development():
         )
 
         users = [
-            await User(email=email, role=role).get_or_create(
-                session, lambda cls: cls.email == email
-            )
-            for email, role in data.user_roles.items()
+            await User(
+                email=email, platform_admin=email in data.platform_admins
+            ).get_or_create(session, lambda cls: cls.email == email)
+            for email in data.user_roles
         ]
 
         course_enrollments = [
-            await CourseEnrollment(course_id=course.id, user_id=user.id).get_or_create(
+            await CourseEnrollment(
+                course_id=course.id, user_id=user.id, role=role
+            ).get_or_create(
                 session,
                 lambda cls: cls.course_id == course.id,
                 lambda cls: cls.user_id == user.id,
             )
-            for user in users
+            for user, role in zip(users, data.user_roles.values())
         ]
 
         # Peer-to-peer, so that one student can share a workspace with another

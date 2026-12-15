@@ -9,6 +9,7 @@ from database.models.user import User
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
 from routes.dependencies import DBSessionDependency, UserIDDependency
+from routes import roles
 from routes.course_event import event_to_entry, CourseEventEntry
 from llms.tutor.deployed import TUTOR
 from utils.base58 import encode_uuid, decode_uuid
@@ -315,8 +316,14 @@ async def subscribe_to_workspace(
     )
     config = await CourseEvent.Get_Config(db_session, result.course_event_id)
     is_shared = await Workspace.Is_Shared(db_session, workspace_id)
-    subscriber_is_student = await User.Is_Role(db_session, user_id, "student")
-    owner_is_student = await User.Is_Role(db_session, result.user_id, "student")
+    # Students relative to THIS course: staffing another one changes nothing.
+    course_id = await roles.course_of_event(db_session, result.course_event_id)
+    subscriber_is_student = course_id is None or await roles.is_student_in(
+        db_session, user_id, course_id
+    )
+    owner_is_student = course_id is None or await roles.is_student_in(
+        db_session, result.user_id, course_id
+    )
 
     if not is_shared:
         raise HTTPException(
@@ -413,7 +420,7 @@ async def getCourseEventParent(
             detail="Course event parent not found.",
         )
 
-    is_student = await User.Is_Role(db_session, user_id, "student")
+    is_student = await roles.is_student_in(db_session, user_id, event.course_id)
     return GetWorkspaceParent.Response(**event_to_entry(event, is_student).model_dump())
 
 

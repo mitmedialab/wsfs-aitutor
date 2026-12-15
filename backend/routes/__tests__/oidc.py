@@ -110,7 +110,7 @@ async def _signed_in(client: TestClient) -> httpx.Response:
 
 async def _account(session: TestSession) -> User:
     await create_tables_for_models(session, User, AfterAuthRedirect)
-    return await User(email=f"{uuid4().hex}@example.edu", role="student").create(session)
+    return await User(email=f"{uuid4().hex}@example.edu").create(session)
 
 
 async def test_somebody_with_an_account_is_signed_in(
