@@ -62,10 +62,37 @@ export const provide = (rooms: Rooms, room: string, doc: Y.Doc, timing = TIMING)
   let sending = false;
   let failures = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** A read is on its way; `again` asks it to be followed by another at once. */
+  let reading = false;
+  let again = false;
 
   /** Nothing is on its way from a provider that was put down. */
   const ahead = () => !destroyed && (sending || pending.length > 0);
   const changed = () => watchers.forEach((watcher) => watcher());
+
+  /**
+   * Read the room now rather than at the next poll.
+   *
+   * WHY AFTER EVERY SEND. A tab saves the text it holds, straight away (see
+   * `Workspace.svelte`'s `store`). Over a live connection that text already
+   * has the other tabs' typing; polled, it could be two seconds behind, and
+   * two people typing at once would each save their own half, the later save
+   * overwriting the earlier. Reading after each send, a tab that is typing
+   * hears the others as fast as it talks to the room, so the one that types
+   * last -- and saves last -- saves both.
+   *
+   * One read at a time: a read already on its way is followed by another,
+   * rather than joined by a second, so the poll never doubles up.
+   */
+  const soon = () => {
+    if (destroyed || !synced) return;
+    if (reading) {
+      again = true;
+      return;
+    }
+    clearTimeout(timer);
+    timer = setTimeout(read, 0);
+  };
 
   const flush = async () => {
     if (sending || destroyed || pending.length === 0) return;
@@ -74,6 +101,7 @@ export const provide = (rooms: Rooms, room: string, doc: Y.Doc, timing = TIMING)
     try {
       await rooms.send(room, encoded(update));
       failures = 0;
+      soon();
     } catch {
       pending.unshift(update);
       failures += 1;
@@ -96,6 +124,7 @@ export const provide = (rooms: Rooms, room: string, doc: Y.Doc, timing = TIMING)
   const read = async () => {
     timer = undefined;
     if (destroyed) return;
+    reading = true;
     try {
       const since = synced ? encoded(Y.encodeStateVector(doc)) : "";
       const { update, state } = await rooms.read(room, since);
@@ -117,27 +146,29 @@ export const provide = (rooms: Rooms, room: string, doc: Y.Doc, timing = TIMING)
       failures = 0;
     } catch {
       failures += 1;
+    } finally {
+      reading = false;
     }
     if (destroyed) return;
-    const wait = failures
-      ? Math.min(timing.every * 2 ** failures, timing.slowest)
-      : hidden()
-        ? timing.every * 5
-        : timing.every;
+    const wait = again
+      ? 0
+      : failures
+        ? Math.min(timing.every * 2 ** failures, timing.slowest)
+        : hidden()
+          ? timing.every * 5
+          : timing.every;
+    again = false;
     timer = setTimeout(read, wait);
   };
 
   /**
    * Hear, now, whatever reached the room before this tab's own work did.
    *
-   * WHY HANDING OVER ENDS WITH THIS. A tab stores straight after handing over
-   * (`Room.store`), and stores the text it holds. Over a live connection the
-   * other tabs' typing is already in that text; here it may be a poll away,
-   * and two people typing in the same couple of seconds would each store
-   * their own half, the later store overwriting the earlier. Heard first, the
-   * tab that hands over last stores everything the room holds.
+   * WHY HANDING OVER ENDS WITH THIS. `Room.store` hands over and then saves
+   * the text it holds, as a reopened file does for work nobody saved. For the
+   * same reason as `soon`, that text should have what the room has.
    *
-   * A failure is left to the next poll: the store goes ahead with what this
+   * A failure is left to the next poll: the save goes ahead with what this
    * tab has, as it would have without this.
    */
   const caughtUp = async () => {
@@ -200,7 +231,9 @@ import type { Expect, Invoke } from "../../../../suede.nests/dsl.import.meta.vit
 import type {
   entersCarryingWhatTheRoomLacks,
   hearsTheServer,
+  hearsRightAfterSending,
   keepsWhatItCouldNotSend,
+  pollsOnce,
   storesWhatTheRoomHolds,
   twoTabsConverge,
 } from "./local.harness";
@@ -242,4 +275,15 @@ declare namespace provide {
     "=",
     { stored: "# from A\nx = 41\ny = x  # from B\n"; room: "# from A\nx = 41\ny = x  # from B\n" }
   >;
+  /**
+   * Sending is followed by reading, whatever the poll's pace: a tab that is
+   * typing hears the others as fast as it talks to the room.
+   */
+  export type HeardAfterSending = Expect<
+    Invoke<typeof hearsRightAfterSending, []>,
+    "=",
+    "# from A\nx = 41\ny = x  # from B\n"
+  >;
+  /** However often sending asks for a read, the poll stays one poll. */
+  export type PollsOnce = Expect<Invoke<typeof pollsOnce, []>, "=", { polled: 9; typed: 20 }>;
 }

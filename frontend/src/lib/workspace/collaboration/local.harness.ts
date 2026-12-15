@@ -1,4 +1,5 @@
 /** What `local.ts`'s tests call. Imported by it as a type only. */
+import { vi } from "vitest";
 import * as Y from "yjs";
 
 import { provide, type Rooms } from "./local";
@@ -127,4 +128,54 @@ export const storesWhatTheRoomHolds = async () => {
   fromA.destroy();
   fromB.destroy();
   return { stored, room: text(room) };
+};
+
+/** Two tabs typing: each hears the other a round trip after its own send,
+ *  not a poll later -- so the one that types last, and stores last, holds
+ *  both. Nothing here waits on handing over. */
+export const hearsRightAfterSending = async () => {
+  const { room, rooms } = server();
+  room.getText("content").insert(0, "x = 41\n");
+  const a = new Y.Doc();
+  const b = new Y.Doc();
+  const fromA = provide(rooms, "r", a, SLOW);
+  const fromB = provide(rooms, "r", b, SLOW);
+  await Promise.all([synced(fromA), synced(fromB)]);
+
+  b.getText("content").insert(text(b).length, "y = x  # from B\n");
+  await until(() => text(room).includes("from B"));
+  a.getText("content").insert(0, "# from A\n");
+  await until(() => text(a).includes("from B"));
+  const heard = text(a);
+
+  fromA.destroy();
+  fromB.destroy();
+  return heard;
+};
+
+/** Typing fast, on a fake clock: every send reads, but a read already on its
+ *  way is followed rather than joined, so afterwards there is one poll a
+ *  second, not one per collision. */
+export const pollsOnce = async () => {
+  vi.useFakeTimers();
+  try {
+    const { room, rooms } = server();
+    let reads = 0;
+    const counted: Rooms = { ...rooms, read: (r, since) => ((reads += 1), rooms.read(r, since)) };
+    const mine = new Y.Doc();
+    const provider = provide(counted, "r", mine, { every: 1_000, slowest: 1_000 });
+    await vi.advanceTimersByTimeAsync(10);
+    for (let n = 0; n < 20; n++) {
+      mine.getText("content").insert(0, "x");
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    await vi.advanceTimersByTimeAsync(50);
+    const before = reads;
+    await vi.advanceTimersByTimeAsync(9_500);
+    const polled = reads - before;
+    provider.destroy();
+    return { polled, typed: text(room).length };
+  } finally {
+    vi.useRealTimers();
+  }
 };
