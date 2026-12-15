@@ -1,0 +1,95 @@
+"""What a room owes its file (`plan`), and how a change is carried into a
+room that has moved on since (`carried`).
+
+Pure: the room is a pycrdt document built here, the file is two strings.
+`keeper.py` checks the same rules through the keeper and each service.
+"""
+
+from __future__ import annotations
+
+from pycrdt import Doc, Text
+
+from wsfs.rooms import (
+    CONTENT,
+    Carry,
+    Change,
+    Held,
+    Rebase,
+    Seed,
+    Settled,
+    Standing,
+    carried,
+    plan,
+    seeded,
+    standing_of,
+)
+
+
+def _room(text: str) -> bytes:
+    """A room saying `text`, as an update."""
+    return seeded(text)
+
+
+def _after(live: bytes, change: Change) -> str:
+    """What the room says once `carried` has been applied to it."""
+    doc: Doc = Doc()
+    doc[CONTENT] = Text()
+    doc.apply_update(live)
+    doc.apply_update(carried(live, change))
+    return str(doc[CONTENT])
+
+
+# -- plan ------------------------------------------------------------------------------
+
+
+def test_a_room_with_no_base_is_seeded_and_one_with_a_base_never_is():
+    file = Held(text="print(1)\n", version="v2")
+    assert plan(Standing(text="", base=None), file) == Seed(text="print(1)\n", version="v2")
+    assert plan(Standing(text="print(1)\n", base="v2"), file) == Settled()
+    assert plan(Standing(text="print(1)\n", base="v1"), file) == Rebase(version="v2")
+    assert plan(Standing(text="", base="v1"), file) == Carry(since="v1", version="v2")
+
+
+def test_the_room_of_an_empty_file_is_not_seeded_again():
+    """A file may be empty, so an empty room may be a filled one. Judged by
+    its text, it would be seeded on every settle, its text put in again each
+    time somebody typed into the file."""
+    emptied = Standing(text="", base="v1")
+    assert plan(emptied, Held(text="", version="v1")) == Settled()
+    assert plan(emptied, Held(text="print(1)\n", version="v2")) == Carry(since="v1", version="v2")
+
+
+# -- carried ---------------------------------------------------------------------------
+
+
+def test_a_carried_change_keeps_another_member_s_unsaved_typing():
+    """Only the writer's change is carried, worked out between two stored
+    versions. Worked out against the room instead, another member's typing
+    that was never saved would read as text the writer deleted."""
+    live = _room("a = 1\nb = 2\ntyped = 3\n")  # `typed` was never saved
+    change = Change(before="a = 1\nb = 2\n", after="a = 1\nb = 20\n")
+    assert _after(live, change) == "a = 1\nb = 20\ntyped = 3\n"
+
+
+def test_a_deletion_spares_what_somebody_typed_just_after_it():
+    """The end of a deleted span is placed by the run it was in. A position
+    on the boundary between two runs moves forward past anything typed
+    between them, and an end placed there deletes that typing too."""
+    live = _room("one\ntwo\nnew\nthree\n")  # somebody typed `new` after `two`
+    change = Change(before="one\ntwo\nthree\n", after="one\nthree\n")
+    assert _after(live, change) == "one\nnew\nthree\n"
+
+
+def test_a_deletion_never_reaches_past_a_room_that_has_shrunk():
+    """Both ends of a deleted span are placed in the room. Its start plus its
+    length in the writer's text can run past the end of a room that has lost
+    text since, and pycrdt panics rather than raising when it does."""
+    live = _room("abc")  # somebody deleted "defgh" and never saved
+    change = Change(before="abcdefgh", after="a")
+    assert _after(live, change) == "a"
+
+
+def test_what_the_room_holds_is_read_with_the_base_the_host_remembers():
+    room = standing_of(_room("print(1)\n"), "v1")
+    assert room == Standing(text="print(1)\n", base="v1")
+    assert standing_of(b"", None) == Standing(text="", base=None)
