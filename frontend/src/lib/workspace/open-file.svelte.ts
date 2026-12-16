@@ -15,6 +15,7 @@ import { nameOf, holderOf } from "./paths";
 import { MappedDebouncer, type Workspace } from "../wsfs";
 import {
   become,
+  carryIn,
   type Rooms,
   type Room,
   type Sending,
@@ -298,24 +299,30 @@ export class SharedTextFile {
    * Carried in as EDITS rather than as a value, because the document is the
    * shared one: what arrives has to be the insertions it actually was, so
    * that everybody else's copy merges them rather than being overwritten.
+   * If the room moved on while this was opening -- somebody typed, or it
+   * holds work from a session that closed before a store landed -- the two
+   * are merged, and neither is dropped. See `carryIn`.
    *
-   * ONLY WHEN THE ROOM STILL SAYS WHAT THIS EDITOR OPENED ON. Then the
-   * difference between the two is this person's typing and nothing else,
-   * which is the whole reason replaying it is safe. If the room is somewhere
-   * else -- somebody stored while this was opening, or it is holding work
-   * from a session that closed before a store landed -- then the difference
-   * is their text as well, and replaying it would carry theirs away. That
-   * case is left as it was: the room wins, because it is the only one of
-   * the two that more than one person can see.
+   * Known only because the typing was watched: `dirty` is set by
+   * `UserEdits`, which the editor is handed the moment it exists.
    */
   #carryInWhatWasTypedWhileOpening(room: Room) {
     if (!this.dirty) return;
     const typed = this.editor?.getModel()?.getValue();
     if (typed === undefined) return;
-    const holds = room.text.toString();
-    if (holds === typed || holds !== this.initialContent) return;
-    become(room.text, typed);
+    carryIn(room.text, this.#openedOn ?? this.initialContent, typed);
   }
+
+  /**
+   * What the editor said when it was handed over, before anybody could type
+   * in it: what the person's typing is a change to.
+   *
+   * NOT `initialContent`. The editor reads the file again as it is made,
+   * which can be a second later, and a store that landed in between is in
+   * both the model and the room. Counted as the person's typing too, it
+   * would be carried in a second time.
+   */
+  #openedOn: string | undefined;
 
   /**
    * What the person at this keyboard did, and what it costs.
@@ -325,6 +332,7 @@ export class SharedTextFile {
     announce?: (edit: UserEdit) => void,
   ): UserEdits {
     this.userEdits?.dispose();
+    if (this.file.sourceSync === undefined) this.#openedOn = editor.getModel()?.getValue();
     const userEdits = new UserEdits(editor, this.file.sourceSync);
     this.userEdits = userEdits;
     userEdits.subscribe({

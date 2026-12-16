@@ -246,12 +246,12 @@ export const codeHands = ({
     },
     show: async (path, from, to) => (await marking(path, from, to, SHOWN_MS)) !== undefined,
     /**
-     * THROUGH THE EDITOR'S OWN UNDO HISTORY, between two undo stops, so
-     * the change is one step and one Ctrl-Z takes it back. Writing into
-     * the shared `Y.Text` instead would reach the editor through
-     * y-monaco, which applies it off Monaco's undo stack -- Ctrl-Z would
-     * then undo the student's last keystroke rather than this. The
-     * binding carries the change into the shared text like any edit.
+     * THROUGH THE EDITOR, as one step of its undo history, so one Ctrl-Z
+     * takes it back. Made in the editor, it is the binding's edit like any
+     * keystroke, which is what the editor's history (`SharedUndo`) holds;
+     * written into the shared `Y.Text` instead, it would be nobody's to
+     * undo, and Ctrl-Z would take back the student's last keystroke rather
+     * than this. The binding carries the change into the shared text.
      * A file with no text editor (a deck shown as cards) is written in
      * its shared text with {@link TUTOR_ORIGIN}; its own editor's undo
      * covers it there.
@@ -270,6 +270,7 @@ export const codeHands = ({
       if (editor && model) {
         const start = model.getPositionAt(at);
         const end = model.getPositionAt(at + find.length);
+        open.file.syncUndo?.stopCapturing();
         editor.pushUndoStop();
         const done = editor.executeEdits("tutor", [
           {
@@ -284,6 +285,7 @@ export const codeHands = ({
           },
         ]);
         editor.pushUndoStop();
+        open.file.syncUndo?.stopCapturing();
         if (!done) return { ok: false, why: "the editor is read-only" };
         const after = model.getPositionAt(at + replace.length);
         editor.setPosition(after);

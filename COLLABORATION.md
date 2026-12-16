@@ -200,6 +200,30 @@ room, and only if it is subscribed to the workspace that file belongs to (see
 from the Liveblocks dashboard). The backend issues each browser an access token for
 one room, with the same rule about who may have one.
 
+## In the browser, whatever the service
+
+Two things about typing hold under every service, and are easy to break from
+outside the room code:
+
+- **An editor is watched from the moment it exists.** A text file's editor is
+  shown at once, on the file's text, while its room is still opening, and is
+  bound to the room once it has opened. What the person types is noticed by
+  `UserEdits` (`frontend/src/lib/workspace/edits.ts`), and being noticed is
+  what marks the file as typed in and stores it. Typing done before the room
+  is joined is carried into it when it is (`carryIn` in `room.svelte.ts`):
+  merged with anything that reached the room meanwhile, and never added
+  twice. `Editor.svelte` hands the editor to its watcher before it binds it
+  or anybody can type. Handed over a second later, as it used to be, typing
+  in the first editor on a page went into the room, ran, and was never
+  stored: the server kept the old text.
+- **Ctrl+Z in a shared file takes back this editor's own edits, where they
+  are now.** Monaco's own undo holds offsets, and everybody else's edits reach
+  the editor off its stack, so after anybody typed above the caret it undid
+  the wrong characters. Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z go instead to a
+  `Y.UndoManager` that tracks only the editor's own binding
+  (`frontend/src/lib/editor/undo.ts`). Nobody else's edit, and no tidy or
+  settle, is undone by it, and what a tidy took out never comes back by it.
+
 ## Another Yjs server (Hocuspocus, y-websocket, …)
 
 A service is two small pieces, and nothing else in the app knows which one is in

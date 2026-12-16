@@ -132,6 +132,16 @@ a student typed sat in the outbox until their next keystroke:
 OUTAGE=10000 WAIT=20000 node e2e/browser/stalled-saves.mjs
 ```
 
+`browser/typed-at-once.mjs` opens `main.py` and types and runs the moment
+the editor appears, with no wait, and checks the server then holds what was
+typed. The first editor on a page used to be watched only once its language
+server was up, a second or so later: typing in that second ran, and was
+never stored.
+
+```bash
+node e2e/browser/typed-at-once.mjs
+```
+
 `browser/call.mjs` is a shared workspace's call, in two browsers with
 Chromium's fake camera and microphone. An unshared workspace offers no call,
 and sharing it brings the Call button. The owner is signed as the host and the
@@ -277,8 +287,14 @@ both tabs, a hydrogen erased, hydrogens filled in -- until both tabs say
 C2H6O, ethanol; typing in the name and notes, dragging an atom and cycling
 a bond, all at once in two tabs, all kept; one tab removing an atom while
 the other bonds to it (by mouse, and by the document handles in the same
-instant), after which no bond in the stored file points at nothing; typing
-in the molecule's text changing the other tab; and the file's history.
+instant), after which, once the server holds what both tabs do, no bond in
+the stored file points at nothing; typing in the molecule's text changing the
+other tab, and Ctrl+Z and Ctrl+Y there taking back and redoing that and only
+that, even after the other tab typed above it; that nothing brought the
+tidied bond back; and the file's history. Its checks of the stored file wait
+for quiet rather than for a fixed time: a tidy waits for the text to be left
+alone for 2 to 4 s, and a check that reads sooner reads a store still on its
+way.
 
 ```bash
 node e2e/browser/molecule.mjs

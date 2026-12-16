@@ -25,6 +25,13 @@ second bond between one pair, is ignored when read and tidied out of the file
 once it is quiet (`lib/molecule/tidy.ts`). The rules are `lib/json/settle.ts`; each format only says what is
 text (its `Policy`).
 
+Nobody's undo takes back a tidy, a settle or anybody else's edit. Each undo
+history tracks only its own writes: a structured editor's (`undoerFor` in
+`lib/json/shared.ts`), the tutor's ("Undo the tutor's change"), and the text
+editor's beside it, whose Ctrl+Z goes through `lib/editor/undo.ts` rather
+than Monaco's own stack, which undoes at stale offsets once anything lands
+above the caret. So what a tidy took out never comes back by an undo.
+
 Which service shares a document live, and what a replacement for it has to
 provide, is in `COLLABORATION.md` at the top of the repository; how a room
 keeps work through a lost network is in `lib/workspace/room.svelte.ts`.

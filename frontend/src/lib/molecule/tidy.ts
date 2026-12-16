@@ -28,6 +28,11 @@
  *     unfinished typing, or a mistake for a person to see, and is left.
  *   - Of two bonds between one pair, the one later in the list goes -- the
  *     same one on every client.
+ *
+ * A TIDY IS NOBODY'S TO UNDO. Its writes carry its own `origin`, and every
+ * undo history tracks only its own writes -- the structured editor's, the
+ * tutor's, and the text editor's (`lib/editor/undo.ts`) -- so nobody's later
+ * Ctrl+Z puts back a bond it took out.
  */
 import type * as Y from "yjs";
 
