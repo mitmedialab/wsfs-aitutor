@@ -4,18 +4,25 @@
 leave exactly what running it once did.
 """
 
+from uuid import UUID
+
 from sqlmodel import col, func, select
 
-from conftest import TestSession
+from conftest import TestClient, TestSession
 from database.models.course import Course
 from database.models.course_enrollment import CourseEnrollment
 from database.models.course_event import CourseEvent, CourseEventSlug
-from database.models.file_system import StarterFile
+from database.models.file_system import StarterFile, StarterFilePlacement, StarterFileMetaData
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
-from dev import populate_for_development
+from dev import PYTHON_STARTER, populate_for_development
+from routes.__tests__.roles import tables as role_tables
+from routes.auth import create_access_token
+from wsfs import models as wsfs
+from wsfs import place as placing
+from wsfs.backend import get_backend
 
 SEEDED = (User, Course, CourseEvent, CourseEventSlug, CourseEnrollment, StarterFile, Workspace, WorkspaceSubscription)
 
@@ -64,3 +71,34 @@ async def test_seeded_activities_can_be_shared_between_students(test_session: Te
     events = (await test_session.exec(select(CourseEvent).where(col(CourseEvent.course_id) == course.id))).all()
     assert len(events) == 2
     assert all(event.peer_to_peer for event in events), [event.name for event in events]
+
+
+async def test_a_seeded_workspace_gets_its_starter_file_on_its_owners_first_open(
+    test_session: TestSession, test_client: TestClient
+):
+    """The seed makes workspaces with no files in them. The server gives a
+    workspace its starter files when its owner opens it, seeded or not, so
+    the quick start's `main.py` is there."""
+    await create_tables_for_models(test_session, *SEEDED, StarterFileMetaData, StarterFilePlacement, *wsfs.TABLES)
+    await role_tables(test_session)
+    await populate_for_development()
+    admin = (await test_session.exec(select(User).where(col(User.email) == "admin@example.edu"))).one()
+    seeded = (
+        await test_session.exec(
+            select(Workspace.id)
+            .join(CourseEventSlug, col(CourseEventSlug.course_event_id) == col(Workspace.course_event_id))
+            .where(col(CourseEventSlug.slug) == "week-1-python", col(Workspace.user_id) == admin.id)
+        )
+    ).one()
+
+    opened = await test_client.get(
+        "/workspace/default",
+        params={"slug_or_course_event_id": "week-1-python"},
+        headers={"Authorization": f"Bearer {create_access_token(admin.id)}"},
+    )
+
+    assert UUID(opened.json()["raw_workspace_id"]) == seeded
+    backend = get_backend()
+    async with backend.database.session() as session:
+        [(path, node)] = placing.held_paths(await backend.schema.tree.nodes(session, seeded)).items()
+        assert (path, await placing.text_of(backend.schema, session, node)) == (("main.py",), PYTHON_STARTER)
