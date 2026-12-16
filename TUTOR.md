@@ -1,0 +1,73 @@
+# The tutor
+
+The tutor answers in the chat panel beside the student's workspace. A
+question carries the files on the student's screen and the chat so far
+(`backend/llms/tutor/routes.py`). The model answers in up to twelve rounds
+of tool calls (`MOST_TOOL_ROUNDS` in `tutor.py`), then in words.
+
+## Tutor tools
+
+Every question is offered the workspace tools below. A question asked with
+the whiteboard open also gets the board's tools (`board_tutor.py`), and one
+asked in a structured document (a deck, a beat, a notebook, a molecule) gets
+`view_document` and `edit_document` (`document_tutor.py`,
+`frontend/src/lib/documents/README.md`). Each kind of question gets the same
+list every time, so a provider can serve the start of the prompt from its
+cache.
+
+| Tool | Runs | What it sees or does |
+| --- | --- | --- |
+| `list_files` | server | every file in the workspace, with its size |
+| `read_file(path, start_line?, end_line?)` | server | a text file's lines, numbered; at most 400 lines a call, and it says where to read on |
+| `search_files(pattern, regex?, ignore_case?, path_glob?)` | server | matching lines in every text file, as `path:line: text`; at most 50 |
+| `read_run_output(path?, runs?)` | server | what the latest runs printed (at most 5), whether they raised, and whether the file has changed since |
+| `show_lines(path, start_line, end_line)` | browser | opens the file and highlights the lines on the student's screen |
+| `propose_edit(path, find, replace, why)` | browser | a card with the change and Apply and Dismiss buttons |
+| `create_file(path, content, why)` | browser | a card with the new file and Create and Dismiss buttons |
+
+The server tools are in `backend/llms/tutor/code_tutor.py`. The browser tools
+are in `frontend/src/lib/tutor/code.svelte.ts`. The card is
+`ProposedChange.svelte`, and the workspace does the changing
+(`Workspace.svelte`, `hands`).
+
+**The server reads what the student had when they asked.** A question carries
+a snapshot of the workspace. The reads see the files at that snapshot,
+including the asker's own unsaved drafts and never anyone else's. A question
+without a snapshot, or with one taken by someone else, is read as the
+workspace is now, and every answer says so. Each call first checks that the
+asker may still read the workspace, by the rule the routes use
+(`authorize_workspace_access`). Files over 1 MB are not read; the tool says to
+search them instead.
+
+**The student stays in charge of their code.** No tool changes a file.
+`propose_edit` and `create_file` answer "proposed" at once, and the change
+happens only when the student presses Apply or Create. An applied edit is one
+step in the editor's undo history, so one Ctrl-Z takes it back. `find` must be
+in the file exactly once, character for character; otherwise the tool refuses
+and tells the model why. Apply checks again, so lines the student has changed
+since are left alone. The model is told to look before it guesses, to point at
+lines rather than paste them, to offer an edit only when asked or stuck, and
+never to rewrite a whole file or solution (`WORKSPACE_SYSTEM`).
+
+**Read-only.** A read-only workspace (`readonly_filesystem`), a file an add-on
+keeps read-only, or an activity whose side panel owns the files: the browser
+tools refuse to propose there, and Apply refuses too. This is enforced in the
+browser only, as it is for the student's own typing. The server does not
+refuse writes to a read-only workspace.
+
+**A tool that fails** on the server is told to the model as a failure, and the
+answer goes on without it (`_carried_out` in `tutor.py`).
+
+## Adding a tool
+
+A server tool is a function from the call's input to `{"ok": ..., "text":
+...}`, or a coroutine returning that; `routes.py` binds it to the question.
+A browser tool is listed in a module's `TOOLS` but has no server function: the
+call goes to the browser in the answer stream, `lib/tutor/tools.ts` carries it
+out, and `POST /chat/tools` returns the result. Name what it did in
+`_tools_used` (`tutor.py`), so the next question's history says so.
+
+Tests: `backend/llms/tutor/__tests__/workspace_tools.py` (the reads),
+`tool_rounds.py` (the loop, against every provider's fake), the tests at the
+bottom of `code.svelte.ts` and `ProposedChange.svelte`, and, with a real model,
+`e2e/browser/tutor-code.mjs`.
