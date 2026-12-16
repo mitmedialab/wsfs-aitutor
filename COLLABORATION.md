@@ -210,7 +210,7 @@ outside the room code:
   bound to the room once it has opened. What the person types is noticed by
   `UserEdits` (`frontend/src/lib/workspace/edits.ts`), and being noticed is
   what marks the file as typed in and stores it. Typing done before the room
-  is joined is carried into it when it is (`carryIn` in `room.svelte.ts`):
+  is joined is carried into it when it is (`carryIn` in `room-text.ts`):
   merged with anything that reached the room meanwhile, and never added
   twice. `Editor.svelte` hands the editor to its watcher before it binds it
   or anybody can type. Handed over a second later, as it used to be, typing

@@ -29,7 +29,7 @@
  * alone and every edit is reported with `shared: false` -- the person is still
  * editing, their edits just are not going anywhere yet. They go when the room
  * is joined: the workspace carries what was typed into it (`carryIn` in
- * `room.svelte.ts`), and stores it.
+ * `room-text.ts`), and stores it.
  *
  * WATCH FROM THE MOMENT THE EDITOR EXISTS. Being reported here is how an edit
  * comes to be carried in and stored at all; one nobody was watching for is

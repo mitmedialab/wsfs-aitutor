@@ -1,6 +1,6 @@
 /**
  * THE ONE PLACE LIVEBLOCKS IS NAMED: its client and its Yjs provider, turned
- * into the `Enter` a room asks for (`room.svelte.ts`).
+ * into the `Enter` a room asks for (`room-types.ts`).
  *
  * Nothing else in the app knows which service carries the documents. A room
  * needs a Yjs provider that can say four things -- synced, still holding

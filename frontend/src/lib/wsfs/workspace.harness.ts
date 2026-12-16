@@ -1,7 +1,9 @@
 /**
  * What `workspace.ts`'s tests call: a whole client, connected to a transport
  * that keeps its server in a few maps and a stream it can push events down.
- * Imported by `workspace.ts` as a type only.
+ * Imported as a type only, by `workspace.ts` and by the modules `connect` is
+ * made of whose tests go through it: `mutations.ts`, `snapshots.ts` and
+ * `rescue.ts`.
  */
 import { onTestFinished, vi } from "vitest";
 import { inMemory } from "./bytes";

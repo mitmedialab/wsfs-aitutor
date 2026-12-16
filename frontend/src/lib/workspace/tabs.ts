@@ -19,7 +19,7 @@ import type { InView } from "./inview.svelte";
 import type { Maximized } from "./maximized.svelte";
 import { OpenFile, type EditorHooks } from "./open-file.svelte";
 import { nameOf } from "./paths";
-import type { Rooms } from "./room.svelte";
+import type { Rooms } from "./rooms";
 import type { Snapshot, Taking } from "./snapshot";
 
 /** The dock, as a workspace fills it: every panel is a `FileView`. */

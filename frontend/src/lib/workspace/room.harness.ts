@@ -1,13 +1,13 @@
 /**
- * What `room.svelte.ts`'s tests call: a register of rooms over a workspace,
- * a collaboration service and a host that all answer in memory, and a disk
- * whose flush a test can hold open. Nothing is sent anywhere. Imported by
- * `room.svelte.ts` as a type only.
+ * What `room.svelte.ts`'s and `rooms.ts`'s tests call: a register of rooms
+ * over a workspace, a collaboration service and a host that all answer in
+ * memory, and a disk whose flush a test can hold open. Nothing is sent
+ * anywhere. Imported by both as a type only.
  */
 import { onTestFinished, vi } from "vitest";
-import * as Y from "yjs";
 import type { Workspace } from "../wsfs";
-import { Room, Rooms, carryIn, type Enter, type Host, type Persist, type Provider } from "./room.svelte";
+import { Room, type Enter, type Host, type Persist, type Provider } from "./room.svelte";
+import { Rooms } from "./rooms";
 
 /** A provider that has the document already, or never will. */
 const provider = (synced: boolean): Provider => ({
@@ -145,16 +145,4 @@ export const heardWhileDetached = async () => {
   const speaksOnAttaching = room.speaks;
   await room.catchUp();
   return { readThen, speaksOnAttaching, speaksAfterCatchingUp: room.speaks };
-};
-
-/**
- * What a room that says `holds` says once typing done in an editor that
- * opened on `opened`, before it was bound, is carried into it.
- */
-export const carriedIn = (opened: string, typed: string, holds: string) => {
-  const doc = new Y.Doc();
-  const text = doc.getText("content");
-  text.insert(0, holds);
-  carryIn(text, opened, typed);
-  return text.toString();
 };

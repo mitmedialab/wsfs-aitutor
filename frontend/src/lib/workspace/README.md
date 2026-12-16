@@ -39,3 +39,14 @@ uploads and downloads.
 | `tree-sync.svelte.ts` | the tree and the workspace kept in step, both ways |
 | `tree-menu.svelte.ts` | the right-click menu, for a row and for the space around them |
 | `tree-paths.ts` | how the tree spells paths, and which names may not change |
+
+`room.svelte.ts` is one file's room: its shared document, joined and left,
+and the rule about when it may write the file back. Beside it:
+
+| file | what it holds |
+|---|---|
+| `rooms.ts` | every room a workspace holds: opened, put down, and told what the stream says |
+| `room-types.ts` | what a room is given (provider, host, this machine's copy) and what it answers |
+| `room-text.ts` | a shared text made to say something, and typing from before the editor was bound carried in |
+| `room-store.ts` | a room's text written back to its file, or kept as a draft when it may not be |
+| `room-record.ts` | every update to a room's document, logged for browser checks (development only) |

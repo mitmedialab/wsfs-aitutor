@@ -474,7 +474,11 @@ here too.
   `board-file`, `edits` and `settling`; `notebook/model.ts` into `nbformat`,
   `judge`, `repairs` and `damage`. Each old path re-exports what it exported,
   and behaviour is unchanged; the whiteboard's copy of json's `splice` is gone.
-  Still long: `wsfs/workspace.ts`. Mutation checks during the split found two
+  A third split took `wsfs/workspace.ts` (`connect`) into `types`, `mutations`,
+  `snapshots`, `rescue` and `waiting`, and `workspace/room.svelte.ts` into
+  `rooms`, `room-types`, `room-text`, `room-store` (a room's storing, now a
+  `Storing` class of its own) and `room-record`. No production file in the
+  frontend is now over 1,000 lines. Mutation checks during the second split found two
   gaps in tests that were already there: nothing fails if the board's reader
   stops checking the commas between records (`byLines`), or if the notebook
   stops ending the file with a newline after cells it takes back from past
@@ -621,7 +625,7 @@ caught it; it fails without the fix often but not always.
 | A new workspace got a second copy of any starter file in a folder, at the top: the page placed what it hadn't seen appear by name, not path. `e2e/browser/starter-folders.mjs` | yes |
 | The admin panels' batch boxes said "Bio", and two panels reported their failures as "Failed to update course event block" | yes |
 | Typing in the first second after a file opened reached the room but was never stored: the editor was handed over for watching only after its first analysis, which can take a second. `e2e/browser/typed-at-once.mjs` | yes |
-| What a person typed while their editor joined its room was dropped when the room had moved on meanwhile; it is merged in now (`carryIn` in `room.svelte.ts`) | not checked |
+| What a person typed while their editor joined its room was dropped when the room had moved on meanwhile; it is merged in now (`carryIn` in `room-text.ts`) | not checked |
 | Ctrl+Z in a shared file undid by position, so after somebody typed above, it changed the wrong characters ("line three XYZ" became "line e XYZ"). It now takes back only the person's own edits, where they are now, never a tidy (`lib/editor/undo.ts`) | yes |
 | `molecule.mjs` read the stored file before the tidier had run, and failed one run in three | no, the extraction's own script |
 

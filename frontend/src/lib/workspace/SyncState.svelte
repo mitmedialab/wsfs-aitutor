@@ -93,7 +93,7 @@
      *
      * `Room.attached` is set true when the provider first syncs and set false
      * only by `detach()`, which nothing calls except `dispose()`. The
-     * `Provider` contract in `room.svelte.ts` has no connection-status signal
+     * `Provider` contract in `room-types.ts` has no connection-status signal
      * at all -- `synced`, `ahead`, `handedOver`, `destroy` -- so a room CANNOT
      * be told the socket died. Pull the network and this stays "Synced", which
      * is a lie the old `trouble` banner tells too.
