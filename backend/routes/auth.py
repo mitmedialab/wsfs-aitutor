@@ -508,23 +508,37 @@ async def oidc_callback(
 
 
 microsoft_redirect_path = "/microsoft/callback"
+microsoft_tenant = os.getenv("MICROSOFT_TENANT_ID", "")
+"""The one Entra tenant (directory id) whose people may sign in with Microsoft.
+
+Required: a token from any other tenant is refused. An organisation's own
+admin decides what its tokens say as `email`, so without a tenant, anybody
+able to make an organisation could name somebody's email here."""
+microsoft_authority = "https://login.microsoftonline.com"
 microsoft_config = OIDCConfig(
     client_id=os.getenv("MICROSOFT_CLIENT_ID", ""),
     client_secret=os.getenv("MICROSOFT_CLIENT_SECRET", ""),
-    signing_algorithm=os.getenv("MICROSOFT_SIGNING_ALGORITHM", "RS256"),
+    signing_algorithm="RS256",
     redirect_uri=base_uri + prefix + microsoft_redirect_path,
-    auth_url=f"https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize",
-    token_url=f"https://login.microsoftonline.com/organizations/oauth2/v2.0/token",
+    auth_url=f"{microsoft_authority}/{microsoft_tenant or 'organizations'}/oauth2/v2.0/authorize",
+    token_url=f"{microsoft_authority}/{microsoft_tenant or 'organizations'}/oauth2/v2.0/token",
     scope="openid email profile",
     response_type="code",
 )
 
 
+def microsoft_offered() -> bool:
+    """Whether the deployment names a Microsoft client and its tenant."""
+    return bool(microsoft_config.client_id and microsoft_tenant)
+
+
 @router.get("/microsoft")
 async def login_microsoft(route: Optional[str], db_session: DBSessionDependency):
     """Begin signing in with Microsoft. `route` (base64url) is where to land
-    afterwards. Not refused when Microsoft is unconfigured: the provider
-    then refuses instead."""
+    afterwards. 404 unless `MICROSOFT_CLIENT_ID` and `MICROSOFT_TENANT_ID`
+    are set."""
+    if not microsoft_offered():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Microsoft sign-in is not set up.")
     state = await create_state(db_session, route)
     response = RedirectResponse(
         microsoft_config.get_auth_url(state), status_code=status.HTTP_302_FOUND
@@ -539,7 +553,14 @@ async def microsoft_callback(
 ):
     """Where Microsoft sends the browser back: sets the refresh cookie and
     redirects on. 400 for a state that is not this browser's, or an email
-    with no account here."""
+    with no account here.
+
+    The ID token must be RS256, signed by one of Microsoft's keys, for this
+    client, and issued by the configured tenant (`microsoft_tenant`); anything
+    else is refused, whatever the token's own header says. See
+    `routes/__tests__/microsoft.py`."""
+    if not microsoft_offered():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Microsoft sign-in is not set up.")
     async with AsyncClient() as client:
         check_state(request)
         code = request.query_params.get("code")
@@ -554,21 +575,22 @@ async def microsoft_callback(
         id_token = json["id_token"]
 
         header = jwt.get_unverified_header(id_token)
-        jwks_resp = await client.get(
-            f"https://login.microsoftonline.com/common/discovery/v2.0/keys"
-        )
+        jwks_resp = await client.get(f"{microsoft_authority}/{microsoft_tenant}/discovery/v2.0/keys")
         jwks = jwks_resp.json()
 
-        key = next((k for k in jwks["keys"] if k["kid"] == header["kid"]), None)
+        key = next((k for k in jwks["keys"] if k["kid"] == header.get("kid")), None)
         if not key:
             raise HTTPException(status_code=400, detail="Public key not found in JWKS")
 
         decoded_token = jwt.decode(
             id_token,
             key,
-            algorithms=[header["alg"]],
+            algorithms=[microsoft_config.signing_algorithm],
             audience=microsoft_config.client_id,
+            issuer=f"{microsoft_authority}/{microsoft_tenant}/v2.0",
         )
+        if decoded_token.get("tid") != microsoft_tenant:
+            raise HTTPException(status_code=400, detail="Signed in to another organisation.")
 
         email = decoded_token.get("email") or decoded_token.get("preferred_username")
         if not email:
@@ -605,8 +627,9 @@ github_config = OIDCConfig(
 @router.get("/github")
 async def login_github(route: Optional[str], db_session: DBSessionDependency):
     """Begin signing in with GitHub. `route` (base64url) is where to land
-    afterwards. Not refused when GitHub is unconfigured: the provider then
-    refuses instead."""
+    afterwards. 404 unless `GITHUB_CLIENT_ID` is set."""
+    if not github_config.client_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="GitHub sign-in is not set up.")
     state = await create_state(db_session, route)
     response = RedirectResponse(
         github_config.get_auth_url(state), status_code=status.HTTP_302_FOUND
@@ -620,9 +643,13 @@ async def github_callback(
     request: Request, db_session: DBSessionDependency, background_tasks: BackgroundTasks
 ):
     """Where GitHub sends the browser back: sets the refresh cookie and
-    redirects on. The account is the one with the email GitHub gives for
-    the user. 400 for a state that is not this browser's, or an email with no account
-    here."""
+    redirects on. The account is the one with the user's primary email on
+    GitHub, and only once GitHub has verified it: an address anybody may add
+    to their GitHub account unverified names nobody here. 400 for a state
+    that is not this browser's, no verified primary email, or an email with
+    no account here. See `routes/__tests__/github.py`."""
+    if not github_config.client_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="GitHub sign-in is not set up.")
     async with AsyncClient() as client:
         check_state(request)
         code = request.query_params.get("code")
@@ -644,38 +671,19 @@ async def github_callback(
             "Authorization": f"Bearer {json['access_token']}",
             "Accept": "application/json",
         }
-        response = await client.get(
-            "https://api.github.com/user", headers=github_headers
+        email_response = await client.get("https://api.github.com/user/emails", headers=github_headers)
+        if email_response.status_code != 200:
+            raise HTTPException(status_code=email_response.status_code, detail=email_response.text)
+
+        emails: list[Dict] = email_response.json()
+        email = next(
+            (e.get("email") for e in emails if e.get("primary") is True and e.get("verified") is True),
+            None,
         )
-
-        if response.status_code != 200:
-            raise HTTPException(status_code=response.status_code, detail=response.text)
-
-        user_data: Dict = response.json()
-        email = user_data.get("email")
-        if not email:
-            email_response = await client.get(
-                "https://api.github.com/user/emails", headers=github_headers
-            )
-
-            if email_response.status_code != 200:
-                raise HTTPException(
-                    status_code=email_response.status_code, detail=email_response.text
-                )
-
-            emails: list[Dict] = email_response.json()
-            primary_emails = [
-                e for e in emails if e.get("primary") and e.get("verified")
-            ]
-            email = (
-                primary_emails[0]["email"]
-                if primary_emails
-                else emails[0]["email"] if emails else None
-            )
-
         if not email:
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail="No email found"
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Your GitHub account has no verified primary email.",
             )
 
         email = email.lower()
@@ -753,7 +761,7 @@ async def login_providers() -> LoginProviders:
         providers.append(LoginProvider(path="oidc", label=oidc_button_label))
     if github_config.client_id:
         providers.append(LoginProvider(path="github", label="Sign in with GitHub"))
-    if microsoft_config.client_id:
+    if microsoft_offered():
         providers.append(
             LoginProvider(path="microsoft", label="Sign in with Microsoft")
         )
