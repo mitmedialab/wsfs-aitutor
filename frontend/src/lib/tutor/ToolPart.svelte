@@ -5,7 +5,11 @@
   - `show_graph`: a live Desmos graph, with "Add to board".
   - `run_python`: the figures it drew, with "Add to board", and the code
     folded away underneath.
-  - a board tool: a short line saying what changed.
+  - `propose_edit`, `create_file`: a card with the change, and Apply (or
+    Create) and Dismiss. See `ProposedChange.svelte`.
+  - `show_lines`: which lines it pointed at; clicking shows them again.
+  - any other tool -- the board's, the document's, the workspace's reads: a
+    short line saying what it did.
 
   "Add to board" shows only while a board is open.
 -->
@@ -14,6 +18,8 @@
   import { boards, loadDesmos } from "../whiteboard";
   import type { Workspace } from "../wsfs/";
   import type { Part } from "./conversation.svelte";
+  import { code } from "./code.svelte";
+  import ProposedChange from "./ProposedChange.svelte";
 
   type Props = {
     /** The tool call, and its result once the tutor has it. */
@@ -134,6 +140,34 @@
     run_python: "Running Python…",
     view_document: "Looking at your document…",
     edit_document: "Changing your document…",
+    list_files: "Looking at your files…",
+    read_file: "Reading a file…",
+    search_files: "Searching your files…",
+    read_run_output: "Reading what your program printed…",
+  };
+
+  /** What a workspace read did, in a few words, from what it was asked. */
+  const read = (name: string, input: Record<string, any>): string | undefined => {
+    switch (name) {
+      case "list_files":
+        return "Looked at your files";
+      case "read_file":
+        return `Read ${input.path ?? "a file"}` + (input.start_line ? `, from line ${input.start_line}` : "");
+      case "search_files":
+        return `Searched your files for “${input.pattern ?? ""}”`;
+      case "read_run_output":
+        return input.path ? `Read what ${input.path} printed` : "Read what your program printed";
+    }
+  };
+
+  // -- show_lines -----------------------------------------------------------------
+
+  const lines = $derived(
+    (part.result?.data ?? {}) as { path?: string; start?: number; end?: number },
+  );
+  const showAgain = () => {
+    const { path, start, end } = lines;
+    if (path && start && end) void code.current?.show(path, start, end);
   };
 </script>
 
@@ -206,15 +240,40 @@
       {/if}
     </details>
   </div>
+{:else if part.name === "propose_edit" || part.name === "create_file"}
+  <ProposedChange {part} />
+{:else if part.name === "show_lines"}
+  <p class="text-muted-foreground my-1 flex items-center gap-1.5 text-xs" data-region="tool-lines">
+    <span aria-hidden="true">☞</span>
+    {#if !part.result}
+      Pointing at your code…
+    {:else if part.result.ok}
+      <button
+        type="button"
+        class="hover:text-foreground underline decoration-dotted"
+        title="Show these lines again"
+        onclick={showAgain}
+      >
+        {lines.path}, line{lines.start === lines.end ? "" : "s"} {lines.start}{lines.start === lines.end ? "" : `–${lines.end}`}
+      </button>
+    {:else}
+      <span class="text-destructive">Could not point at {part.input.path}: {part.result.text}</span>
+    {/if}
+  </p>
 {:else}
-  <p class="text-muted-foreground my-1 flex items-center gap-1.5 text-xs" data-region="tool-board">
-    <span aria-hidden="true">✎</span>
+  {@const reading = read(part.name, part.input ?? {})}
+  <p
+    class="text-muted-foreground my-1 flex items-center gap-1.5 text-xs"
+    data-region={reading ? "tool-read" : "tool-board"}
+    data-tool={part.name}
+  >
+    <span aria-hidden="true">{reading ? "⌕" : "✎"}</span>
     {#if !part.result}
       {doing[part.name] ?? `Using ${part.name}…`}
     {:else if part.result.ok}
-      {said[part.name] ?? part.name}{#if part.name === "edit_document" && part.input?.why}: {part.input.why}{/if}
+      {reading ?? said[part.name] ?? part.name}{#if part.name === "edit_document" && part.input?.why}: {part.input.why}{/if}
     {:else}
-      <span class="text-destructive">{said[part.name] ?? part.name}: {part.result.text}</span>
+      <span class="text-destructive">{reading ?? said[part.name] ?? part.name}: {part.result.text}</span>
     {/if}
   </p>
 {/if}

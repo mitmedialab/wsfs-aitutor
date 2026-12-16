@@ -1,0 +1,78 @@
+/**
+ * What `ProposedChange.svelte`'s test snippets are handed, as `h`.
+ *
+ * Imported by the component as a type only, so it never reaches a build.
+ */
+import { flushSync, tick } from "svelte";
+import type { Applied, CodeHands } from "./code.svelte";
+import type { Part } from "./conversation.svelte";
+
+type ToolPart = Extract<Part, { type: "tool" }>;
+
+/** A one-line fix, offered. */
+export const EDIT: ToolPart = {
+  type: "tool",
+  id: "c1",
+  name: "propose_edit",
+  input: {
+    path: "main.py",
+    find: "    return sum(xs) / len(xs)",
+    replace: "    return sum(xs) / max(len(xs), 1)",
+    why: "An empty list no longer divides by zero.",
+  },
+  result: { ok: true, text: "Offered.", images: [], data: { status: "proposed", path: "main.py", line: 2 } },
+};
+
+/** The same fix, refused by the browser when it was proposed. */
+export const REFUSED: ToolPart = {
+  ...EDIT,
+  id: "c2",
+  result: { ok: false, text: "The student cannot change main.py: this workspace is read-only.", images: [] },
+};
+
+/** A new file, offered. */
+export const CREATE: ToolPart = {
+  type: "tool",
+  id: "c3",
+  name: "create_file",
+  input: { path: "tests/test_main.py", content: "import main\n\nassert main.average([2]) == 2\n", why: "A first test." },
+  result: { ok: true, text: "Offered.", images: [], data: { status: "proposed", path: "tests/test_main.py" } },
+};
+
+/** Hands that keep every apply and create, answering each with `answer`. */
+export const recording = (answer: Applied = { ok: true }) => {
+  const calls: unknown[][] = [];
+  const hands: CodeHands = {
+    files: () => ["main.py"],
+    refusal: () => undefined,
+    text: async () => "",
+    show: async () => true,
+    apply: async (...args) => (calls.push(["apply", ...args]), answer),
+    create: async (...args) => (calls.push(["create", ...args]), answer),
+  };
+  return { hands, calls };
+};
+
+/** Click the button with this `data-region`. */
+export const press = (card: HTMLElement, region: string) => {
+  const button = card.querySelector<HTMLButtonElement>(`[data-region="${region}"]`);
+  if (!button) throw new Error(`no ${region} button`);
+  button.click();
+};
+
+/** After a click's promise has settled and the card has drawn it. */
+export const settled = async () => {
+  await tick();
+  await Promise.resolve();
+  flushSync();
+};
+
+export const stateOf = (card: HTMLElement) =>
+  card.querySelector<HTMLElement>('[data-region="tool-proposal"]')?.dataset.state;
+
+export const statusOf = (card: HTMLElement) =>
+  card.querySelector('[data-region="proposal-status"]')?.textContent?.trim();
+
+/** The diff as drawn, a line each. */
+export const diffOf = (card: HTMLElement) =>
+  [...card.querySelectorAll<HTMLElement>('[data-region="proposal-diff"] [data-kind]')].map((line) => line.textContent);
