@@ -1,4 +1,5 @@
 import type { MonacoBinding } from "y-monaco";
+import type { SharedUndo } from "./undo";
 
 /**
  * One file as an editor shows it. Reactive: renaming it or changing
@@ -23,6 +24,12 @@ export class EditableFile {
   sourceSync?: ConstructorParameters<typeof MonacoBinding>[0];
   /** The binding between the editor and `sourceSync`, once one is made. */
   syncBinding?: MonacoBinding;
+  /**
+   * The bound editor's undo history, which Ctrl+Z steps through. Something
+   * that edits through the editor and must be one step of its own calls
+   * `stopCapturing` before and after.
+   */
+  syncUndo?: SharedUndo;
 
   constructor({
     name,
@@ -39,5 +46,6 @@ export class EditableFile {
     this.readonly = $state(readonly);
     this.sourceSync = $state(sourceSync);
     this.syncBinding = $state(undefined);
+    this.syncUndo = $state.raw(undefined);
   }
 }

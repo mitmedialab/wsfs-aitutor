@@ -27,12 +27,25 @@
  * an editor that opens on server content and only joins the shared document
  * once the provider has synced. Before it is attached, signal 1 does the work
  * alone and every edit is reported with `shared: false` -- the person is still
- * editing, their edits just are not going anywhere yet.
+ * editing, their edits just are not going anywhere yet. They go when the room
+ * is joined: the workspace carries what was typed into it (`carryIn` in
+ * `room.svelte.ts`), and stores it.
+ *
+ * WATCH FROM THE MOMENT THE EDITOR EXISTS. Being reported here is how an edit
+ * comes to be carried in and stored at all; one nobody was watching for is
+ * neither, even though the binding may already have put it in the room. So
+ * `Editor.svelte` hands the editor out before it binds it or anybody can type.
+ *
+ * Undo and redo in a bound editor are a Yjs transaction too, by the editor's
+ * own `SharedUndo` (`lib/editor/undo.ts`) rather than Monaco's stack. A
+ * transaction by an undo history of this editor's binding is the person's
+ * `undid` or `redid`, not somebody else's edit.
  */
 
 import type { Doc, Text, Transaction } from "yjs";
 import { WithEvents } from "../with-events";
 import type { Editor } from "../editor";
+import { steppedBy } from "../editor/undo";
 
 /** The editor as the rest of the app already has it -- see `Editor.Props`. */
 type CodeEditor = Parameters<NonNullable<Editor.Props["onEditor"]>>[0];
@@ -231,15 +244,18 @@ export class UserEdits extends WithEvents<Events> {
   #attached: { dispose: () => void }[] = [];
 
   /**
-   * The foreign Yjs transactions currently in flight, innermost last.
+   * The Yjs transactions currently in flight that are not the binding's own,
+   * oldest first, each with whether it is this person stepping back or
+   * forward through their own edits (`did`) or somebody else's edit.
    *
-   * A stack rather than a flag because an observer may open a transaction of
-   * its own while one is being cleaned up. Yjs guarantees the pairing --
-   * `afterTransaction` is called through `callAll`, which runs the remaining
-   * callbacks even when one throws -- so this cannot be left stuck open by a
-   * listener that fails.
+   * A list rather than a flag because an observer may open a transaction of
+   * its own while one is being cleaned up -- and y-monaco does, every time:
+   * reading a `YTextEvent`'s `delta` is a transaction, empty and with no
+   * origin. Yjs guarantees the pairing -- `afterTransaction` is called
+   * through `callAll`, which runs the remaining callbacks even when one
+   * throws -- so this cannot be left stuck open by a listener that fails.
    */
-  #applying: Transaction[] = [];
+  #applying: { transaction: Transaction; did?: "undid" | "redid" }[] = [];
 
   /**
    * A paste announces itself just before the change it causes. Only used when
@@ -317,12 +333,14 @@ export class UserEdits extends WithEvents<Events> {
   }
 
   #opened = (transaction: Transaction) => {
-    if (bindsModel(transaction.origin, this.editor.getModel())) return;
-    this.#applying.push(transaction);
+    const model = this.editor.getModel();
+    if (bindsModel(transaction.origin, model)) return;
+    const did = steppedBy(transaction.origin, (tracked) => bindsModel(tracked, model));
+    this.#applying.push(did ? { transaction, did } : { transaction });
   };
 
   #closed = (transaction: Transaction) => {
-    const at = this.#applying.indexOf(transaction);
+    const at = this.#applying.findIndex((one) => one.transaction === transaction);
     if (at >= 0) this.#applying.splice(at, 1);
   };
 
@@ -330,13 +348,21 @@ export class UserEdits extends WithEvents<Events> {
    * The transaction being applied to this model right now, if any.
    *
    * Anything the model reports while one is open is that transaction reaching
-   * the screen, not a person: `local` separates a peer's edit arriving through
-   * the provider from this app writing into the shared text itself.
+   * the screen, not a person -- unless it is the person's own Ctrl+Z, which
+   * is named as such. `local` separates a peer's edit arriving through the
+   * provider from this app writing into the shared text itself.
+   *
+   * THE OLDEST STILL OPEN, not the newest. Yjs cleans transactions up in the
+   * order they were opened, and the binding writes to the model from inside
+   * one's cleanup; one opened meanwhile (the `delta` read above) is cleaned
+   * up after it. Asking the newest named that empty read, and a person's
+   * Ctrl+Z came out as nobody's: shown, and never stored.
    */
-  get #foreign(): Ignored | undefined {
-    const applying = this.#applying.at(-1);
+  get #foreign(): Ignored | { did: "undid" | "redid" } | undefined {
+    const applying = this.#applying[0];
     if (applying === undefined) return undefined;
-    return applying.local ? "programmatic" : "remote";
+    if (applying.did) return { did: applying.did };
+    return applying.transaction.local ? "programmatic" : "remote";
   }
 
   #changed(event: ContentChanged) {
@@ -346,7 +372,8 @@ export class UserEdits extends WithEvents<Events> {
     // Signal 2 first: it is the one that cannot be fooled, and it is the only
     // one that stays true if the reasons below ever stop being reported.
     const foreign = this.#foreign;
-    if (foreign !== undefined) return this.fire("ignored", foreign, event);
+    if (typeof foreign === "string") return this.fire("ignored", foreign, event);
+    if (foreign !== undefined) return this.#report(event, foreign);
 
     // The whole buffer replaced. `setValue` says the same thing, but this flag
     // is public API and so worth checking on its own.
@@ -365,7 +392,10 @@ export class UserEdits extends WithEvents<Events> {
       ? { did: undone as Did }
       : this.#name(event as Reported, pasted);
     if (typeof named === "string") return this.fire("ignored", named, event);
+    this.#report(event, named);
+  }
 
+  #report(event: ContentChanged, named: { did: Did; via?: string; reported?: false }) {
     const edit = this.#describe(event, named);
     this.fire("edited", edit);
     // Fired second, and separately, so a subscriber can take the whole stream
@@ -440,3 +470,19 @@ export class UserEdits extends WithEvents<Events> {
  */
 export const watchEdits = (editor: CodeEditor, text?: Text) =>
   new UserEdits(editor, text);
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests. The editor is stood in for by what
+// it reports, and bound the way y-monaco binds one: see `edits.harness.ts`.
+import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { namedInTurn } from "./edits.harness";
+
+declare namespace UserEdits {
+  /**
+   * The person's typing is theirs, a peer's edit and this app's own writes
+   * are not -- and the person's Ctrl+Z and Ctrl+Y, which reach the model
+   * through the shared text like a peer's edit, are theirs again, so they
+   * are stored like typing.
+   */
+  export type NamedInTurn = Expect<Invoke<typeof namedInTurn, []>, "=", ["typed", "remote", "programmatic", "undid", "redid"]>;
+}

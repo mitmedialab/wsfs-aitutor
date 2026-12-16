@@ -22,6 +22,7 @@
   import { analyse, prepare, servicesStarted, workspace } from "./workspace";
   import { relative } from "./utils";
   import { languageFeatures, languageFeatureOptions } from "./features.svelte";
+  import { SharedUndo } from "./undo";
 
   /** Handed each editor as it is made; what it returns is disposed with the editor. */
   export type OnEditor = (
@@ -55,6 +56,40 @@
     });
   };
 
+
+  /**
+   * Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z (Cmd on a Mac) in a bound editor step
+   * through its `SharedUndo`, never Monaco's own stack, which goes wrong the
+   * moment anybody else's edit lands above the caret (see `undo.ts`). Swallowed
+   * even when there is nothing to undo, for the same reason. The caret goes
+   * where the step happened, as Monaco's own undo puts it.
+   *
+   * A click or an arrow key ends the step being typed, as it does in Monaco.
+   */
+  const undoThrough = (editor: monaco.editor.IStandaloneCodeEditor, history: SharedUndo): monaco.IDisposable => {
+    const { KeyMod, KeyCode } = monaco;
+    const keys = editor.onKeyDown((event) => {
+      const step = event.equals(KeyMod.CtrlCmd | KeyCode.KeyZ)
+        ? "undo"
+        : event.equals(KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyZ) || event.equals(KeyMod.CtrlCmd | KeyCode.KeyY)
+          ? "redo"
+          : undefined;
+      if (step === undefined) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (editor.getOption(monaco.editor.EditorOption.readOnly)) return;
+      const at = step === "undo" ? history.undo() : history.redo();
+      const model = editor.getModel();
+      if (at === undefined || !model) return;
+      const position = model.getPositionAt(at);
+      editor.setPosition(position);
+      editor.revealPositionInCenterIfOutsideViewport(position);
+    });
+    const moves = editor.onDidChangeCursorPosition((event) => {
+      if (event.reason === monaco.editor.CursorChangeReason.Explicit) history.stopCapturing();
+    });
+    return { dispose: () => (keys.dispose(), moves.dispose()) };
+  };
 
   /**
    * The first attach brings the workspace's services up, and a second begun
@@ -286,9 +321,15 @@
     if (!untrack(() => readonlyOverride || file.readonly)) stripCarriageReturns(sourceSync);
     const binding = new MonacoBinding(sourceSync, model, new Set([editor]));
     model.setEOL(monaco.editor.EndOfLineSequence.LF);
+    const history = new SharedUndo(sourceSync, binding);
+    const keys = undoThrough(editor, history);
     file.syncBinding = binding;
+    file.syncUndo = history;
     return () => {
+      file.syncUndo = undefined;
       file.syncBinding = undefined;
+      keys.dispose();
+      history.destroy();
       binding.destroy();
     };
   });
