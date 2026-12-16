@@ -2,7 +2,7 @@
 import { vi } from "vitest";
 import * as Y from "yjs";
 
-import { provide, type Rooms } from "./local";
+import { provide, type Lead, type Rooms } from "./local";
 
 const FAST = { every: 5, slowest: 20 };
 
@@ -258,17 +258,28 @@ const watched = (options: { failing?: () => boolean } = {}) => {
 
 /** Never polling soon enough to matter: what arrives, the watch told. */
 const PUSHED = { every: 60_000, slowest: 60_000, safety: 60_000 };
+
+/** A browser to itself: its one tab watches at once. */
+const ownBrowser: Lead = (watch) => void watch();
+
+/** One browser's lock, shared by its tabs: each watches in turn, first come first served. */
+const oneBrowser = (): Lead => {
+  let turn = Promise.resolve();
+  return (watch) => {
+    turn = turn.then(watch);
+  };
+};
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-/** Two tabs (each its own `Rooms`, as two pages are), neither polling: one
- *  hears the other's typing, and both the server's own edit, from the watch. */
+/** Two people (two browsers, so each watches), neither polling: one hears
+ *  the other's typing, and both the server's own edit, from the watch. */
 export const hearsWhatTheWatchTells = async () => {
   const server = watched();
   server.doc("r").getText("content").insert(0, "x = 1\n");
   const a = new Y.Doc();
   const b = new Y.Doc();
-  const fromA = provide({ ...server.rooms }, "r", a, PUSHED);
-  const fromB = provide({ ...server.rooms }, "r", b, PUSHED);
+  const fromA = provide({ ...server.rooms }, "r", a, PUSHED, ownBrowser);
+  const fromB = provide({ ...server.rooms }, "r", b, PUSHED, ownBrowser);
   await Promise.all([synced(fromA), synced(fromB)]);
 
   b.getText("content").insert(text(b).length, "y = 2\n");
@@ -288,7 +299,7 @@ export const oneWatchForEveryRoom = async () => {
   const server = watched();
   const tab = { ...server.rooms };
   const names = ["one", "two", "three"];
-  const providers = names.map((name) => provide(tab, name, new Y.Doc(), PUSHED));
+  const providers = names.map((name) => provide(tab, name, new Y.Doc(), PUSHED, ownBrowser));
   await Promise.all(providers.map(synced));
   await pause(300);
   const asked = server.stats.asked.at(-1);
@@ -321,7 +332,7 @@ export const pollsWhenTheWatchFails = async () => {
   let failing = false;
   const server = watched({ failing: () => failing });
   const mine = new Y.Doc();
-  const provider = provide({ ...server.rooms }, "r", mine, { every: 5, slowest: 1_000, safety: 60_000 });
+  const provider = provide({ ...server.rooms }, "r", mine, { every: 5, slowest: 1_000, safety: 60_000 }, ownBrowser);
   await synced(provider);
 
   server.doc("r").getText("content").insert(0, "told\n");
@@ -342,4 +353,35 @@ export const pollsWhenTheWatchFails = async () => {
   await pause(60);
   provider.destroy();
   return { whileAnswering, quietReads, afterFailing: text(mine) };
+};
+
+/** Three tabs of one browser on one room, sharing its lock: one watch among
+ *  them, never more. The others poll, and so still hear each other; when the
+ *  watching tab closes, the next one takes the watch over. */
+export const oneWatchForTheBrowser = async () => {
+  const server = watched();
+  const lock = oneBrowser();
+  const polling = { every: 10, slowest: 1_000, safety: 60_000 };
+  const [a, b, c] = [new Y.Doc(), new Y.Doc(), new Y.Doc()];
+  const [fromA, fromB, fromC] = [a, b, c].map((doc) => provide({ ...server.rooms }, "r", doc, polling, lock));
+  await Promise.all([fromA, fromB, fromC].map(synced));
+
+  b.getText("content").insert(0, "from B\n");
+  await within(2_000, () => text(c) === "from B\n" && text(a) === "from B\n");
+  const heardByC = text(c);
+
+  fromA.destroy();
+  await within(2_000, () => server.stats.watching === 1 && server.stats.asked.length > 1);
+  const watchingOnceAClosed = server.stats.watching;
+
+  fromB.destroy();
+  fromC.destroy();
+  await later();
+  await later();
+  return {
+    mostAtOnce: server.stats.mostAtOnce,
+    heardByC,
+    watchingOnceAClosed,
+    watchingOnceAllClosed: server.stats.watching,
+  };
 };

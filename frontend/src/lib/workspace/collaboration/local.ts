@@ -12,12 +12,20 @@
  * class sharing a file live wants `y-sweet` or `liveblocks` for those, and a
  * deployment has to choose one of them anyway.
  *
- * ONE WATCH PER TAB, not per room (`watcher`): a browser keeps about six
- * connections to a host, the workspace's event stream holds one, and a watch
- * per open file would take the rest. While a watch is answering, each room
- * still reads on its own every `timing.safety`, in case one was missed. If
- * the watch fails -- an older backend has no such route -- every room is read
- * at once and then polled every `timing.every`, as before there was a watch.
+ * ONE WATCH PER BROWSER, not per room or per tab (`watcher`, `Lead`): a
+ * browser keeps six connections to a host over HTTP/1.1, as the development
+ * server speaks, SHARED BY EVERY TAB, and each tab's event stream already
+ * holds one. With a watch per tab as well, three tabs of one workspace held
+ * all six: every save and every read waited behind them, and three people on
+ * one board in one browser each saw work their file never got. So the tab
+ * holding the browser's lock watches, for every room it has; its other tabs
+ * poll every `timing.every`, and one of them takes the watch over when that
+ * tab closes. Two people are two browsers, and each watches.
+ *
+ * While a watch is answering, each room still reads on its own every
+ * `timing.safety`, in case one was missed. If the watch fails -- an older
+ * backend has no such route -- every room is read at once and then polled
+ * every `timing.every`, as before there was a watch.
  *
  * WHAT A ROOM ASKS OF A PROVIDER (`room.svelte.ts`) holds here as for the
  * others: `synced` once the room's document has been read, `ahead` while
@@ -54,6 +62,23 @@ export type Timing = {
 
 const TIMING: Timing = { every: 2_000, slowest: 30_000, safety: 20_000 };
 
+/**
+ * Who in this browser may hold the watch: calls `watch` once this tab may,
+ * and this tab holds it until the promise `watch` returns settles.
+ */
+export type Lead = (watch: () => Promise<void>) => void;
+
+/**
+ * One tab at a time, through the browser's Web Locks, which every tab of this
+ * origin shares and which a closed tab gives up by itself. Where there are no
+ * locks, every tab watches.
+ */
+const ONE_TAB_AT_A_TIME: Lead = (watch) => {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  if (locks) void locks.request("wsfs-rooms-watch", watch);
+  else void watch();
+};
+
 const encoded = (bytes: Uint8Array) => {
   let binary = "";
   for (let at = 0; at < bytes.length; at += 0x8000)
@@ -82,7 +107,11 @@ const watchers = new WeakMap<Rooms, Watching>();
  * The one watch every room made from these `rooms` shares (see the header).
  * Exported for its tests; providers find theirs through `watching`.
  */
-export const watcher = (rooms: Rooms & Required<Pick<Rooms, "watch">>, timing: Timing = TIMING): Watching => {
+export const watcher = (
+  rooms: Rooms & Required<Pick<Rooms, "watch">>,
+  timing: Timing = TIMING,
+  lead: Lead = ONE_TAB_AT_A_TIME,
+): Watching => {
   const listening = new Map<string, Set<() => void>>();
   /** The version each room was last heard at: what the next watch asks after. */
   const heardAt = new Map<string, string>();
@@ -92,12 +121,17 @@ export const watcher = (rooms: Rooms & Required<Pick<Rooms, "watch">>, timing: T
   let asking: (Promise<unknown> & { cancel?: () => void }) | undefined;
   /** Bumped by every restart: an answer to an older watch is not listened to. */
   let round = 0;
+  /** This tab holds the browser's watch; `release` gives it up. */
+  let leading = false;
+  /** The watch is asked for, and not yet had. */
+  let wanted = false;
+  let release: (() => void) | undefined;
 
   const tell = (room: string) => listening.get(room)?.forEach((heard) => heard());
 
   const ask = async () => {
     timer = undefined;
-    if (listening.size === 0) return;
+    if (!leading || listening.size === 0) return;
     const mine = ++round;
     const call = rooms.watch(Object.fromEntries([...listening.keys()].map((room) => [room, heardAt.get(room) ?? null])));
     asking = call;
@@ -131,7 +165,27 @@ export const watcher = (rooms: Rooms & Required<Pick<Rooms, "watch">>, timing: T
     asking?.cancel?.();
     asking = undefined;
     clearTimeout(timer);
-    timer = listening.size > 0 ? setTimeout(ask, 0) : undefined;
+    timer = leading && listening.size > 0 ? setTimeout(ask, 0) : undefined;
+  };
+  /** Wait for the browser's watch, once; meanwhile this tab's rooms poll. */
+  const want = () => {
+    if (leading || wanted) return;
+    wanted = true;
+    lead(
+      () =>
+        new Promise<void>((done) => {
+          wanted = false;
+          if (listening.size === 0) return done();
+          leading = true;
+          release = () => {
+            leading = false;
+            answering = false;
+            release = undefined;
+            done();
+          };
+          restart();
+        }),
+    );
   };
 
   return {
@@ -139,30 +193,36 @@ export const watcher = (rooms: Rooms & Required<Pick<Rooms, "watch">>, timing: T
       const fresh = !listening.has(room);
       if (fresh) listening.set(room, new Set());
       listening.get(room)!.add(heard);
-      if (fresh) restart();
+      if (fresh) {
+        if (leading) restart();
+        else want();
+      }
       return () => {
         const those = listening.get(room);
         if (!those?.delete(heard) || those.size > 0) return;
         listening.delete(room);
         heardAt.delete(room);
-        // A watch on one room too many answers soon enough; none at all stops.
-        if (listening.size === 0) restart();
+        // A watch on one room too many answers soon enough; none at all
+        // stops, and lets another tab of this browser watch.
+        if (listening.size > 0) return;
+        restart();
+        release?.();
       };
     },
-    answering: () => answering,
+    answering: () => leading && answering,
   };
 };
 
-const watching = (rooms: Rooms, timing: Timing): Watching | undefined => {
+const watching = (rooms: Rooms, timing: Timing, lead?: Lead): Watching | undefined => {
   const { watch } = rooms;
   if (!watch) return undefined;
   let one = watchers.get(rooms);
-  if (!one) watchers.set(rooms, (one = watcher({ ...rooms, watch }, timing)));
+  if (!one) watchers.set(rooms, (one = watcher({ ...rooms, watch }, timing, lead)));
   return one;
 };
 
 /** One room's provider. Exported for its tests; the app goes through `local`. */
-export const provide = (rooms: Rooms, room: string, doc: Y.Doc, timing = TIMING) => {
+export const provide = (rooms: Rooms, room: string, doc: Y.Doc, timing = TIMING, lead?: Lead) => {
   /** Marks updates read from the room, so they are not sent straight back. */
   const origin = Symbol("the room");
   const pending: Uint8Array[] = [];
@@ -297,7 +357,7 @@ export const provide = (rooms: Rooms, room: string, doc: Y.Doc, timing = TIMING)
   };
 
   doc.on("update", typed);
-  const watch = watching(rooms, timing);
+  const watch = watching(rooms, timing, lead);
   const unwatch = watch?.join(room, () => soon());
   void read();
 
@@ -351,6 +411,7 @@ import type {
   hearsWhatTheWatchTells,
   keepsWhatItCouldNotSend,
   oneWatchForEveryRoom,
+  oneWatchForTheBrowser,
   pollsOnce,
   pollsWhenTheWatchFails,
   storesWhatTheRoomHolds,
@@ -422,6 +483,16 @@ declare namespace provide {
     Invoke<typeof oneWatchForEveryRoom, []>,
     "=",
     { mostAtOnce: 1; asked: "one,three,two"; afterOneLeft: "three,two"; inFlightAfterAllLeft: 0 }
+  >;
+  /**
+   * Three tabs of one browser: one watch among them, since they share the
+   * browser's six connections. The others poll and still hear each other, and
+   * when the watching tab closes another takes the watch over.
+   */
+  export type OneWatchForTheBrowser = Expect<
+    Invoke<typeof oneWatchForTheBrowser, []>,
+    "=",
+    { mostAtOnce: 1; heardByC: "from B\n"; watchingOnceAClosed: 1; watchingOnceAllClosed: 0 }
   >;
   /**
    * While the watch answers, a room reads when told and not on a timer; a
