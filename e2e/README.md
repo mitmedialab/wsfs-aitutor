@@ -284,8 +284,14 @@ both tabs, a hydrogen erased, hydrogens filled in -- until both tabs say
 C2H6O, ethanol; typing in the name and notes, dragging an atom and cycling
 a bond, all at once in two tabs, all kept; one tab removing an atom while
 the other bonds to it (by mouse, and by the document handles in the same
-instant), after which no bond in the stored file points at nothing; typing
-in the molecule's text changing the other tab; and the file's history.
+instant), after which, once the server holds what both tabs do, no bond in
+the stored file points at nothing; typing in the molecule's text changing the
+other tab, and Ctrl+Z and Ctrl+Y there taking back and redoing that and only
+that, even after the other tab typed above it; that nothing brought the
+tidied bond back; and the file's history. Its checks of the stored file wait
+for quiet rather than for a fixed time: a tidy waits for the text to be left
+alone for 2 to 4 s, and a check that reads sooner reads a store still on its
+way.
 
 ```bash
 node e2e/browser/molecule.mjs

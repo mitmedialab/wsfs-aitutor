@@ -11,10 +11,12 @@
  *   3. both tabs at once: typing in the name and the notes, dragging an
  *      atom and cycling a bond -- all kept
  *   4. one tab removes an atom while the other bonds to it, at once: the atom
- *      is gone and no bond in the stored file points at it
+ *      is gone, and once it is quiet no bond in the stored file points at it
  *   5. the molecule's text, in Monaco: typing S over an O makes it sulfur in
- *      the other tab
- *   6. both tabs show what the server holds, and it is a molecule
+ *      the other tab, and Ctrl+Z takes back that and only that, even after
+ *      the other tab has typed above it
+ *   6. both tabs show what the server holds, it is a molecule, and nothing
+ *      brought back the bond that was tidied away
  *   7. the file's history: restoring an earlier version brings it back
  *
  *   node e2e/browser/molecule.mjs      # from the repo root, with the stack up
@@ -63,6 +65,18 @@ const drag = async (page, from, to) => {
 const palette = (page, symbol) => page.locator(`[data-region="palette-element"][data-element="${symbol}"]`).click();
 const tool = (page, name) => page.locator(`[data-region="tool-${name}"]`).click();
 const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+/** The molecule's text as a tab's own document holds it. */
+const textIn = (page) => page.evaluate(() => window.__documents.current?.text());
+/**
+ * Quiet: the server holds what both tabs do. Until then a check of the stored
+ * file reads a moment that is already over -- a store still on its way, or a
+ * tidy still waiting for the text to be left alone (2 to 4 s after the last
+ * change, `lib/molecule/tidy.ts`).
+ */
+const quiet = async () => {
+  const file = await stored(NAME);
+  return file !== undefined && file === (await textIn(a)) && file === (await textIn(b));
+};
 /** Bonds in a stored molecule that point at an atom it does not have, or double another. */
 const untidy = (file) => {
   const ids = new Set((file?.atoms ?? []).map((one) => one.id));
@@ -220,13 +234,20 @@ try {
   );
   check(
     await until(a, async () => {
+      if (!(await quiet())) return false;
       const file = await parsed();
       return file !== undefined && untidy(file).length === 0 && !file.bonds.some((one) => one.id === "race1");
     }, 25_000),
     "and once it is quiet, no bond in the stored file points at an atom that is not there",
-    JSON.stringify(untidy(await parsed())),
+    JSON.stringify({ untidy: untidy(await parsed()), quiet: await quiet() }),
   );
   check(!(await bondsIn(a)).some((one) => one.startsWith("race1:")), "nor is one drawn");
+  // From here on, nothing may bring the tidied bond back: watched in both tabs until the end.
+  for (const page of [a, b])
+    await page.evaluate(() => {
+      window.__race1Back = false;
+      setInterval(() => (window.__race1Back ||= window.__documents.current?.text().includes('"race1"') ?? false), 20);
+    });
 
   // ── 5 ───────────────────────────────────────────────────────────────────
   console.log("\nthe molecule's text, in Monaco");
@@ -252,14 +273,39 @@ try {
   check(await until(a, async () => (await a.locator('[data-region="atom"][data-id="o1"]').getAttribute("data-element")) === "S"), "typing S over the O in the text makes it sulfur in the other tab");
   // What else is in the molecule depends on how the race above fell; the oxygen is what changed.
   check(await until(a, async () => /S/.test(await formulaIn(a)) && !/O/.test(await formulaIn(a))), "and the formula follows", await formulaIn(a));
+  // The other tab types above it before it is undone: an undo that went by where the S used to be would land in the notes' place.
+  await a.locator('[data-region="molecule-notes"]').click();
+  await a.keyboard.press("End");
+  await a.keyboard.type(" Sulfur next?", { delay: 20 });
+  check(await until(b, async () => (await textIn(b))?.includes("Sulfur next?")), "the other tab's typing above it arrives");
   await b.keyboard.press("Control+z");
   check(await until(a, async () => /O/.test(await formulaIn(a)) && !/S/.test(await formulaIn(a))), "undone in the text, oxygen again", await formulaIn(a));
+  check(
+    await until(a, async () => {
+      const [x, y] = [await textIn(a), await textIn(b)];
+      try {
+        return x === y && JSON.parse(x).notes === "The OH makes it an alcohol. Sulfur next?";
+      } catch {
+        return false;
+      }
+    }),
+    "and nothing else: the notes typed above it are as typed, and the text is still JSON",
+    (await textIn(b))?.slice(0, 120),
+  );
+  await b.keyboard.press("Control+y");
+  check(await until(a, async () => /S/.test(await formulaIn(a)) && !/O/.test(await formulaIn(a))), "redone, sulfur again", await formulaIn(a));
+  await b.keyboard.press("Control+z");
+  check(await until(a, async () => /O/.test(await formulaIn(a)) && !/S/.test(await formulaIn(a))), "and undone again", await formulaIn(a));
   await b.locator('[data-region="board-text-toggle"]').click();
 
   // ── 6 ───────────────────────────────────────────────────────────────────
   console.log("\nthe file");
-  await a.waitForTimeout(3000);
+  check(await until(a, quiet, 20_000), "the stored file catches up with both tabs", JSON.stringify((await stored(NAME))?.slice(0, 80)));
   const final = await parsed();
+  check(
+    !(await a.evaluate(() => window.__race1Back)) && !(await b.evaluate(() => window.__race1Back)),
+    "nothing brought the tidied bond back, in either tab: no undo, no write",
+  );
   check(
     final !== undefined && new Set(final.atoms.map((one) => one.id)).size === final.atoms.length && untidy(final).length === 0,
     "the stored file is one molecule: unique ids, every bond between two of its atoms",
