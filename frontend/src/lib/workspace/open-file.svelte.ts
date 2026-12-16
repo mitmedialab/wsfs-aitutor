@@ -16,11 +16,11 @@ import { MappedDebouncer, type Workspace } from "../wsfs";
 import {
   become,
   carryIn,
-  type Rooms,
   type Room,
   type Sending,
   type Written,
 } from "./room.svelte";
+import type { Rooms } from "./rooms";
 import type { editor } from "monaco-editor";
 import { UserEdits, type UserEdit } from "./edits";
 import * as unsaved from "../wsfs/unsaved";

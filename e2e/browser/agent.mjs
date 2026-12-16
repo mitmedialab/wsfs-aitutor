@@ -122,7 +122,7 @@ export const keepingVideos = (browser) => {
 
 export const newContext = async (browser) => {
   const context = await browser.newContext({ viewport: { width: 1500, height: 1000 }, ignoreHTTPSErrors: true, ...recording() });
-  // `RECORD=1`: every room logs its document's updates (development builds only; see `workspace/room.svelte.ts`).
+  // `RECORD=1`: every room logs its document's updates (development builds only; see `workspace/room-record.ts`).
   if (process.env.RECORD) await context.addInitScript(() => (window.__record = true));
   return context;
 };

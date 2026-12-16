@@ -61,7 +61,8 @@
   import { Editor } from "../editor";
   import { provider, type Workspace } from "../wsfs";
   import FolderTree from "@lucide/svelte/icons/folder-tree";
-  import { Rooms, type Enter } from "./room.svelte";
+  import type { Enter } from "./room.svelte";
+  import { Rooms } from "./rooms";
   import { hostedIn, persisting } from "./collaborator";
   import { InView } from "./inview.svelte";
   import PanelHeading from "./shell/PanelHeading.svelte";

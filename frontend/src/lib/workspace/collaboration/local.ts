@@ -27,7 +27,7 @@
  * backend has no such route -- every room is read at once and then polled
  * every `timing.every`, as before there was a watch.
  *
- * WHAT A ROOM ASKS OF A PROVIDER (`room.svelte.ts`) holds here as for the
+ * WHAT A ROOM ASKS OF A PROVIDER (`room-types.ts`) holds here as for the
  * others: `synced` once the room's document has been read, `ahead` while
  * anything typed has not been confirmed, `handedOver` once it has. On
  * entering, the read answers where the room stands too, and whatever this
