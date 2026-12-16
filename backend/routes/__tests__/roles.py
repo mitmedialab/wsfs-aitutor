@@ -4,6 +4,8 @@ A user is a platform admin or not (`users.platform_admin`); `student`,
 `assistant` and `instructor` are on an enrolment and hold in that course only
 (`routes/roles.py`). Each rule is tested here:
 
+- the activities list (`/course-event/all`) shows each enrolled course apart,
+  with the asker's role in it;
 - the admin page answers platform admins and anybody who staffs a course;
   making courses and users, enrolling, and the encode/decode routes answer
   platform admins only;
@@ -24,6 +26,7 @@ from database.models.course_enrollment import CourseEnrollment, CourseRole
 from database.models.course_event import (
     CourseEvent,
     CourseEventRoleAccessBlock,
+    CourseEventSlug,
     CourseEventUserAccessBlock,
 )
 from database.models.user import User
@@ -51,6 +54,7 @@ async def tables(session: TestSession):
         CourseEnrollment,
         CourseEventRoleAccessBlock,
         CourseEventUserAccessBlock,
+        CourseEventSlug,
         Workspace,
         WorkspaceSubscription,
     )
@@ -93,12 +97,41 @@ async def course_with_events(session: TestSession, *days_from_now: int, peer_to_
 async def listed(test_client: TestClient, header, course: Course):
     response = await test_client.get("/course-event/all", headers=header)
     assert response.status_code == status.HTTP_200_OK
+    courses = GetAllCourseEvents.Response(**response.json()).courses
     return {
         entry.id: entry
-        for entry in GetAllCourseEvents.Response(**response.json()).course_events_by_course.get(
-            course.name, []
-        )
+        for listed_course in courses
+        if listed_course.id == encode_uuid(course.id)
+        for entry in listed_course.activities
     }
+
+
+async def test_each_course_is_listed_apart_with_the_askers_role_in_it(
+    test_client: TestClient, test_session: TestSession
+):
+    """Somebody can be a student in one course and staff of another, and the
+    workspace page lists both for them, and a course with no activities yet."""
+    await tables(test_session)
+    learning, (opens_later,) = await course_with_events(test_session, 3)
+    teaching, (not_yet,) = await course_with_events(test_session, 3)
+    empty_course = await Course(name=f"Course {uuid4().hex}", description="").create(test_session)
+    await CourseEventSlug(course_event_id=opens_later.id, slug=f"later-{uuid4().hex[:8]}").create(test_session)
+    _, header = await someone(test_session, (learning, "student"), (teaching, "instructor"), (empty_course, "student"))
+
+    response = await test_client.get("/course-event/all", headers=header)
+    courses = {course.id: course for course in GetAllCourseEvents.Response(**response.json()).courses}
+
+    assert set(courses) == {encode_uuid(c.id) for c in (learning, teaching, empty_course)}
+    as_student, as_staff, empty = (courses[encode_uuid(c.id)] for c in (learning, teaching, empty_course))
+    assert (as_student.role, as_student.administers) == ("student", False)
+    assert (as_staff.role, as_staff.administers) == ("instructor", True)
+    assert [(a.available, a.slug) for a in as_student.activities] == [(False, (await slug_of(test_session, opens_later)))]
+    assert [(a.id, a.available, a.slug) for a in as_staff.activities] == [(encode_uuid(not_yet.id), True, None)]
+    assert (empty.role, empty.activities) == ("student", [])
+
+
+async def slug_of(session: TestSession, event: CourseEvent) -> str:
+    return (await session.exec(select(CourseEventSlug.slug).where(CourseEventSlug.course_event_id == event.id))).one()
 
 
 async def test_the_admin_page_answers_platform_admins_and_course_staff(
