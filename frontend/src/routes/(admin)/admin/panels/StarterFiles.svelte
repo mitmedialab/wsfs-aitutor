@@ -5,7 +5,7 @@
   when its owner next opens it (`backend/routes/workspace/starter_files.py`);
   the panel says what that means beside the files.
 
-  Execute REPLACES the whole set: a file deleted here is deleted on the
+  "Save starter files" REPLACES the whole set: a file deleted here is deleted on the
   server. Workspaces keep the copies they have.
 
   **Calls** `GET /admin/fs/starter_files` and `POST /admin/fs/starter_files`.
@@ -91,7 +91,7 @@
   </div>
 {/snippet}
 
-<Executor {execute}>
+<Executor {execute} action="Save starter files">
   Existing:
   <CourseSelect bind:courseID />
   <CourseEventSelect {courseID} bind:courseEventID />

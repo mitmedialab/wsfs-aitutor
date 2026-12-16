@@ -27,7 +27,7 @@
     };
 </script>
 
-<Executor {execute}>
+<Executor {execute} action="Create course">
     <div>
         <Input bind:value={name} label="Name" />
     </div>

@@ -22,7 +22,7 @@
   };
 </script>
 
-<Executor {execute}>
+<Executor {execute} action="Show links">
   <div class="p-2">
     <CourseSelect bind:courseID />
     <CourseEventSelect {courseID} bind:courseEventID />

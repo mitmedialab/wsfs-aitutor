@@ -37,7 +37,7 @@
   };
 </script>
 
-<Executor {execute}>
+<Executor {execute} action="Save instructions">
   <CourseSelect bind:courseID />
   <CourseEventSelect {courseID} bind:courseEventID />
   <SanitizableTextArea bind:value />

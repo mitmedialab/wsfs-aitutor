@@ -37,7 +37,7 @@
   };
 </script>
 
-<Executor {execute}>
+<Executor {execute} action="Save link">
   Existing:
   {#await request( "courseEventSlugGet", "query", { courseEventId: courseEventID } )}
     <span class="loading loading-spinner loading-md"></span>

@@ -15,6 +15,7 @@
 </script>
 
 <Executor
+  action="Convert"
   execute={async (add) => {
     const response =
       type === "encode"

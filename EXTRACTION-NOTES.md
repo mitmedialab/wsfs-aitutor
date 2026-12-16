@@ -463,8 +463,10 @@ here too.
 - **The admin page lists its panels by what they do,** under headings
   (`admin/catalogue.ts`), where the source showed a search box of component
   names. `?panel=` still takes the component name. Somebody it has nothing for
-  is told who it is for (`(admin)/+error.svelte`). The panels themselves are
-  as they were.
+  is told who it is for (`(admin)/+error.svelte`). Each panel's button says
+  what it does ("Copy", "Save details") where every one said "Execute", and
+  clears the last error when pressed again. Workspace settings saves from the
+  form's own button; the source needed that pressed and then Execute.
 - **Long frontend files are split.** `Workspace.svelte`, `FileView.svelte` and
   `FileTree.svelte` are split into single-job modules under `lib/workspace/`
   (listed in its README); `json/document.ts` into `paths`, `rebase`,

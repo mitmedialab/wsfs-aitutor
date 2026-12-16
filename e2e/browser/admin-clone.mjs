@@ -75,7 +75,7 @@ try {
 
   const name = `Week 1: Hello, Python (copy ${stamp})`;
   await nameInput.fill(name);
-  await panel.getByRole("button", { name: "Execute" }).click();
+  await panel.getByRole("button", { name: "Copy", exact: true }).click();
   await page.waitForFunction((n) => JSON.parse(localStorage.getItem("admin-history") ?? "[]").length > n, before, { timeout: 30_000 });
   const entry = (await history()).at(-1);
   check("the history shows the clone", entry.title === `Clone Course Event -- ${name}`, entry.title);
@@ -86,7 +86,7 @@ try {
 
   // the same name again, in the same course: refused, and nothing added
   const count = (await history()).length;
-  await panel.getByRole("button", { name: "Execute" }).click();
+  await panel.getByRole("button", { name: "Copy", exact: true }).click();
   const refused = await panel.locator(".alert-error").waitFor({ state: "visible", timeout: 15_000 }).then(() => true, () => false);
   check("the same name again is refused", refused, refused ? await panel.locator(".alert-error").innerText() : "");
   check("and nothing was added to the history", (await history()).length === count);
@@ -103,7 +103,7 @@ try {
   const cppName = `Week 1: Hello, C++ (copy ${stamp})`;
   await nameInput.fill(cppName);
   const n2 = (await history()).length;
-  await panel.getByRole("button", { name: "Execute" }).click();
+  await panel.getByRole("button", { name: "Copy", exact: true }).click();
   await page.waitForFunction((n) => JSON.parse(localStorage.getItem("admin-history") ?? "[]").length > n, n2, { timeout: 30_000 });
   const cpp = (await history()).at(-1);
   check("a course chosen explicitly works too", cpp.title === `Clone Course Event -- ${cppName}` && cpp.content?.starter_files === 1, JSON.stringify(cpp.content));

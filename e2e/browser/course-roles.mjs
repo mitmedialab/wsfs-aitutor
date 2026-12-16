@@ -99,6 +99,9 @@ const choose = async (page, picker, label) => {
   await page.getByRole("listbox").getByRole("option", { name: label, exact: true }).click();
 };
 
+/** A panel's one button, whatever it says ("Create course", "Copy"): `Executor.svelte`. */
+const ACTION = '[data-region="panel-action"]';
+
 /** The panels listed down the side, by the name `?panel=` takes (`catalogue.ts`). */
 const panelsOffered = async (page) => {
   await page.locator("[data-panel]").first().waitFor({ timeout: 30_000 });
@@ -107,7 +110,7 @@ const panelsOffered = async (page) => {
 
 const choosePanel = async (page, name) => {
   await page.locator(`[data-panel="${name}"]`).click();
-  await page.getByRole("button", { name: "Execute" }).waitFor({ timeout: 30_000 });
+  await page.locator(ACTION).waitFor({ timeout: 30_000 });
 };
 
 /** The course picker a panel shows, once its list of courses has come back. */
@@ -117,10 +120,10 @@ const coursePicker = (page) => page.getByRole("combobox", { name: "Course", exac
 const entries = (page, title) =>
   page.evaluate((title) => [...document.querySelectorAll("#jsontree h2")].filter((h) => h.textContent?.trim() === title).length, title);
 
-/** Press Execute and wait for the history entry that says it finished. */
+/** Press the panel's button and wait for the history entry that says it finished. */
 const execute = async (page, done) => {
   const before = await entries(page, done);
-  await page.getByRole("button", { name: "Execute" }).click();
+  await page.locator(ACTION).click();
   await page.waitForFunction(
     ([title, before]) =>
       [...document.querySelectorAll("#jsontree h2")].filter((h) => h.textContent?.trim() === title).length > before,
@@ -259,7 +262,7 @@ try {
 
   await openAdmin(instructor, "CreateUser");
   await instructor.locator("[data-panel]").first().waitFor({ timeout: 30_000 });
-  const forms = await instructor.getByRole("button", { name: "Execute" }).count();
+  const forms = await instructor.locator(ACTION).count();
   check(forms === 0, "a platform panel named in the address shows nothing to an instructor", forms);
 
   // ---- Staff of both courses administer both. ----

@@ -1,26 +1,32 @@
 <!--
   @component
-  The frame every simple admin panel sits in: the panel's fields, then an
-  Execute button.
+  The frame every simple admin panel sits in: the panel's fields, then one
+  button, labelled with what the panel does (`action`).
 
-  Execute calls `execute` with the History's `addHistory`, and shows a spinner
-  until it settles. A rejection is shown over the panel, as the error's text,
-  and stays there even after a later run succeeds.
+  The button calls `execute` with the History's `addHistory`, and shows a
+  spinner until it settles. A rejection is shown over the panel, as the
+  error's text, until the button is pressed again.
 -->
 <script lang="ts">
     import { getAddHistory, type AddHistory } from "../..";
 
     interface Props {
         /**
-         * What Execute does. Handed the History's `addHistory`, which is
+         * What the button does. Handed the History's `addHistory`, which is
          * `undefined` if the panel was mounted without one in its context.
          */
         execute: (addHistory: AddHistory) => Promise<any>;
+        /**
+         * The button's text: what pressing it does, as a verb -- "Copy",
+         * "Save details". Browser scripts find the button by
+         * `data-region="panel-action"`, not by this.
+         */
+        action: string;
         /** The panel's fields. */
         children?: import('svelte').Snippet;
     }
 
-    let { execute, children }: Props = $props();
+    let { execute, action, children }: Props = $props();
 
     const addHistory = getAddHistory();
 
@@ -29,6 +35,7 @@
 
     const fire = () => {
         executing = true;
+        error = null;
         execute(addHistory)
             .then(() => {
                 executing = false;
@@ -46,8 +53,8 @@
     </div>
 
     <div class="w-full flex flex-col gap-2 mt-4">
-        <button class="btn btn-primary w-full" onclick={fire}>
-            Execute
+        <button class="btn btn-primary w-full" data-region="panel-action" onclick={fire}>
+            {action}
         </button>
     </div>
 

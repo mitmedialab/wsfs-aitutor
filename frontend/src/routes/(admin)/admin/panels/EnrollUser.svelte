@@ -29,7 +29,7 @@
   };
 </script>
 
-<Executor {execute}>
+<Executor {execute} action="Enrol">
   <div>
     <CourseSelect bind:courseID={course_id} />
     <RoleSelect bind:role />

@@ -35,7 +35,7 @@
   };
 </script>
 
-<Executor {execute}>
+<Executor {execute} action="Link">
   <div>
     <CourseSelect bind:courseID />
     <div class="flex flex-row">

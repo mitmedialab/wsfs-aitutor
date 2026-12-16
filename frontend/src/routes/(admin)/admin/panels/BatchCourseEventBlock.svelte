@@ -42,7 +42,7 @@
   };
 </script>
 
-<Executor {execute}>
+<Executor {execute} action="Apply">
   <div>
     <CourseSelect bind:courseID />
     <CourseEventSelect {courseID} bind:courseEventID />

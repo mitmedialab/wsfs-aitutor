@@ -46,7 +46,7 @@
   };
 </script>
 
-<Executor {execute}>
+<Executor {execute} action="Apply">
   <CourseSelect bind:courseID />
   <CourseEventSelect {courseID} bind:courseEventID />
   <select bind:value={type}>

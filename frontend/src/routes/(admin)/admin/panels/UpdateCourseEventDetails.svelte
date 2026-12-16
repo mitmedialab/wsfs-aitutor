@@ -58,7 +58,7 @@
   };
 </script>
 
-<Executor {execute}>
+<Executor {execute} action="Save details">
   <div>
     <CourseSelect bind:courseID />
     {#key forceCourseEventSelectRefreshSymbol}

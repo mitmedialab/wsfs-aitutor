@@ -237,7 +237,7 @@
   const depthMax = 10;
 </script>
 
-<Executor {execute}>
+<Executor {execute} action="Draw">
   <div class="p-2">
     <CourseSelect bind:courseID />
     <CourseEventSelect {courseID} bind:courseEventID />

@@ -51,7 +51,7 @@
   };
 </script>
 
-<Executor {execute}>
+<Executor {execute} action="Copy">
   <div class="flex flex-col gap-2">
     <span class="label-text">Copy</span>
     <CourseSelect bind:courseID />

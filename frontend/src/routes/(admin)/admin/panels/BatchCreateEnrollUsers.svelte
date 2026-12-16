@@ -210,7 +210,7 @@
   };
 </script>
 
-<Executor {execute}>
+<Executor {execute} action="Add to course">
   <div>
     <CourseSelect bind:courseID={course_id} />
     <RoleSelect bind:role />
@@ -248,7 +248,7 @@
       await user.click(panel.option("Intro to Programming"));
       await user.type(panel.root.querySelector("input:not([role])")!, "example.edu");
       await user.type(panel.root.querySelector("textarea")!, "ada{Enter}bo{Enter}cy");
-      await user.click(panel.button("Execute"));
+      await user.click(panel.button("Add to course"));
       await h.sleep(50);
 
       expect(server.to("userCreate").map(({ args }) => args.requestBody)).toEqual([

@@ -36,7 +36,7 @@
   };
 </script>
 
-<Executor {execute}>
+<Executor {execute} action="Save account">
   <div>
     <Input bind:value={email} label="Email" />
     <Checkbox bind:checked={platformAdmin} label="Platform admin" />
@@ -56,11 +56,11 @@
     try {
       const box = panel.root.querySelector('input[type="checkbox"]') as HTMLInputElement;
       await user.type(panel.root.querySelector('input[type="text"]')!, "ada@example.edu");
-      await user.click(panel.button("Execute"));
+      await user.click(panel.button("Save account"));
       await user.click(box);
-      await user.click(panel.button("Execute"));
+      await user.click(panel.button("Save account"));
       await user.click(box);
-      await user.click(panel.button("Execute"));
+      await user.click(panel.button("Save account"));
       await h.sleep(10);
 
       expect(server.to("userCreate").map(({ args }) => args.requestBody)).toEqual([

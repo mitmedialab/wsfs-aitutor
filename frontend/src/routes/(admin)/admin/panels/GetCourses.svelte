@@ -19,4 +19,4 @@
   };
 </script>
 
-<Executor {execute}></Executor>
+<Executor {execute} action="List courses"></Executor>

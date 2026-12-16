@@ -40,7 +40,7 @@
   });
 </script>
 
-<Executor {execute}>
+<Executor {execute} action="Create activity">
   <CourseSelect bind:courseID={course_id} />
   <Input label="Name" bind:value={name} />
   <Input label="Description" bind:value={description} />
