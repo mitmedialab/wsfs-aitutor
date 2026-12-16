@@ -5,6 +5,9 @@
 | File | What it is |
 |---|---|
 | `text-records.ts` | `TextRecords`: the board's records as JSON text in the file's shared `Y.Text` -- read back record by record, written as token edits, conflicts settled the same way on every client. Read its header. |
+| `board-file.ts` | The file's layout (one record per line, the document record first) and reading it fast: `scan`, `byLines`, and the `Shape` both give. |
+| `edits.ts` | A change written as the tokens and entries it changed (`tokenEdits`, `entryEdits`), and merged onto a change it was not read with (`mergedOnto`). |
+| `settling.ts` | What people did at once, settled the same way on every client: glued values, entries added at once, the last resort. |
 | `binding.ts` | `bindStore` (tldraw store <-> text records) and `bindPresence` (cursors, over the file room's awareness). |
 | `assets.ts` | tldraw asset store over the workspace's blobs: images are `asset:wsfs-<sha256>`, never base64 in the doc. |
 | `desmos.ts`, `shapes/desmos.tsx` | A live, editable Desmos graph shape (double-click to edit). |
@@ -31,8 +34,8 @@ typing into one label keep both. Everything else -- colours, positions,
 kinds -- is written a whole token at a time, and two people changing one
 leave the higher client's.
 
-How the settling handles keyed entries (in `text-records.ts`; these were
-added for the math shapes and apply to every record):
+How the settling handles keyed entries (in `edits.ts` and `settling.ts`;
+these were added for the math shapes and apply to every record):
 
 - **Entries, not tokens.** When a change adds or removes object entries,
   it is written entry by entry (`structuralEdits`). A token diff could

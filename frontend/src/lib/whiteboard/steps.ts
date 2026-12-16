@@ -23,7 +23,7 @@
  *     apart by id, the same way on every client.
  *   THE TEXT IS UNDER `text` KEYS. On a board, strings under a key called
  *     `text` are typed a character at a time and merged (`BOARD` in
- *     `text-records.ts`): two people typing into one line, or one reason,
+ *     `settling.ts`): two people typing into one line, or one reason,
  *     keep both. That is why the reason is `{ "text": … }` and not a string
  *     of its own -- it is text too.
  *

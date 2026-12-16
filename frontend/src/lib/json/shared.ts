@@ -416,7 +416,7 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
  *
  * Not used by the JSON editor, which shows conflicts to a person and has
  * its false-alarm rate measured against `conflictsIn`; a whiteboard settles
- * them itself (`whiteboard/text-records.ts`).
+ * them itself (`whiteboard/settling.ts`).
  */
 export const forksIn = (text: Y.Text): Conflict[] => {
   type Placed = { item: Item; offset: number };
@@ -716,7 +716,7 @@ export const orphansIn = (text: Y.Text): Conflict[] =>
  * For a reader that can say more than the text can about what belongs where:
  * a whiteboard, whose every record is written by code, knows that a stray
  * value sitting where a record was removed is the remains of an edit to that
- * record, and drops it (`whiteboard/text-records.ts`).
+ * record, and drops it (`whiteboard/settling.ts`).
  */
 export const strandedIn = (text: Y.Text): Conflict[] => {
   const items: Item[] = [];
