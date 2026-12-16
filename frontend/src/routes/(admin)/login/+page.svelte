@@ -1,3 +1,18 @@
+<!--
+  @component
+  The sign-in page, at `/login/?route=<base64 path>`.
+
+  - **One button per sign-in provider** this deployment has credentials for
+    (`GET /login/providers`). Each one is a full page load to
+    `/login/<provider>`, which brings the person back to `route`.
+  - **A development sign-in** below them. With "Dev Mode" ticked, the button
+    asks `GET /dev/login?email=` for a refresh token, sets it as the
+    `refresh_token` cookie, and goes to the decoded `route`, or to `/`. The
+    password is not sent, and without "Dev Mode" the button does nothing.
+    The backend only has `/dev/login` under `ENVIRONMENT=development`.
+
+  The email typed is remembered in `localStorage` (`dev-email`).
+-->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { base64Decode, request } from "$lib/api";

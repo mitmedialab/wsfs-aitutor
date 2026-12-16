@@ -1,3 +1,11 @@
+<!--
+  @component
+  Edits a course event's description, which is the tutor's system prompt.
+  "Sanitize" undoes the quoting of a prompt pasted as a JSON string.
+
+  **Calls** `GET /course-event/description` and `POST /admin/description`.
+  **For** platform admins, and a course's assistants and instructors for that course's events.
+-->
 <script lang="ts">
   import { run } from "svelte/legacy";
 

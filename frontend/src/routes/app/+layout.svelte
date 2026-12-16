@@ -1,3 +1,10 @@
+<!--
+  @component
+  Around every `/app/` page: the workspace's stylesheet, its `Layout` (the
+  light/dark mode and the toaster), and a banner offering a refresh once a
+  newer build is being served (SvelteKit's `updated`, polled every minute;
+  see `vite.config.ts`).
+-->
 <script lang="ts">
   import "../../app.css";
   import { updated } from "$app/state";

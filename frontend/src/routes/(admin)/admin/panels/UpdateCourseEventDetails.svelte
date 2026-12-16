@@ -1,3 +1,11 @@
+<!--
+  @component
+  Edits a course event's name, description and whether students may open
+  each other's workspaces in it (peer-to-peer).
+
+  **Calls** `GET /admin/course_event/update` and `POST /admin/course_event/update`.
+  **For** platform admins, and a course's assistants and instructors for that course's events.
+-->
 <script lang="ts">
   import { run } from "svelte/legacy";
 

@@ -1,8 +1,20 @@
+<!--
+  @component
+  What the admin panels have answered, newest at the bottom, each as a heading
+  and a JSON tree.
+
+  Kept in `localStorage` under `admin-history`, so it outlasts a reload until
+  "Clear History" is pressed.
+-->
 <script lang="ts">
   import JSONTree from "@sveltejs/svelte-json-tree";
   import type { AddHistory } from ".";
 
   type Props = {
+    /**
+     * Handed this pane's {@link AddHistory} once, as it mounts. The page
+     * passes it on to `PanelViewer`, which gives it to each panel.
+     */
     setAddHistory: (addHistory: AddHistory) => void;
   };
 

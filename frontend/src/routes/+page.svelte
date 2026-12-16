@@ -4,7 +4,8 @@
 </script>
 
 <!--
-  The site root: where to go from here, and nothing else.
+  @component
+  The site root, at `/`: where to go from here, and nothing else.
 
   `data-sveltekit-reload`: each link is a full page load. The workspace must
   start with its own `app.html` start-up screen, and the sign-in page without

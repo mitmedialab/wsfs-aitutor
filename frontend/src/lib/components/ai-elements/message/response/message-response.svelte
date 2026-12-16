@@ -1,3 +1,10 @@
+<!--
+  @component
+  Draws markdown, as it streams in: the problem above a file, the tutor's
+  replies, and each branch of an edited turn. Code is highlighted in the
+  light or dark theme, and math is set by KaTeX: `$$...$$` for display,
+  `$...$` inline. Takes Streamdown's props; `content` is the markdown.
+-->
 <script lang="ts">
 	import { Streamdown, type StreamdownProps } from "streamdown-svelte";
 	// import { code } from "@streamdown-svelte/code";
@@ -58,22 +65,8 @@
 	import { cn } from "../../../../ui-utils";
 	type Props = StreamdownProps;
 
-	/**
-	 * A NUMBER ALONE IN MATH, `$1$`, IS TAKEN FOR A PRICE by the tokenizer's
-	 * guard above -- and declining it does worse than leave two dollars
-	 * showing: the closing `$` then opens the NEXT span, and every pair after
-	 * it in the answer is off by one ("Changed $a$ to $1$ -- now the tangent
-	 * at $(1,1)$..." set the words between as math). `{}` in front changes
-	 * nothing KaTeX draws and is not a price. A real price never has a `$`
-	 * straight after its number, so prose is untouched; code is skipped.
-	 */
-	const CODE = /(```[\s\S]*?(?:```|$)|`[^`\n]*`)/;
-	const LONE_NUMBER = /\$(\d[\d.,]*)\$(?!\$)/g;
-	const unpriced = (text: string) =>
-		text
-			.split(CODE)
-			.map((piece, i) => (i % 2 === 1 ? piece : piece.replace(LONE_NUMBER, "${}$1$")))
-			.join("");
+	// A number alone in math, `$1$`, would be taken for a price: see `unpriced`.
+	import { unpriced } from "./unpriced";
 
 	let { content: given, class: className, ...rest }: Props = $props();
 	let content = $derived(typeof given === "string" ? unpriced(given) : given);

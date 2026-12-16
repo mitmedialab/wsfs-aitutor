@@ -20,6 +20,7 @@ import {
   themeGithubLightSpaced as githubLightSpaced,
 } from "dockview";
 
+/** dockview's themes, by the name the `theme` prop takes. */
 const themes = {
   dark,
   abyss,
@@ -43,8 +44,10 @@ const themes = {
 
 export default themes;
 
+/** A theme's name. */
 export type Theme = keyof typeof themes;
 
+/** Every theme's name, for a picker. */
 export const themeOptions = Object.keys(themes) as Theme[];
 
 /**
@@ -54,5 +57,6 @@ export const themeOptions = Object.keys(themes) as Theme[];
  */
 export type ThemeSetting = Theme | DockviewTheme;
 
+/** The dockview theme a `theme` prop means. */
 export const resolveTheme = (setting: ThemeSetting): DockviewTheme =>
   typeof setting === "string" ? themes[setting] : setting;

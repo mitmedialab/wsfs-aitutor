@@ -8,6 +8,12 @@ import { applyConfig as applyKernelConfig } from "./config/python-kernel/vite.js
 import sweaterVest from "./suede.sweater-vest/vite-plugin/plugin.ts";
 import namespaceTests from "./suede.nests/vite-plugin/plugin.mts";
 
+/**
+ * `production` under `npm run build`, which sets `mode`; `development`
+ * otherwise. Baked into the client as `MODE`, and decides `API_BASE`: ""
+ * (the backend on the same origin) in production, `/backend` (the proxy
+ * below) otherwise.
+ */
 const mode = process.env.mode ?? "development";
 
 // Where the dev server finds the backend, for the proxy only -- `API_BASE` is

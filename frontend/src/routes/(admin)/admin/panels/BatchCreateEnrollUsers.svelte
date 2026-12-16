@@ -1,3 +1,17 @@
+<!--
+  @component
+  Makes an account for each email pasted (one to a line, with "Email Suffix"
+  added after an `@` when given) and enrols it in a course with the role
+  chosen. An existing account is enrolled as it is; nobody's platform role
+  changes. Ten at a time, each retried while the server is busy.
+
+  Every address is tried, whatever happens to the others. The History gets
+  each result and a closing count, and the panel shows an error naming every
+  address that could not be added.
+
+  **Calls** `POST /admin/user/create`, then `POST /admin/user/enroll`, for each.
+  **For** platform admins only (`PLATFORM_ONLY` in `offered.ts`).
+-->
 <script lang="ts">
   import { ApiError } from "$lib/client";
   import { request } from "$lib/api";
@@ -6,15 +20,17 @@
   import Executor from "./utils/Executor.svelte";
   import Input from "./utils/Input.svelte";
   import RoleSelect, { type Role } from "./utils/RoleSelect.svelte";
+  import type Self from "./BatchCreateEnrollUsers.svelte";
+  import type { Test } from "../../../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type * as harness from "./panel.harness";
 
   let course_id = $state("");
   let suffix = $state("");
   let content = $state("");
   let role: Role = $state("student");
 
-  const AT_ONCE = 10;
   /**
-   * How many of these are in flight at once.
+   * How many addresses are worked on at once.
    *
    * THE SERVER SHEDS NOW, and a `Promise.all` over a pasted class list is
    * exactly the shape it sheds: two hundred emails became four hundred
@@ -25,14 +41,11 @@
    * SMALL ON PURPOSE, and not tuned up to the gate's limit. That limit is
    * shared with every student using the app, and an admin importing a roster
    * has no claim on it -- a batch that takes a minute longer is free, where a
-   * batch that fills the gate is an outage for a class. Four is enough to keep
-   * the round trips overlapping and far too few to crowd anybody out.
+   * batch that fills the gate is an outage for a class. A handful is enough to
+   * keep the round trips overlapping and far too few to crowd anybody out.
    */
+  const AT_ONCE = 10;
 
-  const ATTEMPTS = 10;
-  const PATIENCE_MS = 10 * 60_000;
-  const FIRST_WAIT_MS = 2_000;
-  const LONGEST_WAIT_MS = 20_000;
   /**
    * How hard a refused request is tried again.
    *
@@ -58,6 +71,10 @@
    * avoid. Spreading each retry randomly across its window is what turns a
    * herd back into a queue.
    */
+  const ATTEMPTS = 10;
+  const PATIENCE_MS = 10 * 60_000;
+  const FIRST_WAIT_MS = 2_000;
+  const LONGEST_WAIT_MS = 20_000;
 
   const sleep = (ms: number) => new Promise((wake) => setTimeout(wake, ms));
 
@@ -74,7 +91,7 @@
    * 4xx IS NOT RETRIED, with the exception of 429: a request the server
    * understood and rejected will be rejected identically in ten seconds, and
    * trying anyway would turn one bad row in a pasted list into a minute of
-   * waiting.
+   * waiting. See the `keepsGoingPastARefusal` test.
    */
   const worthRetrying = (error: unknown) => {
     if (!(error instanceof ApiError)) return true;
@@ -145,10 +162,10 @@
     if (emails.length === 0) return add("Nothing to do", "No emails given.");
 
     /**
-     * A SHARED QUEUE RATHER THAN FIXED SHARES. Splitting the list into four
-     * blocks up front would leave three workers idle behind whichever block
-     * happened to contain the addresses that needed retrying. Taking the next
-     * one off a counter keeps all four busy until the list is genuinely empty.
+     * A SHARED QUEUE RATHER THAN FIXED SHARES. Splitting the list into
+     * blocks up front would leave the other workers idle behind whichever
+     * block happened to contain the addresses that needed retrying. Taking the
+     * next one off a counter keeps every worker busy until the list is empty.
      */
     let next = 0;
     const failures: string[] = [];
@@ -205,3 +222,54 @@
     ></textarea>
   </div>
 </Executor>
+
+<!-- TESTS, against the admin routes in memory (see `panel.harness.ts`). -->
+
+<!--
+  A refused address is asked once, not retried, and the rest of the list is
+  still enrolled; the panel then names what is missing. Each account is made
+  with nothing but its email, so an import makes nobody a platform admin and
+  demotes nobody.
+-->
+{#snippet keepsGoingPastARefusal(Panel: typeof Self, h: typeof harness, test: Test)}
+  {test(async ({ expect, user }) => {
+    const server = h.serve({
+      coursesList: () => h.COURSES,
+      userCreate: ({ requestBody: { email } }) => {
+        if (email === "bo@example.edu") throw h.refusal(422, "Not an email");
+        return { id: `U-${email}` };
+      },
+      userEnroll: ({ requestBody: { user_id } }) => ({ id: `E-${user_id}` }),
+    });
+    const panel = h.mounted(Panel);
+    try {
+      await h.sleep(10);
+      await user.click(panel.combobox("Course"));
+      await user.click(panel.option("Intro to Programming"));
+      await user.type(panel.root.querySelector("input:not([role])")!, "example.edu");
+      await user.type(panel.root.querySelector("textarea")!, "ada{Enter}bo{Enter}cy");
+      await user.click(panel.button("Execute"));
+      await h.sleep(50);
+
+      expect(server.to("userCreate").map(({ args }) => args.requestBody)).toEqual([
+        { email: "ada@example.edu" },
+        { email: "bo@example.edu" },
+        { email: "cy@example.edu" },
+      ]);
+      expect(server.to("userEnroll").map(({ args }) => args.requestBody)).toEqual([
+        { user_id: "U-ada@example.edu", course_id: "K1", role: "student" },
+        { user_id: "U-cy@example.edu", course_id: "K1", role: "student" },
+      ]);
+      expect(panel.history.at(-1)).toEqual({
+        title: "Done -- 2/3 enrolled",
+        content: { failed: ["bo@example.edu"] },
+      });
+      expect(panel.root.querySelector(".alert-error")?.textContent).toContain(
+        "1 of 3 could not be added: bo@example.edu",
+      );
+    } finally {
+      panel.done();
+      server.restore();
+    }
+  })}
+{/snippet}

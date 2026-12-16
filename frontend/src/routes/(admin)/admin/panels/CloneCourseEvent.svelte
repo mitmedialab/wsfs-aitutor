@@ -1,7 +1,12 @@
 <!--
+  @component
   A copy of a course event: its description, settings and starter files, under
   a new name, in its own course or another (next term's, say). Workspaces,
   access blocks and associations are not copied.
+
+  **Calls** `GET /admin/course_event/update` (to suggest the name) and
+  `POST /admin/course_event/clone`.
+  **For** platform admins, and course staff copying between courses they staff.
 -->
 <script lang="ts">
   import { request } from "$lib/api";

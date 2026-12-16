@@ -1,3 +1,10 @@
+<!--
+  @component
+  Makes a course with the name given.
+
+  **Calls** `POST /admin/course/create`.
+  **For** platform admins only (`PLATFORM_ONLY` in `offered.ts`).
+-->
 <script lang="ts">
     import { request } from "$lib/api";
     import { getAddHistory } from "..";

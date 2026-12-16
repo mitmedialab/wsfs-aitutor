@@ -1,3 +1,13 @@
+<!--
+  @component
+  Connects this tool to an LMS over LTI 1.3. Shows the addresses an LMS
+  registers the tool with; registers, changes and removes LMS platforms; and
+  connects each course launched from to a course here.
+
+  **Calls** `GET /admin/lti`, `GET /admin/course/list`, `POST /admin/lti/platform`,
+  `DELETE /admin/lti/platform` and `POST /admin/lti/context`.
+  **For** platform admins only (`PLATFORM_ONLY` in `offered.ts`).
+-->
 <script lang="ts" module>
   import { request } from "$lib/api";
   import type {
@@ -46,7 +56,10 @@
   import type { Test } from "../../../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./LtiSetup.harness";
 
-  let { api = server }: { api?: Api } = $props();
+  let {
+    /** Where the panel's requests go: {@link server} unless a test hands in its own. */
+    api = server,
+  }: { api?: Api } = $props();
 
   const addHistory = getAddHistory();
 

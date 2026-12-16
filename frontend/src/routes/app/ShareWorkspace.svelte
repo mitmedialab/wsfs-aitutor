@@ -1,14 +1,18 @@
+<!--
+  @component
+  The owner's Share button: the link to their own workspace, and who may
+  write in it.
+
+  SHARING HAPPENS ON OPEN, not on a second click. A person who opened this
+  came for the link, and a button that only reveals one after they press
+  "Share" is a step that exists to be got past. The request is idempotent
+  on the server -- it checks whether the workspace is already shared before
+  doing anything -- so opening this twice costs nothing.
+
+  **Calls** `POST /workspace/share` on each open, and
+  `POST /workspace/set-readonly` when the toggle is turned.
+-->
 <script lang="ts">
-  /**
-   * The owner's copy of the link to their own workspace, and who may write in
-   * it.
-   *
-   * SHARING HAPPENS ON OPEN, not on a second click. A person who opened this
-   * came for the link, and a button that only reveals one after they press
-   * "Share" is a step that exists to be got past. The request is idempotent
-   * on the server -- it checks whether the workspace is already shared before
-   * doing anything -- so opening this twice costs nothing.
-   */
   import ShareIcon from "@lucide/svelte/icons/share-2";
   import GraduationCapIcon from "@lucide/svelte/icons/graduation-cap";
   import CopyIcon from "@lucide/svelte/icons/copy";

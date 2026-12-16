@@ -1,3 +1,11 @@
+<!--
+  @component
+  Enrols one user (by encoded id) in a course with a role. Enrolling somebody
+  already enrolled changes their role there.
+
+  **Calls** `POST /admin/user/enroll`.
+  **For** platform admins only (`PLATFORM_ONLY` in `offered.ts`).
+-->
 <script lang="ts">
   import { request } from "$lib/api";
   import type { AddHistory } from "..";

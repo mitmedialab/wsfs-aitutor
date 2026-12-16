@@ -7,6 +7,7 @@
   themselves), where a native <select> means scrolling through all of them.
 -->
 <script module lang="ts">
+  /** One choice: `label` is shown and searched, `value` is what choosing it sets. */
   export type Option = { value: string; label: string };
 
   /** The options whose label contains every word of `query`, in their order. */
@@ -27,8 +28,11 @@
   import type { Test, Widen } from "../../../../../../suede.sweater-vest/dsl.import.meta.vitest";
 
   interface Props {
+    /** What may be chosen, in the order listed. */
     options: Option[];
+    /** The chosen option's `value`; bindable. A value no option has shows as nothing chosen. */
     value: string;
+    /** Shown in the empty box while nothing is chosen. */
     placeholder?: string;
     /** What it chooses ("Course"), for screen readers and tests: its accessible name. */
     label?: string;

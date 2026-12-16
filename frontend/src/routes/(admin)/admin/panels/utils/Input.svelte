@@ -1,6 +1,11 @@
+<!--
+  @component
+  A labelled one-line text field, for the admin panels.
+-->
 <script lang="ts">
     interface Props {
         label: string;
+        /** Bindable. */
         value: string;
     }
 

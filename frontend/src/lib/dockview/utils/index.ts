@@ -276,6 +276,15 @@ type SpreadAddSnippetPanelOptions<
       /**/
       | [];
 
+/**
+ * A panel param that follows `getter`. Put what this returns anywhere in a
+ * panel's params, and the panel is handed the new value each time something
+ * `getter` reads changes, until the panel is removed. The same as
+ * `api.reactive`.
+ *
+ * @example
+ * api.addComponentPanel("file", { path: reactive(() => current.path) });
+ */
 export const reactive = <T>(getter: () => T): T =>
   new ReactivePanelUpdater(getter) as T;
 
@@ -285,6 +294,11 @@ export type ExtendedGridAPI<
   Snippets extends SnippetsConstraint<ViewType>,
   Additional extends AdditionalAddPanelOptions<ViewType> = AdditionalAddPanelOptions<ViewType>
 > = {
+  /**
+   * Opens a panel drawn by `components[name]`, with these params and options.
+   * The panel's id is the option `id`, else one made from `name`. Resolves
+   * once the component has mounted, with what it exports.
+   */
   addComponentPanel: <K extends keyof Components & string>(
     name: string extends K ? never : K,
     ...params: SpreadAddComponentPanelOptions<
@@ -298,11 +312,17 @@ export type ExtendedGridAPI<
     panel: AddedPanelByView<ViewType>;
     reference: string;
   }>;
+  /**
+   * Opens a panel drawn by `snippets[name]`, handed the params. The panel's
+   * id is the option `id`, else one made from `name`. Resolves once the
+   * snippet has mounted.
+   */
   addSnippetPanel: <K extends keyof Snippets & string>(
     name: string extends K ? never : K,
     ...params: SpreadAddSnippetPanelOptions<ViewType, K, Snippets, Additional>
   ) => Promise<{ panel: AddedPanelByView<ViewType>; reference: string }>;
 
+  /** See {@link reactive}. */
   reactive: <T>(getter: () => T) => T;
 };
 

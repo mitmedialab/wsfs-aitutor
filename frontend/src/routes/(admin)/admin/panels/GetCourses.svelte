@@ -1,3 +1,11 @@
+<!--
+  @component
+  Lists the courses this person may administer, into the History: every course
+  for a platform admin, and the courses they staff for anybody else.
+
+  **Calls** `GET /admin/course/list`.
+  **For** platform admins and course staff.
+-->
 <script lang="ts">
   import { request } from "$lib/api";
   import { getAddHistory } from "..";

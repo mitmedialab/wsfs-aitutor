@@ -1,5 +1,10 @@
+<!--
+  @component
+  A bordered text area, for the admin panels.
+-->
 <script lang="ts">
   interface Props {
+    /** Bindable. */
     value: string;
     placeholder?: string;
   }

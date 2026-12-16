@@ -1,3 +1,13 @@
+<!--
+  @component
+  Issues, lists and revokes the tokens AI agents sign in with at
+  `POST /login/agent`. A token is shown once, when issued, and is never put in
+  the History. Revoking takes a second press.
+
+  **Calls** `GET /admin/agent/tokens`, `POST /admin/agent/token` and
+  `POST /admin/agent/token/revoke`.
+  **For** platform admins only (`PLATFORM_ONLY` in `offered.ts`).
+-->
 <script lang="ts" module>
   import { request } from "$lib/api";
   import type {
@@ -14,6 +24,7 @@
     revoke(id: string): Promise<AgentTokenEntry>;
   };
 
+  /** The admin routes behind {@link Api}: what the panel asks unless handed another. */
   export const server: Api = {
     list: () => request("adminAgentTokens"),
     issue: (body) => request("adminAgentTokenIssue", "body", body),
@@ -33,7 +44,7 @@
     return error instanceof Error ? error.message : String(error);
   };
 
-  /** Where a token stands now. */
+  /** Where a token stands at `at` (now, unless given): revoked wins over expired. */
   export const standing = (token: AgentTokenEntry, at = Date.now()) =>
     token.revoked_at ? "revoked" : Date.parse(token.expires_at) <= at ? "expired" : "active";
 </script>
@@ -44,7 +55,10 @@
   import type { Test } from "../../../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./AgentTokens.harness";
 
-  let { api = server }: { api?: Api } = $props();
+  let {
+    /** Where the panel's requests go: {@link server} unless a test hands in its own. */
+    api = server,
+  }: { api?: Api } = $props();
 
   const addHistory = getAddHistory();
 
@@ -74,7 +88,8 @@
     failure = undefined;
     try {
       const answer = await api.issue({ name: name.trim(), days });
-      // The history keeps the token's name, never the token.
+      // The history keeps the token's name, never the token
+      // (`keepsTheTokenOutOfTheHistory`).
       addHistory?.(`Agent token -- issue ${answer.entry.name}`, answer.entry);
       issued = answer;
       name = "";

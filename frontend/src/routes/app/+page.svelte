@@ -1,6 +1,27 @@
+<!--
+  @component
+  The workspace page, at `/app/?activity=<slug>`.
+
+  What the address says:
+
+  - `activity`: the piece of coursework, by its slug or its course event's
+    encoded id. Without one, the person is signed in and shown
+    `OpenFromCoursePage` instead of a workspace.
+  - `user`: the encoded id of the workspace's owner, for a workspace shared
+    with this person (`GET /workspace/default/owner`). Without it, the page
+    opens the person's own (`GET /workspace/default`), and offers to share it.
+  - `addons` (development only): example add-ons by name, such as
+    `?addons=logger,nudge`. See `ADDONS.md`.
+
+  Somebody not signed in is sent to `/login/` and brought back. A new
+  workspace gets its activity's starter files before it connects. The
+  loading screen in `app.html` is told how far opening has got, and taken
+  down however it ends.
+-->
 <script lang="ts" module>
   /**
-   * Put them there, before anything connects.
+   * Puts an activity's starter files into a new workspace, before anything
+   * connects.
    *
    * BEFORE `connect`, so the client meets these files in the entries its
    * Initialize returns rather than as a burst of creates arriving over the

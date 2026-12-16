@@ -1,13 +1,17 @@
+<!--
+  @component
+  A button listing every workspace somebody has shared with this user,
+  grouped by course and then by owner. Each entry is a link that opens it.
+
+  FETCHED ON OPEN rather than on mount: this is a list somebody goes
+  looking for, it changes while they are not looking at it, and a workspace
+  page has enough to do on load without a request nobody has asked for.
+  Re-fetched on every open for the same reason -- a subscription made in
+  another tab a minute ago should be in here.
+
+  **Calls** `GET /workspace/subscribed`.
+-->
 <script lang="ts">
-  /**
-   * Every workspace somebody has shared with this user, grouped by course.
-   *
-   * FETCHED ON OPEN rather than on mount: this is a list somebody goes
-   * looking for, it changes while they are not looking at it, and a workspace
-   * page has enough to do on load without a request nobody has asked for.
-   * Re-fetched on every open for the same reason -- a subscription made in
-   * another tab a minute ago should be in here.
-   */
   import LibraryIcon from "@lucide/svelte/icons/library";
   import LoaderIcon from "@lucide/svelte/icons/loader-circle";
   import UserIcon from "@lucide/svelte/icons/circle-user";
