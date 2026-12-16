@@ -5,8 +5,10 @@ workspace's own tree. The rule is in `routes/workspace/starter_files.py`.
 """
 
 import asyncio
+import logging
 from uuid import UUID
 
+import pytest
 from fastapi import status
 from sqlmodel import col, select
 
@@ -242,9 +244,10 @@ async def test_editing_a_starter_files_text_changes_no_workspace_already_given_i
 
 
 async def test_two_opens_at_once_give_each_starter_file_once(
-    test_client: TestClient, test_session: TestSession
+    test_client: TestClient, test_session: TestSession, caplog: pytest.LogCaptureFixture
 ):
-    """Two tabs: both answer, the files land once, and each is recorded once."""
+    """Two tabs: both answer, the files land once, each is recorded once, and
+    neither logs a failure to place them."""
     course, event = await _activity(test_session)
     _, admin = await someone(test_session, (course, "instructor"))
     _, student = await someone(test_session, (course, "student"))
@@ -260,6 +263,7 @@ async def test_two_opens_at_once_give_each_starter_file_once(
         )
     ).all()
     assert len(placements) == len(set(placements)) == 2
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR] == []
 
 
 async def test_starter_file_paths_no_workspace_could_hold_are_refused_when_set(

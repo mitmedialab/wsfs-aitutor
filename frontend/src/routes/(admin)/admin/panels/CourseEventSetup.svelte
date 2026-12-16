@@ -3,7 +3,9 @@
   One panel for setting up a course event end to end: create it (or pick an
   existing one), then set its slug, its description -- which is the tutor's
   system prompt -- and its starter files. Starter files can be added one by
-  one, from a folder, or from a zip.
+  one, from a folder, or from a zip. The server gives each workspace each
+  starter file once, on its owner's next open; the panel says so beside them
+  (see `backend/routes/workspace/starter_files.py`).
 
   THE SAME FOUR ENDPOINTS the single-purpose panels call, in order, so there
   is nothing new on the server. Two of them need handling here:
@@ -463,6 +465,12 @@
           <button class="btn btn-sm" onclick={() => files.push(new StarterFile())}>Add empty</button>
         </div>
       </div>
+      <p class="text-xs opacity-60">
+        Each workspace is given each file once, when its owner next opens it. A file added here
+        reaches workspaces that already exist. A file a student deleted, renamed or moved is not
+        given back, and a student's own file at the same path is left alone. New text for a file
+        reaches only workspaces not given it yet.
+      </p>
       {#if files.length === 0}
         <span class="text-xs opacity-60">None. Students start with an empty workspace.</span>
       {/if}
@@ -494,7 +502,8 @@
       {/if}
       {#if removesAllFiles}
         <div class="alert alert-warning text-sm">
-          Saving will delete all of this event's existing starter files.
+          Saving will delete all of this event's existing starter files. Workspaces keep the
+          copies they have.
         </div>
       {/if}
     </section>

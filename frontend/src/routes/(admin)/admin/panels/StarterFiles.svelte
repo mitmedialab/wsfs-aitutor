@@ -1,9 +1,12 @@
 <!--
   @component
-  Edits a course event's starter files: the files a new workspace for it
-  starts with. Each has a path, its content and optional metadata.
+  Edits a course event's starter files. Each has a path, its content and
+  optional metadata. The server gives each workspace each starter file once,
+  when its owner next opens it (`backend/routes/workspace/starter_files.py`);
+  the panel says what that means beside the files.
 
-  Execute REPLACES the whole set: a file deleted here is deleted on the server.
+  Execute REPLACES the whole set: a file deleted here is deleted on the
+  server. Workspaces keep the copies they have.
 
   **Calls** `GET /admin/fs/starter_files` and `POST /admin/fs/starter_files`.
   **For** platform admins, and a course's assistants and instructors for that course's events.
@@ -93,6 +96,12 @@
   <CourseSelect bind:courseID />
   <CourseEventSelect {courseID} bind:courseEventID />
   <button class="btn" onclick={() => files.push(new File())}>Add file</button>
+  <p class="text-xs opacity-60">
+    Each workspace is given each file once, when its owner next opens it. A file added here reaches
+    workspaces that already exist. A file a student deleted, renamed or moved is not given back, and
+    a student's own file at the same path is left alone. New text for a file reaches only workspaces
+    not given it yet.
+  </p>
   <div class="flex flex-col overflow-scroll h-full">
     {#each files as file}
       {@render fileEditor(file)}

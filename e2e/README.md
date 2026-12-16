@@ -370,7 +370,11 @@ node e2e/browser/admin-clone.mjs
 
 `browser/starter-folders.mjs` makes a new activity with a starter file in a
 folder (`week1/hello.py`) and opens it as a new student, who must find that
-file in its folder and nowhere else. Each run adds an activity:
+file in its folder and nowhere else. It then checks the rule the server
+places starter files by: the student deletes the top-level starter file, and
+after a reload it has not come back; the admin adds another starter file, and
+after another reload it is in the student's existing workspace. Each run adds
+an activity:
 
 ```bash
 node e2e/browser/starter-folders.mjs
