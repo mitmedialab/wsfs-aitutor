@@ -2,7 +2,7 @@
 import * as Y from "yjs";
 
 import { DECK, type Deck } from "../cards/format";
-import { JsonDocument, layout, parsePath } from "./document";
+import { JsonDocument, layout } from "./document";
 
 const DECK_TEXT = `${layout({
   title: "Cells",
@@ -28,13 +28,6 @@ const two = () => {
   };
   return { docs, decks, hear, done: () => decks.forEach((deck) => deck.destroy()) };
 };
-
-export const paths = () => [
-  parsePath("cards[2].back"),
-  parsePath("tracks.0.steps.4"),
-  parsePath('meta["a.b"].c'),
-  parsePath(["cells", 1, "source"]),
-];
 
 /**
  * The tutor rewrites a card's back while the person types at its end: both
