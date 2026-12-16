@@ -75,7 +75,7 @@ from .models import (
     TextContent,
     TransactionRow,
 )
-from .text import Text
+from .text import Text, shared
 from .tree import Lineage, Node, Tree
 
 MOST_NESTING = 64
@@ -719,7 +719,8 @@ async def _apply_create(submission: Submission, request: Create) -> Outcome:
     if written is not None:
         appended.append(written)
     born = await approve(submission, *appended)
-    await _anchor_text(submission, written, request.content)
+    # No `_anchor_text`: a create's chain is one delta from the empty text,
+    # and anchoring it would store its text again. See `Text.remember`.
     submission.deferrals.note(entry.id)
     return await _acknowledge(submission, born)
 
@@ -860,9 +861,22 @@ async def _content_row(
         return BlobContent(
             entry_id=entry_id, hash=body.hash, size=body.size, mime=body.mime, **stamp
         )
+    size = len(body.content.encode())
+    if isinstance(request, Create) and body.content:
+        """A create's text is stored once for every file created with it --
+        the same starter file in every student's workspace -- and named here
+        by digest. The chain reads this row as the insert it replaces."""
+        return TextContent(
+            entry_id=entry_id,
+            size=size,
+            mime="text/plain",
+            delta=[],
+            seed=await shared(submission.session, body.content),
+            **stamp,
+        )
     return TextContent(
         entry_id=entry_id,
-        size=len(body.content.encode()),
+        size=size,
         mime="text/plain",
         delta=diff_to_delta(base, after=body.content),
         **stamp,
