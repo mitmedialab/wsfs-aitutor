@@ -11,7 +11,7 @@
 		"sourceMap": true,
 		"strict": true,
 		"moduleResolution": "bundler",
-		// For the whiteboard's React components (src/lib/whiteboard).
+		// For the whiteboard's React components (src/lib/editors/whiteboard).
 		"jsx": "react-jsx"
 	}
 	// Path aliases are handled by https://svelte.dev/docs/kit/configuration#alias

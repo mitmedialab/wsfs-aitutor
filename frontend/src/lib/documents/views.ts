@@ -12,13 +12,13 @@
  */
 import type { Component } from "svelte";
 import type * as Y from "yjs";
-import { isBoard } from "../whiteboard";
-import { isNotebook } from "../notebook";
-import { CardsView, isDeck } from "../cards";
-import { BeatView, isBeat } from "../beat";
-import { CircuitView, isCircuit } from "../circuit";
-import { MoleculeView, isMolecule } from "../molecule";
-import { ReadingView, isReading } from "../reading";
+import { isBoard } from "../editors/whiteboard";
+import { isNotebook } from "../editors/notebook";
+import { CardsView, isDeck } from "../editors/cards";
+import { BeatView, isBeat } from "../editors/beat";
+import { CircuitView, isCircuit } from "../editors/circuit";
+import { MoleculeView, isMolecule } from "../editors/molecule";
+import { ReadingView, isReading } from "../editors/reading";
 
 /** The editors a file can open in other than Monaco, one per format in {@link VIEWS}. */
 export type ViewName = "board" | "notebook" | "deck" | "beat" | "circuit" | "molecule" | "reading";

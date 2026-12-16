@@ -10,7 +10,7 @@
  * `room.svelte.ts`; telling typing from other changes is `edits.ts`.
  */
 import type { Output } from "../kernels/python";
-import { Editor } from "../editor";
+import { Editor } from "../editors/code";
 import { nameOf, holderOf } from "./paths";
 import { MappedDebouncer, type Workspace } from "../wsfs";
 import {

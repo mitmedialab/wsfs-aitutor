@@ -21,7 +21,7 @@
    */
   import type { IDockviewPanelProps } from "dockview";
 
-  import { Editor } from "../editor";
+  import { Editor } from "../editors/code";
   import History from "./History.svelte";
   import Preview from "./Preview.svelte";
   import ProblemHeader from "./ProblemHeader.svelte";
@@ -42,9 +42,9 @@
   import type { RunHistory } from "./runs.svelte";
   import { TextSize } from "./textsize.svelte";
   import { onDestroy, onMount, untrack } from "svelte";
-  import { BoardView } from "../whiteboard";
+  import { BoardView } from "../editors/whiteboard";
   import { JsonTree, dialectOf } from "../json";
-  import { NotebookView, type Run as RunCell } from "../notebook";
+  import { NotebookView, type Run as RunCell } from "../editors/notebook";
   import { viewFor } from "../documents/views";
   import type { Lease } from "./pool";
   import type { Kernel } from "../kernels/python";
@@ -98,7 +98,7 @@
    * rather than turning into an empty text editor under somebody's drawing.
    *
    * A board is otherwise a text file like any other: JSON records in the
-   * file's own room, drawn by tldraw (`lib/whiteboard/text-records.ts`). It
+   * file's own room, drawn by tldraw (`lib/editors/whiteboard/text-records.ts`). It
    * is opened, shared, stored and restored the way text is, and its text can
    * be shown beside it and edited there.
    */
@@ -108,7 +108,7 @@
 
   /**
    * A NOTEBOOK, likewise decided by name: its cells, edited where they
-   * stand, are a view of the file's JSON text (`lib/notebook/model.ts`),
+   * stand, are a view of the file's JSON text (`lib/editors/notebook/model.ts`),
    * which can be shown beside them.
    */
   const notebook = opensIn?.name === "notebook";

@@ -37,15 +37,15 @@
  * `Editor.svelte` hands the editor out before it binds it or anybody can type.
  *
  * Undo and redo in a bound editor are a Yjs transaction too, by the editor's
- * own `SharedUndo` (`lib/editor/undo.ts`) rather than Monaco's stack. A
+ * own `SharedUndo` (`lib/editors/code/undo.ts`) rather than Monaco's stack. A
  * transaction by an undo history of this editor's binding is the person's
  * `undid` or `redid`, not somebody else's edit.
  */
 
 import type { Doc, Text, Transaction } from "yjs";
 import { WithEvents } from "../with-events";
-import type { Editor } from "../editor";
-import { steppedBy } from "../editor/undo";
+import type { Editor } from "../editors/code";
+import { steppedBy } from "../editors/code/undo";
 
 /** The editor as the rest of the app already has it -- see `Editor.Props`. */
 type CodeEditor = Parameters<NonNullable<Editor.Props["onEditor"]>>[0];

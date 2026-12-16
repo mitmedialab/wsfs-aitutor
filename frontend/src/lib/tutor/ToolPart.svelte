@@ -15,7 +15,7 @@
 -->
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { boards, loadDesmos } from "../whiteboard";
+  import { boards, loadDesmos } from "../editors/whiteboard";
   import type { Workspace } from "../wsfs/";
   import type { Part } from "./conversation.svelte";
   import { code } from "./code.svelte";

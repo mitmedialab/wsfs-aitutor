@@ -9,27 +9,27 @@ as text, and also sees what the person sees.
 
 | Format | File | Editor | Model it writes through | Text (merges by character) |
 |---|---|---|---|---|
-| Flashcard deck | `.cards` | `lib/cards` -- edit and study (retrieval practice, Leitner boxes) | `JsonDocument` + `DECK` | title, about, a card's front, back, hint |
-| Beat | `.beat` | `lib/beat` -- a step sequencer locked to a scale | `JsonDocument` + `BEAT` | title, a track's name |
-| Circuit | `.circuit` | `lib/circuit` -- a DC breadboard, solved live (current, voltage, glow, shorts) | `JsonDocument` + `CIRCUIT` | title, notes, a part's label |
-| Molecule | `.molecule` | `lib/molecule` -- a model kit: atoms, bonds, formula, valence, Lewis view | `JsonDocument` + `MOLECULE` (+ `Tidier`) | name, notes |
-| Reading | `.reading` | `lib/reading` -- course text with exercises (choice, select-all, short, code) answered in place; [how to write one](../reading/README.md) | `JsonDocument` + `READING` | each exercise's answer |
-| Notebook | `.ipynb` | `lib/notebook` | `NotebookText` | a cell's source |
+| Flashcard deck | `.cards` | `lib/editors/cards` -- edit and study (retrieval practice, Leitner boxes) | `JsonDocument` + `DECK` | title, about, a card's front, back, hint |
+| Beat | `.beat` | `lib/editors/beat` -- a step sequencer locked to a scale | `JsonDocument` + `BEAT` | title, a track's name |
+| Circuit | `.circuit` | `lib/editors/circuit` -- a DC breadboard, solved live (current, voltage, glow, shorts) | `JsonDocument` + `CIRCUIT` | title, notes, a part's label |
+| Molecule | `.molecule` | `lib/editors/molecule` -- a model kit: atoms, bonds, formula, valence, Lewis view | `JsonDocument` + `MOLECULE` (+ `Tidier`) | name, notes |
+| Reading | `.reading` | `lib/editors/reading` -- course text with exercises (choice, select-all, short, code) answered in place; [how to write one](../editors/reading/README.md) | `JsonDocument` + `READING` | each exercise's answer |
+| Notebook | `.ipynb` | `lib/editors/notebook` | `NotebookText` | a cell's source |
 | JSON | `.tree.json` (a plain `.json` is text) | `lib/json` -- text and tree | `Structured` (+ `JsonDocument` for the tutor) | every string |
-| Whiteboard | `.board` | `lib/whiteboard` -- tldraw | `TextRecords` | a label's text |
+| Whiteboard | `.board` | `lib/editors/whiteboard` -- tldraw | `TextRecords` | a label's text |
 
 Everything else in a document -- a number, a flag, a step, which box a card
 is in -- one side wins when two people change it at once, and removing beats
 changing. A molecule's bonds name atoms in another list, which the text's
 merge cannot see: a bond to an atom somebody removed at the same moment, or a
 second bond between one pair, is ignored when read and tidied out of the file
-once it is quiet (`lib/molecule/tidy.ts`). The rules are `lib/json/settle.ts`; each format only says what is
+once it is quiet (`lib/editors/molecule/tidy.ts`). The rules are `lib/json/settle.ts`; each format only says what is
 text (its `Policy`).
 
 Nobody's undo takes back a tidy, a settle or anybody else's edit. Each undo
 history tracks only its own writes: a structured editor's (`undoerFor` in
 `lib/json/shared.ts`), the tutor's ("Undo the tutor's change"), and the text
-editor's beside it, whose Ctrl+Z goes through `lib/editor/undo.ts` rather
+editor's beside it, whose Ctrl+Z goes through `lib/editors/code/undo.ts` rather
 than Monaco's own stack, which undoes at stale offsets once anything lands
 above the caret. So what a tidy took out never comes back by an undo.
 
@@ -57,6 +57,10 @@ browser by `lib/tutor/tools.ts`. The whiteboard does the same with its own
 tools (`board_tutor.py`), and is where this design started.
 
 ## A new format
+
+Each format has a folder of its own under `lib/editors/`
+([editors/README.md](../editors/README.md)). `lib/editors/reading` is a small,
+recent one to copy.
 
 1. A `Format<T>` (`lib/json/document.ts`): its policy (what is text), the
    lists it keys by `id`, an empty document, and a tolerant `read`.

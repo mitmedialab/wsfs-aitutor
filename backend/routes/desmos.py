@@ -12,7 +12,7 @@ router = APIRouter(prefix="")
 desmos_api_key = os.environ.get("DESMOS_API_KEY") or None
 """OPTIONAL. Desmos graphs on the whiteboard need an API key from desmos.com;
 without one, `/desmos.js` answers 404 and the whiteboard hides its Desmos tool
-(it asks `/desmos/available` first -- see `frontend/src/lib/whiteboard/desmos.ts`)."""
+(it asks `/desmos/available` first -- see `frontend/src/lib/editors/whiteboard/desmos.ts`)."""
 
 _script: str | None = None
 """The Desmos API script, once fetched.

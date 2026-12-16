@@ -58,7 +58,7 @@
   import FileView from "./FileView.svelte";
   import Documents from "./Documents.svelte";
   import { onDestroy } from "svelte";
-  import { Editor } from "../editor";
+  import { Editor } from "../editors/code";
   import { provider, type Workspace } from "../wsfs";
   import FolderTree from "@lucide/svelte/icons/folder-tree";
   import type { Enter } from "./room.svelte";

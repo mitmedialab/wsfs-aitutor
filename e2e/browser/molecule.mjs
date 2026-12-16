@@ -71,7 +71,7 @@ const textIn = (page) => page.evaluate(() => window.__documents.current?.text())
  * Quiet: the server holds what both tabs do. Until then a check of the stored
  * file reads a moment that is already over -- a store still on its way, or a
  * tidy still waiting for the text to be left alone (2 to 4 s after the last
- * change, `lib/molecule/tidy.ts`).
+ * change, `lib/editors/molecule/tidy.ts`).
  */
 const quiet = async () => {
   const file = await stored(NAME);

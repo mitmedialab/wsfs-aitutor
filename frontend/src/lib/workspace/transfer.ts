@@ -14,7 +14,7 @@
  */
 import type { Path, Workspace } from "../wsfs";
 import { holderOf, nameOf } from "./paths";
-import { inlinedNotebook } from "../notebook/outputs";
+import { inlinedNotebook } from "../editors/notebook/outputs";
 
 const encoder = new TextEncoder();
 

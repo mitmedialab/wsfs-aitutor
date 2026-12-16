@@ -5,7 +5,7 @@
  */
 import * as Y from "yjs";
 
-import { SharedUndo } from "../editor/undo";
+import { SharedUndo } from "../editors/code/undo";
 import { UserEdits } from "./edits";
 
 type Watched = ConstructorParameters<typeof UserEdits>[0];

@@ -221,7 +221,7 @@ outside the room code:
   the editor off its stack, so after anybody typed above the caret it undid
   the wrong characters. Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z go instead to a
   `Y.UndoManager` that tracks only the editor's own binding
-  (`frontend/src/lib/editor/undo.ts`). Nobody else's edit, and no tidy or
+  (`frontend/src/lib/editors/code/undo.ts`). Nobody else's edit, and no tidy or
   settle, is undone by it, and what a tidy took out never comes back by it.
 
 ## Another Yjs server (Hocuspocus, y-websocket, …)

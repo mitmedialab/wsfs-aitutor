@@ -18,7 +18,7 @@ import type FileView from "./FileView.svelte";
  * because its own page was drawn with dockview.
  */
 import "../dockview/styles/dockview.css";
-import { Editor } from "../editor";
+import { Editor } from "../editors/code";
 import { Maximized } from "./maximized.svelte";
 import { RunHistory } from "./runs.svelte";
 import { TextSize } from "./textsize.svelte";
