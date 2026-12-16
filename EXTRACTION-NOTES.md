@@ -216,13 +216,22 @@ same names. Neither was taken from it: both are the owner's own, already here.
 
 The two bullets above on polling describe `none` as extracted. Since then:
 
-- **A tab holds one watch open for all its rooms,** `POST /collaboration/rooms/watch`.
+- **The watching tab holds one watch open for all its rooms,** `POST /collaboration/rooms/watch`.
   The backend answers it as soon as one of those rooms is written to, by a browser or
   by the keeper (the tutor's edits, a restored version), and the tab then reads that
   room. A room's version is counted in the backend's process and carries an epoch, so
-  a restart reads as a change. One watch per tab, not per room: a browser keeps about
-  six connections to a host. It waits up to 25 s holding no database connection, so
+  a restart reads as a change. It waits up to 25 s holding no database connection, so
   the admission gate waves it through as it does streams.
+- **One watch per browser, not per tab or per room.** Over HTTP/1.1, as the
+  development server speaks, a browser keeps six connections to a host for all its
+  tabs, and each tab's event stream holds one. With a watch per tab, three tabs of one
+  workspace held all six, and saves and reads queued behind them:
+  `e2e/browser/math-tools.mjs` (three tabs on one board) failed 8 of 23 checks under
+  `none`, every tab showing a reason the file didn't hold, and passed under `y-sweet`.
+  Now the tab holding the browser's Web Lock watches, the others poll as before, and
+  one of them takes the watch over when that tab closes. Two people are two browsers,
+  and each watches. Since then, math-tools under `none` passed 25 of 25 twice, where
+  before it failed both runs.
 - **The poll stays, slower.** While the watch answers, each room reads every 20 s, for
   anything missed. When it fails (a backend without the route), every room reads at
   once and then every 2 s, as before.
@@ -530,6 +539,7 @@ caught it; it fails without the fix often but not always.
 | `e2e/browser/usage.mjs` looked for a list of workspaces by name, which the app doesn't have, and for file names as text, which the tree doesn't render as one piece | yes, the source's copy is the same |
 | `e2e/browser/usage.mjs` waited after a reload for the network to go quiet, which a workspace's open stream never lets it do | yes, the source's copy is the same |
 | A beat track's name lost its caret when somebody else moved the track while it was being typed in, so the next keys went in front of the name: the field was emptied for the moment the track was missing from the text. It shows when the move reaches the other tab in two parts, as it does over `y-sweet` (`beat.mjs` failed three runs in four) | the code is the source's; not checked under Liveblocks |
+| The development Y-Sweet, which checks no key, was published on every interface, so anyone on the same network could read and write its rooms. It listens on localhost now | no, the extraction's own |
 | `./dev.sh down` left Y-Sweet running after a stack started with `COLLABORATION=y-sweet`: compose leaves alone the services of a profile it isn't told about | no, the extraction's own |
 | The dev database's default folder, `backend/docker/.local_db/`, wasn't ignored, so `git add -A` after a quick start could take in a database of whatever was typed into the app | yes: no `.gitignore` in the source names it |
 | `e2e/browser/collab-host.mjs` left straight wires out of its view of a circuit (a box zero pixels high counts as hidden), clicked parts off their line once readings were shown, dragged parts from a grid dot (which draws a new part), and read the board before any tab had opened it, so its stop report flagged files nobody had touched | yes, the source's copy is the same |
