@@ -86,7 +86,21 @@ class Carry:
     """Where the file stands now."""
 
 
-Plan = Union[Settled, Seed, Rebase, Carry]
+@dataclass(frozen=True)
+class Replace:
+    """A room this host never filled that holds text already: brought to the
+    file's text by a diff, never seeded on top.
+
+    Left by a service used before on this database (switched away from and
+    back, after `generation.py` reset), or by a host that lost its table of
+    rooms. Seeded, it would say both its own text and the file's.
+    """
+
+    text: str
+    version: str
+
+
+Plan = Union[Settled, Seed, Rebase, Carry, Replace]
 """What a room needs, as `plan` decides it."""
 
 
@@ -118,9 +132,14 @@ def already_says_it(room: Standing, file: Held) -> bool:
 
 def plan(room: Standing, file: Held) -> Plan:
     """What `room` needs to say what `file` says, asked in this order:
-    `Seed`, `Settled`, `Rebase`, else `Carry`."""
+    `Seed` (or, for an unseeded room that holds text, `Rebase` or
+    `Replace`), `Settled`, `Rebase`, else `Carry`."""
     if unseeded(room):
-        return Seed(text=file.text, version=file.version)
+        if not room.text:
+            return Seed(text=file.text, version=file.version)
+        if already_says_it(room, file):
+            return Rebase(version=file.version)
+        return Replace(text=file.text, version=file.version)
     if standing_where_the_file_stands(room, file):
         return Settled()
     if already_says_it(room, file):

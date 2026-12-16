@@ -184,6 +184,30 @@ async def _opened(keeper: Keeper, room: _Room, file: _File) -> None:
     assert room.text() == "print(1)\n"
 
 
+async def test_a_room_left_from_before_says_the_file_once() -> None:
+    """The service still holds a room this host has forgotten -- the database
+    switched to another service and back, with its rooms reset. Opening the
+    file brings that room to the file's text, rather than putting the file's
+    text in after what it held."""
+    keeper, room, file = _keeper()
+    room.type("# left from before\nprint(0)\n")
+    file.store("v1", "print(1)\n")
+
+    assert await keeper.ensure(ENTRY) == "v1"
+    assert room.text() == "print(1)\n"
+
+
+async def test_a_room_left_from_before_that_already_says_the_file_is_sent_nothing() -> None:
+    keeper, room, file = _keeper()
+    room.type("print(1)\n")
+    file.store("v1", "print(1)\n")
+
+    before = room.sent
+    assert await keeper.ensure(ENTRY) == "v1"
+    assert room.sent == before
+    assert room.text() == "print(1)\n"
+
+
 async def test_a_room_that_wrote_is_settled_where_it_stands() -> None:
     keeper, room, file = _keeper()
     await _opened(keeper, room, file)

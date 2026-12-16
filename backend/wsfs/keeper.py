@@ -26,6 +26,7 @@ from .rooms import (
     Held,
     Plan,
     Rebase,
+    Replace,
     Seed,
     Settled,
     carried,
@@ -252,7 +253,20 @@ class Keeper:
             return
         if isinstance(wanted, Rebase):
             return  # the room already says it; only this host had to be told
+        if isinstance(wanted, Replace):
+            await self._replace(entry, wanted)
+            return
         await self._carry(entry, wanted)
+
+    async def _replace(self, entry: str, wanted: Replace) -> None:
+        """The room's own text, whatever it is, taken to the file's by a
+        diff against the room as it stands now."""
+        live = await self._collaboration.document(entry)
+        held = standing_of(live, None).text
+        _log.warning("room %s: held text this host never put there; replaced with the file's", entry)
+        update = self._closing(live, Change(before=held, after=wanted.text))
+        if update is not None:
+            await self._collaboration.send(entry, update)
 
     async def _carry(self, entry: str, wanted: Carry) -> None:
         """Built on the room as it stands NOW, re-read rather than remembered.

@@ -96,7 +96,9 @@ On the production host, from the repository's root, with
 9. **Try it.** Open a file in two windows: its text appears once, and typing in
    one reaches the other. Everyone else reloads, or simply opens the app again.
 10. **Later, delete the old service's rooms.** Nothing reads them any more. Keep
-    them until you're sure you won't go back.
+    them until you're sure you won't go back. Going back (with another reset)
+    is safe: a file whose old room is still there is brought to the file's
+    text when it's next opened, not added to it.
 
 **To go back soon after,** before much has been saved: stop the backend, restore
 the backup

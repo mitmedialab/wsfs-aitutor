@@ -15,6 +15,7 @@ from wsfs.rooms import (
     Change,
     Held,
     Rebase,
+    Replace,
     Seed,
     Settled,
     Standing,
@@ -57,6 +58,15 @@ def test_the_room_of_an_empty_file_is_not_seeded_again():
     emptied = Standing(text="", base="v1")
     assert plan(emptied, Held(text="", version="v1")) == Settled()
     assert plan(emptied, Held(text="print(1)\n", version="v2")) == Carry(since="v1", version="v2")
+
+
+def test_a_room_this_host_never_filled_but_that_holds_text_is_not_seeded_on_top():
+    """A room the service kept from before (a switch away and back) is
+    rebased when it already says the file, and replaced when it says
+    anything else: seeding it would say both."""
+    file = Held(text="print(1)\n", version="v2")
+    assert plan(Standing(text="print(1)\n", base=None), file) == Rebase(version="v2")
+    assert plan(Standing(text="print(0)\n", base=None), file) == Replace(text="print(1)\n", version="v2")
 
 
 # -- carried ---------------------------------------------------------------------------

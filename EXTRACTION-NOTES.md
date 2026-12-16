@@ -200,6 +200,13 @@ same names. Neither was taken from it: both are the owner's own, already here.
   - A start under another service than the rooms are in is refused while there
     are rooms.
   - `COLLABORATION.md`, "Changing service", has the steps.
+  - **Going back to a service used before** left each file's old room there, and
+    the backend, having forgotten it, seeded the file's text on top: the file
+    said its text twice. Found switching `y-sweet`, `none`, Liveblocks, `y-sweet`
+    on one database. A room the backend never filled that holds text is now
+    rebased if it says the file, and otherwise brought to the file's text by a
+    diff (`Replace` in `wsfs/rooms.py`). Checked in Chromium with that sequence:
+    the file shows its text once, and the work typed under `none` is there.
   - Checked in Chromium, Liveblocks to `none`, one kept profile:
     - Starting under `none` without a reset was refused, with the message.
     - `check` read the room from Liveblocks and found nothing unsaved; `reset` then
