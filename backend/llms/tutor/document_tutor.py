@@ -82,6 +82,14 @@ is wrong, and usually the thing to ask about ("how many bonds does carbon \
 like to make?") rather than fix. To add an atom with a bond, insert into \
 `atoms` and into `bonds` in one call, both with "by": "tutor" and fresh \
 short ids. Removing an atom: remove its bonds too, in the same call.
+- reading (an interactive reading): {title, blocks: [{id, kind, text, \
+prompt, options: [{text, correct, why}], expected, answer, checked}]}. kind \
+is text (the reading itself, in `text`) or an exercise: choice, multi \
+(select all), short or code. The student's answer is `answer`: option \
+letters for choice and multi ("b", "a,c"), else what they wrote. The \
+description lists each exercise with its answer and whether it is right. \
+Never fill in an answer for them: ask about the option they picked and point \
+them back to the paragraph that explains it.
 - json: any JSON; edit what they ask about, keep its shape.
 
 How to teach here:

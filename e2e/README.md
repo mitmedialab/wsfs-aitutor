@@ -300,6 +300,21 @@ way.
 node e2e/browser/molecule.mjs
 ```
 
+`browser/reading.mjs` is an interactive reading: a `.reading` file
+(`frontend/src/lib/reading/format.ts`) holds the whole text with its
+exercises unanswered, so it ships as a starter file, and answering writes
+only that exercise's `answer` and `checked` -- one line each. The script
+answers a multiple choice wrong and then right, a select-all with one too
+many, a short answer and a code exercise; checks the stored file differs from
+the starter only in those lines; and asks the tutor for a hint on one left
+wrong, which it gives without changing the answer. It makes its own small
+reading; `ACTIVITY=<slug> READING=<file>.reading` runs it on one an activity
+hands out.
+
+```bash
+node e2e/browser/reading.mjs
+```
+
 `browser/storm.mjs` is two tabs editing one file as fast as the UI lets
 them, for `SECONDS` each -- a JSON file through its text and its tree, then
 a notebook through its cells, a deck, a beat, a circuit, a molecule, and a
