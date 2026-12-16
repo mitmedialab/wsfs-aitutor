@@ -18,9 +18,10 @@ import { CardsView, isDeck } from "../cards";
 import { BeatView, isBeat } from "../beat";
 import { CircuitView, isCircuit } from "../circuit";
 import { MoleculeView, isMolecule } from "../molecule";
+import { ReadingView, isReading } from "../reading";
 
 /** The editors a file can open in other than Monaco, one per format in {@link VIEWS}. */
-export type ViewName = "board" | "notebook" | "deck" | "beat" | "circuit" | "molecule";
+export type ViewName = "board" | "notebook" | "deck" | "beat" | "circuit" | "molecule" | "reading";
 
 /** What an editor of a document's JSON text is given by `FileView`. */
 export type EditorProps = {
@@ -60,6 +61,7 @@ export const VIEWS: readonly DocumentView[] = [
   { name: "beat", matches: isBeat, editor: BeatView },
   { name: "circuit", matches: isCircuit, editor: CircuitView },
   { name: "molecule", matches: isMolecule, editor: MoleculeView },
+  { name: "reading", matches: isReading, editor: ReadingView },
 ];
 
 /** The row this file opens in, or `undefined` for text. */
@@ -93,6 +95,8 @@ declare namespace chosenView {
       [args: [path: "water.molecule"], expected: { view: "molecule"; tree: null }],
       [args: [path: "WATER.MOLECULE"], expected: { view: "molecule"; tree: null }],
       [args: [path: "Water.Molecule"], expected: { view: "molecule"; tree: null }],
+      [args: [path: "unit-1.reading"], expected: { view: "reading"; tree: null }],
+      [args: [path: "UNIT-1.READING"], expected: { view: "reading"; tree: null }],
       [args: [path: "analysis.ipynb"], expected: { view: "notebook"; tree: null }],
       [args: [path: "ANALYSIS.IPYNB"], expected: { view: "notebook"; tree: null }],
       [args: [path: "Analysis.Ipynb"], expected: { view: "notebook"; tree: null }],

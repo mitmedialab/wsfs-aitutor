@@ -32,7 +32,7 @@ export const finish = () => {
  * A fresh user, enrolled, with `tabs` tabs in their workspace, and the
  * means to make and read files as the app does.
  */
-export const session = async (prefix, { tabs = 2, browser } = {}) => {
+export const session = async (prefix, { tabs = 2, browser, activity = "week-1-python" } = {}) => {
   browser ??= await launch();
   const stamp = Date.now().toString(36);
   const email = process.env.EMAIL ?? `${prefix}-${stamp}@example.edu`;
@@ -70,7 +70,7 @@ export const session = async (prefix, { tabs = 2, browser } = {}) => {
   const errors = [];
   const pages = [];
   for (let n = 0; n < tabs; n++) {
-    const page = await enter(context, { email, activity: "week-1-python" });
+    const page = await enter(context, { email, activity });
     const name = String.fromCharCode(65 + n);
     page.on("pageerror", (error) => errors.push(`${name}: ${error.message}`));
     pages.push(page);
