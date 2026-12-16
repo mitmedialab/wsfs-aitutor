@@ -39,20 +39,17 @@ async def create_user(
     claims: TokenClaimsDependency,
 ) -> CreateUser.Response:
     """The user with this email, made if there is none. Platform admins only.
-
-    The lookup is by the email exactly as given, while a new user is stored
-    lowercased: an email with capitals in it makes its user the first time
-    and fails the second. See
-    `test_creating_a_user_twice_with_capitals_finds_the_first`.
+    Emails are stored lowercased, and found whatever their case.
 
     An agent signed in as an admin may make users, but not say who is a
     platform admin: that would let it make an account that keeps an admin's
     reach after its own token is revoked."""
     if request.platform_admin is not None:
         await refuse_agent_sessions(http, claims)
+    email = request.email.lower()
     user = await User(
-        email=request.email.lower(), platform_admin=bool(request.platform_admin)
-    ).get_or_create(db, lambda cls: cls.email == request.email)
+        email=email, platform_admin=bool(request.platform_admin)
+    ).get_or_create(db, lambda cls: cls.email == email)
     user_id = user.id
     if request.platform_admin is not None and user.platform_admin != request.platform_admin:
         user.platform_admin = request.platform_admin

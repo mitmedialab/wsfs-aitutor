@@ -11,7 +11,6 @@ from database.sqlmodel_utils.management import create_tables_for_models
 from utils.base58 import encode_uuid
 
 from fastapi import status
-from pytest import mark
 from sqlmodel import select
 
 from uuid import uuid4
@@ -51,11 +50,6 @@ async def test_making_a_user_that_exists_answers_the_one_there_is(
     assert first.json() == second.json()
 
 
-@mark.xfail(
-    strict=True,
-    reason="create_user looks the user up by the email as given but stores it "
-    "lowercased, so the second request misses and its insert hits the unique email",
-)
 async def test_creating_a_user_twice_with_capitals_finds_the_first(
     test_client: TestClient,
     test_session: TestSession,
