@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Give an entry a new name, if its name is still `name_version`.
+ */
 export type Rename = {
     transaction: string;
     id: string;

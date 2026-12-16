@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { Seen } from './Seen';
+/**
+ * Delete an entry, if it is still the one `seen` describes.
+ */
 export type Delete = {
     transaction: string;
     id: string;

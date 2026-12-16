@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * An activity in a list.
+ */
 export type CourseEventEntry = {
     id: string;
     name: string;

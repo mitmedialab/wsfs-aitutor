@@ -89,6 +89,11 @@ import { request as __request } from '../core/request';
 export class DefaultService {
     /**
      * Get Access Token
+     * A new access token for the browser's refresh cookie, and the cookie
+     * renewed for another week.
+     *
+     * 401 with no cookie, an expired or unreadable one, or one a logout has
+     * ended (the reason is logged: see `routes/__tests__/auth.py`).
      * @returns routes__auth__AccessToken__Response Successful Response
      * @throws ApiError
      */
@@ -110,6 +115,10 @@ export class DefaultService {
     }
     /**
      * Login Oidc
+     * Begin signing in with the deployment's own OpenID Connect provider.
+     *
+     * `route` (base64url) is where to land afterwards. 404 unless the provider
+     * is configured.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -134,6 +143,12 @@ export class DefaultService {
     }
     /**
      * Oidc Callback
+     * Where the OpenID Connect provider sends the browser back: sets the
+     * refresh cookie and redirects on.
+     *
+     * The id token is checked against the provider's published keys, issuer
+     * and this client. 400 for a state that is not this browser's, or an email
+     * with no account here. See `routes/__tests__/oidc.py`.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -155,6 +170,9 @@ export class DefaultService {
     }
     /**
      * Login Microsoft
+     * Begin signing in with Microsoft. `route` (base64url) is where to land
+     * afterwards. 404 unless `MICROSOFT_CLIENT_ID` and `MICROSOFT_TENANT_ID`
+     * are set.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -179,6 +197,14 @@ export class DefaultService {
     }
     /**
      * Microsoft Callback
+     * Where Microsoft sends the browser back: sets the refresh cookie and
+     * redirects on. 400 for a state that is not this browser's, or an email
+     * with no account here.
+     *
+     * The ID token must be RS256, signed by one of Microsoft's keys, for this
+     * client, and issued by the configured tenant (`microsoft_tenant`); anything
+     * else is refused, whatever the token's own header says. See
+     * `routes/__tests__/microsoft.py`.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -200,6 +226,8 @@ export class DefaultService {
     }
     /**
      * Login Github
+     * Begin signing in with GitHub. `route` (base64url) is where to land
+     * afterwards. 404 unless `GITHUB_CLIENT_ID` is set.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -224,6 +252,12 @@ export class DefaultService {
     }
     /**
      * Github Callback
+     * Where GitHub sends the browser back: sets the refresh cookie and
+     * redirects on. The account is the one with the user's primary email on
+     * GitHub, and only once GitHub has verified it: an address anybody may add
+     * to their GitHub account unverified names nobody here. 400 for a state
+     * that is not this browser's, no verified primary email, or an email with
+     * no account here. See `routes/__tests__/github.py`.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -283,6 +317,12 @@ export class DefaultService {
     }
     /**
      * Agent Login
+     * Sign in as the account `X-Agent-Email` names, with the agent token in
+     * `Authorization: Agent <token>`. Answers an access token, and leaves no
+     * refresh cookie.
+     *
+     * 404 unless the deployment sets `AGENT_LOGIN=1`. Every refusal is the same
+     * 401; the log says which it was. See the module's docstring.
      * @returns routes__auth__AccessToken__Response Successful Response
      * @throws ApiError
      */
@@ -386,6 +426,7 @@ export class DefaultService {
     }
     /**
      * Create Course
+     * A course of this name, made unless there is one. Platform admins only.
      * @returns routes__admin__course__CreateCourse__Response Successful Response
      * @throws ApiError
      */
@@ -434,6 +475,7 @@ export class DefaultService {
     }
     /**
      * Get Course Events For Course
+     * A course's activities, every one marked available, whatever its date.
      * @returns CourseEventEntry Successful Response
      * @throws ApiError
      */
@@ -458,6 +500,8 @@ export class DefaultService {
     }
     /**
      * Create Course Event
+     * A new activity in a course, with a slug made from its name (see
+     * `assign_slug`). Answers `CreateCourseEvent.Response`.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -515,6 +559,9 @@ export class DefaultService {
     }
     /**
      * Associate Course Event
+     * Show one activity's work beside another's. Associating twice is
+     * harmless. The caller must administer both activities' courses.
+     * Answers `AssociateCourseEvent.Response`.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -540,6 +587,8 @@ export class DefaultService {
     }
     /**
      * Get Associations
+     * The activities whose work is shown beside this one's. Answers
+     * `GetCourseEventAssociations.Response`.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -564,6 +613,7 @@ export class DefaultService {
     }
     /**
      * Set Course Event Description
+     * Replace an activity's description. 404 if there is no such activity.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -589,6 +639,8 @@ export class DefaultService {
     }
     /**
      * Get Workspace Config Schema
+     * `WorkspaceConfig`'s JSON schema, which the admin page draws its form
+     * from. Asks for no sign-in.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -600,6 +652,7 @@ export class DefaultService {
     }
     /**
      * Get Workspace Config
+     * An activity's settings, or the defaults when none are set.
      * @returns WorkspaceConfig Successful Response
      * @throws ApiError
      */
@@ -624,6 +677,8 @@ export class DefaultService {
     }
     /**
      * Set Workspace Config
+     * Replace an activity's settings, and answer them as stored. 404 if
+     * there is no such activity; 500 if what reads back is not what was sent.
      * @returns WorkspaceConfig Successful Response
      * @throws ApiError
      */
@@ -649,6 +704,12 @@ export class DefaultService {
     }
     /**
      * Add Course Event Block
+     * Hide an activity from one role in its course, or from one user; or
+     * lift such a block. Hiding is from the list `/course-event/all` gives.
+     * 422 for a role block that names no course role.
+     *
+     * Nothing makes a block unique: adding one twice stores two, and lifting
+     * it then fails (500). Lifting one that isn't there does nothing.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -674,6 +735,8 @@ export class DefaultService {
     }
     /**
      * Get Course Event Details To Update
+     * An activity's name, description and peer-to-peer setting, to edit.
+     * 404 if there is no such activity.
      * @returns UpdatableCourseEventDetails Successful Response
      * @throws ApiError
      */
@@ -698,6 +761,8 @@ export class DefaultService {
     }
     /**
      * Update Course Event
+     * Replace an activity's name, description and peer-to-peer setting. Its
+     * slug stays. 404 if there is no such activity.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -723,6 +788,11 @@ export class DefaultService {
     }
     /**
      * Batch Course Event Block
+     * Block, or unblock, the users with these emails from an activity.
+     *
+     * Best effort, one user at a time: a failure for one is printed and the
+     * rest carry on. Adding a block a user already has stores a second, and
+     * removing then fails for that user, silently. Answers nothing.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -748,6 +818,7 @@ export class DefaultService {
     }
     /**
      * Get Course Event Slug
+     * An activity's slug, or null if it has none.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -772,6 +843,9 @@ export class DefaultService {
     }
     /**
      * Set Course Event Slug
+     * Give an activity this slug, replacing any it had. Links made with the
+     * old slug stop working. 400 if any activity already has it, this one
+     * included. Answers `{"status": "ok"}`.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -799,7 +873,8 @@ export class DefaultService {
     }
     /**
      * Create User
-     * The user with this email, made if there is none.
+     * The user with this email, made if there is none. Platform admins only.
+     * Emails are stored lowercased, and found whatever their case.
      *
      * An agent signed in as an admin may make users, but not say who is a
      * platform admin: that would let it make an account that keeps an admin's
@@ -829,6 +904,8 @@ export class DefaultService {
     }
     /**
      * Enroll User
+     * Enrol a user in a course with a role, or change the role they have
+     * there. Platform admins only.
      * @returns routes__admin__user__EnrollUser__Response Successful Response
      * @throws ApiError
      */
@@ -854,6 +931,9 @@ export class DefaultService {
     }
     /**
      * Drop User
+     * Take a user out of a course; the answer names the enrolment that went.
+     * Their workspaces stay. 404 if they were not enrolled. Platform admins
+     * only.
      * @returns routes__admin__user__EnrollUser__Response Successful Response
      * @throws ApiError
      */
@@ -879,6 +959,8 @@ export class DefaultService {
     }
     /**
      * Get User Id
+     * The encoded id of the user with exactly this email (no lowercasing).
+     * 404 if there is none. Platform admins only.
      * @returns string Successful Response
      * @throws ApiError
      */
@@ -903,6 +985,9 @@ export class DefaultService {
     }
     /**
      * Populate Starter Files
+     * Make an activity's starter files exactly these: create, update and
+     * delete to match. Workspaces already made keep the files they started
+     * with. 403 unless the caller administers the activity's course.
      * @returns routes__admin__file_system__SetStarterFiles__Response Successful Response
      * @throws ApiError
      */
@@ -928,6 +1013,8 @@ export class DefaultService {
     }
     /**
      * Get Starter Files
+     * An activity's starter files, by path. 403 unless the caller
+     * administers the activity's course.
      * @returns routes__admin__file_system__SetStarterFiles__Entry Successful Response
      * @throws ApiError
      */
@@ -952,6 +1039,7 @@ export class DefaultService {
     }
     /**
      * Agent Tokens
+     * Every agent token ever issued, revoked and expired ones too.
      * @returns AgentTokens Successful Response
      * @throws ApiError
      */
@@ -973,6 +1061,7 @@ export class DefaultService {
     }
     /**
      * Issue Agent Token
+     * A new agent token, shown in this answer and never again.
      * @returns IssuedAgentToken Successful Response
      * @throws ApiError
      */
@@ -1025,6 +1114,8 @@ export class DefaultService {
     }
     /**
      * Overview
+     * Everything the LTI panel shows: this tool's addresses, the platforms
+     * registered, and the LMS courses that have launched it.
      * @returns LtiOverview Successful Response
      * @throws ApiError
      */
@@ -1046,7 +1137,10 @@ export class DefaultService {
     }
     /**
      * Save Platform
-     * Register a platform, or change one (with `id`).
+     * Register a platform, or change one (with `id`); answers it with its id.
+     *
+     * 409 if another platform has the same issuer and client id, or if this
+     * one's would change after people or courses have launched from it.
      * @returns LtiPlatformEntry Successful Response
      * @throws ApiError
      */
@@ -1137,6 +1231,10 @@ export class DefaultService {
     /**
      * Call Token
      * What the browser needs to join the call of `workspace` (its encoded id).
+     *
+     * 404 when calls are not configured. 403 unless the caller is subscribed
+     * to the workspace (an id that does not decode counts as not), and 403 if
+     * it is not shared yet.
      * @returns CallToken Successful Response
      * @throws ApiError
      */
@@ -1185,6 +1283,10 @@ export class DefaultService {
     }
     /**
      * Get Course Event Description
+     * An activity's description, by its encoded id, for the admin panels.
+     *
+     * 403 unless the caller administers its course (`roles.require_event`); a
+     * student reads it in `/workspace/default`'s answer. 404 if there is none.
      * @returns string Successful Response
      * @throws ApiError
      */
@@ -1209,6 +1311,9 @@ export class DefaultService {
     }
     /**
      * Collaboration Token
+     * Which service this deployment uses and, with `room` (an entry's id),
+     * what the browser needs to join that room. 403 unless the room is an
+     * entry in a workspace the caller is in.
      * @returns CollaborationToken Successful Response
      * @throws ApiError
      */
@@ -1322,6 +1427,10 @@ export class DefaultService {
     }
     /**
      * Get
+     * The Desmos API script, with the deployment's key.
+     *
+     * 404 when `DESMOS_API_KEY` is unset; 502 when desmos.com could not be
+     * reached in `TRIES` attempts. Fetched once per process and kept.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -1333,6 +1442,8 @@ export class DefaultService {
     }
     /**
      * Get Info
+     * Who is signed in. 400 if their account no longer exists, though their
+     * access token still stands.
      * @returns routes__user__UserInfo__Response Successful Response
      * @throws ApiError
      */
@@ -1354,6 +1465,9 @@ export class DefaultService {
     }
     /**
      * Get Workspace
+     * A workspace the caller is subscribed to.
+     *
+     * 403 if they are not, or if it does not exist: the two are not told apart.
      * @returns routes__workspace__endpoints__GetWorkspace__Response Successful Response
      * @throws ApiError
      */
@@ -1378,6 +1492,12 @@ export class DefaultService {
     }
     /**
      * Create Workspace
+     * A new workspace for the caller in an activity, and their subscription to it.
+     *
+     * 403 unless they may open the activity (`roles.require_may_open`: enrolled,
+     * not blocked, and for a student, once its date has passed). Nothing stops
+     * a second workspace in the same activity; `/workspace/default` opens the
+     * first it finds.
      * @returns routes__workspace__endpoints__CreateWorkspace__Response Successful Response
      * @throws ApiError
      */
@@ -1403,6 +1523,16 @@ export class DefaultService {
     }
     /**
      * Subscribe To Workspace
+     * Join somebody else's shared workspace. Joining twice is harmless.
+     *
+     * Refused with 400 when the workspace is the caller's own or is not shared,
+     * and when a student would join another student's workspace in an activity
+     * that is not peer-to-peer. "Student" is relative to the workspace's course
+     * (`routes.roles.is_student_in`): staff there, and platform admins, may
+     * join any shared workspace in it. 404 if there is no such workspace.
+     *
+     * Enrolment in the course is not checked: whoever has a shared link may
+     * join, within those rules. See `test_who_may_join_a_shared_workspace`.
      * @returns routes__workspace__endpoints__SubscribeToWorkspace__Response Successful Response
      * @throws ApiError
      */
@@ -1428,6 +1558,9 @@ export class DefaultService {
     }
     /**
      * Share Workspace
+     * Share a workspace, so others may join it with `/workspace/subscribe`.
+     * Sharing is never undone. 403 unless the caller owns it, as for
+     * `/workspace/set-readonly`; 404 if there is no such workspace.
      * @returns void
      * @throws ApiError
      */
@@ -1454,6 +1587,10 @@ export class DefaultService {
     /**
      * Get Course Event Default
      * This user's workspace for a course event, making one if they have none.
+     *
+     * 403 unless they may open the activity (`roles.require_may_open`), even
+     * when they already have a workspace there: a block or a later date holds
+     * for a workspace made before it.
      *
      * `model` forces which model answers here, instead of the configured one,
      * and the response carries THAT model's thinking levels back with it.
@@ -1494,7 +1631,12 @@ export class DefaultService {
     }
     /**
      * Get Course Event Default For Owner
-     * Access the default workspace of another user you subscribed to.
+     * `owner`'s workspace in an activity, joined if the caller is not in it yet.
+     *
+     * `owner` is an encoded user id; when it is the caller's own, this is
+     * `/workspace/default`. Otherwise the caller joins the owner's workspace by
+     * the rules of `/workspace/subscribe`, which may refuse (400). 404 if the
+     * owner has no workspace in the activity.
      *
      * `model` forces which model answers, exactly as it does on the route above
      * -- and it is handed on to both of the calls below, so that looking at
@@ -1529,6 +1671,8 @@ export class DefaultService {
     }
     /**
      * Set Workspace Readonly
+     * Make a workspace's files read-only, or writable again, for everybody
+     * but its owner. 403 unless the caller owns it; 404 if there is none.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -1554,7 +1698,8 @@ export class DefaultService {
     }
     /**
      * Get Subscribed Workspaces
-     * Every workspace this user may move to from here.
+     * Every workspace this user may move to from here: their own and those
+     * they have joined. A workspace whose activity has no slug is left out.
      * @returns routes__workspace__endpoints__Subscribed__Response Successful Response
      * @throws ApiError
      */
@@ -2315,6 +2460,8 @@ export class DefaultService {
     }
     /**
      * Development Login
+     * A refresh token for `email`, made a user if new, in the body. For
+     * scripts; a browser wants `/dev/session`.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -2380,6 +2527,8 @@ export class DefaultService {
     }
     /**
      * Code
+     * Answer with `status_code`: a message for 2xx and 3xx, an error for
+     * anything else. For trying how the client handles each.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -2401,8 +2550,10 @@ export class DefaultService {
     }
     /**
      * Db
-     * Returns HTML displaying the table name of the model and all its entries.
-     * Optionally filters by a specific column value.
+     * An HTML table of every row of `model` (a class name in
+     * `database.models.all`), optionally only those whose `column` contains
+     * `value`, case-insensitively. Cells are cut at 100 characters unless
+     * `full`. Values are not escaped.
      * @returns string Successful Response
      * @throws ApiError
      */

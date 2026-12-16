@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * An agent token as the admin page lists it: never the token itself.
+ */
 export type AgentTokenEntry = {
     id: string;
     name: string;

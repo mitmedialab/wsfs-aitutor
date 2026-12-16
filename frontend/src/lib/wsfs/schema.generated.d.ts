@@ -654,7 +654,10 @@ export interface components {
             /** Executions */
             executions?: string[];
         };
-        /** BinaryBody */
+        /**
+         * BinaryBody
+         * @description A file's content as a blob, uploaded first and named by its hash.
+         */
         BinaryBody: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -711,7 +714,12 @@ export interface components {
             /** Transactions */
             transactions: string[];
         };
-        /** Create */
+        /**
+         * Create
+         * @description Make a file or a folder, with the id the client minted for it.
+         *
+         *     The transaction is also the new entry's first version of every property.
+         */
         Create: {
             /**
              * Transaction
@@ -738,7 +746,10 @@ export interface components {
             /** Content */
             content: (components["schemas"]["TextBody"] | components["schemas"]["BinaryBody"]) | null;
         };
-        /** Delete */
+        /**
+         * Delete
+         * @description Delete an entry, if it is still the one `seen` describes.
+         */
         Delete: {
             /**
              * Transaction
@@ -801,6 +812,7 @@ export interface components {
         };
         /**
          * Event
+         * @description What changed, in a stream event: which property of an entry.
          * @enum {string}
          */
         Event: "create" | "name" | "parent" | "move" | "delete" | "write";
@@ -907,6 +919,7 @@ export interface components {
         };
         /**
          * Kind
+         * @description What a file's content is: text, or the bytes of a blob.
          * @enum {string}
          */
         Kind: "text" | "binary";
@@ -1117,7 +1130,10 @@ export interface components {
             /** Version */
             version?: string | null;
         };
-        /** Rename */
+        /**
+         * Rename
+         * @description Give an entry a new name, if its name is still `name_version`.
+         */
         Rename: {
             /**
              * Transaction
@@ -1144,7 +1160,11 @@ export interface components {
              */
             name_version: string;
         };
-        /** Reparent */
+        /**
+         * Reparent
+         * @description Put an entry in another folder (None: the workspace's top level), if
+         *     its parent is still `parent_version`.
+         */
         Reparent: {
             /**
              * Transaction
@@ -1397,7 +1417,10 @@ export interface components {
             user?: string | null;
             at: components["schemas"]["Occurrence"];
         };
-        /** TextBody */
+        /**
+         * TextBody
+         * @description A file's content as text.
+         */
         TextBody: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -1525,7 +1548,10 @@ export interface components {
             /** Content Version */
             content_version?: string | null;
         };
-        /** Write */
+        /**
+         * Write
+         * @description Store new content for a file, if its content is still `content_version`.
+         */
         Write: {
             /**
              * Transaction

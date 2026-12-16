@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A course in an LMS that has launched this tool (`LtiContext`).
+ */
 export type LtiContextEntry = {
     id: string;
     platform_id: string;

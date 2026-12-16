@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Which service carries rooms here, and what its browser client needs.
+ */
 export type CollaborationToken = {
     provider: 'none' | 'y-sweet' | 'liveblocks';
     token?: (string | null);

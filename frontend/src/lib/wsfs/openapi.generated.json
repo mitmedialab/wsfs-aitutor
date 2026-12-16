@@ -1479,7 +1479,8 @@
           "size",
           "mime"
         ],
-        "title": "BinaryBody"
+        "title": "BinaryBody",
+        "description": "A file's content as a blob, uploaded first and named by its hash."
       },
       "BoardShown": {
         "properties": {
@@ -1636,7 +1637,8 @@
           "name",
           "content"
         ],
-        "title": "Create"
+        "title": "Create",
+        "description": "Make a file or a folder, with the id the client minted for it.\n\nThe transaction is also the new entry's first version of every property."
       },
       "Delete": {
         "properties": {
@@ -1679,7 +1681,8 @@
           "id",
           "seen"
         ],
-        "title": "Delete"
+        "title": "Delete",
+        "description": "Delete an entry, if it is still the one `seen` describes."
       },
       "DocumentShown": {
         "properties": {
@@ -1746,7 +1749,8 @@
           "delete",
           "write"
         ],
-        "title": "Event"
+        "title": "Event",
+        "description": "What changed, in a stream event: which property of an entry."
       },
       "Execute": {
         "properties": {
@@ -1993,7 +1997,8 @@
           "text",
           "binary"
         ],
-        "title": "Kind"
+        "title": "Kind",
+        "description": "What a file's content is: text, or the bytes of a blob."
       },
       "Metadata": {
         "properties": {
@@ -2499,7 +2504,8 @@
           "name",
           "name_version"
         ],
-        "title": "Rename"
+        "title": "Rename",
+        "description": "Give an entry a new name, if its name is still `name_version`."
       },
       "Reparent": {
         "properties": {
@@ -2556,7 +2562,8 @@
           "id",
           "parent_version"
         ],
-        "title": "Reparent"
+        "title": "Reparent",
+        "description": "Put an entry in another folder (None: the workspace's top level), if\nits parent is still `parent_version`."
       },
       "RoomStanding": {
         "properties": {
@@ -2936,7 +2943,8 @@
         "required": [
           "content"
         ],
-        "title": "TextBody"
+        "title": "TextBody",
+        "description": "A file's content as text."
       },
       "ToolAnswer": {
         "properties": {
@@ -3343,7 +3351,8 @@
           "content_version",
           "content"
         ],
-        "title": "Write"
+        "title": "Write",
+        "description": "Store new content for a file, if its content is still `content_version`."
       }
     }
   }

@@ -5,6 +5,11 @@
 import type { BinaryBody } from './BinaryBody';
 import type { TextBody } from './TextBody';
 import type { Type } from './Type';
+/**
+ * Make a file or a folder, with the id the client minted for it.
+ *
+ * The transaction is also the new entry's first version of every property.
+ */
 export type Create = {
     transaction: string;
     id: string;

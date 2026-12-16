@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { BinaryBody } from './BinaryBody';
 import type { TextBody } from './TextBody';
+/**
+ * Store new content for a file, if its content is still `content_version`.
+ */
 export type Write = {
     transaction: string;
     id: string;

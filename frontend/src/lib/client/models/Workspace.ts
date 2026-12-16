@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * One workspace the caller is in.
+ */
 export type Workspace = {
     owner_email: string;
     is_owner: boolean;

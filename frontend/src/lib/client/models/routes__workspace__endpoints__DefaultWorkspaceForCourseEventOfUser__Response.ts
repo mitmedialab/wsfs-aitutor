@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { routes__workspace__endpoints__GetWorkspace__Response } from './routes__workspace__endpoints__GetWorkspace__Response';
 import type { StarterFile } from './StarterFile';
+/**
+ * `/workspace/default`'s answer, for somebody else's workspace.
+ */
 export type routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response = {
     workspace_id: string;
     raw_workspace_id: string;
