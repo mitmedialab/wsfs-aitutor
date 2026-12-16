@@ -93,7 +93,10 @@ only the course and activity panels, sees only their course, and is refused
 the other course's activities. An activity dated next week is open to them and
 waits for students. They can follow a student's share link in an activity that
 isn't peer-to-peer, and a classmate following the same link is turned away.
-The student gets no admin page.
+The student gets no admin page. Somebody on the staff of both courses has both
+in their course picker. Opened without an activity, the workspace page lists
+the instructor's two courses, with their role in each and "Manage" only where
+they teach, and its activity link opens the workspace.
 
 ```bash
 node e2e/browser/course-roles.mjs

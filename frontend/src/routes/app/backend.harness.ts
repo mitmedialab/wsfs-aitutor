@@ -1,6 +1,7 @@
 /**
  * The backend, replaced where the generated client sits -- for the test
- * snippets of `ShareWorkspace.svelte` and `SubscribedWorkspaces.svelte`.
+ * snippets of `ShareWorkspace.svelte`, `SubscribedWorkspaces.svelte` and
+ * `OpenFromCoursePage.svelte`.
  * Imported by them as a type only, so it never reaches a build.
  *
  * `DefaultService` is a class of static methods and `request` reaches them by
@@ -126,3 +127,57 @@ export const textIn = (region: string): string =>
 
 export const text = (node: Element) =>
   (node.textContent ?? "").replace(/\s+/g, " ").trim();
+
+type Listed = {
+  id: string;
+  name: string;
+  role: "student" | "assistant" | "instructor";
+  administers: boolean;
+  activities: { id: string; name: string; iso_date: string; available: boolean; slug?: string | null }[];
+};
+
+/**
+ * Somebody who is a student in two courses, one with no activities yet, and
+ * teaches a third: what `OpenFromCoursePage` lists.
+ */
+export const ENROLLED: Listed[] = [
+  {
+    id: "COURSE-A",
+    name: "Intro to Programming",
+    role: "student",
+    administers: false,
+    activities: [
+      { id: "EV-1", name: "Week 1: Hello", iso_date: "2026-09-01T09:00:00+00:00", available: true, slug: "week-1" },
+      { id: "EV-2", name: "Week 2: Loops", iso_date: "2099-09-08T09:00:00+00:00", available: false, slug: "week-2" },
+    ],
+  },
+  {
+    id: "COURSE-A2",
+    name: "Data Science",
+    role: "student",
+    administers: false,
+    activities: [],
+  },
+  {
+    id: "COURSE-B",
+    name: "Linear Algebra",
+    role: "instructor",
+    administers: true,
+    activities: [
+      { id: "EV-3", name: "Lab 1", iso_date: "2099-09-02T09:00:00+00:00", available: true, slug: null },
+    ],
+  },
+];
+
+/**
+ * Stubs `GET /course-event/all`: answers `courses`, or fails when `courses`
+ * is `"fail"`. Returns how many times it was asked.
+ */
+export const stubCourses = (courses: Listed[] | "fail" = ENROLLED) => {
+  const asked = { count: 0 };
+  DefaultService.courseEventsAll = (() => {
+    asked.count++;
+    return courses === "fail" ? Promise.reject(new Error("nope")) : Promise.resolve({ courses });
+  }) as never;
+  return asked;
+};

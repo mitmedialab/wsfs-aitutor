@@ -13,7 +13,12 @@
  *   - a student of A shares a workspace in an activity that is NOT
  *     peer-to-peer: the instructor follows the link and gets in, a classmate
  *     following the same link is turned away;
- *   - and the student gets no admin page at all.
+ *   - and the student gets no admin page at all;
+ *   - somebody on the staff of both courses (instructor of A, assistant of
+ *     B) has both in their course picker;
+ *   - the instructor of A, opening the workspace page without an activity,
+ *     is shown both their courses, with their role in each, a way to manage
+ *     A only, and B's activity to open as a student.
  *
  * Needs `./dev.sh` running with the development seed (`backend/dev.py`), whose
  * admin@example.edu is a platform admin. Everybody else is made here, under
@@ -22,7 +27,7 @@
  *   node e2e/browser/course-roles.mjs
  *   SHOTS=/some/dir node e2e/browser/course-roles.mjs   # and keep screenshots
  */
-import { launch, signIn, openWorkspace } from "./lib.mjs";
+import { launch, signIn, openWorkspace, treeShown } from "./lib.mjs";
 import { APP, recording } from "./agent.mjs";
 
 const RUN = process.env.RUN ?? Date.now().toString(36);
@@ -34,6 +39,7 @@ const B = `Roles B ${RUN}`;
 const INSTRUCTOR = `instructor-${RUN}@example.edu`;
 const STUDENT = `student-${RUN}@example.edu`;
 const CLASSMATE = `classmate-${RUN}@example.edu`;
+const BOTH = `staff-of-both-${RUN}@example.edu`;
 
 /** What only a platform admin is offered (`frontend/.../admin/offered.ts`). */
 const PLATFORM_ONLY = ["AgentTokens", "BatchCreateEnrollUsers", "CreateCourse", "CreateUser", "EncodeDecode", "EnrollUser", "LtiSetup"];
@@ -158,9 +164,10 @@ try {
 
   await choosePanel(admin, "BatchCreateEnrollUsers");
   for (const [course, role, emails] of [
-    [A, "instructor", [INSTRUCTOR]],
+    [A, "instructor", [INSTRUCTOR, BOTH]],
     [A, "student", [STUDENT, CLASSMATE]],
     [B, "student", [INSTRUCTOR]],
+    [B, "assistant", [BOTH]],
   ]) {
     await choose(admin, coursePicker(admin), course);
     await admin.getByLabel("Role in the course").selectOption(role);
@@ -247,9 +254,49 @@ try {
   const forms = await instructor.getByRole("button", { name: "Execute" }).count();
   check(forms === 0, "a platform panel named in the address shows nothing to an instructor", forms);
 
+  // ---- Staff of both courses administer both. ----
+  const both = await as(BOTH);
+  await openAdmin(both);
+  await choosePanel(both, "CreateCourseEvent");
+  const bothPicks = await optionsOf(both, coursePicker(both));
+  check(
+    [...bothPicks].sort().join() === [A, B].sort().join(),
+    "somebody on the staff of two courses has both in their course picker",
+    bothPicks,
+  );
+  await shot(both, "staff-of-both");
+
+  // ---- Without an activity, the workspace page lists every course. ----
+  await instructor.goto(`${APP}/app/`, { waitUntil: "domcontentloaded", timeout: 90_000 });
+  await instructor.locator("[data-course-id]").first().waitFor({ timeout: 60_000 });
+  const listedCourses = await instructor.evaluate(() =>
+    [...document.querySelectorAll("[data-course-id]")].map((section) => ({
+      name: section.getAttribute("data-course"),
+      role: section.querySelector('[data-region="role"]')?.textContent?.trim(),
+      manage: Boolean(section.querySelector('[data-region="manage"]')),
+      open: [...section.querySelectorAll('[data-region="activity"]')].map((a) => a.textContent?.trim()),
+    })),
+  );
+  const listedA = listedCourses.find((course) => course.name === A);
+  const listedB = listedCourses.find((course) => course.name === B);
+  check(
+    listedA?.role === "Instructor" && listedA.manage && listedB?.role === "Student" && !listedB.manage,
+    "the workspace page lists both courses, with the role in each and Manage only where they teach",
+    listedCourses,
+  );
+  check(listedB?.open.includes(`B work ${RUN}`), "...and the activity they may open as a student", listedB);
+  await shot(instructor, "courses");
+  await Promise.all([
+    instructor.waitForURL((url) => url.searchParams.has("activity"), { timeout: 60_000 }),
+    instructor.locator(`[data-course="${B}"] [data-region="activity"]`).first().click(),
+  ]);
+  await treeShown(instructor);
+  check(true, "following it opens that activity's workspace");
+
   // ---- Who waits for an activity's date. ----
   const student = await as(STUDENT);
-  const seen = async (page) => (await api(page, "GET", "/course-event/all")).body.course_events_by_course[A] ?? [];
+  const seen = async (page) =>
+    (await api(page, "GET", "/course-event/all")).body.courses.find((course) => course.name === A)?.activities ?? [];
   const entry = (events, name) => events.find((e) => e.name === name);
   const byInstructor = await seen(instructor);
   const byStudent = await seen(student);

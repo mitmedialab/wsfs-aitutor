@@ -6,7 +6,8 @@
 
   - `activity`: the piece of coursework, by its slug or its course event's
     encoded id. Without one, the person is signed in and shown
-    `OpenFromCoursePage` instead of a workspace.
+    `OpenFromCoursePage`, which lists their courses' activities, instead of a
+    workspace.
   - `user`: the encoded id of the workspace's owner, for a workspace shared
     with this person (`GET /workspace/default/owner`). Without it, the page
     opens the person's own (`GET /workspace/default`), and offers to share it.
@@ -118,12 +119,6 @@
       executed = true;
     }, AWAIT_APPEARANCE_DELAY_MS);
   };
-
-  /**
-   * The course pages a person arriving without an activity is pointed to.
-   * See `OpenFromCoursePage`. Empty here: a deployment lists its own.
-   */
-  const COURSES: Course[] = [];
 </script>
 
 <script lang="ts">
@@ -160,7 +155,7 @@
   import type { Enter } from "$lib/workspace/room.svelte";
   import { collaboration } from "$lib/workspace/collaboration";
 
-  import OpenFromCoursePage, { type Course } from "./OpenFromCoursePage.svelte";
+  import OpenFromCoursePage from "./OpenFromCoursePage.svelte";
   import ShareWorkspace from "./ShareWorkspace.svelte";
   import { setDesmosAvailable, setDesmosScript } from "$lib/whiteboard/desmos";
   import SubscribedWorkspaces from "./SubscribedWorkspaces.svelte";
@@ -640,7 +635,7 @@
     actions={sharing || calling ? onTheRight : undefined}
   >
     {#if needsCoursePage}
-      <OpenFromCoursePage courses={COURSES} />
+      <OpenFromCoursePage />
     {:else if failure}
       <p class="text-destructive p-4 text-sm">{failure}</p>
     {:else if workspace && entering && system !== undefined && system !== null}

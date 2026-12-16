@@ -2,8 +2,8 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { CourseEventEntry } from './CourseEventEntry';
+import type { EnrolledCourse } from './EnrolledCourse';
 export type routes__course_event__GetAllCourseEvents__Response = {
-    course_events_by_course: Record<string, Array<CourseEventEntry>>;
+    courses: Array<EnrolledCourse>;
 };
 
