@@ -22,10 +22,14 @@ export const launch = async () =>
  * Sign in as `email` through the login page's development form, as a person
  * would: the form loads `/dev/session`, which sets the cookie and comes back.
  * Only a development backend shows that form.
+ *
+ * BACK TO THE SITE ROOT (`?route=` says so), not to the courses a sign-in
+ * lands on by itself: the caller goes on to wherever it is testing, and
+ * loading the whole workspace on the way there costs every script seconds.
  */
 export const signIn = async (context, email, app = APP) => {
   const page = await context.newPage();
-  await page.goto(`${app}/login`, { waitUntil: "networkidle", timeout: 90_000 });
+  await page.goto(`${app}/login?route=${Buffer.from("/").toString("base64url")}`, { waitUntil: "networkidle", timeout: 90_000 });
   await page.getByLabel("Any other email").fill(email);
   await Promise.all([
     page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 90_000 }),

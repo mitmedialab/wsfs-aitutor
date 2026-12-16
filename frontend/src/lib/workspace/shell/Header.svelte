@@ -1,8 +1,8 @@
 <!--
   @component
-  The strip above a workspace: the app's navigation on the left, the
+  The strip above a workspace: the host's `destinations` on the left, the
   workspace's title with its event and course in the middle, and the host's
-  `actions` beside the light/dark toggle on the right.
+  `actions`, the light/dark toggle and the host's `account` on the right.
 -->
 <script lang="ts">
   /**
@@ -14,12 +14,8 @@
    * exists for several events and the name alone does not say which.
    */
   import type { Snippet } from "svelte";
-  import CircleHelpIcon from "@lucide/svelte/icons/circle-help";
-  import { Button } from "../../components/ui/button";
   import { Separator } from "../../components/ui/separator";
-  import * as Tooltip from "../../components/ui/tooltip";
   import ModeToggle from "./ModeToggle.svelte";
-  import { navigation } from "./navigation";
   import type Self from "./Header.svelte";
   import type { Test } from "../../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "$lib/harness";
@@ -30,6 +26,7 @@
     course,
     destinations,
     actions,
+    account,
   }: {
     /** The workspace's own name. */
     title: string;
@@ -60,6 +57,11 @@
      * should have to carry.
      */
     actions?: Snippet;
+    /**
+     * Who is signed in, at the far right, where people look for it: the
+     * host's, since who is signed in is a backend's answer too.
+     */
+    account?: Snippet;
   } = $props();
 </script>
 
@@ -68,26 +70,6 @@
   data-region="header"
 >
   <nav class="flex items-center gap-1" aria-label="Workspace navigation">
-    {#each navigation as destination (destination.label)}
-      <Tooltip.Provider delayDuration={200}>
-        <Tooltip.Root>
-          <Tooltip.Trigger>
-            {#snippet child({ props })}
-              <Button
-                {...props}
-                variant="ghost"
-                size="icon-sm"
-                aria-label={destination.label}
-                onclick={destination.go}
-              >
-                <destination.icon />
-              </Button>
-            {/snippet}
-          </Tooltip.Trigger>
-          <Tooltip.Content side="bottom">{destination.label}</Tooltip.Content>
-        </Tooltip.Root>
-      </Tooltip.Provider>
-    {/each}
     {#if destinations}{@render destinations()}{/if}
   </nav>
 
@@ -99,14 +81,12 @@
   </div>
 
   <div class="flex items-center justify-end gap-1">
-    <!-- <Button variant="ghost" size="icon-sm" aria-label="Help">
-      <CircleHelpIcon />
-    </Button> -->
     {#if actions}
       {@render actions()}
       <Separator orientation="vertical" class="mx-1 h-5" />
     {/if}
     <ModeToggle />
+    {#if account}{@render account()}{/if}
   </div>
 </header>
 
