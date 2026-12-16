@@ -98,6 +98,7 @@
   class="my-2 w-full shrink-0 overflow-hidden rounded-md border"
   data-region="tool-proposal"
   data-state={stage}
+  data-path={path}
 >
   <div class="text-muted-foreground border-b px-2 py-1 text-xs">
     {creating ? "Suggested new file" : "Suggested change to"}
