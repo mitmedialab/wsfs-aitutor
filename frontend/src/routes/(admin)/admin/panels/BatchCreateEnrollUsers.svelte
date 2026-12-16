@@ -217,7 +217,7 @@
     <Input label="Email Suffix" bind:value={suffix} />
     <textarea
       class="textarea textarea-bordered w-full"
-      placeholder="Bio"
+      placeholder="Emails, one to a line"
       bind:value={content}
     ></textarea>
   </div>

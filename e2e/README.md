@@ -368,6 +368,14 @@ original's. Each run adds two activities to the seeded course:
 node e2e/browser/admin-clone.mjs
 ```
 
+`browser/starter-folders.mjs` makes a new activity with a starter file in a
+folder (`week1/hello.py`) and opens it as a new student, who must find that
+file in its folder and nowhere else. Each run adds an activity:
+
+```bash
+node e2e/browser/starter-folders.mjs
+```
+
 **If Chromium will not start** (`libcairo.so.2: cannot open shared object
 file`), the full build is missing system libraries. `agent.mjs`'s `launch`
 falls back to the cached headless shell, which needs far fewer; `CHROME=` picks

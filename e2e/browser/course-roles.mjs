@@ -164,7 +164,7 @@ try {
   ]) {
     await choose(admin, coursePicker(admin), course);
     await admin.getByLabel("Role in the course").selectOption(role);
-    await admin.getByPlaceholder("Bio").fill(emails.join("\n"));
+    await admin.getByPlaceholder("Emails, one to a line").fill(emails.join("\n"));
     await execute(admin, `Done -- ${emails.length}/${emails.length} enrolled`);
   }
   await shot(admin, "admin");

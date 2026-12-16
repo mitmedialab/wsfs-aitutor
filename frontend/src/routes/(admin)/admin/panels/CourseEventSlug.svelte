@@ -32,7 +32,7 @@
       })
       .catch((e) => {
         console.error(e);
-        addHistory("error", "Failed to update course event block");
+        addHistory("error", "Failed to set the course event's slug");
       });
   };
 </script>

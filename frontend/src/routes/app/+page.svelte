@@ -19,6 +19,7 @@
   down however it ends.
 -->
 <script lang="ts" module>
+  import { normalize } from "$lib/wsfs/paths";
   /**
    * Puts an activity's starter files into a new workspace, before anything
    * connects.
@@ -62,7 +63,7 @@
     const valid = Boolean(path);
     if (!valid)
       window.alert(
-        `This workspace has an invalid configuration for its starter paths. Please alert your instructior`,
+        `This workspace has an invalid configuration for its starter paths. Please alert your instructor`,
       );
     return valid;
   };
@@ -73,23 +74,24 @@
     workspace: Client,
     couldNotBePlaced: (paths: string[]) => any,
   ) => {
-    const starterFileContentByName = starterFiles
+    /** By path, folders and all: a starter file in `week1/` goes in `week1/`. */
+    const starterFileContentByPath = starterFiles
       .filter(filterOnValidStarterPath)
       .reduce(
-        (acc, { path, content }) => acc.set(nameOf(path), content),
+        (acc, { path, content }) => acc.set(normalize(path), content),
         new Map<string, string>(),
       );
 
     const tryPlaceUnappeared = () => {
       try {
-        if (starterFileContentByName.size > 0)
+        if (starterFileContentByPath.size > 0)
           placeStartingFiles(
             id,
-            Object.fromEntries(starterFileContentByName.entries()),
+            Object.fromEntries(starterFileContentByPath.entries()),
             couldNotBePlaced,
           );
       } catch (e) {
-        console.error(`Could not place ${starterFileContentByName.keys()}`, e);
+        console.error(`Could not place ${starterFileContentByPath.keys()}`, e);
       }
     };
 
@@ -98,9 +100,12 @@
     const unsubscribeAppearance = workspace.watch((changed) => {
       if (executed) return unsubscribeAppearance();
 
+      const index = workspace.index();
       for (const change of changed)
-        if (change.kind === "appeared")
-          starterFileContentByName.delete(change.now.name);
+        if (change.kind === "appeared") {
+          const path = index.of(change.entry);
+          if (path !== undefined) starterFileContentByPath.delete(path);
+        }
 
       tryPlaceUnappeared();
       unsubscribeAppearance();
@@ -160,7 +165,6 @@
   import { setDesmosAvailable, setDesmosScript } from "$lib/whiteboard/desmos";
   import SubscribedWorkspaces from "./SubscribedWorkspaces.svelte";
   import Call from "$lib/call/Call.svelte";
-  import { nameOf } from "$lib/workspace/paths";
   import { dev } from "$app/environment";
   import { examplesNamed } from "$lib/addons/examples";
 

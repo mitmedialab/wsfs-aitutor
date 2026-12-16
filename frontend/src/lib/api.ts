@@ -507,7 +507,6 @@ export const authorizeOrRedirect = async ({
   url,
 }: Pick<NavigationTarget, "route" | "url">) => {
   const authorized = await authorize();
-  console.log({ authorized });
   if (!authorized) window.location.href = loginHref(id ? id + url.search : undefined);
   return authorized;
 };
