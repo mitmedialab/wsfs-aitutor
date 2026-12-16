@@ -1,11 +1,11 @@
 /**
  * Does a save that failed land by itself once the network is back?
  *
- * The production dump shows questions whose attached file had a backlog of
- * saves (median 11) that drained in clumps, tens of seconds apart, while the
- * question itself went straight through. This reproduces the suspected cause:
- * saves fail for OUTAGE ms (as a shed or dropped request does) while the
- * student types and then stops, the network comes back, and nobody types.
+ * The worry: a file's saves pile up while a question about it goes straight
+ * through, then drain in clumps, tens of seconds apart. This reproduces the
+ * suspected cause: saves fail for OUTAGE ms (as a shed or dropped request
+ * does) while the student types and then stops, the network comes back, and
+ * nobody types.
  *
  *   1. type, then stop; every save in the outage fails
  *   2. wait WAIT ms after the network is back, without typing

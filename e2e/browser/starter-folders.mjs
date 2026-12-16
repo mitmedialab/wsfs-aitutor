@@ -6,8 +6,8 @@
  * Signs in as the seeded admin, makes a new activity in the seeded course,
  * and gives it two starter files: one at the top, one in a folder. A new
  * student then opens it, and must find the second inside its folder, and
- * not a copy of it at the top of the workspace as well. Each run adds an activity to the seeded course,
- * named with the time of the run.
+ * not a copy of it at the top of the workspace as well. Each run adds an
+ * activity to the seeded course, named with the time of the run.
  *
  * Options, all environment:
  *   SHOTS     a folder for screenshots   (default: none)
