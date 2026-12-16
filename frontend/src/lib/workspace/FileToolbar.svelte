@@ -11,7 +11,7 @@
   ```
 -->
 <script lang="ts">
-  import { Editor } from "../editor";
+  import { Editor } from "../editors/code";
   import HistoryIcon from "@lucide/svelte/icons/history";
   import Maximize from "@lucide/svelte/icons/maximize-2";
   import Minimize from "@lucide/svelte/icons/minimize-2";

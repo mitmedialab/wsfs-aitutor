@@ -179,7 +179,7 @@ shape stores its record; that the other tab draws it; that the board's text
 can be shown beside it and edited there, changing the drawing in the other
 tab; that moving a shape changes that one line and nothing else; that broken
 text is said and holds the shape as it was; and that both tabs dragging one
-shape at once end on the same place. See `frontend/src/lib/whiteboard/text-records.ts`.
+shape at once end on the same place. See `frontend/src/lib/editors/whiteboard/text-records.ts`.
 
 ```bash
 node e2e/browser/board-text.mjs
@@ -197,7 +197,7 @@ ray to one number line at once, then one labels a point while another
 toggles it open. All of that is stored, and each tab says the ray as
 `x ≥ −1` and `[−1, ∞)`. Two tabs dragging one point at once end with it in
 one place. Last, the stored file parses and no tab threw an error. See
-`frontend/src/lib/whiteboard/steps.ts` and `numberline.ts`.
+`frontend/src/lib/editors/whiteboard/steps.ts` and `numberline.ts`.
 
 ```bash
 node e2e/browser/math-tools.mjs
@@ -223,7 +223,7 @@ node e2e/browser/notebook.mjs
 ```
 
 `browser/cards.mjs` is the same design backing a flashcard deck: a `.cards`
-file is its JSON text (`frontend/src/lib/cards/format.ts`), edited card by
+file is its JSON text (`frontend/src/lib/editors/cards/format.ts`), edited card by
 card through `lib/json/document.ts`. In two tabs it checks that a new deck is
 written and stored; that typing reaches the other tab; that both tabs typing
 on one card at once -- slowly, and as fast as keys go -- keep every
@@ -240,7 +240,7 @@ SHOTS=/some/dir node e2e/browser/cards.mjs   # and keep screenshots
 ```
 
 `browser/beat.mjs` is the same design backing a step sequencer: a `.beat`
-file is its JSON text (`frontend/src/lib/beat/format.ts`), drawn as a grid
+file is its JSON text (`frontend/src/lib/editors/beat/format.ts`), drawn as a grid
 and played in the browser. In two tabs it checks that a new, empty file
 becomes the starter beat, each track's steps one line of the file; that a
 step toggled in one tab is on in the other and changes one element of the
@@ -257,7 +257,7 @@ node e2e/browser/beat.mjs
 ```
 
 `browser/circuit.mjs` is the same design backing a physics lab: a
-`.circuit` file is its JSON text (`frontend/src/lib/circuit/format.ts`), a
+`.circuit` file is its JSON text (`frontend/src/lib/editors/circuit/format.ts`), a
 breadboard of DC parts placed by dragging from dot to dot and solved live
 (`solve.ts`: the current in every part, bulbs glowing by their power,
 shorts and open loops said in words). In two tabs, by mouse, it checks
@@ -277,7 +277,7 @@ node e2e/browser/circuit.mjs
 ```
 
 `browser/molecule.mjs` is the same design backing a chemistry model kit: a
-`.molecule` file is its JSON text (`frontend/src/lib/molecule/format.ts`) --
+`.molecule` file is its JSON text (`frontend/src/lib/editors/molecule/format.ts`) --
 atoms, and bonds that name two atoms by id -- drawn on a canvas, with the
 formula, molar mass, the molecule's name once it is right, and every atom
 whose bonds do not add up. In two tabs it checks that a new, empty file
@@ -301,7 +301,7 @@ node e2e/browser/molecule.mjs
 ```
 
 `browser/reading.mjs` is an interactive reading: a `.reading` file
-(`frontend/src/lib/reading/format.ts`) holds the whole text with its
+(`frontend/src/lib/editors/reading/format.ts`) holds the whole text with its
 exercises unanswered, so it ships as a starter file, and answering writes
 only that exercise's `answer` and `checked` -- one line each. The script
 opens a new empty `.reading` (it becomes an empty reading that says how to
@@ -310,7 +310,7 @@ many, a short answer and a code exercise; checks the stored file differs from
 the starter only in those lines; and asks the tutor for a hint on one left
 wrong, which it gives without changing the answer. It makes its own small
 reading; `ACTIVITY=<slug> READING=<file>.reading` runs it on one an activity
-hands out. How to write a reading: `frontend/src/lib/reading/README.md`.
+hands out. How to write a reading: `frontend/src/lib/editors/reading/README.md`.
 
 ```bash
 node e2e/browser/reading.mjs

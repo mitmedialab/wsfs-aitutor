@@ -44,7 +44,7 @@ const NOT_OURS = [
  * monaco reaches for `document.queryCommandSupported` and its own stylesheets
  * as it loads.
  */
-const PAGE_ONLY = ["src/lib/workspace/FileView.svelte", "src/lib/editor/Editor.svelte"];
+const PAGE_ONLY = ["src/lib/workspace/FileView.svelte", "src/lib/editors/code/Editor.svelte"];
 
 const config = defineConfig({
   plugins: [

@@ -1,7 +1,7 @@
 /** What `document.ts`'s tests call. Imported by `document.ts` as a type only. */
 import * as Y from "yjs";
 
-import { DECK, type Deck } from "../cards/format";
+import { DECK, type Deck } from "../editors/cards/format";
 import { JsonDocument, layout } from "./document";
 
 const DECK_TEXT = `${layout({

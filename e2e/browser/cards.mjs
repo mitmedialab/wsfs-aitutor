@@ -2,7 +2,7 @@
  * A flashcard deck is its file's JSON text, in two tabs.
  *
  * A `.cards` file opens as cards, and the cards are the file's shared text
- * in its ordinary room (`lib/cards/format.ts`, `lib/json/document.ts`).
+ * in its ordinary room (`lib/editors/cards/format.ts`, `lib/json/document.ts`).
  * End to end, in the app:
  *
  *   1. a new, empty deck is written as one, and stored

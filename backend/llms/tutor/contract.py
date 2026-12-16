@@ -39,7 +39,7 @@ class BoardShown(BaseModel):
     entry: UUID | None = None
     path: str = Field(default="", max_length=1_000)
     summary: dict[str, Any] = Field(default_factory=dict)
-    """`BoardSummary` from `frontend/src/lib/whiteboard/operations.ts`."""
+    """`BoardSummary` from `frontend/src/lib/editors/whiteboard/operations.ts`."""
     picture: str | None = Field(default=None, max_length=64)
     """The sha256 of a PNG of the board, stored as one of the workspace's
     loose blobs before asking. Null for an empty board."""

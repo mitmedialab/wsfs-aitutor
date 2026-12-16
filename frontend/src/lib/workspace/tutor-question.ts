@@ -9,7 +9,7 @@
  * `tutor.ask` both ask through here.
  */
 import type { Workspace } from "../wsfs";
-import { boards, isBoard } from "../whiteboard";
+import { boards, isBoard } from "../editors/whiteboard";
 import { boardShown, documentShown } from "../tutor/tools";
 import { documents } from "../documents/registry.svelte";
 import type { Conversation } from "../tutor/conversation.svelte";

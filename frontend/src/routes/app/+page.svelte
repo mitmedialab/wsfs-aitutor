@@ -54,7 +54,7 @@
 
   import OpenFromCoursePage from "./OpenFromCoursePage.svelte";
   import ShareWorkspace from "./ShareWorkspace.svelte";
-  import { setDesmosAvailable, setDesmosScript } from "$lib/whiteboard/desmos";
+  import { setDesmosAvailable, setDesmosScript } from "$lib/editors/whiteboard/desmos";
   import SubscribedWorkspaces from "./SubscribedWorkspaces.svelte";
   import AccountMenu from "$lib/components/AccountMenu.svelte";
   import { signedIn, type Account } from "$lib/account";

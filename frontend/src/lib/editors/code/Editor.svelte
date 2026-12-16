@@ -1,0 +1,379 @@
+<!--
+  @component
+  A Monaco editor for one file, with Python and C/C++ language services.
+  Bound to `file.sourceSync` (a Y.Text) when it has one, so every editor on
+  that text shows the same thing; otherwise it opens on `file.source`. Fills
+  its parent.
+
+  ```svelte
+  <Editor.Component {file} size={16} />
+  ```
+-->
+<script lang="ts" module>
+  import "@codingame/monaco-vscode-python-default-extension";
+  import "@codingame/monaco-vscode-cpp-default-extension";
+  import { MonacoEditorLanguageClientWrapper } from "monaco-editor-wrapper";
+  import { configureDefaultWorkerFactory } from "monaco-editor-wrapper/workers/workerLoaders";
+  import { getMonacoEnvironmentEnhanced } from "monaco-languageclient/vscode/services";
+  import * as monaco from "monaco-editor";
+  import { MonacoBinding } from "y-monaco";
+  import { untrack } from "svelte";
+  import type { EditableFile } from "./models.svelte";
+  import { analyse, prepare, servicesStarted, workspace } from "./workspace";
+  import { relative } from "./utils";
+  import { languageFeatures, languageFeatureOptions } from "./features.svelte";
+  import { SharedUndo } from "./undo";
+
+  /** Handed each editor as it is made; what it returns is disposed with the editor. */
+  export type OnEditor = (
+    editor: monaco.editor.IStandaloneCodeEditor,
+  ) => monaco.IDisposable;
+
+  type Attachable = Pick<EditableFile, "path" | "source" | "sourceSync">;
+
+  /**
+   * Y.Text and the monaco model must agree on every offset, and they only do
+   * when a line break is the same width in both.
+   *
+   * Monaco normalises line breaks to ONE sequence per model, so a Y.Text that
+   * mixes "\r\n" and "\n" (or that is "\r\n" in a model that has been told
+   * otherwise) is one character longer per odd line break than the model
+   * showing it. y-monaco translates between the two with `getOffsetAt` /
+   * `getPositionAt`, so every edit after the first odd break lands a character
+   * away from where it was made: the screen is right, the shared text is not,
+   * and the run executes the shared text.
+   *
+   * Carriage returns are dropped rather than the line feeds rewritten because
+   * deleting a character is idempotent across collaborators doing it at once,
+   * where re-inserting one is not.
+   */
+  const stripCarriageReturns = (text: NonNullable<Attachable["sourceSync"]>) => {
+    const value = text.toString();
+    if (!value.includes("\r")) return;
+    text.doc?.transact(() => {
+      for (let at = value.length - 1; at >= 0; at--)
+        if (value[at] === "\r") text.delete(at, 1);
+    });
+  };
+
+
+  /**
+   * Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z (Cmd on a Mac) in a bound editor step
+   * through its `SharedUndo`, never Monaco's own stack, which goes wrong the
+   * moment anybody else's edit lands above the caret (see `undo.ts`). Swallowed
+   * even when there is nothing to undo, for the same reason. The caret goes
+   * where the step happened, as Monaco's own undo puts it.
+   *
+   * A click or an arrow key ends the step being typed, as it does in Monaco.
+   */
+  const undoThrough = (editor: monaco.editor.IStandaloneCodeEditor, history: SharedUndo): monaco.IDisposable => {
+    const { KeyMod, KeyCode } = monaco;
+    const keys = editor.onKeyDown((event) => {
+      const step = event.equals(KeyMod.CtrlCmd | KeyCode.KeyZ)
+        ? "undo"
+        : event.equals(KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyZ) || event.equals(KeyMod.CtrlCmd | KeyCode.KeyY)
+          ? "redo"
+          : undefined;
+      if (step === undefined) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (editor.getOption(monaco.editor.EditorOption.readOnly)) return;
+      const at = step === "undo" ? history.undo() : history.redo();
+      const model = editor.getModel();
+      if (at === undefined || !model) return;
+      const position = model.getPositionAt(at);
+      editor.setPosition(position);
+      editor.revealPositionInCenterIfOutsideViewport(position);
+    });
+    const moves = editor.onDidChangeCursorPosition((event) => {
+      if (event.reason === monaco.editor.CursorChangeReason.Explicit) history.stopCapturing();
+    });
+    return { dispose: () => (keys.dispose(), moves.dispose()) };
+  };
+
+  /**
+   * The first attach brings the workspace's services up, and a second begun
+   * before it finishes brings them up again — which throws, leaving that
+   * editor unattached. Only the first has to be alone; making every attach
+   * wait its turn would leave a long notebook opening one cell at a time.
+   */
+  let first: Promise<unknown> | undefined;
+
+  /** Read from the page rather than remembered, so that a second copy of this
+   *  module — a dev server's reload, say — cannot answer differently. */
+  const servicesAreUp = () =>
+    getMonacoEnvironmentEnhanced()?.vscodeApiInitialised === true;
+
+  const afterTheFirst = <T,>(attach: () => Promise<T>): Promise<T> => {
+    if (first !== undefined) return first.then(attach);
+    const attached = attach();
+    first = attached.catch(() => {});
+    return attached;
+  };
+
+  /**
+   * The grammar that colours Python arrives with an extension the editor
+   * itself brings up. A model created before it registers is never tokenized
+   * again on its own — left alone, the first keystroke in a cell is what
+   * colours that cell and no other.
+   *
+   * Setting a model's language resets its tokenization, and setting it to the
+   * language it already has does nothing at all, hence the round trip.
+   */
+  const attachEditor = async (
+    target: HTMLElement,
+    file: Attachable,
+    onEditor?: OnEditor,
+    readOnly = false,
+    created?: (editor: monaco.editor.IStandaloneCodeEditor) => void,
+  ) => {
+    const modified = await prepare(file.path, file.source);
+
+    const wrapper = new MonacoEditorLanguageClientWrapper();
+
+    await wrapper.initAndStart({
+      $type: "extended",
+      vscodeApiConfig: { vscodeApiInitPerformExternally: servicesAreUp() },
+      htmlContainer: target,
+      editorAppConfig: {
+        useDiffEditor: false,
+        monacoWorkerFactory: configureDefaultWorkerFactory,
+        codeResources: { modified },
+        editorOptions: {
+          /**
+           * An embedded editor sits inside something that clips, and a hover
+           * is routinely taller than the editor it belongs to. Fixed widgets
+           * are laid out against the viewport instead, which only the editor
+           * that builds them can be told — the option is read once, when the
+           * view is constructed.
+           */
+          fixedOverflowWidgets: true,
+          /**
+           * READ-ONLY FROM THE START, not only once this resolves. The effect
+           * that follows `file.readonly` waits on this whole function, and
+           * `analyse` below can take seconds on a busy machine -- for all of
+           * which the editor is on screen and taking keystrokes into a file
+           * that was never meant to be written.
+           */
+          readOnly,
+          ...languageFeatureOptions(languageFeatures.enabled),
+        },
+      },
+    });
+
+    const editor = wrapper.getEditor();
+    if (!editor) throw new Error("Editor not found");
+
+    /**
+     * Handed out BEFORE the analysis below, which can take seconds on a busy
+     * machine, and in the same task the editor was made in, so no keystroke
+     * can land in between.
+     *
+     * `onEditor` first. It is how the person's edits are watched (`UserEdits`),
+     * and watching is what marks a file as typed in and stores it. Handed out
+     * after analysis, it missed the first second or so of every first editor
+     * on a page: typing then reached the room through the binding, ran, and
+     * was never stored, so the server kept the old text; typed before the room
+     * was joined, it was not even carried into the room.
+     *
+     * Then whoever follows `readonly`, which must be able to reach the editor
+     * the moment it is on screen -- or a file opened locked stays locked for
+     * as long as analysis takes, after it was opened. That also binds it.
+     */
+    const watching = onEditor?.(editor);
+    created?.(editor);
+
+    servicesStarted();
+    await analyse(file.path);
+
+    const model = editor.getModel();
+    if (!model) throw new Error("Model not found");
+
+    file.source = model.getValue();
+    workspace.navigation.arrived(relative(file.path), editor);
+
+    // An import typed into the file has to be delivered like the ones it was
+    // opened with; a short wait keeps this off every keystroke.
+    let reanalyse: ReturnType<typeof setTimeout> | undefined;
+    const disposables = [
+      watching,
+      model.onDidChangeContent(() => {
+        file.source = model.getValue();
+        clearTimeout(reanalyse);
+        reanalyse = setTimeout(() => void analyse(file.path, model.getValue()), 500);
+      }),
+    ];
+
+    const dispose = () => {
+      clearTimeout(reanalyse);
+      disposables.forEach((disposable) => disposable?.dispose());
+      wrapper.dispose();
+    };
+
+    return { model, editor, dispose };
+  };
+
+  export type Props = {
+    /** The file to show. See `Editor.Model`. */
+    file: EditableFile;
+    /** Font size in pixels. Default 14. */
+    size?: number;
+    /** Refuse typing even if `file.readonly` is false. */
+    readonlyOverride?: boolean;
+    /**
+     * Handed the editor the moment it exists: before it is bound to
+     * `file.sourceSync`, and before anybody can type in it.
+     */
+    onEditor?: OnEditor;
+    /**
+     * Handed the Y.Text binding each time one is made; what it returns runs
+     * when that binding goes.
+     */
+    onBinding?: (binding: MonacoBinding) => void | (() => void);
+  };
+</script>
+
+<script lang="ts">
+  import type Self from "./Editor.svelte";
+  import type { Test } from "../../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type * as harness from "./Editor.harness";
+
+  let {
+    file,
+    onEditor,
+    onBinding,
+    readonlyOverride = false,
+    size = 14,
+  }: Props = $props();
+
+  let container = $state<HTMLElement>();
+  let current = $state<ReturnType<typeof attachEditor>>();
+  /** The editor as soon as it exists -- see `created` in `attachEditor`. */
+  let made = $state.raw<monaco.editor.IStandaloneCodeEditor>();
+
+  $effect(() => {
+    if (!container) return;
+    const { path: _ } = file;
+    const child = document.createElement("div");
+    child.style.width = "100%";
+    child.style.height = "100%";
+    container.appendChild(child);
+    const handle = untrack(() =>
+      afterTheFirst(() =>
+        attachEditor(child, file, onEditor, readonlyOverride || file.readonly, (editor) => (made = editor)),
+      ),
+    );
+    current = handle;
+    return () => {
+      made = undefined;
+      handle.then(({ dispose }) => dispose());
+      container?.removeChild(child);
+    };
+  });
+
+  $effect(() => {
+    const { readonly } = file;
+    const readOnly = readonlyOverride || readonly;
+    if (made) made.updateOptions({ readOnly });
+    /**
+     * READ AGAIN WHEN IT LANDS, not captured now: this waits on the whole
+     * attach, and a value captured here can be overtaken -- a file locked
+     * before its editor existed, then unlocked, would otherwise be locked
+     * again by this when the attach finally finishes.
+     */ else
+      current?.then(({ editor }) =>
+        editor.updateOptions({ readOnly: untrack(() => readonlyOverride || file.readonly) }),
+      );
+  });
+
+  $effect(() => {
+    const fontSize = size;
+    current?.then(({ editor }) => editor.updateOptions({ fontSize }));
+  });
+
+  $effect(() => {
+    const options = languageFeatureOptions(languageFeatures.enabled);
+    current?.then(({ editor }) => editor.updateOptions(options));
+  });
+
+  /**
+   * BOUND AS SOON AS THE EDITOR EXISTS, not once it is fully set up.
+   *
+   * Setting up waits on the language server (`analyse`), which on a page
+   * where this is the first editor is seconds -- and for all of them the
+   * editor was on screen and editable, and not bound. Whatever was typed then
+   * was shown, never reached the document, and was overwritten the moment
+   * the binding arrived and made the model say what the document says: a
+   * person's typing, taken back in front of them. The whiteboard's text,
+   * opened beside the board and edited straight away, found it.
+   */
+  $effect(() => {
+    const { sourceSync } = file;
+    const editor = made;
+    const model = editor?.getModel();
+    if (!sourceSync || !editor || !model) return;
+    /**
+     * Only by someone who may write: stripping is a write to a document that
+     * may be somebody else's, and a read-only viewer has no business making
+     * one. A viewer of a file that still has carriage returns can still see
+     * it drift until somebody who may write opens it.
+     */
+    if (!untrack(() => readonlyOverride || file.readonly)) stripCarriageReturns(sourceSync);
+    const binding = new MonacoBinding(sourceSync, model, new Set([editor]));
+    model.setEOL(monaco.editor.EndOfLineSequence.LF);
+    const history = new SharedUndo(sourceSync, binding);
+    const keys = undoThrough(editor, history);
+    file.syncBinding = binding;
+    file.syncUndo = history;
+    return () => {
+      file.syncUndo = undefined;
+      file.syncBinding = undefined;
+      keys.dispose();
+      history.destroy();
+      binding.destroy();
+    };
+  });
+
+  $effect(() => {
+    if (file.syncBinding && onBinding) return onBinding(file.syncBinding);
+  });
+</script>
+
+<div style:width="100%" style:height="100%" bind:this={container}></div>
+
+<!--
+  TESTS, on a page only: monaco cannot be loaded under jsdom, so Vitest leaves
+  this component out (`vite.config.ts`) and `npm run report` runs these in
+  Chromium.
+-->
+
+<!--
+  An editor whose shared text is already there is watched BEFORE it is bound,
+  and a keystroke made the first moment the editor can be seen is the
+  person's, on its way to everybody: watched late, it went into the shared
+  text through the binding and was never stored.
+-->
+{#snippet watchedBeforeItIsBound(
+  EditorView: typeof Self,
+  pocket: { host: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const opened = h.shared("watched-at-once.py")}
+  <div bind:this={pocket.host} style="height: 200px; width: 100%">
+    <EditorView file={opened.file} onEditor={opened.onEditor} onBinding={opened.onBinding} />
+  </div>
+  {test(async ({ expect, note }) => {
+    const editor = await h.editorIn(pocket.host);
+    editor.setPosition({ lineNumber: 1, column: 1 });
+    editor.trigger("keyboard", "type", { text: "x" });
+    await h.until(() => opened.happened.length === 2);
+    note(`${opened.happened.join(", then ")}; edits seen: ${opened.edits.length}`);
+
+    expect(opened.happened).toEqual(["watched", "bound"]);
+    expect(opened.text.toString()).toBe("xprint('hi')\n");
+    expect(opened.edits.map(({ did, inserted, shared }) => ({ did, inserted, shared }))).toEqual([
+      { did: "typed", inserted: "x", shared: true },
+    ]);
+  })}
+{/snippet}
