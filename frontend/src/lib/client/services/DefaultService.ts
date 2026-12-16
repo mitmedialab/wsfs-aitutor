@@ -986,8 +986,20 @@ export class DefaultService {
     /**
      * Populate Starter Files
      * Make an activity's starter files exactly these: create, update and
-     * delete to match. Workspaces already made keep the files they started
-     * with. 403 unless the caller administers the activity's course.
+     * delete to match. 403 unless the caller administers the activity's course.
+     *
+     * WHAT REACHES A WORKSPACE. The server gives each workspace every starter
+     * file it has not been given yet, when its owner next opens it
+     * (`routes/workspace/starter_files.py`). So a file created here reaches
+     * every workspace, old ones included, on its owner's next open. A file
+     * updated here changes no workspace that already has it, and only
+     * workspaces given it from now on get the new text. A file deleted here
+     * stays in the workspaces that have it. A file a student deleted is not
+     * given back.
+     *
+     * 400, before anything changes, for paths no workspace could hold: an
+     * empty one, one spelled two ways, or a file at a path another file needs
+     * as a folder (`wsfs.place.parsed`).
      * @returns routes__admin__file_system__SetStarterFiles__Response Successful Response
      * @throws ApiError
      */
@@ -1592,6 +1604,13 @@ export class DefaultService {
      * when they already have a workspace there: a block or a later date holds
      * for a workspace made before it.
      *
+     * PLACES THE ACTIVITY'S STARTER FILES this workspace was never given, before
+     * answering, so the client finds them when it connects: every one for a new
+     * workspace, and one an admin added since the last open for an old one. A
+     * file once given is not given again, and a student's own file is never
+     * overwritten. See `routes/workspace/starter_files.py`. The answer names
+     * each starter file's path and metadata, not its text.
+     *
      * `model` forces which model answers here, instead of the configured one,
      * and the response carries THAT model's thinking levels back with it.
      *
@@ -1636,7 +1655,8 @@ export class DefaultService {
      * `owner` is an encoded user id; when it is the caller's own, this is
      * `/workspace/default`. Otherwise the caller joins the owner's workspace by
      * the rules of `/workspace/subscribe`, which may refuse (400). 404 if the
-     * owner has no workspace in the activity.
+     * owner has no workspace in the activity. Somebody else opening it places
+     * no starter files: only the owner's own open does.
      *
      * `model` forces which model answers, exactly as it does on the route above
      * -- and it is handed on to both of the calls below, so that looking at

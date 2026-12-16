@@ -26,7 +26,6 @@ declare global {
 		| "starting"
 		| "identity"
 		| "workspace"
-		| "files"
 		| "connecting";
 
 	interface Window {

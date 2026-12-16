@@ -13,112 +13,13 @@
   - `addons` (development only): example add-ons by name, such as
     `?addons=logger,nudge`. See `ADDONS.md`.
 
-  Somebody not signed in is sent to `/login/` and brought back. A new
-  workspace gets its activity's starter files before it connects. The
-  loading screen in `app.html` is told how far opening has got, and taken
-  down however it ends.
+  Somebody not signed in is sent to `/login/` and brought back. The server
+  puts the activity's starter files in the workspace before it answers (see
+  `backend/routes/workspace/starter_files.py`), so this page places none: it
+  only shows each one's header. The loading screen in `app.html` is told how
+  far opening has got, and taken down however it ends.
 -->
 <script lang="ts" module>
-  import { normalize } from "$lib/wsfs/paths";
-  /**
-   * Puts an activity's starter files into a new workspace, before anything
-   * connects.
-   *
-   * BEFORE `connect`, so the client meets these files in the entries its
-   * Initialize returns rather than as a burst of creates arriving over the
-   * stream while it is still building its first picture of the workspace.
-   *
-   * SAFE TO LOSE THE RACE, which is what lets this key off a `new` flag that
-   * is a hint rather than a lock. The route only ever ADDS: it cannot delete
-   * and it will not overwrite, so two tabs opening the same new workspace at
-   * once cannot clobber one another -- whichever arrives second is told
-   * `unchanged` for files that match and refused for the rest, and neither is
-   * a reason to stop.
-   *
-   * ONLY WHEN NEW, though the call would be safe to repeat, because a student
-   * who deleted a file they were finished with should not find it back the
-   * next morning.
-   */
-  const placeStartingFiles = async (
-    id: string,
-    files: Record<string, string>,
-    couldNotBePlaced: (paths: string[]) => any,
-  ) => {
-    /**
-     * Straight at the service, not through `request`: this is the first
-     * endpoint here that takes a path parameter AND a body, and `request`'s
-     * "body" mode sends `{ requestBody: data }` alone -- the workspace id
-     * would be dropped on the floor. Its only other job, re-authorising
-     * mid-flight, has just been done by `authorizeOrRedirect` above.
-     */
-    const { refused = [] } =
-      await DefaultService.addFilesWsfsWorkspacesWorkspaceIdFilesPost({
-        workspaceId: id,
-        requestBody: { files },
-      });
-    if (refused.length) couldNotBePlaced(refused.map(({ path }) => path));
-  };
-
-  const filterOnValidStarterPath = ({ path }: StarterFile) => {
-    const valid = Boolean(path);
-    if (!valid)
-      window.alert(
-        `This workspace has an invalid configuration for its starter paths. Please alert your instructor`,
-      );
-    return valid;
-  };
-
-  const raceToInitFilesystem = (
-    starterFiles: StarterFile[],
-    id: string,
-    workspace: Client,
-    couldNotBePlaced: (paths: string[]) => any,
-  ) => {
-    /** By path, folders and all: a starter file in `week1/` goes in `week1/`. */
-    const starterFileContentByPath = starterFiles
-      .filter(filterOnValidStarterPath)
-      .reduce(
-        (acc, { path, content }) => acc.set(normalize(path), content),
-        new Map<string, string>(),
-      );
-
-    const tryPlaceUnappeared = () => {
-      try {
-        if (starterFileContentByPath.size > 0)
-          placeStartingFiles(
-            id,
-            Object.fromEntries(starterFileContentByPath.entries()),
-            couldNotBePlaced,
-          );
-      } catch (e) {
-        console.error(`Could not place ${starterFileContentByPath.keys()}`, e);
-      }
-    };
-
-    let executed = false;
-
-    const unsubscribeAppearance = workspace.watch((changed) => {
-      if (executed) return unsubscribeAppearance();
-
-      const index = workspace.index();
-      for (const change of changed)
-        if (change.kind === "appeared") {
-          const path = index.of(change.entry);
-          if (path !== undefined) starterFileContentByPath.delete(path);
-        }
-
-      tryPlaceUnappeared();
-      unsubscribeAppearance();
-      executed = true;
-    });
-
-    const AWAIT_APPEARANCE_DELAY_MS = 2000;
-    setTimeout(() => {
-      if (!executed) tryPlaceUnappeared();
-      executed = true;
-    }, AWAIT_APPEARANCE_DELAY_MS);
-  };
-
   /**
    * The course pages a person arriving without an activity is pointed to.
    * See `OpenFromCoursePage`. Empty here: a deployment lists its own.
@@ -149,8 +50,6 @@
   } from "$lib/api";
   import {
     ApiError,
-    DefaultService,
-    type StarterFile,
     type routes__workspace__endpoints__DefaultWorkspaceForCourseEvent__Response,
     type routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response,
   } from "$lib/client";
@@ -242,25 +141,6 @@
       {
         description:
           "They were queued here and can no longer be read back. Anything you typed and did not see arrive may need typing again.",
-        duration: Number.POSITIVE_INFINITY,
-      },
-    );
-
-  /**
-   * A file the activity expects that the workspace would not have.
-   *
-   * Not fatal, and not silent either. The workspace opens and everything
-   * else in it works, so blanking the page would be trading a whole session
-   * for one missing file -- but the file is the thing the student was going
-   * to write in, so nobody finds out by not being told.
-   */
-  const couldNotBePlaced = (paths: string[]) =>
-    toast.error(
-      paths.length === 1
-        ? `${paths[0]} could not be added`
-        : `${paths.length} files could not be added`,
-      {
-        description: `The workspace opened without ${paths.join(", ")}. Anything that was going to be written there has nowhere to go yet.`,
         duration: Number.POSITIVE_INFINITY,
       },
     );
@@ -367,7 +247,6 @@
 
       const {
         raw_workspace_id: id,
-        new: _new,
         starter_files,
         course_name,
         course_event_name,
@@ -411,24 +290,6 @@
         };
       }
 
-      if (_new)
-        try {
-          at("files");
-          await placeStartingFiles(
-            id,
-            starter_files.filter(filterOnValidStarterPath).reduce(
-              (acc, { path, content }) => {
-                acc[path] = content;
-                return acc;
-              },
-              {} as Record<string, string>,
-            ),
-            couldNotBePlaced,
-          );
-        } catch (e) {
-          console.error("Failed to place starter files", e);
-        }
-
       for (const { path, metadata } of starter_files)
         if (metadata) setHeaderFor(path, metadata);
 
@@ -453,7 +314,6 @@
         restored: persistence.database.restored,
         lost: (entries) => cannotBeSent(entries.length),
       });
-      raceToInitFilesystem(starter_files, id, workspace, couldNotBePlaced);
       recoverWhatTheLastSessionLeft(workspace);
     } catch (reason) {
       failure =
