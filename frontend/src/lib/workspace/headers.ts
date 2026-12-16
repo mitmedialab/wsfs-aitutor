@@ -20,18 +20,21 @@ import { nameOf } from "./paths";
 
 const byName = new Map<string, string>();
 
-/** Show `content` (markdown) above every file with this path's name, in any folder. */
+/** The key a path's header is kept under: its name, in lower case. */
+const keyOf = (path: string) => nameOf(path).toLowerCase();
+
+/** Show `content` (markdown) above every file with this path's name, in any folder and any case. */
 export const setHeaderFor = (path: string, content: string) =>
-  byName.set(nameOf(path), content);
+  byName.set(keyOf(path), content);
 
 /** The problem this file is an answer to, if anybody wrote one down. */
 export const headerFor = (path: string): string | undefined =>
-  byName.get(nameOf(path));
+  byName.get(keyOf(path));
 
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `headers.harness.ts`.
-import type { Skip, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type { headerAt } from "./headers.harness";
 
 declare namespace headerFor {
@@ -48,16 +51,12 @@ declare namespace headerFor {
     ]
   >;
 
-  /**
-   * THE MODULE'S NOTE SAYS a name is "matched without regard for case", and
-   * it is not: both sides are looked up exactly as typed. Skipped until
-   * somebody decides which of the two is the intent.
-   */
-  export type WithoutRegardForCase = Skip<
-    Table<
-      typeof headerAt,
-      [[args: [written: "Hello.py", asked: "hello.py"], expected: "## Greet somebody"]]
-    >,
-    "headers are matched case-sensitively, unlike the module note says"
+  /** whichever way the name was typed, on either side */
+  export type WithoutRegardForCase = Table<
+    typeof headerAt,
+    [
+      [args: [written: "Hello.py", asked: "hello.py"], expected: "## Greet somebody"],
+      [args: [written: "hello.py", asked: "week1/HELLO.PY"], expected: "## Greet somebody"],
+    ]
   >;
 }

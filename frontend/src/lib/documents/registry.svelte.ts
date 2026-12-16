@@ -79,7 +79,8 @@ export const readThenEdit = <
 
 /** The open documents, most recently used first. Use the one instance, {@link documents}. */
 class Documents {
-  #open = $state<{ handle: DocumentHandle; active: number }[]>([]);
+  /** Raw, so a handle is held as the editor gave it and `closed` can tell it apart. */
+  #open = $state.raw<{ handle: DocumentHandle; active: number }[]>([]);
 
   /** Every open document, most recently used first. */
   get all(): DocumentHandle[] {
@@ -115,8 +116,10 @@ class Documents {
 
   /** Mark a document as the one the person is working on now (a press or focus in its editor). */
   touched(entry: string) {
-    const held = untrack(() => this.#open.find((o) => o.handle.entry === entry));
-    if (held) held.active = Date.now();
+    const now = untrack(() => this.#open);
+    if (!now.some((o) => o.handle.entry === entry)) return;
+    const at = Date.now();
+    this.#open = now.map((o) => (o.handle.entry === entry ? { ...o, active: at } : o));
   }
 
   /**
@@ -151,7 +154,7 @@ export const pictureOf = async (element: HTMLElement | undefined): Promise<Blob 
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────
-import type { Expect, Invoke, Skip, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type { closedByEntry, closedWithItsHandle, found, remounted, seenByEdits, used } from "./registry.harness";
 
 declare namespace documents {
@@ -170,16 +173,8 @@ declare namespace documents {
   /** closing with the old handle, after a remount registered a new one, keeps the new one */
   export type Remounted = Expect<Invoke<typeof remounted, []>, "=", { open: 1; current: "the new panel's" }>;
 
-  /**
-   * BUG, skipped until fixed: an editor closing with the handle it registered
-   * leaves it registered. `#open` is deep `$state`, so the handle read back
-   * is a proxy of the one registered, and `o.handle !== handle` is always
-   * true. The tutor keeps being shown a closed document.
-   */
-  export type ClosedWithItsHandle = Skip<
-    Expect<Invoke<typeof closedWithItsHandle, []>, "=", 0>,
-    "BUG: closed(entry, handle) compares a $state proxy with the raw handle, so it never removes it"
-  >;
+  /** an editor closing with the handle it registered takes it away */
+  export type ClosedWithItsHandle = Expect<Invoke<typeof closedWithItsHandle, []>, "=", 0>;
 
   /** closing by the file's id alone forgets that file, whatever registered it */
   export type ClosedByEntry = Expect<Invoke<typeof closedByEntry, []>, "=", ["song.beat"]>;
