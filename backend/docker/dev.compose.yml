@@ -47,7 +47,8 @@ services:
 
   # LIVE COLLABORATION WITHOUT A HOSTED SERVICE: started by `cli/dev.sh` when
   # COLLABORATION=y-sweet, and by nothing else (a profile). The browser
-  # connects to it directly, so it is published on the host, and it is told
+  # connects to it directly, so it is published on the host (on localhost
+  # only: in development it checks no key), and it is told
   # that address (`Y_SWEET_URL_PREFIX`) so the client tokens it issues name
   # it. Pinned by digest: the project publishes few version tags.
   y-sweet:
@@ -58,7 +59,7 @@ services:
     environment:
       Y_SWEET_URL_PREFIX: ${Y_SWEET_URL_PREFIX:-http://localhost:8002}
     ports:
-      - "${Y_SWEET_PORT:-8002}:8080"
+      - "127.0.0.1:${Y_SWEET_PORT:-8002}:8080"
     volumes:
       - y_sweet_data:/data
 
