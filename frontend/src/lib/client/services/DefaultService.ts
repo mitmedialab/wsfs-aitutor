@@ -1260,9 +1260,11 @@ export class DefaultService {
     }
     /**
      * Get Course Events For User
-     * The activities of every course this user is enrolled in, as they see
-     * them there: a block on their role in that course hides one, and they wait
-     * for its date unless they administer that course (`routes/roles.py`).
+     * The courses this user is enrolled in, each with its activities as they
+     * see them there: a block on them or on their role in that course hides
+     * one, and they wait for its date unless they administer that course
+     * (`routes/roles.py`). What the workspace page lists for somebody who
+     * arrives without an activity.
      * @returns routes__course_event__GetAllCourseEvents__Response Successful Response
      * @throws ApiError
      */

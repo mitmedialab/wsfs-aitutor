@@ -28,6 +28,7 @@ export type { Delete } from './models/Delete';
 export type { DesmosAvailable } from './models/DesmosAvailable';
 export type { DevelopmentSignIn } from './models/DevelopmentSignIn';
 export type { DocumentShown } from './models/DocumentShown';
+export type { EnrolledCourse } from './models/EnrolledCourse';
 export type { Entry_Input } from './models/Entry_Input';
 export type { Event } from './models/Event';
 export type { Execute } from './models/Execute';

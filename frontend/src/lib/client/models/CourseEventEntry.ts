@@ -10,5 +10,6 @@ export type CourseEventEntry = {
     name: string;
     iso_date: string;
     available: boolean;
+    slug?: (string | null);
 };
 

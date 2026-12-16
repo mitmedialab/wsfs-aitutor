@@ -1,10 +1,11 @@
 """The activities (course events) a signed-in user sees."""
 
 from database.models.course import Course
-from database.models.course_enrollment import CourseEnrollment
+from database.models.course_enrollment import CourseEnrollment, CourseRole
 from database.models.course_event import (
     CourseEvent,
     CourseEventRoleAccessBlock,
+    CourseEventSlug,
     CourseEventUserAccessBlock,
 )
 from routes import roles
@@ -16,7 +17,6 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlmodel import col, select
 
-from typing import Dict, List
 
 router = APIRouter(prefix="/course-event")
 
@@ -32,9 +32,14 @@ class CourseEventEntry(BaseModel):
     available: bool
     """Whether the asker may open it now: always, for somebody who
     administers its course; for a student, once its date has passed."""
+    slug: str | None = None
+    """What its links open it by, `/app/?activity=<slug>`. `None` if it has
+    none yet: `/app/?activity=<id>` opens it too."""
 
 
-def event_to_entry(event: CourseEvent, is_student: bool, current=now()):
+def event_to_entry(
+    event: CourseEvent, is_student: bool, current=now(), slug: str | None = None
+):
     """`event` as a list shows it, judged available as of `current`.
 
     Always pass `current`: its default is the moment this module was
@@ -46,28 +51,71 @@ def event_to_entry(event: CourseEvent, is_student: bool, current=now()):
         name=event.name,
         iso_date=event.timestamp.isoformat(),
         available=available,
+        slug=slug,
     )
+
+
+class EnrolledCourse(BaseModel):
+    """A course the asker is enrolled in, and what they see of it."""
+
+    id: str
+    """Its encoded id."""
+    name: str
+    role: CourseRole
+    """The asker's role in it."""
+    administers: bool
+    """Whether the asker may manage it in `/admin`: staff of this course, or a
+    platform admin."""
+    activities: list[CourseEventEntry]
+    """Its activities the asker may see, oldest first. Hidden ones (a block on
+    them or their role) are left out; ones not open yet are listed with
+    `available` false."""
 
 
 class GetAllCourseEvents:
     class Response(BaseModel):
-        course_events_by_course: Dict[str, List[CourseEventEntry]]
+        courses: list[EnrolledCourse]
+        """Every course the asker is enrolled in, by name (names are unique),
+        including those with no activities yet."""
 
 
 @router.get("/all", operation_id="course_events.all")
 async def get_course_events_for_user(
     db_session: DBSessionDependency, user_id: UserIDDependency
 ) -> GetAllCourseEvents.Response:
-    """The activities of every course this user is enrolled in, as they see
-    them there: a block on their role in that course hides one, and they wait
-    for its date unless they administer that course (`routes/roles.py`)."""
-    query = (
-        select(CourseEvent, Course.name, CourseEnrollment.role)
-        .join(Course, CourseEvent.MatchToCourse())
-        .join(CourseEnrollment, CourseEnrollment.MatchToCourse())
-        .where(CourseEnrollment.user_id == user_id)
-    )
-    rows = (await db_session.exec(query)).all()
+    """The courses this user is enrolled in, each with its activities as they
+    see them there: a block on them or on their role in that course hides
+    one, and they wait for its date unless they administer that course
+    (`routes/roles.py`). What the workspace page lists for somebody who
+    arrives without an activity."""
+    enrolled = (
+        await db_session.exec(
+            select(Course, CourseEnrollment.role)
+            .join(CourseEnrollment, CourseEnrollment.MatchToCourse())
+            .where(CourseEnrollment.user_id == user_id)
+            .order_by(col(Course.name), col(Course.id))
+        )
+    ).all()
+    role_in = {course.id: role for course, role in enrolled}
+
+    events = (
+        await db_session.exec(
+            select(CourseEvent)
+            .where(col(CourseEvent.course_id).in_(list(role_in)))
+            .order_by(col(CourseEvent.timestamp), col(CourseEvent.name))
+        )
+    ).all()
+    event_ids = [event.id for event in events]
+
+    slugs: dict = {}
+    for event_id, slug in (
+        await db_session.exec(
+            select(CourseEventSlug.course_event_id, CourseEventSlug.slug)
+            .where(col(CourseEventSlug.course_event_id).in_(event_ids))
+            .order_by(col(CourseEventSlug.slug))
+        )
+    ).all():
+        slugs.setdefault(event_id, slug)
 
     blocked_for_me = set(
         (
@@ -84,29 +132,39 @@ async def get_course_events_for_user(
                 select(
                     CourseEventRoleAccessBlock.course_event_id,
                     CourseEventRoleAccessBlock.role,
-                ).where(
-                    col(CourseEventRoleAccessBlock.course_event_id).in_(
-                        [event.id for event, _, _ in rows]
-                    )
-                )
+                ).where(col(CourseEventRoleAccessBlock.course_event_id).in_(event_ids))
             )
         ).all()
     )
     platform_admin = await roles.is_platform_admin(db_session, user_id)
 
     current = now()
-    response = GetAllCourseEvents.Response(course_events_by_course={})
-
-    for event, course_name, role in rows:
+    activities: dict = {course.id: [] for course, _ in enrolled}
+    for event in events:
+        role = role_in[event.course_id]
         if event.id in blocked_for_me or (event.id, role) in blocked_for_roles:
             continue
-        if course_name not in response.course_events_by_course:
-            response.course_events_by_course[course_name] = []
-        response.course_events_by_course[course_name].append(
-            event_to_entry(event, not roles.administers(platform_admin, role), current)
+        activities[event.course_id].append(
+            event_to_entry(
+                event,
+                not roles.administers(platform_admin, role),
+                current,
+                slugs.get(event.id),
+            )
         )
 
-    return response
+    return GetAllCourseEvents.Response(
+        courses=[
+            EnrolledCourse(
+                id=encode_uuid(course.id),
+                name=course.name,
+                role=role,
+                administers=roles.administers(platform_admin, role),
+                activities=activities[course.id],
+            )
+            for course, role in enrolled
+        ]
+    )
 
 
 @router.get("/description", operation_id="course_event.description.get")
