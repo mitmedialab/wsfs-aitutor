@@ -129,6 +129,16 @@ a student typed sat in the outbox until their next keystroke:
 OUTAGE=10000 WAIT=20000 node e2e/browser/stalled-saves.mjs
 ```
 
+`browser/typed-at-once.mjs` opens `main.py` and types and runs the moment
+the editor appears, with no wait, and checks the server then holds what was
+typed. The first editor on a page used to be watched only once its language
+server was up, a second or so later: typing in that second ran, and was
+never stored.
+
+```bash
+node e2e/browser/typed-at-once.mjs
+```
+
 `browser/call.mjs` is a shared workspace's call, in two browsers with
 Chromium's fake camera and microphone. An unshared workspace offers no call,
 and sharing it brings the Call button. The owner is signed as the host and the

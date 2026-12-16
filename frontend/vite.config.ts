@@ -40,10 +40,11 @@ const NOT_OURS = [
  *
  * Not because their tests measure (those skip themselves under jsdom and say
  * so, see `src/lib/harness.ts`) but because the component cannot even be
- * IMPORTED there: `FileView` mounts a monaco editor, and monaco reaches for
- * `document.queryCommandSupported` and its own stylesheets as it loads.
+ * IMPORTED there: `Editor` is a monaco editor and `FileView` mounts one, and
+ * monaco reaches for `document.queryCommandSupported` and its own stylesheets
+ * as it loads.
  */
-const PAGE_ONLY = ["src/lib/workspace/FileView.svelte"];
+const PAGE_ONLY = ["src/lib/workspace/FileView.svelte", "src/lib/editor/Editor.svelte"];
 
 const config = defineConfig({
   plugins: [

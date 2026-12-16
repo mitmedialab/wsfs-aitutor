@@ -126,20 +126,30 @@
       },
     });
 
+    const editor = wrapper.getEditor();
+    if (!editor) throw new Error("Editor not found");
+
     /**
      * Handed out BEFORE the analysis below, which can take seconds on a busy
-     * machine: whoever follows `readonly` must be able to reach the editor the
-     * moment it is on screen, not once it is fully set up -- or a file opened
-     * locked stays locked for as long as analysis takes, after it was opened.
+     * machine, and in the same task the editor was made in, so no keystroke
+     * can land in between.
+     *
+     * `onEditor` first. It is how the person's edits are watched (`UserEdits`),
+     * and watching is what marks a file as typed in and stores it. Handed out
+     * after analysis, it missed the first second or so of every first editor
+     * on a page: typing then reached the room through the binding, ran, and
+     * was never stored, so the server kept the old text; typed before the room
+     * was joined, it was not even carried into the room.
+     *
+     * Then whoever follows `readonly`, which must be able to reach the editor
+     * the moment it is on screen -- or a file opened locked stays locked for
+     * as long as analysis takes, after it was opened. That also binds it.
      */
-    const made = wrapper.getEditor();
-    if (made) created?.(made);
+    const watching = onEditor?.(editor);
+    created?.(editor);
 
     servicesStarted();
     await analyse(file.path);
-
-    const editor = wrapper.getEditor();
-    if (!editor) throw new Error("Editor not found");
 
     const model = editor.getModel();
     if (!model) throw new Error("Model not found");
@@ -151,7 +161,7 @@
     // opened with; a short wait keeps this off every keystroke.
     let reanalyse: ReturnType<typeof setTimeout> | undefined;
     const disposables = [
-      onEditor?.(editor),
+      watching,
       model.onDidChangeContent(() => {
         file.source = model.getValue();
         clearTimeout(reanalyse);
@@ -175,7 +185,10 @@
     size?: number;
     /** Refuse typing even if `file.readonly` is false. */
     readonlyOverride?: boolean;
-    /** Handed the editor once it exists. */
+    /**
+     * Handed the editor the moment it exists: before it is bound to
+     * `file.sourceSync`, and before anybody can type in it.
+     */
     onEditor?: OnEditor;
     /**
      * Handed the Y.Text binding each time one is made; what it returns runs
@@ -186,6 +199,10 @@
 </script>
 
 <script lang="ts">
+  import type Self from "./Editor.svelte";
+  import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type * as harness from "./Editor.harness";
+
   let {
     file,
     onEditor,
@@ -282,3 +299,40 @@
 </script>
 
 <div style:width="100%" style:height="100%" bind:this={container}></div>
+
+<!--
+  TESTS, on a page only: monaco cannot be loaded under jsdom, so Vitest leaves
+  this component out (`vite.config.ts`) and `npm run report` runs these in
+  Chromium.
+-->
+
+<!--
+  An editor whose shared text is already there is watched BEFORE it is bound,
+  and a keystroke made the first moment the editor can be seen is the
+  person's, on its way to everybody: watched late, it went into the shared
+  text through the binding and was never stored.
+-->
+{#snippet watchedBeforeItIsBound(
+  EditorView: typeof Self,
+  pocket: { host: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const opened = h.shared("watched-at-once.py")}
+  <div bind:this={pocket.host} style="height: 200px; width: 100%">
+    <EditorView file={opened.file} onEditor={opened.onEditor} onBinding={opened.onBinding} />
+  </div>
+  {test(async ({ expect, note }) => {
+    const editor = await h.editorIn(pocket.host);
+    editor.setPosition({ lineNumber: 1, column: 1 });
+    editor.trigger("keyboard", "type", { text: "x" });
+    await h.until(() => opened.happened.length === 2);
+    note(`${opened.happened.join(", then ")}; edits seen: ${opened.edits.length}`);
+
+    expect(opened.happened).toEqual(["watched", "bound"]);
+    expect(opened.text.toString()).toBe("xprint('hi')\n");
+    expect(opened.edits.map(({ did, inserted, shared }) => ({ did, inserted, shared }))).toEqual([
+      { did: "typed", inserted: "x", shared: true },
+    ]);
+  })}
+{/snippet}
