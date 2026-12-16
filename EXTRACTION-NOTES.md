@@ -476,7 +476,8 @@ here too.
   gaps in tests that were already there: nothing fails if the board's reader
   stops checking the commas between records (`byLines`), or if the notebook
   stops ending the file with a newline after cells it takes back from past
-  the closing brace (`restoreCells`).
+  the closing brace (`restoreCells`). Both now have tests: `TextRecords.Commas`,
+  and the `ending` checked by `NotebookText.Leftovers`.
 
 ## Roles belong to a course
 

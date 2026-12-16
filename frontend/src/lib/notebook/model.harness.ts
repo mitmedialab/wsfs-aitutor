@@ -281,7 +281,16 @@ export const leftovers = () => {
       one.notebook.repair();
       for (let n = 0; n < 5; n++) one.notebook.flush();
       const after = one.text.toString();
-      return [name, { before: valid(text) !== undefined, after: valid(after) ?? "ok", ids: one.notebook.cells.map((cell) => cell.id).join(" ") }];
+      return [
+        name,
+        {
+          before: valid(text) !== undefined,
+          after: valid(after) ?? "ok",
+          ids: one.notebook.cells.map((cell) => cell.id).join(" "),
+          /** What follows the file's closing brace. */
+          ending: after.slice(after.lastIndexOf("}")),
+        },
+      ];
     }),
   );
 };

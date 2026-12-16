@@ -2,7 +2,7 @@
 import * as Y from "yjs";
 
 import { project } from "../json/parse";
-import { scan, TextRecords, type Change, type Recordlike } from "./text-records";
+import { byLines, scan, TextRecords, type Change, type Recordlike } from "./text-records";
 
 type Shape = Recordlike & {
   x: number;
@@ -856,3 +856,19 @@ export const movedUnseen = () =>
       steps: stepsOf(text).map((one) => one.text),
     };
   });
+
+/**
+ * A board file laid out one record per line, with `records` lines as given,
+ * read by its layout alone: whether the records' own syntax is sound, and
+ * each problem as `line: message`. A record whose own value is broken (the
+ * `{"id":` lines here are not) would still be read; this is about what lies
+ * between records.
+ */
+export const commasByLine = (records: string[]) => {
+  const text = ['{', '  "schema": {},', '  "records": {', ...records.map((one) => `    ${one}`), "  }", "}"].join("\n");
+  const read = byLines(text);
+  return {
+    sound: read?.records?.sound ?? null,
+    problems: (read?.problems ?? []).map((one) => `${one.line}: ${one.message}`),
+  };
+};

@@ -709,15 +709,23 @@ declare namespace NotebookText {
     }
   >;
 
-  /** what storms leave that no deletion puts right -- a lone line in the list, the file's own keys gone, the list's brackets gone, a cell after the closing brace: each a notebook Jupyter opens once settled and repaired */
+  /**
+   * what storms leave that no deletion puts right -- a lone line in the list,
+   * the file's own keys gone, the list's brackets gone, a cell after the
+   * closing brace: each a notebook Jupyter opens once settled and repaired.
+   * A repair that writes the end of the file -- its own keys put back, or a
+   * cell taken back from past the brace -- ends it as Jupyter does, with a
+   * newline; one that does not leaves the ending it had (this test's file,
+   * from `JSON.stringify`, has none).
+   */
   export type Leftovers = Expect<
     Invoke<typeof leftovers, []>,
     "=",
     {
-      lonely: { before: true; after: "ok"; ids: "" };
-      wiped: { before: true; after: "ok"; ids: "intro load plot" };
-      unlisted: { before: true; after: "ok"; ids: "plot" };
-      after: { before: true; after: "ok"; ids: "intro load plot" };
+      lonely: { before: true; after: "ok"; ids: ""; ending: "}" };
+      wiped: { before: true; after: "ok"; ids: "intro load plot"; ending: "}\n" };
+      unlisted: { before: true; after: "ok"; ids: "plot"; ending: "}" };
+      after: { before: true; after: "ok"; ids: "intro load plot"; ending: "}\n" };
     }
   >;
 

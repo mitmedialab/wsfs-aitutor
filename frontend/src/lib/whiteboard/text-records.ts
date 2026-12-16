@@ -538,7 +538,7 @@ import type {
   soak,
   startedTwice,
   strokeAppends,
-  threeOnOneValue, escapes, mathHoldsUp, stepsTogether, tutorFixesWhileTyping, writtenBeforeRead, lineTogether, changedUnseen, movedUnseen } from "./text-records.harness";
+  threeOnOneValue, escapes, mathHoldsUp, stepsTogether, tutorFixesWhileTyping, writtenBeforeRead, lineTogether, changedUnseen, movedUnseen, commasByLine } from "./text-records.harness";
 
 declare namespace TextRecords {
   /** a new board: one record per line, document first, and another copy reads every record back */
@@ -669,6 +669,20 @@ declare namespace TextRecords {
       [args: ["toggle", "toggle"], expected: { same: true; clean: true; points: ["3• edge"] }],
       [args: ["remove", "drag 4"], expected: { same: true; clean: true; points: [] }],
       [args: ["add -1", "add -1"], expected: { same: true; clean: true; points: ["-1•", "-1•", "3o edge"] }],
+    ]
+  >;
+
+  /**
+   * a file read by its layout (`byLines`) is judged on what lies between
+   * records: a comma after every record but the last, and no key twice
+   */
+  export type Commas = Table<
+    typeof commasByLine,
+    [
+      [args: [['"a": {"id":"a"},', '"b": {"id":"b"}']], expected: { sound: true; problems: [] }],
+      [args: [['"a": {"id":"a"}', '"b": {"id":"b"}']], expected: { sound: false; problems: ["4: a comma is missing"] }],
+      [args: [['"a": {"id":"a"},', '"b": {"id":"b"},']], expected: { sound: false; problems: ["5: there is a comma after the last record"] }],
+      [args: [['"a": {"id":"a"},', '"a": {"id":"a"}']], expected: { sound: false; problems: ['5: "a" is here twice'] }],
     ]
   >;
 
