@@ -1,5 +1,5 @@
 import { chromium } from "playwright-core";
-import { chromePath, APP } from "./agent.mjs";
+import { chromePath, keepingVideos, APP } from "./agent.mjs";
 /**
  * `--ignore-certificate-errors` is not laziness: every request out of this
  * container is TLS-intercepted by the devcontainer proxy, and Chromium ships
@@ -7,14 +7,16 @@ import { chromePath, APP } from "./agent.mjs";
  * third-party CDN the app uses -- pyodide above all -- fails with a bare
  * "Failed to fetch" that looks exactly like an application bug.
  */
-export const launch = () =>
-  chromium.launch({
-    // Found rather than named: see `chromePaths` in agent.mjs. CHROME= still wins.
-    executablePath: chromePath(),
-    args: ["--no-sandbox", "--disable-dev-shm-usage", "--ignore-certificate-errors"],
-    // SLOW=<ms> paces each action for a person watching (see `recording` in agent.mjs).
-    slowMo: Number(process.env.SLOW ?? 0),
-  });
+export const launch = async () =>
+  keepingVideos(
+    await chromium.launch({
+      // Found rather than named: see `chromePaths` in agent.mjs. CHROME= still wins.
+      executablePath: chromePath(),
+      args: ["--no-sandbox", "--disable-dev-shm-usage", "--ignore-certificate-errors"],
+      // SLOW=<ms> paces each action for a person watching (see `recording` in agent.mjs).
+      slowMo: Number(process.env.SLOW ?? 0),
+    }),
+  );
 
 export const signIn = async (context, email, app = APP) => {
   const page = await context.newPage();

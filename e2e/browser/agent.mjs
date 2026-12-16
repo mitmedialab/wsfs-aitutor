@@ -90,16 +90,34 @@ export const launch = async ({ args = [] } = {}) => {
   let failure;
   for (const executablePath of chromePaths()) {
     try {
-      return await chromium.launch({
-        executablePath,
-        args: ["--no-sandbox", "--disable-dev-shm-usage", "--ignore-certificate-errors", ...args],
-        slowMo: Number(process.env.SLOW ?? 0),
-      });
+      return keepingVideos(
+        await chromium.launch({
+          executablePath,
+          args: ["--no-sandbox", "--disable-dev-shm-usage", "--ignore-certificate-errors", ...args],
+          slowMo: Number(process.env.SLOW ?? 0),
+        }),
+      );
     } catch (error) {
       failure = error;
     }
   }
   throw failure;
+};
+
+/**
+ * With `VIDEO` set, `browser.close()` closes each context first. Playwright
+ * finishes a page's video when its context closes, and closing the browser
+ * alone doesn't wait for that: a script that ended there left empty or cut-off
+ * files.
+ */
+export const keepingVideos = (browser) => {
+  if (!process.env.VIDEO) return browser;
+  const close = browser.close.bind(browser);
+  browser.close = async (...options) => {
+    await Promise.all(browser.contexts().map((context) => context.close().catch(() => {})));
+    return close(...options);
+  };
+  return browser;
 };
 
 export const newContext = async (browser) => {
