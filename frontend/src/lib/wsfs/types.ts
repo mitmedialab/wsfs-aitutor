@@ -25,6 +25,8 @@ import type * as loop from "./loop";
 import type * as outbox from "./outbox";
 import type * as paths from "./paths";
 import type { Transport } from "./transport";
+// For the docs' {@link connect} only, and erased like every import here.
+import type { connect } from "./workspace";
 
 /** What {@link connect} needs to open one workspace. */
 export type Options = {
