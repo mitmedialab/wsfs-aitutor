@@ -11,6 +11,8 @@ const PEOPLE = Number(process.env.PEOPLE ?? 3);
 const ACTIVITY = process.env.ACTIVITY ?? "week-1-python";
 const FILE = process.env.FILE ?? "main.py";
 const SHARED = process.env.SHARED === "1";
+/** This run, in the people's emails. */
+const RUN = Date.now().toString(36);
 /**
  * Everybody in their own workspace for the activity -- or, with SHARED=1, the
  * first person in theirs and everybody else following the link they share.
@@ -84,8 +86,10 @@ const main = async () => {
   for (let n = 0; n < PEOPLE; n += 1) {
     // Not `loadtest-browsers-*`: setup.py gives those a second, named
     // workspace in the same activity, and a link to somebody's workspace for
-    // an activity has to mean exactly one.
-    const email = `loadtest-usage-${n}@example.edu`;
+    // an activity has to mean exactly one. New people every run: the same
+    // ones would append to one file run after run until the marks were past
+    // the lines Monaco draws, and read as lost.
+    const email = `loadtest-usage-${RUN}-${n}@example.edu`;
     enroll(email);
     const context = await browser.newContext({ viewport: { width: 1400, height: 950 }, ...recording({ width: 1400, height: 950 }) });
     const page = await signIn(context, email);
