@@ -1,0 +1,221 @@
+/**
+ * What the person is looking at, described: the `Snapshot` a run is recorded
+ * against, a question to the tutor is sent with, and a host is handed
+ * through `onSnapshot`.
+ *
+ * `snapshotTaker` builds the one function that takes them, over the open
+ * files of one workspace (`open-file.svelte.ts`); `submitted` is the step
+ * every sender shares: store what is on screen, then name it on the server.
+ * `recording.ts` and `tutor-question.ts` are its two senders.
+ */
+import type { Submitting, Workspace } from "../wsfs";
+import type { Id } from "./FileTree.svelte";
+import type { OpenFile } from "./open-file.svelte";
+import type { InView } from "./inview.svelte";
+import type { RunHistory } from "./runs.svelte";
+
+/**
+ * One entry, as anything about to describe this workspace needs it.
+ *
+ * All four tokens, not just the content one, because together they are the
+ * entry: what it is called, where it lives, whether it is gone, and what is
+ * in it. A snapshot naming all four can be rebuilt into the filesystem as
+ * it stood -- and it stays rebuildable even if the server later refuses one
+ * of those transactions, because what it records is what the user was
+ * looking at, which happened whether or not anybody agreed to it.
+ */
+export type EntrySnapshot = {
+  entry: Id;
+  path: string;
+  name: string;
+  versions: {
+    name: string;
+    parent: string;
+    deleted: string;
+    content: string | null;
+  };
+  open: boolean;
+  /** On screen right now. Two panels side by side are both on screen. */
+  visible: boolean;
+  /**
+   * What the user is looking at is not any of the versions above yet.
+   *
+   * True in a snapshot taken with `resolveDirty` only for a file whose room
+   * is not open yet, and then `stored` names the draft its text was kept as.
+   */
+  dirty: boolean;
+  /** How far opening this file's room has got. Diagnostic. */
+  stage: string;
+  /** Whether this file's editor is being watched for the user's own edits. */
+  watching: boolean;
+  /** Whether this file's room may write it back right now. Diagnostic. */
+  speaks: boolean;
+  /**
+   * How many runs of this file go with it.
+   *
+   * On the snapshot rather than counted where it is shown, so the thing
+   * that DECIDES what accompanies a question and the thing that displays it
+   * read one number.
+   */
+  executions: number;
+  /**
+   * The transaction this snapshot submitted for it, if it submitted one.
+   *
+   * Its content version does not exist yet -- the token above is still the
+   * old one -- so this is what names the version the user was actually
+   * looking at.
+   */
+  stored?: string;
+};
+
+export type Snapshot = {
+  taken: Date;
+  entries: EntrySnapshot[];
+  /** The subset the user can actually see, which is the useful default. */
+  visible: EntrySnapshot[];
+};
+
+export type Taking = {
+  /**
+   * Submit every dirty editor first, in ONE pass, and record what was
+   * submitted.
+   *
+   * Without it a caller has to check `dirty`, store, and check again --
+   * and something typed in between leaves it looping, or worse, describing
+   * a state that was never on screen. One pass says: this is what the user
+   * had at the moment I asked. Anything typed after belongs to the next
+   * snapshot.
+   */
+  resolveDirty?: boolean;
+};
+
+/**
+ * Everything this workspace holds, as it stands right now.
+ *
+ * Taken rather than watched: whoever asks is about to send it somewhere,
+ * and what matters is that it describes the moment they asked. `dirty`
+ * is the one to read first -- an entry showing it has a version named
+ * here that the user has already moved past, so store before sending.
+ */
+export const snapshotTaker = ({
+  workspace,
+  openFiles,
+  inView,
+  runs,
+}: {
+  workspace: Workspace;
+  /** The files open in the dock, by entry. */
+  openFiles: ReadonlyMap<Id, OpenFile>;
+  /** Which of them are on screen. */
+  inView: InView;
+  /** How many of each file's runs its terminal shows. */
+  runs: RunHistory;
+}) => {
+  /**
+   * Text that could go nowhere else, kept as a draft so a snapshot can name
+   * it. Undefined for a file the workspace cannot write -- one just deleted,
+   * say.
+   */
+  const keptAsDraft = (entry: Id, text: string | undefined) => {
+    if (text === undefined) return undefined;
+    try {
+      return workspace.keep(entry, text).transaction;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const snapshot = ({ resolveDirty = false }: Taking = {}): Snapshot => {
+    // One pass, before anything is read, so every entry below is described
+    // as of the same moment.
+    const stored = new Map<Id, string>();
+    if (resolveDirty)
+      for (const [entry, open] of openFiles) {
+        const shared = open.sharedText;
+        if (!shared?.dirty) continue;
+        /**
+         * The transaction is known SYNCHRONOUSLY or not at all. A snapshot
+         * describes the moment it was asked for, so waiting on the write
+         * would describe a later one.
+         *
+         * A room that is holding its writes still names one: the draft the
+         * text went into. That is the whole point of drafts -- the server
+         * can rebuild it, so a snapshot naming it is as portable as one
+         * naming a version. Text that went nowhere, because the file's room
+         * is not open yet, is kept as a draft here instead, so it is named
+         * too; the entry stays dirty, because that text still has to reach
+         * the file once the room opens.
+         */
+        const transaction = shared.storing() ?? keptAsDraft(entry, shared.source);
+        if (transaction !== undefined) stored.set(entry, transaction);
+      }
+
+    const index = workspace.index();
+    // Copied up front: reading the set is what makes a live view of this
+    // re-render, and reading it per entry would not happen at all in a
+    // workspace that is still empty.
+    const showing = new Set(inView.showing);
+    const entries: EntrySnapshot[] = [];
+    for (const entry of workspace.entries().values()) {
+      const path = index.of(entry.id);
+      if (path === undefined || entry.type === "folder") continue;
+      const open = openFiles.get(entry.id);
+      entries.push({
+        entry: entry.id,
+        path,
+        name: entry.name,
+        versions: {
+          name: entry.name_version,
+          parent: entry.parent_version,
+          deleted: entry.deleted_version,
+          content: entry.content_version ?? null,
+        },
+        open: open !== undefined,
+        visible: showing.has(entry.id),
+        dirty: open?.sharedText?.dirty === true,
+        stage: open?.sharedText?.rooms?.get(entry.id)?.opening ?? "no room",
+        watching: open?.sharedText?.userEdits !== undefined,
+        speaks: open?.sharedText?.rooms?.get(entry.id)?.speaks === true,
+        /** What the panel is SHOWING, not what the file has run. A student
+         *  who has asked for the latest run only is telling the tutor which
+         *  runs they mean, and the count beside the attachment has to be the
+         *  same number the terminal is drawing. See `runs.svelte.ts`. */
+        executions: runs.shown(open?.sharedText?.executions ?? []).length,
+        ...(stored.has(entry.id) ? { stored: stored.get(entry.id) } : {}),
+      });
+    }
+    return {
+      taken: new Date(),
+      entries,
+      visible: entries.filter((held) => held.visible),
+    };
+  };
+  return snapshot;
+};
+
+/** Each entry's write a snapshot sent, for `workspace.snapshot` to name. */
+const storedIn = (held: Snapshot) =>
+  new Map(
+    held.entries.flatMap((one) =>
+      one.stored === undefined ? [] : [[one.entry, one.stored] as const],
+    ),
+  );
+
+/**
+ * What is on screen, stored and then submitted as a snapshot.
+ *
+ * `held` describes it, `files` are the entries it names, and `taken` is the
+ * transaction naming it on the server. Unsaved typing is stored first
+ * (`resolveDirty`), so the snapshot names that write -- a version, or the
+ * draft the text went into if it could not be shared. Writes already on
+ * their way are named by `workspace.snapshot` itself.
+ */
+export const submitted = (
+  workspace: Pick<Workspace, "snapshot">,
+  snapshot: (options?: Taking) => Snapshot,
+): { held: Snapshot; files: Id[]; taken: Submitting } => {
+  const held = snapshot({ resolveDirty: true });
+  const files = held.entries.map((one) => one.entry);
+  const taken = workspace.snapshot(files, { stored: storedIn(held) });
+  return { held, files, taken };
+};
