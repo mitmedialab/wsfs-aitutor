@@ -209,7 +209,7 @@ export class Conversation {
    * Does nothing for blank text, before {@link attach}, or while another
    * question is in flight. Never rejects: a failure is shown on the answer
    * (`Turn.failed`). Tool calls the answer makes in the browser are carried
-   * out as they arrive (`tools.ts`).
+   * out as they arrive (`tools.ts`); every question is offered tools.
    *
    * @param attached the files that go with the question, and their runs
    * @param system the activity's standing instructions; empty for none
@@ -228,8 +228,8 @@ export class Conversation {
     context?: string,
     /** Minted by the caller when something else needs to name this question. */
     named?: string,
-    /** The whiteboard on screen, if any -- which is what offers the tutor
-     *  its tools. See `tools.ts`. */
+    /** The whiteboard on screen, if any -- which offers the tutor the
+     *  board's tools beside the workspace's. See `tools.ts`. */
     board?: BoardShown,
     /** The structured document on screen when no board is -- a deck, a
      *  beat, a notebook, a JSON file -- which offers the document tools. */

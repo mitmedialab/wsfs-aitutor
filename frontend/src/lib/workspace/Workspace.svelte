@@ -35,6 +35,7 @@
   import { hostedIn, persisting } from "./collaborator";
   import { boards, isBoard } from "../whiteboard";
   import { boardShown, documentShown } from "../tutor/tools";
+  import { code, placeOf, TUTOR_ORIGIN, type Applied, type CodeHands } from "../tutor/code.svelte";
   import { documents } from "../documents/registry.svelte";
   import type { editor } from "monaco-editor";
   import { UserEdits, type UserEdit } from "./edits";
@@ -1381,31 +1382,148 @@
         ]);
         return { code: ran, outputs: [...outputs], finished };
       },
-      highlight: async (path, from, to, ms) => {
-        const held = await opening(path);
-        if (!held) return () => {};
-        let editor = openFiles.get(held.entry)?.sharedText?.editor;
-        for (let tries = 0; !editor && tries < 50; tries += 1) {
-          await new Promise((done) => setTimeout(done, 100));
-          editor = openFiles.get(held.entry)?.sharedText?.editor;
-        }
-        if (!editor) return () => {};
-        const marks = editor.createDecorationsCollection([
-          {
-            range: { startLineNumber: from, startColumn: 1, endLineNumber: to, endColumn: 1 },
-            options: {
-              isWholeLine: true,
-              className: "wsfs-hinted-line",
-              linesDecorationsClassName: "wsfs-hinted-gutter",
-            },
-          },
-        ]);
-        editor.revealLinesInCenterIfOutsideViewport(from, to);
-        const timer = setTimeout(() => marks.clear(), ms);
-        return () => (clearTimeout(timer), marks.clear());
-      },
+      highlight: async (path, from, to, ms) => (await marking(path, from, to, ms)) ?? (() => {}),
     };
     studying = handle;
+
+    /**
+     * The open file at `path` and its editor, once both are there: opened
+     * if it was not, and waited for -- a file opened a moment ago has no
+     * editor yet. The editor is undefined for a file shown in an editor of
+     * its own (a deck, a notebook) rather than as text.
+     */
+    const editing = async (path: string) => {
+      const held = await opening(path);
+      if (!held) return undefined;
+      let open = openFiles.get(held.entry)?.sharedText;
+      for (let tries = 0; !(open?.shared && open.editor) && tries < 50; tries += 1) {
+        await new Promise((done) => setTimeout(done, 100));
+        open = openFiles.get(held.entry)?.sharedText;
+      }
+      return open && { open, editor: open.editor };
+    };
+
+    /** Lines `from` to `to` of `path`, opened and marked for `ms`; what clears them, or undefined if it never opened. */
+    const marking = async (path: string, from: number, to: number, ms: number) => {
+      const editor = (await editing(path))?.editor;
+      if (!editor) return undefined;
+      const marks = editor.createDecorationsCollection([
+        {
+          range: { startLineNumber: from, startColumn: 1, endLineNumber: to, endColumn: 1 },
+          options: {
+            isWholeLine: true,
+            className: "wsfs-hinted-line",
+            linesDecorationsClassName: "wsfs-hinted-gutter",
+          },
+        },
+      ]);
+      editor.revealLinesInCenterIfOutsideViewport(from, to);
+      const timer = setTimeout(() => marks.clear(), ms);
+      return () => (clearTimeout(timer), marks.clear());
+    };
+
+    /**
+     * WHAT THE TUTOR'S CODE TOOLS MAY DO HERE (`tutor/code.svelte.ts`):
+     * point at lines, and -- when the student presses a proposal's Apply --
+     * change a file or make one. The same limits as the student's own: a
+     * read-only workspace, or a file an add-on keeps read-only, is refused
+     * before anything is offered, and again when Apply is pressed.
+     */
+    const SHOWN_MS = 30_000;
+    const hands: CodeHands = {
+      files: () => snapshot().entries.map((one) => one.path),
+      refusal: (path) => {
+        if (readonly) return "this workspace is read-only";
+        if (aside !== undefined) return "files cannot be changed from the chat in this activity";
+        if (addons.some((addon) => addon.readonly?.(path) === true)) return "this file is read-only here";
+        return undefined;
+      },
+      text: async (path) => {
+        const held = snapshot().entries.find((one) => one.path === path);
+        if (!held) return undefined;
+        const open = openFiles.get(held.entry)?.sharedText;
+        if (open) return open.source;
+        const read = await workspace.read(path).catch(() => undefined);
+        return read?.kind === "text" ? read.text : undefined;
+      },
+      show: async (path, from, to) => (await marking(path, from, to, SHOWN_MS)) !== undefined,
+      /**
+       * THROUGH THE EDITOR'S OWN UNDO HISTORY, between two undo stops, so
+       * the change is one step and one Ctrl-Z takes it back. Writing into
+       * the shared `Y.Text` instead would reach the editor through
+       * y-monaco, which applies it off Monaco's undo stack -- Ctrl-Z would
+       * then undo the student's last keystroke rather than this. The
+       * binding carries the change into the shared text like any edit.
+       * A file with no text editor (a deck shown as cards) is written in
+       * its shared text with {@link TUTOR_ORIGIN}; its own editor's undo
+       * covers it there.
+       */
+      apply: async (path, find, replace): Promise<Applied> => {
+        const refused = hands.refusal(path);
+        if (refused) return { ok: false, why: refused };
+        const found = await editing(path);
+        const room = found?.open.shared;
+        if (!found || !room) return { ok: false, why: `${path} could not be opened` };
+        const { open, editor } = found;
+        const model = editor?.getModel();
+        const text = model ? model.getValue() : room.text.toString();
+        const at = placeOf(text, find);
+        if (typeof at === "string") return { ok: false, why: `${path} has changed since: ${at}` };
+        if (editor && model) {
+          const start = model.getPositionAt(at);
+          const end = model.getPositionAt(at + find.length);
+          editor.pushUndoStop();
+          const done = editor.executeEdits("tutor", [
+            {
+              range: {
+                startLineNumber: start.lineNumber,
+                startColumn: start.column,
+                endLineNumber: end.lineNumber,
+                endColumn: end.column,
+              },
+              text: replace,
+              forceMoveMarkers: true,
+            },
+          ]);
+          editor.pushUndoStop();
+          if (!done) return { ok: false, why: "the editor is read-only" };
+          const after = model.getPositionAt(at + replace.length);
+          editor.setPosition(after);
+          editor.revealLinesInCenterIfOutsideViewport(start.lineNumber, after.lineNumber);
+          editor.focus();
+        } else {
+          const shared = room.text;
+          shared.doc?.transact(() => {
+            shared.delete(at, find.length);
+            shared.insert(at, replace);
+          }, TUTOR_ORIGIN);
+        }
+        /** A programmatic change, which `UserEdits` rightly does not count as typing: stored by saying so. */
+        open.wrote();
+        acted("tutor change applied", { path });
+        return { ok: true };
+      },
+      create: async (path, content): Promise<Applied> => {
+        const refused = hands.refusal(path);
+        if (refused) return { ok: false, why: refused };
+        const index = workspace.index();
+        if (index.at(path)) return { ok: false, why: `${path} already exists` };
+        try {
+          const parts = path.split("/");
+          for (let depth = 1; depth < parts.length; depth += 1) {
+            const folder = parts.slice(0, depth).join("/");
+            if (!workspace.index().at(folder)) workspace.folder(folder);
+          }
+          workspace.create(path, content);
+        } catch (reason) {
+          return { ok: false, why: reason instanceof Error ? reason.message : String(reason) };
+        }
+        acted("tutor file created", { path });
+        void opening(path);
+        return { ok: true };
+      },
+    };
+    cleanup.add(code.held(hands));
 
     const kernelPool = new WarmPool<Kernel>({
       /**
@@ -1604,7 +1722,7 @@
        * A WHITEBOARD ON SCREEN goes along as itself -- a description and a
        * picture -- rather than as a file, whose text is empty. Only when one
        * is in view: a board in a background tab is not what they are asking
-       * about. Its presence is also what offers the tutor its tools.
+       * about. Its presence also offers the tutor the board's tools.
        */
       const onScreen = new Set(held.visible.map((one) => one.entry));
       const board =

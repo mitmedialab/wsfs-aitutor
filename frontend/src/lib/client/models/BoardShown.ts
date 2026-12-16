@@ -7,8 +7,8 @@
  * see it: a short description of every shape on it, and a picture.
  *
  * PRESENT ONLY WHEN A BOARD IS OPEN, and its presence is what turns on the
- * tutor's tools (graphs, figures, editing the board). A question without
- * one is answered exactly as before any of this existed.
+ * board's tools (graphs, figures, editing the board), beside the workspace
+ * tools every question is offered (`code_tutor.py`).
  */
 export type BoardShown = {
     entry?: (string | null);

@@ -333,6 +333,20 @@ file. Checks are on what the files hold. See `frontend/src/lib/documents`.
 node e2e/browser/tutor-documents.mjs
 ```
 
+`browser/tutor-code.mjs` is the tutor reading and fixing code, for real -- a
+real model through the real chat. `main.py` calls a helper in another file
+that divides by zero on an empty list, and has been run. Asked "why does my
+program crash?", the answer must show a `read_file` or `search_files` call
+(the helper is not attached to the question). Asked "can you fix it?", a
+card offers the change, and nothing changes until it is clicked. Apply
+changes the file on the server, and one Ctrl-Z in the editor puts it back.
+Checks are on the tool calls shown and on what the files hold. See
+`frontend/src/lib/tutor/code.svelte.ts` and `TUTOR.md`.
+
+```bash
+node e2e/browser/tutor-code.mjs
+```
+
 `browser/agent-login.mjs` is an AI agent's sign-in (see `AGENT-LOGIN.md`),
 on a stack started with `AGENT_LOGIN=1` in `backend/.env`. An admin issues a
 token in the `AgentTokens` panel, which shows it once; the script, outside the

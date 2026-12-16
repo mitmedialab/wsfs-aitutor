@@ -97,7 +97,29 @@ async def test_a_call_is_run_and_its_result_answered(monkeypatch, name):
     assert answered(vendor.last)
 
 
-async def _run(tutor: Tutor) -> Finished:
+@pytest.mark.parametrize("name", CASES)
+async def test_a_tool_that_has_to_wait_is_awaited_and_its_result_answered(monkeypatch, name):
+    """A server tool may be a coroutine -- one bound to its question, like the
+    workspace reads in `code_tutor.py` -- and the loop waits for it."""
+    module, Provider, script, calls, answered = CASES[name]
+    install(monkeypatch, module, vendor := Vendor(calls, script.ANSWER))
+    asked: list[dict[str, Any]] = []
+
+    async def weather(given: dict[str, Any]) -> dict[str, Any]:
+        await asyncio.sleep(0)
+        asked.append(given)
+        return {"ok": True, "text": f"sunny in {given['city']}"}
+
+    finished = await _run(
+        Tutor(model=script.MODEL, providers=(Provider(),), fallback=None), {"weather": weather}
+    )
+
+    assert finished.failure is None
+    assert asked == [{"city": "Paris"}]
+    assert answered(vendor.last)
+
+
+async def _run(tutor: Tutor, server: dict[str, Any] | None = None) -> Finished:
     done: asyncio.Future[Finished] = asyncio.get_running_loop().create_future()
 
     async def record(finished: Finished) -> None:
@@ -112,7 +134,7 @@ async def _run(tutor: Tutor) -> Finished:
         None,
         None,
         [WEATHER],
-        {"weather": lambda input: {"ok": True, "text": f"sunny in {input['city']}"}},
+        server or {"weather": lambda input: {"ok": True, "text": f"sunny in {input['city']}"}},
         pictures,
     )
     return await asyncio.wait_for(done, 5)

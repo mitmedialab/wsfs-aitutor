@@ -94,7 +94,7 @@ containers. The database is kept for next time.
 | Path                        | What                                                                                                   |
 | --------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `backend/wsfs/`             | the workspace filesystem: files, history, collaboration                                                 |
-| `backend/llms/tutor/`       | the tutor: providers, prompts, tools                                                                    |
+| `backend/llms/tutor/`       | the tutor: providers, prompts, tools ([TUTOR.md](TUTOR.md))                                             |
 | `backend/routes/`           | the HTTP API, sign-in included                                                                          |
 | `backend/routes/agent_login.py` | AI agents signing in to a running server, when it allows ([AGENT-LOGIN.md](AGENT-LOGIN.md))       |
 | `backend/lti/`              | launching from a course in an LMS, LTI 1.3 ([LTI.md](LTI.md))                                           |

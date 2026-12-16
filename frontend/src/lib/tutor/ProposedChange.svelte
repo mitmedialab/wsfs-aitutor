@@ -1,0 +1,267 @@
+<!--
+  @component
+  A change the tutor offered, as a card in its answer: `propose_edit` (the
+  lines out and the lines in) or `create_file` (the new file). Apply (or
+  Create) makes the change; Dismiss puts the card away. Nothing changes
+  until the student clicks.
+
+  An applied edit is one step in the editor's undo history, so one Ctrl-Z
+  takes it back. The card checks the file again when Apply is pressed: if
+  the student has changed those lines since, it says so and changes nothing.
+-->
+<script lang="ts">
+  import { code, lineDiff, type Applied, type CodeHands } from "./code.svelte";
+  import type { Part } from "./conversation.svelte";
+  import type Self from "./ProposedChange.svelte";
+  import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type * as harness from "./ProposedChange.harness";
+
+  type Props = {
+    /** The `propose_edit` or `create_file` call, and its result once the tutor has it. */
+    part: Extract<Part, { type: "tool" }>;
+    /** What applies it. The open workspace's ({@link code}) when not given. */
+    hands?: CodeHands;
+  };
+  let { part, hands }: Props = $props();
+
+  /** Lines of a new file shown before the rest is folded away. */
+  const PREVIEW_LINES = 40;
+
+  const creating = $derived(part.name === "create_file");
+  const data = $derived((part.result?.data ?? {}) as { path?: string; line?: number });
+  /** The path as the browser resolved it when the tutor proposed; the tutor's own until then. */
+  const path = $derived(String(data.path ?? part.input.path ?? ""));
+  const why = $derived(String(part.input.why ?? "").trim());
+
+  const lines = $derived(
+    creating
+      ? String(part.input.content ?? "")
+          .replace(/\n$/, "")
+          .split("\n")
+          .map((text) => ({ kind: "+" as const, text }))
+      : lineDiff(String(part.input.find ?? ""), String(part.input.replace ?? "")),
+  );
+  let unfolded = $state(false);
+  const shown = $derived(creating && !unfolded ? lines.slice(0, PREVIEW_LINES) : lines);
+
+  type Stage = "waiting" | "refused" | "offered" | "applying" | "applied" | "dismissed" | "failed";
+  let chosen = $state<"applying" | "applied" | "dismissed" | "failed">();
+  let failure = $state("");
+  const stage: Stage = $derived(
+    chosen ?? (part.result === undefined ? "waiting" : part.result.ok ? "offered" : "refused"),
+  );
+
+  const apply = async () => {
+    const using = hands ?? code.current;
+    if (!using) {
+      chosen = "failed";
+      failure = "The workspace is not open here.";
+      return;
+    }
+    chosen = "applying";
+    let done: Applied;
+    try {
+      done = creating
+        ? await using.create(path, String(part.input.content ?? ""))
+        : await using.apply(path, String(part.input.find ?? ""), String(part.input.replace ?? ""));
+    } catch (reason) {
+      done = { ok: false, why: reason instanceof Error ? reason.message : String(reason) };
+    }
+    if (done.ok) chosen = "applied";
+    else {
+      chosen = "failed";
+      failure = done.why;
+    }
+  };
+
+  const said: Record<Stage, string> = {
+    waiting: "",
+    refused: "",
+    offered: "",
+    applying: "Applying…",
+    applied: "",
+    dismissed: "Dismissed.",
+    failed: "",
+  };
+  const status = $derived(
+    stage === "applied"
+      ? creating
+        ? `Created ${path}.`
+        : "Applied. Ctrl+Z in the editor takes it back."
+      : stage === "failed"
+        ? `Not applied: ${failure}`
+        : said[stage],
+  );
+</script>
+
+<div
+  class="my-2 w-full shrink-0 overflow-hidden rounded-md border"
+  data-region="tool-proposal"
+  data-state={stage}
+  data-path={path}
+>
+  <div class="text-muted-foreground border-b px-2 py-1 text-xs">
+    {creating ? "Suggested new file" : "Suggested change to"}
+    <code class="text-foreground">{path}</code>{#if !creating && data.line}, line {data.line}{/if}
+  </div>
+  {#if why}
+    <p class="px-2 py-1 text-xs">{why}</p>
+  {/if}
+  {#if stage === "refused"}
+    <p class="text-destructive px-2 py-1 text-xs" data-region="proposal-refused">
+      The tutor's suggestion did not fit: {part.result?.text}
+    </p>
+  {:else if stage !== "dismissed"}
+    <pre
+      class="bg-muted/40 max-h-72 overflow-auto border-y py-1 text-[11px] leading-snug"
+      data-region="proposal-diff"><code
+        >{#each shown as line, i (i)}<span
+            class="block px-2 whitespace-pre {line.kind === '-'
+              ? 'bg-red-500/15 text-red-900 dark:text-red-200'
+              : line.kind === '+'
+                ? 'bg-green-500/15 text-green-900 dark:text-green-200'
+                : ''}"
+            data-kind={line.kind}
+            >{line.kind} {line.text}</span
+          >{/each}</code
+      ></pre>
+    {#if lines.length > shown.length}
+      <button
+        type="button"
+        class="text-muted-foreground px-2 py-0.5 text-xs underline"
+        onclick={() => (unfolded = true)}
+      >
+        {lines.length - shown.length} more lines
+      </button>
+    {/if}
+  {/if}
+  {#if stage === "offered" || stage === "applying" || stage === "failed"}
+    <div class="flex items-center gap-2 px-2 py-1">
+      <button
+        type="button"
+        class="bg-primary text-primary-foreground rounded px-2 py-0.5 text-xs disabled:opacity-50"
+        disabled={stage === "applying"}
+        onclick={apply}
+        data-region="proposal-apply"
+      >
+        {creating ? "Create" : "Apply"}
+      </button>
+      <button
+        type="button"
+        class="hover:bg-muted rounded border px-2 py-0.5 text-xs disabled:opacity-50"
+        disabled={stage === "applying"}
+        onclick={() => (chosen = "dismissed")}
+        data-region="proposal-dismiss"
+      >
+        Dismiss
+      </button>
+      {#if status}
+        <span
+          class="min-w-0 flex-1 text-xs {stage === 'failed' ? 'text-destructive' : 'text-muted-foreground'}"
+          data-region="proposal-status">{status}</span
+        >
+      {/if}
+    </div>
+  {:else if status}
+    <p class="text-muted-foreground px-2 py-1 text-xs" data-region="proposal-status">{status}</p>
+  {/if}
+</div>
+
+<!--
+  TESTS. The student is in charge: nothing changes until they press Apply,
+  Dismiss changes nothing, and a proposal the browser refused offers no
+  button at all.
+-->
+{#snippet appliedOnlyWhenPressed(
+  ProposedChange: typeof Self,
+  pocket: { card: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const hands = h.recording()}
+  <div bind:this={pocket.card}>
+    <ProposedChange part={h.EDIT} hands={hands.hands} />
+  </div>
+  {test(async ({ expect }) => {
+    expect(hands.calls).toEqual([]);
+    expect(h.diffOf(pocket.card)).toEqual(["-     return sum(xs) / len(xs)", "+     return sum(xs) / max(len(xs), 1)"]);
+    h.press(pocket.card, "proposal-apply");
+    await h.settled();
+    expect(hands.calls).toEqual([["apply", "main.py", "    return sum(xs) / len(xs)", "    return sum(xs) / max(len(xs), 1)"]]);
+    expect(h.stateOf(pocket.card)).toBe("applied");
+    expect(h.statusOf(pocket.card)).toBe("Applied. Ctrl+Z in the editor takes it back.");
+  })}
+{/snippet}
+
+{#snippet dismissedChangesNothing(
+  ProposedChange: typeof Self,
+  pocket: { card: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const hands = h.recording()}
+  <div bind:this={pocket.card}>
+    <ProposedChange part={h.EDIT} hands={hands.hands} />
+  </div>
+  {test(async ({ expect }) => {
+    h.press(pocket.card, "proposal-dismiss");
+    await h.settled();
+    expect(hands.calls).toEqual([]);
+    expect(h.stateOf(pocket.card)).toBe("dismissed");
+    expect(pocket.card.querySelector('[data-region="proposal-apply"]')).toBe(null);
+  })}
+{/snippet}
+
+{#snippet saysWhyItWasNotApplied(
+  ProposedChange: typeof Self,
+  pocket: { card: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const hands = h.recording({ ok: false, why: "those lines have changed since" })}
+  <div bind:this={pocket.card}>
+    <ProposedChange part={h.EDIT} hands={hands.hands} />
+  </div>
+  {test(async ({ expect }) => {
+    h.press(pocket.card, "proposal-apply");
+    await h.settled();
+    expect(h.stateOf(pocket.card)).toBe("failed");
+    expect(h.statusOf(pocket.card)).toBe("Not applied: those lines have changed since");
+  })}
+{/snippet}
+
+{#snippet refusedOffersNothing(
+  ProposedChange: typeof Self,
+  pocket: { card: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const hands = h.recording()}
+  <div bind:this={pocket.card}>
+    <ProposedChange part={h.REFUSED} hands={hands.hands} />
+  </div>
+  {test(async ({ expect }) => {
+    expect(h.stateOf(pocket.card)).toBe("refused");
+    expect(pocket.card.querySelector('[data-region="proposal-apply"]')).toBe(null);
+    expect(pocket.card.textContent).toContain("this workspace is read-only");
+  })}
+{/snippet}
+
+{#snippet createdWhenPressed(
+  ProposedChange: typeof Self,
+  pocket: { card: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const hands = h.recording()}
+  <div bind:this={pocket.card}>
+    <ProposedChange part={h.CREATE} hands={hands.hands} />
+  </div>
+  {test(async ({ expect }) => {
+    expect(h.diffOf(pocket.card)).toEqual(["+ import main", "+ ", "+ assert main.average([2]) == 2"]);
+    h.press(pocket.card, "proposal-apply");
+    await h.settled();
+    expect(hands.calls).toEqual([["create", "tests/test_main.py", "import main\n\nassert main.average([2]) == 2\n"]]);
+    expect(h.statusOf(pocket.card)).toBe("Created tests/test_main.py.");
+  })}
+{/snippet}

@@ -1,20 +1,23 @@
 /**
  * The tutor's hands, in the browser.
  *
- * When the tutor uses a tool that needs the page -- the whiteboard, Python --
- * the call arrives in the answer stream and is carried out here; the result
- * goes back to the server, which hands it to the model and carries on. See
- * `backend/llms/tutor/board_tutor.py` for the tools themselves.
+ * When the tutor uses a tool that needs the page -- the whiteboard, Python,
+ * the student's editor -- the call arrives in the answer stream and is
+ * carried out here; the result goes back to the server, which hands it to
+ * the model and carries on. See `backend/llms/tutor/board_tutor.py`,
+ * `document_tutor.py` and `code_tutor.py` for the tools themselves.
  *
- * Only ever reached for a question asked with a board or a structured
- * document open: no other question is offered tools, so no other answer
- * contains a call. The document tools are `document_tutor.py`'s.
+ * Every question is offered the workspace tools (`code.svelte.ts`); one
+ * asked with a board or a structured document open is offered that one's
+ * tools as well. The workspace's reads are carried out on the server and
+ * never reach this file.
  */
 import { boards, type BoardHandle } from "../whiteboard";
 import { documents, type DocumentHandle } from "../documents/registry.svelte";
 import type { DocEdit } from "../json/document";
 import { Kernel, type Contents } from "../kernels/python";
 import type { Workspace } from "../wsfs/";
+import { CODE_TOOLS, carryOutOnCode, code } from "./code.svelte";
 
 /** What a tool did, as it goes back to the server and on to the model. */
 export type ToolAnswer = {
@@ -144,9 +147,9 @@ async function lookAt(workspace: Workspace, board: BoardHandle): Promise<ToolAns
 
 /**
  * Carry out one tool call the tutor made, against what is open in this tab:
- * `run_python`, the document tools, or the board tools. Never rejects: a
- * tool that fails, or a call with nothing open to act on, answers `ok: false`
- * and says why.
+ * `run_python`, the workspace's code tools, the document tools, or the board
+ * tools. Never rejects: a tool that fails, or a call with nothing open to act
+ * on, answers `ok: false` and says why.
  */
 export async function carryOut(
   workspace: Workspace,
@@ -154,6 +157,8 @@ export async function carryOut(
   input: Record<string, any>,
 ): Promise<ToolAnswer> {
   try {
+    if (CODE_TOOLS.has(name)) return await carryOutOnCode(code.current, name, input);
+
     if (name === "run_python") {
       const ran = await runPython(workspace, String(input.code ?? ""));
       const lines = [
