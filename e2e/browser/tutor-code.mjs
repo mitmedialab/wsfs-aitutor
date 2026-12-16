@@ -6,11 +6,19 @@
  *
  *   1. main.py calls a helper in another file that divides by zero on an
  *      empty list, and has been run, so the crash is in the run output.
- *      Asked "why does my program crash?", the tutor reads the files (the
- *      helper is not attached to the question, so it has to)
+ *      Asked "why does my program crash?", the tutor says why and changes
+ *      nothing. (It may answer from the run's traceback alone, which shows
+ *      the helper's failing line; Gemini reads the helper anyway, GPT and
+ *      Kimi often don't.)
  *   2. asked "can you fix it?", it offers a change as a card -- and nothing
- *      in the workspace changes until the student clicks
+ *      in the workspace changes until the student clicks. (It may write the
+ *      change from the traceback too: the edit tool checks its text is in
+ *      the file, and the traceback shows the line.)
  *   3. Apply changes the file; one Ctrl-Z in the editor takes it back
+ *   4. asked what a third file defines -- one nothing opens, imports or
+ *      attaches -- it names the function there, and the answers show the
+ *      server read (`read_file` or `search_files`) it came from, in this
+ *      answer or an earlier one (whose result its history carries)
  *
  * Needs the stack up and a real model key in the backend. Answers vary, so
  * the checks are on the tool calls the answer shows and on what the files
@@ -29,6 +37,9 @@ const MAIN = "main.py";
 const HELPER = `grades_${stamp}`;
 const LIB = `${HELPER}.py`;
 const helper = "def average(marks):\n    total = sum(marks)\n    return total / len(marks)\n";
+/** A file nothing opens, imports or attaches: only a read can say what is in it. */
+const UNOPENED = `stats_${stamp}.py`;
+const HIDDEN = `spread_${stamp}`;
 const program = `from ${HELPER} import average\n\nmarks = []\nprint("Class average:", average(marks))`;
 
 /** The tool calls the answers show, by tool name, in order. */
@@ -39,6 +50,7 @@ const toolsShown = () =>
 
 try {
   await create(LIB, helper);
+  await create(UNOPENED, `def ${HIDDEN}(marks):\n    return max(marks) - min(marks)\n`);
   await open(a, MAIN);
   await a.waitForSelector(".monaco-editor", { timeout: 40_000 });
   const printed = await runCode(a, program);
@@ -50,10 +62,9 @@ try {
   const before = { [MAIN]: await stored(MAIN), [LIB]: await stored(LIB) };
 
   // ── 1 ───────────────────────────────────────────────────────────────────
-  console.log("\nthe tutor reads the files before it answers");
+  console.log("\nasked why it crashes, the tutor says why");
   const told = await ask(a, "Why does my program crash?");
   const read = a.locator('[data-region="tool-read"][data-tool="read_file"], [data-region="tool-read"][data-tool="search_files"]');
-  check((await read.count()) >= 1, "the answer shows a read_file or search_files call", JSON.stringify(await toolsShown()));
   check(/zero|empty|len\(/i.test(told), "it says what is wrong: the list is empty, so it divides by zero", told.slice(0, 300));
   check(
     (await stored(MAIN)) === before[MAIN] && (await stored(LIB)) === before[LIB],
@@ -101,6 +112,15 @@ try {
     "one Ctrl-Z puts the file back as it was",
     await stored(name),
   );
+
+  // ── 4 ───────────────────────────────────────────────────────────────────
+  console.log("\nasked about a file nothing shows, the tutor reads it");
+  // Not the helper: Apply and Ctrl-Z opened it, and an open file goes with
+  // every question. In this answer or an earlier one: a model that read the
+  // workspace earlier may answer from what that read returned.
+  const listed = await ask(a, `What functions are defined in ${UNOPENED}?`);
+  check(listed.includes(HIDDEN), "it names the function only the file shows", listed.slice(0, 300));
+  check((await read.count()) >= 1, "and the answers show the read_file or search_files call it came from", JSON.stringify(await toolsShown()));
 
   check(errors.length === 0, "no page errors", errors.slice(0, 3).join(" | "));
 } finally {

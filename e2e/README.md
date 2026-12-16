@@ -355,12 +355,15 @@ node e2e/browser/tutor-documents.mjs
 `browser/tutor-code.mjs` is the tutor reading and fixing code, for real -- a
 real model through the real chat. `main.py` calls a helper in another file
 that divides by zero on an empty list, and has been run. Asked "why does my
-program crash?", the answer must show a `read_file` or `search_files` call
-(the helper is not attached to the question). Asked "can you fix it?", a
-card offers the change, and nothing changes until it is clicked. Apply
+program crash?", it says why and changes nothing. Asked "can you fix it?", a
+card offers the change, and nothing changes until it is clicked. (Both may be
+answered from the traceback alone, which shows the failing line.) Apply
 changes the file on the server, and one Ctrl-Z in the editor puts it back.
-Checks are on the tool calls shown and on what the files hold. See
-`frontend/src/lib/tutor/code.svelte.ts` and `TUTOR.md`.
+Last, asked what a third file defines -- one nothing opens, imports or
+attaches -- the answer names its function, and the answers show the
+`read_file` or `search_files` call it came from. Checks are on the tool calls
+shown and on what the files hold. See `frontend/src/lib/tutor/code.svelte.ts`
+and `TUTOR.md`.
 
 ```bash
 node e2e/browser/tutor-code.mjs

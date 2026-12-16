@@ -329,16 +329,23 @@ export const ask = async (page, question, { timeout = 180_000 } = {}) => {
     await page.keyboard.type(question, { delay: 8 });
   });
   const before = (await panel.innerText()).length;
-  await page.getByRole("button", { name: "Submit" }).click();
+  const submit = panel.getByRole("button", { name: "Submit" });
+  await submit.click();
 
-  // The reply streams, so wait for growth and then for it to stop growing --
-  // reading at the first sign of text returns half a sentence.
+  // DONE IS THE BUTTON SAYING "Submit" AGAIN. It says "Stop" from the moment
+  // a question is sent until its answer is finished, tool rounds and all.
+  // Text alone is not enough: a model may write a sentence, then go quiet
+  // while it reads files, and reading at the first pause returns half an
+  // answer -- and the next question, typed over it, is refused. Growth then
+  // stillness is kept as well, for an answer that is drawn a moment after
+  // its stream ends.
   const deadline = Date.now() + timeout;
   let last = -1;
   while (Date.now() < deadline) {
-    await page.waitForTimeout(2_500);
+    await page.waitForTimeout(1_500);
     const text = await panel.innerText();
-    if (text.length > before + question.length + 20 && text.length === last) break;
+    const ready = await submit.isVisible().catch(() => false);
+    if (ready && text.length > before + question.length + 20 && text.length === last) break;
     last = text.length;
   }
   const after = await panel.innerText();
