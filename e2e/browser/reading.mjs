@@ -4,6 +4,8 @@
  *
  * A `.reading` file opens as the reading. End to end, in the app:
  *
+ *   0. a new, empty `.reading` becomes an empty reading, stored, which says
+ *      how to write one
  *   1. the reading opens: its text, its exercises, and "0 of N checked"
  *   2. a multiple choice answered wrong and checked: marked wrong, with the
  *      note on the pick; changed and checked again: right
@@ -90,6 +92,21 @@ const typeInto = async (id, value) => {
 try {
   if (!process.env.READING) await create(NAME, `${JSON.stringify(SAMPLE, null, 2)}\n`);
 
+  // ── 0 ───────────────────────────────────────────────────────────────────
+  const EMPTY = `new-${stamp}.reading`;
+  await create(EMPTY, "");
+  await open(a, EMPTY);
+  const told = await a.locator('[data-region="reading-empty"]').innerText({ timeout: 30_000 }).catch(() => "");
+  const begun = await until(a, async () => {
+    try {
+      const value = JSON.parse((await stored(EMPTY)) ?? "");
+      return value.title === "" && Array.isArray(value.blocks) && value.blocks.length === 0;
+    } catch {
+      return false;
+    }
+  }, 20_000);
+  check(begun && told.includes("nothing in it yet"), "0. an empty file becomes an empty reading, which says how to write one", told.replace(/\s+/g, " "));
+
   // ── 1 ───────────────────────────────────────────────────────────────────
   await open(a, NAME);
   await a.locator('[data-region="reading"]').waitFor({ timeout: 30_000 });
@@ -171,6 +188,11 @@ try {
   check(after === answered, "6. and leaves the answer to the student", JSON.stringify({ answered, after }));
 
   check(errors.length === 0, "no page errors", errors);
+} catch (error) {
+  // Stopped part way: say where, and what the page said, rather than only the stack.
+  check(false, "ran to the end", `${String(error.message).split("\n")[0]} | page errors: ${errors.join(" / ") || "none"}`);
+  // SHOT=<file.png>: what the page looked like when it stopped.
+  if (process.env.SHOT) await a.screenshot({ path: process.env.SHOT }).catch(() => {});
 } finally {
   await browser.close();
 }

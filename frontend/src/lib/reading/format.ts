@@ -107,6 +107,21 @@ export const right = (block: Block) => {
   return block.options.every((option, index) => option.correct === picked.has(letter(index)));
 };
 
+/**
+ * What Check says to an answered `choice` or `multi`. It never names an
+ * option they did not pick: the view marks only their own picks, with the
+ * note on each, so a wrong answer is a hint and not the answer key.
+ */
+export const verdict = (block: Block) => {
+  if (right(block)) return "Right!";
+  const picked = chosen(block.answer);
+  const wrong = block.options.filter((option, index) => picked.has(letter(index)) && !option.correct);
+  if (wrong.length === 0) return "Not quite: there is more to pick.";
+  return wrong.some((option) => option.why !== "")
+    ? "Not quite: see the note beside each red pick."
+    : `Not quite: the red ${wrong.length === 1 ? "pick isn't" : "picks aren't"} right.`;
+};
+
 /** The reading in words, for the tutor: each exercise, its options, and where the student is. */
 export const describe = (reading: Reading) => {
   const exercises = reading.blocks.filter(isExercise);
@@ -129,3 +144,146 @@ export const describe = (reading: Reading) => {
   }
   return lines.join("\n");
 };
+
+// ── tests ────────────────────────────────────────────────────────────────────
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { changedLines, together, told } from "./format.harness";
+
+declare namespace READING {
+  /** reading a file: junk, blocks with no id or an unknown kind, and a second copy of an id are skipped; missing fields are empty */
+  export type Read = Table<
+    typeof READING.read,
+    [
+      [
+        args: [
+          value: {
+            title: 7;
+            blocks: [
+              { id: "a"; kind: "choice"; prompt: "Q"; options: [{ text: "x"; correct: "yes" }, "junk"]; answer: "a"; checked: 1 },
+              { kind: "text"; text: "no id" },
+              { id: "b"; kind: "essay" },
+              { id: "a"; kind: "text"; text: "copy" },
+              ["junk"],
+            ];
+          },
+        ],
+        expected: {
+          title: "";
+          blocks: [
+            {
+              id: "a";
+              kind: "choice";
+              text: "";
+              prompt: "Q";
+              options: [{ text: "x"; correct: false; why: "" }, { text: ""; correct: false; why: "" }];
+              expected: "";
+              answer: "a";
+              checked: false;
+            },
+          ];
+        },
+      ],
+      [args: [value: "not a reading"], expected: { title: ""; blocks: [] }],
+    ]
+  >;
+
+  /**
+   * THE CLAIM: a student's copy is the starter plus a line per exercise --
+   * answering changes that exercise's `answer` line, checking its `checked`
+   * line, and nothing else moves
+   */
+  export type ChangedLines = Table<
+    typeof changedLines,
+    [
+      [args: [{ pick: "c1"; option: 1 }], expected: { lines: true; changed: ['"answer": "b",'] }],
+      [args: [{ pick: "c1"; option: 1 }, { check: "c1" }], expected: { lines: true; changed: ['"answer": "b",', '"checked": true'] }],
+      [
+        args: [{ pick: "m1"; option: 0 }, { pick: "m1"; option: 2 }, { check: "m1" }],
+        expected: { lines: true; changed: ['"answer": "a,c",', '"checked": true'] },
+      ],
+      [args: [{ type: "2"; exercise: "s1"; at: 0 }, { check: "s1" }], expected: { lines: true; changed: ['"answer": "2",', '"checked": true'] }],
+      /** code with quotes and a new line in it is still one line of the file */
+      [
+        args: [{ type: 'xs = [1]\nprint("xs")'; exercise: "k1"; at: 0 }],
+        expected: { lines: true; changed: ['"answer": "xs = [1]\\nprint(\\"xs\\")",'] },
+      ],
+      /** changing a checked answer un-checks it: the file is back to one changed line */
+      [
+        args: [{ pick: "c1"; option: 0 }, { check: "c1" }, { pick: "c1"; option: 1 }],
+        expected: { lines: true; changed: ['"answer": "b",'] },
+      ],
+      /** un-picking the only pick of a select-all leaves the file as it started */
+      [args: [{ pick: "m1"; option: 1 }, { pick: "m1"; option: 1 }], expected: { lines: true; changed: [] }],
+    ]
+  >;
+
+  /** two tabs answering at once, or a tab and the tutor: one reading, nobody's answer lost */
+  export type Together = Table<
+    typeof together,
+    [
+      /** different exercises: both kept */
+      [
+        args: [{ pick: "c1"; option: 1 }, { type: "print(xs)"; exercise: "k1"; at: 0 }],
+        expected: { same: true; valid: true; answers: { c1: "b"; k1: "print(xs)" }; checked: [] },
+      ],
+      /** both typing in one answer: both typings kept, as text merges */
+      [
+        args: [{ type: "ab"; exercise: "s1"; at: 0 }, { type: "cd"; exercise: "s1"; at: 0 }],
+        expected: { same: true; valid: true; answers: { s1: "abcd" }; checked: [] },
+      ],
+      /** checking one while picking in another */
+      [
+        args: [{ check: "s1" }, { pick: "m1"; option: 2 }],
+        expected: { same: true; valid: true; answers: { m1: "c" }; checked: ["s1"] },
+      ],
+      /** the tutor changing the reading's text while the student types an answer */
+      [
+        args: [{ tutor: [{ op: "set"; path: "blocks[0].text"; value: "## Lists\n\nSquare brackets make a list." }] }, { type: "2"; exercise: "s1"; at: 0 }],
+        expected: { same: true; valid: true; answers: { s1: "2" }; checked: [] },
+      ],
+    ]
+  >;
+
+  /** what the tutor is told: every exercise with its options, the right ones marked, and each answer and whether it is right */
+  export type Told = Table<
+    typeof told,
+    [
+      [
+        args: [{ pick: "m1"; option: 0 }, { pick: "m1"; option: 1 }, { check: "m1" }, { type: "3"; exercise: "s1"; at: 0 }],
+        expected: [
+          "Interactive reading: Lists",
+          "4 exercises; 2 answered, 1 checked.",
+          "Exercise c1 (choice): What is `[1, 2][0]`?",
+          "  a) 2",
+          "  b) 1  [correct]",
+          "  not answered yet",
+          "Exercise m1 (multi): Which are lists?",
+          "  a) [1]  [correct]",
+          "  b) (1,)",
+          "  c) []  [correct]",
+          "  answer: a,b -- not right",
+          "Exercise s1 (short): What does `len([5, 6])` give?",
+          "  answer: 3 (not checked yet)",
+          "Exercise k1 (code): Print the list `xs`.",
+          "  not answered yet",
+        ],
+      ],
+    ]
+  >;
+}
+
+declare namespace verdict {
+  /** Check's word on a pick: never naming an option they did not pick */
+  export type Says = Table<
+    typeof verdict,
+    [
+      [args: [block: { id: "m"; kind: "multi"; text: ""; prompt: ""; options: [{ text: "a"; correct: true; why: "" }, { text: "b"; correct: true; why: "" }]; expected: ""; answer: "a,b"; checked: true }], expected: "Right!"],
+      /** too few: says there is more, not which */
+      [args: [block: { id: "m"; kind: "multi"; text: ""; prompt: ""; options: [{ text: "a"; correct: true; why: "" }, { text: "b"; correct: true; why: "" }]; expected: ""; answer: "a"; checked: true }], expected: "Not quite: there is more to pick."],
+      /** a wrong pick with a note: points at the note */
+      [args: [block: { id: "c"; kind: "choice"; text: ""; prompt: ""; options: [{ text: "a"; correct: false; why: "Counting starts at 0." }, { text: "b"; correct: true; why: "" }]; expected: ""; answer: "a"; checked: true }], expected: "Not quite: see the note beside each red pick."],
+      /** wrong picks with no notes */
+      [args: [block: { id: "m"; kind: "multi"; text: ""; prompt: ""; options: [{ text: "a"; correct: false; why: "" }, { text: "b"; correct: false; why: "" }, { text: "c"; correct: true; why: "" }]; expected: ""; answer: "a,b"; checked: true }], expected: "Not quite: the red picks aren't right."],
+    ]
+  >;
+}

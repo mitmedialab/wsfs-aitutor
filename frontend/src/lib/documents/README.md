@@ -13,7 +13,7 @@ as text, and also sees what the person sees.
 | Beat | `.beat` | `lib/beat` -- a step sequencer locked to a scale | `JsonDocument` + `BEAT` | title, a track's name |
 | Circuit | `.circuit` | `lib/circuit` -- a DC breadboard, solved live (current, voltage, glow, shorts) | `JsonDocument` + `CIRCUIT` | title, notes, a part's label |
 | Molecule | `.molecule` | `lib/molecule` -- a model kit: atoms, bonds, formula, valence, Lewis view | `JsonDocument` + `MOLECULE` (+ `Tidier`) | name, notes |
-| Reading | `.reading` | `lib/reading` -- an interactive reading: text with exercises (choice, select-all, short, code) answered in place | `JsonDocument` + `READING` | each exercise's answer |
+| Reading | `.reading` | `lib/reading` -- course text with exercises (choice, select-all, short, code) answered in place; [how to write one](../reading/README.md) | `JsonDocument` + `READING` | each exercise's answer |
 | Notebook | `.ipynb` | `lib/notebook` | `NotebookText` | a cell's source |
 | JSON | `.tree.json` (a plain `.json` is text) | `lib/json` -- text and tree | `Structured` (+ `JsonDocument` for the tutor) | every string |
 | Whiteboard | `.board` | `lib/whiteboard` -- tldraw | `TextRecords` | a label's text |

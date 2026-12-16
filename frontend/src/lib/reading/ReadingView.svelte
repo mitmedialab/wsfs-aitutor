@@ -7,11 +7,16 @@
   per exercise, and the tutor reads the reading and the answers together.
 -->
 <script lang="ts">
+  import type * as Y from "yjs";
   import type { EditorProps } from "../documents/views";
+  import { holdFocus } from "../documents/focus";
   import { onDestroy, onMount, untrack } from "svelte";
+  import { characterEdit } from "../json/compile";
   import { JsonDocument } from "../json/document";
+  import { valueOf } from "../json/parse";
   import { documents, pictureOf, readThenEdit, type DocumentHandle } from "../documents/registry.svelte";
-  import { READING, chosen, describe, isExercise, letter, right, type Block, type Reading } from "./format";
+  import { READING, chosen, describe, isExercise, letter, verdict, type Block, type Reading } from "./format";
+  import { rendered } from "./render";
 
   let { entry, path, text, readonly = false, wrote }: EditorProps = $props();
 
@@ -22,8 +27,62 @@
   });
 
   let reading = $state.raw<Reading>(doc.value);
+  let problems = $state(doc.problems);
   let root = $state<HTMLElement>();
-  const unsubscribe = doc.subscribe(() => (reading = doc.value));
+
+  /** The answer boxes (short and code), by exercise id. */
+  const areas = new Map<string, HTMLTextAreaElement>();
+  /**
+   * What each box showed before its latest keystroke: the keystroke is made
+   * on what the file says now (`JsonDocument.type`'s `seen`), so a box that
+   * was behind the file deletes none of what it had not shown yet. As the
+   * deck's boxes do (`lib/cards/CardsView.svelte`).
+   */
+  const shown = new WeakMap<HTMLTextAreaElement, string>();
+
+  /** A box shows `value`, its caret kept where it was in what did not change. */
+  const sync = (area: HTMLTextAreaElement, value: string) => {
+    shown.set(area, value);
+    if (area.value === value) return;
+    const change = characterEdit(0, area.value, value);
+    const moved = (at: number) =>
+      at <= change.offset
+        ? at
+        : at >= change.offset + change.length
+          ? at + change.content.length - change.length
+          : change.offset + change.content.length;
+    const focused = document.activeElement === area;
+    const [start, stop] = [area.selectionStart ?? 0, area.selectionEnd ?? 0];
+    area.value = value;
+    if (focused) area.setSelectionRange(moved(start), moved(stop));
+  };
+  const syncAll = (from: Reading = reading) => {
+    for (const block of from.blocks) {
+      const area = areas.get(block.id);
+      if (area) sync(area, block.answer);
+    }
+  };
+
+  /**
+   * SOMEBODY ELSE'S TYPING GOES INTO THE BOXES AT ONCE, not on the next frame:
+   * a keystroke is written as the difference between its box and the file,
+   * and one landing between their change and the frame that shows it would
+   * write their change away. Read straight from the text, when it reads cleanly.
+   */
+  const onChange = (_event: Y.YTextEvent, transaction: Y.Transaction) => {
+    if (transaction.origin === doc.structured.origin) return;
+    const projection = doc.projection;
+    if (projection.root === undefined || projection.problems.length > 0) return;
+    syncAll(READING.read(valueOf(projection.root)));
+  };
+  untrack(() => text).observe(onChange);
+
+  const unsubscribe = doc.subscribe(() => {
+    reading = doc.value;
+    syncAll();
+  });
+  // Problems change with no change in what the reading says (the last good one is still shown).
+  const unwatch = doc.structured.subscribe(() => (problems = doc.problems));
 
   const handle: DocumentHandle = readThenEdit({
     entry: untrack(() => entry),
@@ -35,74 +94,70 @@
     edit: (edits, seen) => doc.edit(edits, "tutor", seen),
   });
 
-  onMount(() => documents.opened(handle));
+  onMount(() => {
+    // A new, empty file becomes an empty reading, for its author to write in the file's text.
+    if (!readonly && text.toString().trim() === "") doc.begin();
+    documents.opened(handle);
+    return root ? holdFocus(root) : undefined;
+  });
   onDestroy(() => {
+    untrack(() => text).unobserve(onChange);
     documents.closed(handle.entry, handle);
     unsubscribe();
+    unwatch();
     doc.destroy();
   });
 
-  const at = (id: string) => doc.value.blocks.findIndex((block) => block.id === id);
+  /** Where an exercise is in the file's text right now -- not as of the last frame. */
+  const indexNow = (id: string) =>
+    doc.node(["blocks"])?.children.findIndex((item) => item.children.find((child) => child.key?.name === "id")?.value === id) ?? -1;
 
-  const answer = (block: Block, value: string) => {
-    const index = at(block.id);
-    if (index < 0) return;
-    doc.edit([
-      { op: "set", path: ["blocks", index, "answer"], value },
-      ...(block.checked ? [{ op: "set" as const, path: ["blocks", index, "checked"], value: false }] : []),
-    ]);
-  };
+  /** Changing an answer un-checks it: Check is pressed for the answer it was pressed on. */
+  const unchecked = (block: Block, index: number) =>
+    block.checked ? [{ op: "set" as const, path: ["blocks", index, "checked"], value: false }] : [];
 
   const pick = (block: Block, option: number) => {
-    if (block.kind === "choice") return answer(block, letter(option));
+    const index = indexNow(block.id);
+    if (index < 0) return;
     const picked = chosen(block.answer);
     const one = letter(option);
-    if (picked.has(one)) picked.delete(one);
-    else picked.add(one);
-    answer(block, [...picked].sort().join(","));
+    let answer: string;
+    if (block.kind === "choice") answer = one;
+    else {
+      if (picked.has(one)) picked.delete(one);
+      else picked.add(one);
+      answer = [...picked].sort().join(",");
+    }
+    doc.edit([{ op: "set", path: ["blocks", index, "answer"], value: answer }, ...unchecked(block, index)]);
+  };
+
+  /** A keystroke in a short or code answer: only the characters that changed are written. */
+  const typed = (block: Block, area: HTMLTextAreaElement) => {
+    const index = indexNow(block.id);
+    const ok = index >= 0 && doc.type(["blocks", index, "answer"], area.value, shown.get(area)).ok;
+    if (ok) {
+      shown.set(area, area.value);
+      if (block.checked) doc.edit(unchecked(block, index));
+    } else sync(area, doc.value.blocks.find((one) => one.id === block.id)?.answer ?? area.value);
+  };
+
+  /** An answer box: filled once, then kept in step by `sync` and written from by `typed`. */
+  const box = (node: HTMLTextAreaElement, id: string) => {
+    const value = doc.value.blocks.find((one) => one.id === id)?.answer ?? "";
+    node.value = value;
+    shown.set(node, value);
+    node.dataset.focusKey = `answer:${id}`;
+    areas.set(id, node);
+    return {
+      destroy: () => {
+        if (areas.get(id) === node) areas.delete(id);
+      },
+    };
   };
 
   const check = (block: Block) => {
-    const index = at(block.id);
+    const index = indexNow(block.id);
     if (index >= 0) doc.edit([{ op: "set", path: ["blocks", index, "checked"], value: true }]);
-  };
-
-  const escape = (s: string) =>
-    s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-  const inline = (s: string) => escape(s).replace(/`([^`]+)`/g, "<code>$1</code>");
-
-  /** A text block's few marks: `## ` headings, `- ` bullets, ``` fences; the rest paragraphs. Everything escaped. */
-  const rendered = (source: string) => {
-    const out: string[] = [];
-    let list: string[] = [];
-    let fence: string[] | null = null;
-    const flush = () => {
-      if (list.length) out.push(`<ul>${list.map((item) => `<li>${inline(item)}</li>`).join("")}</ul>`);
-      list = [];
-    };
-    for (const line of source.split("\n")) {
-      if (line.trim().startsWith("```")) {
-        if (fence) {
-          out.push(`<pre><code>${escape(fence.join("\n"))}</code></pre>`);
-          fence = null;
-        } else {
-          flush();
-          fence = [];
-        }
-      } else if (fence) fence.push(line);
-      else if (line.startsWith("## ")) {
-        flush();
-        out.push(`<h3>${inline(line.slice(3))}</h3>`);
-      } else if (line.startsWith("- ")) list.push(line.slice(2));
-      else if (line.trim() === "") flush();
-      else {
-        flush();
-        out.push(`<p>${inline(line)}</p>`);
-      }
-    }
-    flush();
-    if (fence) out.push(`<pre><code>${escape(fence.join("\n"))}</code></pre>`);
-    return out.join("");
   };
 
   const LABEL: Record<string, string> = {
@@ -130,6 +185,24 @@
       {done} of {exercises.length} exercises checked
     </div>
   </header>
+
+  {#if problems.length > 0}
+    <p class="problem" data-region="reading-problem">
+      The file's text has a problem on line {problems[0].line}: {problems[0].message}. This is the reading as it last read cleanly.
+    </p>
+  {/if}
+
+  {#if reading.blocks.length === 0}
+    <div class="empty" data-region="reading-empty">
+      <p>This reading has nothing in it yet.</p>
+      {#if !readonly}
+        <p>
+          To write one, show the file's text with the <code>{"{ }"}</code> button above and fill in its
+          <code>blocks</code>: the reading appears here as you type. <code>lib/reading/README.md</code> says how.
+        </p>
+      {/if}
+    </div>
+  {/if}
 
   {#each reading.blocks as block (block.id)}
     {#if block.kind === "text"}
@@ -169,10 +242,11 @@
             class:code={block.kind === "code"}
             rows={block.kind === "code" ? 4 : 2}
             placeholder={block.kind === "code" ? "# your code" : "Your answer"}
-            value={block.answer}
             disabled={readonly}
             spellcheck={block.kind !== "code"}
-            oninput={(event) => answer(block, event.currentTarget.value)}
+            data-region="answer"
+            use:box={block.id}
+            oninput={(event) => typed(block, event.currentTarget)}
           ></textarea>
         {/if}
 
@@ -185,9 +259,8 @@
           >
           {#if block.checked}
             {#if block.kind === "choice" || block.kind === "multi"}
-              <span class="verdict" class:ok={right(block)} data-region="verdict">
-                {right(block) ? "Right!" : "Not quite: see the notes beside your picks."}
-              </span>
+              {@const said = verdict(block)}
+              <span class="verdict" class:ok={said === "Right!"} data-region="verdict">{said}</span>
             {:else if block.expected}
               <span class="verdict" data-region="verdict">Compare: <code>{block.expected}</code></span>
             {:else}
@@ -351,6 +424,21 @@
   }
   .foot button:disabled {
     opacity: 0.4;
+  }
+  .problem {
+    margin: 8px 0;
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 13px;
+    background: color-mix(in srgb, #c0392b 10%, transparent);
+  }
+  .empty {
+    margin: 24px 0;
+    color: var(--muted-foreground);
+    max-width: 60ch;
+  }
+  .empty p {
+    margin: 6px 0;
   }
   .verdict {
     font-size: 13px;

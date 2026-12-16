@@ -304,12 +304,13 @@ node e2e/browser/molecule.mjs
 (`frontend/src/lib/reading/format.ts`) holds the whole text with its
 exercises unanswered, so it ships as a starter file, and answering writes
 only that exercise's `answer` and `checked` -- one line each. The script
-answers a multiple choice wrong and then right, a select-all with one too
+opens a new empty `.reading` (it becomes an empty reading that says how to
+write one), then answers a multiple choice wrong and then right, a select-all with one too
 many, a short answer and a code exercise; checks the stored file differs from
 the starter only in those lines; and asks the tutor for a hint on one left
 wrong, which it gives without changing the answer. It makes its own small
 reading; `ACTIVITY=<slug> READING=<file>.reading` runs it on one an activity
-hands out.
+hands out. How to write a reading: `frontend/src/lib/reading/README.md`.
 
 ```bash
 node e2e/browser/reading.mjs

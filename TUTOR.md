@@ -9,8 +9,8 @@ of tool calls (`MOST_TOOL_ROUNDS` in `tutor.py`), then in words.
 
 Every question is offered the workspace tools below. A question asked with
 the whiteboard open also gets the board's tools (`board_tutor.py`), and one
-asked in a structured document (a deck, a beat, a notebook, a molecule) gets
-`view_document` and `edit_document` (`document_tutor.py`,
+asked in a structured document (a deck, a beat, a notebook, a molecule, a
+reading) gets `view_document` and `edit_document` (`document_tutor.py`,
 `frontend/src/lib/documents/README.md`). Each kind of question gets the same
 list every time, so a provider can serve the start of the prompt from its
 cache.
