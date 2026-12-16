@@ -86,6 +86,14 @@ form and enrols them itself; nothing has to be set up first. Each opens the
 activity's workspace by its link (`ACTIVITY`, default `week-1-python`), and
 with `SHARED=1` everyone after the first follows the first person's share link.
 
+`browser/login.mjs` is the sign-in page of a development backend: it lists
+the seeded people and has no password field; one click signs in as the seeded
+admin; any other email signs in too and lands where `?route=` said.
+
+```bash
+node e2e/browser/login.mjs
+```
+
 `browser/course-roles.mjs` is roles: a role belongs to a course. The seed's
 platform admin makes two courses and enrols people through the admin page's own
 panels. An instructor of one course, who is a student in the other, is offered
