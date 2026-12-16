@@ -245,12 +245,12 @@ export const provide = (rooms: Rooms, room: string, doc: Y.Doc, timing = TIMING,
    * Read the room now rather than at the next poll.
    *
    * WHY AFTER EVERY SEND. A tab saves the text it holds, straight away (see
-   * `Workspace.svelte`'s `store`). Over a live connection that text already
-   * has the other tabs' typing; polled, it could be two seconds behind, and
-   * two people typing at once would each save their own half, the later save
-   * overwriting the earlier. Reading after each send, a tab that is typing
-   * hears the others as fast as it talks to the room, so the one that types
-   * last -- and saves last -- saves both.
+   * `SharedTextFile.store`, in `../open-file.svelte.ts`). Over a live
+   * connection that text already has the other tabs' typing; polled, it could
+   * be two seconds behind, and two people typing at once would each save
+   * their own half, the later save overwriting the earlier. Reading after
+   * each send, a tab that is typing hears the others as fast as it talks to
+   * the room, so the one that types last -- and saves last -- saves both.
    *
    * One read at a time: a read already on its way is followed by another,
    * rather than joined by a second, so the poll never doubles up.

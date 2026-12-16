@@ -11,7 +11,7 @@
  * ones to copy from: `examples/`.
  */
 import type { Snippet } from "svelte";
-import type { Studying } from "../workspace/Workspace.svelte";
+import type { Studying } from "../workspace/handles";
 
 export { Events } from "./events";
 export { drawn } from "./drawn";
@@ -41,7 +41,7 @@ export type Looking = { entry: string; path: string; text: string };
  * What an add-on is given: the workspace, as far as an experiment needs it.
  *
  * `settle`, `open`, `run` and `highlight` are `Studying`'s, which an add-on's
- * own panel is also handed; see `Workspace.svelte` for each.
+ * own panel is also handed; see `workspace/handles.ts` for each.
  */
 export interface WorkspaceHandle extends Studying {
   /** Hear `event` until the function this returns is called. */

@@ -42,11 +42,13 @@ port 8001.
 development the page lists the seeded people below: click one to be signed in
 as them, or type any other email (it becomes a new user). There is no password.
 Only a backend with `ENVIRONMENT=development` offers this; anywhere else the
-page shows only the configured providers.
+page shows only the configured providers. Signing in lands on your courses
+(`/app/`); the account menu at the top right of a workspace, and the site root,
+say who is signed in and sign out.
 
 | Email                  | Who                                                                               |
 | ---------------------- | --------------------------------------------------------------------------------- |
-| `admin@example.edu`    | a platform admin, and the course's instructor: `/admin` manages courses and users |
+| `admin@example.edu`    | a platform admin, and the course's instructor: `/admin` lists what they manage    |
 | `student1@example.edu` | a student in "Intro to Programming"                                               |
 | `student2@example.edu` | another student in it                                                             |
 
