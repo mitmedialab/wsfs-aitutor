@@ -7,7 +7,6 @@ joining a shared workspace makes another.
 """
 
 from database.models.course import Course
-from database.models.course_enrollment import CourseEnrollment
 from database.models.course_event import CourseEvent, CourseEventSlug, WorkspaceConfig
 from database.models.file_system import (
     StarterFile,
@@ -191,35 +190,15 @@ async def create_workspace(
     db_session: DBSessionDependency,
     user_id: UserIDDependency,
 ) -> CreateWorkspace.Response:
-    """A new workspace for the caller in an activity of a course they are
-    enrolled in, and their subscription to it.
+    """A new workspace for the caller in an activity, and their subscription to it.
 
-    403 unless they are enrolled in the activity's course. Neither the
-    activity's date nor its access blocks are checked here (see the TODOs).
-    Nothing stops a second workspace in the same activity; `/workspace/default`
-    opens the first it finds.
+    403 unless they may open the activity (`roles.require_may_open`: enrolled,
+    not blocked, and for a student, once its date has passed). Nothing stops
+    a second workspace in the same activity; `/workspace/default` opens the
+    first it finds.
     """
-    # TODO: For extra security
-    # - Check if the course event is in the future (which is not allowed unless the user has elevated permissions)
     course_event_id = decode_uuid(request.course_event_id)
-
-    # TODO: Also check for course event blocks
-    course_event_exists_and_user_has_access = (
-        await db_session.exec(
-            select(CourseEvent.id)
-            .join(Course, CourseEvent.MatchToCourse())
-            .join(CourseEnrollment, CourseEnrollment.MatchToCourse())
-            .join(User, CourseEnrollment.MatchToUser())
-            .where(User.id == user_id)
-            .where(CourseEvent.id == course_event_id)
-        )
-    ).one_or_none() is not None
-
-    if not course_event_exists_and_user_has_access:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have permission to access this resource.",
-        )
+    await roles.require_may_open(db_session, user_id, course_event_id)
 
     workspace = await Workspace.Try_Create(
         db_session,
@@ -518,6 +497,10 @@ async def get_course_event_default(
 ) -> DefaultWorkspaceForCourseEvent.Response:
     """This user's workspace for a course event, making one if they have none.
 
+    403 unless they may open the activity (`roles.require_may_open`), even
+    when they already have a workspace there: a block or a later date holds
+    for a workspace made before it.
+
     `model` forces which model answers here, instead of the configured one,
     and the response carries THAT model's thinking levels back with it.
 
@@ -534,6 +517,7 @@ async def get_course_event_default(
     course_event_id = await DefaultWorkspaceForCourseEvent.ExtractCourseEventIDorThrow(
         slug_or_course_event_id, db_session
     )
+    await roles.require_may_open(db_session, user_id, course_event_id)
 
     workspace_result, course_result = await gather(
         db_session.exec(

@@ -113,11 +113,15 @@ async def get_course_events_for_user(
 async def get_course_event_description(
     course_event_id: str, db_session: DBSessionDependency, user_id: UserIDDependency
 ) -> str:
-    """An activity's description, by its encoded id. 404 if there is none."""
+    """An activity's description, by its encoded id, for the admin panels.
+
+    403 unless the caller administers its course (`roles.require_event`); a
+    student reads it in `/workspace/default`'s answer. 404 if there is none.
+    """
+    event_id = decode_uuid(course_event_id)
+    await roles.require_event(db_session, user_id, event_id)
     course_event = (
-        await CourseEvent.Get(
-            db_session, lambda cls: cls.id == decode_uuid(course_event_id)
-        )
+        await CourseEvent.Get(db_session, lambda cls: cls.id == event_id)
     ).one_or_none()
     if not course_event:
         raise HTTPException(status_code=404, detail="Course event not found")

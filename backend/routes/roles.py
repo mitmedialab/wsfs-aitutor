@@ -20,7 +20,11 @@ Nothing is cached. A role changed by an admin holds from the next request.
 """
 
 from database.models.course_enrollment import CourseEnrollment, CourseRole
-from database.models.course_event import CourseEvent
+from database.models.course_event import (
+    CourseEvent,
+    CourseEventRoleAccessBlock,
+    CourseEventUserAccessBlock,
+)
 from database.models.user import User
 from database.sqlmodel_utils.associations import ID
 
@@ -29,6 +33,8 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from typing import cast
+
+from utils.time import has_passed, now
 
 STAFF: frozenset[CourseRole] = frozenset({"assistant", "instructor"})
 """The course roles that administer their course."""
@@ -134,3 +140,53 @@ async def require_event(
         session, user_id, course_id
     ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=NOT_YOURS)
+
+
+NOT_ENROLLED = "You are not enrolled in this activity's course."
+NOT_FOR_YOU = "This activity is not open to you."
+
+
+async def require_may_open(session: AsyncSession, user_id: ID, course_event_id: ID) -> None:
+    """Refuse (403) unless this user may open the activity.
+
+    The rule `/course-event/all` lists by, so a link opens exactly what the
+    list offers:
+    - enrolled in the activity's course, in any role (`NOT_ENROLLED`; also for
+      an activity that doesn't exist, which isn't told apart);
+    - not blocked from it, by name or by their role in that course
+      (`NOT_FOR_YOU`; a platform admin is judged by their role there too);
+    - a student waits for its date (the detail says when); whoever
+      administers the course doesn't.
+
+    See `routes/__tests__/opening.py`.
+    """
+    event = (
+        await session.exec(select(CourseEvent).where(CourseEvent.id == course_event_id))
+    ).one_or_none()
+    role = None if event is None else await role_in_course(session, user_id, event.course_id)
+    if event is None or role is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=NOT_ENROLLED)
+    blocked = (
+        await session.exec(
+            select(CourseEventUserAccessBlock.id).where(
+                CourseEventUserAccessBlock.course_event_id == course_event_id,
+                CourseEventUserAccessBlock.user_id == user_id,
+            )
+        )
+    ).first() is not None or (
+        await session.exec(
+            select(CourseEventRoleAccessBlock.id).where(
+                CourseEventRoleAccessBlock.course_event_id == course_event_id,
+                CourseEventRoleAccessBlock.role == role,
+            )
+        )
+    ).first() is not None
+    if blocked:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=NOT_FOR_YOU)
+    if not administers(await is_platform_admin(session, user_id), role) and not has_passed(
+        now(), event.timestamp
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"This activity opens at {event.timestamp.isoformat()}.",
+        )
