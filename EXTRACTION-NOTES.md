@@ -416,6 +416,42 @@ SDK's media files). What is here was written anew and does less:
 - `@zoom/videosdk` is 2.6.10, the current release; the source pinned 2.3.0. It is
   under Zoom's own terms (see `THIRD_PARTY.md`).
 
+### Changed afterwards, at the owner's request
+
+These came after the extraction and make the repository differ from the source on
+purpose. The equivalence check above predates them, so the tables they add are new
+here too.
+
+- **Signing in.** The sign-in page offers the providers that are set up, and in
+  development a "Development sign-in" section: the seeded people as links, and one
+  email box. There is no password box, because development checks none. The list
+  comes from `/login/providers` (`development`, which is empty outside development),
+  so the page and the seed can't disagree. `/dev/login` and `/dev/session` lowercase
+  the email. `e2e/browser/login.mjs`.
+- **More than one course.** `/course-event/all` answers with the asker's courses,
+  each with their role in it, whether they administer it, and its activities (by
+  slug where there is one); a course with no activities is listed too. The page at
+  `/app/` with no activity lists them, with a link to the admin panels for a course
+  the person administers. The roles themselves were already per course (below).
+  `e2e/browser/course-roles.mjs` signs in as someone on the staff of two courses.
+- **Starter files are placed by the server, once each.** The browser no longer
+  places them. The owner's open (`/workspace/default`) places every starter file
+  the workspace has never been given and records it in `starter_file_placements`,
+  so a file the student deleted doesn't come back, and one an admin adds later
+  arrives. See `backend/routes/workspace/starter_files.py`.
+  `e2e/browser/starter-folders.mjs`.
+- **A created file's text is stored once.** `wsfs_texts` holds each text by its
+  digest, and a create's `TextContent` names it (`seed`) instead of carrying the
+  text in its delta. Fifty workspaces given the same starter files took about
+  780 KB before and 11 KB after. The `wsfs_texts` migration converts existing
+  creates.
+- **The tutor reads the workspace.** On every question it can list, read and
+  search the workspace's files and read the last run's output (on the server,
+  as the asker, through the same access check as the routes), and point at lines,
+  propose an edit or propose a new file (in the browser, as a card the student
+  applies or dismisses). Up to twelve rounds of tool calls (`MOST_TOOL_ROUNDS`).
+  `TUTOR.md`; `e2e/browser/tutor-code.mjs`.
+
 ## Roles belong to a course
 
 Decided by the owner after the extraction, and made on its own branch. The source

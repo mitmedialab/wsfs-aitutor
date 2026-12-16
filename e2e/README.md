@@ -415,7 +415,16 @@ backend on a port of docker's choosing, so start the two halves yourself:
 `./backend/cli/dev.sh`, then
 `cd frontend && BACKEND_URL=http://localhost:$(docker port wsfs-aitutor-backend-<id> 80 | cut -d: -f2) npm run dev`.
 
-### Three things that will waste your afternoon
+### Four things that will waste your afternoon
+
+**Chrome abandons page loads when Docker changes its networks.** Creating or
+removing a Docker network (every isolated backend test run does both) changes
+the machine's network interfaces, and Chrome answers by aborting whatever it is
+loading with `net::ERR_NETWORK_CHANGED`. The script then fails somewhere
+unrelated: a navigation times out, a module import fails, a save never arrives.
+Don't run browser scripts on a machine where other work is starting and
+stopping containers; if a run fails like this, look for that error before
+looking for a bug.
 
 **Chromium does not trust the devcontainer proxy's CA.** Playwright's browser
 ships its own trust store, so every third-party CDN the app loads — pyodide
