@@ -26,7 +26,9 @@ export type Shown = Conflict & {
   node?: Node;
 };
 
+/** What a structured view shows: {@link Structured.state}. */
 export type State = {
+  /** The text's tree as it is now. */
   projection: Projection;
   /**
    * The last projection with no problems at all -- the design's "last good
@@ -35,13 +37,17 @@ export type State = {
    * one that had any tree. Undefined until there has been one.
    */
   lastGood?: Projection;
+  /** What two people did at once that is worth showing; empty where the text settles itself. */
   conflicts: Shown[];
+  /** Whether this editor has a write of its own to take back. */
   canUndo: boolean;
   canRedo: boolean;
 };
 
+/** Whether an action was done, and if not, why, in words to show. */
 export type Outcome = { ok: true } | { ok: false; why: string };
 
+/** How a {@link Structured} reads, writes and tells. */
 export type Options = {
   dialect: Dialect;
   /**
@@ -77,7 +83,13 @@ export const worthShowing = (projection: Projection, conflict: Conflict): Shown 
   return found && { ...found, kind: "together" };
 };
 
+/**
+ * One structured editor of one shared JSON text: read `state`, `subscribe`
+ * to hear it change, act through `apply`, `undo` and `redo`. See the top of
+ * this file.
+ */
 export class Structured {
+  /** The file's shared text: the one truth. */
   readonly text: Y.Text;
   readonly options: Options;
   /** This editor's own transactions: what its undo takes back, and nothing else. */

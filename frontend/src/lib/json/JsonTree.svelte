@@ -1,12 +1,13 @@
+<!--
+  @component
+  The structured view of a JSON file, beside its text.
+
+  Everything shown is a projection of the shared `Y.Text`, recomputed when
+  the text changes -- whoever changed it. Everything done here is compiled
+  into an edit of that text (`compile.ts`) and refused if it would break
+  it. What happens when two people edit at once is `settle.ts`'s.
+-->
 <script lang="ts">
-  /**
-   * The structured view of a JSON file, beside its text.
-   *
-   * Everything shown is a projection of the shared `Y.Text`, recomputed when
-   * the text changes -- whoever changed it. Everything done here is compiled
-   * into an edit of that text (`compile.ts`) and refused if it would break
-   * it. See `json-dual-editing-design.md`.
-   */
   import type * as Y from "yjs";
   import { onDestroy } from "svelte";
   import Undo from "@lucide/svelte/icons/undo-2";
@@ -22,8 +23,11 @@
   import type { Editing } from "./editing";
 
   type Props = {
+    /** The file's text, in its room. */
     text: Y.Text;
+    /** How the text is read: `jsonc` for a `.tree.jsonc` file (`dialectOf`). */
     dialect: Dialect;
+    /** Show the tree without offering to change it. */
     readonly?: boolean;
     /** Called after every write, so the file gets stored. */
     wrote?: () => void;

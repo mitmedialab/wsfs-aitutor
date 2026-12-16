@@ -1,15 +1,16 @@
+<!--
+  @component
+  A `.board` file, open: the whiteboard, in a Svelte panel.
+
+  The board is a view of the file's TEXT -- the same shared `Y.Text` its
+  room holds and Monaco edits, read and written as JSON records by
+  `text-records.ts`. So it is stored, versioned and restored like any other
+  file, and anybody can open its text beside it and edit that instead.
+
+  Everything heavy (tldraw, React, Desmos) is imported here, lazily, the
+  first time a board opens -- so no other page pays for it.
+-->
 <script lang="ts">
-  /**
-   * A `.board` file, open: the whiteboard, in a Svelte panel.
-   *
-   * The board is a view of the file's TEXT -- the same shared `Y.Text` its
-   * room holds and Monaco edits, read and written as JSON records by
-   * `text-records.ts`. So it is stored, versioned and restored like any other
-   * file, and anybody can open its text beside it and edit that instead.
-   *
-   * Everything heavy (tldraw, React, Desmos) is imported here, lazily, the
-   * first time a board opens -- so no other page pays for it.
-   */
   import type * as Y from "yjs";
   import { onMount, untrack } from "svelte";
   import Alert from "@lucide/svelte/icons/triangle-alert";
@@ -19,7 +20,9 @@
   import type { Reading } from "./text-records";
 
   type Props = {
+    /** The open file's id, which the board registers its handle for the tutor under. */
     entry: string;
+    /** The file's path in the workspace. */
     path: string;
     /** The file's shared text: what the board reads and writes. */
     text: Y.Text;
@@ -27,8 +30,11 @@
     awareness?: Awareness;
     /** Called after every write, so the file gets stored. */
     wrote?: () => void;
+    /** Show the board without letting anybody change it. */
     readonly?: boolean;
+    /** Where pictures go and come from: the workspace's store. */
     assets: AssetHost;
+    /** Who this is, for the cursor others see. Unnamed, by the room's client id, when not given. */
     user?: { id: string; name: string };
     /** Show this offset in the text -- where a problem is. */
     reveal?: (offset: number) => void;

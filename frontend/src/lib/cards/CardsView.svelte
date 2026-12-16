@@ -1,22 +1,24 @@
+<!--
+  @component
+  A `.cards` file, open: a flashcard deck, made card by card and studied.
+
+  A view of the file's TEXT -- the shared `Y.Text` its room holds and
+  Monaco edits -- read and written through `JsonDocument` (`lib/json/
+  document.ts`) with the deck's format (`format.ts`). A keystroke in a
+  card is that keystroke in the file, so two people typing on one card
+  both keep what they typed; grading a card sets its numbers, and if two
+  people grade one card at once, one grade wins whole.
+
+  Studying is retrieval practice: the front, a place to write what you
+  think the answer is BEFORE you look, then the back beside your attempt,
+  and you say whether you had it. Leitner's boxes: a card you had moves up
+  a box, a card you did not goes back to the first, and the lowest boxes
+  come round first. Your attempt is yours alone -- it is not written to
+  the file -- but the boxes are: the tutor reads the same file.
+-->
 <script lang="ts">
-  /**
-   * A `.cards` file, open: a flashcard deck, made card by card and studied.
-   *
-   * A view of the file's TEXT -- the shared `Y.Text` its room holds and
-   * Monaco edits -- read and written through `JsonDocument` (`lib/json/
-   * document.ts`) with the deck's format (`format.ts`). A keystroke in a
-   * card is that keystroke in the file, so two people typing on one card
-   * both keep what they typed; grading a card sets its numbers, and if two
-   * people grade one card at once, one grade wins whole.
-   *
-   * Studying is retrieval practice: the front, a place to write what you
-   * think the answer is BEFORE you look, then the back beside your attempt,
-   * and you say whether you had it. Leitner's boxes: a card you had moves up
-   * a box, a card you did not goes back to the first, and the lowest boxes
-   * come round first. Your attempt is yours alone -- it is not written to
-   * the file -- but the boxes are: the tutor reads the same file.
-   */
   import type * as Y from "yjs";
+  import type { EditorProps } from "../documents/views";
   import { holdFocus } from "../documents/focus";
   import { onDestroy, onMount, untrack } from "svelte";
   import Up from "@lucide/svelte/icons/arrow-up";
@@ -39,14 +41,8 @@
   import { documents, pictureOf, readThenEdit, type DocumentHandle } from "../documents/registry.svelte";
   import { BOXES, DECK, boxes, describe, newCard, nextCard, type Card, type Deck } from "./format";
 
-  type Props = {
-    entry: string;
-    path: string;
-    text: Y.Text;
-    readonly?: boolean;
-    wrote?: () => void;
-    reveal?: (offset: number) => void;
-  };
+  /** What every document editor is given: see `EditorProps`. */
+  type Props = EditorProps;
 
   let { entry, path, text, readonly = false, wrote, reveal }: Props = $props();
 

@@ -1,12 +1,13 @@
+<!--
+  @component
+  One value in the structured view, and its children.
+
+  Nothing here holds the value: it is read from the projection, and every
+  change goes to `control.act`, which compiles it into a text edit or says
+  why it cannot be done. A row whose syntax is being edited as text is
+  shown, marked, and not editable.
+-->
 <script lang="ts">
-  /**
-   * One value in the structured view, and its children.
-   *
-   * Nothing here holds the value: it is read from the projection, and every
-   * change goes to `control.act`, which compiles it into a text edit or says
-   * why it cannot be done. A row whose syntax is being edited as text is
-   * shown, marked, and not editable.
-   */
   import { untrack, type Snippet } from "svelte";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
@@ -21,12 +22,19 @@
   import type { Shown } from "./structured";
 
   type Props = {
+    /** The value shown, from the projection: read, never changed. */
     node: Node;
+    /** Show it without offering to change it. */
     readonly: boolean;
+    /** Where every change goes, from the tree that holds this row. */
     control: Control;
+    /** The value or key being edited as text right now, anywhere in the tree. */
     editing: Editing | undefined;
+    /** Conflicts worth showing, by the offset of the node they landed in. */
     conflictAt: Map<number, Shown>;
+    /** Draws a conflict under the row it landed in. */
     conflictCard: Snippet<[Shown]>;
+    /** How deep it is: 0 for the root. Rows indent by it, and deep, long lists start folded. */
     depth: number;
   };
 

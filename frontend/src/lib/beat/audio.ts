@@ -25,6 +25,14 @@ const frequency = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
 
 type Clock = { now: () => number; context?: AudioContext };
 
+/**
+ * Plays one beat in this browser, step by step, reading it afresh for every
+ * step (see the top of this file).
+ *
+ * @example
+ * const player = new Player(() => doc.value, (step) => (playhead = step));
+ * button.onclick = () => (player.playing ? player.stop() : player.start());
+ */
 export class Player {
   #read: () => Beat;
   #onStep: (step: number | undefined) => void;
@@ -37,11 +45,16 @@ export class Player {
   #noise: AudioBuffer | undefined;
   #master: GainNode | undefined;
 
+  /**
+   * @param read the beat as it is now; called for every step scheduled
+   * @param onStep the step being heard, as it is heard; `undefined` once stopped
+   */
   constructor(read: () => Beat, onStep: (step: number | undefined) => void) {
     this.#read = read;
     this.#onStep = onStep;
   }
 
+  /** Whether it is playing: from `start` until `stop`. */
   get playing() {
     return this.#timer !== undefined;
   }
@@ -66,6 +79,7 @@ export class Player {
     this.#frame = requestAnimationFrame(draw);
   }
 
+  /** Stop at once, and say no step is being heard. */
   stop() {
     if (this.#timer !== undefined) clearInterval(this.#timer);
     if (this.#frame !== undefined) cancelAnimationFrame(this.#frame);
@@ -75,6 +89,7 @@ export class Player {
     this.#onStep(undefined);
   }
 
+  /** Stop, and let the browser's audio go. */
   destroy() {
     this.stop();
     void this.#clock?.context?.close().catch(() => {});

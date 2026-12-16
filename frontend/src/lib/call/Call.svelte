@@ -1,20 +1,21 @@
+<!--
+  @component
+  A shared workspace's call: a button on the header strip, and a panel in
+  the corner of the page.
+
+  THE PANEL STAYS while the person works. It is portalled to the page
+  rather than drawn under the button, because a call is something you keep
+  going beside the files, not a menu you dismiss. Closing it hides it and
+  leaves the call up; only Leave, or leaving the page, ends it.
+
+  THE NAME IS ASKED FOR, not taken from the account. It is what everybody
+  else in the call sees, and what Zoom receives, so it is the person's to
+  choose. It is remembered in this browser for next time.
+
+  See `zoom.svelte.ts` for the call itself, and `backend/routes/call.py`
+  for who may join one.
+-->
 <script lang="ts">
-  /**
-   * A shared workspace's call: a button on the header strip, and a panel in
-   * the corner of the page.
-   *
-   * THE PANEL STAYS while the person works. It is portalled to the page
-   * rather than drawn under the button, because a call is something you keep
-   * going beside the files, not a menu you dismiss. Closing it hides it and
-   * leaves the call up; only Leave, or leaving the page, ends it.
-   *
-   * THE NAME IS ASKED FOR, not taken from the account. It is what everybody
-   * else in the call sees, and what Zoom receives, so it is the person's to
-   * choose. It is remembered in this browser for next time.
-   *
-   * See `zoom.svelte.ts` for the call itself, and `backend/routes/call.py`
-   * for who may join one.
-   */
   import PhoneIcon from "@lucide/svelte/icons/phone";
   import PhoneOffIcon from "@lucide/svelte/icons/phone-off";
   import MicIcon from "@lucide/svelte/icons/mic";
@@ -34,15 +35,18 @@
   import type * as harness from "./zoom.harness";
 
   let {
-    /** This workspace, spelled the way the endpoints expect it. */
     workspaceId,
-    /** Whether the panel is showing. */
     open = $bindable(false),
-    /** The call to show. A test passes one that talks to a fake Zoom. */
     call: given,
   }: {
+    /** This workspace, spelled the way the endpoints expect it. */
     workspaceId: string;
+    /** Whether the panel is showing. Bindable; hiding it leaves the call up. */
     open?: boolean;
+    /**
+     * The call to show, read once when the panel mounts. A test passes one
+     * that talks to a fake Zoom; by default, one for `workspaceId`.
+     */
     call?: Call;
   } = $props();
 

@@ -67,8 +67,42 @@ export const CIRCUITS = {
     ["R", "resistor", [6, 0], [6, 6], 6],
     ["bottom", "wire", [6, 6], [0, 6]],
   ] as Laid[],
+  /**
+   * two wires meeting at one point, laid out so that a node named by
+   * whichever point joined first would be numbered differently when the
+   * parts are listed the other way round
+   */
+  meeting: [
+    ["bat", "battery", [1, 8], [1, 1], 9],
+    ["w1", "wire", [1, 1], [5, 5]],
+    ["w2", "wire", [2, 2], [5, 5]],
+    ["R", "resistor", [5, 5], [1, 8], 10],
+  ] as Laid[],
   /** two batteries side by side: no one answer -- the second is left out */
   sideBySide: [...loop(9, ["R", "resistor", [6, 0], [6, 6], 10]), ["b2", "battery", [0, 6], [0, 0], 6]] as Laid[],
+};
+
+/**
+ * One circuit solved with its parts listed forwards and backwards: whether
+ * every point is in the same numbered node either way, and every part
+ * carries the same current.
+ */
+export const solvedBothWays = (parts: Laid[]) => {
+  const circuit = circuitOf(parts);
+  const forwards = solve(circuit.parts);
+  const backwards = solve([...circuit.parts].reverse());
+  const nodes = (solution: typeof forwards) => JSON.stringify([...solution.node].sort());
+  const amps = (solution: typeof forwards) => circuit.parts.map((part) => reading(solution.current.get(part.id) ?? 0, "A"));
+  return { sameNodes: nodes(forwards) === nodes(backwards), sameCurrents: JSON.stringify(amps(forwards)) === JSON.stringify(amps(backwards)) };
+};
+
+/** The voltage at each end of the first battery: what a meter clipped to its negative end reads. */
+export const grounded = (parts: Laid[]) => {
+  const circuit = circuitOf(parts);
+  const solution = solve(circuit.parts);
+  const battery = circuit.parts.find((part) => part.kind === "battery")!;
+  const at = (point: Point) => reading(solution.voltage.get(`${point[0]},${point[1]}`) ?? NaN, "V");
+  return { negative: at(battery.from), positive: at(battery.to) };
 };
 
 /** What a voltmeter and an ammeter read, and a bulb's glow, in a circuit. */

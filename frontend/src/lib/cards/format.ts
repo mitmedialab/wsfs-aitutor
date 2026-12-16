@@ -29,27 +29,38 @@
 import type { Format } from "../json/document";
 import type { Json, Segment } from "../json/parse";
 
+/** One flashcard, as {@link DECK} reads it from the file. */
 export type Card = {
+  /** Tells cards apart, so that two people moving or removing one card at once leave one card. */
   id: string;
+  /** The question side. Text: typing in it merges character by character. */
   front: string;
+  /** The answer side. Text. */
   back: string;
+  /** Shown on request while studying, before the back. Text; empty for none. */
   hint: string;
   /** Leitner box: 1 is "still learning", 5 is "knows it". */
   box: number;
+  /** How many times it has been studied. */
   seen: number;
+  /** How many of those the answer was not known: what the tutor reads to see what is hard. */
   missed: number;
   /** Who made it, when it was not the person: `tutor`. Empty otherwise. */
   by: string;
 };
 
+/** A `.cards` file, as {@link DECK} reads it. The title and about are text. */
 export type Deck = { title: string; about: string; cards: Card[] };
 
+/** How many Leitner boxes there are: a card's `box` is 1 to `BOXES`. */
 export const BOXES = 5;
 
 const TEXT = new Set(["front", "back", "hint"]);
 
+/** A short random id for a new card. */
 export const newId = () => Math.random().toString(36).slice(2, 8);
 
+/** A new card: in the first box, never seen, made by the person. */
 export const newCard = (front = "", back = ""): Card => ({
   id: newId(),
   front,
@@ -65,6 +76,12 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
 const count = (value: unknown, least: number, most: number, otherwise: number) =>
   typeof value === "number" && Number.isFinite(value) ? Math.min(most, Math.max(least, Math.round(value))) : otherwise;
 
+/**
+ * The deck's format, for `JsonDocument`: the title, the about and a
+ * card's front, back and hint are text; cards are keyed by `id`; a new file
+ * is one empty card; and `read` takes any JSON without throwing (see the
+ * `Read` tests below).
+ */
 export const DECK: Format<Deck> = {
   policy: {
     text: (path: Segment[], kind) =>
@@ -218,6 +235,22 @@ declare namespace DECK {
       [args: [true, true], expected: { same: true; valid: true; oneGrade: true }],
       [args: [true, false], expected: { same: true; valid: true; oneGrade: true }],
       [args: [false, false], expected: { same: true; valid: true; oneGrade: true }],
+    ]
+  >;
+
+  /** reading a file: junk and cards with no id are skipped, the first copy of an id is the one read, and the numbers are whole and in range */
+  export type Read = Table<
+    typeof DECK.read,
+    [
+      [
+        args: [value: { title: 7; cards: [{ id: "a"; front: "Q"; box: 9; seen: -2; missed: 2.6 }, { front: "no id" }, { id: "a"; front: "copy" }, ["junk"]] }],
+        expected: { title: ""; about: ""; cards: [{ id: "a"; front: "Q"; back: ""; hint: ""; box: 5; seen: 0; missed: 3; by: "" }] },
+      ],
+      /** a box that is not a number is the first box */
+      [
+        args: [value: { about: "Quiz"; cards: [{ id: "b"; back: "A"; box: "3"; by: "tutor" }] }],
+        expected: { title: ""; about: "Quiz"; cards: [{ id: "b"; front: ""; back: "A"; hint: ""; box: 1; seen: 0; missed: 0; by: "tutor" }] },
+      ],
     ]
   >;
 

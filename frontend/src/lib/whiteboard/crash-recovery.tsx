@@ -1,16 +1,14 @@
 /** @jsxImportSource react */
-// Ported from archived/collaborative-app/src/lib/whiteboard/crash-recovery.tsx
-//
 // Auto-recovery for the tldraw "disposed editor" crash that occurs after the
-// tab idles and Liveblocks reconnects:
+// tab idles and the file's room reconnects:
 //
 //   TypeError: Cannot read properties of undefined (reading 'screenBounds')
 //   TypeError: Cannot read properties of undefined (reading 'currentPageId')
 //
 // Recovery = remount the entire whiteboard subtree with a fresh React key.
-// The document lives in the Yjs doc (via Liveblocks), so a remount rehydrates
-// all content — the user just sees a brief "Reconnecting…" flash instead of
-// tldraw's "Something went wrong / Refresh Page" dialog.
+// The board lives in its file's shared text (`text-records.ts`), so a remount
+// reads all of it back — the user just sees a brief "Reconnecting…" flash
+// instead of tldraw's "Something went wrong / Refresh Page" dialog.
 //
 // Three capture paths are covered:
 //   1. Errors caught by tldraw's own internal error boundary
@@ -26,6 +24,7 @@ import React from "react";
 const TLDRAW_CRASH =
   /Cannot read properties of undefined \(reading '(screenBounds|currentPageId)'\)/;
 
+/** Whether an error is the disposed-editor crash this file recovers from. */
 export const isTldrawCrash = (err: unknown): err is TypeError =>
   err instanceof TypeError && TLDRAW_CRASH.test(err.message);
 
@@ -34,6 +33,7 @@ export const isTldrawCrash = (err: unknown): err is TypeError =>
 // boundary) reach up and ask the wrapper to remount everything.
 // ---------------------------------------------------------------------------
 
+/** How a component inside {@link CrashRecovery} asks it to remount the board. */
 export const CrashRecoveryContext = React.createContext<{
   recover: () => void;
 }>({ recover: () => {} });
@@ -43,6 +43,7 @@ export const CrashRecoveryContext = React.createContext<{
 // Pass via: <Tldraw components={{ ErrorFallback: TldrawAutoRecoverFallback }} />
 // ---------------------------------------------------------------------------
 
+/** tldraw's `ErrorFallback`, replaced: it asks {@link CrashRecovery} to remount instead of offering a refresh. */
 export const TldrawAutoRecoverFallback = ({ error }: { error: unknown }) => {
   const { recover } = React.useContext(CrashRecoveryContext);
   React.useEffect(() => {
@@ -92,6 +93,11 @@ const MAX_CRASHES = 10;
 const CRASH_WINDOW_MS = 60_000;
 const REMOUNT_DELAY_MS = 250;
 
+/**
+ * Wraps the board: on the disposed-editor crash, from any of the three paths
+ * above, it shows "Reconnecting whiteboard…" and remounts its children.
+ * After more than 10 crashes in a minute it stops, and offers a retry.
+ */
 export class CrashRecovery extends React.Component<CrashRecoveryProps, State> {
   state: State = { epoch: 0, crashed: false, dead: false };
 
@@ -226,8 +232,8 @@ export class CrashRecovery extends React.Component<CrashRecoveryProps, State> {
     if (this.state.crashed) return <RecoveringIndicator />;
 
     // Changing the Fragment key unmounts and remounts the entire subtree:
-    // a fresh <Tldraw>, a fresh Editor, and a fresh useYjsStore binding that
-    // resyncs from Liveblocks.
+    // a fresh <Tldraw>, a fresh Editor, and a fresh binding to the file's
+    // text (`bindStore`) that reads the board back.
     return (
       <CrashRecoveryContext.Provider value={this.ctx}>
         <React.Fragment key={this.state.epoch}>
@@ -239,15 +245,18 @@ export class CrashRecovery extends React.Component<CrashRecoveryProps, State> {
 }
 
 // ---------------------------------------------------------------------------
-// HOC used by panels.ts. Wraps the Whiteboard react component in
-// <CrashRecovery>, and — because your panel config passes a `setEditor`
-// callback — intercepts it to keep an editor ref for the visibility probe.
+// A wrapper for a component that hands out its editor through `setEditor`.
+// Nothing here uses it: `mountBoard` (`Whiteboard.tsx`) wraps its own.
 // ---------------------------------------------------------------------------
 
 type MaybeEditorProps = {
   setEditor?: (editor: unknown) => void;
 };
 
+/**
+ * `Component` inside a {@link CrashRecovery}, keeping the editor it hands
+ * out through `setEditor` so the probe can test it when the tab is shown again.
+ */
 export function withCrashRecovery<P extends object>(
   Component: React.ComponentType<P>,
 ) {

@@ -196,6 +196,10 @@ export type Awareness = {
   off(event: "update", listener: (...args: any[]) => void): void;
 };
 
+/**
+ * Show each person's cursor and selection to everybody else in the room,
+ * over its awareness, and theirs here. Returns how to stop.
+ */
 export function bindPresence(
   store: TLStore,
   awareness: Awareness,

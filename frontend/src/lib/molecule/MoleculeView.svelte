@@ -1,22 +1,23 @@
+<!--
+  @component
+  A `.molecule` file, open: a molecular model kit on a canvas.
+
+  Pick an element and click to place an atom; drag out of an atom to bond
+  it to another (or to a new atom where you let go); click a bond to make
+  it double, triple, single again. Beside it, what chemistry says about
+  what is built: the formula, the molar mass, the molecule's name once it
+  is right, and every atom whose bonds do not add up -- said as a teacher
+  would ("this carbon has 5 bonds; carbon makes 4"). The Lewis view draws
+  the lone pairs and formal charges those same counts give.
+
+  A view of the file's TEXT (the shared `Y.Text` its room holds and Monaco
+  edits), read and written through `JsonDocument` with the molecule's
+  format, every gesture one edit (`actions.ts`). Bonds that a group's
+  concurrent edits leave pointing at nothing are tidied out of the file
+  once it is quiet (`tidy.ts`).
+-->
 <script lang="ts">
-  /**
-   * A `.molecule` file, open: a molecular model kit on a canvas.
-   *
-   * Pick an element and click to place an atom; drag out of an atom to bond
-   * it to another (or to a new atom where you let go); click a bond to make
-   * it double, triple, single again. Beside it, what chemistry says about
-   * what is built: the formula, the molar mass, the molecule's name once it
-   * is right, and every atom whose bonds do not add up -- said as a teacher
-   * would ("this carbon has 5 bonds; carbon makes 4"). The Lewis view draws
-   * the lone pairs and formal charges those same counts give.
-   *
-   * A view of the file's TEXT (the shared `Y.Text` its room holds and Monaco
-   * edits), read and written through `JsonDocument` with the molecule's
-   * format, every gesture one edit (`actions.ts`). Bonds that a group's
-   * concurrent edits leave pointing at nothing are tidied out of the file
-   * once it is quiet (`tidy.ts`).
-   */
-  import type * as Y from "yjs";
+  import type { EditorProps } from "../documents/views";
   import { onDestroy, onMount, untrack } from "svelte";
   import Undo from "@lucide/svelte/icons/undo-2";
   import Alert from "@lucide/svelte/icons/triangle-alert";
@@ -46,14 +47,8 @@
   import { bondAtoms, changeCharge, cycleBond, fillHydrogens, moveAtom, placeAtom, removeAtom, setElement, unbond } from "./actions";
   import { Tidier } from "./tidy";
 
-  type Props = {
-    entry: string;
-    path: string;
-    text: Y.Text;
-    readonly?: boolean;
-    wrote?: () => void;
-    reveal?: (offset: number) => void;
-  };
+  /** What every document editor is given: see `EditorProps`. */
+  type Props = EditorProps;
 
   let { entry, path, text, readonly = false, wrote, reveal }: Props = $props();
 

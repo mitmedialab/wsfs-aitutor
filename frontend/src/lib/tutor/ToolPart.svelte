@@ -1,18 +1,26 @@
+<!--
+  @component
+  One tool the tutor used, as it appears in the conversation.
+
+  - `show_graph`: a live Desmos graph, with "Add to board".
+  - `run_python`: the figures it drew, with "Add to board", and the code
+    folded away underneath.
+  - a board tool: a short line saying what changed.
+
+  "Add to board" shows only while a board is open.
+-->
 <script lang="ts">
-  /**
-   * One tool the tutor used, as it appears in the conversation.
-   *
-   *   show_graph   a live Desmos graph, with "Add to board"
-   *   run_python   the figures it drew, with "Add to board", and the code
-   *                folded away underneath
-   *   the board    a short line saying what changed
-   */
   import { onDestroy, onMount } from "svelte";
   import { boards, loadDesmos } from "../whiteboard";
   import type { Workspace } from "../wsfs/";
   import type { Part } from "./conversation.svelte";
 
-  type Props = { part: Extract<Part, { type: "tool" }>; workspace?: Workspace };
+  type Props = {
+    /** The tool call, and its result once the tutor has it. */
+    part: Extract<Part, { type: "tool" }>;
+    /** Where a `run_python` call's figures are stored. Without it they are not shown. */
+    workspace?: Workspace;
+  };
   let { part, workspace }: Props = $props();
 
   const PALETTE = ["#c74440", "#2d70b3", "#388c46", "#6042a6", "#fa7e19", "#000000"];

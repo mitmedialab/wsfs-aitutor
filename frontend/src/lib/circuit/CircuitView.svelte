@@ -1,23 +1,24 @@
+<!--
+  @component
+  A `.circuit` file, open: a breadboard of DC parts, solved as it is
+  built -- current flowing through every part, bulbs glowing by the power
+  they get, and what is wrong (a short, an open loop) said in words.
+
+  A view of the file's TEXT -- the shared `Y.Text` its room holds and
+  Monaco edits -- read and written through `JsonDocument` with the
+  circuit's format (`format.ts`). Placing a part is one item added to the
+  file's list; dragging an end sets one point, whole; a label is typed as
+  its keystrokes, so two people typing in it keep both. The solving is
+  each browser's own (`solve.ts`), from whatever the file says now.
+
+  WHAT IT IS FOR. Ohm's law, series and parallel, and why a bulb is dim
+  are things to SEE: the moving dots are the current, slower where it is
+  smaller; a second bulb in series halves both glows; a wire across a bulb
+  puts it out. Select a part to read its current, voltage and power, and
+  the V = I x R that ties them.
+-->
 <script lang="ts">
-  /**
-   * A `.circuit` file, open: a breadboard of DC parts, solved as it is
-   * built -- current flowing through every part, bulbs glowing by the power
-   * they get, and what is wrong (a short, an open loop) said in words.
-   *
-   * A view of the file's TEXT -- the shared `Y.Text` its room holds and
-   * Monaco edits -- read and written through `JsonDocument` with the
-   * circuit's format (`format.ts`). Placing a part is one item added to the
-   * file's list; dragging an end sets one point, whole; a label is typed as
-   * its keystrokes, so two people typing in it keep both. The solving is
-   * each browser's own (`solve.ts`), from whatever the file says now.
-   *
-   * WHAT IT IS FOR. Ohm's law, series and parallel, and why a bulb is dim
-   * are things to SEE: the moving dots are the current, slower where it is
-   * smaller; a second bulb in series halves both glows; a wire across a bulb
-   * puts it out. Select a part to read its current, voltage and power, and
-   * the V = I x R that ties them.
-   */
-  import type * as Y from "yjs";
+  import type { EditorProps } from "../documents/views";
   import { onDestroy, onMount, untrack } from "svelte";
   import { holdFocus } from "../documents/focus";
   import Trash from "@lucide/svelte/icons/trash-2";
@@ -50,14 +51,8 @@
   import { glow, key, solve, type Solution } from "./solve";
   import { describe } from "./describe";
 
-  type Props = {
-    entry: string;
-    path: string;
-    text: Y.Text;
-    readonly?: boolean;
-    wrote?: () => void;
-    reveal?: (offset: number) => void;
-  };
+  /** What every document editor is given: see `EditorProps`. */
+  type Props = EditorProps;
 
   let { entry, path, text, readonly = false, wrote, reveal }: Props = $props();
 

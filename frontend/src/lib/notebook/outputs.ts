@@ -35,19 +35,25 @@
  */
 import type { Output } from "./model";
 
+/** The mime type an output's held bytes are referenced under, in its bundle: its value is a {@link Holding}. */
 export const ASSET_MIME = "application/vnd.wsfs.asset+json";
 /** Text and JSON past this many characters is held rather than written. */
 export const LIMIT = 16 * 1024;
 /** How much of a long stream stays in place. */
 export const HEAD = 2 * 1024;
 
+/** One value of a mime bundle, held in the store. */
 export type Ref = {
+  /** Its sha256 in the workspace's store. */
   digest: string;
+  /** How many bytes are stored. */
   size: number;
   /** How the value was written in the bundle: base64 (pictures), text, or JSON. */
   encoding: "base64" | "text" | "json";
 };
+/** What an output's {@link ASSET_MIME} entry says: which of its mime types are held, and where. */
 export type Holding = {
+  /** Each held mime type's bytes, by mime type. */
   held: Record<string, Ref>;
   /** `text/plain` was written here, not by the kernel: it goes when the bytes come back. */
   plain?: "added";
@@ -55,11 +61,13 @@ export type Holding = {
   stream?: string;
 };
 
+/** Store bytes in the workspace's store, for a purpose (`figure`): their sha256. */
 export type Put = (
   bytes: Uint8Array,
   mime: string,
   purpose: string,
 ) => Promise<string>;
+/** Fetch stored bytes by sha256. */
 export type Get = (digest: string) => Promise<Blob>;
 
 /** A mime type whose bundle value is base64 of bytes, per nbformat. */

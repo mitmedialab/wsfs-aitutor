@@ -75,7 +75,9 @@ export const ELEMENTS: Record<string, Element> = Object.fromEntries(
 
 /** What chemistry needs of a molecule: atoms, and bonds between them by id. */
 export type AtomLike = { id: string; element: string; x: number; y: number; charge: number };
+/** A bond between atoms `a` and `b` by id; `order` 1 to 3. */
 export type BondLike = { id: string; a: string; b: string; order: number };
+/** A molecule as chemistry reads it: a `Molecule` (`format.ts`) is one. */
 export type Structure = { atoms: AtomLike[]; bonds: BondLike[] };
 
 /** Bonds per atom, a double counting two. */
@@ -88,6 +90,7 @@ export const bondCounts = (structure: Structure) => {
   return counts;
 };
 
+/** One atom's electrons, by the Lewis count: what {@link electrons} works out. */
 export type Electrons = {
   /** Bonds, a double counting two. */
   bonds: number;
@@ -95,7 +98,9 @@ export type Electrons = {
   wants: number;
   /** Electrons it keeps: lone pairs times two, plus one if unpaired. Negative: more bonds than it has electrons for. */
   kept: number;
+  /** Pairs it keeps that bond to nothing: what the Lewis view draws. */
   lonePairs: number;
+  /** Whether one electron is left over: a radical. */
   unpaired: boolean;
   /** `ok`, or what is wrong. */
   state: "ok" | "too-many" | "too-few";
@@ -129,6 +134,7 @@ export const electrons = (element: string, bonds: number, charge: number): Elect
   };
 };
 
+/** An atom whose bonds do not add up: its id, its element, which way it is wrong, and that in words. */
 export type Problem = { atom: string; element: string; state: "too-many" | "too-few"; says: string };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -159,6 +165,7 @@ export const problems = (structure: Structure): Problem[] => {
 /** `+1` as chemists write a charge: `+`, `2-`. */
 export const signed = (charge: number) => (charge === 0 ? "0" : `${Math.abs(charge) === 1 ? "" : Math.abs(charge)}${charge > 0 ? "+" : "-"}`);
 
+/** One element of a formula and how many of its atoms there are. */
 export type FormulaPart = { symbol: string; count: number };
 
 /**
@@ -174,6 +181,7 @@ export const formulaParts = (structure: Structure): FormulaPart[] => {
   return ordered.map((symbol) => ({ symbol, count: counts.get(symbol)! }));
 };
 
+/** The molecule's net charge: its atoms' formal charges, added. */
 export const charge = (structure: Structure) => structure.atoms.reduce((sum, atom) => sum + atom.charge, 0);
 
 /** The formula as plain text: `C2H6O`, `H3O+`. */

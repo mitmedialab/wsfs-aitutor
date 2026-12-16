@@ -1,18 +1,19 @@
+<!--
+  @component
+  A `.beat` file, open: a step sequencer's grid, played as it is edited.
+
+  A view of the file's TEXT -- the shared `Y.Text` its room holds and
+  Monaco edits -- read and written through `JsonDocument` with the beat's
+  format (`format.ts`). A step toggled is one element of one list changed
+  in the file, so two people toggling different steps both keep theirs; a
+  track's name is typed as its keystrokes, so two people typing in it
+  keep both.
+
+  Playing is each browser's own (`audio.ts`), and reads the beat as it is
+  at every step: what anybody changes is heard the next time round.
+-->
 <script lang="ts">
-  /**
-   * A `.beat` file, open: a step sequencer's grid, played as it is edited.
-   *
-   * A view of the file's TEXT -- the shared `Y.Text` its room holds and
-   * Monaco edits -- read and written through `JsonDocument` with the beat's
-   * format (`format.ts`). A step toggled is one element of one list changed
-   * in the file, so two people toggling different steps both keep theirs; a
-   * track's name is typed as its keystrokes, so two people typing in it
-   * keep both.
-   *
-   * Playing is each browser's own (`audio.ts`), and reads the beat as it is
-   * at every step: what anybody changes is heard the next time round.
-   */
-  import type * as Y from "yjs";
+  import type { EditorProps } from "../documents/views";
   import { onDestroy, onMount, untrack } from "svelte";
   import { holdFocus } from "../documents/focus";
   import Play from "@lucide/svelte/icons/play";
@@ -51,14 +52,8 @@
   } from "./format";
   import { Player } from "./audio";
 
-  type Props = {
-    entry: string;
-    path: string;
-    text: Y.Text;
-    readonly?: boolean;
-    wrote?: () => void;
-    reveal?: (offset: number) => void;
-  };
+  /** What every document editor is given: see `EditorProps`. */
+  type Props = EditorProps;
 
   let { entry, path, text, readonly = false, wrote, reveal }: Props = $props();
 

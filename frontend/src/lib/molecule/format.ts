@@ -45,27 +45,40 @@ import {
   signed,
 } from "./chemistry";
 
+/** One atom, as {@link MOLECULE} reads it from the file. */
 export type Atom = {
+  /** Tells atoms apart; what a bond names. */
   id: string;
+  /** A symbol in `ELEMENTS` (`chemistry.ts`). An unknown one reads as carbon. */
   element: string;
+  /** Where it is on the canvas, in its units ({@link WIDTH} by {@link HEIGHT}). */
   x: number;
   y: number;
+  /** Its formal charge as the person set it, -3 to 3. */
   charge: number;
+  /** Who made it, when it was not the person: `tutor`. Empty otherwise. */
   by: string;
   /** Where it is in the file's list: what a path says. */
   at: number;
 };
 
+/** A bond between two different atoms, as {@link MOLECULE} reads it from the file. */
 export type Bond = {
+  /** Tells bonds apart. */
   id: string;
+  /** The id of one atom it joins. */
   a: string;
+  /** The id of the other. */
   b: string;
   /** 1, 2 or 3. */
   order: number;
+  /** Who made it, when it was not the person: `tutor`. Empty otherwise. */
   by: string;
+  /** Where it is in the file's list: what a path says. */
   at: number;
 };
 
+/** A `.molecule` file, as {@link MOLECULE} reads it. The name and notes are text. */
 export type Molecule = { name: string; notes: string; atoms: Atom[]; bonds: Bond[] };
 
 /** A molecule as it is written: without places in lists. */
@@ -73,10 +86,13 @@ export type Written = { name: string; notes: string; atoms: Omit<Atom, "at">[]; 
 
 /** The canvas a molecule is drawn on, in its own units. */
 export const WIDTH = 720;
+/** See {@link WIDTH}. */
 export const HEIGHT = 440;
 
+/** A short random id for a new atom (`a…`) or bond (`b…`). */
 export const newId = (prefix: string) => `${prefix}${Math.random().toString(36).slice(2, 7)}`;
 
+/** A new atom at a point of the canvas, rounded to whole units, uncharged. */
 export const newAtom = (element: string, x: number, y: number, id = newId("a")): Omit<Atom, "at"> => ({
   id,
   element,
@@ -86,6 +102,7 @@ export const newAtom = (element: string, x: number, y: number, id = newId("a")):
   by: "",
 });
 
+/** A new bond between atoms `a` and `b`, single unless `order` says. */
 export const newBond = (a: string, b: string, order = 1, id = newId("b")): Omit<Bond, "at"> => ({ id, a, b, order, by: "" });
 
 /**
@@ -111,6 +128,12 @@ const objects = (value: unknown) =>
 /** The same pair of atoms, whichever way round a bond names them. */
 export const pairOf = (a: string, b: string) => (a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`);
 
+/**
+ * The molecule's format, for {@link JsonDocument}: the name and notes are
+ * text; atoms and bonds are keyed by `id`; a new file is water
+ * ({@link starter}); and `read` takes any JSON without throwing, drawing only
+ * the bonds that join two atoms that are there (see the `Read` tests below).
+ */
 export const MOLECULE = {
   policy: {
     text: (path: Segment[], kind) => kind === "string" && path.length === 1 && (path[0] === "name" || path[0] === "notes"),
@@ -327,5 +350,48 @@ declare namespace MoleculeFile {
         [args: [seeds: 8, rounds: 30, hear: 0.5, most: 0, crowd: 5], expected: { diverged: 0; fewInvalid: true; untidy: 0; lostTyping: 0; lostAtoms: 0; lostBonds: 0 }],
       ]
     >
+  >;
+}
+
+declare namespace MOLECULE {
+  /** reading a file: junk is skipped, numbers are brought into range, and a bond is drawn only between two different atoms that are there */
+  export type Read = Table<
+    typeof MOLECULE.read,
+    [
+      /** an unknown element is carbon, a missing place the canvas's middle, a charge a whole number from -3 to 3; the first copy of an id is the one read */
+      [
+        args: [value: { name: "M"; atoms: [{ id: "c"; element: "Xx"; charge: 5.4 }, { id: "c"; element: "O" }, { element: "N" }] }],
+        expected: { name: "M"; notes: ""; atoms: [{ id: "c"; element: "C"; x: 360; y: 220; charge: 3; by: ""; at: 0 }]; bonds: [] },
+      ],
+      /**
+       * a bond to an atom that is not there, to itself, or a second one
+       * between a pair is not drawn; an order is 1 to 3; a bond id is read once
+       */
+      [
+        args: [
+          value: {
+            atoms: [{ id: "o1"; element: "O"; x: 0; y: 0 }, { id: "h1"; element: "H"; x: 0; y: 0 }, { id: "h2"; element: "H"; x: 0; y: 0 }];
+            bonds: [
+              { id: "b1"; a: "o1"; b: "h1"; order: 2 },
+              { id: "b2"; a: "h1"; b: "o1" },
+              { id: "b3"; a: "o1"; b: "gone" },
+              { id: "b4"; a: "h2"; b: "h2" },
+              { id: "b1"; a: "o1"; b: "h2" },
+              { id: "b5"; a: "o1"; b: "h2"; order: 9 },
+            ];
+          },
+        ],
+        expected: {
+          name: "";
+          notes: "";
+          atoms: [
+            { id: "o1"; element: "O"; x: 0; y: 0; charge: 0; by: ""; at: 0 },
+            { id: "h1"; element: "H"; x: 0; y: 0; charge: 0; by: ""; at: 1 },
+            { id: "h2"; element: "H"; x: 0; y: 0; charge: 0; by: ""; at: 2 },
+          ];
+          bonds: [{ id: "b1"; a: "o1"; b: "h1"; order: 2; by: ""; at: 0 }, { id: "b5"; a: "o1"; b: "h2"; order: 3; by: ""; at: 5 }];
+        },
+      ],
+    ]
   >;
 }

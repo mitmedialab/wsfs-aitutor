@@ -12,7 +12,8 @@
  * the innermost node that contains it, so that one broken value makes that
  * value read-only rather than the whole file.
  *
- * See `json-dual-editing-design.md` at the repository root.
+ * Writing is `compile.ts`'s; what two people editing at once come to is
+ * `settle.ts`'s.
  */
 import {
   parseTree,
@@ -43,6 +44,7 @@ const ParseErrorCode = {
 } as const satisfies Record<string, number>;
 type ParseErrorCode = Code;
 
+/** How a file's text is read: `jsonc` allows comments and trailing commas, `json` neither. */
 export type Dialect = "json" | "jsonc";
 
 /**
@@ -63,12 +65,16 @@ export const dialectOf = (path: string): Dialect | undefined => {
   return undefined;
 };
 
+/** What a value is. */
 export type Kind = "object" | "array" | "string" | "number" | "boolean" | "null";
 
+/** Any JSON value. */
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
+/** One step of a path: a key, or an index into a list. */
 export type Segment = string | number;
 
+/** A stretch of the text, by character offset. */
 export type Span = { offset: number; length: number };
 
 /** One value in the file, where it is, and what may be done to it. */
@@ -104,9 +110,12 @@ export type Node = Span & {
   readonly raw: Parsed;
 };
 
+/** Where the text does not parse, and why, in the parser's words; `line` counts from 1. */
 export type Problem = Span & { message: string; line: number };
 
+/** What {@link project} reads in a text: its tree, as far as it parses, and every problem. */
 export type Projection = {
+  /** The text it was read from. */
   text: string;
   dialect: Dialect;
   /** Undefined when nothing at all could be read: empty, or no value anywhere. */
@@ -356,6 +365,7 @@ export const valueOf = (node: Node): Json | undefined => {
   return object;
 };
 
+/** How a file is laid out, for what an edit inserts: see {@link formatOf}. */
 export type Format = { insertSpaces: boolean; tabSize: number; eol: string };
 
 /**

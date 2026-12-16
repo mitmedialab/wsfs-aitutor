@@ -77,8 +77,10 @@ export type Policy = {
 export const PLAIN: Policy = { text: (_path, kind) => kind === "string" };
 
 const end = (span: Span) => span.offset + span.length;
+/** Whether `inner` lies wholly inside `outer`, ends included. */
 export const within = (inner: Span, outer: Span) =>
   inner.offset >= outer.offset && end(inner) <= end(outer);
+/** Whether two spans overlap. Spans that only meet, one ending where the other starts, do not. */
 export const overlaps = (a: Span, b: Span) =>
   a.offset < end(b) && b.offset < end(a);
 
@@ -422,6 +424,7 @@ const inPlace = (text: string, span: Span) => {
   );
 };
 
+/** How a {@link Settler} reads the text, whom it tells, and when it settles. */
 export type Options = {
   /** How to read the text, each time it is settled; undefined to leave it be. */
   judge: (text: string) => Judge | undefined;

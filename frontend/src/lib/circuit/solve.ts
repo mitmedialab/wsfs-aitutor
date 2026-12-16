@@ -30,12 +30,16 @@
  */
 import { samePoint, type Part, type Point } from "./format";
 
+/** Something wrong with a circuit, said rather than solved: see the kinds above. */
 export type Issue = {
   kind: "short" | "conflict" | "bypassed" | "open" | "loose";
+  /** The ids of the parts it is about. */
   parts: string[];
+  /** It, in words a student reads. */
   message: string;
 };
 
+/** What {@link solve} found: every meter's reading, and what is wrong. */
 export type Solution = {
   /** Current through each part by id, in amps, flowing from its `from` end to its `to` end. Infinity across a short. */
   current: Map<string, number>;
@@ -48,6 +52,7 @@ export type Solution = {
   issues: Issue[];
 };
 
+/** A point as the key of {@link Solution}'s maps: `"x,y"`. */
 export const key = (point: Point) => `${point[0]},${point[1]}`;
 
 /** Parts that join their two ends into one node. */
@@ -99,7 +104,8 @@ class Joined {
   join(a: string, b: string) {
     const [ra, rb] = [this.find(a), this.find(b)];
     if (ra === rb) return false;
-    // The smaller name wins, so the result does not depend on the order parts were joined in.
+    // The smaller name wins, so the result does not depend on the order
+    // parts were joined in (`solve`'s `SameEitherWay` test).
     if (ra < rb) this.#parent.set(rb, ra);
     else this.#parent.set(ra, rb);
     return true;
@@ -109,6 +115,11 @@ class Joined {
 /** Tiny numbers from rounding are zero: a meter shows 0 A, not 3e-17 A. */
 const clean = (value: number) => (Math.abs(value) < 1e-9 ? 0 : value);
 
+/**
+ * Solve a circuit for steady DC. Never throws: what cannot be solved is an
+ * {@link Issue}. Node voltages are measured from the negative end of each
+ * connected piece's first battery, as a meter clipped on there reads them.
+ */
 export const solve = (parts: Part[]): Solution => {
   const issues: Issue[] = [];
   const points = new Map<string, Point>();
@@ -283,3 +294,29 @@ export const glow = (part: Part, solution: Solution) => {
 
 /** Whether two points are the same place: re-exported for the view. */
 export { samePoint };
+
+// ── tests ────────────────────────────────────────────────────────────────────
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { CIRCUITS, grounded, solvedBothWays } from "./format.harness";
+
+declare namespace solve {
+  /** the order parts are listed in changes nothing: the same nodes, the same currents */
+  export type SameEitherWay = Table<
+    typeof solvedBothWays,
+    [
+      [args: [(typeof CIRCUITS)["series"]], expected: { sameNodes: true; sameCurrents: true }],
+      [args: [(typeof CIRCUITS)["parallel"]], expected: { sameNodes: true; sameCurrents: true }],
+      [args: [(typeof CIRCUITS)["meters"]], expected: { sameNodes: true; sameCurrents: true }],
+      [args: [(typeof CIRCUITS)["meeting"]], expected: { sameNodes: true; sameCurrents: true }],
+    ]
+  >;
+
+  /** voltages are measured from the first battery's negative end, so its positive end reads the battery's volts */
+  export type Grounded = Table<
+    typeof grounded,
+    [
+      [args: [(typeof CIRCUITS)["ohm"]], expected: { negative: "0 V"; positive: "9 V" }],
+      [args: [(typeof CIRCUITS)["meters"]], expected: { negative: "0 V"; positive: "12 V" }],
+    ]
+  >;
+}

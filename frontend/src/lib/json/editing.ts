@@ -8,9 +8,13 @@ export type Editing = { offset: number; field: "value" | "key"; draft: string };
 export type Control = {
   /** Do it, or say why not. True when it was done. */
   act: (action: Action) => boolean;
+  /** Start editing a node's value or key as text, from `draft`: the row then shows {@link Editing}. */
   begin: (node: Node, field: "value" | "key", draft: string) => void;
+  /** What the box being edited now holds. */
   draft: (draft: string) => void;
+  /** Stop editing, without writing: writing is an `act`. */
   end: () => void;
+  /** Show this offset in the file's text editor. */
   reveal: (offset: number) => void;
 };
 
@@ -66,4 +70,62 @@ export const freshFor = (list: Node): Json => {
   }
 };
 
+/** The kinds a value can be changed to, in the order the type menu offers them. */
 export const KINDS: Kind[] = ["string", "number", "boolean", "null", "object", "array"];
+
+// ── tests ────────────────────────────────────────────────────────────────────
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { convertedFrom, freshIn } from "./editing.harness";
+
+declare namespace typed {
+  /** a string box means exactly what was typed; a number box a finite number or nothing; no other box is typed into */
+  export type Meaning = Table<
+    typeof typed,
+    [
+      [args: [kind: "string", draft: " 4 "], expected: " 4 "],
+      [args: [kind: "number", draft: " 4.5 "], expected: 4.5],
+      [args: [kind: "number", draft: "-1e3"], expected: -1000],
+      [args: [kind: "number", draft: "  "], expected: undefined],
+      [args: [kind: "number", draft: "1e400"], expected: undefined],
+      [args: [kind: "number", draft: "four"], expected: undefined],
+      [args: [kind: "boolean", draft: "true"], expected: undefined],
+    ]
+  >;
+}
+
+declare namespace converted {
+  /** a value changed to another type keeps what it can, and is otherwise that type's empty value */
+  export type KeepsWhatItCan = Table<
+    typeof convertedFrom,
+    [
+      [args: [text: '"42"', kind: "number"], expected: 42],
+      [args: [text: '"forty"', kind: "number"], expected: 0],
+      /** a boolean is not a number, though `Number(true)` is 1 */
+      [args: [text: "true", kind: "number"], expected: 0],
+      [args: [text: '"true"', kind: "boolean"], expected: true],
+      [args: [text: '"yes"', kind: "boolean"], expected: false],
+      [args: [text: "7", kind: "string"], expected: "7"],
+      [args: [text: "null", kind: "string"], expected: ""],
+      [args: [text: '{"a": 1}', kind: "string"], expected: ""],
+      [args: [text: "[1, 2]", kind: "object"], expected: {}],
+      [args: [text: '"x"', kind: "array"], expected: []],
+      [args: [text: '"x"', kind: "null"], expected: null],
+    ]
+  >;
+}
+
+declare namespace freshFor {
+  /** a new item in a list is the empty value of the last item's type, or a string in an empty list */
+  export type LikeTheLast = Table<
+    typeof freshIn,
+    [
+      [args: [text: "[1, 2]"], expected: 0],
+      [args: [text: "[true]"], expected: false],
+      [args: [text: '[{"a": 1}]'], expected: {}],
+      [args: [text: "[[1]]"], expected: []],
+      [args: [text: "[null]"], expected: null],
+      [args: [text: '["x"]'], expected: ""],
+      [args: [text: "[]"], expected: ""],
+    ]
+  >;
+}

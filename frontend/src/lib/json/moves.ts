@@ -84,6 +84,11 @@ type Run = { clock: number; length: number; at: number };
 
 type Stray = { at: number; char: string; key: string; offset?: number; carried: boolean };
 
+/**
+ * Carries typing into items this client moved (see the top of this file).
+ * A model calls `remember` before it moves an item and `moved` after;
+ * `destroy` when it goes.
+ */
 export class Moves<Place, Found extends { node: Node }> {
   /** Its own writes: not anybody's typing. */
   readonly origin = { rescuing: true };

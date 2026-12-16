@@ -8,6 +8,7 @@ declare global {
   }
 }
 
+/** One Desmos expression, as Desmos's own `setExpression` takes it; `latex` is what it draws. */
 export type DesmosExpression = {
   id?: string;
   latex?: string;
@@ -16,6 +17,7 @@ export type DesmosExpression = {
   [more: string]: unknown;
 };
 
+/** The part of the plane a graph shows. */
 export type Viewport = { xmin: number; xmax: number; ymin: number; ymax: number };
 
 /** A Desmos graph as the tutor (and the chat) describe it. */
@@ -26,12 +28,14 @@ export type GraphSpec = {
 };
 
 let script = "/desmos.js";
+/** Where the Desmos API script is loaded from. Set before the first graph is drawn. */
 export const setDesmosScript = (url: string) => (script = url);
 
 let available = true;
 /** Whether this deployment serves Desmos at all: the backend does only with a
  *  `DESMOS_API_KEY`. Without it the board offers no graph tool. */
 export const setDesmosAvailable = (value: boolean) => (available = value);
+/** See {@link setDesmosAvailable}. */
 export const desmosAvailable = () => available;
 
 let loading: Promise<any> | undefined;
@@ -98,8 +102,11 @@ const apply = (calculator: any, change: GraphChange) => {
     });
 };
 
+/** A change to a graph, as the tutor asks for one: expressions set by id, some removed, a new viewport. */
 export type GraphChange = {
+  /** Set by `id`: changed if there, added if not. */
   expressions?: DesmosExpression[];
+  /** Ids of expressions to take out. */
   remove?: string[];
   viewport?: Viewport;
   /** Start from an empty graph rather than the current one. */
