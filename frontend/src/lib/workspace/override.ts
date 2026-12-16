@@ -11,7 +11,7 @@
  */
 import type { Workspace } from "../wsfs";
 import type { FileOverride } from "../wsfs/adapters";
-import type { Id, Model as FileTreeModel } from "./FileTree.svelte";
+import type { Id, Model as FileTreeModel } from "./tree-model";
 import type { OpenFile } from "./open-file.svelte";
 
 /** The override for one workspace's open files, looked up by path through the tree's mapping. */

@@ -9,7 +9,7 @@
 import type { Output } from "../kernels/python";
 import type { Submitting, Workspace } from "../wsfs";
 import { WithEvents } from "../with-events";
-import type { Id } from "./FileTree.svelte";
+import type { Id } from "./tree-model";
 import type { OpenFile } from "./open-file.svelte";
 import type { Outcome } from "./Runner.svelte";
 import { submitted, type Snapshot, type Taking } from "./snapshot";

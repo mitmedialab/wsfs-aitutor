@@ -13,7 +13,7 @@ import { boards, isBoard } from "../whiteboard";
 import { boardShown, documentShown } from "../tutor/tools";
 import { documents } from "../documents/registry.svelte";
 import type { Conversation } from "../tutor/conversation.svelte";
-import type { Id } from "./FileTree.svelte";
+import type { Id } from "./tree-model";
 import { headerFor } from "./headers";
 import type { OpenFile } from "./open-file.svelte";
 import type { RunHistory } from "./runs.svelte";

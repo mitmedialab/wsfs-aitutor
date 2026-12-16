@@ -29,3 +29,13 @@ the shadcn-svelte components are `../components`.
 | `FileToolbar.svelte` | the row along the top: history, sync state, and the file's switches |
 | `terminal.svelte.ts` | the editor/terminal splitview, and the keys that run the file |
 | `structured.svelte.ts` | a JSON file settling and offered to the tutor; a drawn file's writes stored |
+
+`FileTree.svelte` is the explorer: the tree, its two strips of buttons, and
+uploads and downloads.
+
+| file | what it holds |
+|---|---|
+| `tree-model.ts` | the tree's state: which entry each row is, and what it announces |
+| `tree-sync.svelte.ts` | the tree and the workspace kept in step, both ways |
+| `tree-menu.svelte.ts` | the right-click menu, for a row and for the space around them |
+| `tree-paths.ts` | how the tree spells paths, and which names may not change |

@@ -14,7 +14,7 @@ import type { Workspace } from "../wsfs";
 import * as unsaved from "../wsfs/unsaved";
 import type { Events, WorkspaceEvents } from "../addons";
 import type FileView from "./FileView.svelte";
-import type { Id, Model as FileTreeModel } from "./FileTree.svelte";
+import type { Id, Model as FileTreeModel } from "./tree-model";
 import type { InView } from "./inview.svelte";
 import type { Maximized } from "./maximized.svelte";
 import { OpenFile, type EditorHooks } from "./open-file.svelte";

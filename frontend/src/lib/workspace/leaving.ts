@@ -7,7 +7,7 @@
  * so this does it for all of them at once. `Workspace.svelte` listens for as
  * long as it is up.
  */
-import type { Id } from "./FileTree.svelte";
+import type { Id } from "./tree-model";
 import type { OpenFile } from "./open-file.svelte";
 
 /**

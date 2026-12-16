@@ -24,7 +24,7 @@ import type { editor } from "monaco-editor";
 import { UserEdits, type UserEdit } from "./edits";
 import * as unsaved from "../wsfs/unsaved";
 import { cleaner } from "./utils";
-import type { Id, Model as FileTreeModel } from "./FileTree.svelte";
+import type { Id, Model as FileTreeModel } from "./tree-model";
 
 /** Every editor prop except the file, which each panel supplies itself. */
 export type NonModelEditorProps = Omit<Editor.Props, "file">;

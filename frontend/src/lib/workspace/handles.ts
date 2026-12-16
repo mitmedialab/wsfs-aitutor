@@ -13,7 +13,7 @@ import type { Output } from "../kernels/python";
 import type { Workspace } from "../wsfs";
 import type { Events, WorkspaceAddOn, WorkspaceEvents, WorkspaceHandle } from "../addons";
 import { placeOf, TUTOR_ORIGIN, type Applied, type CodeHands } from "../tutor/code.svelte";
-import type { Id, Model as FileTreeModel } from "./FileTree.svelte";
+import type { Id, Model as FileTreeModel } from "./tree-model";
 import { runOutOfSight, type KernelPool } from "./kernels";
 import type { OpenFile, SharedTextFile } from "./open-file.svelte";
 import { nameOf } from "./paths";

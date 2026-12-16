@@ -9,7 +9,7 @@
  * `recording.ts` and `tutor-question.ts` are its two senders.
  */
 import type { Submitting, Workspace } from "../wsfs";
-import type { Id } from "./FileTree.svelte";
+import type { Id } from "./tree-model";
 import type { OpenFile } from "./open-file.svelte";
 import type { InView } from "./inview.svelte";
 import type { RunHistory } from "./runs.svelte";
