@@ -21,3 +21,11 @@ the shadcn-svelte components are `../components`.
 | `activity.ts` | what the person is doing, said to the add-ons as `acted` |
 | `leaving.ts` | keeping what was typed when the page is hidden or goes |
 | `maximized.svelte.ts` | whether the documents have the whole workspace, and what that hides |
+
+`FileView.svelte` is one open file's panel, and mounts its editors itself:
+
+| file | what it holds |
+|---|---|
+| `FileToolbar.svelte` | the row along the top: history, sync state, and the file's switches |
+| `terminal.svelte.ts` | the editor/terminal splitview, and the keys that run the file |
+| `structured.svelte.ts` | a JSON file settling and offered to the tutor; a drawn file's writes stored |
