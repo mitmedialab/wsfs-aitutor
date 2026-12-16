@@ -26,7 +26,7 @@ import secrets
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, AsyncIterator, Awaitable, Callable, Iterable, Literal, Mapping, Protocol, Sequence, cast
+from typing import Any, AsyncIterator, Awaitable, Callable, Iterable, Iterator, Literal, Mapping, Protocol, Sequence, cast
 from uuid import UUID
 
 from sqlmodel import col, desc, func, select
@@ -54,7 +54,7 @@ a process answering all day does not hold every answer it ever gave. What is
 dropped is only the live copy -- the answer itself is a row.
 """
 
-Role = Literal["system", "user", "assistant"]
+Role = Literal["system", "user", "assistant", "tool"]
 
 Thinking = Literal["default", "off", "low", "medium", "high"]
 """How hard the model should think before it answers.
@@ -100,6 +100,23 @@ class Said:
     role: Role
     text: str
     images: tuple[Image, ...] = ()
+    calls: tuple[Called, ...] = ()
+    """For an assistant line, the tools it called, in order. Each is answered
+    by one of the `tool` lines straight after it."""
+    answers: str | None = None
+    """For a `tool` line, the id of the call it is the result of."""
+    failed: bool = False
+    """For a `tool` line, whether the call failed."""
+
+
+@dataclass(frozen=True)
+class Called:
+    """A call an earlier answer made, as `_replayed` gives it back. Not the
+    providers' own `ToolCall`, for the reason `Said` is not their message."""
+
+    id: str
+    name: str
+    input: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -488,7 +505,7 @@ async def _before(
     workspace_id: UUID,
     user_id: UUID,
     until: datetime,
-) -> list[Said]:
+) -> list[Turned]:
     """The conversation up to this question, oldest first.
 
     WHOSE conversation: this person's, in this workspace. Both, because a
@@ -496,7 +513,8 @@ async def _before(
     somebody with a colleague's half-finished question would be reading out
     private work.
 
-    TEXT ONLY. What a past turn contributes is what was said -- see `_shown`.
+    NO FILES OR PICTURES. What a past turn contributes is what was said and
+    what its tools did (`_replayed`), not what the question carried (`_shown`).
     """
     mine = (
         col(ChatAsked.workspace_id) == workspace_id,
@@ -515,55 +533,105 @@ async def _before(
         )
     ).all()
     answers = await _answers(session, [row.id for row in rows])
-
-    said: list[Said] = []
+    turns: list[Turned] = []
     for row in reversed(rows):
-        said.append(Said(role="user", text=row.text))
         answer = answers.get(row.id)
-        if answer is not None and answer.text:
-            said.append(Said(role="assistant", text=answer.text + _tools_used(answer.parts)))
+        turns.append(
+            Turned(
+                question=row.text,
+                answer=answer.text if answer is not None else None,
+                parts=answer.parts if answer is not None else None,
+            )
+        )
+    return turns
+
+
+@dataclass(frozen=True)
+class Turned:
+    """One earlier question and what was answered, as `_before` reads them."""
+
+    question: str
+    answer: str | None
+    """Its words, or None if it never finished."""
+    parts: list[dict[str, Any]] | None = None
+    """The answer in order, when it used tools. See `ChatAnsweredRow.parts`."""
+
+
+def _replayed(turns: Sequence[Turned], asking: Said) -> list[Said]:
+    """The earlier turns and then `asking`, as the model is given them.
+
+    AN ANSWER THAT USED TOOLS IS REPLAYED AS IT HAPPENED: its words, its
+    calls, and what each call gave back (`_answered`). Its words alone would
+    teach the model the wrong thing. A tutor shown its own "Done -- retries is
+    now 5" with no call before it learns that saying so is how a change is
+    made. One model did exactly that for every edit after its second, while
+    the same question with no history behind it made the call every time.
+    See `test_an_answer_that_used_tools_is_replayed_with_its_calls`.
+    """
+    said: list[Said] = []
+    numbered = iter(range(1, 1_000_000))
+    for turn in turns:
+        said.append(Said(role="user", text=turn.question))
+        if turn.answer:
+            said.extend(_answered(turn.answer, turn.parts, numbered))
+    said.append(asking)
     return said
 
 
-def _tools_used(parts: list[dict[str, Any]] | None) -> str:
-    """A line saying which tools an earlier answer used, so the tutor knows
-    what it already showed and did -- the calls themselves are not replayed.
-    Empty for every answer that used none."""
+REPLAYED_RESULT = 1_500
+"""How much of an earlier call's result is replayed, in characters.
+
+Enough to say what the call did (`set tracks[1].steps[4]: done`), the start of
+a file it read, or the error it hit. Not the whole of it, because results are
+big and stale: an edit's result ends with the whole document as it was then,
+and every question after it would carry that again. The model can call the
+tool again for the document as it is now."""
+
+
+def _answered(answer: str, parts: list[dict[str, Any]] | None, numbered: Iterator[int]) -> list[Said]:
+    """One earlier answer: an assistant line for each stretch of words with
+    the calls that followed it, and a `tool` line for each call's result.
+
+    THE IDS ARE NEW, numbered through the conversation, because the ones
+    recorded are each provider's own and need not be unique across answers
+    or acceptable to another (Gemini's `read_file:0` is not a valid Anthropic
+    id). PICTURES ARE NOT REPLAYED; the result says there was one."""
     if not parts:
-        return ""
-    used = []
+        return [Said(role="assistant", text=answer)]
+    said: list[Said] = []
+    words = ""
+    calls: list[Called] = []
+    results: list[Said] = []
     for part in parts:
-        if part.get("type") != "tool":
-            continue
-        name, given = part.get("name", ""), part.get("input") or {}
-        ok = (part.get("result") or {}).get("ok", True)
-        if name == "show_graph":
-            latex = ", ".join(e.get("latex", "") for e in given.get("expressions", []))
-            used.append(f"showed a graph ({latex})")
-        elif name == "run_python":
-            used.append(f"ran Python ({given.get('caption', '')})" + ("" if ok else " -- it failed"))
-        elif name in _SAID_WITH_A_PATH:
-            used.append(
-                f"{_SAID_WITH_A_PATH[name]} {given.get('path') or 'the latest runs'}"
-                + (f" ({given['why']})" if given.get("why") else "")
-                + ("" if ok else " (refused)")
+        if part.get("type") == "tool":
+            called = Called(
+                id=f"earlier_{next(numbered)}",
+                name=str(part.get("name", "")),
+                input=dict(part.get("input") or {}),
             )
-        elif name == "search_files":
-            used.append(f"searched the files for {given.get('pattern', '')!r}")
-        else:
-            used.append(name.replace("_", " ") + ("" if ok else " (failed)"))
-    return f"\n\n[You used tools in this answer: {'; '.join(used)}.]" if used else ""
+            calls.append(called)
+            results.append(_result(called.id, part.get("result") or {}))
+            continue
+        if calls:
+            said.append(Said(role="assistant", text=words, calls=tuple(calls)))
+            said.extend(results)
+            words, calls, results = "", [], []
+        words += str(part.get("text", ""))
+    if words or calls:
+        said.append(Said(role="assistant", text=words, calls=tuple(calls)))
+        said.extend(results)
+    return said
 
 
-_SAID_WITH_A_PATH = {
-    "read_file": "read",
-    "read_run_output": "read the run output of",
-    "show_lines": "showed lines of",
-    "propose_edit": "offered the student an edit to",
-    "create_file": "offered the student a new file,",
-}
-"""How `_tools_used` says each workspace tool that names a file. An offer
-is said as an offer: whether the student took it is not known here."""
+def _result(call: str, result: dict[str, Any]) -> Said:
+    ok = bool(result.get("ok", True))
+    text = str(result.get("text") or ("done" if ok else "failed"))
+    if len(text) > REPLAYED_RESULT:
+        text = text[:REPLAYED_RESULT] + "…(cut: this is what it said then)"
+    pictures = len(result.get("images") or [])
+    if pictures:
+        text += f"\n({pictures} picture{'s' if pictures > 1 else ''} with this, not kept)"
+    return Said(role="tool", text=text, answers=call, failed=not ok)
 
 
 TURNS_CARRIED = 20
@@ -631,8 +699,10 @@ async def prompt(
     return [
         Said(role="system", text=SYSTEM),
         *([Said(role="system", text=standing)] if standing else []),
-        *await _before(session, workspace_id, user_id, until),
-        Said(role="user", text=asking, images=tuple(images)),
+        *_replayed(
+            await _before(session, workspace_id, user_id, until),
+            Said(role="user", text=asking, images=tuple(images)),
+        ),
     ]
 
 

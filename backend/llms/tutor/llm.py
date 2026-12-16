@@ -32,7 +32,7 @@ from dataclasses import dataclass, replace
 from typing import Any, AsyncIterator, Literal, Mapping, Sequence, cast
 
 from llms import Msg, Provider
-from llms.providers.base import Tool, ToolCall
+from llms.providers.base import Tool, ToolCall, openai_tool_call
 from llms.providers.anthropic import AnthropicProvider
 from llms.providers.base import ModelMetadata
 from llms.providers.google import GoogleProvider
@@ -140,6 +140,13 @@ class Offer:
     and a level a model cannot do is simply ABSENT, which is the whole of how
     a subset is expressed. Gemini has no `off` row because that API has no way
     to switch thinking off; nothing anywhere else needs to know that.
+
+    KIMI HAS NO `off` EITHER, though its API has one: with reasoning off it
+    stops using its tools. Asked "can you fix it?" it answered in words --
+    "I can't directly modify files" -- and called nothing; at `low` it read
+    the files and offered the change. A tutor that cannot act is not a
+    cheaper version of one that can, so the level is not offered. See
+    `test_kimi_offers_no_level_at_which_it_stops_using_its_tools`.
     """
 
     levels: Mapping[Thinking, tuple[ModelMetadata, ...]]
@@ -155,6 +162,9 @@ class Offer:
     says `disabled` out loud. `default` is in no model's `levels`, so it is
     never drawn and cannot be sent; it only ever arrives by being nobody's
     choice.
+
+    A model with no `off` (Gemini, Kimi) says its least level here, since a
+    default must be a level it has or `default`.
     """
 
     @property
@@ -213,11 +223,11 @@ OFFERED: Mapping[str, Offer] = {
     ),
     "moonshotai/kimi-k3": Offer(
         levels={
-            "off": (OpenRouterProvider.ModelMetadata(reasoning_enabled=False),),
             "low": (OpenRouterProvider.ModelMetadata(reasoning_effort="low"),),
             "medium": (OpenRouterProvider.ModelMetadata(reasoning_effort="medium"),),
             "high": (OpenRouterProvider.ModelMetadata(reasoning_effort="high"),),
         },
+        default="low",
     ),
 }
 """Every model a question may ask for, and what each level means to it.
@@ -483,7 +493,31 @@ def _messages(said: Sequence[Said]) -> list[Msg]:
     into its own image block. Each is introduced by name, so the text can
     refer to "Image 2" and the model knows which one that is.
     """
-    return [cast(Msg, {"role": one.role, "content": _content(one)}) for one in said]
+    return [_message(one) for one in said]
+
+
+def _message(one: Said) -> Msg:
+    """One line. An earlier answer's calls go as `tool_calls` and their
+    results as `tool` messages, the shape a provider's own turn takes in the
+    tool loop -- so each provider rebuilds them as it rebuilds a turn another
+    provider made (see `Tool` in `llms/providers/base.py`)."""
+    if one.role == "tool":
+        return cast(
+            Msg,
+            {
+                "role": "tool",
+                "tool_call_id": one.answers,
+                "content": one.text,
+                **({"is_error": True} if one.failed else {}),
+            },
+        )
+    message: dict[str, Any] = {"role": one.role, "content": _content(one)}
+    if one.calls:
+        message["tool_calls"] = [
+            openai_tool_call(ToolCall(id=call.id, name=call.name, input=call.input))
+            for call in one.calls
+        ]
+    return cast(Msg, message)
 
 
 def _content(one: Said) -> str | list[dict[str, Any]]:

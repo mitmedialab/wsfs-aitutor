@@ -64,10 +64,32 @@ A server tool is a function from the call's input to `{"ok": ..., "text":
 ...}`, or a coroutine returning that; `routes.py` binds it to the question.
 A browser tool is listed in a module's `TOOLS` but has no server function: the
 call goes to the browser in the answer stream, `lib/tutor/tools.ts` carries it
-out, and `POST /chat/tools` returns the result. Name what it did in
-`_tools_used` (`tutor.py`), so the next question's history says so.
+out, and `POST /chat/tools` returns the result. Nothing else is needed for
+later questions: every answer's calls are recorded, and replayed to the model
+with what each returned.
+
+## What a later question carries
+
+Earlier answers go back to the model as they happened: the words, then each
+call, then its result (`_replayed` in `tutor.py`). Results are cut to 1,500
+characters and pictures are left out. The ids are made fresh, because each
+provider's own ids need not be valid for another.
+
+Words alone are not enough. Kimi, shown its own earlier "Done -- retries is
+now 5" with no call before it, said "Done" to every later edit and made
+none. With the calls replayed it made them. GPT and Gemini made them either
+way.
+
+## Thinking levels
+
+Each model's levels are in `OFFERED` (`llm.py`); the panel starts at the
+least one offered. Kimi offers no `off`: with reasoning off it stops using
+its tools, and answers "can you fix it?" with "I can't directly modify
+files". Gemini offers no `off` because its API has none.
 
 Tests: `backend/llms/tutor/__tests__/workspace_tools.py` (the reads),
-`tool_rounds.py` (the loop, against every provider's fake), the tests at the
-bottom of `code.svelte.ts` and `ProposedChange.svelte`, and, with a real model,
-`e2e/browser/tutor-code.mjs`.
+`tool_rounds.py` (the loop, against every provider's fake), `replayed.py`
+(earlier answers, and how each provider is given them), `offers.py`, the
+tests at the bottom of `code.svelte.ts` and `ProposedChange.svelte`, and,
+with a real model, `e2e/browser/tutor-code.mjs` and `tutor-documents.mjs`
+(`MODEL=<id>` picks the model).

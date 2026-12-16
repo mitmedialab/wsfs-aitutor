@@ -168,7 +168,7 @@ class Asking(BaseModel):
     the fastest it has.
 
     NOT ANY LEVEL, BUT ONE THAT MODEL HAS. `off` is a real setting and is not
-    the same as saying nothing; a model that cannot be told to stop thinking
+    the same as saying nothing; a model that has no `off` (see `Offer`)
     simply does not offer it, and asking anyway is refused rather than
     quietly rounded -- see the route. A caller holding a level from a
     configuration rather than from somebody's click should move it to a

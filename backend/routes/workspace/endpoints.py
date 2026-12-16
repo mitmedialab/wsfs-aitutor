@@ -482,8 +482,8 @@ class DefaultWorkspaceForCourseEvent:
         """The thinking levels `model` may be asked for, least first.
 
         SENT RATHER THAN LOOKED UP BY THE CLIENT, which is the whole reason
-        this field exists. No two models offer the same levels -- one of them
-        cannot be told to stop thinking at all -- so a panel drawing the
+        this field exists. Models offer different levels -- two of them have no
+        `off` (see `Offer` in `llm.py`) -- so a panel drawing the
         control has to be told which are real, and this is already the call
         that tells a workspace everything else it needs to open.
 

@@ -2,9 +2,9 @@
  * How hard the tutor is asked to think, and which settings this model has.
  *
  * THE LEVELS ARE HANDED IN, NOT DISCOVERED. The four models behind the tutor
- * offer four different sets -- one of them cannot be told to stop thinking at
- * all -- so a control drawn from a list compiled into this client would offer
- * settings that do not exist. What is offered is settled on the server, long
+ * offer different sets -- two of them have no `off` -- so a control drawn
+ * from a list compiled into this client would offer settings that do not
+ * exist. What is offered is settled on the server, long
  * before anybody opens a workspace, and arrives with everything else the
  * session needs to start: see `endpoints.py`, which asks the tutor, and
  * `Workspace.svelte`, which passes the answer down.

@@ -451,6 +451,11 @@ here too.
   propose an edit or propose a new file (in the browser, as a card the student
   applies or dismisses). Up to twelve rounds of tool calls (`MOST_TOOL_ROUNDS`).
   `TUTOR.md`; `e2e/browser/tutor-code.mjs`.
+- **Earlier answers are replayed with their tool calls.** The source gave the model
+  an earlier answer's words, followed by a line naming the tools it had used. Kimi
+  copied that line and stopped making calls. Each call now goes back as a call,
+  with its result cut to 1,500 characters (`_replayed` in `tutor.py`). Kimi also
+  no longer offers thinking `off`, at which it stopped using its tools. `TUTOR.md`.
 - **Who is signed in, and signing out.** The source's app had no way to sign out.
   The site root, a workspace's account menu, the course picker and the admin page
   now say who is signed in and sign out (everywhere, as `POST /login/logout`
