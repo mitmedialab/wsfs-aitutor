@@ -29,6 +29,11 @@ Programming", with a Python and a C++ activity, an admin and two students at
 | The vendored test libraries `suede.sweater-vest` and `suede.nests` | Vendored as they are, with their `.gitrepo` files |
 | The owner's `.devcontainer/devcontainer.json`, already on `main` | Clean the current file; its history stays |
 | Where a role lives (after the extraction) | On the course enrolment: student, assistant or instructor. Platform admin is the only thing that's global. See "Roles belong to a course" |
+| Roles from an LTI launch | None: a launch enrols a student, and staff are enrolled in the admin panels |
+| What an agent's session may not do | Sign the person out, or say who is a platform admin; it may share a workspace |
+| Small caches of database values | Removed: each request reads the database (see "No caches of database rows") |
+| Room names | No generation in them; rooms of files saved under another service needn't follow (nothing is in production yet) |
+| Liveblocks | Kept working: the owner moves to a Y-Sweet server of their own later |
 
 ## Files taken from the source beyond the allowlist
 
@@ -46,6 +51,7 @@ Each was read before it was added. All come from the same pinned commit.
 | `backend/scripts/__init__.py`, `generate_openapi.py` | how `npm run api` writes `openapi.json` |
 | `e2e/README.md`, `e2e/DRIVING-THE-APP.md` | how to run the e2e scripts, and how an agent drives the app |
 | `e2e/browser/drive.mjs`, `e2e/browser/enroll.sh` | used by the other browser scripts to sign in and enrol |
+| `backend/quicktest/`, `backend/cli/quicktest.sh`, `dev/vscode-backend-tests/` | asked for by the owner afterwards, to make running one backend test cheap (the brief left `quicktest/` out). See `backend/README.md` |
 
 `README.md` and `.devcontainer/devcontainer.json` also exist in the source under the
 same names. Neither was taken from it: both are the owner's own, already here.
@@ -255,9 +261,16 @@ The two bullets above on polling describe `none` as extracted. Since then:
 ### Sign-in (section 10)
 
 - **The generic OIDC provider verifies ID tokens with the algorithms its discovery
-  document lists,** or with `OIDC_SIGNING_ALGORITHM` when that is set. GitHub and
-  Microsoft sign-in are as they were. `routes/__tests__/oidc.py` signs in through a
-  made-up provider and checks the refusals.
+  document lists,** or with `OIDC_SIGNING_ALGORITHM` when that is set.
+  `routes/__tests__/oidc.py` signs in through a made-up provider and checks the
+  refusals.
+- **Microsoft sign-in is for one tenant,** `MICROSOFT_TENANT_ID`, and is offered only
+  when that and the client id are set. Its ID tokens are verified as RS256 against
+  that tenant's keys and issuer, and one for another tenant is refused. Changed
+  afterwards; `routes/__tests__/microsoft.py`.
+- **GitHub sign-in takes the account's primary email, and only once GitHub has
+  verified it.** Otherwise it refuses, saying so. Changed afterwards;
+  `routes/__tests__/github.py`.
 - **An institution-specific single sign-on was replaced by the generic OIDC provider,**
   configured entirely by environment variables.
 - **`JWT_SECRET_KEY` is required outside development:** the backend refuses to start
@@ -313,6 +326,42 @@ is the documentation. The choices:
 - **One undifferentiated 401** for every refusal, a header given twice included;
   the log says which, naming the token by its name and never by its value, and
   never showing an email header that holds a token.
+
+### Who may do what, tightened afterwards
+
+Found while documenting the routes, and fixed, each with a test that fails without
+the fix:
+
+- **Only a workspace's owner may share it,** as only the owner may make it read-only.
+  `routes/__tests__/workspace_share.py`.
+- **An activity opens only for those enrolled in its course,** not before its date for
+  a student, and never for somebody it is blocked for. A block holds for a workspace
+  made before it. This is checked where a workspace is made and where the default
+  one is opened, in one place: `require_may_open` in `routes/roles.py`.
+  `routes/__tests__/opening.py`.
+- **An activity's description,** the tutor's instructions for it, is read only by
+  those who administer its course.
+
+### No caches of database rows
+
+`User.email_cache`, `CourseEvent.peer_to_peer_cache` and `Workspace.shared_cache` kept
+a value for the life of the process, so a change made in the admin panels, or by
+another process, wasn't seen until a restart. The owner asked for them to go: each
+is a query now. `database/__tests__/fresh_reads.py` changes each value underneath and
+reads it straight back.
+
+### Reading a room
+
+Reading a file's room from Y-Sweet or Liveblocks treats only a 404 as an empty room.
+Any other refusal (401, 403, 429, 5xx) raises, instead of being saved over the file
+as if the room were empty. `wsfs/__tests__/collaboration.py`.
+
+### The documentation pass
+
+Public modules, classes, functions and routes have doc comments written for someone
+hovering over them, and where a comment explained a quirk, a test now shows it.
+Route docstrings reach the OpenAPI document, so the generated clients were
+regenerated with them.
 
 ### Tests removed
 
@@ -484,6 +533,11 @@ caught it; it fails without the fix often but not always.
 | `./dev.sh down` left Y-Sweet running after a stack started with `COLLABORATION=y-sweet`: compose leaves alone the services of a profile it isn't told about | no, the extraction's own |
 | The dev database's default folder, `backend/docker/.local_db/`, wasn't ignored, so `git add -A` after a quick start could take in a database of whatever was typed into the app | yes: no `.gitignore` in the source names it |
 | `e2e/browser/collab-host.mjs` left straight wires out of its view of a circuit (a box zero pixels high counts as hidden), clicked parts off their line once readings were shown, dragged parts from a grid dot (which draws a new part), and read the board before any tab had opened it, so its stop report flagged files nobody had touched | yes, the source's copy is the same |
+| `/admin/user/create` answered 500 the second time it was given an email with capitals in it: it stored the email lowercased and looked it up as given | yes |
+| The tutor kept being shown documents nobody had open: the registry held handles in deep `$state`, so the one an editor closed with never matched the proxy it held | yes |
+| A file's header was found only in the case it was written in, though its module said otherwise | yes |
+| A new workspace got a second copy of any starter file in a folder, at the top: the page placed what it hadn't seen appear by name, not path. `e2e/browser/starter-folders.mjs` | yes |
+| The admin panels' batch boxes said "Bio", and two panels reported their failures as "Failed to update course event block" | yes |
 
 ## Noticed and left alone
 
