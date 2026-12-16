@@ -44,6 +44,33 @@ int main() {
 '''
 
 
+COURSE_NAME = "Intro to Programming"
+"""The seeded course."""
+
+USER_ROLES: dict[str, CourseRole] = {
+    "admin@example.edu": "instructor",
+    "student1@example.edu": "student",
+    "student2@example.edu": "student",
+}
+"""The seeded people and their role in `COURSE_NAME`."""
+
+PLATFORM_ADMINS = {"admin@example.edu"}
+"""Which of `USER_ROLES` are also platform admins (they reach `/admin`)."""
+
+
+def seeded_people() -> list[tuple[str, str]]:
+    """`(email, who they are)` for each seeded person, in order: what the
+    login page lists in development, e.g.
+    `("student1@example.edu", "Student in Intro to Programming")`."""
+
+    def about(email: str, role: CourseRole) -> str:
+        if email in PLATFORM_ADMINS:
+            return f"Platform admin, and {role} in {COURSE_NAME}"
+        return f"{role.capitalize()} in {COURSE_NAME}"
+
+    return [(email, about(email, role)) for email, role in USER_ROLES.items()]
+
+
 async def populate_for_development():
     """A small, made-up class to develop against: one course, two activities
     (one Python, one C++, each with a starter file), a platform admin who is
@@ -64,13 +91,9 @@ async def populate_for_development():
         platform_admins: set[str]
 
     data = DevData(
-        course_name="Intro to Programming",
-        user_roles={
-            "admin@example.edu": "instructor",
-            "student1@example.edu": "student",
-            "student2@example.edu": "student",
-        },
-        platform_admins={"admin@example.edu"},
+        course_name=COURSE_NAME,
+        user_roles=USER_ROLES,
+        platform_admins=PLATFORM_ADMINS,
         course_events=[
             DevActivity(
                 name="Week 1: Hello, Python",

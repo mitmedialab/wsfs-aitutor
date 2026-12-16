@@ -14,6 +14,7 @@ accounts; a provider's email is lowercased and matched exactly.
 from database.models.auth import AfterAuthRedirect
 from utils.jwt import agent_key, create_token, decode_token
 from routes.dependencies import DBSessionDependency, UserIDDependency, refuse_agent_sessions
+import mode
 from database.root import db
 from database.models.user import User
 from database.sqlmodel_utils.associations import ID
@@ -749,13 +750,48 @@ class LoginProvider(BaseModel):
     """The button's text."""
 
 
+class SeededPerson(BaseModel):
+    email: str
+    """Signs in as this person."""
+    about: str
+    """Who they are in the development seed, e.g. "Student"."""
+
+
+class DevelopmentSignIn(BaseModel):
+    """Signing in by email alone, with no password: development only.
+
+    The page posts the email to `GET /dev/session`, which sets the same cookie
+    a real sign-in sets. See `test_development_sign_in_is_offered_only_in_development`."""
+
+    people: list[SeededPerson]
+    """The people `dev.populate_for_development` makes, to sign in as with
+    one click. Any other email works too: it is made a user."""
+
+
 class LoginProviders(BaseModel):
     providers: list[LoginProvider]
+    """One button each, in this order."""
+    development: DevelopmentSignIn | None = None
+    """Present only under `ENVIRONMENT=development`: then the page also offers
+    signing in as anybody. `None` everywhere else, where `/dev` doesn't exist."""
+
+
+def development_sign_in() -> DevelopmentSignIn | None:
+    """What the page needs for the development sign-in, or `None` outside
+    development."""
+    if not mode.dev_mode:
+        return None
+    from dev import seeded_people
+
+    return DevelopmentSignIn(
+        people=[SeededPerson(email=email, about=about) for email, about in seeded_people()]
+    )
 
 
 @router.get("/providers", operation_id="auth.providers")
 async def login_providers() -> LoginProviders:
-    """The sign-in buttons to show: only the providers that have credentials."""
+    """The sign-in buttons to show: only the providers that have credentials,
+    and in development the form that signs in as anybody."""
     providers: list[LoginProvider] = []
     if oidc_offered():
         providers.append(LoginProvider(path="oidc", label=oidc_button_label))
@@ -765,4 +801,4 @@ async def login_providers() -> LoginProviders:
         providers.append(
             LoginProvider(path="microsoft", label="Sign in with Microsoft")
         )
-    return LoginProviders(providers=providers)
+    return LoginProviders(providers=providers, development=development_sign_in())

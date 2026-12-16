@@ -34,7 +34,9 @@ router = APIRouter(prefix="/dev")
 @router.get("/login", operation_id="dev.auth")
 async def development_login(email: str, db_session: DBSessionDependency):
     """A refresh token for `email`, made a user if new, in the body. For
-    scripts; a browser wants `/dev/session`."""
+    scripts; a browser wants `/dev/session`. The email is lowercased, as every
+    sign-in does."""
+    email = email.strip().lower()
     user = await User.Get_Or_Create(
         db_session, User(email=email), lambda cls: cls.email == email
     )
@@ -62,7 +64,11 @@ async def development_session(
     `route` carries its own query string, so it has to arrive encoded. Note also
     that the cookie is `Secure`: browsers accept it over `http://localhost` but
     drop it silently over a LAN address, which looks like a redirect loop.
+
+    The login page's development form is a plain GET form to this route. The
+    email is lowercased, as every sign-in does.
     """
+    email = email.strip().lower()
     if not route.startswith("/") or route.startswith("//"):
         raise HTTPException(
             status_code=400,
