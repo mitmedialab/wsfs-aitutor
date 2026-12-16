@@ -76,9 +76,17 @@ class Liveblocks:
         )
 
     async def document(self, room: str) -> bytes:
-        """A room nobody has written to yet reads as nothing, not as an error."""
+        """The room's whole document, as one Yjs update.
+
+        A room nobody has made yet reads as nothing (404). Any other failure
+        raises `RuntimeError`: read as empty, it would pass for an empty room
+        (`test_a_room_that_could_not_be_read_raises_rather_than_reading_as_empty`)."""
         answer = await self._asked("GET", f"/v2/rooms/{room}/ydoc-binary")
-        return answer.content if answer.status_code == 200 else b""
+        if answer.status_code == 404:
+            return b""
+        if answer.status_code != 200:
+            raise RuntimeError(f"liveblocks read of {room}: {answer.status_code} {answer.text[:200]}")
+        return answer.content
 
     async def send(self, room: str, update: bytes) -> None:
         await self._sent(

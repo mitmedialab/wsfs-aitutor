@@ -203,6 +203,41 @@ async def test_y_sweet_is_asked_as_its_api_says():
     await sweet.aclose()
 
 
+# -- a room that can't be read is not an empty room ---------------------------------------
+
+
+def _answering(status: int):
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json={"error": "made up"})
+
+    return httpx.MockTransport(answer)
+
+
+def _services(status: int):
+    return {
+        "y-sweet": YSweet("ys://localhost:8080", transport=_answering(status)),
+        "liveblocks": Liveblocks("sk_test", transport=_answering(status)),
+    }
+
+
+@pytest.mark.parametrize("service", ["y-sweet", "liveblocks"])
+async def test_a_room_nobody_made_yet_reads_as_nothing(service: str):
+    held = _services(404)[service]
+    assert await held.document("r1") == b""
+    await held.aclose()
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 500, 502, 503])
+@pytest.mark.parametrize("service", ["y-sweet", "liveblocks"])
+async def test_a_room_that_could_not_be_read_raises_rather_than_reading_as_empty(service: str, status: int):
+    """An empty read would be taken for an empty room: a carry built on it is
+    sent to a room that holds the file's text, and the text is then there twice."""
+    held = _services(status)[service]
+    with pytest.raises(RuntimeError, match=str(status)):
+        await held.document("r1")
+    await held.aclose()
+
+
 # -- Liveblocks: what it sends -------------------------------------------------------------
 
 

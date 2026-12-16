@@ -84,11 +84,17 @@ class YSweet:
         await self._sent("POST", "/doc/new", json={"docId": room})
 
     async def document(self, room: str) -> bytes:
-        """A room nobody has written to reads as nothing, not as an error.
-        So does any answer but 200."""
+        """The room's whole document, as one Yjs update.
+
+        A room nobody has made or written to reads as nothing (404, or an
+        empty update). Any other failure raises `RuntimeError`: read as
+        empty, it would pass for an empty room
+        (`test_a_room_that_could_not_be_read_raises_rather_than_reading_as_empty`)."""
         answer = await self._connection().get(f"/doc/{room}/as-update")
-        if answer.status_code != 200:
+        if answer.status_code == 404:
             return b""
+        if answer.status_code != 200:
+            raise RuntimeError(f"y-sweet read of {room}: {answer.status_code} {answer.text[:200]}")
         return b"" if answer.content == b"\x00\x00" else answer.content
 
     async def send(self, room: str, update: bytes) -> None:
