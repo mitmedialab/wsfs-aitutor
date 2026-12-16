@@ -451,6 +451,20 @@ here too.
   propose an edit or propose a new file (in the browser, as a card the student
   applies or dismisses). Up to twelve rounds of tool calls (`MOST_TOOL_ROUNDS`).
   `TUTOR.md`; `e2e/browser/tutor-code.mjs`.
+- **Who is signed in, and signing out.** The source's app had no way to sign out.
+  The site root, a workspace's account menu, the course picker and the admin page
+  now say who is signed in and sign out (everywhere, as `POST /login/logout`
+  always did). A sign-in that names nowhere lands on the courses.
+- **The admin page lists its panels by what they do,** under headings
+  (`admin/catalogue.ts`), where the source showed a search box of component
+  names. `?panel=` still takes the component name. Somebody it has nothing for
+  is told who it is for (`(admin)/+error.svelte`). The panels themselves are
+  as they were.
+- **Long frontend files are split.** `Workspace.svelte`, `FileView.svelte` and
+  `FileTree.svelte` are split into single-job modules under `lib/workspace/`
+  (listed in its README); their old paths re-export what they exported, and
+  behaviour is unchanged. Still long: `notebook/model.ts`,
+  `whiteboard/text-records.ts`, `wsfs/workspace.ts` and `json/document.ts`.
 
 ## Roles belong to a course
 
