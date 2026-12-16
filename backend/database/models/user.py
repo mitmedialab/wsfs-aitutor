@@ -1,14 +1,11 @@
 from database.sqlmodel_utils.associations import ForeignKeyField, ID
 from database.sqlmodel_utils.tablenames import tablename
 from database.sqlmodel_utils.factory import Factory
-from utils.cache import LruCache
-
 
 from sqlmodel import SQLModel, Field, and_, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from abc import ABC as IsAbstractClass
-from typing import ClassVar
 
 
 class User(Factory, tablename("plural"), table=True):
@@ -35,21 +32,13 @@ class User(Factory, tablename("plural"), table=True):
     """Bumped by a logout, which ends every refresh token made with an
     earlier one (`routes.auth`)."""
 
-    email_cache: ClassVar = LruCache[str](200)
-
     @classmethod
     async def Get_Email(cls, session: AsyncSession, id: ID):
-        """A user's email, or None for no such user. Cached for the life of
-        the process: emails are never changed."""
-        if cls.email_cache.has(id):
-            return cls.email_cache.get(id)
-        value = (
+        """A user's email, or None for no such user. Read from the database
+        each time: nothing here is cached between requests."""
+        return (
             await session.exec(select(User.email).where(User.id == id))
         ).one_or_none()
-        if value is None:
-            return None
-        cls.email_cache.insert(id, value)
-        return value
 
 
 class WithUserReference(SQLModel, IsAbstractClass):

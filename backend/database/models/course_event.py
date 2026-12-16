@@ -4,14 +4,13 @@ from database.sqlmodel_utils.associations import ID, ForeignKeyField, WithTime
 from database.sqlmodel_utils.tablenames import tablename
 from database.sqlmodel_utils.factory import Factory
 from database.sqlmodel_utils.columns import PydanticAsJSONColumn
-from utils.cache import LruCache
 
 from pydantic import BaseModel
 from sqlmodel import Field, SQLModel, and_, select, Column
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from abc import ABC as IsAbstractClass
-from typing import Annotated, ClassVar, Optional
+from typing import Annotated, Optional
 
 
 class WorkspaceConfig(BaseModel):
@@ -66,26 +65,19 @@ class CourseEvent(
     `null` rather than SQL NULL (`none_as_null=False`), so `IS NULL` does not
     find an activity without settings."""
 
-    peer_to_peer_cache: ClassVar = LruCache[bool](100)
-
     @classmethod
     async def Supports_Peer_to_Peer(cls, db_session: AsyncSession, course_event_id: ID):
         """The activity's `peer_to_peer`. `Exception` if there is no such activity.
 
-        Cached for the life of the process, and an update does not touch the
-        cache: see `test_turning_peer_to_peer_on_holds_from_the_next_request`.
+        Read from the database each time, so a change holds from the next
+        request (`test_turning_peer_to_peer_on_holds_from_the_next_request`).
         """
-        if cls.peer_to_peer_cache.has(course_event_id):
-            value = cls.peer_to_peer_cache.get(course_event_id)
-            return value if value is not None else False
-
-        course_event = (
-            await db_session.exec(select(cls).where(cls.id == course_event_id))
+        peer_to_peer = (
+            await db_session.exec(select(cls.peer_to_peer).where(cls.id == course_event_id))
         ).one_or_none()
-        if not course_event:
+        if peer_to_peer is None:
             raise Exception(f"Course event with id {course_event_id} not found.")
-        cls.peer_to_peer_cache.insert(course_event_id, course_event.peer_to_peer)
-        return course_event.peer_to_peer
+        return peer_to_peer
 
     @classmethod
     async def Get_Config(

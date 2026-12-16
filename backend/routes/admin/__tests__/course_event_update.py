@@ -7,7 +7,6 @@ from routes.admin.course_event import UpdateCourseEvent
 from utils.base58 import encode_uuid
 
 from fastapi import status
-from pytest import mark
 
 
 async def update(
@@ -37,11 +36,6 @@ async def test_an_update_changes_the_stored_details(
     assert test_course_event.peer_to_peer is True
 
 
-@mark.xfail(
-    strict=True,
-    reason="CourseEvent.peer_to_peer_cache keeps the first answer for the life "
-    "of the process; updating the activity does not touch it",
-)
 async def test_turning_peer_to_peer_on_holds_from_the_next_request(
     test_client: TestClient,
     test_session: TestSession,

@@ -4,14 +4,13 @@ from database.models.course_event import WithCourseEventReference
 from database.sqlmodel_utils.associations import ID, ForeignKeyField
 from database.sqlmodel_utils.tablenames import tablename
 from database.sqlmodel_utils.factory import Factory
-from utils.cache import LruCache
 
 from sqlmodel import Field, Relationship, SQLModel, and_, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlmodel.sql.expression import SelectOfScalar
 
 from abc import ABC as IsAbstractClass
-from typing import Annotated, ClassVar, Dict, Literal
+from typing import Annotated, Dict, Literal
 
 
 class Workspace(
@@ -38,14 +37,11 @@ class Workspace(
         description="Whether or not the shared assets of the workspace can be edited by non-owners",
     )
 
-    shared_cache: ClassVar = LruCache[bool](50)
-
     name: str = Field(nullable=False, description="The name of the workspace.")
 
     async def share(self, session: AsyncSession, commit=True):
         """Share it, so others may join it. Nothing unshares a workspace."""
         self.shared = True
-        Workspace.shared_cache.insert(self.id, True)
         if commit:
             await session.commit()
 
@@ -54,17 +50,15 @@ class Workspace(
         cls, session: AsyncSession, workspace_id: ID, raise_on_not_found: bool = False
     ) -> bool:
         """Whether a workspace is shared; False for none, unless
-        `raise_on_not_found`. A True is cached for the life of the process,
-        which is safe only because nothing unshares."""
-        if cls.shared_cache.has(workspace_id):
-            return cls.shared_cache.get(workspace_id)  # type: ignore
+        `raise_on_not_found`. Read from the database each time, so a share
+        made by another server process counts at once
+        (`test_a_share_made_elsewhere_counts_at_once`)."""
         query = select(Workspace.shared).where(Workspace.id == workspace_id)
         value = (await session.exec(query)).one_or_none()
         if value is None:
             if raise_on_not_found:
                 raise ValueError(f"Workspace with id {workspace_id} not found.")
             return False
-        cls.shared_cache.insert(workspace_id, value)
         return value
 
     @property
