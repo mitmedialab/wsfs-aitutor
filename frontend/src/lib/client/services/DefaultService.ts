@@ -305,7 +305,8 @@ export class DefaultService {
     }
     /**
      * Login Providers
-     * The sign-in buttons to show: only the providers that have credentials.
+     * The sign-in buttons to show: only the providers that have credentials,
+     * and in development the form that signs in as anybody.
      * @returns LoginProviders Successful Response
      * @throws ApiError
      */
@@ -2461,7 +2462,8 @@ export class DefaultService {
     /**
      * Development Login
      * A refresh token for `email`, made a user if new, in the body. For
-     * scripts; a browser wants `/dev/session`.
+     * scripts; a browser wants `/dev/session`. The email is lowercased, as every
+     * sign-in does.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -2500,6 +2502,9 @@ export class DefaultService {
      * `route` carries its own query string, so it has to arrive encoded. Note also
      * that the cookie is `Secure`: browsers accept it over `http://localhost` but
      * drop it silently over a LAN address, which looks like a redirect loop.
+     *
+     * The login page's development form is a plain GET form to this route. The
+     * email is lowercased, as every sign-in does.
      * @returns any Successful Response
      * @throws ApiError
      */

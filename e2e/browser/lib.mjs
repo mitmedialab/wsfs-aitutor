@@ -18,14 +18,18 @@ export const launch = async () =>
     }),
   );
 
+/**
+ * Sign in as `email` through the login page's development form, as a person
+ * would: the form loads `/dev/session`, which sets the cookie and comes back.
+ * Only a development backend shows that form.
+ */
 export const signIn = async (context, email, app = APP) => {
   const page = await context.newPage();
   await page.goto(`${app}/login`, { waitUntil: "networkidle", timeout: 90_000 });
-  await page.getByPlaceholder("Enter username").fill(email);
-  await page.locator('input[type="checkbox"]').check();
+  await page.getByLabel("Any other email").fill(email);
   await Promise.all([
     page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 90_000 }),
-    page.getByRole("button", { name: "Sign in as Admin" }).click(),
+    page.getByRole("button", { name: "Sign in", exact: true }).click(),
   ]);
   return page;
 };
