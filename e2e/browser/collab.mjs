@@ -46,6 +46,19 @@ export const session = async (prefix, { tabs = 2, browser } = {}) => {
   await first.close();
   enroll(email);
 
+  /**
+   * MODEL=<id> runs the tutor on that model, as somebody testing a model
+   * would: `/workspace/default?model=` makes the workspace answer with it, and
+   * the tutor panel asks with whatever the workspace answered. A model not
+   * offered is refused (422), not swapped for the configured one.
+   */
+  if (process.env.MODEL)
+    await context.route(/\/workspace\/default\?/, (route) => {
+      const url = new URL(route.request().url());
+      url.searchParams.set("model", process.env.MODEL);
+      return route.continue({ url: url.href });
+    });
+
   let authorization;
   let workspace;
   await context.route(/\/workspaces\/[^/]+\/(transactions|initialize)$/, async (route) => {

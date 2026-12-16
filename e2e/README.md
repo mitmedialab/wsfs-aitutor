@@ -348,7 +348,12 @@ Checks are on the tool calls shown and on what the files hold. See
 
 ```bash
 node e2e/browser/tutor-code.mjs
+MODEL=gpt-5.6-terra node e2e/browser/tutor-code.mjs   # any offered model, without restarting the backend
 ```
+
+`MODEL=` works for every script built on `collab.mjs`'s `session`: each
+workspace is asked for with `?model=`, which the backend honours for any
+model it offers (and refuses, rather than swaps, for one it doesn't).
 
 `browser/agent-login.mjs` is an AI agent's sign-in (see `AGENT-LOGIN.md`),
 on a stack started with `AGENT_LOGIN=1` in `backend/.env`. An admin issues a
