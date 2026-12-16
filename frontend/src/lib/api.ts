@@ -168,6 +168,12 @@ export function request<
   key: NoBody extends true ? Key : never,
 ): Expand<APIResponse<Key, "cancellable">>;
 
+/**
+ * Call the backend by endpoint name, with a payload: `"body"`, `"form"` or
+ * `"query"`, then the data. Waits for a token, retries once on a 401 and can
+ * be cancelled, like the call without one. With `onError` in the data, an
+ * `ApiError` resolves to what it returns instead of rejecting.
+ */
 export function request<Key extends Endpoint, Payload>(
   key: Key,
   ...details: APIRequestBody<Key> & [RequestType, Payload]

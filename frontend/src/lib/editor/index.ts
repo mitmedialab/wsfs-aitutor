@@ -113,8 +113,11 @@ export const Editor = {
 };
 
 export namespace Editor {
+  /** One file as an editor shows it: see {@link EditableFile}. */
   export type Model = EditableFile;
+  /** The editor itself, as a Svelte component. */
   export type Component = EditorComponent;
+  /** What the editor component takes. */
   export type Props = EditorProps;
 }
 
