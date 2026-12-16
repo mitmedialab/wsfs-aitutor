@@ -20,6 +20,14 @@ These rows are also the event stream: one applied transaction takes exactly
 one position, and which table its rows are in IS which event it was. There is
 nothing else to write, and so nothing that can disagree.
 
+TEXT IS STORED AS DELTAS, each write as the edit from the text before it
+(`diff.py`), and reconstructed by folding them (`text.py`). A create is the
+one write whose delta would hold its whole text, and the same text is often
+created many times -- a starter file, once in every student's workspace -- so
+a create's text is stored once, in `SharedText`, and its version row names it
+(`TextContent.seed`). Bytes are content-addressed the same way, in the blob
+store. Neither changes a version token: one row per version, as ever.
+
 ORDINARY MODULE-LEVEL TABLES, imported where they are used. What this package
 owns is the shape; the host owns identity. The one thing these tables need to
 know about the host is where its users and workspaces live, because a foreign
@@ -243,7 +251,9 @@ class ContentPayload(  # pyright: ignore[reportUnsafeMultipleInheritance]
 
 class TextPayload(ContentPayload, IsAbstractClass):
     delta: Delta = Field(sa_type=JSONB, nullable=False)
-    """How this write's text differs from the text it was written against."""
+    """How this write's text differs from the text it was written against.
+    Empty in a `TextContent` row with a `seed`, which stands for the insert
+    of that text; read deltas through `text.Text`, never off this column."""
 
 
 class BlobPayload(ContentPayload, IsAbstractClass):
@@ -254,8 +264,45 @@ class ContentRow(TransactionRow, ContentPayload, IsAbstractClass):
     pass
 
 
+class SharedText(named("texts"), table=True):
+    """Text that files are created with, stored once however many files are.
+
+    A starter file placed in a thousand workspaces is a thousand creates of
+    the same text. Each create's version row names its text here by digest
+    (`TextContent.seed`) instead of carrying it in its delta, so the text is
+    stored once. A clone of a file, and a student creating a file with text
+    some other file was created with, name the same row.
+
+    Written by creates only, with `INSERT ... ON CONFLICT DO NOTHING`, and
+    never changed: a version token names text that must never change, and a
+    digest names exactly one text. Nothing deletes a row. The foreign key from
+    `TextContent.seed` refuses a delete while a version names it.
+    """
+
+    digest: str = Field(primary_key=True)
+    """The text's SHA-256, in lower-case hex, of its UTF-8 bytes."""
+    content: str = Field(nullable=False)
+    size: int = Field(nullable=False)
+    """The text's length in UTF-8 bytes."""
+
+
 class TextContent(ContentRow, TextPayload, named("text_content"), table=True):
-    __table_args__: ClassVar[tuple[SchemaItem, ...]] = logged("text_content")
+    seed: str | None = Field(
+        default=None, foreign_key="wsfs_texts.digest", nullable=True
+    )
+    """The digest of the text this file was created with, for a create whose
+    text is stored once in `SharedText`; null for every other write.
+
+    A seeded row's own `delta` is empty: the chain reads it as the insert of
+    that text (`text.unseeded`), exactly the delta a create would otherwise
+    store. Only `TextContent` has this column. A refused create keeps its text
+    in its own delta, as every refusal does.
+    """
+
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
+        *logged("text_content"),
+        CheckConstraint("seed IS NULL OR delta = '[]'::jsonb", name="seed_or_delta"),
+    )
 
 
 class BlobContent(ContentRow, BlobPayload, named("blob_content"), table=True):
@@ -412,8 +459,10 @@ class TextContentCache(WithID, named("text_cache"), table=True):
 
     Reconstruction folds deltas, which is linear in an entry's history. This
     row anchors the fold at the newest write so the common read is free and
-    older ones are recovered by inverting a few deltas backwards. Deleting the
-    whole table only costs time.
+    older ones are recovered by inverting a few deltas backwards. Made by an
+    entry's first write after its create, not by the create: a file nobody
+    has written folds one delta from the empty text, and a row here would
+    store its text a second time. Deleting the whole table only costs time.
     """
 
     entry_id: ID = ForeignKeyField(Entry)
@@ -732,6 +781,7 @@ def refused_for(log: type[TransactionRow]) -> type[RefusedRow]:
 
 TABLES: tuple[type[SQLModel], ...] = (
     Entry,
+    SharedText,
     *LOGS,
     *REFUSED_LOGS,
     UnknownEntry,

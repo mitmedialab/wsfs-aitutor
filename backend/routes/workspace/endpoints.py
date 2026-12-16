@@ -17,9 +17,12 @@ from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
 from routes.dependencies import DBSessionDependency, UserIDDependency
 from routes import roles
+from routes.workspace import starter_files
 from llms.tutor.deployed import TUTOR
 from utils.base58 import encode_uuid, decode_uuid
 from uuid import UUID
+
+import logging
 
 from fastapi import APIRouter, HTTPException, status, Depends
 from pydantic import BaseModel
@@ -29,6 +32,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from asyncio import gather
 
 router = APIRouter(prefix="/workspace")
+logger = logging.getLogger(__name__)
 
 
 class TutorSettings(BaseModel):
@@ -414,13 +418,17 @@ class DefaultWorkspaceForCourseEvent:
 
     class Response(BaseModel):
         class StarterFile(BaseModel):
-            """A file every new workspace in the activity starts with."""
+            """One of the activity's starter files, without its text.
+
+            The server has already placed the files themselves in the
+            workspace (`routes/workspace/starter_files.py`); this is what the
+            client shows beside them.
+            """
 
             path: str
-            content: str
             metadata: str | None
             """Whatever the instructor attached to the file, as text; null for
-            nothing."""
+            nothing. The client shows it above files of the same name."""
 
             @classmethod
             async def FromQuery(
@@ -428,27 +436,22 @@ class DefaultWorkspaceForCourseEvent:
                 course_event_id: UUID,
                 db_session: AsyncSession,
             ):
-                """The activity's starter files, each with its metadata."""
+                """The activity's starter files' paths, each with its metadata."""
                 starter_files = (
                     await db_session.exec(
-                        select(StarterFile, StarterFileMetaData)
-                        .join(CourseEvent, StarterFile.MatchToCourseEvent())
+                        select(StarterFile.path, StarterFileMetaData.content)
                         .join(
                             StarterFileMetaData,
                             StarterFileMetaData.MatchToStarterFile(),
                             isouter=True,
                         )
-                        .where(col(CourseEvent.id) == course_event_id)
+                        .where(col(StarterFile.course_event_id) == course_event_id)
                     )
                 ).all()
 
                 return [
-                    cls(
-                        path=file.path,
-                        content=file.content,
-                        metadata=meta.content if meta is not None else None,
-                    )
-                    for [file, meta] in starter_files
+                    cls(path=path, metadata=metadata)
+                    for path, metadata in starter_files
                 ]
 
         workspace_id: str
@@ -459,8 +462,7 @@ class DefaultWorkspaceForCourseEvent:
         course_event_name: str
         workspace: GetWorkspace.Response
         new: bool
-        """Whether this request made the workspace. A new one has no files
-        yet: the client places `starter_files` in it."""
+        """Whether this request made the workspace."""
         starter_files: list["DefaultWorkspaceForCourseEvent.Response.StarterFile"]
         course_event_description: str
         """The activity's description, which the tutor is given as its
@@ -507,6 +509,13 @@ async def get_course_event_default(
     when they already have a workspace there: a block or a later date holds
     for a workspace made before it.
 
+    PLACES THE ACTIVITY'S STARTER FILES this workspace was never given, before
+    answering, so the client finds them when it connects: every one for a new
+    workspace, and one an admin added since the last open for an old one. A
+    file once given is not given again, and a student's own file is never
+    overwritten. See `routes/workspace/starter_files.py`. The answer names
+    each starter file's path and metadata, not its text.
+
     `model` forces which model answers here, instead of the configured one,
     and the response carries THAT model's thinking levels back with it.
 
@@ -519,6 +528,25 @@ async def get_course_event_default(
 
     FOR LOOKING AT A MODEL, NOT FOR RUNNING ONE: nothing is written down. An
     unknown name is refused rather than ignored. See `tutor_settings_for`.
+    """
+    return await _default_workspace(
+        slug_or_course_event_id, db_session, user_id, model, give_starter_files=True
+    )
+
+
+async def _default_workspace(
+    slug_or_course_event_id: str,
+    db_session: AsyncSession,
+    user_id: UUID,
+    model: str | None,
+    *,
+    give_starter_files: bool,
+) -> DefaultWorkspaceForCourseEvent.Response:
+    """`/workspace/default` for `user_id`, the workspace's owner.
+
+    `give_starter_files` is False when somebody else is opening the owner's
+    workspace (`/workspace/default/owner`): only the owner's own open places
+    starter files.
     """
     course_event_id = await DefaultWorkspaceForCourseEvent.ExtractCourseEventIDorThrow(
         slug_or_course_event_id, db_session
@@ -549,7 +577,7 @@ async def get_course_event_default(
     """Decided here rather than by the panel that draws the control.
 
     Which levels a model has is settled long before anybody opens a workspace,
-    and the load that already carries the starter files and the course
+    and the load that already carries the starter files' headers and the course
     description can carry it too -- which is what spares the client a second
     round trip to find out. See `tutor_settings_for`.
     """
@@ -562,6 +590,8 @@ async def get_course_event_default(
             db_session,
             user_id,
         )
+        if give_starter_files:
+            await _give(db_session, decode_uuid(created.public), course_event_id, user_id)
 
         return DefaultWorkspaceForCourseEvent.Response(
             workspace_id=created.public,
@@ -577,6 +607,8 @@ async def get_course_event_default(
             thinking=None if tutor is None else tutor.thinking,
         )
     else:
+        if give_starter_files:
+            await _give(db_session, workspace_id, course_event_id, user_id)
         workspace_id_str = encode_uuid(workspace_id)
         workspace = await get_workspace(
             GetWorkspace.Request(workspace_id=workspace_id_str),
@@ -596,6 +628,27 @@ async def get_course_event_default(
             model=None if tutor is None else tutor.model,
             thinking=None if tutor is None else tutor.thinking,
         )
+
+
+async def _give(
+    db_session: AsyncSession, workspace_id: UUID, course_event_id: UUID, owner_id: UUID
+) -> None:
+    """`starter_files.give`, which never stops the workspace opening.
+
+    A placement that fails is logged and recorded as nothing, so the next
+    open tries again. Opening without a starter file costs the student that
+    file until then; refusing to open would cost them the whole workspace.
+    """
+    try:
+        await starter_files.give(
+            db_session,
+            workspace_id=workspace_id,
+            course_event_id=course_event_id,
+            owner_id=owner_id,
+        )
+    except Exception:
+        logger.exception("could not give workspace %s its starter files", workspace_id)
+        await db_session.rollback()
 
 
 class DefaultWorkspaceForCourseEventOfUser:
@@ -648,7 +701,8 @@ async def get_course_event_default_for_owner(
     `owner` is an encoded user id; when it is the caller's own, this is
     `/workspace/default`. Otherwise the caller joins the owner's workspace by
     the rules of `/workspace/subscribe`, which may refuse (400). 404 if the
-    owner has no workspace in the activity.
+    owner has no workspace in the activity. Somebody else opening it places
+    no starter files: only the owner's own open does.
 
     `model` forces which model answers, exactly as it does on the route above
     -- and it is handed on to both of the calls below, so that looking at
@@ -695,8 +749,8 @@ async def get_course_event_default_for_owner(
         user_id,
     )
 
-    default = await get_course_event_default(
-        slug_or_course_event_id, db_session, owner_id, model
+    default = await _default_workspace(
+        slug_or_course_event_id, db_session, owner_id, model, give_starter_files=False
     )
 
     return DefaultWorkspaceForCourseEventOfUser.Response.FromDefaultWorkspace(

@@ -2,7 +2,15 @@
 
 The chain is anchored by the text cache, which holds the text as of the newest
 write: reading current content folds nothing, and reading an older one walks
-backwards by inverting the few deltas in between.
+backwards by inverting the few deltas in between. A file nobody has written
+since it was created has no cache row: its chain folds from the empty text,
+through one delta.
+
+A CREATE'S TEXT IS STORED ONCE, in `SharedText`, however many files are
+created with it (`shared`). Its version row names the text by digest and holds
+an empty delta; the chain reads that row as the insert of the text
+(`unseeded`), the delta it would otherwise hold. So folding, inverting and
+validating a chain are the same whichever way its first write was stored.
 
 READS OF COMMITTED WRITES go through `committed` rather than `at`, and are
 remembered in this process. That is what keeps a client replaying a backlog
@@ -14,17 +22,19 @@ chain. Folding each one from the nearest version already in hand is linear.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import final
 from uuid import UUID
 
+from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from .diff import Delta, apply_deltas, recover_base
-from .models import TextContent, TextContentCache
+from .models import SharedText, TextContent, TextContentCache
 
 BEFORE_ANY_WRITE = 0
 
@@ -60,6 +70,37 @@ A process holding one old version and asked for the newest would otherwise
 walk the whole chain rather than spend one query on the anchor it could have
 started from. Past this many writes, that query is worth it.
 """
+
+
+def digest_of(content: str) -> str:
+    """The key `SharedText` keeps this text under: SHA-256 of its UTF-8, in hex."""
+    return hashlib.sha256(content.encode()).hexdigest()
+
+
+async def shared(session: AsyncSession, content: str) -> str:
+    """Store `content` once, and return the digest a version row names it by.
+
+    `ON CONFLICT DO NOTHING`, so a text already stored costs one index probe
+    and no row. Two transactions storing the same new text at once are safe:
+    the second waits for the first, and then finds it there.
+    """
+    digest = digest_of(content)
+    await session.exec(
+        insert(SharedText)
+        .values(digest=digest, content=content, size=len(content.encode()))
+        .on_conflict_do_nothing(index_elements=["digest"])
+    )
+    return digest
+
+
+def unseeded(delta: Delta, seeded: str | None) -> Delta:
+    """A stored delta as the chain reads it.
+
+    A row with a seed was a create stored as a reference to `seeded`, its
+    shared text; it reads as the insert of that text. Any other row reads as
+    the delta it holds.
+    """
+    return delta if seeded is None else [{"insert": seeded}]
 
 
 @dataclass(frozen=True)
@@ -133,6 +174,9 @@ class Text:
         self._reconstructed = _Reconstructed(budget=remember)
 
     async def _anchor(self, session: AsyncSession, entry_id: UUID) -> _Anchor:
+        """The cached text and the write it is as of; the empty text before
+        any write when there is no cache row, as for a file not written since
+        it was created."""
         cached = (
             await session.exec(
                 select(TextContentCache, TextContent)
@@ -157,8 +201,21 @@ class Text:
         runs through its text writes alone, so a file that went text -> binary
         -> text still reconstructs.
         """
-        deltas = (
-            select(col(TextContent.delta))
+        return [
+            unseeded(delta, seeded)
+            for delta, seeded in await self._stored(
+                session, entry_id, after=after, through=through
+            )
+        ]
+
+    async def _stored(
+        self, session: AsyncSession, entry_id: UUID, *, after: int, through: int
+    ) -> list[tuple[Delta, str | None]]:
+        """The same span as stored: each row's delta, and its shared text when
+        it has a seed."""
+        rows = (
+            select(col(TextContent.delta), col(SharedText.content))
+            .outerjoin(SharedText, col(SharedText.digest) == col(TextContent.seed))
             .where(
                 col(TextContent.entry_id) == entry_id,
                 col(TextContent.position) > after,
@@ -166,7 +223,7 @@ class Text:
             )
             .order_by(col(TextContent.position))
         )
-        return list(await session.exec(deltas))
+        return [(delta, seeded) for delta, seeded in await session.exec(rows)]
 
     async def at(self, session: AsyncSession, entry_id: UUID, position: int) -> str:
         """The entry's text as of `position` -- empty if it held none by then.
@@ -249,6 +306,10 @@ class Text:
         self, session: AsyncSession, written: TextContent, content: str
     ) -> None:
         """Re-anchor the chain at `written`, which must be the entry's newest.
+
+        WRITES ONLY. A create leaves no cache row: its chain is one delta from
+        the empty text, and a cache row would store a starter file's text once
+        more for every workspace given it. The first write makes the row.
 
         Flushed before returning. A later write in the same unit of work reads
         the anchor back with a SELECT to fold its delta against, and leaving

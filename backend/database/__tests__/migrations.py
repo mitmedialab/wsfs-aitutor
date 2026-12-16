@@ -4,35 +4,69 @@ A fresh database is upgraded to head, and then `alembic check` asks autogenerate
 whether the models hold anything that database lacks: it must find nothing. The
 migration is then taken all the way down and up again, so that `downgrade` is
 known to work too. A model changed without a migration fails here.
+
+A migration that rewrites stored rows also gets a test of its own, on rows
+written as the revision before it would have left them.
 """
 
 from database.config import ConfigFromEnvironment
 
 import asyncpg
 
+from contextlib import asynccontextmanager
+import hashlib
+import json
 import os
 import pathlib
 import subprocess
 import sys
 import uuid
+from typing import AsyncIterator
 
 BACKEND = pathlib.Path(__file__).resolve().parents[2]
 
 
-async def test_the_migrations_build_what_the_models_declare():
+@asynccontextmanager
+async def _fresh_database() -> AsyncIterator[tuple[dict[str, str], asyncpg.Connection]]:
+    """An empty database of its own: the environment alembic reaches it with,
+    and a connection to it. Dropped afterwards."""
     config = ConfigFromEnvironment()
     host, _, port = config.DB_HOST.partition(":")
     name = f"migrations_{uuid.uuid4().hex[:12]}"
-    admin = await asyncpg.connect(
+    reach = dict(
         user=config.DB_USER,
         password=config.DB_PASSWORD,
         host=host,
         port=int(port or 5432),
-        database=config.DB_NAME,
     )
+    admin = await asyncpg.connect(**reach, database=config.DB_NAME)
     await admin.execute(f'CREATE DATABASE "{name}"')
+    connection = None
     try:
-        env = {**os.environ, "DB_NAME": name}
+        connection = await asyncpg.connect(**reach, database=name)
+        yield {**os.environ, "DB_NAME": name}, connection
+    finally:
+        if connection is not None:
+            await connection.close()
+        await admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+        await admin.close()
+
+
+def _alembic(env: dict[str, str], *step: str) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", "--config", "alembic.ini", *step],
+        cwd=BACKEND,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, (
+        f"alembic {' '.join(step)}:\n{result.stdout}\n{result.stderr}"
+    )
+
+
+async def test_the_migrations_build_what_the_models_declare():
+    async with _fresh_database() as (env, _):
         for step in (
             ["upgrade", "head"],
             ["check"],
@@ -40,16 +74,95 @@ async def test_the_migrations_build_what_the_models_declare():
             ["upgrade", "head"],
             ["check"],
         ):
-            result = subprocess.run(
-                [sys.executable, "-m", "alembic", "--config", "alembic.ini", *step],
-                cwd=BACKEND,
-                env=env,
-                capture_output=True,
-                text=True,
+            _alembic(env, *step)
+
+
+async def test_the_shared_texts_upgrade_and_its_downgrade_preserve_every_text():
+    """`wsfs_texts` converts the creates already stored, and its downgrade
+    turns them back: every version row reads the same text before, between
+    and after, and only the create rows change on the way."""
+    async with _fresh_database() as (env, db):
+        _alembic(env, "upgrade", "lti")
+
+        starter = 'print("hello")\n' * 40
+        user, course, event, workspace = (uuid.uuid4() for _ in range(4))
+        await db.execute(
+            "INSERT INTO users (id, email, refresh_token_version) VALUES ($1, 'migrating@example.edu', 0)",
+            user,
+        )
+        await db.execute("INSERT INTO courses (id, name) VALUES ($1, 'Migrating')", course)
+        await db.execute(
+            "INSERT INTO course_events (id, timestamp, course_id, name, description, chat_endpoint, peer_to_peer)"
+            " VALUES ($1, now(), $2, 'Week 1', '', '', false)",
+            event,
+            course,
+        )
+        await db.execute(
+            "INSERT INTO workspaces (id, user_id, course_event_id, shared, name) VALUES ($1, $2, $3, false, 'w')",
+            workspace,
+            user,
+            event,
+        )
+
+        position = 0
+
+        async def create(text: str, cached: bool) -> uuid.UUID:
+            """A file created as the revision before stored one: its text in
+            its delta, and (as it did then) a cache row at the create."""
+            nonlocal position
+            entry, made = uuid.uuid4(), uuid.uuid4()
+            position += 1
+            await db.execute("INSERT INTO wsfs_entries (id, workspace_id, type) VALUES ($1, $2, 'file')", entry, workspace)
+            await db.execute(
+                "INSERT INTO wsfs_deletions (id, entry_id, user_id, deleted, position, timestamp) VALUES ($1, $2, $3, false, $4, now())",
+                made, entry, user, position,
             )
-            assert result.returncode == 0, (
-                f"alembic {' '.join(step)}:\n{result.stdout}\n{result.stderr}"
+            await db.execute(
+                "INSERT INTO wsfs_text_content (id, entry_id, user_id, size, mime, delta, position, timestamp)"
+                " VALUES ($1, $2, $3, $4, 'text/plain', $5::jsonb, $6, now())",
+                made, entry, user, len(text.encode()),
+                json.dumps([{"insert": text}] if text else []), position,
             )
-    finally:
-        await admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
-        await admin.close()
+            if cached:
+                await db.execute(
+                    "INSERT INTO wsfs_text_cache (id, entry_id, content_id, content) VALUES ($1, $2, $3, $4)",
+                    uuid.uuid4(), entry, made, text,
+                )
+            return made
+
+        untouched = await create(starter, cached=True)
+        edited = await create(starter, cached=False)
+        empty = await create("", cached=True)
+        position += 1
+        await db.execute(
+            "INSERT INTO wsfs_text_content (id, entry_id, user_id, size, mime, delta, position, timestamp)"
+            " SELECT $1, entry_id, user_id, size + 2, mime, $2::jsonb, $3, now() FROM wsfs_text_content WHERE id = $4",
+            uuid.uuid4(),
+            json.dumps([{"insert": "# "}]),
+            position,
+            edited,
+        )
+
+        async def rows() -> dict[uuid.UUID, tuple[object, ...]]:
+            return {
+                row["id"]: (json.loads(row["delta"]), row["size"], row["position"])
+                for row in await db.fetch("SELECT id, delta, size, position FROM wsfs_text_content")
+            }
+
+        before = await rows()
+
+        _alembic(env, "upgrade", "head")
+        digest = hashlib.sha256(starter.encode()).hexdigest()
+        assert [tuple(row) for row in await db.fetch("SELECT digest, content, size FROM wsfs_texts")] == [
+            (digest, starter, len(starter.encode()))
+        ], "two creates of one text store it once"
+        seeds = {row["id"]: (row["seed"], json.loads(row["delta"])) for row in await db.fetch("SELECT id, seed, delta FROM wsfs_text_content")}
+        assert seeds[untouched] == seeds[edited] == (digest, [])
+        assert seeds[empty] == (None, []), "an empty create has nothing to share"
+        assert [s for i, s in seeds.items() if i not in (untouched, edited, empty)] == [(None, [{"insert": "# "}])]
+        assert [row["content_id"] for row in await db.fetch("SELECT content_id FROM wsfs_text_cache")] == [empty], (
+            "a cache row at a converted create stored its text a second time"
+        )
+
+        _alembic(env, "downgrade", "lti")
+        assert await rows() == before

@@ -3,11 +3,14 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * A file every new workspace in the activity starts with.
+ * One of the activity's starter files, without its text.
+ *
+ * The server has already placed the files themselves in the
+ * workspace (`routes/workspace/starter_files.py`); this is what the
+ * client shows beside them.
  */
 export type StarterFile = {
     path: string;
-    content: string;
     metadata: (string | null);
 };
 

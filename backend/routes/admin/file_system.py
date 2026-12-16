@@ -6,8 +6,9 @@ from routes.admin.auth import admin_prefix
 from routes import roles
 from routes.dependencies import DBSessionDependency, CourseAdminIDDependency
 from utils.base58 import decode_uuid
+from wsfs import place as placing
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel
 from sqlmodel import select
 
@@ -30,8 +31,8 @@ class SetStarterFiles:
         course_event_id: str
         """The activity's encoded id."""
         starter_files: Dict[str, "SetStarterFiles.Entry"]
-        """Every starter file the activity should have, by path. A file not
-        named here is deleted."""
+        """Every starter file the activity should have, by `/`-separated path.
+        A file not named here is deleted."""
 
     class Response(BaseModel):
         actions: List[str]
@@ -65,9 +66,31 @@ async def populate_starter_files(
     admin_id: CourseAdminIDDependency,
 ) -> SetStarterFiles.Response:
     """Make an activity's starter files exactly these: create, update and
-    delete to match. Workspaces already made keep the files they started
-    with. 403 unless the caller administers the activity's course."""
+    delete to match. 403 unless the caller administers the activity's course.
+
+    WHAT REACHES A WORKSPACE. The server gives each workspace every starter
+    file it has not been given yet, when its owner next opens it
+    (`routes/workspace/starter_files.py`). So a file created here reaches
+    every workspace, old ones included, on its owner's next open. A file
+    updated here changes no workspace that already has it, and only
+    workspaces given it from now on get the new text. A file deleted here
+    stays in the workspaces that have it. A file a student deleted is not
+    given back.
+
+    400, before anything changes, for paths no workspace could hold: an
+    empty one, one spelled two ways, or a file at a path another file needs
+    as a folder (`wsfs.place.parsed`).
+    """
     await roles.require_event(db_session, admin_id, decode_uuid(request.course_event_id))
+    try:
+        placing.parsed(
+            {path: entry.content for path, entry in request.starter_files.items()}
+        )
+    except placing.Unusable as unusable:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No workspace could hold these starter files: {unusable}",
+        ) from unusable
     existing = await get_existing(request.course_event_id, db_session)
 
     response = SetStarterFiles.Response(actions=[])

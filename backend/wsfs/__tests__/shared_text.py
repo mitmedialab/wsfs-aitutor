@@ -1,0 +1,232 @@
+"""A create's text is stored once, however many files are created with it.
+
+A starter file placed in every student's workspace is a create of the same
+text in each. The version row of each create names that text by digest
+(`TextContent.seed`) and holds an empty delta; the text itself is one row of
+`SharedText`. Nothing a client sees changes: versions, history, restores and
+clones read the same text as when every create held its own copy.
+"""
+
+from __future__ import annotations
+
+import random
+from uuid import UUID, uuid4
+
+from sqlalchemy import text as sql
+from sqlmodel import col, select
+
+from conftest import (
+    TestClient,
+    TestCourseEvent,
+    TestSession,
+    TestStudent,
+    TestStudentHeader,
+    TestWorkspace,
+)
+from database.models.user import User
+from database.models.workspace import Workspace
+from database.models.workspace_subscription import WorkspaceSubscription
+from database.sqlmodel_utils.management import create_tables_for_models
+from wsfs import models as wsfs
+from wsfs.main import clone, place
+from wsfs.text import digest_of
+
+from .records import _student_in  # pyright: ignore[reportPrivateUsage]
+
+
+def _starter() -> str:
+    """About eleven kilobytes of source that compresses like source does:
+    not a run of one repeated line, which Postgres would shrink to nothing."""
+    words = random.Random(7)
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    lines = "".join(
+        f"def {words.choice(['scale', 'shift', 'count', 'merge', 'split', 'parse'])}_{i}"
+        f"({', '.join(words.choice(['values', 'rows', 'limit', 'name', 'key']) + str(words.randrange(99)) for _ in range(3))}):\n"
+        f"    # {' '.join(''.join(words.choice(letters) for _ in range(words.randrange(3, 9))) for _ in range(8))}\n"
+        f"    return {words.randrange(10**6)} * {words.randrange(10**6)}\n\n\n"
+        for i in range(90)
+    )
+    return f"# {uuid4()}\n{lines}"  # this test's own, in a database every test shares
+
+
+async def _rows(session: TestSession, entry: UUID) -> list[wsfs.TextContent]:
+    session.expire_all()
+    return list(
+        (
+            await session.exec(
+                select(wsfs.TextContent)
+                .where(col(wsfs.TextContent.entry_id) == entry)
+                .order_by(col(wsfs.TextContent.position))
+            )
+        ).all()
+    )
+
+
+async def _cached(session: TestSession, entry: UUID) -> wsfs.TextContentCache | None:
+    session.expire_all()
+    return (
+        await session.exec(
+            select(wsfs.TextContentCache).where(col(wsfs.TextContentCache.entry_id) == entry)
+        )
+    ).first()
+
+
+async def _workspaces(session: TestSession, event: TestCourseEvent, count: int) -> list[Workspace]:
+    made: list[Workspace] = []
+    for _ in range(count):
+        owner = await User(email=f"shared-text-{uuid4().hex}@example.edu").create(session)
+        made.append(
+            await Workspace(name="default", user_id=owner.id, course_event_id=event.id).create(session)
+        )
+    return made
+
+
+WORKSPACES = 50
+
+
+async def test_workspaces_given_the_same_starter_text_store_it_once(
+    test_session: TestSession, test_course_event: TestCourseEvent
+):
+    """And no text cache row either, until a student writes to the file.
+
+    Prints what the text costs, for the record: rows, the bytes of each
+    value as text (`logical`), and as Postgres stores it (`stored`, after
+    its own compression). Before this change each workspace stored the text
+    twice -- in its create's delta and in its cache row.
+    """
+    await create_tables_for_models(test_session, User, Workspace, *wsfs.TABLES)
+    starter = _starter()
+    spaces = await _workspaces(test_session, test_course_event, WORKSPACES)
+    entries: list[UUID] = []
+    for space in spaces:
+        placed = await place(
+            workspace=space.id, files={"pset/main.py": starter}, user=space.user_id, warm=False
+        )
+        entries.extend(placed.files)
+    assert len(entries) == WORKSPACES
+
+    digest = digest_of(starter)
+    for entry in entries:
+        [created] = await _rows(test_session, entry)
+        assert (created.seed, created.delta, created.size) == (digest, [], len(starter.encode()))
+        assert await _cached(test_session, entry) is None
+
+    ids = [str(entry) for entry in entries]
+    versions = (
+        await test_session.exec(  # pyright: ignore[reportCallIssue, reportArgumentType]
+            sql(
+                "SELECT count(*), sum(octet_length(delta::text) + coalesce(octet_length(seed), 0)),"
+                " sum(pg_column_size(delta) + coalesce(pg_column_size(seed), 0))"
+                " FROM wsfs_text_content WHERE entry_id::text = ANY(:ids)"
+            ).bindparams(ids=ids)
+        )
+    ).one()
+    texts = (
+        await test_session.exec(  # pyright: ignore[reportCallIssue, reportArgumentType]
+            sql(
+                "SELECT count(*), sum(octet_length(content)), sum(pg_column_size(content))"
+                " FROM wsfs_texts WHERE digest = :digest"
+            ).bindparams(digest=digest)
+        )
+    ).one()
+    assert texts[0] == 1
+    assert versions[2] < len(starter.encode()), "fifty version rows together hold less than one copy"
+    print(
+        f"\n{WORKSPACES} workspaces given one {len(starter.encode())}-byte starter file:"
+        f"\n  wsfs_text_content rows={versions[0]} logical={versions[1]} stored={versions[2]}"
+        f"\n  wsfs_texts        rows={texts[0]} logical={texts[1]} stored={texts[2]}"
+        f"\n  wsfs_text_cache   rows=0"
+    )
+
+
+async def test_a_students_first_edit_after_a_seeded_create_reads_and_diffs_correctly(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(test_session, test_client, test_student, test_student_header, test_workspace.id)
+    starter = _starter()
+    edited = starter.replace("def ", "async def ", 1)
+
+    entry, created = await me.create("main.py", starter)
+    [row] = await _rows(test_session, entry)
+    assert (row.seed, row.delta) == (digest_of(starter), [])
+
+    wrote, answer = await me.write(entry, created, edited)
+    assert answer["rejected"] is False, answer
+
+    _, write = await _rows(test_session, entry)
+    assert write.seed is None
+    assert {"insert": "async "} in write.delta, "the edit is diffed against the starter text"
+    assert sum(len(op.get("insert", "")) for op in write.delta) == len("async ")
+    cached = await _cached(test_session, entry)
+    assert cached is not None and (cached.content_id, cached.content) == (wrote, edited)
+
+    assert await me.text_of(entry, created) == starter
+    assert await me.text_of(entry, wrote) == edited
+    newest = await test_client.get(f"{me.at}/entries/{entry}/content", headers=[test_student_header])
+    assert newest.json()["content"] == edited
+
+
+async def test_history_and_restore_of_the_first_version_still_return_the_starter_text(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(test_session, test_client, test_student, test_student_header, test_workspace.id)
+    starter = _starter()
+    entry, created = await me.create("main.py", starter)
+    first, _ = await me.write(entry, created, "print('mine now')\n")
+    second, _ = await me.write(entry, first, "print('mine now')\nprint('and more')\n")
+
+    history = await test_client.get(f"{me.at}/entries/{entry}/history", headers=[test_student_header])
+    oldest = history.json()["versions"][-1]
+    assert (oldest["transaction"], oldest["size"]) == (str(created), len(starter.encode()))
+
+    at_first = await test_client.get(
+        f"{me.at}/entries/{entry}/content", params={"content": str(created)}, headers=[test_student_header]
+    )
+    assert at_first.json()["content"] == starter
+
+    restored, answer = await me.write(entry, second, at_first.json()["content"])
+    assert answer["rejected"] is False, answer
+    newest = await test_client.get(f"{me.at}/entries/{entry}/content", headers=[test_student_header])
+    assert (newest.json()["content"], newest.json()["version"]) == (starter, str(restored))
+    assert await me.text_of(entry, created) == starter
+
+
+async def test_a_clone_of_a_seeded_file_reads_correctly(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+    test_course_event: TestCourseEvent,
+):
+    """And names the same stored text: a clone is a create like any other."""
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    starter = _starter()
+    await _student_in(test_session, test_client, test_student, test_student_header, test_workspace.id)
+    placed = await place(
+        workspace=test_workspace.id, files={"main.py": starter}, user=test_student.id, warm=False
+    )
+    target = await Workspace(
+        name="copy", user_id=test_student.id, course_event_id=test_course_event.id
+    ).create(test_session)
+    copy = await _student_in(test_session, test_client, test_student, test_student_header, target.id)
+
+    cloned = await clone(source=test_workspace.id, target=target.id, user=test_student.id, warm=False)
+
+    [made] = cloned.files
+    newest = await test_client.get(f"{copy.at}/entries/{made}/content", headers=[test_student_header])
+    assert newest.json()["content"] == starter
+    [source] = await _rows(test_session, placed.files[0])
+    assert source.seed == digest_of(starter)
+    [copied] = await _rows(test_session, made)
+    assert copied.seed == digest_of(starter)

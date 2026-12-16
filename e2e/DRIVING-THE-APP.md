@@ -340,6 +340,10 @@ COMMIT;
 SQL
 ```
 
+The text files were created with stays behind in `wsfs_texts`. It belongs to
+no user: one row serves every file created with that text, and nothing
+deletes it.
+
 Note the `-i`. Without it `docker exec` does not forward stdin, and a heredoc
 runs nothing at all while reporting no error — which looks exactly like a
 `DELETE` that matched no rows.

@@ -1,9 +1,13 @@
 """What `Text` reconstructs, and what it avoids reconstructing twice.
 
 No database here. The queries `Text` runs are two -- the anchor and a span of
-deltas -- and standing in for them is what makes it possible to COUNT them,
-which is the only way to state the thing that matters about the cache: not
-that it answers, but that it stops walking the whole chain per version.
+stored rows -- and standing in for them is what makes it possible to COUNT
+them, which is the only way to state the thing that matters about the cache:
+not that it answers, but that it stops walking the whole chain per version.
+
+The rows stand in as they are stored: a history's first write is a create,
+kept as a seed naming its shared text with an empty delta (`text.unseeded`),
+so every test here reads through that conversion.
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ from wsfs.text import (
     Text,
     _Anchor,  # pyright: ignore[reportPrivateUsage]
     _Reconstructed,  # pyright: ignore[reportPrivateUsage]
+    unseeded,
 )
 
 ENTRY = uuid4()
@@ -32,21 +37,27 @@ NO_SESSION = cast(Any, None)
 
 
 class _History:
-    """One entry's committed text writes, and what reading them costs.
+    """One entry's committed text writes, as stored, and what reading them costs.
 
     `texts[i]` is what the entry held at position `i + 1`; position 0 is
-    before any write, which is the empty string.
+    before any write, which is the empty string. The first write is the
+    create, stored as a seed when it has text; the rest are deltas.
     """
 
     def __init__(self, *texts: str) -> None:
-        self.texts = list(texts)
-        self.deltas: list[Delta] = []
-        previous = ""
-        for text in self.texts:
-            self.deltas.append(diff_to_delta(previous, text))
-            previous = text
+        self.texts: list[str] = []
+        self.stored: list[tuple[Delta, str | None]] = []
+        for text in texts:
+            self.wrote(text)
         self.anchors_read = 0
         self.deltas_read = 0
+
+    def wrote(self, text: str) -> None:
+        if not self.texts and text:
+            self.stored.append(([], text))
+        else:
+            self.stored.append((diff_to_delta(self.at(self.newest), text), None))
+        self.texts.append(text)
 
     @property
     def newest(self) -> int:
@@ -56,23 +67,29 @@ class _History:
         return "" if position == BEFORE_ANY_WRITE else self.texts[position - 1]
 
 
-def _over(history: _History) -> Text:
-    """A `Text` whose two queries are answered from `history`, and counted."""
+def _over(history: _History, *, anchored: bool = True) -> Text:
+    """A `Text` whose two queries are answered from `history`, and counted.
+
+    `anchored=False` is an entry with no cache row, as a file not written
+    since its create has: the anchor is the empty text before any write.
+    """
     text = Text()
 
     async def anchor(_session: Any, _entry_id: UUID) -> _Anchor:
         history.anchors_read += 1
+        if not anchored:
+            return _Anchor(text="", position=BEFORE_ANY_WRITE)
         return _Anchor(text=history.at(history.newest), position=history.newest)
 
-    async def deltas(
+    async def stored(
         _session: Any, _entry_id: UUID, *, after: int, through: int
-    ) -> list[Delta]:
-        span = history.deltas[after:through]
+    ) -> list[tuple[Delta, str | None]]:
+        span = history.stored[after:through]
         history.deltas_read += len(span)
         return span
 
     text._anchor = anchor  # pyright: ignore[reportAttributeAccessIssue]
-    text._deltas = deltas  # pyright: ignore[reportAttributeAccessIssue]
+    text._stored = stored  # pyright: ignore[reportAttributeAccessIssue]
     return text
 
 
@@ -128,10 +145,34 @@ async def test_committed_reads_a_version_written_after_it_started():
     text = _over(history)
     assert await text.committed(NO_SESSION, ENTRY, 2) == history.at(2)
 
-    history.texts.append("something else entirely")
-    history.deltas.append(diff_to_delta(history.texts[-2], history.texts[-1]))
+    history.wrote("something else entirely")
 
     assert await text.committed(NO_SESSION, ENTRY, 5) == history.at(5)
+
+
+async def test_a_create_stored_once_reads_as_the_text_it_was_created_with():
+    """A seeded create is the insert of its shared text, and nothing else."""
+    assert unseeded([], "print(1)\n") == [{"insert": "print(1)\n"}]
+    assert unseeded([{"retain": 3}, {"insert": "x"}], None) == [
+        {"retain": 3},
+        {"insert": "x"},
+    ]
+
+
+async def test_a_file_not_written_since_its_create_reads_without_a_cache_row():
+    """A create leaves no cache row, so its chain folds from the empty text.
+
+    Every version, of a file with and without later writes, reads the same
+    from the empty text as from a cache row at the newest write.
+    """
+    for history in (_History("def main():\n    pass\n"), _chain(6)):
+        for position in range(BEFORE_ANY_WRITE, history.newest + 1):
+            assert await _over(history, anchored=False).committed(
+                NO_SESSION, ENTRY, position
+            ) == history.at(position)
+            assert await _over(history, anchored=False).at(
+                NO_SESSION, ENTRY, position
+            ) == history.at(position)
 
 
 # -- what it avoids doing --------------------------------------------------
