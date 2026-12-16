@@ -28,7 +28,7 @@ cache.
 The server tools are in `backend/llms/tutor/code_tutor.py`. The browser tools
 are in `frontend/src/lib/tutor/code.svelte.ts`. The card is
 `ProposedChange.svelte`, and the workspace does the changing
-(`Workspace.svelte`, `hands`).
+(`codeHands`, in `frontend/src/lib/workspace/handles.ts`).
 
 **The server reads what the student had when they asked.** A question carries
 a snapshot of the workspace. The reads see the files at that snapshot,

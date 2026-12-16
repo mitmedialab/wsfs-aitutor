@@ -12,7 +12,7 @@
  * they open -- is asking them to re-answer a question they have answered.
  *
  * NOT ONLY A VIEW. What the panel shows is also what a question to the tutor
- * carries: `Workspace.svelte` builds the runs it attaches through `shown`,
+ * carries: `tutor-question.ts` builds the runs it attaches through `shown`,
  * so a student who has hidden eight runs is not quietly sending them anyway.
  * The runs themselves are kept either way -- turning this back off brings the
  * history back, because nothing was thrown away to hide it.
