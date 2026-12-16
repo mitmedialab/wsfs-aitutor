@@ -81,8 +81,7 @@ const openAdmin = async (page, panel) => {
   await page.goto(`${APP}/admin${panel ? `?panel=${panel}` : ""}`, { waitUntil: "networkidle", timeout: 90_000 });
 };
 
-/** The pickers are searchable lists (`SearchSelect.svelte`), each named for what it picks. */
-const panelPicker = (page) => page.getByRole("combobox", { name: "Panel", exact: true });
+/** The course pickers are searchable lists (`SearchSelect.svelte`), each named for what it picks. */
 
 /** Every option a picker lists, read with its list open, then closed again. */
 const optionsOf = async (page, picker) => {
@@ -100,10 +99,14 @@ const choose = async (page, picker, label) => {
   await page.getByRole("listbox").getByRole("option", { name: label, exact: true }).click();
 };
 
-const panelsOffered = (page) => optionsOf(page, panelPicker(page));
+/** The panels listed down the side, by the name `?panel=` takes (`catalogue.ts`). */
+const panelsOffered = async (page) => {
+  await page.locator("[data-panel]").first().waitFor({ timeout: 30_000 });
+  return page.locator("[data-panel]").evaluateAll((buttons) => buttons.map((button) => button.dataset.panel));
+};
 
 const choosePanel = async (page, name) => {
-  await choose(page, panelPicker(page), name);
+  await page.locator(`[data-panel="${name}"]`).click();
   await page.getByRole("button", { name: "Execute" }).waitFor({ timeout: 30_000 });
 };
 
@@ -255,7 +258,7 @@ try {
   check(platform.status === 403, "an instructor cannot make a course", platform);
 
   await openAdmin(instructor, "CreateUser");
-  await panelPicker(instructor).waitFor({ timeout: 30_000 });
+  await instructor.locator("[data-panel]").first().waitFor({ timeout: 30_000 });
   const forms = await instructor.getByRole("button", { name: "Execute" }).count();
   check(forms === 0, "a platform panel named in the address shows nothing to an instructor", forms);
 
@@ -338,7 +341,12 @@ try {
     openAdmin(student),
   ]);
   check(gate.status() === 403, "a student is refused the admin page", gate.status());
-  check((await student.getByRole("combobox").count()) === 0, "...and is offered no panels");
+  check((await student.locator("[data-panel]").count()) === 0, "...and is offered no panels");
+  await student.locator('[data-region="error"][data-status="403"]').waitFor({ timeout: 30_000 });
+  check(
+    (await student.locator('[data-region="error"] h1').textContent())?.trim() === "Course admin is for course staff",
+    "...and is told who the page is for",
+  );
   await shot(student, "student-admin");
 } finally {
   for (const context of contexts) await context.close().catch(() => {});

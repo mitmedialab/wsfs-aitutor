@@ -16,7 +16,7 @@
   The last email typed is remembered in `localStorage` (`dev-email`).
 -->
 <script lang="ts">
-  import { base64Decode, request } from "$lib/api";
+  import { base64Decode, base64Encode, request } from "$lib/api";
   import type { Data } from "./+page";
 
   interface Props {
@@ -27,15 +27,24 @@
 
   const { route } = data;
 
+  /**
+   * Where a sign-in that names nowhere to go lands: the person's courses,
+   * which is what somebody who has just signed in came for.
+   */
+  const COURSES = "/app/";
+
   /** Where `/dev/session` sends the browser once signed in: a local path. */
   const destination = (() => {
     try {
-      const decoded = route ? base64Decode(route) : "/";
-      return decoded.startsWith("/") && !decoded.startsWith("//") ? decoded : "/";
+      const decoded = route ? base64Decode(route) : COURSES;
+      return decoded.startsWith("/") && !decoded.startsWith("//") ? decoded : COURSES;
     } catch {
-      return "/";
+      return COURSES;
     }
   })();
+
+  /** The same, as a provider's `?route=` takes it. */
+  const providerRoute = route ?? base64Encode(COURSES);
 
   const offered = request("authProviders");
 
@@ -56,7 +65,7 @@
         {#each providers as { path, label }}
           <a
             class="btn btn-outline btn-lg w-full text-xl font-semibold"
-            href="{API_BASE}/login/{path}?route={route ?? ''}"
+            href="{API_BASE}/login/{path}?route={providerRoute}"
             rel="external"
           >
             {label}

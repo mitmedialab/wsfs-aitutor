@@ -5,7 +5,7 @@ export type Data = {
   /**
    * Where to go once signed in: a path and query, base64-encoded, exactly as
    * `loginHref` in `$lib/api` wrote it into `?route=`. `null` when the
-   * address has none; the page then goes to `/`.
+   * address has none; the page then goes to `/app/`, the person's courses.
    */
   route: string | null;
 };

@@ -25,6 +25,7 @@
     course,
     destinations,
     actions,
+    account,
     children,
   }: {
     /** Passed to `Header.svelte`. */
@@ -37,13 +38,15 @@
     destinations?: Snippet;
     /** The host's own controls on the header strip. See `Header.svelte`. */
     actions?: Snippet;
+    /** Who is signed in, at the far right of the strip. See `Header.svelte`. */
+    account?: Snippet;
     /** The workspace, given everything under the header. */
     children: Snippet;
   } = $props();
 </script>
 
 <div class="bg-background text-foreground grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)]">
-  <Header {title} {event} {course} {destinations} {actions} />
+  <Header {title} {event} {course} {destinations} {actions} {account} />
   <main class="min-h-0">
     {@render children()}
   </main>

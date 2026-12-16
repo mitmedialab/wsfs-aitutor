@@ -56,6 +56,8 @@
   import ShareWorkspace from "./ShareWorkspace.svelte";
   import { setDesmosAvailable, setDesmosScript } from "$lib/whiteboard/desmos";
   import SubscribedWorkspaces from "./SubscribedWorkspaces.svelte";
+  import AccountMenu from "$lib/components/AccountMenu.svelte";
+  import { signedIn, type Account } from "$lib/account";
   import Call from "$lib/call/Call.svelte";
   import { dev } from "$app/environment";
   import { examplesNamed } from "$lib/addons/examples";
@@ -172,6 +174,8 @@
    * and quietly undoing it on the first click.
    */
   let forOthers = $state(false);
+  /** Who is signed in, for the header's account menu, once known. */
+  let account = $state<Account | null>(null);
   /**
    * Whether anybody but its owner can be in this workspace, which is when a
    * call in it has somebody to talk to. Somebody else's workspace always is:
@@ -208,6 +212,8 @@
         route: { id: pathname as any },
         url,
       });
+      // Beside opening the workspace, not before it: only the header waits.
+      void signedIn().then((found) => (account = found));
 
       if (!activity) {
         /**
@@ -482,6 +488,10 @@
   {/if}
 {/snippet}
 
+{#snippet accountMenu()}
+  {#if account}<AccountMenu {account} />{/if}
+{/snippet}
+
 <!-- The frame fills whatever it is given, so the page is what says "all of
      it" -- a test gives it a card-sized box instead. -->
 <div class="h-dvh w-full">
@@ -491,9 +501,10 @@
     {course}
     {destinations}
     actions={sharing || calling ? onTheRight : undefined}
+    account={accountMenu}
   >
     {#if needsCoursePage}
-      <OpenFromCoursePage />
+      <OpenFromCoursePage {account} />
     {:else if failure}
       <p class="text-destructive p-4 text-sm">{failure}</p>
     {:else if workspace && entering && system !== undefined && system !== null}

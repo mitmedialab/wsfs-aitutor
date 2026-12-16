@@ -10,6 +10,8 @@
  * platform admins alone, so those panels
  * are not offered to staff: each would only ever answer 403.
  */
+import type { PanelName } from "./catalogue";
+
 export const PLATFORM_ONLY = [
   "AgentTokens",
   "BatchCreateEnrollUsers",
@@ -18,7 +20,7 @@ export const PLATFORM_ONLY = [
   "EncodeDecode",
   "EnrollUser",
   "LtiSetup",
-] as const;
+] as const satisfies readonly PanelName[];
 
 const platformOnly: ReadonlySet<string> = new Set(PLATFORM_ONLY);
 

@@ -14,6 +14,8 @@
   - **An activity they may open** is a link to `?activity=<slug>` (or its id
     when it has no slug). One not open yet is listed with its date.
   - **No courses:** says how one gets into a course.
+  - **Who is signed in,** with "Sign out", once the page knows (`account`):
+    the dialog covers the header, and with it the account menu.
 
   NOT DISMISSIBLE, and that is not an oversight: there is nothing behind it.
   A dialog that can be closed onto an empty page would leave somebody looking
@@ -46,12 +48,24 @@
   import * as Dialog from "$lib/components/ui/dialog";
   import { Badge } from "$lib/components/ui/badge";
   import { request } from "$lib/api";
+  import { signOut as endSessions, type Account } from "$lib/account";
   import { NAME } from "$lib/name";
   import type Self from "./OpenFromCoursePage.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./backend.harness";
 
+  let {
+    account = null,
+    signOut = endSessions,
+  }: {
+    /** Who is signed in, once known. */
+    account?: Account | null;
+    /** Ends the sessions and leaves the page; false if it couldn't. A test hands in its own. */
+    signOut?: () => Promise<boolean>;
+  } = $props();
+
   const listing = request("courseEventsAll").then(({ courses }) => courses);
+  let refused = $state(false);
 </script>
 
 <Dialog.Root open={true}>
@@ -152,6 +166,23 @@
       Your work is kept in each activity's workspace: opening it again, from
       here or from your course page, brings it back.
     </p>
+
+    {#if account}
+      <footer
+        class="text-muted-foreground flex flex-wrap items-center gap-x-1 border-t pt-3 text-xs"
+        data-region="picker-account"
+      >
+        Signed in as <span class="text-foreground font-medium">{account.email}</span>
+        <button
+          type="button"
+          class="hover:text-foreground ml-auto underline-offset-2 hover:underline"
+          onclick={async () => (refused = !(await signOut()))}>Sign out</button
+        >
+        {#if refused}
+          <span class="text-destructive w-full" role="alert">Couldn't sign out.</span>
+        {/if}
+      </footer>
+    {/if}
   </Dialog.Content>
 </Dialog.Root>
 
@@ -214,6 +245,36 @@
     expect(asked.count).toBe(1);
     expect(h.textIn("no-courses")).toContain("You aren't in any course yet.");
     expect(document.querySelectorAll("[data-course-id]")).toHaveLength(0);
+  })}
+{/snippet}
+
+<!--
+  Once the page knows who is signed in, the dialog says so and offers to sign
+  out: it covers the header, where the account menu is.
+-->
+{#snippet saysWhoIsSignedIn(
+  OpenFromCoursePage: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const asked = h.stubCourses()}
+  {@const leaving = { count: 0 }}
+  <div bind:this={pocket.panel}>
+    <OpenFromCoursePage
+      account={{ email: "ada@example.edu", administers: false }}
+      signOut={async () => {
+        leaving.count++;
+        return true;
+      }}
+    />
+  </div>
+  {test(async ({ expect, user }) => {
+    await h.sleep(300);
+    expect(asked.count).toBe(1);
+    expect(h.textIn("picker-account")).toBe("Signed in as ada@example.edu Sign out");
+    await user.click(h.clickable(h.surface("picker-account")!, "Sign out"));
+    expect(leaving.count).toBe(1);
   })}
 {/snippet}
 

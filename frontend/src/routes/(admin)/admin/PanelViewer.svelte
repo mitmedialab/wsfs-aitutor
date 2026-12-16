@@ -1,67 +1,21 @@
 <!--
   @component
-  A searchable list of the admin panels this person is offered, and the one
-  chosen, mounted below it.
+  The admin panels this person is offered, listed under their headings
+  (`catalogue.ts`), and the one chosen, mounted beside the list with its title
+  and what it does.
 
-  The first choice comes from the address (`?panel=CreateCourse`). A panel
-  named there that this person is not offered is not shown. Each panel is
-  mounted with `addHistory` in its context, where `getAddHistory()` finds it.
+  The first choice comes from the address (`?panel=StarterFiles`), and each
+  choice is written back there, so a panel can be linked to. A panel named
+  there that this person is not offered is not shown. Each panel is mounted
+  with `addHistory` in its context, where `getAddHistory()` finds it.
 -->
 <script lang="ts">
-  import { mount, unmount, untrack, type Component } from "svelte";
-  import {
-    addHistory as addHistoryContext,
-    type AddHistory,
-    addHistoryContextKey,
-  } from ".";
-  import GetCourses from "./panels/GetCourses.svelte";
-  import CreateCourseEvent from "./panels/CreateCourseEvent.svelte";
-  import CourseEventSlug from "./panels/CourseEventSlug.svelte";
-  import CreateCourse from "./panels/CreateCourse.svelte";
-  import AssociateCourseEventToCourseEvent from "./panels/AssociateCourseEventToCourseEvent.svelte";
-  import CourseConnectionGraph from "./panels/CourseConnectionGraph.svelte";
-  import GetCourseEventAssociations from "./panels/GetCourseEventAssociations.svelte";
-  import CreateUser from "./panels/CreateUser.svelte";
-  import EnrollUser from "./panels/EnrollUser.svelte";
-  import EncodeDecode from "./panels/EncodeDecode.svelte";
-  import BatchCreateEnrollUsers from "./panels/BatchCreateEnrollUsers.svelte";
-  import UpdateWorkspaceConfig from "./panels/UpdateWorkspaceConfig.svelte";
+  import { mount, unmount, type Component } from "svelte";
+  import { replaceState } from "$app/navigation";
   import { page } from "$app/state";
-  import CourseEventBlock from "./panels/CourseEventBlock.svelte";
-  import UpdateCourseEventDescription from "./panels/UpdateCourseEventDescription.svelte";
-  import UpdateCourseEventDetails from "./panels/UpdateCourseEventDetails.svelte";
-  import BatchCourseEventBlock from "./panels/BatchCourseEventBlock.svelte";
-  import StarterFiles from "./panels/StarterFiles.svelte";
-  import CourseEventSetup from "./panels/CourseEventSetup.svelte";
-  import CloneCourseEvent from "./panels/CloneCourseEvent.svelte";
-  import AgentTokens from "./panels/AgentTokens.svelte";
-  import SearchSelect from "./panels/utils/SearchSelect.svelte";
+  import { addHistory as addHistoryContext, type AddHistory, addHistoryContextKey } from ".";
+  import { PANELS, grouped, type PanelName } from "./catalogue";
   import { offered } from "./offered";
-  import LtiSetup from "./panels/LtiSetup.svelte";
-
-  const components: Record<string, Component<any, any, string>> = {
-    CourseEventSetup,
-    AssociateCourseEventToCourseEvent,
-    CourseConnectionGraph,
-    BatchCreateEnrollUsers,
-    CourseEventBlock,
-    BatchCourseEventBlock,
-    CourseEventSlug,
-    CreateCourse,
-    CreateCourseEvent,
-    CloneCourseEvent,
-    CreateUser,
-    EncodeDecode,
-    EnrollUser,
-    GetCourseEventAssociations,
-    GetCourses,
-    UpdateCourseEventDescription,
-    UpdateCourseEventDetails,
-    UpdateWorkspaceConfig,
-    StarterFiles,
-    AgentTokens,
-    LtiSetup,
-  };
 
   interface Props {
     /** Where each panel reports what it did: the History pane. */
@@ -72,7 +26,7 @@
 
   let { addHistory, platformAdmin }: Props = $props();
 
-  const names = $derived(offered(Object.keys(components), platformAdmin));
+  const names = $derived(offered(Object.keys(PANELS) as PanelName[], platformAdmin));
 
   addHistoryContext.value = addHistory;
 
@@ -81,8 +35,15 @@
   let selected: string | null = $state(page.url.searchParams.get("panel"));
 
   /** A panel named in the address but not offered is not shown. */
-  const shown = (name: string | null): name is string =>
-    name !== null && names.includes(name) && name in components;
+  const shown = (name: string | null): name is PanelName =>
+    name !== null && (names as string[]).includes(name);
+
+  const choose = (name: PanelName) => {
+    selected = name;
+    const url = new URL(page.url);
+    url.searchParams.set("panel", name);
+    replaceState(url, {});
+  };
 
   let previousSelected: string | null = null;
 
@@ -91,7 +52,9 @@
   $effect(() => {
     if (shown(selected) && container && previousSelected != selected) {
       if (current) unmount(current);
-      current = mount(components[selected], {
+      // Each panel takes no props: what it needs comes through the context.
+      const panel: Component<any, any, string> = PANELS[selected].component;
+      current = mount(panel, {
         target: container,
         context: new Map([[addHistoryContextKey, addHistory]]),
       });
@@ -100,15 +63,50 @@
   });
 </script>
 
-<div class="h-full w-full flex flex-col font-normal">
-  <div class="p-4">
-    <SearchSelect
-      value={selected ?? ""}
-      onchange={(key) => (selected = key)}
-      placeholder="Search panels"
-      label="Panel"
-      options={names.map((key) => ({ value: key, label: key }))}
-    />
+<div class="flex h-full min-h-0">
+  <nav aria-label="Panels" class="border-base-300 w-60 shrink-0 overflow-y-auto border-r py-2">
+    {#each grouped(names) as { group, names: inGroup } (group)}
+      <h3 class="text-base-content/60 px-4 pt-3 pb-1 text-xs font-semibold tracking-wide uppercase">
+        {group}
+      </h3>
+      <ul class="menu w-full px-2 py-0">
+        {#each inGroup as name (name)}
+          <li>
+            <button
+              type="button"
+              class:menu-active={selected === name}
+              aria-current={selected === name ? "true" : undefined}
+              data-panel={name}
+              onclick={() => choose(name)}
+            >
+              {PANELS[name].title}
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/each}
+  </nav>
+
+  <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+    {#if shown(selected)}
+      <header class="border-base-300 shrink-0 border-b px-4 py-3" data-region="panel-heading">
+        <h2 class="text-lg font-semibold">{PANELS[selected].title}</h2>
+        <p class="text-base-content/70 text-sm">{PANELS[selected].about}</p>
+      </header>
+    {:else}
+      <div class="text-base-content/80 max-w-prose space-y-2 p-6 text-sm" data-region="no-panel">
+        <p>Choose what to do from the list.</p>
+        {#if (names as string[]).includes("CourseEventSetup")}
+          <p>
+            To get a piece of coursework ready for students, start with
+            <button type="button" class="link link-primary" onclick={() => choose("CourseEventSetup")}>
+              Set up an activity</button
+            >.
+          </p>
+        {/if}
+        <p>What each panel answers is kept in History, until you clear it.</p>
+      </div>
+    {/if}
+    <div bind:this={container} class="min-h-0 flex-grow overflow-y-auto"></div>
   </div>
-  <div bind:this={container} class="flex-grow"></div>
 </div>

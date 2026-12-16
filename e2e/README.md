@@ -88,7 +88,10 @@ with `SHARED=1` everyone after the first follows the first person's share link.
 
 `browser/login.mjs` is the sign-in page of a development backend: it lists
 the seeded people and has no password field; one click signs in as the seeded
-admin; any other email signs in too and lands where `?route=` said.
+admin; any other email signs in too and lands where `?route=` said, and the
+workspace's account menu names them. A sign-in that names nowhere lands on the
+courses; the site root then says who is signed in, offers the admin page to an
+admin, and signs out.
 
 ```bash
 node e2e/browser/login.mjs
@@ -101,7 +104,7 @@ only the course and activity panels, sees only their course, and is refused
 the other course's activities. An activity dated next week is open to them and
 waits for students. They can follow a student's share link in an activity that
 isn't peer-to-peer, and a classmate following the same link is turned away.
-The student gets no admin page. Somebody on the staff of both courses has both
+The student gets no admin page, and is told who it is for. Somebody on the staff of both courses has both
 in their course picker. Opened without an activity, the workspace page lists
 the instructor's two courses, with their role in each and "Manage" only where
 they teach, and its activity link opens the workspace.

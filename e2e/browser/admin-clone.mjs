@@ -40,15 +40,19 @@ try {
     `${APP}/backend/dev/session?email=${encodeURIComponent("admin@example.edu")}&route=${encodeURIComponent("/admin?panel=CloneCourseEvent")}`,
     { waitUntil: "domcontentloaded", timeout: 90_000 },
   );
-  const panel = page.locator("section").first();
+  const panel = page.getByRole("region", { name: "Panels" });
   const boxes = panel.getByRole("combobox");
-  await boxes.nth(1).waitFor({ timeout: 60_000 });
-  check("the panel is listed and opens", (await boxes.nth(0).inputValue()) === "CloneCourseEvent");
+  await boxes.nth(0).waitFor({ timeout: 60_000 });
+  check(
+    "the panel is listed and opens",
+    (await panel.locator('[data-panel="CloneCourseEvent"][aria-current="true"]').count()) === 1 &&
+      (await panel.locator('[data-region="panel-heading"] h2').textContent())?.trim() === "Copy an activity",
+  );
 
-  await pick(page, boxes.nth(1), "Intro to Programming");
-  await boxes.nth(2).waitFor({ timeout: 30_000 });
-  await boxes.nth(2).click();
-  await boxes.nth(2).fill("hello PYTHON");
+  await pick(page, boxes.nth(0), "Intro to Programming");
+  await boxes.nth(1).waitFor({ timeout: 30_000 });
+  await boxes.nth(1).click();
+  await boxes.nth(1).fill("hello PYTHON");
   const narrowed = await shownOptions(page);
   check(
     "typing narrows the course events",
@@ -89,13 +93,13 @@ try {
 
   // into a course chosen explicitly (the same one, under another name)
   await page.reload({ waitUntil: "domcontentloaded" });
-  await boxes.nth(1).waitFor({ timeout: 60_000 });
-  await pick(page, boxes.nth(1), "Intro to Programming");
-  await boxes.nth(2).waitFor({ timeout: 30_000 });
-  await pick(page, boxes.nth(2), "Week 1: Hello, C++");
+  await boxes.nth(0).waitFor({ timeout: 60_000 });
+  await pick(page, boxes.nth(0), "Intro to Programming");
+  await boxes.nth(1).waitFor({ timeout: 30_000 });
+  await pick(page, boxes.nth(1), "Week 1: Hello, C++");
   await panel.getByLabel("Into another course").check();
-  await boxes.nth(3).waitFor({ timeout: 30_000 });
-  await pick(page, boxes.nth(3), "Intro to Programming");
+  await boxes.nth(2).waitFor({ timeout: 30_000 });
+  await pick(page, boxes.nth(2), "Intro to Programming");
   const cppName = `Week 1: Hello, C++ (copy ${stamp})`;
   await nameInput.fill(cppName);
   const n2 = (await history()).length;
