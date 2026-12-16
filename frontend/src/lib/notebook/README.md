@@ -5,6 +5,10 @@
 | File | What it is |
 |---|---|
 | `model.ts` | `NotebookText`: the notebook as its own JSON text in the file's shared `Y.Text`, in Jupyter's format and layout -- read on every change, a cell's typing written as the keystrokes, everything else a field at a time, conflicts settled the same way on every client. Read its header. |
+| `nbformat.ts` | Jupyter's format as `model.ts` reads and writes it: a `Cell`, what is text (`NOTEBOOK`), a source as Jupyter's lines and written back in the layout they have, a new notebook and a new cell. |
+| `judge.ts` | `notebookJudge`: the rules settling deletes by -- the plain JSON rules, and what a list of cells can take that a hand-written list cannot. |
+| `repairs.ts` | What is written when deleting is not enough: commas put back, a damaged cell or the whole list written out again, missing fields filled in. |
+| `damage.ts` | What text that does not parse still says: where the cells are by layout, a damaged cell's lines, the cells a broken list still holds. |
 | `outputs.ts` | What a run leaves in the file: pictures, and text past 16 KB, go to the workspace's blob store and the output keeps a reference (`inlined` puts them back, exactly). Read its header. |
 | `NotebookView.svelte` | The cells, each a text area kept in step with the file at once; outputs; Run (Shift+Enter). |
 | `index.ts` | `isNotebook`: decided by name, as a board is. |
