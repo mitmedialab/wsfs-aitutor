@@ -26,6 +26,7 @@ export type { CourseEventEntry } from './models/CourseEventEntry';
 export type { Create } from './models/Create';
 export type { Delete } from './models/Delete';
 export type { DesmosAvailable } from './models/DesmosAvailable';
+export type { DevelopmentSignIn } from './models/DevelopmentSignIn';
 export type { DocumentShown } from './models/DocumentShown';
 export type { Entry_Input } from './models/Entry_Input';
 export type { Event } from './models/Event';
@@ -100,6 +101,7 @@ export type { routes__workspace__endpoints__ShareWorkspace__Request } from './mo
 export type { routes__workspace__endpoints__Subscribed__Response } from './models/routes__workspace__endpoints__Subscribed__Response';
 export type { routes__workspace__endpoints__SubscribeToWorkspace__Request } from './models/routes__workspace__endpoints__SubscribeToWorkspace__Request';
 export type { routes__workspace__endpoints__SubscribeToWorkspace__Response } from './models/routes__workspace__endpoints__SubscribeToWorkspace__Response';
+export type { SeededPerson } from './models/SeededPerson';
 export type { Seen } from './models/Seen';
 export type { Seen_ } from './models/Seen_';
 export type { SetConfigRequest } from './models/SetConfigRequest';

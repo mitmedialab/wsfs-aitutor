@@ -38,12 +38,11 @@ both sides are up, open <http://localhost:5173/login>. That one address is the
 whole app: the frontend's dev server passes `/backend` through to the API on
 port 8001.
 
-**Signing in.** On a fresh clone no sign-in provider is configured, so the
-page shows only the small form at the bottom. Type one of the seeded emails,
-tick **Dev Mode** and press **Sign in as Admin**. Despite the button's name,
-you are signed in as whoever you typed. The password is ignored. This form
-works only while `ENVIRONMENT=development`; anywhere else the route behind it
-doesn't exist.
+**Signing in.** On a fresh clone no sign-in provider is configured. In
+development the page lists the seeded people below: click one to be signed in
+as them, or type any other email (it becomes a new user). There is no password.
+Only a backend with `ENVIRONMENT=development` offers this; anywhere else the
+page shows only the configured providers.
 
 | Email                  | Who                                                                               |
 | ---------------------- | --------------------------------------------------------------------------------- |

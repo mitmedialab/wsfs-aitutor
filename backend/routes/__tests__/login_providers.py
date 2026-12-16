@@ -28,7 +28,7 @@ async def test_nothing_is_offered_without_credentials(
     response = await test_client.get(providers_endpoint)
 
     assert response.status_code == status.HTTP_200_OK
-    assert response.json() == {"providers": []}
+    assert response.json() == {"providers": [], "development": None}
     assert (await test_client.get("/login/oidc?route=")).status_code == 404
 
 
@@ -47,8 +47,31 @@ async def test_each_configured_provider_is_offered_with_its_label(
         "providers": [
             {"path": "oidc", "label": "Sign in with Example SSO"},
             {"path": "github", "label": "Sign in with GitHub"},
-        ]
+        ],
+        "development": None,
     }
+
+
+async def test_development_sign_in_is_offered_only_in_development(
+    test_client: TestClient, monkeypatch: MonkeyPatch
+):
+    """Signing in as anybody, with no password, is a development convenience.
+    Anywhere else the page must not even show the form: `/dev` isn't mounted
+    there, and a form that can't work only confuses."""
+    import mode
+    from dev import USER_ROLES
+
+    assert (await test_client.get(providers_endpoint)).json()["development"] is None
+
+    monkeypatch.setattr(mode, "dev_mode", True)
+    offered = (await test_client.get(providers_endpoint)).json()["development"]
+
+    assert [person["email"] for person in offered["people"]] == list(USER_ROLES)
+    assert offered["people"][0] == {
+        "email": "admin@example.edu",
+        "about": "Platform admin, and instructor in Intro to Programming",
+    }
+    assert offered["people"][1]["about"] == "Student in Intro to Programming"
 
 
 def test_a_deployment_must_bring_its_own_signing_key(monkeypatch: MonkeyPatch):
