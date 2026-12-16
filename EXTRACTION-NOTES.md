@@ -462,9 +462,16 @@ here too.
   as they were.
 - **Long frontend files are split.** `Workspace.svelte`, `FileView.svelte` and
   `FileTree.svelte` are split into single-job modules under `lib/workspace/`
-  (listed in its README); their old paths re-export what they exported, and
-  behaviour is unchanged. Still long: `notebook/model.ts`,
-  `whiteboard/text-records.ts`, `wsfs/workspace.ts` and `json/document.ts`.
+  (listed in its README); `json/document.ts` into `paths`, `rebase`,
+  `format-judge`, `list-repairs` and `plain`; `whiteboard/text-records.ts` into
+  `board-file`, `edits` and `settling`; `notebook/model.ts` into `nbformat`,
+  `judge`, `repairs` and `damage`. Each old path re-exports what it exported,
+  and behaviour is unchanged; the whiteboard's copy of json's `splice` is gone.
+  Still long: `wsfs/workspace.ts`. Mutation checks during the split found two
+  gaps in tests that were already there: nothing fails if the board's reader
+  stops checking the commas between records (`byLines`), or if the notebook
+  stops ending the file with a newline after cells it takes back from past
+  the closing brace (`restoreCells`).
 
 ## Roles belong to a course
 
