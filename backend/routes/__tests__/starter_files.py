@@ -19,6 +19,7 @@ from database.models.file_system import StarterFile, StarterFileMetaData, Starte
 from database.sqlmodel_utils.management import create_tables_for_models
 from routes.__tests__.roles import course_with_events, someone
 from routes.__tests__.roles import tables as role_tables
+from routes.workspace import starter_files
 from utils.base58 import encode_uuid
 from wsfs import models as wsfs
 from wsfs import place as placing
@@ -27,6 +28,18 @@ from wsfs.minted import mint
 from wsfs.tree import Node
 
 PAST = -1
+
+
+@pytest.fixture(autouse=True)
+def warming(monkeypatch: pytest.MonkeyPatch) -> list[UUID]:
+    """The files placement asked to have their rooms filled.
+
+    Recorded rather than filled: a room filled in the background outlives the
+    test that started it, and other tests count every room there is.
+    """
+    asked: list[UUID] = []
+    monkeypatch.setattr(starter_files, "warm_later", lambda _backend, entries: asked.extend(entries))
+    return asked
 
 
 async def _activity(session: TestSession, *, peer_to_peer: bool = False) -> tuple[Course, CourseEvent]:
@@ -97,7 +110,7 @@ def _seen(node: Node) -> dict[str, str | None]:
 
 
 async def test_a_new_workspace_gets_every_starter_file_folders_included(
-    test_client: TestClient, test_session: TestSession
+    test_client: TestClient, test_session: TestSession, warming: list[UUID]
 ):
     course, event = await _activity(test_session)
     _, admin = await someone(test_session, (course, "instructor"))
@@ -116,6 +129,8 @@ async def test_a_new_workspace_gets_every_starter_file_folders_included(
         {"path": "notes.md", "metadata": None},
         {"path": "week1/hello.py", "metadata": None},
     ], "paths and headers only: the text is already in the workspace"
+    held = await _tree(UUID(opened["raw_workspace_id"]))
+    assert sorted(warming) == sorted([held["notes.md"].id, held["week1/hello.py"].id])
 
 
 async def test_a_starter_file_an_admin_adds_later_reaches_existing_workspaces_on_their_next_open(

@@ -6,6 +6,7 @@ leave exactly what running it once did.
 
 from uuid import UUID
 
+from pytest import MonkeyPatch
 from sqlmodel import col, func, select
 
 from conftest import TestClient, TestSession
@@ -20,6 +21,7 @@ from database.sqlmodel_utils.management import create_tables_for_models
 from dev import PYTHON_STARTER, populate_for_development
 from routes.__tests__.roles import tables as role_tables
 from routes.auth import create_access_token
+from routes.workspace import starter_files
 from wsfs import models as wsfs
 from wsfs import place as placing
 from wsfs.backend import get_backend
@@ -74,11 +76,13 @@ async def test_seeded_activities_can_be_shared_between_students(test_session: Te
 
 
 async def test_a_seeded_workspace_gets_its_starter_file_on_its_owners_first_open(
-    test_session: TestSession, test_client: TestClient
+    test_session: TestSession, test_client: TestClient, monkeypatch: MonkeyPatch
 ):
     """The seed makes workspaces with no files in them. The server gives a
     workspace its starter files when its owner opens it, seeded or not, so
     the quick start's `main.py` is there."""
+    # No room filled in the background, to outlive this test.
+    monkeypatch.setattr(starter_files, "warm_later", lambda *_: None)
     await create_tables_for_models(test_session, *SEEDED, StarterFileMetaData, StarterFilePlacement, *wsfs.TABLES)
     await role_tables(test_session)
     await populate_for_development()
