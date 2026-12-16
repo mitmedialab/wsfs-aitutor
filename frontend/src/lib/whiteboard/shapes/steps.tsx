@@ -19,6 +19,7 @@ import { MARK, type Verdict } from "../mathcheck";
 import { added, moved, readSteps, removed, stepsJson, typed, verdicts, type Step } from "../steps";
 import { MergedInput } from "./merged-input";
 
+/** Worked steps on a board: `steps` is keyed by id and read by `readSteps` (`steps.ts`). */
 export type StepsShape = TLBaseShape<"steps", { w: number; h: number; color: string; steps: unknown }>;
 
 const TONE: Record<Verdict["mark"], string> = {
@@ -216,6 +217,7 @@ function StepsView({ shape }: { shape: StepsShape }) {
   );
 }
 
+/** tldraw's definition of the `steps` shape. */
 export class StepsShapeUtil extends BaseBoxShapeUtil<StepsShape> {
   static override type = "steps" as const;
   static override props: RecordProps<StepsShape> = {

@@ -27,6 +27,7 @@ import { ASSET, digestIn, objectUrlFor, type AssetHost } from "./assets";
 import { describeSteps, readSteps, stepsAfter, stepsJson, type StepLine } from "./steps";
 import { describeLine, intervalsJson, itemsAfter, pointsJson, readLine, type LineInterval, type LinePoint } from "./numberline";
 
+/** The `meta` a shape the tutor made carries, so it can be told apart and taken back. */
 export const TUTOR = { by: "tutor" } as const;
 
 const COLORS = [
@@ -43,9 +44,11 @@ const colorOf = (asked: string | undefined, fallback: TLDefaultColorStyle) =>
 
 const round = (n: number) => Math.round(n);
 
+/** The board as the tutor reads it ({@link summarize}). */
 export type Summary = {
   /** What the person currently has on screen, in board coordinates. */
   viewport: { x: number; y: number; w: number; h: number };
+  /** One short entry per shape, top to bottom, then left to right: its id, kind, place and what it says. */
   items: Record<string, unknown>[];
 };
 
@@ -143,6 +146,7 @@ export async function picture(editor: Editor, longest = 1568): Promise<Blob | un
 
 const GAP = 40;
 
+/** Where a new item goes: at `x`, `y`; or beside the shape `near`; or, with neither, in empty space beside what is on screen. */
 export type Placement = {
   x?: number;
   y?: number;
@@ -223,6 +227,7 @@ function reveal(editor: Editor, boxes: Box[]) {
 // -- changing --------------------------------------------------------------------
 
 
+/** One thing the tutor puts on a board, of one `kind`; only the fields its kind uses are read. */
 export type Item = Placement & {
   kind: "text" | "note" | "math" | "desmos" | "image" | "rect" | "ellipse" | "arrow" | "steps" | "numberline";
   /** Worked steps */
@@ -253,6 +258,7 @@ export type Item = Placement & {
   state?: unknown;
 };
 
+/** A shape {@link add} made: its id, so the tutor can change it later, and where it went. */
 export type Made = { id: string; kind: string; x: number; y: number; w: number; h: number };
 
 const imageSize = (url: string) =>
@@ -263,6 +269,11 @@ const imageSize = (url: string) =>
     image.src = url;
   });
 
+/**
+ * Put new things on the board, each placed by its {@link Placement}, as one
+ * step a person can undo. An image is looked up in the workspace's store by
+ * its sha256.
+ */
 export async function add(
   editor: Editor,
   assets: AssetHost,
@@ -468,6 +479,7 @@ export async function add(
   return made;
 }
 
+/** A change to one shape, by id: only the fields given change. */
 export type Update = {
   id: string;
   text?: string;
@@ -489,6 +501,7 @@ export type Update = {
   title?: string;
 };
 
+/** Change shapes, as one step a person can undo. The ids that were not on the board. */
 export function update(editor: Editor, changes: Update[]): string[] {
   editor.markHistoryStoppingPoint("tutor changes the board");
   const missing: string[] = [];
@@ -534,6 +547,7 @@ export function update(editor: Editor, changes: Update[]): string[] {
   return missing;
 }
 
+/** Take shapes off the board, as one step a person can undo. The ids that were already gone. */
 export function remove(editor: Editor, ids: string[]): string[] {
   editor.markHistoryStoppingPoint("tutor removes from the board");
   const present = ids.filter((id) => editor.getShape(id as TLShapeId));

@@ -28,6 +28,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { loadDesmos } from "../desmos";
 
+/** A live Desmos graph on a board: `state` is Desmos's own saved state, whole. */
 export type DesmosShape = TLBaseShape<
   "desmos",
   { w: number; h: number; state: any; title: string }
@@ -37,6 +38,7 @@ export type DesmosShape = TLBaseShape<
  *  picture of one rather than a stale thumbnail. */
 const live = new Map<string, any>();
 
+/** A fresh PNG data URL of a graph on screen, at `w` by `h`; `undefined` when it is not on screen. */
 export async function pictureOf(shapeId: string, w: number, h: number) {
   const calculator = live.get(shapeId);
   if (!calculator) return undefined;
@@ -277,6 +279,7 @@ function DesmosView({ shape }: { shape: DesmosShape }) {
   );
 }
 
+/** tldraw's definition of the `desmos` shape: double-click to edit the graph. */
 export class DesmosShapeUtil extends BaseBoxShapeUtil<DesmosShape> {
   static override type = "desmos" as const;
   static override props: RecordProps<DesmosShape> = {

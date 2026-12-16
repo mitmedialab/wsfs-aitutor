@@ -64,6 +64,7 @@ const RELATIONS: Record<string, Relation> = {
   "=": "=", "<": "<", ">": ">", lt: "<", gt: ">", le: "≤", leq: "≤", leqslant: "≤", ge: "≥", geq: "≥", geqslant: "≥",
   "≤": "≤", "≥": "≥",
 };
+/** How a line's sides compare. `\le`, `\leq`, `<=` and the rest are read as these. */
 export type Relation = "=" | "<" | ">" | "≤" | "≥";
 
 type Token =
@@ -478,8 +479,14 @@ export type Line = {
   alternatives: { parts: Expr[]; relations: Relation[] }[];
 };
 
+/** A line of LaTeX, read; or why it could not be (`empty`, `can't read …`). */
 export type Read = { ok: true; line: Line } | { ok: false; why: string };
 
+/**
+ * Read one line of a worked step. A line starting with `=` continues the
+ * one before; `x = 2, x = 3` and `x = 2 or x = 3` are alternatives. See the
+ * `readLine` tests below for what is read.
+ */
 export const readLine = (latex: string): Read => {
   try {
     let tokens = tokenize(latex);
@@ -516,6 +523,7 @@ export const readLine = (latex: string): Read => {
 
 // ── comparing ────────────────────────────────────────────────────────────────
 
+/** What {@link checkStep} makes of a line, given the one before it. */
 export type Verdict = {
   /** ok ✓, wrong ✗, warn ⚠ (follows, but not equivalent), unknown ?, given: a first line, nothing to check it against */
   mark: "ok" | "wrong" | "warn" | "unknown" | "given";
@@ -887,6 +895,7 @@ export const checkSteps = (lines: string[]): (Verdict | undefined)[] => {
   });
 };
 
+/** Each verdict's mark, as a step shows it. */
 export const MARK = { ok: "✓", wrong: "✗", warn: "⚠", unknown: "?", given: "" } as const;
 
 // ── tests ────────────────────────────────────────────────────────────────────

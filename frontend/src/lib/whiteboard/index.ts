@@ -1,6 +1,7 @@
 /**
  * Whiteboards for wsfs: a `.board` file opens as a tldraw board, with live
- * Desmos graphs and typeset math, shared through Liveblocks.
+ * Desmos graphs and typeset math, shared through the file's room like any
+ * other file (`text-records.ts`).
  *
  * Only light things are exported statically. The whiteboard itself (tldraw,
  * React) is loaded by `BoardView` the first time a board opens.

@@ -34,6 +34,11 @@
 
 import { checkSteps, MARK, type Verdict } from "./mathcheck";
 
+/**
+ * One line of worked steps, as read: `text` is its LaTeX and `why` its
+ * reason, both typed into by anybody; `index` orders the lines (see
+ * {@link indexBetween}).
+ */
 export type Step = { id: string; index: string; text: string; why: string };
 
 /** The props' `steps` as written: id -> step. */
@@ -92,6 +97,7 @@ export const readSteps = (raw: unknown): Step[] => {
   return out.sort((a, b) => (a.index < b.index ? -1 : a.index > b.index ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 };
 
+/** A short random id for a new step. */
 export const newStepId = () => Math.random().toString(36).slice(2, 8);
 
 /** An index between two steps' (either may be missing: the ends). Never throws. */

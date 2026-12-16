@@ -20,8 +20,8 @@
 A board is a text file. It lives in the file's ordinary room, so the server
 keeps it and stores its versions like any other file, History restores it,
 and its text can be shown beside the drawing (the `{}` button) and edited
-there. The design is `json-dual-editing-design.md`'s, with tldraw as the
-structured editor.
+there. The design is the JSON tree's (`lib/json`), with tldraw in the
+tree's place.
 
 Conflicts are settled by the rules every JSON document here shares
 (`lib/json/settle.ts`): merge as deep as both sides agree, and below that

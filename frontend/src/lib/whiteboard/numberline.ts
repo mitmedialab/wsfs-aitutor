@@ -18,17 +18,23 @@
  * point's label is under `text`, so two people typing into it keep both.
  * Read forgivingly; the validator takes any JSON here.
  */
+/** A point on the line, as {@link readLine} reads it: open (○) is not included, closed (•) is. */
 export type Point = { id: string; x: number; open: boolean; label: string };
+/** An interval, `from` ≤ `to`; a `null` end runs off the line. An open end is not included. */
 export type Interval = { id: string; from: number | null; to: number | null; fromOpen: boolean; toOpen: boolean };
+/** A number line as it is drawn: its range and spacing, its variable, and its points and intervals in order along it. */
 export type Line = { min: number; max: number; step: number; variable: string; points: Point[]; intervals: Interval[] };
 
+/** A shape's `points` prop: each point by id, its label under `text`. */
 export type PointsJson = Record<string, { x: number; open: boolean; text: string }>;
+/** A shape's `intervals` prop: each interval by id. */
 export type IntervalsJson = Record<string, { from: number | null; to: number | null; fromOpen: boolean; toOpen: boolean }>;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 
+/** A short random id for a new point or interval. */
 export const newItemId = () => Math.random().toString(36).slice(2, 8);
 
 /** The line's range and spacing, made sensible whatever the props say. */
@@ -37,11 +43,17 @@ export const range = (props: { min?: unknown; max?: unknown; step?: unknown }) =
   let max = finite(props.max) ? props.max : 5;
   if (max <= min) [min, max] = max < min ? [max, min] : [min, min + 10];
   let step = finite(props.step) && props.step > 0 ? props.step : 1;
-  // Never so many ticks the line is a smear.
+  // Never so many ticks the line is a smear (`range`'s `Sensible` test).
   while ((max - min) / step > 60) step *= 2;
   return { min, max, step };
 };
 
+/**
+ * A shape's props as the line it draws: what is gone or cannot be placed is
+ * left out, an interval whose ends were dragged past each other is turned
+ * the right way round, and everything is sorted along the line. Never
+ * throws.
+ */
 export const readLine = (props: Record<string, unknown>): Line => {
   const points: Point[] = [];
   for (const [id, one] of Object.entries(isObject(props.points) ? props.points : {})) {
@@ -109,12 +121,15 @@ export const changedItem = <T extends Record<string, unknown>>(raw: unknown, id:
   if (!isObject(one)) return all;
   return { ...all, [id]: { ...one, ...change } };
 };
+/** `raw` with the item `id` set to `value`, added if it is new. */
 export const withItem = <T extends Record<string, unknown>>(raw: unknown, id: string, value: T[string]): T =>
   ({ ...((isObject(raw) ? raw : {}) as T), [id]: value });
 /** Taken out by a flag, `"gone": true`, as a removed step is -- see `removed` in `steps.ts`. */
 export const withoutItem = <T extends Record<string, unknown>>(raw: unknown, id: string): T => changedItem<T>(raw, id, { gone: true } as never);
 
+/** A point as the tutor gives one: with the `id` of one already there to change it, without to add one. */
 export type LinePoint = { id?: string; x: number; open?: boolean; label?: string };
+/** An interval as the tutor gives one: with the `id` of one already there to change it, without to add one. */
 export type LineInterval = { id?: string; from: number | null; to: number | null; fromOpen?: boolean; toOpen?: boolean };
 
 /** Points or intervals changed to the tutor's list: kept by id, new ones added, the rest marked gone. */
@@ -150,3 +165,87 @@ export const describeLine = (line: Line) => ({
     reads: `${inequality(one, line.variable)}  ${notation(one)}`,
   })),
 });
+
+// ── tests ────────────────────────────────────────────────────────────────────
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+
+declare namespace range {
+  /** any props give a line that can be drawn: the right way round, a positive step, and no more than 60 ticks */
+  export type Sensible = Table<
+    typeof range,
+    [
+      [args: [props: { min: -5; max: 5; step: 1 }], expected: { min: -5; max: 5; step: 1 }],
+      [args: [props: {}], expected: { min: -5; max: 5; step: 1 }],
+      [args: [props: { min: 3; max: -2 }], expected: { min: -2; max: 3; step: 1 }],
+      [args: [props: { min: 2; max: 2 }], expected: { min: 2; max: 12; step: 1 }],
+      [args: [props: { min: 0; max: 10; step: -1 }], expected: { min: 0; max: 10; step: 1 }],
+      /** 1000 ticks would be a smear: the step doubles until there are 60 or fewer */
+      [args: [props: { min: 0; max: 1000; step: 1 }], expected: { min: 0; max: 1000; step: 32 }],
+    ]
+  >;
+}
+
+declare namespace readLine {
+  /** removed items and points with nowhere to be are left out; the rest are sorted along the line */
+  export type Forgiving = Expect<
+    Invoke<
+      typeof readLine,
+      [
+        props: {
+          variable: "xy";
+          points: {
+            p2: { x: 3; open: true; text: "boundary" };
+            p1: { x: -1; open: false; text: 7 };
+            gone: { x: 0; gone: true };
+            nowhere: { x: "far" };
+          };
+          intervals: { i1: { from: 2; to: null; fromOpen: true } };
+        },
+      ]
+    >,
+    "=",
+    {
+      min: -5;
+      max: 5;
+      step: 1;
+      variable: "x";
+      points: [{ id: "p1"; x: -1; open: false; label: "" }, { id: "p2"; x: 3; open: true; label: "boundary" }];
+      intervals: [{ id: "i1"; from: 2; to: null; fromOpen: true; toOpen: false }];
+    }
+  >;
+
+  /** an interval whose ends were dragged past each other is the same interval, the right way round */
+  export type EndsPastEachOther = Expect<
+    Invoke<typeof readLine, [props: { variable: "t"; intervals: { i: { from: 5; to: -2; fromOpen: true; toOpen: false } } }]>,
+    "matches",
+    { variable: "t"; intervals: [{ id: "i"; from: -2; to: 5; fromOpen: false; toOpen: true }] }
+  >;
+}
+
+declare namespace inequality {
+  /** an interval said as an inequality, with a true minus sign */
+  export type Said = Table<
+    typeof inequality,
+    [
+      [args: [one: { id: "i"; from: -2; to: 5; fromOpen: false; toOpen: true }], expected: "−2 ≤ x < 5"],
+      [args: [one: { id: "i"; from: null; to: 3; fromOpen: false; toOpen: true }], expected: "x < 3"],
+      [args: [one: { id: "i"; from: -1; to: null; fromOpen: false; toOpen: false }, variable: "t"], expected: "t ≥ −1"],
+      [args: [one: { id: "i"; from: null; to: null; fromOpen: false; toOpen: false }], expected: "all real x"],
+      [args: [one: { id: "i"; from: 3; to: 3; fromOpen: false; toOpen: false }], expected: "x = 3"],
+      /** a single point with an open end holds nothing */
+      [args: [one: { id: "i"; from: 3; to: 3; fromOpen: true; toOpen: false }], expected: "nothing"],
+    ]
+  >;
+}
+
+declare namespace notation {
+  /** an interval in interval notation: an end off the line is always open */
+  export type Written = Table<
+    typeof notation,
+    [
+      [args: [one: { id: "i"; from: -2; to: 5; fromOpen: false; toOpen: true }], expected: "[−2, 5)"],
+      [args: [one: { id: "i"; from: null; to: 3; fromOpen: false; toOpen: false }], expected: "(−∞, 3]"],
+      [args: [one: { id: "i"; from: 0.5; to: null; fromOpen: true; toOpen: false }], expected: "(0.5, ∞)"],
+    ]
+  >;
+}

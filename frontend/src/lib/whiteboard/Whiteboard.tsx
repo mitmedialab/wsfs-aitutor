@@ -65,6 +65,7 @@ import { StepsShapeUtil } from "./shapes/steps";
 import { desmosAvailable, stateFrom } from "./desmos";
 import { stepsJson } from "./steps";
 
+/** The board's own shapes, beside tldraw's: a Desmos graph, typeset math, worked steps and a number line. */
 export const shapeUtils = [DesmosShapeUtil, MathShapeUtil, StepsShapeUtil, NumberLineShapeUtil];
 // -- the math tools --------------------------------------------------------------
 
@@ -243,6 +244,7 @@ function Toolbar() {
   );
 }
 
+/** What {@link mountBoard} draws a board from. */
 export type BoardOptions = {
   /** The board's records, read from and written to the file's shared text. */
   records: TextRecords<TLRecord>;
@@ -252,9 +254,13 @@ export type BoardOptions = {
    * board follows it (`mountBoard`'s `update`).
    */
   awareness?: Awareness;
+  /** Show the board without letting anybody change it. */
   readonly?: boolean;
+  /** Where pictures go and come from: the workspace's store. */
   assets: AssetHost;
+  /** Who this is, for the cursor others see. */
   user: { id: string; name: string };
+  /** The tldraw editor once it is made, and `undefined` when it goes (unmounted, or remounted after a crash). */
   onEditor: (editor: Editor | undefined) => void;
 };
 
@@ -475,6 +481,11 @@ function BoardOnText({
   );
 }
 
+/**
+ * Draw a board into `element`, with React, recovering by itself from
+ * tldraw's disposed-editor crash (`crash-recovery.tsx`). Returns how to
+ * change its options and how to take it down.
+ */
 export function mountBoard(element: HTMLElement, options: BoardOptions) {
   const root = createRoot(element);
   const render = (now: BoardOptions) =>

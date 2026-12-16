@@ -26,12 +26,15 @@ export const carried = (before: string, after: string, at: number) => {
 };
 
 type Props = Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "defaultValue"> & {
+  /** The text as the shape holds it now, others' typing included. */
   value: string;
+  /** Each keystroke here: the field's new text. */
   onValue: (value: string) => void;
   /** Enter, Escape and the like, after the field has kept them from tldraw. */
   onKey?: (event: React.KeyboardEvent<HTMLInputElement>) => void;
 };
 
+/** A text input whose caret stays put when other people's typing arrives (see the top of this file). */
 export function MergedInput({ value, onValue, onKey, ...rest }: Props) {
   const field = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {

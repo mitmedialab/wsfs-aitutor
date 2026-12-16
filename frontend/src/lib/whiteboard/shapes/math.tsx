@@ -20,6 +20,7 @@ import katex from "katex";
 import "katex/dist/katex.min.css";
 import { useLayoutEffect, useMemo, useRef } from "react";
 
+/** Typeset math on a board: `latex`, drawn by KaTeX at font `size`. */
 export type MathShape = TLBaseShape<
   "math",
   { w: number; h: number; latex: string; size: number; color: string }
@@ -118,6 +119,7 @@ function MathView({ shape }: { shape: MathShape }) {
   );
 }
 
+/** tldraw's definition of the `math` shape. */
 export class MathShapeUtil extends BaseBoxShapeUtil<MathShape> {
   static override type = "math" as const;
   static override props: RecordProps<MathShape> = {

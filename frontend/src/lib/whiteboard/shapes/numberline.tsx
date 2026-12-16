@@ -30,6 +30,7 @@ import {
 } from "../numberline";
 import { MergedInput } from "./merged-input";
 
+/** A number line on a board: `points` and `intervals` are keyed by id and read by `readLine` (`numberline.ts`). */
 export type NumberLineShape = TLBaseShape<
   "numberline",
   { w: number; h: number; color: string; min: number; max: number; step: number; variable: string; points: unknown; intervals: unknown }
@@ -327,6 +328,7 @@ function NumberLineView({ shape }: { shape: NumberLineShape }) {
   );
 }
 
+/** tldraw's definition of the `numberline` shape. */
 export class NumberLineShapeUtil extends BaseBoxShapeUtil<NumberLineShape> {
   static override type = "numberline" as const;
   static override props: RecordProps<NumberLineShape> = {

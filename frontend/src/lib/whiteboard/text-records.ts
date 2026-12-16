@@ -2,7 +2,7 @@
  * A whiteboard's records, kept as JSON TEXT in the file's own shared `Y.Text`.
  *
  * The board is a projection of the text, the way the structured JSON editor
- * is (`lib/json`, and `json-dual-editing-design.md`): tldraw is one more
+ * is (`lib/json`, starting at `json/parse.ts`): tldraw is one more
  * structured editor of the same document Monaco edits, and the text is the
  * only thing shared. That is what lets a board live in the file's ordinary
  * room -- kept by the server, stored as versions, restored from history --
@@ -70,6 +70,7 @@ import { conflictsIn, forksIn, looksLikeEntry, strandedIn, typedAfter, write, ty
 /** What a record must at least be: tldraw's records all have these. */
 export type Recordlike = { id: string; typeName: string };
 
+/** What somebody else's change did to the records: what {@link TextRecords.subscribe} hears. */
 export type Change<T> = {
   /** Records added or changed, as they now stand. */
   put: T[];
@@ -91,16 +92,21 @@ export type Reading = {
   held: string[];
 };
 
+/** What {@link TextRecords.write}'s callback writes through. */
 export type Writer<T> = {
   /** Add or replace a record, under its own id. */
   put: (record: T) => void;
+  /** Take a record out, with its comma. */
   delete: (id: string) => void;
+  /** Set the file's `"schema"`. */
   schema: (value: Json) => void;
 };
 
+/** How a {@link TextRecords} writes, and when it reads. */
 export type Options = {
   /** Called after every write, so the file gets stored. */
   wrote?: () => void;
+  /** Write nothing and settle nothing. */
   readonly?: boolean;
   /**
    * When to read what somebody else changed. Default: a microtask. The
@@ -123,6 +129,7 @@ export type Entry = {
   intact: boolean;
 };
 
+/** How well the scan of a board's text went: what a write can rely on. */
 export type Shape = {
   /** The whole file scanned without a problem at the top two levels. */
   clean: boolean;
@@ -646,6 +653,7 @@ export const BOARD: Policy = { text: (path, kind) => kind === "string" && path.a
  * -- which is what lets every removal take the comma BEFORE it (below).
  */
 export const FIRST = "document:document";
+/** Compares record ids in the order they are written: {@link FIRST}, then by id. */
 export const order = (a: string, b: string) =>
   a === b ? 0 : a === FIRST ? -1 : b === FIRST ? 1 : a < b ? -1 : 1;
 
@@ -951,7 +959,13 @@ type Look = {
 
 // ── the records ──────────────────────────────────────────────────────────────
 
+/**
+ * A board's records as its file's shared text (see the top of this file):
+ * read whenever the text changes, written only as edits of it. tldraw's
+ * store is kept in step with it by `bindStore` (`binding.ts`).
+ */
 export class TextRecords<T extends Recordlike> {
+  /** The file's shared text: the one truth. */
   readonly text: Y.Text;
   readonly options: Options;
   /** This board's own writes: read back by nobody, since it already knows them. */
