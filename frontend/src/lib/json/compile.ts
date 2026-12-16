@@ -10,7 +10,7 @@
  * WHOLE TOKENS. A changed value deletes the old token and inserts the new one,
  * rather than editing the characters that differ. Two people changing the
  * same value at once then leave two whole tokens side by side, which either
- * breaks the syntax visibly or is caught as a conflict (`conflicts.ts`) --
+ * breaks the syntax visibly or is caught as a conflict (`conflictsIn`, `shared.ts`) --
  * instead of splicing digits into a number nobody wrote.
  *
  * TRIED BEFORE IT IS WRITTEN. Every edit is applied to a copy of the text and
@@ -55,12 +55,14 @@ export type Action =
 /** A node as the person saw it. */
 export type Target = { offset: number; path: Segment[]; kind: Node["kind"] };
 
+/** A node as an action names it: where it is, and what it was. */
 export const targetOf = (node: Node): Target => ({
   offset: node.offset,
   path: node.path,
   kind: node.kind,
 });
 
+/** An action as text edits, and the text they make; or why it cannot be done. */
 export type Compiled =
   | { ok: true; edits: Edit[]; after: string }
   | { ok: false; why: string };

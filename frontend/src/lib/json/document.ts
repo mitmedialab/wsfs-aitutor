@@ -30,6 +30,11 @@ import { conflictsIn, forksIn, strandedIn, undoerFor, write } from "./shared";
 import { Moves } from "./moves";
 import { Structured, type Outcome } from "./structured";
 
+/**
+ * What a document format says about its JSON: what is text, how a file is
+ * read into a `T`, and what a new file holds. `DECK`, `BEAT`, `CIRCUIT` and
+ * `MOLECULE` are formats; {@link PLAIN_FORMAT} is any JSON.
+ */
 export type Format<T> = {
   /** What the format calls text: typed, and merged character by character. */
   policy: Policy;
@@ -57,6 +62,7 @@ export type DocEdit =
   | { op: "remove"; path: PathLike }
   | { op: "move"; path: PathLike; from: number; to: number };
 
+/** A path as a list of segments, or written out: `cards[2].back`, `tracks.0.steps.4`. See {@link parsePath}. */
 export type PathLike = Segment[] | string;
 
 /** A path whose keyed lists' items are named by id rather than index. */
@@ -78,9 +84,11 @@ export const parsePath = (path: PathLike): Segment[] => {
   return out;
 };
 
+/** How a {@link JsonDocument} writes, settles and repairs. */
 export type Options = {
   /** Settle the text here (default). False when something else already does -- a plain JSON file's panel. */
   settle?: boolean;
+  /** Refuse every write, the tutor's included ("this file is read-only"), and settle nothing. */
   readonly?: boolean;
   /** Called after every write, so the file gets stored. */
   wrote?: () => void;
@@ -93,6 +101,7 @@ export type Options = {
 const samePath = (a: readonly Segment[], b: readonly Segment[]) =>
   a.length === b.length && a.every((segment, index) => segment === b[index]);
 
+/** The node at a path in a projection; for a duplicated key, the one `JSON.parse` keeps. */
 export const nodeAt = (projection: Projection, path: readonly Segment[]): Node | undefined => {
   // A duplicated key: the one JSON.parse keeps.
   let found: Node | undefined;
@@ -466,7 +475,19 @@ export const rebase = (seen: string, typed: string, now: string): string => {
   return ours.at < theirs.at ? made(ours.at, Math.min(ours.removed, theirs.at - ours.at)) : made(theirs.at + theirs.inserted.length, 0);
 };
 
+/**
+ * One document of one format, read from and written to its file's shared
+ * text (see the top of this file). Read `value`; write through `edit` (by
+ * path, as the tutor does) or the operations it is made of; `subscribe` to
+ * hear of anybody's change; `destroy` when the view goes.
+ *
+ * @example
+ * const doc = new JsonDocument(text, DECK, { wrote: save });
+ * doc.edit([{ op: "set", path: "cards[0].back", value: "Mitochondria" }]);
+ * // { ok: true, said: ["set cards[0].back: done"] }; `value` follows once read
+ */
 export class JsonDocument<T> {
+  /** The file's shared text: the one truth. */
   readonly text: Y.Text;
   readonly format: Format<T>;
   readonly options: Options;
@@ -673,6 +694,7 @@ export class JsonDocument<T> {
     return this.#value;
   }
 
+  /** The text's tree as it is now, problems and all. */
   get projection(): Projection {
     return this.structured.state.projection;
   }
@@ -682,12 +704,13 @@ export class JsonDocument<T> {
     return this.projection.problems.slice(0, 5).map(({ offset, line, message }) => ({ offset, line, message }));
   }
 
+  /** Hear when `value`, or whether the tutor's change can be undone, changes. Returns the way to stop. */
   subscribe(listener: () => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   }
 
-  /** An empty file becomes an empty document of this format. */
+  /** An empty file becomes an empty document of this format. False if the file has anything in it, or is read-only. */
   begin(): boolean {
     if (this.options.readonly || this.text.toString().trim() !== "") return false;
     write(this.text, [{ offset: 0, length: 0, content: `${layout(this.format.empty() as Json)}\n` }], this.structured.origin);
@@ -700,6 +723,7 @@ export class JsonDocument<T> {
     return nodeAt(this.projection, path);
   }
 
+  /** Carry out one structured action as the smallest text edit (`compile.ts`), or say why not. */
   apply(action: Action): Outcome {
     if (this.#origin === undefined || this.#origin === this.structured.origin) return this.structured.apply(action);
     if (this.options.readonly) return { ok: false, why: "this file is read-only" };
@@ -736,6 +760,7 @@ export class JsonDocument<T> {
     return this.apply({ op: "add", target: { offset: node.offset, path: [...path], kind: node.kind }, key, value });
   }
 
+  /** Remove the value at a path, with its key and comma. */
   remove(path: readonly Segment[]): Outcome {
     const node = this.node(path);
     if (!node) return { ok: false, why: `nothing at ${pathText(path)}` };
@@ -854,10 +879,12 @@ export class JsonDocument<T> {
     return path;
   }
 
+  /** Take back this editor's last write, and nobody else's. */
   undo(): Outcome {
     return this.structured.undo();
   }
 
+  /** Make again what `undo` took back. */
   redo(): Outcome {
     return this.structured.redo();
   }
@@ -969,6 +996,7 @@ export class JsonDocument<T> {
     return false;
   }
 
+  /** Stop watching, settling and repairing the text. */
   destroy() {
     clearTimeout(this.#quiet);
     this.#moves?.destroy();
@@ -987,6 +1015,7 @@ export class JsonDocument<T> {
   }
 }
 
+/** A path as a person reads it: `cards[2].back`, or `the document` for the root. */
 export const pathText = (path: readonly Segment[]) =>
   path.length === 0 ? "the document" : path.map((one) => (typeof one === "number" ? `[${one}]` : `.${one}`)).join("").replace(/^\./, "");
 
