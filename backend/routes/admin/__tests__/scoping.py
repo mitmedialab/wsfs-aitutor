@@ -143,6 +143,27 @@ async def test_staff_administer_their_own_course_and_no_other(
         assert allowed(codes) == {name: True for name in codes}, codes
 
 
+async def test_staff_of_several_courses_administer_each_of_them(
+    test_client: TestClient, test_session: TestSession
+):
+    """Instructor in one course, assistant in another, student in a third:
+    every course panel works on the first two, and none on the third."""
+    await tables(test_session)
+    courses = [await course_with_event(test_session) for _ in range(3)]
+    others = [await event_in(test_session, course) for course, _ in courses]
+    user, header = await someone(test_session, courses[0][0], "instructor")
+    await CourseEnrollment(user_id=user.id, course_id=courses[1][0].id, role="assistant").create(test_session)
+    await CourseEnrollment(user_id=user.id, course_id=courses[2][0].id, role="student").create(test_session)
+    target, _ = await someone(test_session, courses[0][0], "student")
+
+    for (course, event), other in zip(courses[:2], others[:2]):
+        codes = await answers(test_client, header, calls(course, event, other, target))
+        assert allowed(codes) == {name: True for name in codes}, (course.name, codes)
+    (studied, event), other = courses[2], others[2]
+    codes = await answers(test_client, header, calls(studied, event, other, target))
+    assert codes == {name: FORBIDDEN for name in codes}, codes
+
+
 async def test_an_association_needs_both_activities_to_be_yours(
     test_client: TestClient, test_session: TestSession
 ):
