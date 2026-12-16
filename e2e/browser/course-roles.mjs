@@ -189,6 +189,11 @@ try {
     iso_date: new Date(Date.now() - 86_400_000).toISOString(),
   });
   check(inB.status === 200, "a platform admin makes an activity in any course", inB);
+  // A file in it, so that opening its workspace has a tree to show.
+  await api(admin, "POST", "/admin/fs/starter_files", {
+    course_event_id: inB.body?.id,
+    starter_files: { "notes.md": { content: "# B\n" } },
+  });
 
   // ---- The instructor of A, a student in B. ----
   const instructor = await as(INSTRUCTOR);
