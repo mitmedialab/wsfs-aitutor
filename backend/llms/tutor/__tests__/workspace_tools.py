@@ -1,0 +1,485 @@
+"""The tutor looking around a workspace: the read tools in `code_tutor.py`.
+
+Files are made the way a client makes them, through the transactions route;
+each test then reads them as a question's tools would, through a `Looking`
+bound to that question -- its workspace, its snapshot, the person asking --
+and the routes' own rule for who may read a workspace.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+
+from conftest import (
+    TestClient,
+    TestSession,
+    TestStudent,
+    TestStudentHeader,
+    TestWorkspace,
+)
+from database.models.user import User
+from database.models.workspace_subscription import WorkspaceSubscription
+from database.sqlmodel_utils.management import create_tables_for_models
+from llms.providers.base import ToolCall
+from llms.tutor import code_tutor
+from llms.tutor import models as tutor_models
+from routes.dependencies import authorize_workspace_access
+from wsfs import models as wsfs
+from wsfs.backend import get_backend
+from wsfs.minted import mint
+
+
+class _Client:
+    """One student's view of one workspace, through the transaction route."""
+
+    def __init__(self, client: TestClient, header: tuple[str, str], workspace: UUID):
+        self.client = client
+        self.header = header
+        self.workspace = workspace
+        self.at = f"/wsfs/workspaces/{workspace}"
+        self.versions: dict[UUID, dict[str, str]] = {}
+        """Each entry's versions as this client last knew them: what a snapshot names."""
+
+    async def submit(self, **request: object) -> tuple[UUID, dict[str, Any]]:
+        transaction = mint()
+        body = {"transaction": str(transaction), **request}
+        response = await self.client.post(f"{self.at}/transactions", json=body, headers=[self.header])
+        return transaction, response.json()
+
+    async def folder(self, name: str) -> UUID:
+        entry = mint()
+        _, answer = await self.submit(op="create", id=str(entry), type="folder", name=name, content=None)
+        assert answer["rejected"] is False, answer
+        return entry
+
+    async def create(self, name: str, text: str, parent: UUID | None = None) -> UUID:
+        entry = mint()
+        created, answer = await self.submit(
+            op="create",
+            id=str(entry),
+            type="file",
+            name=name,
+            parent=None if parent is None else str(parent),
+            content={"type": "text", "content": text},
+        )
+        assert answer["rejected"] is False, answer
+        self.versions[entry] = {
+            key: str(created) for key in ("name_version", "parent_version", "deleted_version", "content_version")
+        }
+        return entry
+
+    async def write(self, entry: UUID, text: str, **more: object) -> UUID:
+        written, answer = await self.submit(
+            op="write",
+            id=str(entry),
+            content_version=self.versions[entry]["content_version"],
+            content={"type": "text", "content": text},
+            **more,
+        )
+        assert answer["rejected"] is False, answer
+        self.versions[entry]["content_version"] = str(written)
+        return written
+
+    async def snapshot(self) -> UUID:
+        """Every file this client made, at the versions it last knew."""
+        taken, answer = await self.submit(
+            op="snapshot",
+            id=str(next(iter(self.versions))),
+            entries=[{"id": str(entry), **versions} for entry, versions in self.versions.items()],
+        )
+        assert answer["rejected"] is False, answer
+        return taken
+
+    async def ran(self, entry: UUID, snapshot: UUID, outputs: list[Any], ok: bool) -> None:
+        _, answer = await self.submit(
+            op="execute", id=str(entry), snapshot=str(snapshot), outputs=outputs, ok=ok
+        )
+        assert answer["rejected"] is False, answer
+
+
+async def _student(
+    session: TestSession, client: TestClient, student: TestStudent, header: tuple[str, str], workspace: TestWorkspace
+) -> _Client:
+    await create_tables_for_models(session, WorkspaceSubscription, *wsfs.TABLES, *tutor_models.TABLES)
+    await WorkspaceSubscription(user_id=student.id, workspace_id=workspace.id).create(session)
+    return _Client(client, header, workspace.id)
+
+
+def _looking(workspace: TestWorkspace, user: UUID, snapshot: UUID | None) -> code_tutor.Looking:
+    """A question's view, as `routes.ask` builds one."""
+    return code_tutor.Looking(
+        backend=get_backend(),
+        workspace_id=workspace.id,
+        user_id=user,
+        snapshot=snapshot,
+        authorize=authorize_workspace_access,
+    )
+
+
+BUGGY = "def average(xs):\n    return sum(xs) / len(xs)\n\nprint(average([]))\n"
+
+
+# -- what the tools read ------------------------------------------------------------
+
+
+async def test_the_files_are_listed_as_the_student_had_them_when_they_asked(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    await me.create("main.py", BUGGY)
+    src = await me.folder("src")
+    await me.create("util.py", "X = 1\n", parent=src)
+    asked = await me.snapshot()
+    await me.create("later.py", "made after the question\n")
+
+    listed = await _looking(test_workspace, test_student.id, asked).list_files({})
+
+    assert listed["ok"], listed
+    assert "as it was when the student asked: 2 files" in listed["text"]
+    assert f"main.py  ({len(BUGGY.encode())} bytes)" in listed["text"]
+    assert "src/util.py  (6 bytes)" in listed["text"]
+    assert "later.py" not in listed["text"]
+
+
+async def test_a_file_is_read_as_it_was_when_the_question_was_asked_with_its_lines_numbered(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    main = await me.create("main.py", "print('first')\n")
+    await me.write(main, BUGGY)
+    asked = await me.snapshot()
+    await me.write(main, "print('typed after asking')\n")
+
+    read = await _looking(test_workspace, test_student.id, asked).read_file({"path": "./main.py"})
+
+    assert read["ok"], read
+    assert read["text"].splitlines() == [
+        "main.py, lines 1-4 of 4, as it was when the student asked:",
+        "1\tdef average(xs):",
+        "2\t    return sum(xs) / len(xs)",
+        "3\t",
+        "4\tprint(average([]))",
+    ]
+
+
+async def test_a_draft_in_the_asker_s_own_snapshot_is_what_is_read(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    """Typing that reached nobody is still what was on their screen."""
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    main = await me.create("main.py", "saved\n")
+    await me.write(main, "typed, kept as a draft\n", draft=True)
+    asked = await me.snapshot()
+
+    read = await _looking(test_workspace, test_student.id, asked).read_file({"path": "main.py"})
+
+    assert "1\ttyped, kept as a draft" in read["text"], read
+
+
+async def test_another_person_s_snapshot_is_not_read_and_neither_are_their_drafts(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    """A question naming somebody else's snapshot reads the workspace as it is
+    now -- accepted versions only -- and says so."""
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    main = await me.create("main.py", "saved\n")
+    await me.write(main, "my unsent typing\n", draft=True)
+    mine = await me.snapshot()
+    colleague = await User(email=f"colleague-{uuid4()}@example.edu").create(test_session)
+    await WorkspaceSubscription(user_id=colleague.id, workspace_id=test_workspace.id).create(test_session)
+
+    read = await _looking(test_workspace, colleague.id, mine).read_file({"path": "main.py"})
+
+    assert "my unsent typing" not in read["text"]
+    assert "1\tsaved" in read["text"]
+    assert "as it is now (the snapshot this question was asked at could not be found)" in read["text"]
+
+
+async def test_without_a_snapshot_the_workspace_is_read_as_it_is_now_and_says_so(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    src = await me.folder("src")
+    await me.create("util.py", "X = 1\n", parent=src)
+
+    listed = await _looking(test_workspace, test_student.id, None).list_files({})
+
+    assert "as it is now (this question was asked without a snapshot of the files)" in listed["text"]
+    assert "src/util.py" in listed["text"]
+
+
+async def test_a_path_with_no_file_is_refused_with_the_files_there_are(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    src = await me.folder("src")
+    await me.create("util.py", "X = 1\n", parent=src)
+    await me.create("main.py", BUGGY)
+    looking = _looking(test_workspace, test_student.id, await me.snapshot())
+
+    missing = await looking.read_file({"path": "mian.py"})
+    assert missing["ok"] is False
+    assert "There is no file mian.py" in missing["text"]
+    assert "main.py, src/util.py" in missing["text"]
+
+    folder = await looking.read_file({"path": "src"})
+    assert folder["ok"] is False and "src is a folder" in folder["text"]
+
+    # The end of a path names the one file it ends.
+    found = await looking.read_file({"path": "util.py"})
+    assert found["ok"] and found["text"].startswith("src/util.py, lines 1-1 of 1")
+
+
+async def test_a_file_too_large_to_read_is_refused_and_search_is_suggested(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(code_tutor, "MOST_BYTES_READ", 100)
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    await me.create("data.csv", "a,b\n" * 50)
+    looking = _looking(test_workspace, test_student.id, await me.snapshot())
+
+    read = await looking.read_file({"path": "data.csv"})
+    assert read["ok"] is False
+    assert "too large to read (200 bytes)" in read["text"] and "search_files" in read["text"]
+
+    searched = await looking.search_files({"pattern": "a,b"})
+    assert "Not searched, too large: data.csv." in searched["text"]
+
+
+async def test_a_long_file_is_read_a_part_at_a_time_and_says_where_to_read_on(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(code_tutor, "MOST_LINES_SHOWN", 3)
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    await me.create("long.py", "".join(f"line_{n} = {n}\n" for n in range(1, 11)))
+    looking = _looking(test_workspace, test_student.id, await me.snapshot())
+
+    first = await looking.read_file({"path": "long.py"})
+    assert first["text"].splitlines()[0] == "long.py, lines 1-3 of 10, as it was when the student asked:"
+    assert "Read on with start_line=4" in first["text"]
+
+    later = await looking.read_file({"path": "long.py", "start_line": 9, "end_line": 20})
+    assert later["text"].splitlines()[1:] == [" 9\tline_9 = 9", "10\tline_10 = 10"]
+
+    past = await looking.read_file({"path": "long.py", "start_line": 11})
+    assert past["ok"] is False and "has only 10 lines" in past["text"]
+
+
+async def test_search_finds_lines_by_text_or_by_pattern_in_the_files_a_glob_names(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    await me.create("main.py", BUGGY)
+    src = await me.folder("src")
+    await me.create("stats.py", "def average(xs):\n    return 0\n", parent=src)
+    await me.create("notes.md", "average is broken\n")
+    looking = _looking(test_workspace, test_student.id, await me.snapshot())
+
+    plain = await looking.search_files({"pattern": "average(", "path_glob": "*.py"})
+    assert plain["text"].splitlines()[1:] == [
+        "main.py:1: def average(xs):",
+        "main.py:4: print(average([]))",
+        "src/stats.py:1: def average(xs):",
+    ]
+
+    # A glob with no folder in it is matched against each file's name too.
+    named = await looking.search_files({"pattern": "def", "path_glob": "stats.*"})
+    assert named["text"].splitlines()[1:] == ["src/stats.py:1: def average(xs):"]
+
+    pattern = await looking.search_files({"pattern": r"len\(\w+\)", "regex": True})
+    assert pattern["text"].splitlines()[1:] == ["main.py:2:     return sum(xs) / len(xs)"]
+
+    nothing = await looking.search_files({"pattern": "AVERAGE IS"})
+    assert nothing["ok"] and nothing["text"].startswith("Nothing matches")
+    folded = await looking.search_files({"pattern": "AVERAGE IS", "ignore_case": True})
+    assert folded["text"].splitlines()[1:] == ["notes.md:1: average is broken"]
+
+    broken = await looking.search_files({"pattern": "(", "regex": True})
+    assert broken["ok"] is False and "regular expression" in broken["text"]
+
+
+async def test_the_latest_runs_are_read_with_what_they_printed_and_whether_the_code_has_changed_since(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    main = await me.create("main.py", "print('hi')\n")
+    before = await me.snapshot()
+    await me.ran(main, before, [{"output_type": "stream", "name": "stdout", "text": "hi\n"}], ok=True)
+    await me.write(main, BUGGY)
+    asked = await me.snapshot()
+    crash = {
+        "output_type": "error",
+        "ename": "ZeroDivisionError",
+        "evalue": "division by zero",
+        "traceback": ["Traceback (most recent call last):", '  File "main.py", line 2', "\x1b[31mZeroDivisionError\x1b[0m: division by zero"],
+    }
+    await me.ran(main, asked, [crash], ok=False)
+    looking = _looking(test_workspace, test_student.id, asked)
+
+    latest = await looking.read_run_output({"path": "main.py"})
+    assert latest["ok"], latest
+    assert "Run 1: main.py" in latest["text"] and "it raised an error." in latest["text"]
+    assert "ZeroDivisionError: division by zero" in latest["text"]
+    assert "\x1b[" not in latest["text"]
+    assert "different version" not in latest["text"]
+
+    both = await looking.read_run_output({"runs": 2})
+    assert "Run 2: main.py" in both["text"] and "it ran without error." in both["text"]
+    assert "It ran a different version of main.py than the one the student asked about." in both["text"]
+    assert "```\nhi\n```" in both["text"]
+
+
+async def test_a_file_never_run_has_no_runs_to_read(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    await me.create("main.py", BUGGY)
+    read = await _looking(test_workspace, test_student.id, await me.snapshot()).read_run_output({"path": "main.py"})
+    assert read["ok"] and read["text"] == "No runs of main.py have been recorded."
+
+
+# -- who may read ---------------------------------------------------------------------
+
+
+async def test_a_person_who_may_not_read_the_workspace_reads_nothing_through_any_tool(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    """The routes' own rule, asked before every read: a question outlives the
+    request that asked it, and access can be taken away in between."""
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    await me.create("main.py", BUGGY)
+    asked = await me.snapshot()
+    stranger = await User(email=f"stranger-{uuid4()}@example.edu").create(test_session)
+
+    for looking in (_looking(test_workspace, stranger.id, asked), _looking(test_workspace, stranger.id, None)):
+        for tool, given in (
+            (looking.list_files, {}),
+            (looking.read_file, {"path": "main.py"}),
+            (looking.search_files, {"pattern": "average"}),
+            (looking.read_run_output, {}),
+        ):
+            answer = await tool(given)
+            assert answer == {"ok": False, "text": code_tutor.NOT_ALLOWED, "images": [], "data": None}, tool
+
+
+# -- every question may look --------------------------------------------------------
+
+
+class _Reads:
+    """A tutor that reads main.py when it may use tools, then answers in words.
+    Keeps what it was offered and given each round."""
+
+    model = "a-model"
+    offered = ("a-model",)
+    configured = True
+
+    def __init__(self) -> None:
+        self.rounds: list[tuple[list[str], list[Any]]] = []
+
+    def thinking(self, model: str | None = None) -> tuple[str, ...]:
+        return ()
+
+    def level(self, model: str | None = None) -> None:
+        return None
+
+    def messages(self, said: Any) -> list[Any]:
+        return [{"role": one.role, "content": one.text} for one in said]
+
+    async def converse(self, messages: list[Any], tools: Any, model: Any, thinking: Any):
+        self.rounds.append(([tool.name for tool in tools], list(messages)))
+        if len(self.rounds) == 1:
+            yield ToolCall(id="c1", name="read_file", input={"path": "main.py"})
+        else:
+            yield "It divides by zero when the list is empty."
+
+
+async def test_a_plain_question_is_offered_the_workspace_tools_and_reads_the_snapshot_it_was_asked_at(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    """No board, no document: a question about code. Its tutor is told what
+    the tools are for, offered them, and its read goes through the route's
+    own `Looking` -- this question's snapshot, this student."""
+    from llms.tutor.__tests__.routes import _answering
+
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    main = await me.create("main.py", BUGGY)
+    asked = await me.snapshot()
+    await me.write(main, "print('changed after asking')\n")
+    tutor = _Reads()
+
+    with _answering(tutor):
+        token = (
+            await test_client.post(
+                f"{me.at}/chat",
+                headers=[test_student_header],
+                json={"message": str(uuid4()), "text": "Why does my program crash?", "snapshot": str(asked)},
+            )
+        ).json()["token"]
+        heard = await test_client.get(f"{me.at}/chat/stream", params={"token": token}, headers=[test_student_header])
+
+    assert "It divides by zero" in heard.text
+    offered, first = tutor.rounds[0]
+    assert offered == [tool.name for tool in code_tutor.TOOLS]
+    assert {"role": "system", "content": code_tutor.WORKSPACE_SYSTEM} in first
+    _, second = tutor.rounds[1]
+    result = second[-1]
+    assert result["role"] == "tool" and result["tool_call_id"] == "c1"
+    assert "2\t    return sum(xs) / len(xs)" in result["content"][0]["text"]
+    assert "changed after asking" not in result["content"][0]["text"]

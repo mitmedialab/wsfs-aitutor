@@ -28,7 +28,7 @@ from routes.tutor_availability import unavailable_for
 from wsfs.backend import Backend, backend_dependency
 from wsfs.main import referenced_by, sent
 
-from . import board_tutor, document_tutor
+from . import board_tutor, code_tutor, document_tutor
 from . import tutor as tutoring
 from .contract import (
     Answering,
@@ -214,59 +214,81 @@ async def ask(
             token=answering.canned(refusal, record),
         )
 
-    if request.board is not None and hasattr(answering.tutor, "converse"):
-        """A BOARD IS OPEN: the tutor sees it and may use tools. See
-        `board_tutor.py`. Everything above -- the question row, the
-        prompt, the recording -- is the same as for any question."""
-        said = await _with_board(backend, said, request.board, workspace_id)
-
-        async def pictures(digests: Sequence[str]) -> list[dict[str, Any]]:
-            return await _pictures(backend, workspace_id, digests)
-
+    if not hasattr(answering.tutor, "converse"):
+        """A TUTOR THAT CANNOT USE TOOLS answers in words alone, from what
+        the question carried. Every tutor in `llm.py` can; a stand-in in a
+        test may not."""
         return Asked(
             message=request.message,
-            token=answering.start_with_tools(
+            token=answering.start(
                 said,
                 record,
                 request.model,
                 cast(Any, request.thinking),
-                board_tutor.TOOLS,
-                {"show_graph": board_tutor.shown_graph},
-                pictures,
             ),
         )
 
-    if request.document is not None and hasattr(answering.tutor, "converse"):
+    """EVERY QUESTION MAY LOOK AROUND THE WORKSPACE (`code_tutor.py`): read
+    files, search them, read run output, point at lines, offer changes. Its
+    reads are bound to this question -- its workspace, its snapshot, the
+    person asking -- and check that person may still read it each time.
+    ONE TOOL LIST PER KIND OF QUESTION, the same every time, so a provider
+    can serve the prompt's start from its cache."""
+    looking = code_tutor.Looking(
+        backend=backend,
+        workspace_id=workspace_id,
+        user_id=user,
+        snapshot=request.snapshot,
+        authorize=authorize_workspace_access,
+        asked=now(),
+    )
+    reads = code_tutor.server_tools(looking)
+
+    async def pictures(digests: Sequence[str]) -> list[dict[str, Any]]:
+        return await _pictures(backend, workspace_id, digests)
+
+    tools: list[Any]
+    server: dict[str, tutoring.ServerTool]
+    if request.board is not None:
+        """A BOARD IS OPEN: the tutor sees it, and has the board's tools
+        too. See `board_tutor.py`. Everything above -- the question row, the
+        prompt, the recording -- is the same as for any question."""
+        said = _with_workspace(await _with_board(backend, said, request.board, workspace_id))
+        tools = [*board_tutor.TOOLS, *code_tutor.TOOLS]
+        server = {"show_graph": board_tutor.shown_graph, **reads}
+    elif request.document is not None:
         """A STRUCTURED DOCUMENT IS OPEN: the tutor sees its text, its
         description and a picture, and may edit it. See `document_tutor.py`.
-        Every tool is carried out in the browser."""
-        said = await _with_document(backend, said, request.document, workspace_id)
-
-        async def document_pictures(digests: Sequence[str]) -> list[dict[str, Any]]:
-            return await _pictures(backend, workspace_id, digests)
-
-        return Asked(
-            message=request.message,
-            token=answering.start_with_tools(
-                said,
-                record,
-                request.model,
-                cast(Any, request.thinking),
-                document_tutor.TOOLS,
-                {},
-                document_pictures,
-            ),
-        )
+        Its tools are carried out in the browser."""
+        said = _with_workspace(await _with_document(backend, said, request.document, workspace_id))
+        tools = [*document_tutor.TOOLS, *code_tutor.TOOLS]
+        server = dict(reads)
+    else:
+        said = _with_workspace(said)
+        tools = list(code_tutor.TOOLS)
+        server = dict(reads)
 
     return Asked(
         message=request.message,
-        token=answering.start(
+        token=answering.start_with_tools(
             said,
             record,
             request.model,
             cast(Any, request.thinking),
+            tools,
+            server,
+            pictures,
         ),
     )
+
+
+def _with_workspace(said: list[tutoring.Said]) -> list[tutoring.Said]:
+    """The prompt, with what the workspace tools are for and how to use them
+    (`code_tutor.WORKSPACE_SYSTEM`), after every system prompt already there
+    and before the conversation."""
+    systems = [one for one in said if one.role == "system"]
+    rest = [one for one in said if one.role != "system"]
+    return [*systems, tutoring.Said(role="system", text=code_tutor.WORKSPACE_SYSTEM), *rest]
 
 
 async def _owned_picture(
