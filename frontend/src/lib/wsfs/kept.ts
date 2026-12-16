@@ -48,7 +48,7 @@ export type Restored = {
    * Answers the confirmed map cannot speak to: drafts, refusals, and writes a
    * later write has moved past -- and every answer besides, because which of
    * those a transaction IS changes as the workspace moves on. Kept whole for
-   * that reason: see the note on `recorded` in `workspace.ts`.
+   * that reason: see `Answers.recorded` in `waiting.ts`.
    */
   recorded: Transaction[];
 };
