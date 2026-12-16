@@ -230,3 +230,23 @@ async def test_a_browser_that_never_answers_a_call_is_given_up_on(monkeypatch: p
     [part] = [part for part in finished.parts or [] if part["type"] == "tool"]
     assert part["result"]["ok"] is False
     assert "did not answer" in part["result"]["text"]
+
+
+async def test_a_server_tool_that_fails_is_told_to_the_model_and_the_answer_goes_on():
+    """A read that raises -- a database hiccup, a bug -- is one failed call,
+    not a failed answer."""
+
+    async def broken(_: Any) -> dict[str, Any]:
+        raise RuntimeError("the database went away")
+
+    tutor = _Scripted(rounds=lambda offered: [DRAW] if len(tutor.conversed) == 1 else ["Without it."])
+    finished = await _with_tools(tutor, {"draw": broken})
+
+    assert (finished.failure, finished.text) == (None, "Without it.")
+    second, _ = tutor.conversed[1]
+    assert second[-1] == {
+        "role": "tool",
+        "tool_call_id": "c1",
+        "content": [{"type": "text", "text": "That tool failed: the database went away. Carry on without it."}],
+        "is_error": True,
+    }

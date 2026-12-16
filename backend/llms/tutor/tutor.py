@@ -20,6 +20,7 @@ connection loses the live text and nothing else; the transcript has it.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import io
 import secrets
 import time
@@ -527,8 +528,7 @@ async def _before(
 def _tools_used(parts: list[dict[str, Any]] | None) -> str:
     """A line saying which tools an earlier answer used, so the tutor knows
     what it already showed and did -- the calls themselves are not replayed.
-    Empty for every answer that used none, which is every answer but a
-    whiteboard tutor's."""
+    Empty for every answer that used none."""
     if not parts:
         return ""
     used = []
@@ -542,9 +542,28 @@ def _tools_used(parts: list[dict[str, Any]] | None) -> str:
             used.append(f"showed a graph ({latex})")
         elif name == "run_python":
             used.append(f"ran Python ({given.get('caption', '')})" + ("" if ok else " -- it failed"))
+        elif name in _SAID_WITH_A_PATH:
+            used.append(
+                f"{_SAID_WITH_A_PATH[name]} {given.get('path') or 'the latest runs'}"
+                + (f" ({given['why']})" if given.get("why") else "")
+                + ("" if ok else " (refused)")
+            )
+        elif name == "search_files":
+            used.append(f"searched the files for {given.get('pattern', '')!r}")
         else:
             used.append(name.replace("_", " ") + ("" if ok else " (failed)"))
     return f"\n\n[You used tools in this answer: {'; '.join(used)}.]" if used else ""
+
+
+_SAID_WITH_A_PATH = {
+    "read_file": "read",
+    "read_run_output": "read the run output of",
+    "show_lines": "showed lines of",
+    "propose_edit": "offered the student an edit to",
+    "create_file": "offered the student a new file,",
+}
+"""How `_tools_used` says each workspace tool that names a file. An offer
+is said as an offer: whether the student took it is not known here."""
 
 
 TURNS_CARRIED = 20
@@ -1033,10 +1052,11 @@ class Tutoring:
         model: str | None,
         thinking: Thinking | None,
         tools: Sequence[Any],
-        server: Mapping[str, Callable[[dict[str, Any]], dict[str, Any]]],
+        server: Mapping[str, ServerTool],
         pictures: Callable[[Sequence[str]], Awaitable[list[dict[str, Any]]]],
     ) -> str:
-        """`start`, for a tutor that may use tools. See `board_tutor.py`.
+        """`start`, for a tutor that may use tools. See `board_tutor.py` and
+        `code_tutor.py`.
 
         `server` does the tools that need nothing from the browser; every
         other call goes to the browser in the answer stream and waits for its
@@ -1057,7 +1077,7 @@ class Tutoring:
         model: str | None,
         thinking: Thinking | None,
         tools: Sequence[Any],
-        server: Mapping[str, Callable[[dict[str, Any]], dict[str, Any]]],
+        server: Mapping[str, ServerTool],
         pictures: Callable[[Sequence[str]], Awaitable[list[dict[str, Any]]]],
     ) -> None:
         tutor = cast(Any, self._tutor)
@@ -1111,7 +1131,7 @@ class Tutoring:
                         }
                     )
                     if on_server:
-                        result = server[call.name](call.input)
+                        result = await _carried_out(server[call.name], call.input)
                     else:
                         try:
                             result = await asyncio.wait_for(
@@ -1304,10 +1324,42 @@ class Tutoring:
                 del self._live[token]
 
 
-MOST_TOOL_ROUNDS = 6
+MOST_TOOL_ROUNDS = 12
 """How many times one answer may stop to use tools before it must finish in
 words -- a bound on cost, and on a tutor stuck redrawing the same graph.
-See `test_the_last_round_offers_no_tools_so_the_answer_ends_in_words`."""
+See `test_the_last_round_offers_no_tools_so_the_answer_ends_in_words`.
+
+TWELVE SINCE EVERY QUESTION CAN LOOK AROUND (`code_tutor.py`). Listing the
+files, reading two of them, a search, a run's output, then pointing at lines
+and offering a change is seven rounds before a word is said, and the six this
+used to be cut a careful tutor off halfway through looking. Each round sends
+the conversation again, so the bound is still worth having: twelve is
+generous for looking and still stops a tutor reading the same file in a loop.
+"""
+
+
+ServerTool = Callable[[dict[str, Any]], "dict[str, Any] | Awaitable[dict[str, Any]]"]
+"""A tool carried out on the server: given the call's input, its result
+(`{ok, text, images, data}`), at once or awaited.
+
+EITHER, so that `board_tutor.shown_graph` -- which has nothing to wait for --
+stays a plain function, and a tool that reads the workspace can be a
+coroutine bound to its question (`code_tutor.Looking`)."""
+
+
+async def _carried_out(tool: ServerTool, given: dict[str, Any]) -> dict[str, Any]:
+    """A server tool's result -- awaited if it has to be, and a failure the
+    model is told about rather than the end of the answer if it raises."""
+    try:
+        result = tool(given)
+        if inspect.isawaitable(result):
+            result = await result
+        return cast(dict[str, Any], result)
+    except Exception as reason:  # noqa: BLE001 -- told to the model, which carries on
+        return {
+            "ok": False,
+            "text": f"That tool failed: {reason or reason.__class__.__name__}. Carry on without it.",
+        }
 
 TOOL_WAIT_SECONDS = 120
 """How long to wait for the browser to carry out a tool (running Python
