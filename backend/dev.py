@@ -1,0 +1,174 @@
+from database.models.user import User, RoleType
+from database.models.course import Course
+from database.models.course_event import CourseEvent, CourseEventSlug
+from database.models.course_enrollment import CourseEnrollment
+from database.models.workspace import Workspace
+from database.models.workspace_subscription import WorkspaceSubscription
+from database.models.file_system import StarterFile
+from database.root import db
+
+
+from pydantic import BaseModel
+from sqlmodel import SQLModel, select
+
+
+PYTHON_STARTER = '''\
+# Week 1: say hello, then greet each name in turn.
+
+def greet(name):
+    return f"Hello, {name}!"
+
+
+for name in ["Ada", "Grace", "Alan"]:
+    print(greet(name))
+'''
+
+CPP_STARTER = '''\
+// Week 1: say hello, then add up the numbers from 1 to 10.
+#include <iostream>
+
+int main() {
+    std::cout << "Hello, world!" << std::endl;
+
+    int total = 0;
+    for (int i = 1; i <= 10; i++) {
+        total += i;
+    }
+    std::cout << "1 + 2 + ... + 10 = " << total << std::endl;
+    return 0;
+}
+'''
+
+
+async def populate_for_development():
+    """A small, made-up class to develop against: one course, two activities
+    (one Python, one C++, each with a starter file), an admin and two students.
+    Every name and address here is invented. Sign in as any of them from
+    `/login` in development; re-running this changes nothing that exists."""
+
+    class DevActivity(BaseModel):
+        name: str
+        slug: str
+        starter_path: str
+        starter: str
+
+    class DevData(BaseModel):
+        course_name: str
+        course_events: list[DevActivity]
+        user_roles: dict[str, RoleType]
+
+    data = DevData(
+        course_name="Intro to Programming",
+        user_roles={
+            "admin@example.edu": "admin",
+            "student1@example.edu": "student",
+            "student2@example.edu": "student",
+        },
+        course_events=[
+            DevActivity(
+                name="Week 1: Hello, Python",
+                slug="week-1-python",
+                starter_path="main.py",
+                starter=PYTHON_STARTER,
+            ),
+            DevActivity(
+                name="Week 1: Hello, C++",
+                slug="week-1-cpp",
+                starter_path="main.cpp",
+                starter=CPP_STARTER,
+            ),
+        ],
+    )
+
+    models: list[SQLModel] = []
+
+    async with db.session(force_no_expire_on_commit=True) as session:
+        course = await Course(
+            name=data.course_name,
+            description="A made-up course to develop against.",
+        ).get_or_create(
+            session, lambda cls: cls.name == data.course_name
+        )
+
+        users = [
+            await User(email=email, role=role).get_or_create(
+                session, lambda cls: cls.email == email
+            )
+            for email, role in data.user_roles.items()
+        ]
+
+        course_enrollments = [
+            await CourseEnrollment(course_id=course.id, user_id=user.id).get_or_create(
+                session,
+                lambda cls: cls.course_id == course.id,
+                lambda cls: cls.user_id == user.id,
+            )
+            for user in users
+        ]
+
+        # Peer-to-peer, so that one student can share a workspace with another
+        # (the Share button) -- which is how collaboration is tried out here.
+        course_events = [
+            await CourseEvent(
+                name=event.name,
+                description="",
+                course_id=course.id,
+                chat_endpoint="",
+                peer_to_peer=True,
+            ).get_or_create(session, lambda cls: cls.name == event.name)
+            for event in data.course_events
+        ]
+
+        for event, activity in zip(course_events, data.course_events):
+            await CourseEventSlug(
+                course_event_id=event.id, slug=activity.slug
+            ).get_or_create(session, lambda cls: cls.slug == activity.slug)
+            await StarterFile(
+                course_event_id=event.id,
+                path=activity.starter_path,
+                content=activity.starter,
+            ).get_or_create(
+                session,
+                lambda cls: cls.course_event_id == event.id,
+                lambda cls: cls.path == activity.starter_path,
+            )
+
+        workspaces = [
+            await Workspace(
+                shared=False,
+                course_event_id=event.id,
+                user_id=users[i % len(users)].id,
+                name="My workspace",
+            ).get_or_create(
+                session,
+                lambda cls: cls.course_event_id == event.id,
+                lambda cls: cls.user_id == users[i % len(users)].id,
+                lambda cls: cls.name == "My workspace",
+            )
+            for i, event in enumerate(course_events)
+        ]
+
+        # One subscription per owner, however often this runs: nothing makes
+        # (workspace, user) unique, and a second row makes the workspace's
+        # own lookup find two.
+        for workspace in workspaces:
+            await WorkspaceSubscription(
+                workspace_id=workspace.id, user_id=workspace.user_id
+            ).get_or_create(
+                session,
+                lambda cls: cls.workspace_id == workspace.id,
+                lambda cls: cls.user_id == workspace.user_id,
+            )
+
+        # enroll admin in all courses
+        admin_user = (
+            await User.Get(session, lambda cls: cls.email == "admin@example.edu")
+        ).one()
+        for existing_course in (await session.exec(select(Course))).all():
+            await CourseEnrollment(
+                course_id=existing_course.id, user_id=admin_user.id
+            ).get_or_create(
+                session,
+                lambda cls: cls.course_id == existing_course.id,
+                lambda cls: cls.user_id == admin_user.id,
+            )

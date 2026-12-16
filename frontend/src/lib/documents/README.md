@@ -1,0 +1,60 @@
+# documents
+
+People work in the editor that suits the thing they are making: cards to
+flip, a grid to click, cells to run, a board to draw on. Every one of those is
+a **file of JSON text** underneath, shared live in the file's room and kept in
+its history, and the editor is a view of that text. Models are good at
+exactly that text. So the tutor works on the same document the person does,
+as text, and also sees what the person sees.
+
+| Format | File | Editor | Model it writes through | Text (merges by character) |
+|---|---|---|---|---|
+| Flashcard deck | `.cards` | `lib/cards` -- edit and study (retrieval practice, Leitner boxes) | `JsonDocument` + `DECK` | title, about, a card's front, back, hint |
+| Beat | `.beat` | `lib/beat` -- a step sequencer locked to a scale | `JsonDocument` + `BEAT` | title, a track's name |
+| Circuit | `.circuit` | `lib/circuit` -- a DC breadboard, solved live (current, voltage, glow, shorts) | `JsonDocument` + `CIRCUIT` | title, notes, a part's label |
+| Molecule | `.molecule` | `lib/molecule` -- a model kit: atoms, bonds, formula, valence, Lewis view | `JsonDocument` + `MOLECULE` (+ `Tidier`) | name, notes |
+| Notebook | `.ipynb` | `lib/notebook` | `NotebookText` | a cell's source |
+| JSON | `.tree.json` (a plain `.json` is text) | `lib/json` -- text and tree | `Structured` (+ `JsonDocument` for the tutor) | every string |
+| Whiteboard | `.board` | `lib/whiteboard` -- tldraw | `TextRecords` | a label's text |
+
+Everything else in a document -- a number, a flag, a step, which box a card
+is in -- one side wins when two people change it at once, and removing beats
+changing. A molecule's bonds name atoms in another list, which the text's
+merge cannot see: a bond to an atom somebody removed at the same moment, or a
+second bond between one pair, is ignored when read and tidied out of the file
+once it is quiet (`lib/molecule/tidy.ts`). The rules are `lib/json/settle.ts`; each format only says what is
+text (its `Policy`).
+
+Which service shares a document live, and what a replacement for it has to
+provide, is in `COLLABORATION.md` at the top of the repository; how a room
+keeps work through a lost network is in `lib/workspace/room.svelte.ts`.
+
+## For the tutor
+
+`registry.svelte.ts` holds the documents open in this tab. Each gives:
+
+- `text()` -- the file's JSON, as it is now;
+- `describe()` -- the document in words, as its editor shows it;
+- `picture()` -- what the person sees, as an image (`html-to-image`);
+- `edit(edits)` -- changes by path (`cards[2].back`, `tracks[0].steps[4]`):
+  set, insert, add, remove, move, carried out through the format's own
+  model, so they merge with the person's typing like a second person's and,
+  for a `JsonDocument`, can be taken back on their own ("Undo the tutor's
+  change").
+
+A question asked with such a document on screen (and no board) carries all
+three as `Asking.document`, and offers the tutor `view_document` and
+`edit_document` (`backend/llms/tutor/document_tutor.py`), carried out in the
+browser by `lib/tutor/tools.ts`. The whiteboard does the same with its own
+tools (`board_tutor.py`), and is where this design started.
+
+## A new format
+
+1. A `Format<T>` (`lib/json/document.ts`): its policy (what is text), the
+   lists it keys by `id`, an empty document, and a tolerant `read`.
+2. An editor that reads `doc.value` and writes only through `doc.edit` /
+   `doc.type`, registering a handle here.
+3. A row in `VIEWS` (`views.ts`) deciding it by name and naming its editor,
+   which `FileView.svelte` mounts beside the file's text; and a paragraph in
+   `document_tutor.py`'s prompt saying what its JSON means. Add the new
+   extension to the names pinned under `chosenView` there.

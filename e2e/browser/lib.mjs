@@ -1,0 +1,54 @@
+import { chromium } from "playwright-core";
+import { chromePath, APP } from "./agent.mjs";
+/**
+ * `--ignore-certificate-errors` is not laziness: every request out of this
+ * container is TLS-intercepted by the devcontainer proxy, and Chromium ships
+ * its own trust store that has never heard of that CA. Without this, any
+ * third-party CDN the app uses -- pyodide above all -- fails with a bare
+ * "Failed to fetch" that looks exactly like an application bug.
+ */
+export const launch = () =>
+  chromium.launch({
+    // Found rather than named: see `chromePaths` in agent.mjs. CHROME= still wins.
+    executablePath: chromePath(),
+    args: ["--no-sandbox", "--disable-dev-shm-usage", "--ignore-certificate-errors"],
+  });
+
+export const signIn = async (context, email, app = APP) => {
+  const page = await context.newPage();
+  await page.goto(`${app}/login`, { waitUntil: "networkidle", timeout: 90_000 });
+  await page.getByPlaceholder("Enter username").fill(email);
+  await page.locator('input[type="checkbox"]').check();
+  await Promise.all([
+    page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 90_000 }),
+    page.getByRole("button", { name: "Sign in as Admin" }).click(),
+  ]);
+  return page;
+};
+
+/**
+ * Open the workspace at `route` -- `/app/?activity=<slug>` for your own, or a
+ * share link for somebody else's -- and wait for its file tree.
+ *
+ * BY LINK, because that is the only way anybody reaches one: the app has no
+ * list of workspaces to pick from. A course page links to an activity by its
+ * slug, and a classmate's workspace is reached by the link they share.
+ */
+export const openWorkspace = async (page, route, app = APP) => {
+  await page.goto(new URL(route, app).href, { waitUntil: "domcontentloaded", timeout: 90_000 });
+  await treeShown(page);
+};
+
+/**
+ * Wait for the workspace's file tree, the first thing that proves it opened.
+ *
+ * NOT `networkidle`: a workspace holds a stream open for as long as it is
+ * open, so its network is never idle and that wait only ever times out.
+ */
+export const treeShown = (page) =>
+  page.waitForFunction(
+    () => (document.querySelector("file-tree-container")?.shadowRoot?.querySelectorAll("[role=treeitem]").length ?? 0) > 0,
+    // The options are the THIRD argument; the second is what the function is given.
+    undefined,
+    { timeout: 120_000 },
+  );

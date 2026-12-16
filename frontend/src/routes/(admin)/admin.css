@@ -1,0 +1,25 @@
+/**
+ * The stylesheet of `/login` and `/admin`, and of nothing else.
+ *
+ * IMPORTED BY `(admin)/+layout.svelte` ONLY, so it is a stylesheet of these
+ * pages' own: the workspace (`app/`) never loads it, and this
+ * never loads the workspace's `app.css`. Two Tailwind builds that never meet
+ * -- DaisyUI's `btn`, `select`, `input` and its light theme cannot reach a
+ * workspace page, and shadcn's tokens cannot reach these.
+ *
+ * SCANNING ONLY THIS FOLDER (`source(none)` + `@source`), as `app.css` in
+ * turn leaves this folder out, so neither stylesheet carries the other's
+ * utilities.
+ */
+@import "tailwindcss" source(none);
+@source "./";
+
+@plugin "daisyui" {
+  themes: light --default;
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+}

@@ -1,0 +1,7 @@
+{
+  "name": "wsfs-aitutor-e2e",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end harnesses: real browsers, and many real wsfs clients.",
+  "dependencies": { "playwright-core": "^1.56.1" }
+}

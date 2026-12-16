@@ -1,0 +1,390 @@
+/**
+ * What `transport.ts`'s tests call: `fetch`, replaced for one test and
+ * answering from a script, and what the transport made of it. Imported by
+ * `transport.ts` as a type only.
+ */
+import { onTestFinished } from "vitest";
+import type { StreamEvent, Submitted } from "./contract";
+import { http, RETRYING, type Retrying, type Transport } from "./transport";
+
+/**
+ * What the NEXT call gets: a status (and headers), a body, or a failure
+ * standing in for a request that never reached a server at all. The last
+ * entry repeats, so a test says only as much as it cares about.
+ */
+type Answer =
+  | { status: number; headers?: Record<string, string>; body?: BodyInit }
+  | "unreachable";
+
+type Seen = { url: string; init: RequestInit };
+
+/**
+ * Answered with no body at all: 410 because that is how the server says the
+ * bytes are gone, and the rest because `Response` refuses to be built with
+ * a body for them -- the routes that answer 204 really do send nothing.
+ */
+const BODILESS = new Set([204, 205, 304, 410]);
+
+const answering = (...script: Answer[]) => {
+  const seen: Seen[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = ((url: string, init: RequestInit = {}) => {
+    const answer = script[Math.min(seen.length, script.length - 1)]!;
+    seen.push({ url: String(url), init });
+    if (answer === "unreachable") return Promise.reject(new TypeError("Failed to fetch"));
+    return Promise.resolve(
+      new Response(
+        answer.body ??
+          (BODILESS.has(answer.status) ? null : JSON.stringify({ rejected: false, content: "hi" })),
+        {
+          status: answer.status,
+          headers: { "content-type": "application/json", ...(answer.headers ?? {}) },
+        },
+      ),
+    );
+  }) as typeof fetch;
+  onTestFinished(() => void (globalThis.fetch = original));
+  return seen;
+};
+
+/** Short enough that a whole ladder fits in a test rather than a coffee break. */
+const IMPATIENT: Retrying = { attempts: 4, minDelayMs: 1, maxDelayMs: 4 };
+
+const transport = (retrying = IMPATIENT, reauthorize?: () => Promise<boolean>) =>
+  http("/wsfs", async () => ({}), reauthorize, retrying);
+
+const outcome = async (act: () => Promise<unknown>) => {
+  try {
+    const got = await act();
+    return got && typeof got === "object" && "kind" in got ? String(got.kind) : "answered";
+  } catch {
+    return "thrown";
+  }
+};
+
+const write = (): Submitted =>
+  ({
+    op: "write",
+    transaction: "TX-1",
+    id: "ENTRY-1",
+    content_version: "V-1",
+    content: { type: "text", content: "print('hi')" },
+    draft: false,
+  }) as never;
+
+export const submitted = async (keepalive: boolean) => {
+  const seen = answering({ status: 200 });
+  await transport().submit("WS-1", write(), keepalive ? { keepalive: true } : undefined);
+  return {
+    sent: seen.length,
+    path: seen[0]!.url,
+    keepalive: seen[0]!.init.keepalive ?? false,
+    carries: String(seen[0]!.init.body).includes("print('hi')"),
+  };
+};
+
+const RETRIES: Record<string, { script: Answer[]; act: "content" | "submit" }> = {
+  "busy, busy, fine": {
+    script: [{ status: 503, headers: { "retry-after": "0" } }, { status: 503 }, { status: 200 }],
+    act: "content",
+  },
+  "busy for ever": { script: [{ status: 503 }], act: "content" },
+  "unreachable, unreachable, fine": {
+    script: ["unreachable", "unreachable", { status: 200 }],
+    act: "content",
+  },
+  "submit: busy, fine": { script: [{ status: 503 }, { status: 200 }], act: "submit" },
+};
+
+export const retried = async (name: string) => {
+  const { script, act } = RETRIES[name]!;
+  const seen = answering(...script);
+  const wire = transport();
+  const said = await outcome(() =>
+    act === "content" ? wire.content("WS-1", "E-1", "V-1") : wire.submit("WS-1", write()),
+  );
+  return { sent: seen.length, outcome: said };
+};
+
+export const askedOnceHowever = async () => {
+  const seen = answering({ status: 503 });
+  const said = await outcome(() => transport().ask("WS-1", { question: "why?" } as never));
+  return { sent: seen.length, outcome: said };
+};
+
+export const refusalsAreAnswers = async (status: number) => {
+  const seen = answering({ status });
+  const said = await outcome(() => transport().content("WS-1", "E-1", "V-1"));
+  return { sent: seen.length, thrown: said === "thrown" };
+};
+
+export const lapsedTokenThenBusy = async () => {
+  const seen = answering({ status: 401 }, { status: 503 }, { status: 200 });
+  let refreshed = 0;
+  await transport(IMPATIENT, async () => (refreshed += 1) > 0).content("WS-1", "E-1", "V-1");
+  return { refreshed, sent: seen.length };
+};
+
+export const retryAfterIsAFloor = async () => {
+  const seen = answering({ status: 503, headers: { "retry-after": "1" } }, { status: 200 });
+  const started = performance.now();
+  await transport({ attempts: 3, minDelayMs: 1, maxDelayMs: 5_000 }).content("WS-1", "E-1", "V-1");
+  const waited = performance.now() - started;
+  return { sent: seen.length, atLeastASecond: waited >= 1_000, underTwoAndAHalf: waited < 2_500 };
+};
+
+export const initializeOnce = async () => {
+  const seen = answering({ status: 503 });
+  const said = await outcome(() => transport().initialize("WS-1", []));
+  return { sent: seen.length, outcome: said };
+};
+
+export const binaryContent = async (status: number) => {
+  answering({
+    status,
+    headers: { "content-type": "image/png" },
+    ...(status === 410 ? {} : { body: new Uint8Array([1, 2, 3]) }),
+  });
+  const held = await transport().content("WS-1", "E-1", "V-1");
+  return held.kind === "binary"
+    ? { kind: held.kind, mime: held.mime, length: held.bytes.length, missing: held.missing ?? false }
+    : held;
+};
+
+export const authorized = async () => {
+  const seen = answering({ status: 200 });
+  await http("/wsfs/", async () => ({ authorization: "Bearer T" })).submit("WS-1", write());
+  return seen[0]!.init.headers as Record<string, string>;
+};
+
+/** A body that arrives in the chunks given, then ends. */
+const chunked = (...chunks: string[]) =>
+  new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+      controller.close();
+    },
+  });
+
+const event = (id: string) =>
+  `data: ${JSON.stringify({ type: "write", id, transaction: "T", value: null })}\n`;
+
+export const followed = async () => {
+  const half = event("E-2");
+  answering({
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+    body: chunked(": heartbeat\n\n", event("E-1"), half.slice(0, 10), half.slice(10)),
+  });
+  let alive = 0;
+  const events: string[] = [];
+  const failed = await new Promise<string>((done) => {
+    transport().follow("WS-1", "TOKEN", {
+      alive: () => void (alive += 1),
+      event: (one: StreamEvent) => void events.push(one.id),
+      failed: (reason) => done(reason instanceof Error ? reason.message : String(reason)),
+    });
+  });
+  return { alive, events, failed };
+};
+
+export const heard = async () => {
+  const line = (type: string) => `data: ${JSON.stringify({ type, delta: "x", text: "x" })}\n`;
+  answering({
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+    body: chunked(line("delta"), line("ended"), line("delta")),
+  });
+  const said: string[] = [];
+  for await (const one of transport().hear("WS-1", "TOKEN")) said.push(one.type);
+  return said;
+};
+
+// ── every endpoint, on the wire and answered ────────────────────────────────
+
+/** One call on the transport, named the way a test names it. */
+const CALLS = {
+  initialize: (wire) => wire.initialize("WS-1", []),
+  content: (wire) => wire.content("WS-1", "E-1"),
+  "content at a version": (wire) => wire.content("WS-1", "E-1", "V-1"),
+  history: (wire) => wire.history("WS-1", "E-1", { before: "2026-01-01T00:00:00Z", limit: 5 }),
+  "history, unbounded": (wire) => wire.history("WS-1", "E-1", {}),
+  conversation: (wire) => wire.conversation("WS-1", { before: "2026-01-01T00:00:00Z", limit: 5 }),
+  "conversation, unbounded": (wire) => wire.conversation("WS-1", {}),
+  store: (wire) => wire.store("WS-1", "D-1", new Uint8Array([1, 2, 3]), "image/png"),
+  storeAsset: (wire) =>
+    wire.storeAsset("WS-1", "D-1", new Uint8Array([1, 2, 3]), "image/png", "tutor figure"),
+  fetchAsset: async (wire) => ({ blob: (await wire.fetchAsset("WS-1", "D-1")).size }),
+  cleared: (wire) => wire.cleared("WS-1", ["TX-1"]),
+  settleRoom: (wire) => wire.settleRoom("WS-1", "E-1"),
+  warmRoom: (wire) => wire.warmRoom("WS-1", "E-1"),
+  roomStored: (wire) => wire.roomStored("WS-1", "E-1", "V-1"),
+  handOver: (wire) => wire.handOver("WS-1", "E-1", new Uint8Array([7, 8, 9])),
+  ask: (wire) => wire.ask("WS-1", { message: "M-1", text: "why?" }),
+  hear: async (wire) => {
+    const said: string[] = [];
+    for await (const one of wire.hear("WS-1", "TOKEN")) said.push(one.type);
+    return said;
+  },
+  toolAnswered: (wire) => wire.toolAnswered("WS-1", "T/1 &", "C-1", { ok: true, text: "ran" }),
+  follow: (wire) =>
+    new Promise((done) =>
+      wire.follow("WS-1", "TOKEN", {
+        alive: () => undefined,
+        event: () => undefined,
+        failed: (reason) => done({ failed: reason instanceof Error ? reason.message : String(reason) }),
+      }),
+    ),
+} satisfies Record<string, (wire: Transport) => Promise<unknown>>;
+
+type Called = keyof typeof CALLS;
+
+/** A body as a test can spell it: JSON read back, bytes as their numbers. */
+const bodied = (body: RequestInit["body"]) =>
+  body === undefined || body === null
+    ? null
+    : typeof body === "string"
+      ? (JSON.parse(body) as unknown)
+      : body instanceof Uint8Array
+        ? [...body]
+        : String(body);
+
+/**
+ * What one call put on the wire, whole: the method (fetch's own default,
+ * GET, when it named none), the URL, every header -- the caller's
+ * authorisation among them -- the body, and whether it was asked to outlive
+ * the page.
+ */
+export const onTheWire = async (call: Called) => {
+  const seen = answering({ status: 200 });
+  await CALLS[call](http("/wsfs", async () => ({ authorization: "Bearer T" })));
+  const [{ url, init }] = seen as [Seen];
+  return {
+    sent: seen.length,
+    method: init.method ?? "GET",
+    url,
+    headers: init.headers as Record<string, string>,
+    body: bodied(init.body),
+    keepalive: init.keepalive ?? false,
+  };
+};
+
+/**
+ * One scripted answer: a bare status, a status with the JSON or bytes it
+ * carries, or no answer at all.
+ */
+type Scripted =
+  | number
+  | "unreachable"
+  | { status: number; json?: unknown; bytes?: number[]; type?: string };
+
+const scripted = (one: Scripted): Answer =>
+  typeof one === "number" || one === "unreachable"
+    ? one === "unreachable"
+      ? one
+      : { status: one }
+    : {
+        status: one.status,
+        ...(one.type ? { headers: { "content-type": one.type } } : {}),
+        ...(one.json !== undefined ? { body: JSON.stringify(one.json) } : {}),
+        ...(one.bytes ? { body: new Uint8Array(one.bytes) } : {}),
+      };
+
+/** What the caller was handed, spelled: bytes by their length, nothing as null. */
+const spelled = (got: unknown): unknown =>
+  got === undefined
+    ? null
+    : got instanceof Object && "bytes" in got && got.bytes instanceof Uint8Array
+      ? { ...got, bytes: got.bytes.length }
+      : got;
+
+/**
+ * How a call reads the answers it is given, in order: how many requests it
+ * sent, and what it resolved to or the message it threw. `reauthorizes` is
+ * what a re-authorisation reports when asked; absent, there is none to ask.
+ */
+export const answeredWith = async (call: Called, script: Scripted[], reauthorizes?: boolean) => {
+  const seen = answering(...script.map(scripted));
+  const wire = http(
+    "/wsfs",
+    async () => ({}),
+    reauthorizes === undefined ? undefined : async () => reauthorizes,
+    IMPATIENT,
+  );
+  try {
+    // Awaited before `seen` is counted: an object literal reads its fields
+    // in order, and the count would be taken before anything was sent.
+    const got = spelled(await CALLS[call](wire));
+    return { sent: seen.length, got };
+  } catch (reason) {
+    return { sent: seen.length, thrown: reason instanceof Error ? reason.message : String(reason) };
+  }
+};
+
+/**
+ * A save the server never answers: how it ends, how many requests it made,
+ * and roughly how long it took. The fake `fetch` hangs until its signal
+ * aborts, as a real one does.
+ */
+export const submitNeverAnswered = async () => {
+  const original = globalThis.fetch;
+  let sent = 0;
+  globalThis.fetch = ((_: string, init: RequestInit = {}) => {
+    sent += 1;
+    return new Promise((_, broke) => {
+      const signal = init.signal;
+      if (signal?.aborted) return broke(signal.reason);
+      signal?.addEventListener("abort", () => broke(signal.reason));
+    });
+  }) as typeof fetch;
+  onTestFinished(() => void (globalThis.fetch = original));
+  const wire = http("/wsfs", async () => ({}), undefined, { ...IMPATIENT, submitTimeoutMs: 60 });
+  const started = Date.now();
+  const ended = await wire
+    .submit("WS-1", { op: "write", transaction: "TX-1" } as never)
+    .then(
+      () => "answered",
+      (reason: Error) => reason.name,
+    );
+  return { ended, sent, withinASecond: Date.now() - started < 1000 };
+};
+
+/**
+ * `submitNeverAnswered` on a browser without `AbortSignal.timeout`: taken
+ * away for the one test, and whether it was put back afterwards.
+ */
+export const submitWithoutAbortSignalTimeout = async () => {
+  const had = AbortSignal.timeout;
+  // Standing in for Safari 15 and Chrome 102.
+  Object.defineProperty(AbortSignal, "timeout", { value: undefined, configurable: true, writable: true });
+  let outcome;
+  try {
+    outcome = await submitNeverAnswered();
+  } finally {
+    Object.defineProperty(AbortSignal, "timeout", { value: had, configurable: true, writable: true });
+  }
+  return { ...outcome, timeoutPutBack: AbortSignal.timeout === had };
+};
+
+/**
+ * The deadline a write carrying `characters` of text was sent with, under
+ * the transport's real settings: what `AbortSignal.timeout` was asked for.
+ * The server answers at once.
+ */
+export const submitDeadlineGiven = async (characters: number) => {
+  const had = AbortSignal.timeout;
+  let asked = -1;
+  Object.defineProperty(AbortSignal, "timeout", {
+    value: (ms: number) => ((asked = ms), new AbortController().signal),
+    configurable: true,
+    writable: true,
+  });
+  onTestFinished(() => void Object.defineProperty(AbortSignal, "timeout", { value: had, configurable: true, writable: true }));
+  answering({ status: 200 });
+  await http("/wsfs", async () => ({}), undefined, RETRYING).submit("WS-1", {
+    op: "write",
+    transaction: "TX-1",
+    content: { type: "text", content: "x".repeat(characters) },
+  } as never);
+  return asked === RETRYING.submitTimeoutMs ? { ms: asked } : { seconds: Math.floor(asked / 1000) };
+};

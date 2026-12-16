@@ -1,0 +1,167 @@
+<script lang="ts">
+  /**
+   * A `.board` file, open: the whiteboard, in a Svelte panel.
+   *
+   * The board is a view of the file's TEXT -- the same shared `Y.Text` its
+   * room holds and Monaco edits, read and written as JSON records by
+   * `text-records.ts`. So it is stored, versioned and restored like any other
+   * file, and anybody can open its text beside it and edit that instead.
+   *
+   * Everything heavy (tldraw, React, Desmos) is imported here, lazily, the
+   * first time a board opens -- so no other page pays for it.
+   */
+  import type * as Y from "yjs";
+  import { onMount, untrack } from "svelte";
+  import Alert from "@lucide/svelte/icons/triangle-alert";
+  import type { AssetHost } from "./assets";
+  import type { Awareness } from "./binding";
+  import { boards } from "./registry.svelte";
+  import type { Reading } from "./text-records";
+
+  type Props = {
+    entry: string;
+    path: string;
+    /** The file's shared text: what the board reads and writes. */
+    text: Y.Text;
+    /** The room's awareness, for cursors; undefined while it reaches nobody. */
+    awareness?: Awareness;
+    /** Called after every write, so the file gets stored. */
+    wrote?: () => void;
+    readonly?: boolean;
+    assets: AssetHost;
+    user?: { id: string; name: string };
+    /** Show this offset in the text -- where a problem is. */
+    reveal?: (offset: number) => void;
+  };
+
+  let { entry, path, text, awareness, wrote, readonly = false, assets, user, reveal }: Props = $props();
+
+  let host: HTMLDivElement;
+  let failed = $state<string>();
+  let reading = $state<Reading>();
+  let mounted: { update: (changed: { awareness?: Awareness }) => void; unmount: () => void } | undefined;
+
+  onMount(() => {
+    let gone = false;
+    let stop: (() => void) | undefined;
+    void (async () => {
+      try {
+        const [{ mountBoard }, board, { TextRecords }] = await Promise.all([
+          import("./Whiteboard"),
+          import("./operations"),
+          import("./text-records"),
+        ]);
+        if (gone) return;
+        const records = new TextRecords<import("tldraw").TLRecord>(text, {
+          readonly,
+          wrote: () => wrote?.(),
+          schedule: (callback) => requestAnimationFrame(callback),
+        });
+        const unwatch = records.watch((now) => (reading = now));
+        mounted = mountBoard(host, {
+          records,
+          awareness: untrack(() => awareness),
+          readonly,
+          assets,
+          user: user ?? { id: String(text.doc?.clientID ?? ""), name: "" },
+          onEditor: (editor) => {
+            if (!editor) return boards.closed(entry);
+            boards.opened({
+              entry,
+              path,
+              summary: () => board.summarize(editor),
+              picture: () => board.picture(editor),
+              add: (items, by = "tutor") =>
+                board.add(editor, assets, items, by === "tutor" ? board.TUTOR : {}),
+              update: (changes) => board.update(editor, changes),
+              remove: (ids) => board.remove(editor, ids),
+              editGraph: (id, change) => board.editGraph(editor, id, change),
+            });
+          },
+        });
+        stop = () => {
+          mounted?.unmount();
+          mounted = undefined;
+          unwatch();
+          records.destroy();
+        };
+      } catch (reason) {
+        failed = String(reason);
+      }
+    })();
+    return () => {
+      gone = true;
+      boards.closed(entry);
+      stop?.();
+    };
+  });
+
+  // A reconnect is a new provider, and a new awareness: cursors follow it.
+  $effect(() => {
+    const now = awareness;
+    untrack(() => mounted?.update({ awareness: now }));
+  });
+
+  const first = $derived(reading?.problems[0]);
+</script>
+
+<div class="frame">
+  {#if reading && (reading.status === "not-a-board" || reading.problems.length > 0 || reading.held.length > 0)}
+    <button
+      type="button"
+      class="notice flex w-full items-start gap-2 border-b px-3 py-1.5 text-left text-xs"
+      data-region="board-text-problem"
+      title="Show it in the text"
+      onclick={() => first && reveal?.(first.offset)}
+    >
+      <Alert class="mt-0.5 size-3.5 shrink-0" />
+      <span>
+        {#if reading.status === "not-a-board"}
+          This file's text is not a board right now{first ? ` (line ${first.line}: ${first.message})` : ""}. The
+          drawing shows how it last looked, and nothing done on it is kept until the text is fixed.
+        {:else if reading.held.length > 0}
+          {reading.held.length === 1 ? "One shape is" : `${reading.held.length} shapes are`} being edited in the text{first
+            ? ` (line ${first.line}: ${first.message})`
+            : ""}, and shown as {reading.held.length === 1 ? "it was" : "they were"} until it parses.
+        {:else}
+          The text has a problem{first ? ` on line ${first.line}: ${first.message}` : ""}. Shapes cannot be added or
+          removed here until it is fixed.
+        {/if}
+      </span>
+    </button>
+  {/if}
+  <!-- Touching the board makes it the one the tutor looks at. -->
+  <div
+    class="board"
+    data-region="board"
+    bind:this={host}
+    onpointerdowncapture={() => boards.touched(entry)}
+  ></div>
+</div>
+{#if failed}
+  <p class="text-destructive p-4 text-sm">The board could not open: {failed}</p>
+{/if}
+
+<style>
+  .frame {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .board {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+  }
+  .notice {
+    color: var(--color-amber-700, #b45309);
+    background: color-mix(in oklab, var(--color-amber-500, #f59e0b) 10%, transparent);
+  }
+  :global(.dark) .notice {
+    color: var(--color-amber-400, #fbbf24);
+  }
+</style>

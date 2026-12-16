@@ -1,0 +1,214 @@
+<script lang="ts">
+  /**
+   * The part of `Workspace.svelte`'s layout that "maximize the editor" is
+   * built out of, and nothing else: three columns with the dock in the
+   * middle, the tree and the tutor standing in as coloured boxes, and the
+   * dock's tab drawn by our own `DefaultDockTab` so a double-click on it
+   * reaches `maximized.toggle`.
+   *
+   * IT EXISTS FOR ITS TESTS, below. Nothing in the app imports it, so it is
+   * never built; it is here because the two library behaviours it proves are
+   * only meaningful against a real arrangement:
+   *
+   * NEITHER IS OURS. Hiding a grid panel is dockview's `api.setVisible`, and a
+   * double-click on a tab only reaches anything because the dock is given a
+   * `defaultTab` snippet to render instead of its own built-in tab. Both are
+   * the kind of thing that goes quietly wrong on a version bump -- the panel
+   * stays where it was, or the tab is drawn by upstream and the handler is
+   * never attached -- and neither failure says anything in a console.
+   */
+  import {
+    type AuxiliaryDockPanelProps,
+    DefaultDockTab,
+    DockView,
+    GridView,
+    Orientation,
+    type PanelProps,
+    type ViewAPI,
+  } from "../dockview";
+  import "../dockview/styles/dockview.css";
+  import { LayoutPriority } from "dockview";
+  import type { Maximized } from "./maximized.svelte";
+  import type Self from "./MaximizeArrangement.svelte";
+  import type {
+    Test,
+    Widen,
+  } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type * as harness from "./MaximizeArrangement.harness";
+
+  let {
+    maximized,
+    onready,
+  }: {
+    maximized: Maximized;
+    /** Once the grid has built itself, so a test knows when to look. */
+    onready?: () => void;
+  } = $props();
+</script>
+
+{#snippet tree()}
+  <div class="bg-sidebar grid h-full place-items-center" data-region="tree">
+    Explorer
+  </div>
+{/snippet}
+{#snippet tutor()}
+  <div class="bg-sidebar grid h-full place-items-center" data-region="tutor">
+    Tutor
+  </div>
+{/snippet}
+{#snippet fileTab(props: AuxiliaryDockPanelProps["tab"])}
+  <DefaultDockTab {...props} ondblclick={maximized.toggle} />
+{/snippet}
+{#snippet file()}
+  <div class="grid h-full place-items-center" data-region="file">
+    exercise.py
+  </div>
+{/snippet}
+{#snippet dock({
+  params: { onready: docked },
+}: PanelProps<
+  "grid",
+  { onready: (api: ViewAPI<"dock", { file: typeof file }>) => void }
+>)}
+  <div class="h-full min-h-0 w-full min-w-0" data-region="documents">
+    <DockView
+      theme="githubLight"
+      snippets={{ file }}
+      defaultTab={{ snippet: fileTab }}
+      onReady={({ api }) => docked(api)}
+    />
+  </div>
+{/snippet}
+
+<div
+  class="dockview-theme-github-light bg-background"
+  style="height: 260px; width: 100%"
+>
+  <GridView
+    snippets={{ tree, dock, tutor }}
+    orientation={Orientation.HORIZONTAL}
+    proportionalLayout={false}
+    onReady={async ({ api }) => {
+      let tabs: ViewAPI<"dock", { file: typeof file }> | undefined;
+      const middle = await api.addSnippetPanel(
+        "dock",
+        { onready: (dockApi) => (tabs = dockApi) },
+        { priority: LayoutPriority.High },
+      );
+      const [left, right] = await Promise.all([
+        api.addSnippetPanel(
+          "tree",
+          {},
+          {
+            size: 160,
+            position: { direction: "left", referencePanel: middle.reference },
+          },
+        ),
+        api.addSnippetPanel(
+          "tutor",
+          {},
+          {
+            size: 160,
+            position: { direction: "right", referencePanel: middle.reference },
+          },
+        ),
+      ]);
+      maximized.apply = (to) => {
+        left.panel.api.setVisible(!to);
+        right.panel.api.setVisible(!to);
+      };
+      await tabs?.addSnippetPanel("file", {}, { title: "exercise.py" });
+      onready?.();
+    }}
+  />
+</div>
+
+<!--
+  The tab's double-click is ours, and reaches the workspace. What it toggles
+  is `Maximized`, and what `apply` does is dockview's -- this is the half
+  that needs no layout: the gesture arrives, and the grid is told.
+-->
+{#snippet doubleClickToggles(
+  MaximizeArrangement: typeof Self,
+  pocket: { shell: HTMLElement; ready: Widen<false> },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const maximized = h.maximized()}
+  {@const told = h.recording(maximized)}
+  <div bind:this={pocket.shell}>
+    <MaximizeArrangement {maximized} onready={() => (pocket.ready = true)} />
+  </div>
+  {test(async ({ expect, waitFor }) => {
+    await waitFor(() => expect(pocket.ready).toBe(true), { timeout: 2_000 });
+
+    h.doubleClick(pocket.shell);
+    expect(maximized.on).toBe(true);
+    expect(told).toEqual([true]);
+
+    h.doubleClick(pocket.shell);
+    expect(maximized.on).toBe(false);
+    expect(told).toEqual([true, false]);
+  })}
+{/snippet}
+
+<!--
+  And the half that does: a double-click on the tab takes the workspace, and
+  gives it back -- the neighbours go to zero width, the documents take what
+  they gave up, and come back at exactly the size they were.
+-->
+{#snippet takesTheWorkspaceAndGivesItBack(
+  MaximizeArrangement: typeof Self,
+  pocket: { shell: HTMLElement; ready: Widen<false> },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const maximized = h.maximized()}
+  <div bind:this={pocket.shell}>
+    <MaximizeArrangement {maximized} onready={() => (pocket.ready = true)} />
+  </div>
+  {test(async ({ expect, note, capture, context, waitFor }) => {
+    h.needsRealLayout(context, "it measures the columns' widths");
+    await waitFor(() => expect(pocket.ready).toBe(true), { timeout: 2_000 });
+    await h.sleep(400);
+
+    const before = h.widths(pocket.shell);
+    note(
+      `before: tree ${before.tree}, documents ${before.documents}, tutor ${before.tutor}`,
+    );
+    await capture(pocket.shell, "before");
+    expect(before.tree).toBeGreaterThan(0);
+    expect(before.tutor).toBeGreaterThan(0);
+
+    h.doubleClick(pocket.shell);
+    await h.sleep(200);
+
+    const during = h.widths(pocket.shell);
+    note(
+      `maximized: tree ${during.tree}, documents ${during.documents}, tutor ${during.tutor}`,
+    );
+    await capture(pocket.shell, "maximized");
+
+    expect(maximized.on).toBe(true);
+    expect(during.tree).toBe(0);
+    expect(during.tutor).toBe(0);
+    // The width the two gave up went to the documents, which is the whole ask
+    // -- hiding them without widening the editor would be a bug that looked
+    // like the feature.
+    expect(during.documents).toBeGreaterThan(before.documents);
+
+    h.doubleClick(pocket.shell);
+    await h.sleep(200);
+
+    const after = h.widths(pocket.shell);
+    note(`restored: tree ${after.tree}, tutor ${after.tutor}`);
+    await capture(pocket.shell, "restored");
+
+    expect(maximized.on).toBe(false);
+    // BACK AT THE SIZE THEY WERE, which is dockview's doing rather than a
+    // number kept here: a restore that guessed would be a workspace that
+    // drifted a little every time somebody used this.
+    expect(after.tree).toBe(before.tree);
+    expect(after.tutor).toBe(before.tutor);
+  })}
+{/snippet}

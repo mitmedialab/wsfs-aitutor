@@ -1,0 +1,128 @@
+/**
+ * The backend, replaced where the generated client sits -- for the test
+ * snippets of `ShareWorkspace.svelte` and `SubscribedWorkspaces.svelte`.
+ * Imported by them as a type only, so it never reaches a build.
+ *
+ * `DefaultService` is a class of static methods and `request` reaches them by
+ * name, so swapping them here is enough to put a whole panel under test
+ * without a server, a session, or a workspace -- and it records what was asked
+ * for, which is half of what these tests are checking.
+ *
+ * ONE SHARED CLIENT. Every test stubs it afresh before it mounts anything, so
+ * whatever the last one narrowed it to is never what the next one sees.
+ */
+import { DefaultService } from "$lib/client";
+
+export { sleep, needsRealLayout } from "$lib/harness";
+
+export type Call = { name: string; body?: unknown };
+
+type Owned = {
+  owner_email: string;
+  is_owner: boolean;
+  owner_encoded_id: string;
+  course_event_slug: string;
+};
+
+const ada = (slug: string): Owned => ({
+  owner_email: "ada@example.edu",
+  is_owner: false,
+  owner_encoded_id: "OWNER-ADA",
+  course_event_slug: slug,
+});
+
+/** Two courses, three owners (one of them you), four sittings. */
+export const TWO_COURSES: Record<string, Owned[]> = {
+  "Intro to Programming Fall 2026": [
+    ada("inclass-week-1"),
+    ada("lab-2"),
+    {
+      owner_email: "you@example.edu",
+      is_owner: true,
+      owner_encoded_id: "OWNER-YOU",
+      course_event_slug: "inclass-week-1",
+    },
+  ],
+  "Linear Algebra Fall 2026": [
+    {
+      owner_email: "grace@example.edu",
+      is_owner: false,
+      owner_encoded_id: "OWNER-GRACE",
+      course_event_slug: "lab-3",
+    },
+  ],
+};
+
+/**
+ * The shape the old design left behind: one owner, one course event, more
+ * than one workspace. Keyed on owner-and-event alone these collide, and Svelte
+ * throws on the duplicate rather than drawing the second.
+ */
+export const DUPLICATED: Record<string, Owned[]> = {
+  "Intro to Programming Fall 2026": [ada("inclass-week-1"), ada("inclass-week-1")],
+};
+
+/** Six courses of six: more than a popover holds. */
+export const MANY: Record<string, Owned[]> = Object.fromEntries(
+  Array.from({ length: 6 }, (_, course) => [
+    `Course ${course}`,
+    Array.from({ length: 6 }, (_, at) => ({
+      owner_email: `person${at}@example.edu`,
+      is_owner: false,
+      owner_encoded_id: `OWNER-${course}-${at}`,
+      course_event_slug: `week-${at}`,
+    })),
+  ]),
+);
+
+/**
+ * Stubs the three calls and returns the list they record into.
+ *
+ * `subscribed` is what the subscription list answers; `refusing` makes the
+ * share call fail, for the half of each feature that is the failure.
+ */
+export const stub = ({
+  subscribed = TWO_COURSES,
+  refusing = false,
+}: { subscribed?: Record<string, Owned[]>; refusing?: boolean } = {}) => {
+  const calls: Call[] = [];
+  DefaultService.workspaceShare = (({ requestBody }: { requestBody: unknown }) => {
+    calls.push({ name: "share", body: requestBody });
+    return refusing ? Promise.reject(new Error("nope")) : Promise.resolve(undefined);
+  }) as never;
+  DefaultService.workspaceSetReadonly = (({ requestBody }: { requestBody: unknown }) => {
+    calls.push({ name: "set-readonly", body: requestBody });
+    return Promise.resolve({});
+  }) as never;
+  DefaultService.workspaceSubscribed = (() => {
+    calls.push({ name: "subscribed" });
+    return Promise.resolve({ byCourse: subscribed });
+  }) as never;
+  return calls;
+};
+
+export const clickable = (panel: HTMLElement, label: string): HTMLElement => {
+  const found = [...panel.querySelectorAll<HTMLElement>("button")].find(
+    (button) =>
+      button.getAttribute("aria-label") === label ||
+      (button.textContent ?? "").trim() === label,
+  );
+  if (!found) throw new Error(`no control named "${label}"`);
+  return found;
+};
+
+/**
+ * The popover, wherever the browser put it.
+ *
+ * It is portalled out of the panel and into the top layer, so a query rooted
+ * at the snippet's element finds nothing -- and a test that asserted `null`
+ * there would pass for the wrong reason.
+ */
+export const surface = (region: string): HTMLElement | null =>
+  document.querySelector(`[data-region="${region}"]`);
+
+export const textIn = (region: string): string =>
+  (surface(region)?.textContent ?? "").replace(/\s+/g, " ").trim();
+
+export const text = (node: Element) =>
+  (node.textContent ?? "").replace(/\s+/g, " ").trim();

@@ -1,0 +1,238 @@
+/**
+ * The wire, named.
+ *
+ * Every type here is the generated schema under a shorter name. Nothing is
+ * declared by hand: if a shape drifts, `generate.py` moves it and this file
+ * stops compiling, which is the point.
+ */
+import type { components } from "./schema.generated";
+
+type Schemas = components["schemas"];
+
+export type Id = string;
+export type Version = string;
+export type Transaction = string;
+
+export type Metadata = Schemas["Metadata"];
+export type Occurrence = Schemas["Occurrence"];
+export type Type = Schemas["Type"];
+export type Seen = Schemas["Seen"];
+
+export type TextBody = Schemas["TextBody"];
+export type BinaryBody = Schemas["BinaryBody"];
+export type Body = TextBody | BinaryBody;
+
+export type Create = Schemas["Create"];
+export type Delete = Schemas["Delete"];
+export type Rename = Schemas["Rename"];
+export type Reparent = Schemas["Reparent"];
+export type Move = Schemas["Move"];
+export type Write = Schemas["Write"];
+export type Snapshotting = Schemas["Snapshot"];
+export type Executing = Schemas["Execute"];
+export type Seen_ = Schemas["Seen_"];
+
+export type Submitted =
+  | Create
+  | Delete
+  | Rename
+  | Reparent
+  | Move
+  | Write
+  | Snapshotting
+  | Executing;
+
+export type Initialize = Schemas["InitializeRequest"];
+export type Snapshot = Schemas["InitializeResponse"];
+export type Rejection = Schemas["Rejection"];
+
+export type Versions = Schemas["Versions"];
+export type Standing = Schemas["Standing"];
+export type Version_ = Schemas["Version"];
+export type History = Schemas["History"];
+export type Reconstructed = Schemas["Reconstructed"];
+export type ReconstructionRequest = Schemas["ReconstructionRequest"];
+export type ReconstructionResponse = Schemas["ReconstructionResponse"];
+
+export type Event = Schemas["Event"];
+export type StreamEvent = Schemas["StreamEvent"];
+
+export type Response =
+  | { rejected: false; draft?: boolean }
+  | { rejected: true; reason: string; version?: Version | null };
+
+/**
+ * The one refusal that is not a conflict. A token the server never issued
+ * means this client's state is unsound, and the only sound move is to throw it
+ * away and re-Initialize rather than rebase onto something and retry.
+ */
+export const UNSOUND = "the version presented was never issued";
+
+export const refused = (response: Response): response is Extract<Response, { rejected: true }> =>
+  response.rejected;
+
+/**
+ * Recorded, and deliberately not made the file's content.
+ *
+ * Grouped with `refused` because of the one thing they share and nothing
+ * else: NO STREAM EVENT WILL EVER FOLLOW EITHER, so both are answers the
+ * outbox has to act on itself. What they mean could hardly be further apart --
+ * a refusal is the system declining, a draft is this client asking.
+ */
+export const kept = (response: Response) => !response.rejected && response.draft === true;
+
+/** Neither of which the stream will ever mention again. */
+export const settledHere = (response: Response) => refused(response) || kept(response);
+
+export const isFolder = (entry: Metadata) => entry.type === "folder";
+
+export const isLive = (entry: Metadata) => !entry.deleted;
+
+/** A create is the only request that carries no token to compare against. */
+export const isCreate = (request: Submitted): request is Create =>
+  request.op === "create";
+
+export const isWrite = (request: Submitted): request is Write =>
+  request.op === "write";
+
+/**
+ * Neither of these is a version of anything.
+ *
+ * They are transactions so that the outbox delivers them, and they change no
+ * entry -- so anything reasoning about what a file HOLDS has to be able to
+ * pass over them rather than treating an id it does not recognise as content.
+ */
+export const changesNothing = (request: Submitted): boolean =>
+  request.op === "snapshot" || request.op === "execute";
+
+export type Asking = Schemas["Asking"];
+export type Asked = Schemas["Asked"];
+export type Answering = Schemas["Answering"];
+export type ToolAnswer = Schemas["ToolAnswer"];
+export type BoardShown = Schemas["BoardShown"];
+export type DocumentShown = Schemas["DocumentShown"];
+export type Attaching = Schemas["Attaching"];
+export type Attached = Schemas["Attached"];
+export type Turn = Schemas["Turn"];
+export type Transcript = Schemas["Transcript"];
+
+/**
+ * How hard the model is asked to think, least first.
+ *
+ * DECLARED HERE RATHER THAN GENERATED, because the wire carries a plain
+ * string: the server holds these as a union but the field it sends them in is
+ * open, deliberately -- see `Asking.thinking` -- so that a level added on the
+ * server reaches a client that has not been rebuilt.
+ *
+ * WHICH OF THESE A MODEL ACTUALLY HAS IS NOT KNOWABLE HERE, and this client
+ * never works it out: no two models offer the same set -- one of them cannot
+ * be told to stop thinking at all -- so the levels arrive already decided,
+ * from whatever handed over the model. For this host that is the workspace
+ * load; see `endpoints.py`. This is the vocabulary, not the menu.
+ */
+export type Thinking = "off" | "low" | "medium" | "high";
+
+/** Least first, which is the order a control has to draw them in. */
+export const THINKING: readonly Thinking[] = ["off", "low", "medium", "high"];
+
+/**
+ * What each level is called on screen, and what it costs to pick it.
+ *
+ * The trade is the whole reason the control exists, so it is written next to
+ * the words rather than left for somebody to infer from their order.
+ */
+export const SAYS: Record<Thinking, { label: string; hint: string }> = {
+  off: { label: "Off", hint: "Answers fastest" },
+  low: { label: "Low", hint: "Quick, thinks a little" },
+  medium: { label: "Medium", hint: "Slower, thinks it through" },
+  high: { label: "High", hint: "Slowest, most careful" },
+};
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`, and
+// `suede.nests/README.md`). Erased like every other type: nothing here reaches
+// a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
+import type {
+  Expect,
+  Invoke,
+  Table,
+} from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { entryIs, labelsOf, opChangesNothing, opIs } from "./contract.harness";
+
+declare namespace refused {
+  export type Cases = Table<
+    typeof refused,
+    [
+      [args: [response: { rejected: true; reason: "stale" }], expected: true],
+      [args: [response: { rejected: false }], expected: false],
+      [args: [response: { rejected: false; draft: true }], expected: false],
+    ]
+  >;
+}
+
+declare namespace kept {
+  /** a draft is kept, and only an accepted response can be one */
+  export type Cases = Table<
+    typeof kept,
+    [
+      [args: [response: { rejected: false; draft: true }], expected: true],
+      [args: [response: { rejected: false; draft: false }], expected: false],
+      [args: [response: { rejected: false }], expected: false],
+      [args: [response: { rejected: true; reason: "x" }], expected: false],
+    ]
+  >;
+}
+
+declare namespace settledHere {
+  /** the two answers no stream event will ever follow, and nothing else */
+  export type Cases = Table<
+    typeof settledHere,
+    [
+      [args: [response: { rejected: true; reason: "x" }], expected: true],
+      [args: [response: { rejected: false; draft: true }], expected: true],
+      [args: [response: { rejected: false }], expected: false],
+    ]
+  >;
+}
+
+declare namespace changesNothing {
+  /** a snapshot and an execution are delivered as transactions and change no entry */
+  export type Cases = Table<
+    typeof opChangesNothing,
+    [
+      [args: [op: "snapshot"], expected: true],
+      [args: [op: "execute"], expected: true],
+      [args: [op: "write"], expected: false],
+      [args: [op: "create"], expected: false],
+      [args: [op: "move"], expected: false],
+    ]
+  >;
+}
+
+declare namespace isCreate {
+  /** a create is the only request that carries no token, and `isWrite` is its counterpart */
+  export type Ops = [
+    Expect<Invoke<typeof opIs, [op: "create"]>, "=", { create: true; write: false }>,
+    Expect<Invoke<typeof opIs, [op: "write"]>, "=", { create: false; write: true }>,
+    Expect<Invoke<typeof opIs, [op: "rename"]>, "=", { create: false; write: false }>,
+  ];
+}
+
+declare namespace isLive {
+  /** an absent tombstone is alive; `isFolder` reads the type */
+  export type Entries = [
+    Expect<Invoke<typeof entryIs, [type: "file", deleted: undefined]>, "=", { live: true; folder: false }>,
+    Expect<Invoke<typeof entryIs, [type: "folder", deleted: false]>, "=", { live: true; folder: true }>,
+    Expect<Invoke<typeof entryIs, [type: "file", deleted: true]>, "=", { live: false; folder: false }>,
+  ];
+}
+
+declare namespace THINKING {
+  /** least first, the order a control draws them in, and every one has words */
+  export type Ordered = Expect<typeof THINKING, "=", ["off", "low", "medium", "high"]>;
+  export type Said = Expect<
+    Invoke<typeof labelsOf, []>,
+    "=",
+    ["Off", "Low", "Medium", "High"]
+  >;
+}

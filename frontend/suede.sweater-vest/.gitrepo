@@ -1,0 +1,12 @@
+; DO NOT EDIT (unless you know what you are doing)
+;
+; This subdirectory is a git "subrepo", and this file is maintained by the
+; git-subrepo command. See https://github.com/ingydotnet/git-subrepo#readme
+;
+[subrepo]
+	remote = git@github.com:pmalacho-mit/suede.sweater-vest.git
+	branch = release
+	commit = e78c2719ca643e69fe8db1d9274939685866195d
+	parent = ef13920d097962109bc506f59e69f9b8512cdec0
+	method = merge
+	cmdver = 0.4.9

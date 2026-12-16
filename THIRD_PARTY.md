@@ -1,0 +1,83 @@
+# Third-party software
+
+This repository's own code is under the MIT license (`LICENSE`). It depends on
+other people's software, installed by `npm` and `poetry` rather than copied in.
+Their licences are their own. This page covers the ones a deployment should
+know about; the lock files (`frontend/package-lock.json`, `backend/poetry.lock`)
+list everything.
+
+## Read before deploying
+
+- **tldraw** (the whiteboard: `tldraw`, `@tldraw/assets`) is under the
+  [tldraw license](https://github.com/tldraw/tldraw/blob/main/LICENSE.md), which
+  is not an open-source licence. This app passes no licence key, so a production
+  build shows tldraw's watermark. Whether a deployment needs a licence from tldraw
+  depends on that licence's terms and on the deployment. Read them, or remove
+  the whiteboard.
+- **Desmos** (graphs on the whiteboard) is not a dependency. Its API is loaded
+  at runtime from desmos.com, using a key the deployment brings
+  (`DESMOS_API_KEY`), under Desmos's API terms. Without a key the whiteboard
+  hides it.
+- **Liveblocks** (`COLLABORATION=liveblocks`) is a hosted service with its own
+  terms. Its client libraries (`@liveblocks/client`, `@liveblocks/yjs`) are
+  Apache-2.0.
+- **The tutor's model providers** (Anthropic, Google, OpenAI, OpenRouter) are
+  services with their own terms, reached with the deployment's own keys. Their
+  Python SDKs are MIT (`anthropic`) or Apache-2.0 (`openai`, `google-genai`).
+
+## Running code in the browser
+
+| What | Package | Licence |
+|---|---|---|
+| Python | `pyodide` | MPL-2.0; it fetches its packages from the jsDelivr CDN at runtime, each under its own licence |
+| C and C++ | `@yowasp/clang` (LLVM/Clang built for WebAssembly) | ISC for the package; LLVM is Apache-2.0 with LLVM exceptions |
+| WASI shim for it | `@bjorn3/browser_wasi_shim` | MIT or Apache-2.0 |
+
+## The editor and the page
+
+| What | Package | Licence |
+|---|---|---|
+| Code editor | `monaco-editor`, `monaco-languageclient`, `@codingame/monaco-vscode-*` | MIT |
+| Python language server | `browser-basedpyright`, `@typefox/pyright-browser` | MIT |
+| App framework | `svelte`, `@sveltejs/kit` | MIT |
+| Panels | `dockview` | MIT |
+| Shared documents | `yjs`, `y-protocols`, `y-indexeddb`, `y-monaco`, `@y-sweet/client` | MIT |
+| Notebooks | `@jupyterlab/nbformat`, `@lumino/*` | BSD-3-Clause |
+| Maths | `katex` | MIT |
+| Markdown | `streamdown-svelte`, `@streamdown-svelte/math`, `ai` | Apache-2.0 |
+| Forms | `@sjsf/form` | MIT and Apache-2.0 |
+| File trees | `@pierre/trees`, `@pierre/theme` | Apache-2.0 |
+| Zip files | `jszip` | MIT or GPL-3.0-or-later (used under MIT) |
+| Interface | `bits-ui`, `shadcn-svelte`, `tailwindcss`, `daisyui` | MIT |
+| Icons | `@lucide/svelte` | ISC |
+| Font | `@fontsource-variable/inter` | OFL-1.1 |
+| React (for tldraw) | `react`, `react-dom` | MIT |
+
+## The backend
+
+| What | Package | Licence |
+|---|---|---|
+| Web framework | `fastapi`, `pydantic`, `httpx` | MIT, MIT, BSD-3-Clause |
+| Database | `sqlmodel`, `sqlalchemy`, `alembic`, `pgvector` | MIT |
+| Postgres driver | `asyncpg` | Apache-2.0 |
+| Shared documents | `pycrdt` | MIT |
+| Sign-in tokens | `python-jose` | MIT |
+| Files in S3 | `boto3` | Apache-2.0 |
+| Images | `pillow` | HPND |
+| Structured answers | `instructor` | MIT |
+| Slugs | `python-slugify` (and its `text-unidecode`) | MIT (Artistic License) |
+| Text diffs | `fast-diff-match-patch` | Apache-2.0 |
+
+## Services run beside it
+
+| What | Image | Licence |
+|---|---|---|
+| Database | `pgvector/pgvector:pg16` | PostgreSQL License, with pgvector under the PostgreSQL License |
+| Collaboration (`COLLABORATION=y-sweet`) | `ghcr.io/jamsocket/y-sweet` | MIT |
+
+## Vendored here
+
+`frontend/suede.nests`, `frontend/suede.nests.sweater-vest` and
+`frontend/suede.sweater-vest` are copies of small libraries by this project's
+author. Each folder's `.gitrepo` names its upstream repository. They are
+included as they are, under the MIT license, as this repository is.

@@ -1,0 +1,77 @@
+"""Which collaboration service carries the rooms, and its server-side half.
+
+`COLLABORATION` chooses, read here and nowhere else:
+
+  none        the default: no service. Rooms are kept by this backend
+              (`Local`), and a browser reaches them through the backend's own
+              routes. For development and trying the app out; refused outside
+              development and tests.
+  y-sweet     a Y-Sweet server, self-hosted (`Y_SWEET_CONNECTION_STRING`).
+  liveblocks  Liveblocks, hosted (`LIVEBLOCKS_SECRET_KEY`).
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Literal, cast
+
+from database.root import Database
+
+from .liveblocks import Liveblocks
+from .local import Local, RoomNotFound
+from .memory import InMemory
+from .protocol import ICollaboration
+from .ysweet import YSweet
+
+Kind = Literal["none", "y-sweet", "liveblocks"]
+KINDS: tuple[Kind, ...] = ("none", "y-sweet", "liveblocks")
+
+implementations: list[type[ICollaboration]] = [Liveblocks, YSweet, Local, InMemory]
+
+
+def chosen() -> Kind:
+    """`COLLABORATION`, checked. Raises for a value it does not know, and for
+    `none` anywhere but development and tests: a deployment needs a service."""
+    kind = (os.environ.get("COLLABORATION") or "none").strip().lower()
+    if kind not in KINDS:
+        raise RuntimeError(
+            f"COLLABORATION={kind!r}: expected one of {', '.join(KINDS)}"
+        )
+    if kind == "none" and os.environ.get("ENVIRONMENT") not in ("development", "test"):
+        raise RuntimeError(
+            "COLLABORATION=none is for development only: set COLLABORATION to "
+            "y-sweet or liveblocks (see .env.example)"
+        )
+    return cast(Kind, kind)
+
+
+def _required(name: str) -> str:
+    value = os.environ.get(name)
+    if not value:
+        raise RuntimeError(f"COLLABORATION={chosen()} needs {name} (see .env.example)")
+    return value
+
+
+def from_environment(database: Database) -> ICollaboration:
+    """The server-side half of the chosen service."""
+    kind = chosen()
+    if kind == "y-sweet":
+        return YSweet(_required("Y_SWEET_CONNECTION_STRING"))
+    if kind == "liveblocks":
+        return Liveblocks(_required("LIVEBLOCKS_SECRET_KEY"))
+    return Local(database)
+
+
+__all__ = [
+    "ICollaboration",
+    "InMemory",
+    "KINDS",
+    "Kind",
+    "Liveblocks",
+    "Local",
+    "RoomNotFound",
+    "YSweet",
+    "chosen",
+    "from_environment",
+    "implementations",
+]

@@ -1,0 +1,54 @@
+node_modules
+
+# Output
+/build
+/combined
+
+# The frontend: SvelteKit's generated files and the adapter-static output
+# (`pages: "build"`, moved to /combined by build-static-frontend.sh)
+/frontend/.svelte-kit
+/frontend/build
+
+# Test scratch in the frontend: tests extracted to files by the editor
+# extensions or the libraries' CLIs (suede.sweater-vest, suede.nests), and the
+# report `npm run report` writes.
+/frontend/**/*.vest.temp.svelte
+/frontend/**/*.temp.ts
+/frontend/fashion-show.md
+/frontend/fashion-show.assets/
+
+# Python: environments and caches, wherever they are made
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env: secrets live here, never in git. Only the example is committed.
+.env
+.env.*
+!.env.example
+
+# Vite
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+
+# e2e harness deps and the screenshots runs drop where they were run from
+e2e/node_modules/
+e2e/*.png
+
+# Database dumps and exports: real people's data, never committed
+*.sql
+/exports/
+
+# The filesystem blob store (a deployment mounts its own here; tests write theirs)
+/backend/blobs/
+
+# The dev database's own files, where docker keeps Postgres by default
+# (`AI_TUTOR_DB_DATA` in backend/docker/common.compose.yml): whatever was typed
+# into the app, never committed
+/backend/docker/.local_db/

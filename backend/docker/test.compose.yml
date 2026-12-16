@@ -1,0 +1,36 @@
+services:
+  test-app:
+    build:
+      context: ..
+      dockerfile: ./docker/test.Dockerfile
+    environment:
+      ENVIRONMENT: test
+      DB_HOST: test-db
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      DB_NAME: ${DB_NAME:-postgres}
+    depends_on:
+      test-db:
+        condition: service_healthy
+    env_file:
+      # Optional: the tests need no keys.
+      - path: ../.test.env
+        required: false
+    networks:
+      - test-network
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/healthy"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+  test-db:
+    extends:
+      file: common.compose.yml
+      service: ephemeral-db
+    networks:
+      - test-network
+
+networks:
+  test-network:
+    driver: bridge

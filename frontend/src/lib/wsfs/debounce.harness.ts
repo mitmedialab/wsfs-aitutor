@@ -1,0 +1,139 @@
+/**
+ * What `debounce.ts`'s tests call, on Vitest's fake clock, so a 20-second
+ * wait is a line rather than a coffee. Imported by `debounce.ts` as a type
+ * only.
+ */
+import { onTestFinished, vi } from "vitest";
+import { MappedDebouncer, type Config, type Options } from "./debounce";
+
+const faked = () => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+};
+
+const made = (options?: Options) => {
+  const debouncer = new MappedDebouncer<string>(options);
+  onTestFinished(() => debouncer.dispose());
+  return debouncer;
+};
+
+/** `count` enqueues of one key, `every` ms apart, then the clock run out. */
+export const burst = (every: number, count: number) => {
+  faked();
+  const debouncer = made({ idleMs: 100, maxWaitMs: 1_000 });
+  const fired: string[] = [];
+  const started = Date.now();
+  for (let n = 1; n <= count; n += 1) {
+    debouncer.enqueue("k", () => void fired.push(`call ${n} at ${Date.now() - started}`));
+    vi.advanceTimersByTime(every);
+  }
+  vi.runAllTimers();
+  return { fired, pending: debouncer.size };
+};
+
+export const flushes = () => {
+  faked();
+  const debouncer = made({ idleMs: 100, maxWaitMs: 1_000 });
+  const ran: string[] = [];
+  debouncer.enqueue("a", () => void ran.push("a"));
+  debouncer.enqueue("b", () => void ran.push("b"));
+  const size = [debouncer.size];
+  debouncer.flush("a");
+  size.push(debouncer.size);
+  const flushed = [...ran];
+  const cleared = debouncer.clear("b");
+  size.push(debouncer.size);
+  const clearedAgain = debouncer.clear("b");
+  vi.runAllTimers();
+  return { flushed, cleared, clearedAgain, size, afterTimers: ran };
+};
+
+export const reentrant = () => {
+  faked();
+  const debouncer = made({ idleMs: 100, maxWaitMs: 1_000 });
+  let requeued = false;
+  debouncer.enqueue("k", () => debouncer.enqueue("k", () => {}));
+  debouncer.flush("k");
+  requeued = debouncer.has("k");
+  let runs = 0;
+  debouncer.enqueue("t", () => {
+    runs += 1;
+    throw new Error("boom");
+  });
+  try {
+    debouncer.flush("t");
+  } catch {
+    /* the throw is the caller's */
+  }
+  vi.runAllTimers();
+  return { requeued, ranAfterThrow: runs };
+};
+
+export const oneThrowsTheRestRun = async () => {
+  const debouncer = made();
+  const ran: string[] = [];
+  const surfaced: string[] = [];
+  const caught = (error: unknown) => void surfaced.push((error as Error).message);
+  process.on("uncaughtException", caught);
+  onTestFinished(() => void process.off("uncaughtException", caught));
+  const real = globalThis.queueMicrotask;
+  globalThis.queueMicrotask = (task) =>
+    real(() => {
+      try {
+        task();
+      } catch (error) {
+        caught(error);
+      }
+    });
+  onTestFinished(() => void (globalThis.queueMicrotask = real));
+  debouncer.enqueue("a", () => void ran.push("a"));
+  debouncer.enqueue("b", () => {
+    throw new Error("b broke");
+  });
+  debouncer.enqueue("c", () => void ran.push("c"));
+  debouncer.flushAll();
+  await new Promise((done) => setTimeout(done, 0));
+  return { ran, surfaced };
+};
+
+export const hidden = (how: "pagehide" | "hidden" | "visible", flushWhenHidden: boolean) => {
+  const debouncer = made({ idleMs: 10_000, maxWaitMs: 20_000, flushWhenHidden });
+  const ran: string[] = [];
+  debouncer.enqueue("k", () => void ran.push("saved"));
+  if (how === "pagehide") window.dispatchEvent(new Event("pagehide"));
+  else {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: how });
+    onTestFinished(() => void delete (document as { visibilityState?: string }).visibilityState);
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+  return ran;
+};
+
+export const disposing = () => {
+  const ran: string[] = [];
+  const dropping = made({ idleMs: 10_000, maxWaitMs: 20_000 });
+  dropping.enqueue("k", () => void ran.push("dropped"));
+  dropping.dispose();
+  const dropped = [...ran];
+  const flushing = made({ idleMs: 10_000, maxWaitMs: 20_000 });
+  flushing.enqueue("k", () => void ran.push("kept"));
+  flushing.dispose({ flush: true });
+  const flushed = [...ran];
+  window.dispatchEvent(new Event("pagehide"));
+  let enqueue = "accepted";
+  try {
+    dropping.enqueue("k", () => {});
+  } catch (error) {
+    enqueue = (error as Error).message;
+  }
+  return { dropped, flushed, afterPagehide: ran.slice(flushed.length), enqueue };
+};
+
+export const rejected = (config: Config) => {
+  try {
+    MappedDebouncer.validateConfig(config);
+    return "ok";
+  } catch (error) {
+    return (error as Error).message;
+  }
+};

@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="text-scale" content="scale" />
+		<title>wsfs-aitutor</title>
+		<script>
+			/**
+			 * WHICH PAGE THIS IS. One template serves the workspace (`/app/`),
+			 * the landing page at `/`, the staff pages beside them (`/login`,
+			 * `/admin`), and in development the component tests (`/vests`).
+			 * Only the workspace has a dark mode or a start-up screen; anywhere
+			 * else the screen below is hidden before it is ever painted --
+			 * nothing there would take it down -- and the mode is left as it is.
+			 */
+			const workspacePage = /^\/app\//.test(location.pathname);
+			if (!workspacePage) document.documentElement.classList.add("no-starting");
+
+			/**
+			 * Settled before the first paint. Nothing renders on a server here, so
+			 * the bundle that would otherwise decide this arrives a frame late --
+			 * and the page flashes light on its way to dark. The key is
+			 * mode-watcher's own, which takes over from here.
+			 */
+			(() => {
+				if (!workspacePage) return;
+				const chosen = localStorage.getItem("mode-watcher-mode") ?? "system";
+				const dark =
+					chosen === "dark" ||
+					(chosen === "system" &&
+						window.matchMedia("(prefers-color-scheme: dark)").matches);
+				document.documentElement.classList.toggle("dark", dark);
+				document.documentElement.style.colorScheme = dark ? "dark" : "light";
+			})();
+		</script>
+		<style>
+			/**
+			 * The wait before the application exists.
+			 *
+			 * HERE RATHER THAN IN A COMPONENT, and that is the whole point of it.
+			 * Anything written in Svelte can only appear once the bundle has been
+			 * fetched, parsed and hydrated -- which is precisely the stretch this
+			 * is meant to cover. A spinner that needs the thing it is apologising
+			 * for is no spinner at all. This is markup and CSS in the document, so
+			 * the browser paints it on the first frame, before a byte of the app
+			 * has arrived.
+			 *
+			 * WHICH IS WHY THE COLOURS ARE COPIED RATHER THAN REFERENCED. The
+			 * `--background` and `--foreground` tokens live in the stylesheet the
+			 * app loads; naming them here would mean this had no colours until
+			 * that arrived. They are the same `oklch` values as `app.css`, so
+			 * nothing shifts when the real stylesheet lands -- if those are ever
+			 * changed, change them here too.
+			 */
+			#starting {
+				position: fixed;
+				inset: 0;
+				z-index: 60;
+				display: flex;
+				flex-direction: column;
+				align-items: center;
+				justify-content: center;
+				gap: 1rem;
+				padding: 2rem;
+				text-align: center;
+				background: oklch(1 0 0);
+				color: oklch(0.145 0 0);
+				font-family:
+					ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+				opacity: 1;
+				transition: opacity 200ms ease-out;
+			}
+
+			:root.dark #starting {
+				background: oklch(0.145 0 0);
+				color: oklch(0.985 0 0);
+			}
+
+			/* Faded out first, removed after -- see `done` below. `display: none`
+			   would cut the transition off at the first frame. */
+			#starting.starting-done {
+				opacity: 0;
+				pointer-events: none;
+			}
+
+			/* Not a workspace page: nothing here will ever call `done`. */
+			.no-starting #starting {
+				display: none;
+			}
+
+			#starting-spinner {
+				animation: starting-spin 1s linear infinite;
+				color: oklch(0.556 0 0);
+			}
+
+			:root.dark #starting-spinner {
+				color: oklch(0.708 0 0);
+			}
+
+			#starting-title {
+				margin: 0;
+				font-size: 0.875rem;
+				font-weight: 500;
+			}
+
+			/* Monospace and muted, so it reads as the machine talking rather than
+			   as a second heading. */
+			#starting-said {
+				margin: 0.375rem 0 0;
+				font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+				font-size: 0.75rem;
+				color: oklch(0.556 0 0);
+			}
+
+			:root.dark #starting-said {
+				color: oklch(0.708 0 0);
+			}
+
+			/* A character rather than a border, so blinking cannot shift the
+			   line's height. */
+			#starting-cursor {
+				animation: starting-blink 1.1s step-end infinite;
+			}
+
+			/**
+			 * Said only once the wait is long enough to be worth explaining.
+			 *
+			 * A first visit really is slower -- there is a workspace to make and
+			 * files to put in it -- so saying so turns "this is broken" into "this
+			 * is the slow one". On a fast load it would flash past and read as an
+			 * apology for nothing, so it waits. A pure animation delay, because
+			 * this needs no JavaScript to be true.
+			 */
+			#starting-patience {
+				margin: 0;
+				max-width: 22rem;
+				font-size: 0.75rem;
+				line-height: 1.5;
+				color: oklch(0.556 0 0);
+				opacity: 0;
+				animation: starting-appear 0s linear 6s forwards;
+			}
+
+			:root.dark #starting-patience {
+				color: oklch(0.708 0 0);
+			}
+
+			@keyframes starting-spin {
+				to {
+					transform: rotate(360deg);
+				}
+			}
+
+			@keyframes starting-blink {
+				50% {
+					opacity: 0;
+				}
+			}
+
+			@keyframes starting-appear {
+				to {
+					opacity: 1;
+				}
+			}
+
+			/* The spinner still turns -- a still spinner reads as a frozen page --
+			   but slower, and nothing else moves. */
+			@media (prefers-reduced-motion: reduce) {
+				#starting-spinner {
+					animation-duration: 2.4s;
+				}
+				#starting-cursor {
+					animation: none;
+				}
+			}
+		</style>
+		%sveltekit.head%
+	</head>
+	<body data-sveltekit-preload-data="hover">
+		<!--
+			BEFORE THE APP'S OWN ROOT, and covering it. The application mounts
+			underneath this and takes it down when it has something to show --
+			see `done`. Ordering matters only for the no-JavaScript case below.
+		-->
+		<div id="starting" role="status" aria-live="polite">
+			<!-- The same spoked loader the application uses, inlined so it needs
+			     nothing loaded. Kept in step with `loader-icon.svelte`. -->
+			<svg
+				id="starting-spinner"
+				width="24"
+				height="24"
+				viewBox="0 0 16 16"
+				stroke-linejoin="round"
+				aria-hidden="true"
+			>
+				<path d="M8 0V4" stroke="currentColor" stroke-width="1.5" />
+				<path d="M8 16V12" stroke="currentColor" stroke-width="1.5" opacity="0.5" />
+				<path d="M3.29773 1.52783L5.64887 4.7639" stroke="currentColor" stroke-width="1.5" opacity="0.9" />
+				<path d="M12.7023 1.52783L10.3511 4.7639" stroke="currentColor" stroke-width="1.5" opacity="0.1" />
+				<path d="M12.7023 14.472L10.3511 11.236" stroke="currentColor" stroke-width="1.5" opacity="0.4" />
+				<path d="M3.29773 14.472L5.64887 11.236" stroke="currentColor" stroke-width="1.5" opacity="0.6" />
+				<path d="M15.6085 5.52783L11.8043 6.7639" stroke="currentColor" stroke-width="1.5" opacity="0.2" />
+				<path d="M0.391602 10.472L4.19583 9.23598" stroke="currentColor" stroke-width="1.5" opacity="0.7" />
+				<path d="M15.6085 10.4722L11.8043 9.2361" stroke="currentColor" stroke-width="1.5" opacity="0.3" />
+				<path d="M0.391602 5.52783L4.19583 6.7639" stroke="currentColor" stroke-width="1.5" opacity="0.8" />
+			</svg>
+
+			<div>
+				<p id="starting-title">Opening your workspace</p>
+				<!--
+					`>>>` is the Python prompt, which is what this whole application
+					is for -- a student who has met the shell recognises it before
+					they have read a word. It costs one line and nothing loaded.
+				-->
+				<p id="starting-said">
+					<span aria-hidden="true">&gt;&gt;&gt;</span>
+					<span id="starting-stage">waking up</span><span
+						id="starting-cursor"
+						aria-hidden="true"
+						>&#9613;</span
+					>
+				</p>
+			</div>
+
+			<p id="starting-patience">
+				Still going. The first visit takes the longest — there is a workspace
+				to build and your files to put in it.
+			</p>
+
+			<noscript>
+				<p id="starting-patience" style="opacity: 1; animation: none">
+					wsfs-aitutor needs JavaScript to run. Turn it on for this site, then
+					reload the page.
+				</p>
+			</noscript>
+		</div>
+
+		<div style="display: contents">%sveltekit.body%</div>
+
+		<script>
+			/**
+			 * What the page says while it opens, and how it stops saying it.
+			 *
+			 * THE COPY LIVES HERE, WITH THE MARKUP, and the application passes a
+			 * key. It has to: this text is on screen before any of the app exists,
+			 * so it cannot come from a module the app would have to load first.
+			 *
+			 * REAL STAGES RATHER THAN A ROTATION. The obvious way to give a
+			 * spinner something to say is to cycle lines on a timer, but that is a
+			 * lie that shows -- it keeps moving when the page is stuck, and says
+			 * "almost there" at the moment somebody's network has died. These are
+			 * set as they are actually reached, so a message that stops moving is
+			 * telling the truth, and whichever is on screen when it fails is the
+			 * step that failed.
+			 */
+			(() => {
+				const STAGES = {
+					starting: "waking up",
+					identity: "checking who you are",
+					workspace: "finding your workspace",
+					files: "laying out your files",
+					connecting: "connecting to your workspace",
+				};
+
+				let gone = false;
+
+				window.__starting = {
+					at(stage) {
+						const said = STAGES[stage];
+						const element = document.getElementById("starting-stage");
+						if (!gone && said && element) element.textContent = said;
+					},
+					done() {
+						if (gone) return;
+						gone = true;
+						const element = document.getElementById("starting");
+						if (element === null) return;
+						element.classList.add("starting-done");
+						/** Removed rather than left hidden: it is fixed and full
+						 *  screen, and a transparent copy of it over the workspace
+						 *  would swallow every click. */
+						setTimeout(() => element.remove(), 250);
+					},
+				};
+			})();
+		</script>
+	</body>
+</html>

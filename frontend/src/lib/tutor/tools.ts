@@ -1,0 +1,254 @@
+/**
+ * The tutor's hands, in the browser.
+ *
+ * When the tutor uses a tool that needs the page -- the whiteboard, Python --
+ * the call arrives in the answer stream and is carried out here; the result
+ * goes back to the server, which hands it to the model and carries on. See
+ * `backend/llms/tutor/board_tutor.py` for the tools themselves.
+ *
+ * Only ever reached for a question asked with a board or a structured
+ * document open: no other question is offered tools, so no other answer
+ * contains a call. The document tools are `document_tutor.py`'s.
+ */
+import { boards, type BoardHandle } from "../whiteboard";
+import { documents, type DocumentHandle } from "../documents/registry.svelte";
+import type { DocEdit } from "../json/document";
+import { Kernel, type Contents } from "../kernels/python";
+import type { Workspace } from "../wsfs/";
+
+export type ToolAnswer = {
+  ok: boolean;
+  text: string;
+  /** sha256 of pictures the model should see, already stored. */
+  images: string[];
+  data?: Record<string, unknown> | null;
+};
+
+const failed = (text: string): ToolAnswer => ({ ok: false, text, images: [] });
+
+/** Bytes of a data URL. */
+const bytesOf = (url: string) => {
+  const [head, body] = url.split(",", 2);
+  const mime = head.match(/data:([^;]+)/)?.[1] ?? "image/png";
+  const raw = atob(body);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return { bytes, mime };
+};
+
+/**
+ * ITS OWN KERNEL, with an empty filesystem: the tutor's code must never be
+ * able to read or change the student's files, which is exactly what the
+ * workspace's kernels are mounted on. Made the first time it is needed and
+ * kept, so the second figure does not wait for Pyodide again.
+ */
+let kernel: Kernel | undefined;
+const tutorKernel = () =>
+  (kernel ??= new Kernel(Kernel.Environment({ fs: Kernel.ReadWriteFileSystem(scratch()) })));
+
+/**
+ * A filesystem that is only the tutor's: one folder, in memory, gone with the
+ * page. Real enough for the kernel's own setup (which writes a file into its
+ * root) and for code that saves a figure to disk; nothing to do with the
+ * student's files.
+ */
+function scratch() {
+  const files = new Map<string, Contents>();
+  const sized = (held: Contents) =>
+    typeof held === "string" ? new TextEncoder().encode(held).byteLength : held.byteLength;
+  const top = (path: string) => path === "" || path === "/" || path === ".";
+  return {
+    get: (path: string) => (top(path) ? { directory: true as const } : files.get(path)),
+    listDirectory: (path: string) => (top(path) ? [...files.keys()] : undefined),
+    stat: (path: string) => {
+      if (top(path)) return { size: 0, directory: true };
+      const held = files.get(path);
+      return held === undefined ? undefined : { size: sized(held), directory: false };
+    },
+    put: (path: string, value: Contents | null) => {
+      if (value !== null) files.set(path, value);
+    },
+    delete: (path: string) => void files.delete(path),
+  };
+}
+
+const RUN_LIMIT_MS = 90_000;
+
+export type Ran = {
+  printed: string;
+  error?: string;
+  /** Each figure, stored: its sha256 (the figure's id) and a data URL. */
+  figures: { digest: string; url: string }[];
+};
+
+/** Run the tutor's Python and keep its figures. */
+export async function runPython(workspace: Workspace, code: string): Promise<Ran> {
+  const job = tutorKernel().run({ code, path: "tutor.py" });
+  const timer = setTimeout(() => job.interrupt(), RUN_LIMIT_MS);
+  let outputs;
+  try {
+    outputs = await job.result;
+  } finally {
+    clearTimeout(timer);
+  }
+  let printed = "";
+  let error: string | undefined;
+  const pictures: string[] = [];
+  for (const output of outputs) {
+    const o = output as any;
+    if (o.output_type === "stream") printed += [o.text].flat().join("");
+    else if (o.output_type === "execute_result")
+      printed += [o.data?.["text/plain"] ?? ""].flat().join("") + "\n";
+    else if (o.output_type === "display_data") {
+      const url = o.data?.["image/png"] ?? o.data?.["image/gif"];
+      if (typeof url === "string") pictures.push(url);
+    } else if (o.output_type === "error")
+      error = `${o.ename}: ${o.evalue}`;
+  }
+  const figures = [];
+  for (const url of pictures) {
+    const { bytes, mime } = bytesOf(url);
+    const digest = await workspace.assets.put(bytes, mime, "figure");
+    figures.push({ digest, url });
+  }
+  return { printed, error, figures };
+}
+
+async function lookAt(workspace: Workspace, board: BoardHandle): Promise<ToolAnswer> {
+  const summary = board.summary();
+  const picture = await board.picture();
+  const images: string[] = [];
+  if (picture) {
+    const bytes = new Uint8Array(await picture.arrayBuffer());
+    images.push(await workspace.assets.put(bytes, "image/png", "board-view"));
+  }
+  return {
+    ok: true,
+    text: `The board now (JSON):\n${JSON.stringify(summary)}`,
+    images,
+  };
+}
+
+export async function carryOut(
+  workspace: Workspace,
+  name: string,
+  input: Record<string, any>,
+): Promise<ToolAnswer> {
+  try {
+    if (name === "run_python") {
+      const ran = await runPython(workspace, String(input.code ?? ""));
+      const lines = [
+        ran.printed ? `Printed:\n${ran.printed.slice(0, 8_000)}` : "Printed nothing.",
+        ran.error ? `Error: ${ran.error}` : "",
+        ran.figures.length
+          ? `Figures (shown to the student; add one to the board with add_to_board kind "image"): ${ran.figures
+              .map((f, i) => `figure ${i + 1} id=${f.digest}`)
+              .join(", ")}`
+          : "No figures.",
+      ];
+      return {
+        ok: ran.error === undefined,
+        text: lines.filter(Boolean).join("\n"),
+        images: ran.figures.map((f) => f.digest),
+        data: { figures: ran.figures.map((f) => f.digest) },
+      };
+    }
+
+    if (name === "view_document" || name === "edit_document") {
+      const handle = documents.current;
+      if (!handle) return failed("No document is open right now.");
+      if (name === "view_document") return lookAtDocument(workspace, handle);
+      const edits = Array.isArray(input.edits) ? (input.edits as DocEdit[]) : [];
+      if (edits.length === 0) return failed("No edits were given.");
+      const done = await handle.edit(edits);
+      return {
+        ok: done.ok,
+        text: `${done.said.join("\n")}\n\nThe document now:\n${documentNow(handle)}`,
+        images: [],
+        data: { said: done.said },
+      };
+    }
+
+    const board = boards.current;
+    if (!board) return failed("No whiteboard is open right now.");
+
+    switch (name) {
+      case "view_board":
+        return lookAt(workspace, board);
+      case "add_to_board": {
+        const made = await board.add(input.items ?? []);
+        return {
+          ok: true,
+          text: `Added: ${JSON.stringify(made)}`,
+          images: [],
+          data: { made },
+        };
+      }
+      case "update_board_items": {
+        const missing = board.update(input.changes ?? []);
+        return missing.length
+          ? failed(`No such items: ${missing.join(", ")}`)
+          : { ok: true, text: "Changed.", images: [] };
+      }
+      case "delete_board_items": {
+        const missing = board.remove(input.ids ?? []);
+        return {
+          ok: true,
+          text: missing.length ? `Removed; these were already gone: ${missing.join(", ")}` : "Removed.",
+          images: [],
+        };
+      }
+      case "update_desmos_graph": {
+        const { id, ...change } = input;
+        const now = await board.editGraph(String(id), change);
+        return { ok: true, text: `The graph now: ${JSON.stringify(now)}`, images: [] };
+      }
+    }
+    return failed(`Unknown tool: ${name}`);
+  } catch (reason) {
+    return failed(reason instanceof Error ? reason.message : String(reason));
+  }
+}
+
+/** A document's text and description, as the model reads them after a change. */
+const documentNow = (handle: DocumentHandle) => {
+  const text = handle.text();
+  return `${handle.describe()}\n\nJSON:\n${text.length > 30_000 ? `${text.slice(0, 30_000)}\n…(cut)` : text}`;
+};
+
+async function storedPicture(workspace: Workspace, picture: Blob | undefined, purpose: string) {
+  if (!picture) return null;
+  return workspace.assets.put(new Uint8Array(await picture.arrayBuffer()), "image/png", purpose);
+}
+
+async function lookAtDocument(workspace: Workspace, handle: DocumentHandle): Promise<ToolAnswer> {
+  const digest = await storedPicture(workspace, await handle.picture().catch(() => undefined), "document-view");
+  return { ok: true, text: documentNow(handle), images: digest ? [digest] : [] };
+}
+
+/** What goes along with a question while a structured document -- and no board -- is open. */
+export async function documentShown(workspace: Workspace) {
+  const handle = documents.current;
+  if (!handle) return undefined;
+  const picture = await handle.picture().catch(() => undefined);
+  return {
+    entry: handle.entry,
+    path: handle.path,
+    format: handle.format,
+    text: handle.text().slice(0, 400_000),
+    description: handle.describe().slice(0, 100_000),
+    picture: await storedPicture(workspace, picture, "document-view").catch(() => null),
+  };
+}
+
+/** What goes along with a question while a board is open. */
+export async function boardShown(workspace: Workspace) {
+  const board = boards.current;
+  if (!board) return undefined;
+  const summary = board.summary();
+  const picture = await board.picture().catch(() => undefined);
+  const digest = picture
+    ? await workspace.assets.put(new Uint8Array(await picture.arrayBuffer()), "image/png", "board-view")
+    : null;
+  return { entry: board.entry, path: board.path, summary, picture: digest };
+}

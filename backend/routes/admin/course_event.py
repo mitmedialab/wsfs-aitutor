@@ -1,0 +1,448 @@
+from database.models.user import User
+from database.models.course_event import (
+    CourseEvent,
+    CourseEventRoleAccessBlock,
+    CourseEventUserAccessBlock,
+    WorkspaceConfig,
+    CourseEventSlug,
+)
+from database.models.relationships import CoursEventAssociation
+from routes.admin.auth import admin_prefix
+from routes.course_event import CourseEventEntry, event_to_entry
+from routes.dependencies import DBSessionDependency, AdminUserIDDependency
+from utils.base58 import encode_uuid, decode_uuid
+from utils.time import now, iso_to_datetime
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+from sqlmodel import select, col
+from slugify import slugify
+
+
+from typing import Any, Dict, Literal, List
+
+router = APIRouter(prefix=admin_prefix)
+
+
+class CreateCourseEvent:
+    class Request(BaseModel):
+        course_id: str
+        name: str
+        description: str
+        chat_endpoint: str
+        iso_date: str
+        error_on_duplicate: bool = False
+
+    class Response(BaseModel):
+        id: str
+        slug: str | None
+
+
+@router.get("/for_course", operation_id="course_events.for_course")
+async def get_course_events_for_course(
+    course_id_str: str, db_session: DBSessionDependency, user_id: AdminUserIDDependency
+) -> List[CourseEventEntry]:
+    course_id = decode_uuid(course_id_str)
+    current = now()
+
+    query = select(CourseEvent).where(CourseEvent.course_id == course_id)
+    course_events = (await db_session.exec(query)).all()
+
+    return [event_to_entry(event, False, current) for event in course_events]
+
+
+@router.post("/course_event/create", operation_id="course_event.create")
+async def create_course_event(
+    request: CreateCourseEvent.Request,
+    db: DBSessionDependency,
+    user_id: AdminUserIDDependency,
+):
+    course_id = decode_uuid(request.course_id)
+    existing = (
+        await CourseEvent.Get(
+            db,
+            lambda cls: cls.course_id == course_id,
+            lambda cls: cls.name == request.name,
+        )
+    ).one_or_none()
+
+    if existing:
+        if not request.error_on_duplicate:
+            maybe_slug = (
+                await db.exec(
+                    select(CourseEventSlug.slug).where(
+                        CourseEventSlug.course_event_id == existing.id
+                    )
+                )
+            ).one_or_none()
+            return CreateCourseEvent.Response(
+                id=encode_uuid(existing.id), slug=maybe_slug
+            )
+        raise HTTPException(status_code=409, detail="Course event already exists")
+
+    course_event = await CourseEvent(
+        course_id=course_id,
+        name=request.name,
+        description=request.description,
+        chat_endpoint=request.chat_endpoint,
+        timestamp=(
+            now() if request.iso_date is None else iso_to_datetime(request.iso_date)
+        ),
+    ).create(db)
+
+    base_slug = slugify(course_event.name, lowercase=True)
+
+    taken = set(
+        (
+            await db.exec(
+                select(CourseEventSlug.slug).where(
+                    col(CourseEventSlug.slug).like(f"{base_slug}%")
+                )
+            )
+        ).all()
+    )
+
+    n = 0
+    candidate: str
+    while True:
+        candidate = f"{base_slug}-{n}" if n > 0 else base_slug
+        if candidate not in taken:
+            break
+        n += 1
+
+    await CourseEventSlug(course_event_id=course_event.id, slug=candidate).create(db)
+
+    return CreateCourseEvent.Response(id=encode_uuid(course_event.id), slug=candidate)
+
+
+class AssociateCourseEvent:
+    class Request(BaseModel):
+        support: str
+        target: str
+
+    class Response(BaseModel):
+        id: str
+
+
+@router.post("/course_event/associate", operation_id="course_event.associate")
+async def associate_course_event(
+    request: AssociateCourseEvent.Request,
+    db: DBSessionDependency,
+    user_id: AdminUserIDDependency,
+):
+    supporting_course_id = decode_uuid(request.support)
+    course_event_id = decode_uuid(request.target)
+    association = await CoursEventAssociation(
+        supporting_course_event_id=supporting_course_id, course_event_id=course_event_id
+    ).get_or_create(
+        db,
+        lambda cls: cls.supporting_course_event_id == supporting_course_id,
+        lambda cls: cls.course_event_id == course_event_id,
+    )
+    return AssociateCourseEvent.Response(id=encode_uuid(association.id))
+
+
+class GetCourseEventAssociations:
+    class Response(BaseModel):
+        class Entry(BaseModel):
+            name: str
+            course_event_id: str
+
+        associations: list[Entry]
+
+
+@router.get("/course_event/associations", operation_id="course_event.associations")
+async def get_associations(
+    course_event_id_str: str, db: DBSessionDependency, user_id: AdminUserIDDependency
+):
+    course_event_id = decode_uuid(course_event_id_str)
+    associations = await CoursEventAssociation.Get_Associations(db, course_event_id)
+    return GetCourseEventAssociations.Response(
+        associations=[
+            GetCourseEventAssociations.Response.Entry(
+                name=association.name, course_event_id=encode_uuid(association.id)
+            )
+            for association in associations
+        ]
+    )
+
+
+class PostDescription:
+    class Request(BaseModel):
+        course_event_id: str
+        description: str
+
+
+@router.post("/description", operation_id="course_event.description.post")
+async def set_course_event_description(
+    request: PostDescription.Request,
+    db_session: DBSessionDependency,
+    user_id: AdminUserIDDependency,
+):
+    course_event = (
+        await CourseEvent.Get(
+            db_session, lambda cls: cls.id == decode_uuid(request.course_event_id)
+        )
+    ).one_or_none()
+    if not course_event:
+        raise HTTPException(status_code=404, detail="Course event not found")
+    course_event.description = request.description
+    await db_session.commit()
+
+
+@router.get("/workspace/config/schema", operation_id="workspace.config.schema")
+async def get_workspace_config_schema() -> dict[str, Any]:
+    return WorkspaceConfig.model_json_schema()
+
+
+@router.get("/workspace/config", operation_id="workspace.config.get")
+async def get_workspace_config(
+    course_event_id: str,
+    db_session: DBSessionDependency,
+    user_id: AdminUserIDDependency,
+) -> WorkspaceConfig:
+    config = await CourseEvent.Get_Config(db_session, decode_uuid(course_event_id))
+    return (
+        WorkspaceConfig(**config.model_dump())
+        if config is not None
+        else WorkspaceConfig()
+    )
+
+
+class SetConfigRequest(BaseModel):
+    course_event_id: str
+    config: WorkspaceConfig
+
+
+@router.post("/workspace/config", operation_id="workspace.config.set")
+async def set_workspace_config(
+    request: SetConfigRequest,
+    db_session: DBSessionDependency,
+    user_id: AdminUserIDDependency,
+) -> WorkspaceConfig:
+    course_event_id = decode_uuid(request.course_event_id)
+    result = (
+        await db_session.exec(
+            select(CourseEvent).where(CourseEvent.id == course_event_id)
+        )
+    ).one_or_none()
+    if not result:
+        raise HTTPException(status_code=404, detail="Course event not found")
+
+    result.workspace_config = request.config
+    await db_session.commit()
+
+    updated = (
+        await db_session.exec(
+            select(CourseEvent).where(CourseEvent.id == course_event_id)
+        )
+    ).one()
+
+    if updated.workspace_config is None:
+        raise HTTPException(
+            status_code=500, detail="Failed to update workspace config (None)"
+        )
+
+    if updated.workspace_config != request.config:
+        raise HTTPException(
+            status_code=500, detail="Failed to update workspace config (mismatch)"
+        )
+
+    return updated.workspace_config
+
+
+class CourseEventBlock:
+    class Request(BaseModel):
+        course_event_id: str
+        type: Literal["role", "user"]
+        value: str
+        action: Literal["add", "remove"]
+
+
+@router.post("/course_event/block", operation_id="course_event.block.add")
+async def add_course_event_block(
+    request: CourseEventBlock.Request,
+    db_session: DBSessionDependency,
+    user_id: AdminUserIDDependency,
+):
+    course_event_id = decode_uuid(request.course_event_id)
+    if request.action == "add":
+        if request.type == "role":
+            await CourseEventRoleAccessBlock(
+                course_event_id=course_event_id, role=request.value
+            ).create(db_session)
+        else:
+            await CourseEventUserAccessBlock(
+                course_event_id=course_event_id, user_id=decode_uuid(request.value)
+            ).create(db_session)
+    else:
+        if request.type == "role":
+            model = (
+                await db_session.exec(
+                    select(CourseEventRoleAccessBlock).where(
+                        CourseEventRoleAccessBlock.course_event_id == course_event_id,
+                        CourseEventRoleAccessBlock.role == request.value,
+                    )
+                )
+            ).one_or_none()
+        else:
+            model = (
+                await db_session.exec(
+                    select(CourseEventUserAccessBlock).where(
+                        CourseEventUserAccessBlock.course_event_id == course_event_id,
+                        CourseEventUserAccessBlock.user_id
+                        == decode_uuid(request.value),
+                    )
+                )
+            ).one_or_none()
+        if model is not None:
+            await model.delete(db_session)
+
+
+class UpdatableCourseEventDetails(BaseModel):
+    """The details that can be updated for a course event."""
+
+    name: str
+    description: str
+    peer2peer: bool
+
+
+@router.get("/course_event/update", operation_id="course_event.update.get")
+async def get_course_event_details_to_update(
+    course_event_id_str: str,
+    db_session: DBSessionDependency,
+    user_id: AdminUserIDDependency,
+) -> UpdatableCourseEventDetails:
+    course_event_id = decode_uuid(course_event_id_str)
+    course_event = (
+        await CourseEvent.Get(db_session, lambda cls: cls.id == course_event_id)
+    ).one_or_none()
+
+    if not course_event:
+        raise HTTPException(status_code=404, detail="Course event not found")
+
+    return UpdatableCourseEventDetails(
+        name=course_event.name,
+        description=course_event.description,
+        peer2peer=course_event.peer_to_peer,
+    )
+
+
+class UpdateCourseEvent:
+    class Request(UpdatableCourseEventDetails):
+        course_event_id: str
+
+
+@router.post("/course_event/update", operation_id="course_event.update")
+async def update_course_event(
+    request: UpdateCourseEvent.Request,
+    db_session: DBSessionDependency,
+    user_id: AdminUserIDDependency,
+):
+    course_event_id = decode_uuid(request.course_event_id)
+
+    course_event = (
+        await CourseEvent.Get(db_session, lambda cls: cls.id == course_event_id)
+    ).one_or_none()
+
+    if not course_event:
+        raise HTTPException(status_code=404, detail="Course event not found")
+
+    course_event.name = request.name
+    course_event.description = request.description
+    course_event.peer_to_peer = request.peer2peer
+    await db_session.commit()
+
+
+class BatchCourseEventBlock:
+    class Request(BaseModel):
+        course_event_id: str
+        emails: list[str]
+        action: Literal["add", "remove"]
+
+
+@router.post("/course_event/block/batch", operation_id="course_event.block.batch")
+async def batch_course_event_block(
+    request: BatchCourseEventBlock.Request,
+    db_session: DBSessionDependency,
+    user_id: AdminUserIDDependency,
+):
+    ids = (
+        await db_session.exec(
+            select(User.id).where(col(User.email).in_(request.emails))
+        )
+    ).all()
+
+    course_event_id = decode_uuid(request.course_event_id)
+
+    if request.action == "add":
+        for id in ids:
+            try:
+                await CourseEventUserAccessBlock(
+                    course_event_id=course_event_id,
+                    user_id=id,
+                ).create(db_session)
+            except Exception as e:
+                print(e)
+    else:
+        for id in ids:
+            try:
+                model = (
+                    await db_session.exec(
+                        select(CourseEventUserAccessBlock).where(
+                            CourseEventUserAccessBlock.course_event_id
+                            == course_event_id,
+                            CourseEventUserAccessBlock.user_id == id,
+                        )
+                    )
+                ).one_or_none()
+                if model is not None:
+                    await model.delete(db_session)
+            except Exception as e:
+                print(e)
+
+
+@router.get("/course_event/slug", operation_id="course_event.slug.get")
+async def get_course_event_slug(
+    course_event_id: str,
+    db_session: DBSessionDependency,
+    user_id: AdminUserIDDependency,
+):
+    event_id = decode_uuid(course_event_id)
+    course_event_slug = (
+        await CourseEventSlug.Get(
+            db_session, lambda cls: cls.course_event_id == event_id
+        )
+    ).one_or_none()
+    return course_event_slug.slug if course_event_slug is not None else None
+
+
+@router.post("/course_event/slug", operation_id="course_event.slug.set")
+async def set_course_event_slug(
+    course_event_id: str,
+    slug: str,
+    db_session: DBSessionDependency,
+    user_id: AdminUserIDDependency,
+):
+    taken = (
+        await CourseEventSlug.Get(db_session, lambda cls: cls.slug == slug)
+    ).one_or_none()
+
+    if taken is not None:
+        raise HTTPException(status_code=400, detail="Slug is already taken")
+
+    event_id = decode_uuid(course_event_id)
+
+    existing = (
+        await CourseEventSlug.Get(
+            db_session, lambda cls: cls.course_event_id == event_id
+        )
+    ).one_or_none()
+
+    if existing is None:
+        await CourseEventSlug(course_event_id=event_id, slug=slug).create(db_session)
+    else:
+        existing.slug = slug
+        await db_session.commit()
+
+    return {"status": "ok"}
