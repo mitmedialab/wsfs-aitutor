@@ -12,14 +12,20 @@ import { textOf } from "../content";
 import type { Path } from "../paths";
 import type { Workspace } from "../workspace";
 
+/** A file appearing or disappearing. This provider never announces `changed`. */
 export type Change = { path: Path; kind: "added" | "changed" | "removed" };
 export type Listener = (change: Change) => void;
 export type Unsubscribe = () => void;
 
+/** The workspace as the editor sees it: file paths and their text. Made by {@link provider}. */
 export type FileProvider = {
+  /** Every file's path. Folders are left out; they are implied by what is in them. */
   paths: () => Iterable<Path>;
+  /** The file's text: the override's, if it holds the file, else the workspace's. Rejects for a path that is not a file. */
   read: (path: Path) => Promise<string>;
+  /** Write through the override if it takes it; else write to the workspace and wait for the server's answer. */
   write: (path: Path, text: string) => Promise<void>;
+  /** Be told when a file appears or disappears. Returns the unsubscribe. */
   watch: (listen: Listener) => Unsubscribe;
 };
 
@@ -41,6 +47,11 @@ const files = (workspace: Workspace): Path[] => {
   return index.paths().filter((path) => index.at(path)?.type === "file");
 };
 
+/**
+ * The editor's {@link FileProvider} over `workspace`. Reads and writes go to
+ * `fileOverride` first, so a file with a shared document open is read from
+ * and written through that document.
+ */
 export const provider = (
   workspace: Workspace,
   fileOverride?: FileOverride,

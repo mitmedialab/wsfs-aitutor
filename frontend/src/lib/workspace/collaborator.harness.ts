@@ -74,3 +74,26 @@ export const namesOf = (generation: string | null) => {
   onTestFinished(() => keepCopiesOf(""));
   return copyName("E-1");
 };
+
+/**
+ * This machine's copy of one room, typed into and then put down twice -- as
+ * a second teardown, or a browser tearing the page down around the first,
+ * would. What each `stop` did, and what the copy holds after.
+ */
+export const stoppedTwice = async () => {
+  disk();
+  const doc = new Y.Doc();
+  const kept = persisting("E-1", doc);
+  await kept.loaded;
+  doc.getText("t").insert(0, "typed");
+  const outcome = (stopping: Promise<void>) =>
+    stopping.then(
+      () => "resolved",
+      (reason: Error) => `rejected: ${reason.name}`,
+    );
+  const once = await outcome(kept.stop());
+  const twice = await outcome(kept.stop());
+  doc.destroy();
+  await tick();
+  return { once, twice, kept: await visit("E-1") };
+};

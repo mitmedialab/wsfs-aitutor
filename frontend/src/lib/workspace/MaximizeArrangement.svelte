@@ -1,3 +1,8 @@
+<!--
+  @component
+  A stripped-down copy of the workspace's three-column layout, for the tests
+  of "maximize the editor" below. Nothing in the app uses it.
+-->
 <script lang="ts">
   /**
    * The part of `Workspace.svelte`'s layout that "maximize the editor" is

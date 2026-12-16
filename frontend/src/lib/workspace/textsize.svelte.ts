@@ -83,6 +83,11 @@ const keep = (panel: string, scale: number) => {
   }
 };
 
+/**
+ * One panel's text size, as a multiple of its usual size: reactive, clamped
+ * to {@link SMALLEST}..{@link LARGEST}, and remembered in `localStorage`
+ * under the panel's name unless `remember` is false.
+ */
 export class TextSize {
   /** Which panel this is the size of -- and what it is remembered under. */
   readonly panel: string;
@@ -96,6 +101,7 @@ export class TextSize {
     if (remember) this.#scale = stored(panel) ?? USUAL;
   }
 
+  /** The multiple: `1` is the panel's usual size. Setting it clamps; see `TextSize.Clamped`. */
   get scale(): number {
     return this.#scale;
   }
@@ -132,6 +138,7 @@ export class TextSize {
     return Math.round(base * this.#scale);
   }
 
+  /** Back to the usual size. */
   reset(): void {
     this.scale = USUAL;
   }
@@ -146,8 +153,11 @@ export class TextSize {
  * file answers to the same one, so the sliders in each tab agree.
  */
 export class TextSizes {
+  /** The file tree's. */
   readonly explorer: TextSize;
+  /** Every open file's: one size for all of them. */
   readonly documents: TextSize;
+  /** The tutor's. */
   readonly assistant: TextSize;
 
   constructor(options?: { remember?: boolean }) {
@@ -155,4 +165,44 @@ export class TextSizes {
     this.documents = new TextSize("documents", options);
     this.assistant = new TextSize("assistant", options);
   }
+}
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build. See `textsize.harness.ts`.
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { reloaded, setTo, storageRefused } from "./textsize.harness";
+
+declare namespace TextSize {
+  /**
+   * Clamped rather than refused, and a size that is not a number is the
+   * usual one: a panel drawn at eight times its size has no way back.
+   */
+  export type Clamped = Table<
+    typeof setTo,
+    [
+      [args: [to: 1.5], expected: 1.5],
+      [args: [to: 8], expected: 2.5],
+      [args: [to: 0.1], expected: 0.8],
+      [args: [to: typeof NaN], expected: 1],
+    ]
+  >;
+
+  /**
+   * Remembered per panel across a reload. A value stored under an older,
+   * wider range opens clamped, and one that is not a number opens at the
+   * usual size.
+   */
+  export type Remembered = Expect<
+    Invoke<typeof reloaded, []>,
+    "=",
+    { documents: 1.5; assistant: 2.5; explorer: 1 }
+  >;
+
+  /** a browser that refuses to store the size still shows it */
+  export type StorageRefused = Expect<
+    Invoke<typeof storageRefused, []>,
+    "=",
+    { scale: 2; percent: 200; changed: true }
+  >;
 }

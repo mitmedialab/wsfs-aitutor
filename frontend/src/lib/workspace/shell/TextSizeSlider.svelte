@@ -1,3 +1,7 @@
+<!--
+  @component
+  A slider for one panel's text size, with a button back to 100%.
+-->
 <script lang="ts">
   /**
    * The control that makes one panel's text bigger.
@@ -19,9 +23,13 @@
 
   let {
     size,
-    /** What this is the size OF, for anything that has to say it aloud. */
     label = "Text size",
-  }: { size: TextSize; label?: string } = $props();
+  }: {
+    /** The size this slider sets; it is changed in place. */
+    size: TextSize;
+    /** What this is the size OF, for anything that has to say it aloud. */
+    label?: string;
+  } = $props();
 
   const says = $derived(`${label}: ${size.percent}%`);
 </script>

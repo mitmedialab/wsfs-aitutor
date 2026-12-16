@@ -1,3 +1,14 @@
+<!--
+  @component
+  A Monaco editor for one file, with Python and C/C++ language services.
+  Bound to `file.sourceSync` (a Y.Text) when it has one, so every editor on
+  that text shows the same thing; otherwise it opens on `file.source`. Fills
+  its parent.
+
+  ```svelte
+  <Editor.Component {file} size={16} />
+  ```
+-->
 <script lang="ts" module>
   import "@codingame/monaco-vscode-python-default-extension";
   import "@codingame/monaco-vscode-cpp-default-extension";
@@ -12,6 +23,7 @@
   import { relative } from "./utils";
   import { languageFeatures, languageFeatureOptions } from "./features.svelte";
 
+  /** Handed each editor as it is made; what it returns is disposed with the editor. */
   export type OnEditor = (
     editor: monaco.editor.IStandaloneCodeEditor,
   ) => monaco.IDisposable;
@@ -157,10 +169,18 @@
   };
 
   export type Props = {
+    /** The file to show. See `Editor.Model`. */
     file: EditableFile;
+    /** Font size in pixels. Default 14. */
     size?: number;
+    /** Refuse typing even if `file.readonly` is false. */
     readonlyOverride?: boolean;
+    /** Handed the editor once it exists. */
     onEditor?: OnEditor;
+    /**
+     * Handed the Y.Text binding each time one is made; what it returns runs
+     * when that binding goes.
+     */
     onBinding?: (binding: MonacoBinding) => void | (() => void);
   };
 </script>

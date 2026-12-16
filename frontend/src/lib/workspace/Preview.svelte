@@ -1,10 +1,24 @@
+<!--
+  @component
+  A file that is not text: an image if its bytes are one (whatever it was
+  stored as), else its type and size and a Download button. Says so when the
+  server no longer has the bytes.
+-->
 <script lang="ts">
   import DownloadIcon from "@lucide/svelte/icons/download";
   import FileXIcon from "@lucide/svelte/icons/file-x";
   import { Button } from "../components/ui/button";
   import type { Held } from "../wsfs";
 
-  let { path, held }: { path: string; held: Held } = $props();
+  let {
+    path,
+    held,
+  }: {
+    /** The file's path: its name for downloads, and its extension as a last guess at the type. */
+    path: string;
+    /** What the workspace read for it. Text shows "Nothing to preview." */
+    held: Held;
+  } = $props();
 
   const binary = $derived(held.kind === "binary" ? held : undefined);
 

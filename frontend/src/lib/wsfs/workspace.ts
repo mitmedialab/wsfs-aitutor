@@ -40,10 +40,21 @@ import * as writes from "./writes";
 import { heldAs } from "./writes";
 import type { Transport } from "./transport";
 
+/** What {@link connect} needs to open one workspace. */
 export type Options = {
+  /** The workspace to open. */
   workspace: Id;
+  /** How to reach the server; `http` for a real one. */
   transport: Transport;
+  /**
+   * Where queued payloads are kept, by digest. In memory if left out; pass
+   * the store `startPersistence` hands back to keep them across reloads.
+   */
   bytes?: Store;
+  /**
+   * How the sync loop backs off and how long its watchdog waits for traffic.
+   * Defaults to `loop.DEFAULTS`, exported as `timing`.
+   */
   timing?: loop.Timing;
   /**
    * Whether a shared document here speaks for this entry.
@@ -138,6 +149,18 @@ export type Creating = Submitting & { entry: Id };
  */
 export type Sharing = { inRoom?: boolean };
 
+/**
+ * One workspace, open: its tree, its files, and every way to change them.
+ *
+ * Reads answer out of the EFFECTIVE view: what the server has confirmed,
+ * with this client's queued work laid over it. So a file shows, moves or
+ * disappears the moment it is asked to, and snaps back by itself if the
+ * server refuses.
+ *
+ * Every mutation is queued in the outbox and sent from there, and returns a
+ * {@link Submitting}: the transaction id at once, the server's answer later.
+ * Made by {@link connect}.
+ */
 export type Workspace = {
   /**
    * Which workspace this is.
@@ -148,11 +171,32 @@ export type Workspace = {
    * wrong workspace, or for none.
    */
   id: Id;
+  /**
+   * Every entry by id, as this client shows it: confirmed, with queued work
+   * laid over. Includes deleted entries (`deleted: true`), which keep their
+   * rows; `index` holds only what is reachable.
+   */
   entries: () => effective.View;
+  /** Paths over `entries`: only entries whose every ancestor is live. */
   index: () => paths.Index;
+  /**
+   * Be told when the view changes. Called with what changed, once per
+   * recomputation that changed something visible. Returns the unsubscribe.
+   */
   watch: (changed: Changed) => () => void;
 
+  /**
+   * What the file at `path` holds now, from the cache or the server.
+   *
+   * Undefined for a folder. Throws if nothing is at `path`. Content from a
+   * queued write is read back before the server has heard of it.
+   */
   read: (path: paths.Path) => Promise<Payload | undefined>;
+  /**
+   * What `read` would answer, if it is already in hand: no network, no
+   * waiting. Undefined when it would have to fetch. Throws if nothing is at
+   * `path`.
+   */
   holding: (path: paths.Path) => Payload | undefined;
   /**
    * What one file held at one version.
@@ -190,25 +234,35 @@ export type Workspace = {
    */
   restore: (entry: Id, version: Version) => Promise<Submitting>;
   /**
+   * Bytes the workspace keeps without them being a file in it -- pictures on
+   * a whiteboard, figures the tutor drew. Named by their sha256, which `put`
+   * returns. See `Transport.storeAsset`.
+   */
+  assets: {
+    /** Upload, and resolve to the digest to name them by. */
+    put: (bytes: Uint8Array, mime: string, purpose: string) => Promise<string>;
+    /** Bytes put earlier, by digest. */
+    get: (digest: string) => Promise<Blob>;
+  };
+  /**
    * This file's collaboration room, as this host serves it.
    *
    * Here rather than reached for directly, because these calls are scoped by
    * workspace and authorised like every other -- and a caller holding this
    * object already has both.
    */
-  /**
-   * Bytes the workspace keeps without them being a file in it -- pictures on
-   * a whiteboard, figures the tutor drew. Named by their sha256, which `put`
-   * returns. See `Transport.storeAsset`.
-   */
-  assets: {
-    put: (bytes: Uint8Array, mime: string, purpose: string) => Promise<string>;
-    get: (digest: string) => Promise<Blob>;
-  };
   room: {
+    /**
+     * Make the room exist and fill it, and resolve to the version of the file
+     * it holds (null for a file no room can hold). Waits first, up to 30s,
+     * for the server to have heard of an entry created here.
+     */
     settle: (entry: Id) => Promise<Version | null>;
+    /** Have the server fill the room in the background. See `Transport.warmRoom`. */
     warm: (entry: Id) => Promise<void>;
+    /** This room's member just wrote the file at `version`. See `Transport.roomStored`. */
     stored: (entry: Id, version: Version) => Promise<void>;
+    /** Put this client's own update into the room through the server. See `Transport.handOver`. */
     handOver: (entry: Id, update: Uint8Array) => Promise<void>;
   };
   /**
@@ -241,9 +295,11 @@ export type Workspace = {
      * what it always asked.
      */
     ask: (asking: Omit<Asking, "message"> & { message?: Id }) => Promise<Asked>;
+    /** The answer `ask` started, delta by delta; ends after the `ended` delta. */
     hear: (token: string) => AsyncIterable<Answering>;
     /** Report on a tool the tutor asked this page to use. */
     toolAnswered: (token: string, call: string, answer: ToolAnswer) => Promise<void>;
+    /** This person's conversation in this workspace, newest first, a page at a time. */
     said: (asking: { before?: string; limit?: number }) => Promise<Transcript>;
   };
   /**
@@ -286,6 +342,15 @@ export type Workspace = {
     outputs: unknown[],
     ok: boolean,
   ) => Submitting;
+  /**
+   * Make the file at `path` say this. Shows at once; sent after any write to
+   * the same file still in front of it.
+   *
+   * A path nobody holds is a create (see `create`), under the parent the path
+   * names. Throws, without queueing anything, if a shared document speaks
+   * for the file (`Options.shared`): text reaches that file through its
+   * document, or through `shares`.
+   */
   write: (
     path: paths.Path,
     content: string | Uint8Array,
@@ -320,13 +385,6 @@ export type Workspace = {
     mime?: string,
     options?: Sharing,
   ) => Submitting;
-  /**
-   * These drafts' work has since reached everybody else.
-   *
-   * Told to the server rather than remembered here: the case worth reporting
-   * is a machine that never came back, and a note kept only on that machine
-   * goes with it.
-   */
   /**
    * THE LAST ATTEMPT, made as the page goes away.
    *
@@ -365,14 +423,38 @@ export type Workspace = {
    */
   recovered: () => Promise<Recovery>;
 
+  /**
+   * These drafts' work has since reached everybody else.
+   *
+   * Told to the server rather than remembered here: the case worth reporting
+   * is a machine that never came back, and a note kept only on that machine
+   * goes with it.
+   */
   cleared: (transactions: Transaction[]) => Promise<void>;
+  /**
+   * Make a new file at `path`, under the folder the path names. It shows at
+   * once, with a freshly minted id in `entry`; a write to it on the very next
+   * line is sent after the create. Throws if the parent folder does not
+   * exist.
+   */
   create: (
     path: paths.Path,
     content: string | Uint8Array,
     mime?: string,
   ) => Creating;
+  /** Make a new, empty folder at `path`. Shows at once, like `create`. */
   folder: (path: paths.Path) => Creating;
+  /**
+   * Rename and/or reparent the entry at `from` so it is at `to`. Refused by
+   * the server if somebody else moved it first. Throws if nothing is at
+   * `from`, or if the folder `to` names does not exist.
+   */
   move: (from: paths.Path, to: paths.Path) => Submitting;
+  /**
+   * Delete the entry at `path`. A folder is tombstoned alone: its contents
+   * keep their rows and lose their paths. Refused by the server if the entry
+   * changed since this client last saw it. Throws if nothing is at `path`.
+   */
   remove: (path: paths.Path) => Submitting;
 
   /**
@@ -389,7 +471,15 @@ export type Workspace = {
    */
   unsettled: (transactions: Iterable<Transaction>) => Transaction[];
 
+  /**
+   * Close the stream and stop syncing, sending and warming. Queued work stays
+   * queued (and kept, if the outbox is durable) for the next `connect`.
+   */
   stop: () => void;
+  /**
+   * Go back through Initialize now: drop the stream if one is open, and skip
+   * any backoff. For a tab that has just become visible or come online.
+   */
   nudge: () => void;
 };
 
@@ -439,6 +529,25 @@ export type Recovery = {
   contested: { entry: Id; text: string }[];
 };
 
+/**
+ * Open a workspace: start syncing it with the server and hand back the
+ * object everything else reads and writes through.
+ *
+ * Returns at once. The first Initialize is already on its way, replaying
+ * whatever `restored` held; `entries()` is empty until it answers. Call
+ * `stop` when done with it.
+ *
+ * @example
+ * const { database } = await startPersistence(id, onStorageChange);
+ * const workspace = connect({
+ *   workspace: id,
+ *   transport: http(API_BASE + "/wsfs", authorizedHeaders),
+ *   bytes: database.bytes,
+ *   kept: database.kept,
+ *   restored: database.restored,
+ * });
+ * workspace.watch(() => render(workspace.index()));
+ */
 export const connect = (options: Options): Workspace => {
   const { workspace, transport } = options;
   const bytes = options.bytes ?? inMemory();

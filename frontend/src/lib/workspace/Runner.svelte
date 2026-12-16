@@ -1,3 +1,10 @@
+<!--
+  @component
+  The terminal under one file: Run and Stop, the file's runs and their
+  output, and a prompt for `input()`. A run executes what is on screen, read
+  through the workspace's filesystem, on a kernel leased from `kernelPool`
+  (or `cppRunner` for C and C++).
+-->
 <script lang="ts" module>
   import { Output } from "../kernels/python";
 
@@ -76,9 +83,11 @@
     onCollapse,
     gate,
   }: {
+    /** Where Python kernels come from: one is leased per run, and thrown away after. */
     kernelPool: KernelPool;
     /** What C and C++ files run on; without it they are run as Python. */
     cppRunner?: CppRunner;
+    /** The file to run: its text as on screen, and where its runs are kept. */
     shared: Pick<SharedTextFile, "source" | "executions"> & {
       file: { path: string };
       id?: string;

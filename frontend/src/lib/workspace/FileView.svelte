@@ -1,3 +1,10 @@
+<!--
+  @component
+  One open file, as a dock panel: text in an editor (with a terminal under a
+  `.py`, `.c` or `.cpp` file), bytes in a preview, and whiteboards, notebooks
+  and JSON in their own views. Mounted by the dock, which passes `params`;
+  page-only tests (it needs monaco).
+-->
 <script lang="ts">
   /**
    * One open file. What it is decides what shows: text goes to the editor,
@@ -49,9 +56,13 @@
   import type * as harness from "./FileView.harness.svelte";
 
   type Params = {
+    /** The file this panel shows, with its room and editor wiring. */
     opened: OpenFile;
+    /** The open workspace. */
     workspace: Workspace;
+    /** Where the terminal's Python kernels come from. */
     kernelPool: KernelPool;
+    /** What C and C++ files run on; without it they are run as Python. */
     cppRunner?: CppRunner;
     /**
      * How big the text in the open files is -- ONE size for all of them, so
@@ -69,6 +80,7 @@
      * toolbar simply does not offer it.
      */
     maximized?: Maximized;
+    /** Every run, as it ends. */
     onFinished: (outcome: Outcome) => void;
     /** Every run as it starts, with the promise it will finish by. */
     onRun?: (started: {

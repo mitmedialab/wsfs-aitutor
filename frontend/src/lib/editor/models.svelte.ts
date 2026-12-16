@@ -1,11 +1,27 @@
 import type { MonacoBinding } from "y-monaco";
 
+/**
+ * One file as an editor shows it. Reactive: renaming it or changing
+ * `readonly` updates every editor showing it.
+ *
+ * @example
+ * const file = new EditableFile({ name: "main.py", parent: { path: "/" }, source });
+ */
 export class EditableFile {
+  /** The file's name, without its folder. */
   name: string;
+  /** `parent.path` and `name`, joined. Derived; set `name` to rename. */
   path: string;
+  /** Whether the editor refuses typing. */
   readonly: boolean;
+  /** The text an editor opens with, when there is no `sourceSync`. */
   source: string;
+  /**
+   * A shared Y.Text to bind the editor to instead. While it is set, the
+   * editor shows and edits that, and `source` is not read.
+   */
   sourceSync?: ConstructorParameters<typeof MonacoBinding>[0];
+  /** The binding between the editor and `sourceSync`, once one is made. */
   syncBinding?: MonacoBinding;
 
   constructor({

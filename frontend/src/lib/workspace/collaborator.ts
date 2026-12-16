@@ -65,14 +65,10 @@ export const persisting: Persist = (entry, doc) => {
     loaded: kept.whenSynced.then(() => undefined),
     stop: async () => {
       /**
-       * The flush is best effort, and it has to be.
-       *
-       * A store that is already closing -- a second teardown, a browser
-       * tearing the page down around this -- throws from `storeState`, and
-       * that throw used to travel: `Rooms.dispose` waits on all its rooms
-       * together, so one room whose connection had gone abandoned the flush
-       * of every OTHER room beside it. Losing one room's last update is bad;
-       * losing everybody's because of it is the thing worth preventing.
+       * The flush is best effort, and it has to be: a store that is already
+       * closing throws from `storeState`, and that throw used to abandon the
+       * flush of every other room beside this one. See
+       * `persisting.StoppedTwice`, and `Rooms.OneBrokenFlush`.
        */
       try {
         await storeState(kept, true);
@@ -106,7 +102,7 @@ export const hostedIn = (workspace: Pick<Workspace, "room">): Host => ({
 // Types, run by Vitest through suede.nests (see `vite.config.ts`). Erased like
 // every other type: nothing here reaches a build.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { acrossGenerations, namesOf } from "./collaborator.harness";
+import type { acrossGenerations, namesOf, stoppedTwice } from "./collaborator.harness";
 
 declare namespace keepCopiesOf {
   /**
@@ -128,4 +124,16 @@ declare namespace copyName {
 
   /** a later generation's never meet them */
   export type Later = Expect<Invoke<typeof namesOf, [generation: "G-2"]>, "=", "wsfs:G-2:E-1">;
+}
+
+declare namespace persisting {
+  /**
+   * Putting a copy down twice -- a second teardown, or a browser tearing the
+   * page down around the first -- never throws, and what was typed is kept.
+   */
+  export type StoppedTwice = Expect<
+    Invoke<typeof stoppedTwice, []>,
+    "=",
+    { once: "resolved"; twice: "resolved"; kept: "typed" }
+  >;
 }

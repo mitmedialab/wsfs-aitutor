@@ -43,6 +43,11 @@ const keep = (only: boolean) => {
   }
 };
 
+/**
+ * Whether a terminal shows every run of a file or only the latest: one
+ * reactive answer for the whole workspace, remembered in `localStorage`
+ * unless `remember` is false.
+ */
 export class RunHistory {
   readonly #remember: boolean;
   #onlyLatest = $state(false);
@@ -57,6 +62,7 @@ export class RunHistory {
     return this.#onlyLatest;
   }
 
+  /** Remembered at once, unless this was made with `remember: false`. */
   set onlyLatest(to: boolean) {
     if (to === this.#onlyLatest) return;
     this.#onlyLatest = to;
@@ -74,4 +80,27 @@ export class RunHistory {
   shown<T>(runs: readonly T[]): T[] {
     return this.#onlyLatest ? runs.slice(-1) : [...runs];
   }
+}
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build. See `runs.harness.ts`.
+import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { acrossAReload } from "./runs.harness";
+
+declare namespace RunHistory {
+  /**
+   * Every run is shown until somebody asks for only the latest, and that
+   * choice outlasts a reload -- but not into a history that does not
+   * remember.
+   */
+  export type AcrossAReload = Expect<
+    Invoke<typeof acrossAReload, []>,
+    "=",
+    {
+      before: ["run 1", "run 2", "run 3"];
+      after: ["run 3"];
+      unremembered: ["run 1", "run 2", "run 3"];
+    }
+  >;
 }

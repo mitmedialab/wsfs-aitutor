@@ -1,3 +1,17 @@
+<!--
+  @component
+  Mounts a `Tree.Model` into a `<file-tree-container>`. `header` and
+  `contextMenu` fill the tree's slots; every `--trees-*` custom property is a
+  typed prop, and any other attribute lands on the container.
+
+  ```svelte
+  <Tree.Component {model} --trees-font-size-override="13px">
+    {#snippet contextMenu(item, context)}
+      <ContextMenu.Component {context} actions={ContextMenu.actions({ model, item, context })} />
+    {/snippet}
+  </Tree.Component>
+  ```
+-->
 <script lang="ts" module>
   import type { Snippet } from "svelte";
   import type { HTMLAttributes } from "svelte/elements";
@@ -7,8 +21,11 @@
 
   export type Props = Omit<HTMLAttributes<HTMLElement>, "children"> &
     Variables & {
+      /** The tree to show. */
       model: Model;
+      /** Drawn above the rows, in the tree's `header` slot. */
       header?: Snippet;
+      /** The menu for a row (or the root), drawn while the tree has one open. */
       contextMenu?: Snippet<
         [item: ContextMenuItem, context: ContextMenuOpenContext]
       >;

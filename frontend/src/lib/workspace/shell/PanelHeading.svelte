@@ -1,11 +1,21 @@
+<!--
+  @component
+  The strip that names a panel: an icon, the label in small capitals, and
+  the panel's own `controls` on the right. Shared, so every panel agrees.
+-->
 <script lang="ts">
-  /** The strip that names a panel. Shared, so the two panels agree. */
   import type { Icon } from "@lucide/svelte";
   import type { Snippet } from "svelte";
 
   let {
     label,
     icon: Glyph,
+    controls,
+  }: {
+    /** The panel's name. Truncated first when the strip is narrow. */
+    label: string;
+    /** A lucide icon component, drawn before the label. */
+    icon: typeof Icon;
     /**
      * What this panel offers on its own heading -- its text size, today.
      *
@@ -13,8 +23,8 @@
      * every panel already has, and a control that costs no height is one an
      * instructor can be shown mid-lesson without anything moving.
      */
-    controls,
-  }: { label: string; icon: typeof Icon; controls?: Snippet } = $props();
+    controls?: Snippet;
+  } = $props();
 </script>
 
 <!-- `chrome`, so the strip is the same height in a panel turned up for a

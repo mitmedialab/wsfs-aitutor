@@ -1,3 +1,14 @@
+<!--
+  @component
+  A page holding one workspace: `Header.svelte` on top, and `children` filling
+  the rest of the height.
+
+  ```svelte
+  <WorkspaceFrame title="hello.py" event="Week 1" course="Intro to Python">
+    <WorkspacePane {workspace} {entering} system="" />
+  </WorkspaceFrame>
+  ```
+-->
 <script lang="ts">
   /**
    * A workspace, and the chrome that says which one.
@@ -12,16 +23,21 @@
     title,
     event,
     course,
-    /** The host's own controls on the header strip. See `Header.svelte`. */
     destinations,
     actions,
     children,
   }: {
+    /** Passed to `Header.svelte`. */
     title: string;
+    /** Passed to `Header.svelte`. */
     event: string;
+    /** Passed to `Header.svelte`. */
     course: string;
+    /** The host's own places to go, on the header strip. See `Header.svelte`. */
     destinations?: Snippet;
+    /** The host's own controls on the header strip. See `Header.svelte`. */
     actions?: Snippet;
+    /** The workspace, given everything under the header. */
     children: Snippet;
   } = $props();
 </script>

@@ -86,7 +86,9 @@ export type Did =
   | "accepted"
   | "changed";
 
+/** One edit the person at this keyboard made, as {@link UserEdits} reports it. */
 export type UserEdit<D extends Did = Did> = {
+  /** The gesture. */
   did: D;
   /** Everything this edit inserted, in the order the document reads it. */
   inserted: string;
@@ -211,6 +213,16 @@ const bindsModel = (origin: unknown, model: unknown) =>
   "monacoModel" in origin &&
   (origin as { monacoModel: unknown }).monacoModel === model;
 
+/**
+ * Watches one Monaco editor and reports only the edits its own user made,
+ * each named by gesture: `edited` for every one, and `typed`, `pasted`, …
+ * for each kind. Everything else -- a peer's keystrokes, a formatter, the
+ * binding seeding the model -- is reported as `ignored`, with why.
+ *
+ * @example
+ * const edits = new UserEdits(editor, room.text);
+ * edits.subscribe({ edited: (edit) => log(edit.did, edit.inserted) });
+ */
 export class UserEdits extends WithEvents<Events> {
   readonly editor: CodeEditor;
 

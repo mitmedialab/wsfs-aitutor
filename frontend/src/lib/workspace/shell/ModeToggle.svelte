@@ -1,3 +1,8 @@
+<!--
+  @component
+  A menu button choosing light, dark, or the system's appearance. Remembered
+  by `mode-watcher`. Takes no props.
+-->
 <script lang="ts">
   /**
    * Light, dark, or whatever the machine says.

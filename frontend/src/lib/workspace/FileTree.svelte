@@ -1,3 +1,14 @@
+<!--
+  @component
+  The workspace's files as a tree: open, create, rename, move, delete,
+  upload and download, each sent to the workspace as a transaction. Drawn
+  from `model`, which also announces what happened (`added`, `removed`,
+  `renamed`, `open`) for the dock to follow.
+
+  ```svelte
+  <FileTree model={new Model(workspace)} />
+  ```
+-->
 <script lang="ts" module>
   import {
     ContextMenu,
@@ -198,7 +209,8 @@
   /** An entry as anybody outside needs it: what it is, and where it is now. */
   export type Entry = { id: Id; path: Path };
   export type Directory = Entry & { children: Entry[] };
-  export type Snapshot = Directory["children"]; // snapshot is from root
+  /** The entries under the root. */
+  export type Snapshot = Directory["children"];
 
   type MinimalWorkspace = Pick<
     Workspace,
@@ -317,7 +329,7 @@
       act();
     }
 
-    /** Says everything `holding` put off, now that it is true. */
+    /** Says everything `performAndDeferAnyAnnouncements` put off, now that it is true. */
     announceDeferred(): void {
       const deferred = this.#deferredAnnouncements;
       this.#deferredAnnouncements = undefined;
@@ -372,6 +384,7 @@
       }
     }
 
+    /** Announce now, or later if `performAndDeferAnyAnnouncements` is holding announcements. */
     enqueueAnnouncement(announcement: () => void): void {
       if (this.#deferredAnnouncements === undefined) announcement();
       else this.#deferredAnnouncements.push(announcement);
@@ -383,6 +396,7 @@
   }
 
   export type Props = {
+    /** The tree's state, over one workspace. Make one per workspace and keep it. */
     model: Model;
     /**
      * Whether this panel offers anything that CHANGES the workspace.

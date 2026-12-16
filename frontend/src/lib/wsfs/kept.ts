@@ -42,6 +42,7 @@ export type Faltering = {
 
 /** What a client starts with, having been here before. */
 export type Restored = {
+  /** The queue as it was written down, oldest first. */
   entries: Entry[];
   /**
    * Answers the confirmed map cannot speak to: drafts, refusals, and writes a
@@ -52,6 +53,7 @@ export type Restored = {
   recorded: Transaction[];
 };
 
+/** A first visit: nothing queued, nothing answered. */
 export const nothing: Restored = { entries: [], recorded: [] };
 
 /**

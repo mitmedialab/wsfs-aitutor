@@ -9,6 +9,7 @@ import { base64, flatPromise, type Awaitable, type Expand } from "./utils";
 import { Output, make } from "./output";
 import fs, { type HostFileSystem } from "./fs";
 
+/** What a {@link PythonKernel} is given to reach the page: files, and a way to ask. */
 export type Environment = {
   /**
    * Filesystem the Python worker reads and writes through, including its mount
@@ -42,9 +43,16 @@ export type Environment = {
 export namespace Run {
   type Callback<T extends any[] = []> = (...args: T) => any;
 
+  /** What a run reports, in order: `start`, then `output`s (and `update`s), then `complete`. */
   export type Events = {
+    /** The run is about to execute: its turn has come and the kernel is ready. */
     start: [];
+    /**
+     * Every output of the run, once it is over -- also after an error, an
+     * interrupt, or a run cancelled before it started (then empty).
+     */
     complete: [outputs: Output.Specific[]];
+    /** One output, as it arrives. */
     output: [output: Output.Specific];
     /**
      * A display was redrawn: `output` replaces `outputs[index]`, which has the
@@ -63,8 +71,15 @@ export namespace Run {
     [K in keyof Events]: Callback<Events[K]>;
   }>;
 
+  /** A run that has been asked for. */
   export type Job = Expand<{
+    /**
+     * Stop it. Before it starts, it never does; once running, Python is
+     * interrupted and, if it has not stopped within
+     * `PythonKernel.STOP_GRACE_MS`, the kernel is killed.
+     */
     interrupt: () => void;
+    /** Every output, once the run is over. Never rejects: a failure is an `error` output. */
     result: Promise<Output.Specific[]>;
   }>;
 }
@@ -131,8 +146,22 @@ const handleMessages = ({ worker, bridge, callbacks }: PythonKernel) => {
   });
 };
 
+/**
+ * Python, running in a Pyodide worker, reading and writing the page's files
+ * through `environment.fs` and asking the page for `input()`.
+ *
+ * Work is SERIALISED: `load` and `run` calls each wait for the one before to
+ * finish, in the order they were made. A kernel that has been `kill`ed
+ * answers every later run with an error.
+ *
+ * @example
+ * const kernel = new PythonKernel(PythonKernel.Environment({ fs, input }));
+ * const outputs = await kernel.run({ code, path: "main.py" }).result;
+ */
 export default class PythonKernel {
+  /** The worker Pyodide runs in. */
   readonly worker = new KernelWorker();
+  /** The synchronous channel Python's filesystem and `input()` calls block on. */
   readonly bridge: HostBridge;
   readonly environment: Environment;
 
@@ -142,6 +171,7 @@ export default class PythonKernel {
     finished: undefined as (() => void) | undefined,
   };
 
+  /** Settles once Pyodide has loaded in the worker. `run` and `load` wait for it themselves. */
   readonly ready: Promise<void>;
 
   /**
@@ -269,6 +299,9 @@ export default class PythonKernel {
 
   /**
    * Execute Python code, optionally with lifecycle and output callbacks.
+   *
+   * Runs after every `load` and `run` asked for before it. Returns at once;
+   * the outputs arrive through `on` and `result`.
    */
   run(code: string, on?: Run.On): Run.Job;
   /**
@@ -276,6 +309,7 @@ export default class PythonKernel {
    */
   run(request: {
     code: string;
+    /** Where the code runs as, relative to the filesystem root. Default `temp.py`. */
     path?: string;
     on?: Run.On;
     /**
@@ -393,7 +427,10 @@ export default class PythonKernel {
     return { interrupt, result };
   }
 
-  /** Terminate worker resources and shared memory handles. */
+  /**
+   * Terminate worker resources and shared memory handles. Unlike `kill`, a
+   * run in progress is not told; its `result` never settles.
+   */
   dispose() {
     this.worker.terminate();
     this.bridge.dispose();
@@ -422,6 +459,7 @@ export default class PythonKernel {
     return PythonKernel.AssetUrl({ value: result.data, path });
   }
 
+  /** Where the filesystem is mounted when nobody says: `/home/pyodide`. */
   static readonly DefaultFileSystemRoot = fs.defaultRoot;
 
   /** Default prompt implementation used by the kernel environment. */
@@ -449,6 +487,11 @@ export default class PythonKernel {
   /** Create a read-write filesystem facade by composing read-only and write-only adapters. */
   static readonly ReadWriteFileSystem = fs.readWrite;
 
+  /**
+   * A `data:` URL for `value`, typed by `mimeType` or guessed from `path`'s
+   * extension. Text that is already a `data:` URL is returned as it is; null
+   * for no value.
+   */
   static AssetUrl({
     value,
     ...rest

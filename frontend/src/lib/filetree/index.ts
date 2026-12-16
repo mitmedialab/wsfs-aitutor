@@ -63,10 +63,16 @@ const isDirectory = (
   handle: FileTreeItemHandle | null,
 ): handle is FileTreeDirectoryHandle => handle !== null && handle.isDirectory();
 
+/**
+ * The file tree: `Tree.Model` owns a `@pierre/trees` tree and mirrors it as
+ * Svelte state, and `Tree.Component` draws one. See this folder's README.
+ */
 export const Tree = {
   Model: TreeModel,
   Component: TreeComponent,
+  /** Whether a handle is a folder, narrowing it to a directory handle. */
   isDirectory,
+  /** Whether a handle is a file, narrowing it to a file handle. */
   isFile: (handle: FileTreeItemHandle | null): handle is FileTreeFileHandle =>
     handle !== null && !handle.isDirectory(),
 };
@@ -136,6 +142,7 @@ export namespace ContextMenu {
  */
 export const entries = entryMutations;
 
+/** Turning a list of paths into what the tree is built from, ahead of time. */
 export const input = {
   prepare: prepareFileTreeInput,
   presorted: preparePresortedFileTreeInput,
@@ -152,11 +159,13 @@ export const theme = {
     asDeclarations(themeToTreeStyles(source)),
 };
 
+/** The tree's own icons: its sprite sheet, and a resolver from path to icon. */
 export const icons = {
   spriteSheet: getBuiltInSpriteSheet,
   resolver: createFileTreeIconResolver,
 };
 
+/** Row-height presets, and the height a row has when nobody chooses. */
 export const density = {
   presets: FILE_TREE_DENSITY_PRESETS,
   defaultItemHeight: FILE_TREE_DEFAULT_ITEM_HEIGHT,

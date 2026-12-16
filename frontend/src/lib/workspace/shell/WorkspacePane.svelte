@@ -1,3 +1,13 @@
+<!--
+  @component
+  The workspace as a page shows it: `Workspace.svelte`, under a banner for
+  storage trouble (`storage`, `room`) and any add-on's banner. Fills its
+  parent's height.
+
+  ```svelte
+  <WorkspacePane {workspace} {entering} {storage} {room} system="" />
+  ```
+-->
 <script lang="ts">
   /**
    * The workspace, and anything that has to be said above it.
@@ -27,6 +37,7 @@
     readonly = false,
     addons = [],
   }: {
+    /** The open workspace, from `connect`. */
     workspace: WSFS;
     /** How a room joins its shared document: the collaboration service. */
     entering: Enter;
@@ -34,7 +45,7 @@
     storage?: Faltering;
     /** What the last pass at making room found. */
     room?: Reclamation;
-    /** System prompt */
+    /** Standing instructions for the tutor. See `Workspace.svelte`. */
     system: string;
     /**
      * Which model answers here, or nothing for the server's default.

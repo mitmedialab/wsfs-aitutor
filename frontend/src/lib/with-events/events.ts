@@ -2,6 +2,7 @@ import type { Expand } from "./utils";
 
 type PayloadsConstraint = Record<string | number, any[]>;
 
+/** A listener for each event: its payload, then the instance that fired it. */
 export type PayloadsToEvents<T extends PayloadsConstraint, Target> = {
   [k in keyof T]: (...payload: [...T[k], target: Target]) => void;
 };
@@ -14,6 +15,20 @@ export type PayloadsToCollectionEvents<T extends PayloadsConstraint, Target> = {
 
 type Unsubscriber = (unsubscribe: () => void) => void;
 
+/**
+ * A typed event emitter to extend. `Payloads` maps each event name to the
+ * tuple it is fired with; every listener is also handed the instance last.
+ * Listeners run synchronously, in the order they subscribed.
+ *
+ * @example
+ * ```ts
+ * class Model extends WithEvents<{ saved: [path: string] }> {}
+ * const model = new Model();
+ * const stop = model.subscribe({ saved: (path) => console.log(path) });
+ * model.fire("saved", "main.py");
+ * stop();
+ * ```
+ */
 export class WithEvents<Payloads extends PayloadsConstraint> {
   private readonly listeners = new Map<
     keyof Payloads,
@@ -153,6 +168,7 @@ export class WithEvents<Payloads extends PayloadsConstraint> {
     return counts as Counts;
   }
 
+  /** Remove every listener for every event. */
   clear() {
     this.listeners.forEach((set) => set.clear());
     this.listeners.clear();
@@ -252,6 +268,7 @@ export class WithEvents<Payloads extends PayloadsConstraint> {
   }
 }
 
+/** {@link WithEvents}'s public surface, for something that only needs to look like one. */
 export type IWithEvents<Payloads extends PayloadsConstraint> = Pick<
   WithEvents<Payloads>,
   keyof WithEvents<Payloads>

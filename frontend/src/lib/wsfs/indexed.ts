@@ -190,9 +190,17 @@ export const requestPersistence = async (): Promise<boolean> => {
   }
 };
 
+/**
+ * One workspace's durable outbox, open: hand `bytes`, `kept` and `restored`
+ * to `connect`, and watch `faltering` and `reclamation` to tell the user when
+ * their work is not reaching the disk. Opened by {@link persistenceMechanism}.
+ */
 export type Persistence = {
+  /** Queued payloads, by digest. `Options.bytes`. */
   bytes: Store;
+  /** Where the queue is written down as it changes. `Options.kept`. */
   kept: Kept;
+  /** What the queue held when this workspace was last open here. `Options.restored`. */
   restored: Restored;
   /**
    * Whether the queue is actually reaching the disk, and what is wrong if not.
@@ -202,13 +210,11 @@ export type Persistence = {
    * answered rather than logged, and `watch` says when it changes.
    */
   faltering: () => Faltering | undefined;
-  watch: (changed: () => void) => () => void;
   /**
-   * What the last pass at making room found, and whether one is running.
-   *
-   * Reported through the same `watch` as `faltering`, because a consumer is
-   * watching one thing: whether the work it is holding is safe.
+   * Be told when `faltering` or `reclamation` may have changed. Returns the
+   * unsubscribe.
    */
+  watch: (changed: () => void) => () => void;
   /**
    * Settles once everything asked for so far has reached the disk.
    *
@@ -221,6 +227,12 @@ export type Persistence = {
    * that is closing tidily has no excuse.
    */
   flushed: () => Promise<void>;
+  /**
+   * What the last pass at making room found, and whether one is running.
+   *
+   * Reported through the same `watch` as `faltering`, because a consumer is
+   * watching one thing: whether the work it is holding is safe.
+   */
   reclamation: () => Reclamation;
   /** Make room now. Answers what it found; one pass at a time, per origin. */
   reclaim: () => Promise<Reclamation>;
@@ -623,11 +635,23 @@ export const persistenceMechanism = async (
   };
 };
 
+/**
+ * Told whenever the outbox's hold on the disk changes: `issue` is undefined
+ * while work is reaching the disk, and `reclaiming` is the last pass at making
+ * room.
+ */
 export type OnPersistenceChange = (
   issue: Faltering | undefined,
   reclaiming: Reclamation,
 ) => void;
 
+/**
+ * Open this workspace's durable outbox, ask the browser not to evict it, and
+ * make room in it if the last visit left it full.
+ *
+ * Resolves to the open `database`, whose `bytes`, `kept` and `restored` go to
+ * `connect`, and `unwatch`, which stops `onChange`.
+ */
 export const startPersistence = async (
   workspace: Id,
   onChange: OnPersistenceChange,
