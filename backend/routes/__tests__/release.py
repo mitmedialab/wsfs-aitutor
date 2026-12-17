@@ -336,3 +336,53 @@ async def test_the_preview_converts_a_release_without_storing_it(
     assert (await preview(staff, "2027-01-05T09:00", "Mars/Olympus")).status_code == 422
     assert (await preview(student, "2027-01-05T09:00", "UTC")).status_code == status.HTTP_403_FORBIDDEN
     assert (await listed(test_client, staff, course)) == {}
+
+
+async def test_activities_made_at_once_each_get_their_own_slug_and_name(
+    test_client: TestClient, test_session: TestSession
+):
+    """Made at once, alike: in four courses, one name gives four slugs, each
+    one the activity's own; in one course, one name makes one activity."""
+    import asyncio
+
+    from database.models.course_event import CourseEventSlug
+
+    await tables(test_session)
+    courses = [await a_course(test_session) for _ in range(4)]
+    name = f"Week {uuid4().hex[:8]}"
+
+    async def made(course, staff):
+        return await test_client.post(
+            "/admin/course_event/create",
+            headers=staff,
+            json={
+                "course_id": encode_uuid(course.id),
+                "name": name,
+                "description": "",
+                "chat_endpoint": "",
+                "error_on_duplicate": True,
+            },
+        )
+
+    answers = await asyncio.gather(*(made(course, staff) for course, staff, _ in courses))
+    assert [answer.status_code for answer in answers] == [200] * 4, [answer.text for answer in answers]
+    slugs = {answer.json()["slug"] for answer in answers}
+    assert len(slugs) == 4
+    for answer in answers:
+        held = (
+            await test_session.exec(
+                select(CourseEventSlug.slug).where(
+                    CourseEventSlug.course_event_id == decode_uuid(answer.json()["id"])
+                )
+            )
+        ).all()
+        assert held == [answer.json()["slug"]]
+
+    course, staff, _ = courses[0]
+    again = await asyncio.gather(*(made(course, staff) for _ in range(3)))
+    assert sorted(answer.status_code for answer in again) == [409, 409, 409]
+    same_name = f"Lab {uuid4().hex[:8]}"
+    name = same_name
+    other, others, _ = courses[1]
+    once = await asyncio.gather(*(made(other, others) for _ in range(3)))
+    assert sorted(answer.status_code for answer in once) == [200, 409, 409], [a.text for a in once]
