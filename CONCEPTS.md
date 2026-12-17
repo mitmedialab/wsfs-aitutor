@@ -132,14 +132,18 @@ When somebody "opens an activity", they open their work in it. Its files'
 paths are bare (`main.py`) for everyone.
 
 **Sharing and joining** (`WorkspaceSubscription`). The owner of a work
-workspace can give its link to others.
+workspace can give its link to others in the course.
 - Someone who opens the link **joins** it: they edit it alongside the owner.
+- Students may join one another's work only where the activity is
+  peer-to-peer.
 - The owner can make the workspace **read-only for others**: joined people
   then read but do not write. What they type is kept as **drafts**.
 - Course staff may join any student's work in their course.
+- Everyone in it must still be able to open the activity, so leaving the
+  course, or being blocked, ends it for them.
 
-See also [Sharing without an account](#sharing-without-an-account) once
-guest links exist.
+Somebody outside the course can come in only by a
+[guest link](#sharing-without-an-account).
 
 **Mount** (`llms/tutor/mounts.py`, `Mount`). A workspace shown as a folder
 beside another, under a fixed path. Beside a student's work:
@@ -249,7 +253,12 @@ It answers in a **conversation**, using **tools**.
 workspace, kept on the server. Each question carries:
 - the question;
 - the **snapshot**;
-- what is open on screen.
+- the names of the files on screen, with what each editor shows of its file
+  (the lines in view, the cursor, a selection).
+
+The files themselves are not sent. The tutor reads what it needs with its
+tools, as the files were at the snapshot. An image on screen goes along as
+an image, and an open whiteboard or document goes along whole.
 
 **Tool.** Something the tutor can do while answering. There are two kinds:
 
@@ -314,5 +323,41 @@ It is off unless the server allows it.
 
 ## Sharing without an account
 
-*(Guest links: added with the `sharing` work; see that section of
-[FILESYSTEMS.md](FILESYSTEMS.md) once merged.)*
+**Guest link** (`routes/workspace/guest_links.py`). A link that lets
+somebody into one student's work without an account. It is for a
+researcher who wants a participant in a session, sharing the student's
+files, whiteboard and call, without their email.
+- **Allowing it.** Staff switch on `guest_links` in the activity's
+  workspace config. It is off by default.
+- **Making it.** The owner makes the link in the Share panel. It is
+  `/app/guest/#<secret>`, with the secret in the part of the address a
+  browser never sends. Only a hash of the secret is stored, and there is one
+  link per workspace.
+- **Opening it.** Somebody signed in comes in as themselves. Anybody else
+  becomes a **guest**.
+- **How long it lasts.** A link holds only while the activity allows guest
+  links and the owner may still be in the workspace: a link lends its
+  owner's standing, and ends with it.
+- **Ending it.** Turning the link off, or turning `guest_links` off for the
+  activity, removes everybody who came in by it. It also moves the call to a
+  new session.
+- **Limits.** At most 30 people per workspace come in by link.
+
+**Guest** (`User.guest`). An account made for whoever opens a guest link with
+no session.
+- Its email is made up and receives no mail (`guest-…@guest.invalid`), so
+  every write still has a real user behind it.
+- It is enrolled nowhere and cannot be enrolled.
+- It reaches only the one workspace: no course, no other workspace, no admin
+  route, and no tutor's folders.
+- The app shows it as "Guest", never by the made-up email.
+- Its account and what it wrote are kept, as the session's data.
+
+**Work needs the course.** Holding a subscription is not enough to be in
+someone's work. Owner and joiners alike must also be able to open the
+activity:
+- enrolled in its course;
+- not blocked;
+- for a student, after the release.
+
+A subscription made by a guest link is the one exception.
