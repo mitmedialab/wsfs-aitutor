@@ -91,3 +91,25 @@ async def test_filesystem_round_trip(tmp_path: Path) -> None:
     assert await store.holds(DIGEST)
     assert await store.read(DIGEST) == DATA
     assert digest_of(DATA) == DIGEST
+
+
+async def test_filesystem_stores_of_one_blob_at_once_leave_it_whole_and_nothing_staged(tmp_path: Path) -> None:
+    import asyncio
+
+    data = bytes(range(256)) * 4096
+    digest = digest_of(data)
+    store = FilesystemBlobs(tmp_path / "blobs")
+
+    async def keep_reading() -> set[int]:
+        sizes: set[int] = set()
+        for _ in range(200):
+            if await store.holds(digest):
+                sizes.add(len(await store.read(digest)))
+            await asyncio.sleep(0)
+        return sizes
+
+    results = await asyncio.gather(*(store.store(digest, data) for _ in range(8)), keep_reading())
+    assert all(results[:8])
+    assert results[8] <= {len(data)}
+    assert await store.read(digest) == data
+    assert [path.name for path in (tmp_path / "blobs").iterdir()] == [digest]

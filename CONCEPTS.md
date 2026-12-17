@@ -158,6 +158,16 @@ beside another, under a fixed path. Beside a student's work:
 A mount is not stored anywhere: `mounts_for` works the list out each time,
 from who is asking and what they may read.
 
+**Learner** (`filesystems.learner`). The person whose learning the tutor's
+notes beside a piece of work are about, and so whose `/tutor`, `/memory` and
+`/activities` go with it:
+- the person asking, in their own work or in a classmate's they joined;
+- **the student, when course staff ask in a student's work.** Staff get the
+  student's notes, read only, and the tutor is told it is answering staff.
+
+The Files menu opens the same notes, so `/tutor` names one thing to the tutor
+and to the person looking.
+
 **View.** Who is looking at what, from where. A view is the work, plus the
 mounts that person may read beside it. The tutor's view (`TutorView`) is the
 student's view, at the moment of the question. The tutor and the student

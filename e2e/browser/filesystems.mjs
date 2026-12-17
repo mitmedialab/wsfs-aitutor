@@ -21,6 +21,11 @@
  *      (file_history): one file, more than one version.
  *   6. the Files menu leads from the work to the tutor's notes, each entry
  *      named by the folder the tutor knows it as
+ *   7. the student shares their work and staff join it. Staff asking there
+ *      get the STUDENT'S notes, read only (`filesystems.learner`): the answer
+ *      says what the student's progress file says, the file is unchanged,
+ *      staff's own /memory stays empty, and their Files menu's /tutor opens
+ *      the same notes the tutor read
  *
  * Needs the stack up and a real model key in the backend. Answers vary, so
  * the checks are on what the answers show and the files hold, not wording.
@@ -268,6 +273,43 @@ try {
     "following it opens them",
   );
   await work.page.waitForTimeout(1500);
+
+  // ── 7 ───────────────────────────────────────────────────────────────────
+  console.log("\nstaff in the student's shared work: their tutor reads the student's notes, and writes none");
+  const progressBefore = await stored(kept.page, kept.seen, "progress.md");
+  const shared = await visit(students, STUDENT, `/app/?activity=${ACTIVITY}`);
+  await shared.page.locator("button[data-slot=popover-trigger]").filter({ hasText: /^\s*Share\s*$/ }).click();
+  const linkBox = shared.page.locator("[data-region=share-link] input");
+  await linkBox.waitFor({ timeout: 30_000 });
+  const shareLink = new URL(await linkBox.inputValue());
+  await shared.page.keyboard.press("Escape");
+  check(shareLink.searchParams.has("user"), "the student's share link names whose work it is", shareLink.href);
+  const visiting = await visit(staffs, STAFF, `${shareLink.pathname}${shareLink.search}`);
+  visiting.page.on("pageerror", (error) => errors.push(`staff in work: ${error.message}`));
+  const about = await ask(
+    visiting.page,
+    "I'm their instructor. From your notes on this student, what have they been working on, " +
+      "and what did they check today? Answer from the notes only; don't change anything.",
+  );
+  check(/average|check|empty|zero/i.test(about), "the answer says what the student's notes say", about.slice(0, 300));
+  check(
+    (await stored(kept.page, kept.seen, "progress.md")) === progressBefore,
+    "the student's progress file is unchanged",
+  );
+  const staffMemory = await visit(staffs, STAFF, `/app/?activity=${ACTIVITY}&files=memory`);
+  check((await files(staffMemory.page)).length === 0, "staff's own /memory stays empty", JSON.stringify(await files(staffMemory.page)));
+  await staffMemory.page.close();
+  await visiting.page.bringToFront();
+  await visiting.page.getByRole("button", { name: "Files that go with this activity" }).click();
+  const theirNotes = visiting.page.locator('[data-region="files-menu"] a').filter({
+    has: visiting.page.locator('[data-region="files-folder"]', { hasText: /^\/tutor$/ }),
+  });
+  await Promise.all([visiting.page.waitForURL(/files=tutor/, { timeout: 30_000 }), theirNotes.click()]);
+  check(
+    await until(visiting.page, async () => (await files(visiting.page)).includes("check.py"), 60_000),
+    "their Files menu's /tutor opens the notes the tutor read: check.py is there",
+    JSON.stringify(await files(visiting.page)),
+  );
 
   check(errors.length === 0, "no page errors", errors.join(" | "));
 } catch (error) {

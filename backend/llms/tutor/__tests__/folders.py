@@ -32,6 +32,7 @@ from database.models.course import Course
 from database.models.course_event import CourseEvent
 from database.models.user import User
 from database.models.workspace import Workspace
+from database.models.workspace_subscription import WorkspaceSubscription
 from llms.tutor import code_tutor, mounts
 from llms.tutor import models as tutor_models
 from routes import filesystems
@@ -128,10 +129,11 @@ async def test_the_folders_a_question_has_follow_where_it_is_asked_and_who_asks(
     assert by["/tutor"].scope == {"for_workspace_id": here.work.id, "user_id": here.student.id}
     assert by["/memory"].scope == {"course_id": here.course.id, "user_id": here.student.id}
 
-    # Staff asking in the student's work have their OWN /tutor and /memory,
-    # as they have their own conversation there.
+    # Staff asking in the student's work have the STUDENT'S /tutor and
+    # /memory, read only (`filesystems.learner`): see the staff test below.
     staffs = {m.at: m for m in await mounts.mounts_for(test_session, here.staff.id, here.work.id)}
-    assert staffs["/tutor"].scope["user_id"] == here.staff.id
+    assert (staffs["/tutor"].scope, staffs["/tutor"].writable) == (by["/tutor"].scope, False)
+    assert (staffs["/memory"].scope, staffs["/memory"].writable) == (by["/memory"].scope, False)
 
     # Asked in the course's own files: nothing beside them, nothing to write.
     assert await mounts.mounts_for(test_session, here.staff.id, here.course_files) == []
@@ -432,11 +434,63 @@ async def test_another_activitys_folders_are_read_only_when_asked_for(test_sessi
     refusal = await writer.write_file({"path": "/activities/week-0/tutor/progress.md", "content": "x"})
     assert not refusal["ok"] and "only under /tutor/ and /memory/" in refusal["text"]
 
-    # Staff asking in the student's work see the activities as staff may:
-    # the unreleased one too, with their own (empty) work and notes there.
+    # Staff asking in the student's work see the student's activities as
+    # staff may: the unreleased one too, the student's notes in each, and
+    # the student's work only where staff are in it. Asking in this one,
+    # they joined it.
+    await WorkspaceSubscription(user_id=here.staff.id, workspace_id=here.work.id).create(test_session)
     staff_view, _ = await here.asked(test_session, here.staff)
     staff_lazy = {m.at.split("/")[2] for m in staff_view.folders if m.lazy}  # pyright: ignore[reportAttributeAccessIssue]
     assert "week-0" in staff_lazy and len(staff_lazy) == 2
+    week_0 = [m for m in staff_view.folders if m.at.startswith("/activities/week-0/")]  # pyright: ignore[reportAttributeAccessIssue]
+    assert [m.at for m in week_0] == ["/activities/week-0/activity", "/activities/week-0/tutor"]
+    staff_tools = code_tutor.server_tools(staff_view)
+    staff_read = await staff_tools["read_file"]({"path": "/activities/week-0/tutor/progress.md"})
+    assert staff_read["ok"] and "Can do: print" in staff_read["text"], staff_read
+    assert not (await staff_tools["read_file"]({"path": "/activities/week-0/work/hello.py"}))["ok"]
+
+    # Shared and joined, it is theirs to read, and their tutor's.
+    work.shared = True
+    test_session.add(work)
+    await test_session.commit()
+    await WorkspaceSubscription(user_id=here.staff.id, workspace_id=work.id).create(test_session)
+    joined_view, _ = await here.asked(test_session, here.staff)
+    assert "/activities/week-0/work" in [m.at for m in joined_view.folders]  # pyright: ignore[reportAttributeAccessIssue]
+
+
+async def test_staff_asking_in_a_students_work_read_the_students_notes_and_write_none(test_session: TestSession):
+    here = await _Here.made(test_session)
+    await WorkspaceSubscription(user_id=here.staff.id, workspace_id=here.work.id).create(test_session)
+    student_view, student_writer = await here.asked(test_session)
+    assert (await student_writer.write_file({"path": "/tutor/progress.md", "content": "Working on: averages (I saw)\n"}))["ok"]
+
+    view, writer = await here.asked(test_session, here.staff)
+    by = {m.at: m for m in view.folders}  # pyright: ignore[reportAttributeAccessIssue]
+    assert by["/tutor"].scope == {"for_workspace_id": here.work.id, "user_id": here.student.id}
+    assert by["/tutor"].workspace is not None and not by["/tutor"].writable
+    assert mounts.learner_of(view.folders, here.staff.id) == here.student.id  # pyright: ignore[reportArgumentType]
+
+    # The tutor reads the student's progress, and is told whom it answers.
+    listing = await mounts.listing(view, view.folders)  # pyright: ignore[reportArgumentType]
+    assert "Working on: averages" in listing
+    assert "You are answering COURSE STAFF" in listing
+    assert "COURSE STAFF" not in await mounts.listing(student_view, student_view.folders)  # pyright: ignore[reportArgumentType]
+
+    # It writes none of it, and says why.
+    refusal = await writer.write_file({"path": "/tutor/progress.md", "content": "The instructor asked about loops.\n"})
+    assert not refusal["ok"] and "answering course staff" in refusal["text"]
+    refusal = await writer.edit_file({"path": "/memory/progress.md", "old_text": "a", "new_text": "b"})
+    assert not refusal["ok"]
+    assert await _text(view, "/tutor/progress.md") == "Working on: averages (I saw)\n"
+    # Nothing of the staff member's own was made.
+    own = await filesystems.find(test_session, "memory", course_id=here.course.id, user_id=here.staff.id)
+    assert own is None
+
+    # Who saved what, as the tutor is told: the student is the student.
+    label = mounts.author_label(get_backend().database.session, here.staff.id, here.work.id, view.folders)  # pyright: ignore[reportArgumentType]
+    assert await label(here.work.id, here.student.id) == "the student"
+    assert await label(here.work.id, here.staff.id) == "course staff (asking you now)"
+    assert await label(by["/tutor"].workspace, here.student.id) == "the tutor (you, or this student's tutor in another conversation)"
 
 
 # -- the listing ----------------------------------------------------------------------------

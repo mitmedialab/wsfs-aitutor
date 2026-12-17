@@ -13,17 +13,17 @@ course ─────────────── course files          (staf
  │
  └─ activity ───────── activity files        (staff write; whoever may open the activity reads)
      └─ person ─────── work                  (what exists today: the person's own workspace)
-                        └─ person asking ─── tutor's notes   (the tutor's own files beside that work)
+                        └─ learner ───────── tutor's notes   (the tutor's own files beside that work)
 ```
 
 ## Kinds
 
 | `kind` | belongs to (its scope) | one per | made |
 | --- | --- | --- | --- |
-| `work` | `course_event_id`, `user_id` | as before: a person may have several | as before |
+| `work` | `course_event_id`, `user_id` | in practice: `/workspace/default` makes one, one open at a time, and every route finds it by `filesystems.work_of`; `/workspace/create` can make another | on the person's first open |
 | `course` | `course_id` | course | when somebody first opens it |
 | `activity` | `course_event_id` | activity | when somebody first opens it |
-| `tutor` | `for_workspace_id` (the work), `user_id` (the person asking) | work and person | on the tutor's first write, or when opened |
+| `tutor` | `for_workspace_id` (the work), `user_id` (the learner: see below) | work and person | on the tutor's first write, or when opened |
 | `memory` | `course_id`, `user_id` | course and person | on the tutor's first write, or when opened |
 
 The database holds each kind to its scope. A check constraint
@@ -194,19 +194,36 @@ slash (`backend/llms/tutor/mounts.py`):
 slash, and the Files menu shows each folder with the same name the tutor
 uses. When the tutor mentions `/course/README.md`, the student can find it.
 
-`/tutor` and `/memory` are the asker's, whoever owns the workspace. In a
-shared workspace each person's questions have their own, as each has their
-own conversation. A question asked in an activity's own files has `/course`
-beside it. One asked in the course's own files has nothing beside it.
-Neither has anything to write.
+**Whose notes: the learner** (`filesystems.learner`). `/tutor`, `/memory` and
+`/activities` are about the person whose learning they are, and are theirs:
+- in a person's own work, theirs, and their tutor writes them;
+- in a shared workspace, each person asking has their own, as each has their
+  own conversation;
+- **course staff asking in a student's work get the student's, read only.**
+  Staff are there about the student, and the notes they want are the
+  student's. The listing tells the tutor it is answering staff, not the
+  student, so it writes nothing, and a write is refused saying why. Before
+  this, staff had notes of their own beside the student's work, which the
+  tutor kept on the instructor as if they were a student.
+
+The Files menu asks the same question (`/workspace/files`), so the `/tutor`
+the tutor reads is the `/tutor` the person looking can open: staff get the
+student's notes, a classmate their own beside the student's work. Naming
+somebody else's work there is only for someone in it.
+
+A question asked in an activity's own files has `/course` beside it. One
+asked in the course's own files has nothing beside it. Neither has anything
+to write.
 
 A folder is there only if the asker may open it, by the table above. One
 nobody has made yet reads as empty, and the tutor's first write makes it.
 
 **Other activities, without filling the prompt.** `/activities` holds the
-asker's other activities in the course, newest release first, up to 40. Each
-is gated the same way as opening it, so an activity a student cannot open
-yet is not there. The listing that goes with the question gives one line
+learner's other activities in the course, newest release first, up to 40.
+Each is gated the same way as opening it, so an activity a student cannot
+open yet is not there. Staff asking about a student see the student's notes
+in each, but the student's work only where they are in it (shared and
+joined): everybody reads what their tutor reads. The listing that goes with the question gives one line
 per activity:
 - its folder name: the slug, or the encoded id when it has none;
 - its title;
@@ -339,10 +356,12 @@ could put text of their choosing into their own `/tutor` or `/memory`. That
 is no more than they could get by telling the tutor what to write, and it
 reaches nobody else's folders.
 
-**Who wrote what.** The tutor's writes are recorded under the asker's id. The
-person may only read their own `/tutor` and `/memory`, so a change there
-under their own id was made by their tutor. `file_history` says so. Staff
-writes are under staff's id.
+**Who wrote what.** The tutor's writes are recorded under the asker's id,
+which is the learner's whenever it may write. The person may only read their
+own `/tutor` and `/memory`, so a change there under their own id was made by
+their tutor. `file_history` says so: the learner is "the student", staff
+asking are "course staff (asking you now)", and other staff writes are
+"course staff".
 
 ## Tests
 
@@ -353,11 +372,17 @@ writes are under staff's id.
   - read-only room tokens;
   - opening each kind;
   - work lost by leaving the course, or before a student's activity opens.
+- `backend/routes/__tests__/whose_notes.py`: a person's work found the same
+  every time and made once by two opens at once; whose notes go with a
+  person's work; the Files menu's route opening those same notes.
+- `backend/routes/__tests__/workspace_share.py`: a classmate out once
+  peer-to-peer is turned off.
 - `backend/routes/__tests__/roles.py`: who may join a shared workspace.
 - `backend/routes/__tests__/guest_links.py`: making, opening, replacing and
   turning off guest links, and every route called as a guest.
 - `backend/llms/tutor/__tests__/folders.py`:
-  - the folders by where a question is asked and who asks;
+  - the folders by where a question is asked and who asks, staff reading a
+    student's notes and writing none;
   - reads across folders;
   - the write tools and their refusals;
   - folder deletes and concurrent edits;

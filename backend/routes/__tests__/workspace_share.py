@@ -93,3 +93,40 @@ async def test_an_unknown_workspace_is_not_found(
     _, header = await unshared_workspace(test_session)
     response = await share(test_client, header, encode_uuid(uuid4()))
     assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+async def test_a_classmate_who_joined_is_out_once_peer_to_peer_is_turned_off(
+    test_client: TestClient, test_session: TestSession
+):
+    """Joined while the activity let students into each other's work, a
+    classmate keeps it only while it still does; staff joined are not
+    students, and keep theirs."""
+    from routes import filesystems
+    from routes.__tests__.filesystems import someone, tables, work_of
+    from routes.__tests__.roles import course_with_events
+
+    await tables(test_session)
+    course, [event] = await course_with_events(test_session, -1, peer_to_peer=True)
+    student, students = await someone(test_session, (course, "student"))
+    classmate, classmates = await someone(test_session, (course, "student"))
+    assistant, assistants = await someone(test_session, (course, "assistant"))
+    work = await work_of(test_session, student, event)
+    await share(test_client, students, encode_uuid(work.id))
+    for header in (classmates, assistants):
+        join_response = await test_client.post(
+            "/workspace/subscribe", headers=header, json={"workspace_id": encode_uuid(work.id)}
+        )
+        assert join_response.status_code == status.HTTP_200_OK, join_response.text
+    assert await filesystems.access(test_session, classmate.id, work.id) == "write"
+
+    event.peer_to_peer = False
+    test_session.add(event)
+    await test_session.commit()
+
+    assert await filesystems.access(test_session, classmate.id, work.id) is None
+    assert await filesystems.access(test_session, assistant.id, work.id) == "write"
+    assert await filesystems.access(test_session, student.id, work.id) == "write"
+    reopen_response = await test_client.get(
+        "/workspace/", headers=classmates, params={"workspace_id": encode_uuid(work.id)}
+    )
+    assert reopen_response.status_code == status.HTTP_403_FORBIDDEN, reopen_response.text

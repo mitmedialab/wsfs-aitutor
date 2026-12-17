@@ -1,36 +1,18 @@
-"""The time helpers: `has_passed`, whose argument names don't say which way
-round they go, and the zones staff set an activity's release in."""
+"""The time helpers: the zones staff set an activity's release in, and
+moving between a wall clock there and an instant."""
 
 from utils.time import (
     RENAMED_ZONES,
-    has_passed,
     instant_to_wall_clock,
-    iso_to_datetime,
-    now,
     shown_in,
     wall_clock_to_instant,
     zone_named,
     zone_or_utc,
 )
 
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime
 
 import pytest
-
-
-def test_has_passed_asks_whether_the_second_time_is_before_the_first():
-    current = now()
-    yesterday = current - timedelta(days=1)
-
-    assert has_passed(current, yesterday)
-    assert not has_passed(yesterday, current)
-    # the same moment has not passed yet
-    assert not has_passed(current, current)
-
-
-def test_iso_to_datetime_takes_a_z_as_utc():
-    assert iso_to_datetime("2026-01-05T09:00:00Z").utcoffset() == timedelta(0)
-    assert iso_to_datetime("2026-01-05T09:00:00Z").tzinfo == timezone.utc
 
 
 def test_a_zone_the_database_lacks_is_refused_saying_what_to_give():

@@ -232,10 +232,15 @@ async def test_who_may_read_and_write_each_kind(test_session: TestSession):
 
     # A person's work: whoever joined it writes it, unless its owner made it
     # read-only for others; being in the course gives nobody access without
-    # joining.
+    # joining. A student in another's needs the activity to be peer-to-peer,
+    # as joining did.
     assert await filesystems.access(test_session, ana.id, anas_work.id) == "write"
     assert await filesystems.access(test_session, instructor.id, anas_work.id) is None
     await WorkspaceSubscription(user_id=ben.id, workspace_id=anas_work.id).create(test_session)
+    assert await filesystems.access(test_session, ben.id, anas_work.id) is None
+    open_event.peer_to_peer = True
+    test_session.add(open_event)
+    await test_session.commit()
     assert await filesystems.access(test_session, ben.id, anas_work.id) == "write"
     anas_work.force_readonly_for_others = True
     await test_session.commit()

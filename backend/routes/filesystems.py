@@ -7,7 +7,9 @@ person keeps across a course. This module answers two questions about them,
 and nothing else answers either:
 
 - `access`: may this person read this file system, write it, or neither?
-- `find` and `made`: which workspace is the one of this kind for this scope?
+- `find`, `made` and `work_of`: which workspace is the one of this kind for
+  this scope? `learner` says whose `tutor` and `memory` go with a person's
+  work, for whoever is looking at it.
 
 WHO MAY DO WHAT, by kind (`access`):
 
@@ -28,8 +30,10 @@ WORK NEEDS A SUBSCRIPTION AND THE COURSE. Holding a `WorkspaceSubscription`
 (the owner's, or one joining made) is not enough by itself: its holder must
 also be a platform admin or pass `roles.require_may_open` for the workspace's
 activity -- enrolled in its course, not blocked, and for a student, once it
-has opened. So somebody taken out of the course, or blocked from the activity,
-loses the workspace from the next request, its owner included. The one
+has opened -- and a student in another student's work needs the activity to
+be peer-to-peer (`students_kept_apart`). So somebody taken out of the course,
+or blocked from the activity, loses the workspace from the next request, its
+owner included, and a classmate loses it when staff turn peer-to-peer off. The one
 exception is a subscription made by opening a GUEST LINK (`by_guest_link`):
 the link was the permission, so it needs no enrolment, only that the activity
 still allows guest links and that the workspace's owner may still be in it
@@ -55,7 +59,7 @@ from typing import Literal
 from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from database.models.course import Course
@@ -114,6 +118,8 @@ async def access_to(session: AsyncSession, user_id: ID, workspace: Workspace) ->
                 return None
         elif not await may_open_work(session, user_id, workspace.course_event_id):
             return None
+        elif workspace.user_id != user_id and await students_kept_apart(session, user_id, workspace):
+            return None
         if workspace.user_id != user_id and workspace.force_readonly_for_others:
             return "read"
         return "write"
@@ -135,6 +141,26 @@ async def access_to(session: AsyncSession, user_id: ID, workspace: Workspace) ->
         return None
     is_enrolled = await roles.role_in_course(session, user_id, course_id) is not None
     return "read" if is_enrolled else None
+
+
+async def students_kept_apart(session: AsyncSession, user_id: ID, workspace: Workspace) -> bool:
+    """Whether the PEER-TO-PEER RULE keeps `user_id` out of somebody else's
+    work: both are students in its course ("student" by `roles.is_student_in`,
+    so staff and platform admins never are), and its activity does not let
+    students into each other's work (`CourseEvent.peer_to_peer`).
+
+    Asked when somebody joins (`/workspace/subscribe`) and on every request
+    after (`access_to`), so a classmate who joined while the activity allowed
+    it is out from the next request after staff turn it off."""
+    assert workspace.course_event_id is not None and workspace.user_id is not None
+    if await CourseEvent.Supports_Peer_to_Peer(session, workspace.course_event_id):
+        return False
+    course_id = await roles.course_of_event(session, workspace.course_event_id)
+    if course_id is None:
+        return True
+    return await roles.is_student_in(session, user_id, course_id) and await roles.is_student_in(
+        session, workspace.user_id, course_id
+    )
 
 
 async def may_open(session: AsyncSession, user_id: ID, course_event_id: ID) -> bool:
@@ -190,14 +216,64 @@ def _scope(kind: WorkspaceKind, scope: dict[str, ID]) -> dict[str, ID]:
 async def find(session: AsyncSession, kind: WorkspaceKind, **scope: ID) -> ID | None:
     """The workspace of this kind for this scope, if it has been made.
 
-    Not for `work`, which has no rule of one per scope: a person's workspace
-    in an activity is found by `/workspace/default`."""
+    Not for `work`, which has no rule of one per scope: a person's work in
+    an activity is `work_of`."""
     if kind == "work":
-        raise ValueError("a work workspace is found by /workspace/default")
+        raise ValueError("a person's work in an activity is found by work_of")
     query = select(Workspace.id).where(Workspace.kind == kind)
     for column, value in _scope(kind, scope).items():
         query = query.where(getattr(Workspace, column) == value)
     return (await session.exec(query)).one_or_none()
+
+
+async def work_of(session: AsyncSession, user_id: ID, course_event_id: ID) -> ID | None:
+    """A person's work in an activity, if they have any: the one
+    `/workspace/default` opens, staff are shown, and the tutor reads from
+    another activity. Every one of those finds it here, so they agree.
+
+    THE SAME ONE EVERY TIME, even where there are two. The app makes one per
+    person per activity (`/workspace/default`, one open at a time), but the
+    database does not hold anybody to one: `/workspace/create` makes another,
+    and so did two first opens at once before `/workspace/default` took a
+    lock. Unordered, which of two came back would be whichever Postgres read
+    first -- a row moves when it is updated, so sharing one could swap them.
+    Ordered by id, it is always the same one: not the oldest (an id says
+    nothing of when), but never a different one from one request to the
+    next."""
+    return (
+        await session.exec(
+            select(Workspace.id)
+            .where(Workspace.kind == "work")
+            .where(Workspace.course_event_id == course_event_id)
+            .where(Workspace.user_id == user_id)
+            .order_by(col(Workspace.id))
+            .limit(1)
+        )
+    ).first()
+
+
+async def learner(session: AsyncSession, viewer: ID, owner: ID, course_id: ID | None) -> ID:
+    """Whose `tutor` and `memory` go with `owner`'s work when `viewer` looks
+    at it: the person whose learning the tutor's notes are about.
+
+    - the owner, looking at their own work: theirs;
+    - course staff (and platform admins), looking at a student's: THE
+      STUDENT'S. Staff are there about the student, and the notes they want
+      are the student's; their own beside somebody else's work would be
+      notes on the instructor, kept as if they were a student. The tutor
+      reads the student's then, and writes none of them
+      (`llms/tutor/mounts.py`);
+    - anybody else in it (a classmate who joined, a guest): their own. Each
+      person in a shared workspace has their own conversation, and their
+      tutor keeps its own notes on them.
+
+    The tutor's folders and the Files menu both ask this, so the `/tutor`
+    the tutor reads is the `/tutor` the person can open."""
+    if viewer == owner or course_id is None:
+        return viewer
+    if await roles.may_administer_course(session, viewer, course_id):
+        return owner
+    return viewer
 
 
 async def made(session: AsyncSession, kind: WorkspaceKind, **scope: ID) -> ID:

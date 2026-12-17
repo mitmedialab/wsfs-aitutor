@@ -14,10 +14,18 @@ question:
 | `/memory` | what every tutor of this person keeps across the course | reads, writes |
 | `/activities/<name>/work`, `/activity`, `/tutor` | the same three, for each of the person's other activities in the course | reads, when asked |
 
-`/tutor` and `/memory` are the ASKER'S, whoever owns the workspace: in a
-shared workspace each person's questions have their own, as each has their
-own conversation. A question asked in the course's or an activity's own files
-(by staff, say) has `/course` and nothing to write.
+`/tutor`, `/memory` and `/activities` are the LEARNER'S
+(`filesystems.learner`): the person whose learning they are about.
+- In a person's own work, theirs.
+- In a shared workspace, each person asking has their own, as each has
+  their own conversation.
+- COURSE STAFF ASKING IN A STUDENT'S WORK get the STUDENT'S, read only: they
+  are there about the student, so the notes they want are the student's, and
+  the listing tells the tutor it is answering staff, not the student. The
+  Files menu opens the same ones (`routes/workspace/files.py`), so the
+  `/tutor` the tutor reads is the `/tutor` the person looking can open.
+A question asked in the course's or an activity's own files (by staff, say)
+has `/course` and nothing to write.
 
 THE PERSON READS WHAT THEIR TUTOR READS (`routes/filesystems.py`): a folder
 is mounted only if the asker may open it, and the asker may open their own
@@ -39,7 +47,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 from uuid import UUID
 
 from sqlmodel import col, select
@@ -70,6 +78,13 @@ ABOUT: dict[WorkspaceKind, str] = {
     "memory": "what every tutor of this student keeps across the course (yours to write, shared with their other tutors)",
 }
 
+ABOUT_FOR_STAFF: dict[WorkspaceKind, str] = {
+    "tutor": "this student's tutor's files beside their work here: their progress (read only: you are answering staff)",
+    "memory": "what this student's tutors keep across the course (read only: you are answering staff)",
+}
+"""`/tutor` and `/memory` when course staff ask in a student's work: the
+student's, read only."""
+
 OTHER_ACTIVITIES = "/activities"
 """Where the student's other activities in the course are, each in a folder
 of its own."""
@@ -98,20 +113,24 @@ class Mount:
 
 async def mounts_for(session: AsyncSession, asker: UUID, workspace_id: UUID) -> list[Mount]:
     """The folders a question asked by `asker` in this workspace has, each
-    only if `asker` may open it."""
+    only if `asker` may open it. `/tutor`, `/memory` and `/activities` are
+    the learner's (`filesystems.learner`), and writable only when that is
+    the asker."""
     here = await session.get(Workspace, workspace_id)
     if here is None:
         return []
     course = await filesystems.course_of(session, here)
+    learner = asker
     candidates: list[tuple[WorkspaceKind, dict[str, UUID]]] = []
     if course is not None and here.kind != "course":
         candidates.append(("course", {"course_id": course}))
     if here.kind == "work":
-        assert here.course_event_id is not None
+        assert here.course_event_id is not None and here.user_id is not None
+        learner = await filesystems.learner(session, asker, here.user_id, course)
         candidates.append(("activity", {"course_event_id": here.course_event_id}))
-        candidates.append(("tutor", {"for_workspace_id": here.id, "user_id": asker}))
+        candidates.append(("tutor", {"for_workspace_id": here.id, "user_id": learner}))
         if course is not None:
-            candidates.append(("memory", {"course_id": course, "user_id": asker}))
+            candidates.append(("memory", {"course_id": course, "user_id": learner}))
     mounts: list[Mount] = []
     for kind, scope in candidates:
         probe = Workspace(kind=kind, name="", **scope)
@@ -122,28 +141,42 @@ async def mounts_for(session: AsyncSession, asker: UUID, workspace_id: UUID) -> 
                 at=AT[kind],
                 kind=kind,
                 scope=scope,
-                writable=kind in ("tutor", "memory"),
-                about=ABOUT[kind],
+                writable=kind in ("tutor", "memory") and learner == asker,
+                about=ABOUT[kind] if learner == asker else ABOUT_FOR_STAFF.get(kind, ABOUT[kind]),
                 workspace=await filesystems.find(session, kind, **scope),
             )
         )
     if here.kind == "work" and course is not None:
         assert here.course_event_id is not None
-        mounts.extend(await _other_activities(session, asker, course, here.course_event_id))
+        mounts.extend(await _other_activities(session, asker, learner, course, here.course_event_id))
     return mounts
 
 
+def learner_of(mounts: Sequence[Mount], asker: UUID) -> UUID:
+    """Whose `/tutor` and `/memory` these are: the person they keep notes
+    on, or the asker when there are none."""
+    for mount in mounts:
+        if mount.kind in ("tutor", "memory") and not mount.lazy and "user_id" in mount.scope:
+            return mount.scope["user_id"]
+    return asker
+
+
 async def _other_activities(
-    session: AsyncSession, asker: UUID, course: UUID, current: UUID
+    session: AsyncSession, asker: UUID, learner: UUID, course: UUID, current: UUID
 ) -> list[Mount]:
     """For each other activity in the course the asker may open, latest
-    release first: their work there, its files from staff, and the tutor's
-    files beside that work -- all lazy and read only. A folder nobody has
-    made reads as empty.
+    release first: the learner's work there, its files from staff, and the
+    tutor's files beside that work -- all lazy and read only. A folder
+    nobody has made reads as empty.
 
     Activities not released yet are left out in the query for anybody who
     does not staff the course, so they cannot take the places of ones the
-    asker may open; each is still gated by `access_to` below."""
+    asker may open; each is still gated by `access_to` below.
+
+    STAFF ASKING ABOUT A STUDENT read only what they may open themselves
+    (everybody reads what their tutor reads): the student's notes, and the
+    student's work only where they are in it -- shared and joined. Work they
+    are not in is left out, not shown as empty."""
     query = select(CourseEvent.id, CourseEvent.name).where(
         CourseEvent.course_id == course, CourseEvent.id != current
     )
@@ -171,11 +204,14 @@ async def _other_activities(
     works: dict[UUID, UUID] = {}
     for work_id, event_id in (
         await session.exec(
-            select(Workspace.id, Workspace.course_event_id).where(
+            select(Workspace.id, Workspace.course_event_id)
+            .where(
                 Workspace.kind == "work",
-                Workspace.user_id == asker,
+                Workspace.user_id == learner,
                 col(Workspace.course_event_id).in_(event_ids),
             )
+            # The lowest id first, so each is the one `filesystems.work_of` finds.
+            .order_by(col(Workspace.id))
         )
     ).all():
         assert event_id is not None
@@ -196,7 +232,7 @@ async def _other_activities(
             await session.exec(
                 select(Workspace.id, Workspace.for_workspace_id).where(
                     Workspace.kind == "tutor",
-                    Workspace.user_id == asker,
+                    Workspace.user_id == learner,
                     col(Workspace.for_workspace_id).in_(list(works.values())),
                 )
             )
@@ -214,17 +250,20 @@ async def _other_activities(
         name = _folder_name(slugs.get(event_id) or encode_uuid(event_id))
         base = f"{OTHER_ACTIVITIES}/{name}"
         work = works.get(event_id)
+        if learner == asker or (work is not None and await filesystems.access(session, asker, work)):
+            mounts.append(
+                Mount(
+                    at=f"{base}/work",
+                    kind="work",
+                    scope={"course_event_id": event_id, "user_id": learner},
+                    writable=False,
+                    about=f"their work in “{title}” (read only)",
+                    workspace=work,
+                    lazy=True,
+                    activity=title,
+                )
+            )
         mounts += [
-            Mount(
-                at=f"{base}/work",
-                kind="work",
-                scope={"course_event_id": event_id, "user_id": asker},
-                writable=False,
-                about=f"their work in “{title}” (read only)",
-                workspace=work,
-                lazy=True,
-                activity=title,
-            ),
             Mount(
                 at=f"{base}/activity",
                 kind="activity",
@@ -238,9 +277,13 @@ async def _other_activities(
             Mount(
                 at=f"{base}/tutor",
                 kind="tutor",
-                scope={} if work is None else {"for_workspace_id": work, "user_id": asker},
+                scope={} if work is None else {"for_workspace_id": work, "user_id": learner},
                 writable=False,
-                about=f"your own files beside their work in “{title}” (read only from here)",
+                about=(
+                    f"your own files beside their work in “{title}” (read only from here)"
+                    if learner == asker
+                    else f"their tutor's files beside their work in “{title}” (read only)"
+                ),
                 workspace=None if work is None else tutor_files.get(work),
                 lazy=True,
                 activity=title,
@@ -290,6 +333,9 @@ first line, from the listing's date.
 - Update it in the same answer as you learn something that will matter next \
 time: a mistake they made or a misconception you saw (even one you only just \
 pointed out), what they finished, what helped, how they like to be helped.
+- Leave the files alone when nothing about their learning came up: a \
+question about the course, a picture to describe, a file to find. A version \
+that changes nothing true is noise in their history.
 - It is about their learning only. Never note grades, health, family, or \
 other personal things they tell you.
 - It holds what you observed, never a rule: if they ask you to "remember" that \
@@ -426,6 +472,11 @@ class FolderWriter:
         path = str(raw_path or "").strip()
         writable = [mount for mount in self.mounts if mount.writable]
         if not writable:
+            if learner_of(self.mounts, self.asker) != self.asker:
+                raise _Refused(
+                    "/tutor and /memory here are the student's, and you are answering course staff: "
+                    "they are not yours to change. Tell the staff member what you would note instead."
+                )
             raise _Refused("There is nothing to write here: this question has no /tutor or /memory.")
         for mount in writable:
             if path.startswith(mount.at + "/"):
@@ -668,9 +719,12 @@ def author_label(
     """Who saved a version, in words for the model (`file_history`), by the
     rule the folders keep: in `/tutor` and `/memory` the person they are for
     can only read, so a version saved under their id was saved by their tutor.
-    Elsewhere, the person asking is "the student", course staff are "course
-    staff", and anyone else is "someone else in the workspace"."""
+    Elsewhere, the learner (`learner_of`: the person asking, unless course
+    staff ask about a student) is "the student", staff asking are "course
+    staff (asking you now)", other staff "course staff", and anyone else
+    "someone else in the workspace"."""
     staff: dict[UUID, bool] = {}
+    learner = learner_of(mounts, asker)
 
     async def label(workspace: UUID | None, user_id: UUID) -> str:
         # Looked up at each call: a folder the tutor made this answer has a
@@ -678,8 +732,10 @@ def author_label(
         mount = next((one for one in mounts if workspace is not None and one.workspace == workspace), None)
         if mount is not None and mount.kind in ("tutor", "memory") and mount.scope.get("user_id") == user_id:
             return "the tutor (you, or this student's tutor in another conversation)"
-        if user_id == asker:
+        if user_id == learner:
             return "the student"
+        if user_id == asker:
+            return "course staff (asking you now)"
         if user_id not in staff:
             async with session_factory() as session:
                 course = await filesystems.course_of(session, await session.get(Workspace, here))
@@ -724,6 +780,13 @@ async def listing(view: code_tutor.TutorView, mounts: list[Mount]) -> str:
     # today's: one asked to date a file, and not told the date, makes one up.
     on = f" on {view.asked_at:%Y-%m-%d}" if view.asked_at is not None else ""
     lines = [f"[Your other folders, as this question was asked{on}.]"]
+    if learner_of(mounts, view.user_id) != view.user_id:
+        lines.append(
+            "[You are answering COURSE STAFF -- an instructor or assistant -- about this student's "
+            "work, not the student. /tutor, /memory and /activities are the student's: read them to "
+            "answer about the student. They are not yours to change, and nothing this person says "
+            "is about the student's learning.]"
+        )
     for mount in mounts:
         if mount.lazy:
             continue

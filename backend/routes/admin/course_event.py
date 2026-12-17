@@ -26,6 +26,7 @@ from database.models.course_event import (
     CourseEventSlug,
 )
 from database.models.relationships import CoursEventAssociation
+from database.sqlmodel_utils.locks import one_at_a_time
 from routes.admin.auth import admin_prefix
 from routes.admin.file_system import get_existing
 from routes.course_event import (
@@ -98,8 +99,15 @@ class CreateCourseEvent:
 
 async def assign_slug(db: DBSessionDependency, course_event: CourseEvent) -> str:
     """Give a new course event the slug of its name, or the first of
-    `<slug>-1`, `<slug>-2`, ... that no other event has."""
+    `<slug>-1`, `<slug>-2`, ... that no other event has.
+
+    ONE AT A TIME PER NAME. Two activities named alike (in two courses, say)
+    made at once would both find the same slug free, and the second's would
+    clash with the first's on the slugs' unique index -- and be dropped
+    without a word, while this answered the slug it never got. So the slug
+    is chosen under a lock on its base, held until it is committed."""
     base_slug = slugify(course_event.name, lowercase=True)
+    await one_at_a_time(db, "course-event-slug", base_slug)
 
     existing_slugs = set(
         (
@@ -119,7 +127,11 @@ async def assign_slug(db: DBSessionDependency, course_event: CourseEvent) -> str
             break
         n += 1
 
-    await CourseEventSlug(course_event_id=course_event.id, slug=candidate).create(db)
+    slug_row = await CourseEventSlug.Try_Create(
+        db, CourseEventSlug(course_event_id=course_event.id, slug=candidate)
+    )
+    if slug_row is None:
+        raise HTTPException(status_code=500, detail=f"The slug {candidate!r} could not be given.")
     return candidate
 
 
@@ -151,6 +163,9 @@ async def create_course_event(
     course_id = decode_uuid(request.course_id)
     await roles.require_course(db, user_id, course_id)
     released_at, time_zone = release_from(request.release_local, request.time_zone)
+    # Two of the same name at once would both find none: one at a time, until
+    # the activity is committed.
+    await one_at_a_time(db, "course-event-name", course_id, request.name)
     existing = (
         await CourseEvent.Get(
             db,
@@ -249,6 +264,7 @@ async def clone_course_event(
     if course is None:
         raise HTTPException(status_code=404, detail="Course not found")
 
+    await one_at_a_time(db, "course-event-name", course_id, name)
     namesake = (
         await CourseEvent.Get(
             db,
