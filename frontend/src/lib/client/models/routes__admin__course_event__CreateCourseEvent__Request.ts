@@ -7,7 +7,8 @@ export type routes__admin__course_event__CreateCourseEvent__Request = {
     name: string;
     description: string;
     chat_endpoint: string;
-    iso_date: string;
+    release_local?: (string | null);
+    time_zone?: string;
     error_on_duplicate?: boolean;
 };
 

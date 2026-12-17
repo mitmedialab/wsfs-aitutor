@@ -12,7 +12,7 @@
  * ONE SHARED CLIENT. Every test stubs it afresh before it mounts anything, so
  * whatever the last one narrowed it to is never what the next one sees.
  */
-import { DefaultService } from "$lib/client";
+import { DefaultService, type CourseEventEntry } from "$lib/client";
 
 export { sleep, needsRealLayout } from "$lib/harness";
 
@@ -133,8 +133,26 @@ type Listed = {
   name: string;
   role: "student" | "assistant" | "instructor";
   administers: boolean;
-  activities: { id: string; name: string; iso_date: string; available: boolean; slug?: string | null }[];
+  activities: CourseEventEntry[];
 };
+
+/** An activity as `GET /course-event/all` lists it, released at `releasedAt` (with its zone's offset). */
+const activity = (
+  id: string,
+  name: string,
+  releasedAt: string,
+  timeZone: string,
+  available: boolean,
+  slug: string | null,
+): CourseEventEntry => ({
+  id,
+  name,
+  released_at: releasedAt,
+  time_zone: timeZone,
+  release_local: releasedAt.slice(0, 16),
+  available,
+  slug,
+});
 
 /**
  * Somebody who is a student in two courses, one with no activities yet, and
@@ -147,8 +165,8 @@ export const ENROLLED: Listed[] = [
     role: "student",
     administers: false,
     activities: [
-      { id: "EV-1", name: "Week 1: Hello", iso_date: "2026-09-01T09:00:00+00:00", available: true, slug: "week-1" },
-      { id: "EV-2", name: "Week 2: Loops", iso_date: "2099-09-08T09:00:00+00:00", available: false, slug: "week-2" },
+      activity("EV-1", "Week 1: Hello", "2026-09-01T09:00:00+00:00", "UTC", true, "week-1"),
+      activity("EV-2", "Week 2: Loops", "2099-09-08T09:00:00-04:00", "America/New_York", false, "week-2"),
     ],
   },
   {
@@ -164,7 +182,7 @@ export const ENROLLED: Listed[] = [
     role: "instructor",
     administers: true,
     activities: [
-      { id: "EV-3", name: "Lab 1", iso_date: "2099-09-02T09:00:00+00:00", available: true, slug: null },
+      activity("EV-3", "Lab 1", "2099-09-02T09:00:00+00:00", "UTC", true, null),
     ],
   },
 ];

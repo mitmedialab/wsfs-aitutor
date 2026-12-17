@@ -143,11 +143,10 @@ async def create_course_event(
     request: CreateCourseEvent.Request,
     db: DBSessionDependency,
     user_id: CourseAdminIDDependency,
-):
+) -> CreateCourseEvent.Response:
     """A new activity in a course, released when `release_local` says, with
-    a slug made from its name (see `assign_slug`). Answers
-    `CreateCourseEvent.Response`. 422 for a release that can't be read
-    (see the top of this module)."""
+    a slug made from its name (see `assign_slug`). 422 for a release that
+    can't be read (see the top of this module)."""
     course_id = decode_uuid(request.course_id)
     await roles.require_course(db, user_id, course_id)
     released_at, time_zone = release_from(request.release_local, request.time_zone)
