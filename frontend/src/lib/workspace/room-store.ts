@@ -45,7 +45,7 @@ export class Storing {
      * note below cannot carry this text back into a document that already
      * has it -- which is how a line came to be said twice.
      */
-    const { transaction, settled } = this.room.held.workspace.shares(
+    const { transaction, settled } = this.room.rooms.workspace.shares(
       this.room.entry,
       this.room.text.toString(),
       undefined,
@@ -63,7 +63,7 @@ export class Storing {
         this.#refusals = 0;
         this.room.base = transaction;
         // The host already knows; this keeps its durable copy level.
-        void this.room.held.host.stored(this.room.entry, transaction);
+        void this.room.rooms.host.stored(this.room.entry, transaction);
       },
       // Never answered: its bytes were lost on this machine. The room still holds the text, so it is stored again.
       () => void this.#refused(),
@@ -105,7 +105,7 @@ export class Storing {
    * own copy would arrive and say it twice.
    */
   #kept(why: string): Held {
-    const { transaction, settled } = this.room.held.workspace.keep(
+    const { transaction, settled } = this.room.rooms.workspace.keep(
       this.room.entry,
       this.room.text.toString(),
     );
@@ -127,7 +127,7 @@ export class Storing {
   async #carriedByTheHost(): Promise<void> {
     if (this.room.replaced !== undefined) return;
     try {
-      await this.room.held.host.handOver(this.room.entry, Y.encodeStateAsUpdate(this.room.doc));
+      await this.room.rooms.host.handOver(this.room.entry, Y.encodeStateAsUpdate(this.room.doc));
     } catch {
       /**
        * BEST EFFORT, and nothing is lost when it fails.
@@ -154,9 +154,9 @@ export class Storing {
    */
   async handedOn(): Promise<void> {
     if (this.#waiting.length === 0) return;
-    const gone = this.#waiting;
+    const batch = this.#waiting;
     this.#waiting = [];
-    await this.room.held.workspace.cleared(gone);
+    await this.room.rooms.workspace.cleared(batch);
   }
 
   /**
@@ -166,7 +166,7 @@ export class Storing {
   async keepWhatWasShowing(): Promise<contract.Transaction | null> {
     const showing = this.room.text.toString();
     if (showing.length === 0) return null;
-    const { transaction, settled } = this.room.held.workspace.keep(
+    const { transaction, settled } = this.room.rooms.workspace.keep(
       this.room.entry,
       showing,
     );

@@ -51,7 +51,7 @@ export const settlingJson = ({
       text: () => room.text.toString(),
       describe: () => describeJson(asText),
       picture: () => pictureOf(panel()),
-      edit: (edits, seen) => asText.edit(edits, "tutor", seen),
+      edit: (edits, seenVersion) => asText.edit(edits, "tutor", seenVersion),
     });
     if (handle) documents.opened(handle);
     const touched = () => handle && documents.touched(handle.entry);

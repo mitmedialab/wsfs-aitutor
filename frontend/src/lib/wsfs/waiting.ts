@@ -54,7 +54,7 @@ export type Answers = {
 /**
  * The answers this client has had to its own transactions, starting from
  * those a previous page load wrote down (`Restored.recorded`), and anybody
- * waiting for one. Each answer is written down through `kept`.
+ * waiting for one. Each answer is written down through `store`.
  */
 export const answering = (store: Kept, transactions: Iterable<Transaction>): Answers => {
   const recordedTransactions = new Set<Transaction>(transactions);

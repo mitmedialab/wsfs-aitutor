@@ -82,22 +82,22 @@ export const reaching = ({
   const opening = async (path: string) => {
     const find = () =>
       snapshot().entries.find((one) => one.path === path || nameOf(one.path) === nameOf(path));
-    let held = find();
-    for (let tries = 0; !held && tries < 100; tries += 1) {
+    let entry = find();
+    for (let tries = 0; !entry && tries < 100; tries += 1) {
       await new Promise((done) => setTimeout(done, 100));
-      held = find();
+      entry = find();
     }
-    if (held) await openEntry({ id: held.entry, path: held.path });
-    return held;
+    if (entry) await openEntry({ id: entry.entry, path: entry.path });
+    return entry;
   };
 
   const editing = async (path: string) => {
-    const held = await opening(path);
-    if (!held) return undefined;
-    let open = openFiles.get(held.entry)?.sharedText;
+    const entry = await opening(path);
+    if (!entry) return undefined;
+    let open = openFiles.get(entry.entry)?.sharedText;
     for (let tries = 0; !(open?.shared && open.editor) && tries < 50; tries += 1) {
       await new Promise((done) => setTimeout(done, 100));
-      open = openFiles.get(held.entry)?.sharedText;
+      open = openFiles.get(entry.entry)?.sharedText;
     }
     return open && { open, editor: open.editor };
   };
@@ -172,25 +172,25 @@ export const addonHandle = ({
   },
   open: async (path) => void (await opening(path)),
   run: async (path, inputs, ms = 20_000) => {
-    const held = await opening(path);
-    if (!held) return undefined;
-    let code = openFiles.get(held.entry)?.sharedText?.source;
+    const entry = await opening(path);
+    if (!entry) return undefined;
+    let code = openFiles.get(entry.entry)?.sharedText?.source;
     for (let tries = 0; code === undefined && tries < 50; tries += 1) {
       await new Promise((done) => setTimeout(done, 100));
-      code = openFiles.get(held.entry)?.sharedText?.source;
+      code = openFiles.get(entry.entry)?.sharedText?.source;
     }
     if (code === undefined) {
-      const read = await workspace.read(held.path).catch(() => undefined);
+      const read = await workspace.read(entry.path).catch(() => undefined);
       code = read?.kind === "text" ? read.text : "";
     }
-    const ran = code;
+    const source = code;
     const { outputs, finished } = await runOutOfSight(kernels(), {
-      code: ran,
-      path: held.path,
+      code: source,
+      path: entry.path,
       inputs,
       ms,
     });
-    return { code: ran, outputs, finished };
+    return { code: source, outputs, finished };
   },
   highlight: async (path, from, to, ms) => (await marking(path, from, to, ms)) ?? (() => {}),
 });
@@ -237,9 +237,9 @@ export const codeHands = ({
       return undefined;
     },
     text: async (path) => {
-      const held = snapshot().entries.find((one) => one.path === path);
-      if (!held) return undefined;
-      const open = openFiles.get(held.entry)?.sharedText;
+      const entry = snapshot().entries.find((one) => one.path === path);
+      if (!entry) return undefined;
+      const open = openFiles.get(entry.entry)?.sharedText;
       if (open) return open.source;
       const read = await workspace.read(path).catch(() => undefined);
       return read?.kind === "text" ? read.text : undefined;
@@ -257,12 +257,12 @@ export const codeHands = ({
      * covers it there.
      */
     apply: async (path, find, replace): Promise<Applied> => {
-      const refused = hands.refusal(path);
-      if (refused) return { ok: false, why: refused };
-      const found = await editing(path);
-      const room = found?.open.shared;
-      if (!found || !room) return { ok: false, why: `${path} could not be opened` };
-      const { open, editor } = found;
+      const refusal = hands.refusal(path);
+      if (refusal) return { ok: false, why: refusal };
+      const target = await editing(path);
+      const room = target?.open.shared;
+      if (!target || !room) return { ok: false, why: `${path} could not be opened` };
+      const { open, editor } = target;
       const model = editor?.getModel();
       const text = model ? model.getValue() : room.text.toString();
       const at = placeOf(text, find);
@@ -292,10 +292,10 @@ export const codeHands = ({
         editor.revealLinesInCenterIfOutsideViewport(start.lineNumber, after.lineNumber);
         editor.focus();
       } else {
-        const shared = room.text;
-        shared.doc?.transact(() => {
-          shared.delete(at, find.length);
-          shared.insert(at, replace);
+        const sharedText = room.text;
+        sharedText.doc?.transact(() => {
+          sharedText.delete(at, find.length);
+          sharedText.insert(at, replace);
         }, TUTOR_ORIGIN);
       }
       /** A programmatic change, which `UserEdits` rightly does not count as typing: stored by saying so. */
@@ -304,8 +304,8 @@ export const codeHands = ({
       return { ok: true };
     },
     create: async (path, content): Promise<Applied> => {
-      const refused = hands.refusal(path);
-      if (refused) return { ok: false, why: refused };
+      const refusal = hands.refusal(path);
+      if (refusal) return { ok: false, why: refusal };
       const index = workspace.index();
       if (index.at(path)) return { ok: false, why: `${path} already exists` };
       try {

@@ -119,7 +119,7 @@ export const isElided = (request: Held): request is Elided =>
   isWrite(request as Submitted) && (request as Elided).content === null;
 
 /**
- * `kept` is told by the queue rather than by its callers.
+ * `store` is told by the queue rather than by its callers.
  *
  * There are six places that move an item, three of them inside `writes.ts`,
  * and one of them is not a call at all -- evicting an item hands the digest it

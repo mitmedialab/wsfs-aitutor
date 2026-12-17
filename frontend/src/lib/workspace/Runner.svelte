@@ -202,14 +202,14 @@
    * leaves a kernel blocked on a question nobody will answer -- so the run's
    * teardown calls this too, and an empty line is what `input()` gets.
    */
-  const answer = (text: string, shown = text) => {
-    const held = awaiting;
-    if (held === undefined) return;
+  const answer = (text: string, echo = text) => {
+    const pending = awaiting;
+    if (pending === undefined) return;
     awaiting = undefined;
     const prompt = question?.prompt ?? "";
     question = undefined;
-    live.push({ output_type: "stream", name: "stdout", text: prompt + shown });
-    held(text);
+    live.push({ output_type: "stream", name: "stdout", text: prompt + echo });
+    pending(text);
   };
 
   /**
@@ -229,7 +229,7 @@
     const at = new Date().toISOString();
 
     let finished: (outcome: Outcome) => void = () => {};
-    const result = new Promise<Outcome>((done) => (finished = done));
+    const result = new Promise<Outcome>((resolve) => (finished = resolve));
     onRun?.({ entry: shared.id, at, result });
 
     /**
@@ -334,9 +334,9 @@
   let following = $state(true);
 
   const watching = () => {
-    const held = view;
-    if (held === undefined) return;
-    following = held.scrollHeight - held.clientHeight - held.scrollTop < 24;
+    const element = view;
+    if (element === undefined) return;
+    following = element.scrollHeight - element.clientHeight - element.scrollTop < 24;
   };
 
   $effect(() => {
@@ -372,7 +372,7 @@
    * screen -- hiding the first nine and calling the tenth "Run 1" would say
    * the history had been thrown away, which is exactly what did not happen.
    */
-  const numbered = $derived(
+  const numberedExecutions = $derived(
     shared.executions.map((execution, index) => ({
       execution,
       run: index + 1,
@@ -388,7 +388,7 @@
    * than sitting there beside the new output looking like part of it.
    */
   const showing = $derived(
-    history.onlyLatest && going ? [] : history.shown(numbered),
+    history.onlyLatest && going ? [] : history.shown(numberedExecutions),
   );
 </script>
 
@@ -539,8 +539,8 @@
           <span class="text-destructive">ended with an error</span>
         {/if}
       </div>
-      {#each execution.outputs as produced}
-        {@render snippets.output.any(produced)}
+      {#each execution.outputs as output}
+        {@render snippets.output.any(output)}
       {/each}
       <!-- Only when the outputs did not already say it: a kernel that raised
            reports it as an output AND rejects the job. -->
@@ -560,8 +560,8 @@
         <span>Run {shared.executions.length + 1}</span>
         <span>running…</span>
       </div>
-      {#each live as produced}
-        {@render snippets.output.any(produced)}
+      {#each live as output}
+        {@render snippets.output.any(output)}
       {/each}
 
       <!--
@@ -639,11 +639,11 @@
   </div>
   {test(async ({ expect, note, capture }) => {
     await h.frames(2);
-    const drawn = h.executionsIn(pocket.panel);
-    note(`drawn: ${drawn.map((one) => one.dataset.run).join(", ")}`);
+    const executions = h.executionsIn(pocket.panel);
+    note(`drawn: ${executions.map((one) => one.dataset.run).join(", ")}`);
     await capture(pocket.panel);
 
-    expect(drawn.length).toBe(3);
+    expect(executions.length).toBe(3);
     expect(h.outputText(pocket.panel)).toContain("first answer: 12");
     expect(h.outputText(pocket.panel)).toContain("third answer: 108");
     // The label says what is on screen, so it reads "All runs" here.
@@ -670,15 +670,15 @@
     await user.click(h.regionIn(pocket.panel, "run-history"));
     await h.frames(2);
 
-    const drawn = h.executionsIn(pocket.panel);
-    note(`drawn: ${drawn.map((one) => one.dataset.run).join(", ")}`);
+    const executions = h.executionsIn(pocket.panel);
+    note(`drawn: ${executions.map((one) => one.dataset.run).join(", ")}`);
     await capture(pocket.panel);
 
-    expect(drawn.length).toBe(1);
+    expect(executions.length).toBe(1);
     // STILL CALLED RUN 3. The number is a run's place in the file's history,
     // and renumbering the survivor "Run 1" would say the first two had been
     // thrown away -- which is the difference between hiding and clearing.
-    expect(drawn[0]?.dataset.run).toBe("3");
+    expect(executions[0]?.dataset.run).toBe("3");
     expect(h.outputText(pocket.panel)).toContain("third answer: 108");
     expect(h.outputText(pocket.panel)).not.toContain("first answer: 12");
     // Nothing was destroyed: the file still holds all three.
@@ -776,12 +776,12 @@
     await user.click(h.regionIn(pocket.panel, "run"));
     await h.frames(2);
 
-    const drawn = h.executionsIn(pocket.panel);
+    const executions = h.executionsIn(pocket.panel);
     note(`while starting: ${h.outputText(pocket.panel)}`);
     await capture(pocket.panel);
 
-    expect(drawn.length).toBe(1);
-    expect(drawn[0]?.dataset.ok).toBe("running");
+    expect(executions.length).toBe(1);
+    expect(executions[0]?.dataset.ok).toBe("running");
     expect(h.outputText(pocket.panel)).not.toContain("third answer: 108");
     // And the button refuses a second press while it waits.
     expect(h.regionIn(pocket.panel, "run").hasAttribute("disabled")).toBe(true);
@@ -888,7 +888,7 @@
     const rows = h.rowsOf(pocket.panel);
     const banner = rows[0]!;
     const blank = rows[2]!;
-    const indented = rows[3]!;
+    const indentedRow = rows[3]!;
     note(`rows: ${rows.map((r) => JSON.stringify(r.textContent)).join(" ")}`);
 
     // What the DOM holds, which jsdom can check as well as a browser.
@@ -897,20 +897,20 @@
     expect(blank.textContent).toBe("");
     // And the indent that starts a line survives too -- `pre-line` drops it
     // along with every other run of spaces.
-    expect(indented.textContent).toBe("    indented by four");
+    expect(indentedRow.textContent).toBe("    indented by four");
 
     h.needsRealLayout(context, "it measures the laid-out width of the lines");
     await capture(pocket.panel);
     expect(getComputedStyle(banner).whiteSpace).toBe("pre-wrap");
-    const measured = h.laidOut(banner).width;
+    const width = h.laidOut(banner).width;
     const probe = banner.cloneNode(true) as HTMLElement;
     probe.style.whiteSpace = "pre-line";
     banner.parentElement!.append(probe);
     const collapsed = h.laidOut(probe).width;
     probe.remove();
-    note(`banner: ${measured.toFixed(1)}px laid out, ${collapsed.toFixed(1)}px collapsed`);
-    expect(measured > collapsed).toBe(true);
+    note(`banner: ${width.toFixed(1)}px laid out, ${collapsed.toFixed(1)}px collapsed`);
+    expect(width > collapsed).toBe(true);
     expect(blank.getBoundingClientRect().height > 0).toBe(true);
-    expect(h.laidOut(indented).width > h.laidOut(blank).width).toBe(true);
+    expect(h.laidOut(indentedRow).width > h.laidOut(blank).width).toBe(true);
   })}
 {/snippet}

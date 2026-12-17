@@ -164,22 +164,22 @@ export const syncingTree = ({
 
   const applyWorkspaceChanges = Object.assign(
     (changes: readonly Change[]) => {
-      const removed = new Set<Id>();
-      const kept = new Set<Id>();
+      const removedIds = new Set<Id>();
+      const keptIds = new Set<Id>();
 
       for (const change of changes) {
         const seen =
           change.retracting === undefined && submissions.tracked(change);
         if (seen || change.kind === "written") continue;
         if (change.kind === "removed" || change.kind === "vanished")
-          removed.add(change.entry);
-        else kept.add(change.entry);
+          removedIds.add(change.entry);
+        else keptIds.add(change.entry);
       }
-      if (removed.size === 0 && kept.size === 0) return;
+      if (removedIds.size === 0 && keptIds.size === 0) return;
 
       const operations = [
-        ...[...removed].map(workspaceToTreeOperation.removed),
-        ...[...kept].map(workspaceToTreeOperation.modified),
+        ...[...removedIds].map(workspaceToTreeOperation.removed),
+        ...[...keptIds].map(workspaceToTreeOperation.modified),
         ...workspaceToTreeOperation.materialized(),
       ].filter((operation) => operation !== undefined);
 
@@ -237,12 +237,12 @@ export const syncingTree = ({
 
   const add = (path: string) => {
     const isFolder = path.endsWith("/");
-    const carried = uploading.get(path);
+    const upload = uploading.get(path);
     uploading.delete(path);
     const submission = submissions.trackUntilSettled(
       isFolder
         ? workspace.folder(path)
-        : workspace.create(path, carried?.content ?? "", carried?.mime),
+        : workspace.create(path, upload?.content ?? "", upload?.mime),
     );
     const { entry } = submission;
     lastSubmitted = submission;
@@ -251,7 +251,7 @@ export const syncingTree = ({
     // An uploaded file is neither opened nor warmed. A person naming a file
     // is about to type into it, and one choosing forty of them is not -- and
     // forty rooms nobody has asked for is forty round trips to the host.
-    if (carried !== undefined) return;
+    if (upload !== undefined) return;
     awaiting.add(entry);
     void warmOnceMade(submission);
   };
@@ -358,8 +358,8 @@ export const syncingTree = ({
    * draw is a file that will never be created, so what it carried is not
    * kept either way.
    */
-  const addRow = (path: Path, carried?: Chosen) => {
-    if (carried !== undefined) uploading.set(path, carried);
+  const addRow = (path: Path, upload?: Chosen) => {
+    if (upload !== undefined) uploading.set(path, upload);
     tree.add(path);
     uploading.delete(path);
   };

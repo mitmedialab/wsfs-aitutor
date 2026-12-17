@@ -71,10 +71,10 @@ export const merged = (opened: string, ours: string, theirs: string): string => 
  * NOTHING TYPED IS ADDED TWICE: a room that already says `typed` is left
  * alone.
  */
-export const carryIn = (text: Y.Text, opened: string, typed: string) => {
-  const holds = text.toString();
-  if (typed === opened || holds === typed) return;
-  become(text, holds === opened ? typed : merged(opened, typed, holds));
+export const carryIn = (text: Y.Text, base: string, ours: string) => {
+  const theirs = text.toString();
+  if (ours === base || theirs === ours) return;
+  become(text, theirs === base ? ours : merged(base, ours, theirs));
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────

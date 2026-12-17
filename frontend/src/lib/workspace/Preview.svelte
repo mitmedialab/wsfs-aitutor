@@ -12,15 +12,15 @@
 
   let {
     path,
-    held,
+    payload,
   }: {
     /** The file's path: its name for downloads, and its extension as a last guess at the type. */
     path: string;
     /** What the workspace read for it. Text shows "Nothing to preview." */
-    held: Held;
+    payload: Held;
   } = $props();
 
-  const binary = $derived(held.kind === "binary" ? held : undefined);
+  const binary = $derived(payload.kind === "binary" ? payload : undefined);
 
   /**
    * WHAT THE BYTES ARE, NOT WHAT THEY WERE STORED AS. A file a student's
@@ -28,7 +28,7 @@
    * `text/plain` or `application/octet-stream`, so the stored mime type alone
    * would never show it. Recognisable image bytes win; failing that, an image
    * extension is worth a try. Either way the browser has the last word: bytes
-   * that do not decode fall back to the download below (see `failed`).
+   * that do not decode fall back to the download below (see `failedSource`).
    */
   const SIGNATURES: [string, number[]][] = [
     ["image/png", [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]],
@@ -77,8 +77,8 @@
 
   /** Bytes that looked like an image but would not decode -- e.g. a file a
    *  student's program wrote halfway, or wrote text into under a .png name. */
-  let failed = $state<string | undefined>(undefined);
-  const shows = $derived(image !== undefined && failed !== source);
+  let failedSource = $state<string | undefined>(undefined);
+  const imageVisible = $derived(image !== undefined && failedSource !== source);
 </script>
 
 <div class="bg-background grid h-full place-items-center overflow-auto p-4">
@@ -92,15 +92,15 @@
         The contents of {path} are no longer stored, so there is nothing to show.
       </p>
     </div>
-  {:else if shows && source}
+  {:else if imageVisible && source}
     <img
       src={source}
       alt={path}
       class="max-h-full max-w-full"
-      onerror={() => (failed = source)}
+      onerror={() => (failedSource = source)}
     />
   {:else}
-    {#if image && failed === source}
+    {#if image && failedSource === source}
       <p class="text-muted-foreground mb-2 text-sm" data-region="undecodable-image">
         {path} could not be shown as an image; its bytes may be incomplete or not an image.
       </p>

@@ -97,16 +97,16 @@ export class TerminalSplit {
       if (api === undefined) return;
       /** Read without subscribing: this effect is what SETS it, and a read that
        *  subscribed would schedule itself again on its own answer. */
-      const held = untrack(() => this.terminal);
+      const existing = untrack(() => this.terminal);
 
       if (!wanted) {
-        if (held !== undefined) {
-          api.removePanel(held);
+        if (existing !== undefined) {
+          api.removePanel(existing);
           this.terminal = undefined;
         }
         return;
       }
-      if (held !== undefined) return;
+      if (existing !== undefined) return;
 
       let alive = true;
       void api
@@ -145,10 +145,10 @@ export class TerminalSplit {
         if (!this.collapsed) this.#reopenAt = height;
       };
       settle(panel.api.height);
-      const bound = panel.api.onDidDimensionsChange(({ height }) =>
+      const subscription = panel.api.onDidDimensionsChange(({ height }) =>
         settle(height),
       );
-      return () => bound.dispose();
+      return () => subscription.dispose();
     });
 
     /** The floor follows the text size, or a terminal turned up for a lecture
@@ -210,7 +210,7 @@ export const runOnKeys = (
     const editor = editorOf();
     const mounted = runnerOf();
     if (editor === undefined || mounted === undefined) return;
-    const bound = editor.onKeyDown((event) => {
+    const subscription = editor.onKeyDown((event) => {
       const key = event.browserEvent.key;
       const saving =
         (event.ctrlKey || event.metaKey) && key.toLowerCase() === "s";
@@ -223,6 +223,6 @@ export const runOnKeys = (
       /** Refused while a run is going -- see `run` in `Runner.svelte`. */
       void mounted.run();
     });
-    return () => bound.dispose();
+    return () => subscription.dispose();
   });
 };

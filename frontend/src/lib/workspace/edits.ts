@@ -335,8 +335,8 @@ export class UserEdits extends WithEvents<Events> {
   #opened = (transaction: Transaction) => {
     const model = this.editor.getModel();
     if (bindsModel(transaction.origin, model)) return;
-    const did = steppedBy(transaction.origin, (tracked) => bindsModel(tracked, model));
-    this.#applying.push(did ? { transaction, did } : { transaction });
+    const direction = steppedBy(transaction.origin, (origin) => bindsModel(origin, model));
+    this.#applying.push(direction ? { transaction, did: direction } : { transaction });
   };
 
   #closed = (transaction: Transaction) => {
@@ -388,15 +388,15 @@ export class UserEdits extends WithEvents<Events> {
         ? "redid"
         : undefined;
 
-    const named = undone
+    const attribution = undone
       ? { did: undone as Did }
       : this.#name(event as Reported, pasted);
-    if (typeof named === "string") return this.fire("ignored", named, event);
-    this.#report(event, named);
+    if (typeof attribution === "string") return this.fire("ignored", attribution, event);
+    this.#report(event, attribution);
   }
 
-  #report(event: ContentChanged, named: { did: Did; via?: string; reported?: false }) {
-    const edit = this.#describe(event, named);
+  #report(event: ContentChanged, attribution: { did: Did; via?: string; reported?: false }) {
+    const edit = this.#describe(event, attribution);
     this.fire("edited", edit);
     // Fired second, and separately, so a subscriber can take the whole stream
     // or just the one gesture it cares about without filtering.
@@ -420,34 +420,34 @@ export class UserEdits extends WithEvents<Events> {
 
     // One event can carry several reasons. The person's gesture wins if any
     // of them is one; otherwise the first reason explains the refusal.
-    let refused: Ignored | undefined;
+    let firstRefusal: Ignored | undefined;
     for (const reason of reasons) {
       const gesture = gestureOf(reason);
       if (typeof gesture !== "string") return gesture;
-      refused ??= gesture;
+      firstRefusal ??= gesture;
     }
-    return refused ?? "programmatic";
+    return firstRefusal ?? "programmatic";
   }
 
   #describe(
     event: ContentChanged,
-    named: { did: Did; via?: string; reported?: false },
+    attribution: { did: Did; via?: string; reported?: false },
   ): UserEdit {
     const { changes } = event;
     // Monaco orders these from the end of the document backwards. Read in
     // reverse they spell what the person actually inserted.
-    let inserted = "";
+    let insertedText = "";
     for (let index = changes.length - 1; index >= 0; index--)
-      inserted += changes[index]?.text ?? 0;
+      insertedText += changes[index]?.text ?? 0;
 
     return {
-      did: named.did,
-      inserted,
+      did: attribution.did,
+      inserted: insertedText,
       removed: changes.reduce((total, change) => total + change.rangeLength, 0),
       at: changes.at(-1)?.rangeOffset ?? 0,
-      ...(named.via === undefined ? {} : { via: named.via }),
+      ...(attribution.via === undefined ? {} : { via: attribution.via }),
       shared: this.shared,
-      reported: named.reported !== false,
+      reported: attribution.reported !== false,
       version: event.versionId,
       changes,
     };

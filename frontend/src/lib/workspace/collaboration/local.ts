@@ -137,11 +137,11 @@ export const watcher = (
     asking = call;
     let wait = 0;
     try {
-      const changed = await call;
+      const changes = await call;
       if (mine !== round) return;
       answering = true;
       failures = 0;
-      for (const [room, version] of Object.entries(changed)) {
+      for (const [room, version] of Object.entries(changes)) {
         if (!listening.has(room)) continue;
         heardAt.set(room, version);
         tell(room);

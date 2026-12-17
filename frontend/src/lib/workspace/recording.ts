@@ -73,25 +73,25 @@ export const recordingRuns = ({
      * What ran is what was on screen, so unsaved typing is stored first and
      * the snapshot names that write. See `submitted`.
      */
-    const { files, taken } = submitted(workspace, snapshot);
+    const { files, submission } = submitted(workspace, snapshot);
     const outcome = await result;
     const open = openFiles.get(entry)?.sharedText;
     const outputs = open?.executions.at(-1)?.outputs ?? [];
-    model.fire("executed", entry, taken, outputs, outcome);
+    model.fire("executed", entry, submission, outputs, outcome);
     /**
      * Awaited so an execution never names a snapshot that was refused.
      * EVERY RUN IS RECORDED: if the snapshot is refused anyway -- by a server
      * older than this client, say -- the run goes against one naming only
      * confirmed versions instead of being dropped.
      */
-    let against = taken;
-    let kept = await taken.settled;
-    if (kept.rejected) {
+    let against = submission;
+    let answer = await submission.settled;
+    if (answer.rejected) {
       against = workspace.snapshot(files, { confirmedOnly: true });
-      kept = await against.settled;
+      answer = await against.settled;
     }
-    if (kept.rejected) return;
-    const recorded = workspace.executed(
+    if (answer.rejected) return;
+    const execution = workspace.executed(
       entry,
       against.transaction,
       outputs,
@@ -102,9 +102,9 @@ export const recordingRuns = ({
      * with. Without this the panel knows a file has been run three times and
      * cannot name any of them, which is exactly what attaching one needs.
      */
-    const held = openFiles.get(entry)?.sharedText;
-    if (held !== undefined)
-      held.executions = held.executions.map((one) =>
-        one.at === at ? { ...one, transaction: recorded.transaction } : one,
+    const sharedText = openFiles.get(entry)?.sharedText;
+    if (sharedText !== undefined)
+      sharedText.executions = sharedText.executions.map((one) =>
+        one.at === at ? { ...one, transaction: execution.transaction } : one,
       );
   };

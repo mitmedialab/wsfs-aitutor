@@ -110,10 +110,10 @@
    * A path no row in the tree is using, under either spelling -- and that
    * nothing else in the same upload has already been promised.
    */
-  const vacant = (path: Path, claimed: ReadonlySet<Path>): Path => {
+  const vacant = (path: Path, reservations: ReadonlySet<Path>): Path => {
     const taken = (candidate: Path) =>
       bothSpellings(candidate).some(
-        (spelling) => tree.item(spelling) !== null || claimed.has(spelling),
+        (spelling) => tree.item(spelling) !== null || reservations.has(spelling),
       );
     let suffix = 0;
     let candidate = path;
@@ -131,19 +131,19 @@
    * the other answer, and it is the one that can overwrite somebody's work.
    */
   const placing = () => {
-    const settled = new Map<string, string>();
+    const placements = new Map<string, string>();
     // Nothing in the tree yet, because nothing has been added yet -- so the
     // names this upload has already spoken for are only written down here.
-    const claimed = new Set<string>();
+    const reservations = new Set<string>();
     return (path: Path): Path => {
       const [head = "", ...rest] = path.split("/");
       const inFolder = rest.length > 0;
       const key = inFolder ? `${head}/` : head;
-      let free = settled.get(key);
+      let free = placements.get(key);
       if (free === undefined) {
-        free = vacant(key, claimed);
-        settled.set(key, free);
-        for (const spelling of bothSpellings(free)) claimed.add(spelling);
+        free = vacant(key, reservations);
+        placements.set(key, free);
+        for (const spelling of bothSpellings(free)) reservations.add(spelling);
       }
       return inFolder ? `${free}${rest.join("/")}` : free;
     };
@@ -457,12 +457,12 @@
 
     const menu = h.menuIn(pocket.panel);
     expect(menu).not.toBe(null);
-    const painted = getComputedStyle(menu!).backgroundColor;
-    note(`background: ${painted}`);
+    const background = getComputedStyle(menu!).backgroundColor;
+    note(`background: ${background}`);
     await capture(pocket.panel);
 
-    expect(painted).not.toBe("rgba(0, 0, 0, 0)");
-    expect(painted).not.toBe("transparent");
+    expect(background).not.toBe("rgba(0, 0, 0, 0)");
+    expect(background).not.toBe("transparent");
   })}
 {/snippet}
 
@@ -584,16 +584,16 @@
   {test(async ({ expect, note, capture }) => {
     await h.drawn();
     const labels = h.chromeLabels(pocket.panel);
-    const said = pocket.panel.querySelector('[data-region="tree-readonly"]');
+    const readonlyNote = pocket.panel.querySelector('[data-region="tree-readonly"]');
     note(`chrome → ${labels.join(" · ")}`);
-    note(`under the tree → ${(said?.textContent ?? "").trim()}`);
+    note(`under the tree → ${(readonlyNote?.textContent ?? "").trim()}`);
     await capture(pocket.panel);
 
     // Read-only draws no making pair and no Upload, and says why under the tree.
     expect(labels).toEqual(["Download"]);
     expect(pocket.panel.querySelector('[data-region="tree-new"]')).toBe(null);
-    expect(said).not.toBe(null);
-    expect((said?.textContent ?? "").trim()).toContain("Read-only");
+    expect(readonlyNote).not.toBe(null);
+    expect((readonlyNote?.textContent ?? "").trim()).toContain("Read-only");
   })}
 {/snippet}
 
@@ -676,13 +676,13 @@
 
     const menu = h.menuIn(pocket.panel)!;
     const first = menu.querySelector("button")!;
-    const painted = getComputedStyle(first).backgroundColor;
+    const background = getComputedStyle(first).backgroundColor;
     note(`focused: ${document.activeElement === first}`);
-    note(`first item background: ${painted}`);
+    note(`first item background: ${background}`);
     await capture(pocket.panel);
 
     expect(document.activeElement).toBe(first);
-    expect(painted).toBe("rgba(0, 0, 0, 0)");
+    expect(background).toBe("rgba(0, 0, 0, 0)");
 
     // An arrow key is what makes a highlight worth drawing, and then it
     // follows the keyboard rather than sticking to the first row.

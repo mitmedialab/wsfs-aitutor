@@ -66,9 +66,9 @@ const clamp = (scale: number) =>
  */
 const stored = (panel: string): number | undefined => {
   try {
-    const held = globalThis.localStorage?.getItem(`${KEY}${panel}`);
-    if (held === null || held === undefined) return undefined;
-    const scale = Number(held);
+    const storedValue = globalThis.localStorage?.getItem(`${KEY}${panel}`);
+    if (storedValue === null || storedValue === undefined) return undefined;
+    const scale = Number(storedValue);
     return Number.isFinite(scale) ? clamp(scale) : undefined;
   } catch {
     return undefined;
@@ -112,10 +112,10 @@ export class TextSize {
    * drawn at eight times its size has no way back to one that is not.
    */
   set scale(to: number) {
-    const held = clamp(Number.isFinite(to) ? to : USUAL);
-    if (held === this.#scale) return;
-    this.#scale = held;
-    if (this.#remember) keep(this.panel, held);
+    const scale = clamp(Number.isFinite(to) ? to : USUAL);
+    if (scale === this.#scale) return;
+    this.#scale = scale;
+    if (this.#remember) keep(this.panel, scale);
   }
 
   /** How this reads to a person: `1.5` is 150%. */

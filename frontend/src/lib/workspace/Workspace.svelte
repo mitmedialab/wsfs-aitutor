@@ -328,8 +328,8 @@
     /** What the assistant panel lists as going with the next question. */
     const attachmentsShown = () => {
       void workspaceChanged;
-      const held = snapshot();
-      return held.visible.map(({ entry, path, executions }) => ({
+      const current = snapshot();
+      return current.visible.map(({ entry, path, executions }) => ({
         entry,
         path,
         executions,
@@ -522,8 +522,8 @@
     /** Go-to-definition into another file lands in a tab like a tree click. */
     cleanup.add(
       Editor.provideOpener((path) => {
-        const held = snapshot().entries.find((one) => one.path === path);
-        if (held) return openEntry({ id: held.entry, path });
+        const entry = snapshot().entries.find((one) => one.path === path);
+        if (entry) return openEntry({ id: entry.entry, path });
       }),
     );
 

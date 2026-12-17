@@ -205,10 +205,10 @@ export const zipped = async (entries: readonly Archived[]): Promise<Blob> => {
 
 type Readable = Pick<Workspace, "index" | "read"> & Partial<Pick<Workspace, "assets">>;
 
-const bytesOf = (held: { kind: string; text?: string; bytes?: Uint8Array }) =>
-  held.kind === "text"
-    ? encoder.encode(held.text ?? "")
-    : (held.bytes ?? new Uint8Array());
+const bytesOf = (payload: { kind: string; text?: string; bytes?: Uint8Array }) =>
+  payload.kind === "text"
+    ? encoder.encode(payload.text ?? "")
+    : (payload.bytes ?? new Uint8Array());
 
 /**
  * What a file is once it leaves the workspace. A notebook's figures and long
@@ -218,11 +218,11 @@ const bytesOf = (held: { kind: string; text?: string; bytes?: Uint8Array }) =>
 const outgoing = async (
   workspace: Readable,
   path: Path,
-  held: { kind: string; text?: string; bytes?: Uint8Array },
+  payload: { kind: string; text?: string; bytes?: Uint8Array },
 ) =>
-  held.kind === "text" && /\.ipynb$/i.test(path) && workspace.assets
-    ? encoder.encode(await inlinedNotebook(held.text ?? "", workspace.assets.get))
-    : bytesOf(held);
+  payload.kind === "text" && /\.ipynb$/i.test(path) && workspace.assets
+    ? encoder.encode(await inlinedNotebook(payload.text ?? "", workspace.assets.get))
+    : bytesOf(payload);
 
 /**
  * How much of a path is the folder HOLDING the one being downloaded -- which
@@ -251,7 +251,7 @@ export const gathered = async (
     .filter((path) => path.startsWith(within))
     .sort();
 
-  const held = (
+  const archiveEntries = (
     await Promise.all(
       under.map(async (path): Promise<Archived | undefined> => {
         const name = path.slice(from);
@@ -266,7 +266,7 @@ export const gathered = async (
 
   // The folder's own entry, so downloading an empty one still arrives as a
   // folder. The root has no entry to write, and needs none.
-  return folder === "" ? held : [{ name: folder.slice(from) }, ...held];
+  return folder === "" ? archiveEntries : [{ name: folder.slice(from) }, ...archiveEntries];
 };
 
 /**
@@ -299,10 +299,10 @@ export const save = (name: string, blob: Blob): void => {
  */
 export const download = async (
   workspace: Readable,
-  asked: Path,
+  requestedPath: Path,
 ): Promise<{ name: string; blob: Blob }> => {
   /** A folder's path carries a trailing separator here and nowhere below. */
-  const path = asked.replace(/\/$/, "");
+  const path = requestedPath.replace(/\/$/, "");
   const entry = path === "" ? undefined : workspace.index().at(path);
   if (entry !== undefined && entry.type === "file") {
     const payload = await workspace.read(path);
@@ -312,17 +312,17 @@ export const download = async (
       [(payload ? await outgoing(workspace, path, payload) : new Uint8Array()) as BufferSource],
       { type: payload?.kind === "binary" ? payload.mime : "text/plain" },
     );
-    const named = { name: nameOf(path), blob };
-    save(named.name, named.blob);
-    return named;
+    const file = { name: nameOf(path), blob };
+    save(file.name, file.blob);
+    return file;
   }
 
-  const named = {
+  const file = {
     name: `${path === "" ? WORKSPACE : nameOf(path)}.zip`,
     blob: await zipped(await gathered(workspace, path)),
   };
-  save(named.name, named.blob);
-  return named;
+  save(file.name, file.blob);
+  return file;
 };
 
 /* -------------------------------------------------------------------------
@@ -388,11 +388,11 @@ export const chosen = async (files: readonly File[]): Promise<Chosen[]> =>
  * it, since the tree is told about each of these one at a time.
  */
 export const foldersFor = (paths: readonly Path[]): Path[] => {
-  const needed = new Set<Path>();
+  const ancestors = new Set<Path>();
   for (const path of paths) {
     const parts = path.split("/").slice(0, -1);
     for (let depth = 1; depth <= parts.length; depth++)
-      needed.add(`${parts.slice(0, depth).join("/")}/`);
+      ancestors.add(`${parts.slice(0, depth).join("/")}/`);
   }
-  return [...needed].sort((left, right) => left.length - right.length);
+  return [...ancestors].sort((left, right) => left.length - right.length);
 };

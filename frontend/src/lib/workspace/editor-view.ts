@@ -24,24 +24,24 @@ const span = (start: number, end: number) => (start === end ? `line ${start}` : 
 /** "lines 12-40 of 120 in view; cursor on line 21; lines 20-22 selected", or undefined when there is nothing to say. */
 export function editorView(editor: Viewed | undefined): string | undefined {
   if (!editor) return undefined;
-  const said: string[] = [];
+  const parts: string[] = [];
   const total = editor.getModel()?.getLineCount();
   const ranges = editor.getVisibleRanges();
   if (ranges.length > 0) {
     const first = Math.min(...ranges.map((one) => one.startLineNumber));
     const last = Math.max(...ranges.map((one) => one.endLineNumber));
     if (!(total !== undefined && first === 1 && last >= total))
-      said.push(`${span(first, last)}${total === undefined ? "" : ` of ${total}`} in view`);
+      parts.push(`${span(first, last)}${total === undefined ? "" : ` of ${total}`} in view`);
   }
   const cursor = editor.getPosition();
-  if (cursor) said.push(`cursor on line ${cursor.lineNumber}`);
+  if (cursor) parts.push(`cursor on line ${cursor.lineNumber}`);
   const selection = editor.getSelection();
   if (
     selection &&
     (selection.startLineNumber !== selection.endLineNumber || selection.startColumn !== selection.endColumn)
   )
-    said.push(`${span(selection.startLineNumber, selection.endLineNumber)} selected`);
-  return said.length ? said.join("; ") : undefined;
+    parts.push(`${span(selection.startLineNumber, selection.endLineNumber)} selected`);
+  return parts.length ? parts.join("; ") : undefined;
 }
 
 // ── tests ────────────────────────────────────────────────────────────────────

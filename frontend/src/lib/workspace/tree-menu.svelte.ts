@@ -185,8 +185,8 @@ export const treeMenu = ({
       divided: !readonly,
       run: handOver(() => keepACopy("")),
     };
-    const kept = downloadable ? [keeping] : [];
-    if (readonly) return [{ label: READ_ONLY, note: true }, ...kept];
+    const keepActions = downloadable ? [keeping] : [];
+    if (readonly) return [{ label: READ_ONLY, note: true }, ...keepActions];
     return [
       {
         label: "New file",
@@ -196,7 +196,7 @@ export const treeMenu = ({
         label: "New folder",
         run: handOver(() => entries.add(tree, root, "folder")),
       },
-      ...kept,
+      ...keepActions,
       { label: "Upload", run: handOver(askForFiles) },
     ];
   };
@@ -235,12 +235,12 @@ export const treeMenu = ({
         keepACopy(item.path);
       },
     };
-    const kept = downloadable ? [keeping] : [];
+    const keepActions = downloadable ? [keeping] : [];
     // The one thing a read-only panel can do to an entry, and the reason the
     // other four are not here.
-    if (readonly) return [{ label: READ_ONLY, note: true }, ...kept];
+    if (readonly) return [{ label: READ_ONLY, note: true }, ...keepActions];
 
-    const offered = ContextMenu.actions({ model: tree, item, context: open });
+    const actions = ContextMenu.actions({ model: tree, item, context: open });
     const withheld = new Set<string>();
     if (item.kind !== "directory")
       for (const one of containing) withheld.add(one);
@@ -248,12 +248,12 @@ export const treeMenu = ({
       withheld.add("Rename");
       withheld.add("Delete");
     }
-    const standard = offered.filter((action) => !withheld.has(action.label));
+    const standard = actions.filter((action) => !withheld.has(action.label));
     const destructive = standard.findIndex(
       (action) => !ContextMenu.isNote(action) && action.danger === true,
     );
     const before = destructive < 0 ? standard.length : destructive;
-    return [...standard.slice(0, before), ...kept, ...standard.slice(before)];
+    return [...standard.slice(0, before), ...keepActions, ...standard.slice(before)];
   };
 
   $effect(() => {
