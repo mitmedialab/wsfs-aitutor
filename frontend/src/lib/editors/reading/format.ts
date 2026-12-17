@@ -75,14 +75,14 @@ export const READING: Format<Reading> = {
   empty: () => ({ title: "", blocks: [] }),
   read: (value: Json | undefined): Reading => {
     const root = object(value);
-    const seen = new Set<string>();
+    const seenIds = new Set<string>();
     const blocks: Block[] = [];
     for (const raw of Array.isArray(root.blocks) ? root.blocks : []) {
       const one = object(raw);
       const id = text(one.id);
       const kind = text(one.kind) as Kind;
-      if (id === "" || seen.has(id) || !KINDS.has(kind)) continue;
-      seen.add(id);
+      if (id === "" || seenIds.has(id) || !KINDS.has(kind)) continue;
+      seenIds.add(id);
       blocks.push({
         id,
         kind,
@@ -103,8 +103,8 @@ export const READING: Format<Reading> = {
 
 /** Whether an answered `choice` or `multi` is right: exactly the correct options. */
 export const right = (block: Block) => {
-  const picked = chosen(block.answer);
-  return block.options.every((option, index) => option.correct === picked.has(letter(index)));
+  const choices = chosen(block.answer);
+  return block.options.every((option, index) => option.correct === choices.has(letter(index)));
 };
 
 /**
@@ -114,8 +114,8 @@ export const right = (block: Block) => {
  */
 export const verdict = (block: Block) => {
   if (right(block)) return "Right!";
-  const picked = chosen(block.answer);
-  const wrong = block.options.filter((option, index) => picked.has(letter(index)) && !option.correct);
+  const choices = chosen(block.answer);
+  const wrong = block.options.filter((option, index) => choices.has(letter(index)) && !option.correct);
   if (wrong.length === 0) return "Not quite: there is more to pick.";
   return wrong.some((option) => option.why !== "")
     ? "Not quite: see the note beside each red pick."
@@ -125,10 +125,10 @@ export const verdict = (block: Block) => {
 /** The reading in words, for the tutor: each exercise, its options, and where the student is. */
 export const describe = (reading: Reading) => {
   const exercises = reading.blocks.filter(isExercise);
-  const answered = exercises.filter((block) => block.answer.trim() !== "");
+  const answeredExercises = exercises.filter((block) => block.answer.trim() !== "");
   const lines = [
     `Interactive reading: ${reading.title || "(untitled)"}`,
-    `${exercises.length} exercises; ${answered.length} answered, ${answered.filter((b) => b.checked).length} checked.`,
+    `${exercises.length} exercises; ${answeredExercises.length} answered, ${answeredExercises.filter((b) => b.checked).length} checked.`,
   ];
   for (const block of exercises) {
     lines.push(`Exercise ${block.id} (${block.kind}): ${block.prompt}`);

@@ -77,7 +77,7 @@ export const settle = (look: Look, mending: Mending): void => {
  */
 const complete = (look: Look, mending: Mending): boolean => {
   if (look.projection.problems.length > 0) return false;
-  const taken = new Set(
+  const existingIds = new Set(
     (look.cellsNode?.children ?? []).flatMap((cell) =>
       cell.children.filter((child) => child.key?.name === "id" && child.kind === "string").map((child) => child.value as string),
     ),
@@ -90,7 +90,7 @@ const complete = (look: Look, mending: Mending): boolean => {
     const missing: [string, Json][] = [];
     if (!has("id")) {
       let id = idFrom(look.text.slice(cell.offset, end(cell)));
-      while (taken.has(id)) id = idFrom(`${id}+`);
+      while (existingIds.has(id)) id = idFrom(`${id}+`);
       missing.push(["id", id]);
     }
     if (!has("cell_type")) missing.push(["cell_type", "code"]);
@@ -334,8 +334,8 @@ export const restoreCells = (look: Look, last: unknown[], mending: Mending): boo
       : (() => {
           const key = new RegExp(`\\n${unit.replace(/\t/g, "\\t")}"(?:metadata|nbformat|nbformat_minor)"\\s*:`, "g");
           key.lastIndex = colon;
-          const found = key.exec(text);
-          return found ? found.index + 1 : undefined;
+          const match = key.exec(text);
+          return match ? match.index + 1 : undefined;
         })();
   const next =
     unit !== ""
@@ -373,8 +373,8 @@ export const restoreCells = (look: Look, last: unknown[], mending: Mending): boo
   const ending = trailing === text.length ? "" : "\n";
   for (const content of [` ${json}${tail}`, `${json}${tail}`]) {
     const after = text.slice(0, from) + content + text.slice(to, trailing) + ending;
-    const reads = project(after, "json");
-    if (reads.root === undefined || reads.problems.length > 0) continue;
+    const projection = project(after, "json");
+    if (projection.root === undefined || projection.problems.length > 0) continue;
     mending.text.doc!.transact(() => {
       if (trailing < text.length) mending.text.delete(trailing, text.length - trailing);
       if (ending) mending.text.insert(trailing, ending);

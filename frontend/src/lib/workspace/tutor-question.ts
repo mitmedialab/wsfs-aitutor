@@ -73,8 +73,8 @@ export const questionsToTheTutor = ({
      * room. This used to be reachable only through the chat box's `oninput`.
      */
     acted("asked", { length: text.length });
-    const { held, taken } = submitted(workspace, snapshot);
-    const attached = held.visible.map((one) => ({
+    const { snapshot: current, submission } = submitted(workspace, snapshot);
+    const attachments = current.visible.map((one) => ({
       entry: one.entry,
       path: one.path,
       /** Where they are in it: the lines in view, the cursor, a selection.
@@ -87,17 +87,17 @@ export const questionsToTheTutor = ({
       executions: runs
         .shown(openFiles.get(one.entry)?.sharedText?.executions ?? [])
         .map((run) => run.transaction)
-        .filter((named): named is string => named !== undefined),
+        .filter((transaction): transaction is string => transaction !== undefined),
     }));
 
-    let named: string | undefined;
+    let snapshotTransaction: string | undefined;
     try {
-      const kept = await taken.settled;
-      if (!kept.rejected) named = taken.transaction;
+      const answer = await submission.settled;
+      if (!answer.rejected) snapshotTransaction = submission.transaction;
     } catch {
       /** Unsent. The question goes without it -- see above. */
     }
-    const problemDescription = attached
+    const problemDescription = attachments
       .map(({ path }) => {
         const header = headerFor(path);
         if (header)
@@ -118,7 +118,7 @@ export const questionsToTheTutor = ({
      * is in view: a board in a background tab is not what they are asking
      * about. Its presence also offers the tutor the board's tools.
      */
-    const onScreen = new Set(held.visible.map((one) => one.entry));
+    const onScreen = new Set(current.visible.map((one) => one.entry));
     const board =
       boards.current && onScreen.has(boards.current.entry)
         ? await boardShown(workspace).catch(() => undefined)
@@ -132,7 +132,7 @@ export const questionsToTheTutor = ({
       !board && documents.current && onScreen.has(documents.current.entry)
         ? await documentShown(workspace).catch(() => undefined)
         : undefined;
-    const files = (named === undefined ? [] : attached).filter(
+    const files = (snapshotTransaction === undefined ? [] : attachments).filter(
       (one) => !isBoard(one.path) && one.entry !== shownDocument?.entry,
     );
     const { system, model, thinking } = settings();
@@ -140,7 +140,7 @@ export const questionsToTheTutor = ({
       text,
       files,
       system,
-      named,
+      snapshotTransaction,
       model,
       thinking,
       context || undefined,

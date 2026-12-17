@@ -256,16 +256,16 @@ export const everyPair = () => {
 };
 
 /** A random act on whatever the deck says now. */
-const randomAct = (person: Person, next: () => number, made: () => string): Act => {
+const randomAct = (person: Person, next: () => number, nextId: () => string): Act => {
   const cards = now(person).cards;
-  if (cards.length === 0) return { add: null, id: made() };
+  if (cards.length === 0) return { add: null, id: nextId() };
   const card = cards[Math.floor(next() * cards.length)];
   const field = (["front", "back", "hint"] as const)[Math.floor(next() * 3)];
   const at = Math.floor(next() * (card[field].length + 1));
   const roll = next();
   if (roll < 0.4) return { type: ["a", "bc", "\n", "é", '"q"'][Math.floor(next() * 5)], card: card.id, field, at };
   if (roll < 0.5) return { erase: 1 + Math.floor(next() * 3), card: card.id, field, at };
-  if (roll < 0.58) return { add: next() < 0.2 ? null : card.id, id: made() };
+  if (roll < 0.58) return { add: next() < 0.2 ? null : card.id, id: nextId() };
   if (roll < 0.65) return { remove: card.id };
   if (roll < 0.73) return { move: card.id, by: next() < 0.5 ? -1 : 1 };
   if (roll < 0.85) return { grade: card.id, got: next() < 0.6 };
@@ -284,12 +284,12 @@ export const soak = (seeds: number, rounds: number, hear: number, crowd: number,
   const bad: string[] = [];
   for (let seed = 1; seed <= seeds; seed++) {
     const next = random(seed * 7919);
-    let made = 0;
+    let nextId = 0;
     const all = people(crowd);
     for (let round = 0; round < rounds; round++) {
       for (const person of all) {
         if (next() < 0.3) continue;
-        perform(person, randomAct(person, next, () => `s${seed}-${made++}`));
+        perform(person, randomAct(person, next, () => `s${seed}-${nextId++}`));
       }
       for (const from of all)
         for (const to of all) {
@@ -331,13 +331,13 @@ export const soakBad = (seeds: number, rounds: number, hear: number, crowd: numb
  */
 export const firstBreak = (seed: number, rounds: number, hear: number, crowd: number) => {
   const next = random(seed * 7919);
-  let made = 0;
+  let nextId = 0;
   const all = people(crowd);
   for (let round = 0; round < rounds; round++) {
     const acts: string[] = [];
     for (const [n, person] of all.entries()) {
       if (next() < 0.3) continue;
-      const act = randomAct(person, next, () => `s${seed}-${made++}`);
+      const act = randomAct(person, next, () => `s${seed}-${nextId++}`);
       acts.push(`${n + 1}: ${JSON.stringify(act)}`);
       perform(person, act);
     }
@@ -378,34 +378,34 @@ export const lossesIn = (
   rounds: number,
   hear: number,
   crowd: number,
-  watch?: (said: string, texts: string[]) => void,
+  watch?: (label: string, texts: string[]) => void,
 ): Account => {
   {
     const next = random(seed * 7919);
-    let made = 0;
+    let nextId = 0;
     const ledger = new Ledger();
     const all = people(crowd, START, ledger);
     for (let round = 0; round < rounds; round++) {
       for (const person of all) {
         if (next() < 0.3) continue;
-        const act = randomAct(person, next, () => `s${seed}-${made++}`);
-        let done: Act = act;
+        const act = randomAct(person, next, () => `s${seed}-${nextId++}`);
+        let performed: Act = act;
         if ("type" in act) {
           ledger.cause = "type";
-          perform(person, (done = { ...act, type: ledger.freshen(act.type, act.card) }));
+          perform(person, (performed = { ...act, type: ledger.freshen(act.type, act.card) }));
         } else if ("title" in act) {
           ledger.cause = "type";
-          perform(person, (done = { ...act, title: ledger.freshen(act.title, "title") }));
+          perform(person, (performed = { ...act, title: ledger.freshen(act.title, "title") }));
         } else {
           ledger.cause = "erase" in act ? "erase" : "remove" in act ? "remove" : "move" in act ? "move" : "tutor" in act ? "tutor" : "other";
           // What they had seen when they did it -- if they could: moving the top one up does nothing.
-          const seen = Y.encodeStateVector(person.doc);
+          const stateVector = Y.encodeStateVector(person.doc);
           if (perform(person, act)) {
-            if ("remove" in act) ledger.destroying(act.remove, "remove", seen);
-            if ("move" in act) ledger.destroying(act.move, "move", seen);
+            if ("remove" in act) ledger.destroying(act.remove, "remove", stateVector);
+            if ("move" in act) ledger.destroying(act.move, "move", stateVector);
           }
         }
-        watch?.(`${round} c${person.doc.clientID} ${JSON.stringify(done)}`, all.map((one) => one.text.toString()));
+        watch?.(`${round} c${person.doc.clientID} ${JSON.stringify(performed)}`, all.map((one) => one.text.toString()));
       }
       for (const from of all)
         for (const to of all) {

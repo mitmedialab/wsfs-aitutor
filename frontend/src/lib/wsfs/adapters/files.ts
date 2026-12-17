@@ -61,9 +61,9 @@ export const provider = (
   read: async (path) => {
     const override = fileOverride?.get(path);
     if (override !== undefined) return override;
-    const held = await workspace.read(path);
-    if (held === undefined) throw new Error(`No such file: ${path}`);
-    return textOf(held);
+    const payload = await workspace.read(path);
+    if (payload === undefined) throw new Error(`No such file: ${path}`);
+    return textOf(payload);
   },
 
   write: async (path, text) => {
@@ -77,11 +77,11 @@ export const provider = (
    * too would ask it to reload a buffer somebody is typing into.
    */
   watch: (listen) => {
-    let known = new Set(files(workspace));
+    let previous = new Set(files(workspace));
     return workspace.watch(() => {
       const now = new Set(files(workspace));
-      changesBetween(known, now).forEach(listen);
-      known = now;
+      changesBetween(previous, now).forEach(listen);
+      previous = now;
     });
   },
 });

@@ -31,17 +31,17 @@ type Server = {
   files?: Record<string, Payload | Error>;
 };
 
-const text = (said: string): Payload => ({ kind: "text", text: said });
+const text = (content: string): Payload => ({ kind: "text", text: content });
 
 const server = ({
   answer = () => ({ rejected: false }),
   tree = [entry("MAIN", "main.py"), folder("LIB", "lib")],
   files = {},
 }: Server = {}) => {
-  const sent: Submitted[] = [];
-  const asked: string[] = [];
+  const requests: Submitted[] = [];
+  const contentReads: string[] = [];
   /** What each Initialize was presented, in order: one list per reconcile. */
-  const presented: Submitted[][] = [];
+  const presentations: Submitted[][] = [];
   /** Every other call, as `[method, workspace, ...arguments]`. */
   const calls: unknown[][] = [];
   let down = false;
@@ -54,7 +54,7 @@ const server = ({
   const transport = {
     /** Adjudicates everything it is presented by accepting it; the tree is whatever the test says. */
     initialize: async (_: string, outbox: Submitted[]) => (
-      presented.push(outbox),
+      presentations.push(outbox),
       {
         token: "T",
         entries: tree.map((one) => ({ ...one })),
@@ -64,14 +64,14 @@ const server = ({
     ),
     submit: async (_: string, request: Submitted) => {
       if (down) throw new Error("offline");
-      sent.push(request);
+      requests.push(request);
       return answer(request);
     },
     content: async (_: string, id: string, version: string) => {
-      asked.push(id);
-      const held = files[`${id}@${version}`] ?? text(`server's ${id}`);
-      if (held instanceof Error) throw held;
-      return held;
+      contentReads.push(id);
+      const payload = files[`${id}@${version}`] ?? text(`server's ${id}`);
+      if (payload instanceof Error) throw payload;
+      return payload;
     },
     history: async (_: string, __: string, asking: { before?: string }) => {
       if (down) throw new Error("offline");
@@ -105,7 +105,7 @@ const server = ({
     stream?.event({ transaction: "T", value: null, ...event } as StreamEvent);
   /** Requests fail as a dropped connection does. The stream is left as it was. */
   const offline = (is: boolean) => void (down = is);
-  return { transport, sent, asked, presented, calls, tree, push, offline };
+  return { transport, requests, contentReads, presentations, calls, tree, push, offline };
 };
 
 /** A reconnect comes round at once rather than after half a second of backoff. */
@@ -126,7 +126,7 @@ export const connected = async ({
   return { workspace, heard, ...fake };
 };
 
-const said = (payload: Payload | undefined) => (payload?.kind === "text" ? payload.text : undefined);
+const body = (payload: Payload | undefined) => (payload?.kind === "text" ? payload.text : undefined);
 
 const wire = (request: Submitted) => {
   const write = request as Write;
@@ -147,11 +147,11 @@ const noNotes = () => {
 
 /** What a fresh client sees once it has reconciled: the server's tree, and its files' text. */
 export const opened = async () => {
-  const { workspace, asked } = await connected();
+  const { workspace, contentReads } = await connected();
   return {
     paths: workspace.index().paths().sort(),
     read: (await workspace.read("main.py"))?.kind === "text",
-    asked,
+    asked: contentReads,
   };
 };
 
@@ -162,38 +162,38 @@ export const opened = async () => {
  * overlay is announced as acceptance and nothing else.
  */
 export const creating = async () => {
-  const { workspace, heard, sent, asked, push } = await connected();
+  const { workspace, heard, requests, contentReads, push } = await connected();
   heard.length = 0;
-  const made = workspace.create("lib/new.py", "hi");
-  const synchronous = typeof made.entry === "string" && typeof made.transaction === "string";
+  const creation = workspace.create("lib/new.py", "hi");
+  const synchronous = typeof creation.entry === "string" && typeof creation.transaction === "string";
   await tick();
-  const shown = workspace.index().paths().sort();
-  const appeared = heard.flat().filter((one) => one.kind === "appeared" && one.by === made.transaction).length;
+  const paths = workspace.index().paths().sort();
+  const appeared = heard.flat().filter((one) => one.kind === "appeared" && one.by === creation.transaction).length;
   const readBack = await workspace.read("lib/new.py");
-  await made.settled;
+  await creation.settled;
   heard.length = 0;
-  const request = sent[0] as Submitted & { name: string; parent: string };
+  const request = requests[0] as Submitted & { name: string; parent: string };
   push({
     type: "create",
-    id: made.entry,
-    transaction: made.transaction,
+    id: creation.entry,
+    transaction: creation.transaction,
     value: {
-      ...entry(made.entry, "new.py", { parent: "LIB" }),
-      name_version: made.transaction,
-      parent_version: made.transaction,
-      deleted_version: made.transaction,
-      content_version: made.transaction,
+      ...entry(creation.entry, "new.py", { parent: "LIB" }),
+      name_version: creation.transaction,
+      parent_version: creation.transaction,
+      deleted_version: creation.transaction,
+      content_version: creation.transaction,
     } as Metadata,
   });
   await tick();
   return {
     synchronous,
-    shown,
+    shown: paths,
     appeared,
     sent: { op: request.op, name: request.name, parent: request.parent },
     readBack: readBack?.kind === "text" ? readBack.text : undefined,
     // what warming fetched for the files already there is not this read
-    askedTheServer: asked.filter((id) => id === made.entry).length,
+    askedTheServer: contentReads.filter((id) => id === creation.entry).length,
     afterTheStream: heard.flat().map((one) => one.kind),
   };
 };
@@ -237,7 +237,7 @@ export const sharedRefusesWrite = async () => {
  */
 export const rescuing = async () => {
   noNotes();
-  const { workspace, transport, sent } = await connected();
+  const { workspace, transport, requests } = await connected();
   let notesWhenAsked = -1;
   let keepalive: boolean | undefined;
   const submit = transport.submit;
@@ -247,14 +247,14 @@ export const rescuing = async () => {
     return submit(workspace, request, options);
   };
   workspace.rescue("MAIN", "the last few seconds");
-  const beforeYielding = sent.length;
+  const beforeYielding = requests.length;
   await tick();
   const [note] = stashed("WS-1");
   return {
     notesWhenAsked,
     beforeYielding,
     keepalive,
-    request: { op: sent[0]?.op, ...wire(sent[0]!) },
+    request: { op: requests[0]?.op, ...wire(requests[0]!) },
     note: { entry: note?.entry, basis: note?.basis, text: note?.text },
   };
 };
@@ -262,11 +262,11 @@ export const rescuing = async () => {
 /** A folder and an entry nobody has heard of have no token to follow: nothing is kept or sent. */
 export const rescuingNothing = async () => {
   noNotes();
-  const { workspace, sent } = await connected();
+  const { workspace, requests } = await connected();
   workspace.rescue("LIB", "a folder has no text");
   workspace.rescue("NOPE", "never heard of it");
   await tick();
-  return { sent: sent.length, notes: stashed("WS-1").length };
+  return { sent: requests.length, notes: stashed("WS-1").length };
 };
 
 /** With no network, the request fails quietly and the note is what is left. */
@@ -301,7 +301,7 @@ export const recovering = async () => {
   note("STALE", "a fortnight ago", STALE_MS + 1); // nobody has written since, but long ago
 
   const moved = { content_version: "V-2" };
-  const { workspace, sent } = await connected({
+  const { workspace, requests } = await connected({
     tree: [
       entry("MAIN", "main.py"),
       entry("SAME", "same.py", moved),
@@ -319,7 +319,7 @@ export const recovering = async () => {
   await tick();
   return {
     ...recovery,
-    sent: sent.map(wire),
+    sent: requests.map(wire),
     notesLeft: stashed("WS-1").map((one) => one.entry),
   };
 };
@@ -328,36 +328,36 @@ export const recovering = async () => {
 
 /** An old version put back, as an ordinary write, on a file a document speaks for. */
 export const restoring = async () => {
-  const { workspace, sent } = await connected({
+  const { workspace, requests } = await connected({
     shared: (id) => id === "MAIN",
     files: { "MAIN@V-0": text("what it said then") },
   });
-  const restored = await workspace.restore("MAIN", "V-0");
-  const answer = await restored.settled;
+  const restoration = await workspace.restore("MAIN", "V-0");
+  const answer = await restoration.settled;
   return {
-    request: { op: sent[0]?.op, ...wire(sent[0]!) },
-    sameTransaction: sent[0]?.transaction === restored.transaction,
+    request: { op: requests[0]?.op, ...wire(requests[0]!) },
+    sameTransaction: requests[0]?.transaction === restoration.transaction,
     rejected: answer.rejected,
   };
 };
 
 /** A binary version cannot be put back by a write. */
 export const restoringBytes = async () => {
-  const { workspace, sent } = await connected({
+  const { workspace, requests } = await connected({
     files: { "MAIN@PIC": { kind: "binary", bytes: new Uint8Array([1]), mime: "image/png" } },
   });
   try {
     await workspace.restore("MAIN", "PIC");
-    return { refused: "no", sent: sent.length };
+    return { refused: "no", sent: requests.length };
   } catch (error) {
-    return { refused: (error as Error).message.split(",")[0], sent: sent.length };
+    return { refused: (error as Error).message.split(",")[0], sent: requests.length };
   }
 };
 
 /** A draft, then the write that shares the same work. */
 export const keeping = async () => {
   const memory = remembering();
-  const { workspace, sent } = await connected({
+  const { workspace, requests } = await connected({
     answer: (request) => ((request as Write).draft ? { rejected: false, draft: true } : { rejected: false }),
     kept: memory.kept,
   });
@@ -371,36 +371,36 @@ export const keeping = async () => {
     answer,
     queuedAfterDraft,
     recorded,
-    read: said(await workspace.read("main.py")),
-    wire: sent.map(wire),
+    read: body(await workspace.read("main.py")),
+    wire: requests.map(wire),
   };
 };
 
 /** The file is deleted underneath somebody, and their unstored work is kept by entry. */
 export const keepingADeletedFile = async () => {
-  const { workspace, sent, push } = await connected();
+  const { workspace, requests, push } = await connected();
   const removing = workspace.remove("main.py");
   await removing.settled;
   push({ type: "delete", id: "MAIN", transaction: removing.transaction, value: true });
   await tick();
   const pathGone = workspace.index().at("main.py") === undefined;
   await workspace.keep("MAIN", "unstored work").settled;
-  return { pathGone, kept: wire(sent[1]!) };
+  return { pathGone, kept: wire(requests[1]!) };
 };
 
 // ── content, across writes ──────────────────────────────────────────────────
 
 /** What a file reads as while its write is queued, once the stream carries it, and once somebody else writes. */
 export const readingAcrossWrites = async () => {
-  const { workspace, asked, push } = await connected({ files: { "MAIN@THEIRS": text("their text") } });
-  const asking = () => asked.filter((id) => id === "MAIN").length;
+  const { workspace, contentReads, push } = await connected({ files: { "MAIN@THEIRS": text("their text") } });
+  const asking = () => contentReads.filter((id) => id === "MAIN").length;
   const writing = workspace.write("main.py", "new text");
   await writing.settled;
-  const whileQueued = said(await workspace.read("main.py"));
+  const whileQueued = body(await workspace.read("main.py"));
   const before = asking();
   push({ type: "write", id: "MAIN", transaction: writing.transaction });
   await tick();
-  const ownConfirmed = said(workspace.holding("main.py"));
+  const ownConfirmed = body(workspace.holding("main.py"));
   const askedForOwn = asking() - before;
   push({ type: "write", id: "MAIN", transaction: "THEIRS" });
   await tick();
@@ -408,34 +408,34 @@ export const readingAcrossWrites = async () => {
     whileQueued,
     ownConfirmed,
     askedForOwn,
-    afterTheirs: said(await workspace.read("main.py")),
+    afterTheirs: body(await workspace.read("main.py")),
   };
 };
 
 /** A version only this client holds, and one only the server does. */
 export const atVersions = async () => {
-  const { workspace, asked } = await connected({ files: { "MAIN@V-0": text("older") } });
+  const { workspace, contentReads } = await connected({ files: { "MAIN@V-0": text("older") } });
   const writing = workspace.write("main.py", "only here");
   await writing.settled; // answered; queued until the stream carries it
-  const before = asked.length;
-  const queued = await workspace.at("MAIN", writing.transaction);
-  const askedForQueued = asked.length - before;
-  return { queued, askedForQueued, older: await workspace.at("MAIN", "V-0") };
+  const before = contentReads.length;
+  const payload = await workspace.at("MAIN", writing.transaction);
+  const askedForQueued = contentReads.length - before;
+  return { queued: payload, askedForQueued, older: await workspace.at("MAIN", "V-0") };
 };
 
 /** A binary write's bytes are stored, under the hash the write names, before the write goes. */
 export const writingBytes = async () => {
-  const { workspace, transport, sent, calls } = await connected();
+  const { workspace, transport, requests, calls } = await connected();
   const order: string[] = [];
   const submit = transport.submit;
   transport.submit = (...args) => (order.push(`submit after ${calls.length} stored`), submit(...args));
   await workspace.write("main.py", new Uint8Array([104, 105]), "application/octet-stream").settled;
-  const [, , stored, , mime] = calls.find(([method]) => method === "store") ?? [];
-  const { content } = sent[0] as Write;
+  const [, , storedBytes, , mime] = calls.find(([method]) => method === "store") ?? [];
+  const { content } = requests[0] as Write;
   return {
     order,
     stored: { mime },
-    content: content.type === "binary" ? { ...content, hash: content.hash === stored } : content,
+    content: content.type === "binary" ? { ...content, hash: content.hash === storedBytes } : content,
   };
 };
 
@@ -446,54 +446,54 @@ export const writingBytes = async () => {
 export const writingWhileCreating = async () => {
   let answerTheCreate = () => {};
   const createAnswered = new Promise<void>((go) => (answerTheCreate = go));
-  const { workspace, sent } = await connected({
+  const { workspace, requests } = await connected({
     answer: async (request) => (request.op === "create" && (await createAnswered), { rejected: false }),
   });
-  const made = workspace.create("lib/new.py", "");
+  const creation = workspace.create("lib/new.py", "");
   await tick(); // captured, sent, and showing -- not yet answered
   const typing = workspace.write("lib/new.py", "typed");
   await tick();
-  const beforeTheAnswer = sent.map(({ op }) => op);
+  const beforeTheAnswer = requests.map(({ op }) => op);
   answerTheCreate();
   await typing.settled;
-  const write = sent[1] as Write | undefined;
+  const write = requests[1] as Write | undefined;
   return {
     beforeTheAnswer,
-    afterTheAnswer: sent.map(({ op }) => op),
-    against: write?.content_version === made.transaction ? "the create" : write?.content_version,
+    afterTheAnswer: requests.map(({ op }) => op),
+    against: write?.content_version === creation.transaction ? "the create" : write?.content_version,
   };
 };
 
 /** A file made, then written by path on the very next line: what goes out, and for which entry. */
 export const writingOnTheNextLine = async () => {
-  const { workspace, sent } = await connected();
-  const made = workspace.create("lib/new.py", "");
+  const { workspace, requests } = await connected();
+  const creation = workspace.create("lib/new.py", "");
   const typing = workspace.write("lib/new.py", "typed at once");
-  await Promise.all([made.settled, typing.settled]);
+  await Promise.all([creation.settled, typing.settled]);
   // Sorted: both creates hash their payload first, and which finishes first varies.
-  return sent
-    .map((request) => ({ op: request.op, entry: request.id === made.entry ? "the one made" : "another" }))
+  return requests
+    .map((request) => ({ op: request.op, entry: request.id === creation.entry ? "the one made" : "another" }))
     .sort((a, b) => (a.op + a.entry).localeCompare(b.op + b.entry));
 };
 
 /** A path nobody holds is a create, whichever method asked for it. */
 export const writingANewPath = async () => {
-  const { workspace, sent } = await connected();
+  const { workspace, requests } = await connected();
   await workspace.write("lib/fresh.py", "x").settled;
-  const request = sent[0] as Submitted & { name: string; parent: string; type: string };
+  const request = requests[0] as Submitted & { name: string; parent: string; type: string };
   return { op: request.op, type: request.type, name: request.name, parent: request.parent, paths: workspace.index().paths().sort() };
 };
 
 /** A folder and a delete: the folder shows at once, the delete presents every token it saw. */
 export const foldersAndDeletes = async () => {
-  const { workspace, sent } = await connected();
-  const made = workspace.folder("lib/sub");
-  const shown = workspace.index().paths().sort();
-  await made.settled;
+  const { workspace, requests } = await connected();
+  const creation = workspace.folder("lib/sub");
+  const paths = workspace.index().paths().sort();
+  await creation.settled;
   await workspace.remove("main.py").settled;
-  const [create, remove] = sent as [Submitted & Record<string, unknown>, Submitted & Record<string, unknown>];
+  const [create, remove] = requests as [Submitted & Record<string, unknown>, Submitted & Record<string, unknown>];
   return {
-    shown,
+    shown: paths,
     create: { op: create.op, type: create.type, name: create.name, parent: create.parent, content: create.content },
     remove: { op: remove.op, id: remove.id, seen: remove.seen },
   };
@@ -501,14 +501,14 @@ export const foldersAndDeletes = async () => {
 
 /** The write a shared document makes, by entry, after the file was renamed under it. */
 export const sharing = async () => {
-  const { workspace, sent, push } = await connected({ shared: (id) => id === "MAIN" });
+  const { workspace, requests, push } = await connected({ shared: (id) => id === "MAIN" });
   push({ type: "name", id: "MAIN", transaction: "V-2", value: "renamed.py" });
   await tick();
   await workspace.shares("MAIN", "from the room", undefined, { inRoom: true }).settled;
   await workspace.shares("MAIN", "from a panel").settled;
   return {
     paths: workspace.index().paths().sort(),
-    wire: sent.map((request) => {
+    wire: requests.map((request) => {
       const { id, text } = wire(request);
       return { id, text, shared: (request as Write).shared };
     }),
@@ -523,10 +523,10 @@ export const historyOf = async (asking: "first" | "offline" | "later") => {
   if (asking === "offline") offline(true);
   const writing = workspace.write("main.py", "not yet sent");
   await writing.settled.catch(() => undefined);
-  const told = await workspace.history("MAIN", asking === "later" ? { before: "V-1" } : {});
+  const page = await workspace.history("MAIN", asking === "later" ? { before: "V-1" } : {});
   return {
-    ...told,
-    versions: told.versions.map((one) => ({
+    ...page,
+    versions: page.versions.map((one) => ({
       transaction: one.transaction === writing.transaction ? "the write" : one.transaction,
       standing: one.standing,
     })),
@@ -541,7 +541,7 @@ export const historyOf = async (asking: "first" | "offline" | "later") => {
  */
 export const replayedOnReconnect = async () => {
   const memory = remembering();
-  const { workspace, sent, presented, offline } = await connected({ kept: memory.kept });
+  const { workspace, requests, presentations, offline } = await connected({ kept: memory.kept });
   offline(true);
   const writing = workspace.write("main.py", "typed offline");
   const caller = await writing.settled.then(
@@ -555,10 +555,10 @@ export const replayedOnReconnect = async () => {
   return {
     caller,
     keptWhileOffline,
-    replayed: presented.at(-1)?.map((request) => ({ ...wire(request), mine: request.transaction === writing.transaction })),
+    replayed: presentations.at(-1)?.map((request) => ({ ...wire(request), mine: request.transaction === writing.transaction })),
     keptAfterwards: memory.restored().entries.length,
     recorded: memory.restored().recorded.includes(writing.transaction),
-    sentByThePump: sent.length,
+    sentByThePump: requests.length,
   };
 };
 
@@ -575,32 +575,32 @@ const leftBehind = (id: string, transaction: string, content: string) =>
 export const afterAReload = async () => {
   const bytes = inMemory();
   const digest = await bytes.put("typed before the reload");
-  const lost: string[] = [];
-  const { presented, sent } = await connected({
+  const lostPaths: string[] = [];
+  const { presentations, requests } = await connected({
     tree: [entry("MAIN", "main.py"), entry("NOTES", "notes.md")],
     bytes,
     restored: {
       entries: [leftBehind("MAIN", "TX-KEPT", digest), leftBehind("NOTES", "TX-LOST", "no-such-digest")],
       recorded: [],
     },
-    lost: (entries) => void lost.push(...entries.map(({ transaction }) => transaction)),
+    lost: (entries) => void lostPaths.push(...entries.map(({ transaction }) => transaction)),
   });
   await tick();
   return {
-    presented: presented[0]?.map((request) => ({ transaction: request.transaction, ...wire(request) })),
-    lost,
-    sentByThePump: sent.length,
+    presented: presentations[0]?.map((request) => ({ transaction: request.transaction, ...wire(request) })),
+    lost: lostPaths,
+    sentByThePump: requests.length,
   };
 };
 
 /** How many times Initialize runs again after one refusal, by the route the refused request took. */
 export const startsOver = async (reason: string, via: "move" | "write") => {
-  const { workspace, presented } = await connected({ answer: () => ({ rejected: true, reason }) });
-  const before = presented.length;
+  const { workspace, presentations } = await connected({ answer: () => ({ rejected: true, reason }) });
+  const before = presentations.length;
   const going = via === "move" ? workspace.move("main.py", "lib/main.py") : workspace.write("main.py", "x");
   await going.settled;
   await tick(60);
-  return { reconciled: presented.length - before };
+  return { reconciled: presentations.length - before };
 };
 
 // ── the room host ───────────────────────────────────────────────────────────
@@ -608,29 +608,29 @@ export const startsOver = async (reason: string, via: "move" | "write") => {
 /** Opening a room on a file made a moment ago: nothing is asked until the server has heard of it. */
 export const roomForANewFile = async () => {
   const { workspace, calls, push } = await connected();
-  const made = workspace.create("lib/new.py", "hi");
-  await made.settled;
-  const settling = workspace.room.settle(made.entry);
+  const creation = workspace.create("lib/new.py", "hi");
+  await creation.settled;
+  const settling = workspace.room.settle(creation.entry);
   await tick();
   const beforeTheStream = calls.filter(([method]) => method === "settleRoom").length;
-  push({ type: "create", id: made.entry, transaction: made.transaction, value: entry(made.entry, "new.py", { parent: "LIB" }) });
+  push({ type: "create", id: creation.entry, transaction: creation.transaction, value: entry(creation.entry, "new.py", { parent: "LIB" }) });
   const answer = await settling;
   return {
     beforeTheStream,
     answer,
-    asked: calls.filter(([method]) => method === "settleRoom").map(([, ws, id]) => [ws, id === made.entry]),
+    asked: calls.filter(([method]) => method === "settleRoom").map(([, ws, id]) => [ws, id === creation.entry]),
   };
 };
 
 /** The same wait, ended by a reconnect whose snapshot names the entry rather than by its event. */
 export const roomAfterAReconnect = async () => {
   const { workspace, calls, tree } = await connected();
-  const made = workspace.create("lib/new.py", "hi");
-  await made.settled;
-  const settling = workspace.room.settle(made.entry);
+  const creation = workspace.create("lib/new.py", "hi");
+  await creation.settled;
+  const settling = workspace.room.settle(creation.entry);
   await tick();
   const beforeTheSnapshot = calls.filter(([method]) => method === "settleRoom").length;
-  tree.push(entry(made.entry, "new.py", { parent: "LIB" }));
+  tree.push(entry(creation.entry, "new.py", { parent: "LIB" }));
   workspace.nudge();
   return { beforeTheSnapshot, answer: await settling };
 };
@@ -640,28 +640,28 @@ export const roomGivesUp = async () => {
   const { workspace, calls } = await connected({
     answer: (request) => (request.op === "create" ? { rejected: true, reason: "no such parent" } : { rejected: false }),
   });
-  const made = workspace.create("lib/new.py", "hi");
-  await made.settled;
+  const creation = workspace.create("lib/new.py", "hi");
+  await creation.settled;
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => void vi.useRealTimers());
-  const asked = () => calls.filter(([method]) => method === "settleRoom").length;
-  const settling = workspace.room.settle(made.entry);
+  const contentReads = () => calls.filter(([method]) => method === "settleRoom").length;
+  const settling = workspace.room.settle(creation.entry);
   await vi.advanceTimersByTimeAsync(29_999);
-  const justBefore = asked();
+  const justBefore = contentReads();
   await vi.advanceTimersByTimeAsync(1);
   const answer = await settling;
-  return { justBefore, atThirtySeconds: asked(), answer };
+  return { justBefore, atThirtySeconds: contentReads(), answer };
 };
 
 /** The rest of the room host, and a settle for an entry the server already holds. */
 export const roomCalls = async () => {
   const { workspace, calls } = await connected();
-  const settled = await workspace.room.settle("MAIN");
+  const version = await workspace.room.settle("MAIN");
   await workspace.room.warm("MAIN");
   await workspace.room.stored("MAIN", "V-2");
   await workspace.room.handOver("MAIN", new Uint8Array([1, 2, 3]));
   return {
-    settled,
+    settled: version,
     calls: calls.map((call) => call.map((one) => (one instanceof Uint8Array ? [...one] : one))),
   };
 };
@@ -682,9 +682,9 @@ export const forwarded = async () => {
 };
 
 /** `told.offset` as one of: left out, filled in with this machine's, or the caller's own. */
-const offsetOf = (told: unknown) => {
-  const given = (told as { offset?: number }).offset;
-  return given === undefined ? "absent" : given === offset() ? "filled" : given;
+const offsetOf = (page: unknown) => {
+  const stamped = (page as { offset?: number }).offset;
+  return stamped === undefined ? "absent" : stamped === offset() ? "filled" : stamped;
 };
 
 /** The tutor's calls: what a question is sent with when the caller leaves things out, and when it does not. */
@@ -695,7 +695,7 @@ export const tutoring = async () => {
   await workspace.tutor.ask({ text: "again", message: "M-1", offset: 61 } as never);
   workspace.tutor.hear("K");
   await workspace.tutor.toolAnswered("K", "C-1", { ok: true } as never);
-  await workspace.tutor.said({ limit: 5 });
+  await workspace.tutor.transcript({ limit: 5 });
   const [first, second, third] = calls.filter(([method]) => method === "ask").map(([, , asking]) => asking as { message: string });
   return {
     minted: [typeof first?.message, first?.message !== second?.message],
@@ -712,13 +712,13 @@ export const tutoring = async () => {
  * look at what has gone out while a write is still in flight.
  */
 const holdingWrites = (ruling: Response = { rejected: false }) => {
-  const held: (() => void)[] = [];
+  const payload: (() => void)[] = [];
   const answer: Answering = (request) =>
     request.op === "write"
-      ? new Promise<Response>((answered) => held.push(() => answered(ruling)))
+      ? new Promise<Response>((response) => payload.push(() => response(ruling)))
       : { rejected: false };
   const release = async () => {
-    held.splice(0).forEach((answered) => answered());
+    payload.splice(0).forEach((response) => response());
     await tick();
   };
   return { answer, release };
@@ -740,52 +740,52 @@ export const snapshotBehindAWrite = async (ruling: "accepted" | "refused") => {
   const { answer, release } = holdingWrites(
     ruling === "accepted" ? { rejected: false } : { rejected: true, reason: "stale" },
   );
-  const { workspace, sent } = await connected({ answer });
+  const { workspace, requests } = await connected({ answer });
   const write = workspace.write("main.py", "typed just now");
   await tick();
-  const taken = workspace.snapshot(["MAIN"]);
+  const submission = workspace.snapshot(["MAIN"]);
   await tick();
-  const beforeTheAnswer = sent.map((one) => one.op);
+  const beforeTheAnswer = requests.map((one) => one.op);
   await release();
-  const answered = await taken.settled;
-  const snapshot = named(sent.find((one) => one.op === "snapshot")!);
+  const response = await submission.settled;
+  const snapshot = named(requests.find((one) => one.op === "snapshot")!);
   return {
     beforeTheAnswer,
-    after: sent.map((one) => one.op),
+    after: requests.map((one) => one.op),
     named: snapshot.content === write.transaction ? "the write" : snapshot.content,
-    rejected: answered.rejected,
+    rejected: response.rejected,
   };
 };
 
 /** A write the caller has only just made, named through `stored`. */
 export const snapshotOfStored = async () => {
   const { answer, release } = holdingWrites();
-  const { workspace, sent } = await connected({ answer });
+  const { workspace, requests } = await connected({ answer });
   const draft = workspace.keep("MAIN", "kept as a draft");
-  const taken = workspace.snapshot(["MAIN"], { stored: new Map([["MAIN", draft.transaction]]) });
+  const submission = workspace.snapshot(["MAIN"], { stored: new Map([["MAIN", draft.transaction]]) });
   await tick();
-  const beforeTheAnswer = sent.map((one) => one.op);
+  const beforeTheAnswer = requests.map((one) => one.op);
   await release();
-  await taken.settled;
-  const snapshot = named(sent.find((one) => one.op === "snapshot")!);
+  await submission.settled;
+  const snapshot = named(requests.find((one) => one.op === "snapshot")!);
   return { beforeTheAnswer, named: snapshot.content === draft.transaction ? "the draft" : snapshot.content };
 };
 
 /** Nothing of this client's own in the way: it goes at once, as it always did. */
 export const snapshotWithNothingToWaitFor = async () => {
-  const { workspace, sent } = await connected();
+  const { workspace, requests } = await connected();
   workspace.snapshot(["MAIN"]);
-  return named(sent[0]);
+  return named(requests[0]);
 };
 
 /** `confirmedOnly` names what the server has confirmed, and waits for nothing. */
 export const snapshotConfirmedOnly = async () => {
   const { answer } = holdingWrites();
-  const { workspace, sent } = await connected({ answer });
+  const { workspace, requests } = await connected({ answer });
   workspace.write("main.py", "typed just now");
   await tick();
   workspace.snapshot(["MAIN"], { confirmedOnly: true });
-  return named(sent.find((one) => one.op === "snapshot")!);
+  return named(requests.find((one) => one.op === "snapshot")!);
 };
 
 /**
@@ -796,13 +796,13 @@ export const snapshotConfirmedOnly = async () => {
 export const snapshotGivesUpWaiting = async () => {
   const never: Answering = (request) =>
     request.op === "snapshot" ? { rejected: false } : new Promise<Response>(() => {});
-  const { workspace, sent } = await connected({ answer: never, snapshotWaits: 50 });
+  const { workspace, requests } = await connected({ answer: never, snapshotWaits: 50 });
   workspace.write("main.py", "typed just now");
-  const made = workspace.create("lib/new.py", "brand new");
+  const creation = workspace.create("lib/new.py", "brand new");
   await tick();
-  const taken = workspace.snapshot(["MAIN", made.entry]);
+  const submission = workspace.snapshot(["MAIN", creation.entry]);
   await tick();
-  const waited = !sent.some((one) => one.op === "snapshot");
-  await taken.settled;
-  return { waited, ...named(sent.find((one) => one.op === "snapshot")!) };
+  const waited = !requests.some((one) => one.op === "snapshot");
+  await submission.settled;
+  return { waited, ...named(requests.find((one) => one.op === "snapshot")!) };
 };

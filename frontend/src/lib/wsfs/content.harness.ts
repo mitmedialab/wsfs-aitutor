@@ -9,86 +9,86 @@ import type { Metadata } from "./contract";
 const entry = (version: string | null) =>
   ({ id: "E-1", type: "file", content_version: version }) as unknown as Metadata;
 
-const text = (said: string): Payload => ({ kind: "text", text: said });
+const text = (body: string): Payload => ({ kind: "text", text: body });
 
 export const forgetsFailures = async () => {
-  let asked = 0;
-  const held = cache(async () => {
-    asked += 1;
-    if (asked === 1) throw new Error("503");
+  let fetches = 0;
+  const content = cache(async () => {
+    fetches += 1;
+    if (fetches === 1) throw new Error("503");
     return text("the file");
   });
-  const first = await held.read(entry("V-1")).catch((reason) => String(reason));
-  const second = await held.read(entry("V-1"));
-  return { first, asked, second };
+  const first = await content.read(entry("V-1")).catch((reason) => String(reason));
+  const second = await content.read(entry("V-1"));
+  return { first, asked: fetches, second };
 };
 
 export const sharesInFlight = async () => {
-  let asked = 0;
+  let fetches = 0;
   let answer: (payload: Payload) => void = () => {};
-  const held = cache(() => {
-    asked += 1;
+  const content = cache(() => {
+    fetches += 1;
     return new Promise<Payload>((settle) => (answer = settle));
   });
-  const readers = [held.read(entry("V-2")), held.read(entry("V-2")), held.read(entry("V-2"))];
+  const readers = [content.read(entry("V-2")), content.read(entry("V-2")), content.read(entry("V-2"))];
   answer(text("shared"));
   const all = await Promise.all(readers);
-  return { asked, allText: all.every((one) => one?.kind === "text") };
+  return { asked: fetches, allText: all.every((one) => one?.kind === "text") };
 };
 
 export const stillCaches = async () => {
-  let asked = 0;
-  const held = cache(async () => {
-    asked += 1;
+  let fetches = 0;
+  const content = cache(async () => {
+    fetches += 1;
     return text("once");
   });
-  await held.read(entry("V-3"));
-  await held.read(entry("V-3"));
-  await held.read(entry("V-3"));
-  return { asked, holding: held.holding(entry("V-3")) };
+  await content.read(entry("V-3"));
+  await content.read(entry("V-3"));
+  await content.read(entry("V-3"));
+  return { asked: fetches, holding: content.holding(entry("V-3")) };
 };
 
 export const remembered = async () => {
-  let asked = 0;
-  const held = cache(async () => {
-    asked += 1;
+  let fetches = 0;
+  const content = cache(async () => {
+    fetches += 1;
     return text("from the server");
   });
-  held.remember("TX-MINE", text("typed offline"));
-  return { asked, read: await held.read(entry("TX-MINE")) };
+  content.remember("TX-MINE", text("typed offline"));
+  return { asked: fetches, read: await content.read(entry("TX-MINE")) };
 };
 
 export const forgetting = async () => {
-  let asked = 0;
-  const held = cache(async () => {
-    asked += 1;
+  let fetches = 0;
+  const content = cache(async () => {
+    fetches += 1;
     return text("again");
   });
-  await held.read(entry("V-1"));
-  held.forget("E-1");
-  await held.read(entry("V-1"));
-  return { asked };
+  await content.read(entry("V-1"));
+  content.forget("E-1");
+  await content.read(entry("V-1"));
+  return { asked: fetches };
 };
 
 export const prefetchSwallows = async () => {
-  let asked = 0;
-  const held = cache(async () => {
-    asked += 1;
+  let fetches = 0;
+  const content = cache(async () => {
+    fetches += 1;
     throw new Error("503");
   });
-  await held.prefetch(entry("V-1"));
-  await held.prefetch(entry("V-1"));
-  return { settled: "quietly", asked };
+  await content.prefetch(entry("V-1"));
+  await content.prefetch(entry("V-1"));
+  return { settled: "quietly", asked: fetches };
 };
 
 export const noVersionNoRead = async () => {
-  let asked = 0;
-  const held = cache(async () => {
-    asked += 1;
+  let fetches = 0;
+  const content = cache(async () => {
+    fetches += 1;
     return text("never");
   });
-  return { read: await held.read(entry(null)), asked };
+  return { read: await content.read(entry(null)), asked: fetches };
 };
 
-export const textOfBinary = (said: string) =>
-  textOf({ kind: "binary", bytes: asBytes(said), mime: "text/plain" });
+export const textOfBinary = (body: string) =>
+  textOf({ kind: "binary", bytes: asBytes(body), mime: "text/plain" });

@@ -26,14 +26,14 @@ export const splice = (before: string, after: string) => {
  * characters the box has not shown yet. Writing the box's new value as it
  * stands would diff those away -- deleting what the person never saw (the
  * loss soaks found exactly this). So the person's change is taken as a
- * splice of what they saw (`seen` -> `typed`) and made on `now`: before or
+ * splice of what they saw (`base` -> `mine`) and made on `now`: before or
  * after the others' change it moves with it; overlapping it, it deletes none
  * of theirs.
  */
-export const rebase = (seen: string, typed: string, now: string): string => {
-  if (now === seen) return typed;
-  const ours = splice(seen, typed);
-  const theirs = splice(seen, now);
+export const rebase = (base: string, mine: string, now: string): string => {
+  if (now === base) return mine;
+  const ours = splice(base, mine);
+  const theirs = splice(base, now);
   const made = (at: number, removed: number) => now.slice(0, at) + ours.inserted + now.slice(at + removed);
   if (ours.at + ours.removed <= theirs.at) return made(ours.at, ours.removed);
   if (ours.at >= theirs.at + theirs.removed) return made(ours.at + theirs.inserted.length - theirs.removed, ours.removed);

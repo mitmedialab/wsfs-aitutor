@@ -147,13 +147,13 @@ export const CIRCUIT = {
   empty: starter as () => Circuit,
   read: (value: Json | undefined): Circuit => {
     const object = value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
-    const seen = new Set<string>();
+    const seenIds = new Set<string>();
     const parts: Part[] = [];
     const list = Array.isArray(object.parts) ? object.parts : [];
     for (const [at, one] of list.entries()) {
       if (one === null || typeof one !== "object" || Array.isArray(one)) continue;
       const id = text(one.id);
-      if (id === "" || seen.has(id)) continue;
+      if (id === "" || seenIds.has(id)) continue;
       const from = point(one.from);
       const to = point(one.to);
       /*
@@ -163,7 +163,7 @@ export const CIRCUIT = {
        * could not be picked up again. The lab draws it as a dot and says so.
        */
       if (!from || !to) continue;
-      seen.add(id);
+      seenIds.add(id);
       const kind = ((KINDS as readonly string[]).includes(text(one.kind)) ? one.kind : "wire") as Kind;
       const units = UNITS[kind];
       parts.push({
@@ -188,8 +188,8 @@ export const reading = (value: number, unit: string) => {
   const size = Math.abs(value);
   if (size !== 0 && size < 0.01) return `${(value * 1000).toPrecision(3).replace(/\.?0+$/, "")} m${unit}`;
   if (size >= 1000) return `${(value / 1000).toPrecision(3).replace(/\.?0+$/, "")} k${unit}`;
-  const shown = Number(value.toPrecision(3));
-  return `${Object.is(shown, -0) ? 0 : shown} ${unit}`;
+  const rounded = Number(value.toPrecision(3));
+  return `${Object.is(rounded, -0) ? 0 : rounded} ${unit}`;
 };
 
 /**
@@ -204,8 +204,8 @@ export const placeOf = (doc: JsonDocument<Circuit>, id: string, otherwise?: numb
   if (list?.kind !== "array") return otherwise;
   for (const child of list.children) {
     if (child.kind !== "object") continue;
-    const named = child.children.find((one) => one.key?.name === "id");
-    if (named?.kind !== "string" || valueOf(named) !== id) continue;
+    const idNode = child.children.find((one) => one.key?.name === "id");
+    if (idNode?.kind !== "string" || valueOf(idNode) !== id) continue;
     const at = child.path.at(-1) as number;
     // While the list is broken two things can have one path: only a place that leads back to this part.
     return doc.node(["parts", at])?.offset === child.offset ? at : undefined;

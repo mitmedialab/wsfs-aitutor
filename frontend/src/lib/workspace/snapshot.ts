@@ -69,7 +69,7 @@ export type EntrySnapshot = {
 };
 
 export type Snapshot = {
-  taken: Date;
+  takenAt: Date;
   entries: EntrySnapshot[];
   /** The subset the user can actually see, which is the useful default. */
   visible: EntrySnapshot[];
@@ -128,11 +128,11 @@ export const snapshotTaker = ({
   const snapshot = ({ resolveDirty = false }: Taking = {}): Snapshot => {
     // One pass, before anything is read, so every entry below is described
     // as of the same moment.
-    const stored = new Map<Id, string>();
+    const storedTransactions = new Map<Id, string>();
     if (resolveDirty)
       for (const [entry, open] of openFiles) {
-        const shared = open.sharedText;
-        if (!shared?.dirty) continue;
+        const sharedText = open.sharedText;
+        if (!sharedText?.dirty) continue;
         /**
          * The transaction is known SYNCHRONOUSLY or not at all. A snapshot
          * describes the moment it was asked for, so waiting on the write
@@ -146,8 +146,8 @@ export const snapshotTaker = ({
          * too; the entry stays dirty, because that text still has to reach
          * the file once the room opens.
          */
-        const transaction = shared.storing() ?? keptAsDraft(entry, shared.source);
-        if (transaction !== undefined) stored.set(entry, transaction);
+        const transaction = sharedText.storing() ?? keptAsDraft(entry, sharedText.source);
+        if (transaction !== undefined) storedTransactions.set(entry, transaction);
       }
 
     const index = workspace.index();
@@ -181,22 +181,22 @@ export const snapshotTaker = ({
          *  runs they mean, and the count beside the attachment has to be the
          *  same number the terminal is drawing. See `runs.svelte.ts`. */
         executions: runs.shown(open?.sharedText?.executions ?? []).length,
-        ...(stored.has(entry.id) ? { stored: stored.get(entry.id) } : {}),
+        ...(storedTransactions.has(entry.id) ? { stored: storedTransactions.get(entry.id) } : {}),
       });
     }
     return {
-      taken: new Date(),
+      takenAt: new Date(),
       entries,
-      visible: entries.filter((held) => held.visible),
+      visible: entries.filter((entry) => entry.visible),
     };
   };
   return snapshot;
 };
 
 /** Each entry's write a snapshot sent, for `workspace.snapshot` to name. */
-const storedIn = (held: Snapshot) =>
+const storedIn = (snapshot: Snapshot) =>
   new Map(
-    held.entries.flatMap((one) =>
+    snapshot.entries.flatMap((one) =>
       one.stored === undefined ? [] : [[one.entry, one.stored] as const],
     ),
   );
@@ -204,7 +204,7 @@ const storedIn = (held: Snapshot) =>
 /**
  * What is on screen, stored and then submitted as a snapshot.
  *
- * `held` describes it, `files` are the entries it names, and `taken` is the
+ * `snapshot` describes it, `files` are the entries it names, and `submission` is the
  * transaction naming it on the server. Unsaved typing is stored first
  * (`resolveDirty`), so the snapshot names that write -- a version, or the
  * draft the text went into if it could not be shared. Writes already on
@@ -212,10 +212,10 @@ const storedIn = (held: Snapshot) =>
  */
 export const submitted = (
   workspace: Pick<Workspace, "snapshot">,
-  snapshot: (options?: Taking) => Snapshot,
-): { held: Snapshot; files: Id[]; taken: Submitting } => {
-  const held = snapshot({ resolveDirty: true });
-  const files = held.entries.map((one) => one.entry);
-  const taken = workspace.snapshot(files, { stored: storedIn(held) });
-  return { held, files, taken };
+  takeSnapshot: (options?: Taking) => Snapshot,
+): { snapshot: Snapshot; files: Id[]; submission: Submitting } => {
+  const snapshot = takeSnapshot({ resolveDirty: true });
+  const files = snapshot.entries.map((one) => one.entry);
+  const submission = workspace.snapshot(files, { stored: storedIn(snapshot) });
+  return { snapshot, files, submission };
 };

@@ -57,14 +57,14 @@
   const owners = (workspaces: Subscribed[]): Owned[] => {
     const byOwner = new Map<string, Owned>();
     for (const one of workspaces) {
-      const held = byOwner.get(one.owner_encoded_id) ?? {
+      const owner = byOwner.get(one.owner_encoded_id) ?? {
         email: one.owner_email,
         encodedId: one.owner_encoded_id,
         isOwner: one.is_owner,
         events: [],
       };
-      held.events.push(one);
-      byOwner.set(one.owner_encoded_id, held);
+      owner.events.push(one);
+      byOwner.set(one.owner_encoded_id, owner);
     }
     return [...byOwner.values()];
   };

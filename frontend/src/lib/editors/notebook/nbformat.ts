@@ -186,9 +186,9 @@ export const joined = (value: unknown): string =>
 
 /** A cell's run mark, from its metadata, when it has a well-formed one. */
 export const ranIn = (metadata: unknown): { ran?: Ran } => {
-  const ran = (metadata as { wsfs?: { ran?: Partial<Ran> } } | undefined)?.wsfs?.ran;
-  return typeof ran?.kernel === "string"
-    ? { ran: { kernel: ran.kernel, at: typeof ran.at === "string" ? ran.at : "" } }
+  const runInfo = (metadata as { wsfs?: { ran?: Partial<Ran> } } | undefined)?.wsfs?.ran;
+  return typeof runInfo?.kernel === "string"
+    ? { ran: { kernel: runInfo.kernel, at: typeof runInfo.at === "string" ? runInfo.at : "" } }
     : {};
 };
 

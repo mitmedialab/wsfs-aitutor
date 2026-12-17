@@ -112,13 +112,13 @@ export const perform = (person: Person, act: Act, book?: Ledger): boolean => {
   const { mol, text } = person;
   const view = now(person);
   if ("place" in act) {
-    const done = placeAtom(mol, act.place, act.x, act.y, { id: act.id, bondTo: act.bondTo });
-    if (done.ok) {
-      book?.atoms.add(done.id);
-      if (done.bonded) book?.pairs.add(pairOf(done.id, done.bonded));
+    const result = placeAtom(mol, act.place, act.x, act.y, { id: act.id, bondTo: act.bondTo });
+    if (result.ok) {
+      book?.atoms.add(result.id);
+      if (result.bonded) book?.pairs.add(pairOf(result.id, result.bonded));
     }
-    if (done.ok && act.fill) return perform(person, { fill: true }, book);
-    return done.ok;
+    if (result.ok && act.fill) return perform(person, { fill: true }, book);
+    return result.ok;
   }
   if ("remove" in act) {
     const ok = removeAtom(mol, act.remove).ok;
@@ -127,9 +127,9 @@ export const perform = (person: Person, act: Act, book?: Ledger): boolean => {
   }
   if ("drag" in act) return moveAtom(mol, act.drag, act.x, act.y).ok;
   if ("bond" in act) {
-    const done = bondAtoms(mol, act.bond[0], act.bond[1], act.id);
-    if (done.made) book?.pairs.add(pairOf(act.bond[0], act.bond[1]));
-    return done.ok;
+    const result = bondAtoms(mol, act.bond[0], act.bond[1], act.id);
+    if (result.made) book?.pairs.add(pairOf(act.bond[0], act.bond[1]));
+    return result.ok;
   }
   if ("unbond" in act) {
     const bond = view.bonds.find((one) => one.id === act.unbond);
@@ -165,10 +165,10 @@ export const perform = (person: Person, act: Act, book?: Ledger): boolean => {
     return true;
   }
   if ("fill" in act) {
-    const done = fillHydrogens(mol);
-    for (const one of done.atoms) book?.atoms.add(one);
-    for (const one of done.pairs) book?.pairs.add(one);
-    return done.ok;
+    const result = fillHydrogens(mol);
+    for (const one of result.atoms) book?.atoms.add(one);
+    for (const one of result.pairs) book?.pairs.add(one);
+    return result.ok;
   }
   if ("tutor" in act) {
     const ok = mol.edit(act.tutor, "tutor").ok;
@@ -348,7 +348,7 @@ export const everyPair = () => {
 };
 
 /** A random act on whatever the molecule says now. Typed characters are each new (`fresh`), so a lost one can be told from an erased one. */
-const randomAct = (person: Person, next: () => number, made: () => string, fresh: () => string): Act => {
+const randomAct = (person: Person, next: () => number, nextId: () => string, fresh: () => string): Act => {
   look(person);
   const view = now(person);
   const pick = <T>(list: T[]) => list[Math.floor(next() * list.length)];
@@ -356,12 +356,12 @@ const randomAct = (person: Person, next: () => number, made: () => string, fresh
   const roll = next();
   if (view.atoms.length === 0 || roll < 0.15) {
     const bondTo = view.atoms.length > 0 && next() < 0.6 ? pick(view.atoms).id : undefined;
-    return { place: pick(["C", "H", "O", "N"]), id: made(), x: Math.round(next() * 700), y: Math.round(next() * 400), ...(bondTo ? { bondTo } : {}) };
+    return { place: pick(["C", "H", "O", "N"]), id: nextId(), x: Math.round(next() * 700), y: Math.round(next() * 400), ...(bondTo ? { bondTo } : {}) };
   }
   const atom = pick(view.atoms);
   if (roll < 0.22) return { remove: atom.id };
   if (roll < 0.32) return { drag: atom.id, x: Math.round(next() * 700), y: Math.round(next() * 400) };
-  if (roll < 0.44) return { bond: [atom.id, pick(view.atoms).id], id: made() };
+  if (roll < 0.44) return { bond: [atom.id, pick(view.atoms).id], id: nextId() };
   if (roll < 0.49 && view.bonds.length) return { unbond: pick(view.bonds).id };
   if (roll < 0.56 && view.bonds.length) return { cycle: pick(view.bonds).id };
   if (roll < 0.61) return { element: atom.id, to: pick(["C", "H", "O", "N", "Cl", "S"]) };
@@ -374,7 +374,7 @@ const randomAct = (person: Person, next: () => number, made: () => string, fresh
   }
   if (roll < 0.87) {
     const kind = next();
-    if (kind < 0.4) return { tutor: [{ op: "insert", path: "atoms", value: { id: made(), element: "O", x: Math.round(next() * 700), y: 40, charge: 0, by: "tutor" } }] };
+    if (kind < 0.4) return { tutor: [{ op: "insert", path: "atoms", value: { id: nextId(), element: "O", x: Math.round(next() * 700), y: 40, charge: 0, by: "tutor" } }] };
     if (kind < 0.7) return { tutor: [{ op: "set", path: `atoms[${atom.at}].x`, value: Math.round(next() * 700) }] };
     return { tutor: [{ op: "set", path: "notes", value: `${view.notes} ${fresh()}` }] };
   }
@@ -385,8 +385,8 @@ const randomAct = (person: Person, next: () => number, made: () => string, fresh
 /** What `book` says was done and is not in `text` without anybody having undone it. */
 const lost = (text: string, book: Ledger) => {
   const final = JSON.parse(text) as { name: string; notes: string; atoms: { id: string }[]; bonds: { a: string; b: string }[] };
-  const kept = final.name + final.notes;
-  const lostChars = [...book.typed].filter((one) => !kept.includes(one) && !book.erased.has(one));
+  const keptText = final.name + final.notes;
+  const lostChars = [...book.typed].filter((one) => !keptText.includes(one) && !book.erased.has(one));
   const present = new Set(final.atoms.map((one) => one.id));
   const lostAtoms = [...book.atoms].filter((one) => !present.has(one) && !book.removed.has(one));
   const bonded = new Set(final.bonds.map((one) => pairOf(one.a, one.b)));
@@ -412,7 +412,7 @@ export const firstLoss = (
   watch?: (round: number, from: number, to: number, merged: string, settled: string, update: Uint8Array) => void,
 ) => {
   const next = random(seed * 7919);
-  let made = 0;
+  let nextId = 0;
   let char = 0;
   const book = ledger();
   const all = people(crowd);
@@ -422,7 +422,7 @@ export const firstLoss = (
     const acts: string[] = [];
     for (const [n, person] of all.entries()) {
       if (next() < 0.3) continue;
-      const act = randomAct(person, next, () => `s${seed}x${made++}`, () => String.fromCodePoint(0x4e00 + char++));
+      const act = randomAct(person, next, () => `s${seed}x${nextId++}`, () => String.fromCodePoint(0x4e00 + char++));
       acts.push(`${n + 1}: ${JSON.stringify(act)} -> ${perform(person, act, book)}`);
     }
     for (const from of all)
@@ -445,15 +445,15 @@ export const firstLoss = (
       Y.applyUpdate(doc, Y.encodeStateAsUpdate(one.doc));
       const mol = new JsonDocument(doc.getText("content"), MOLECULE, { schedule: () => {} });
       const tidier = new Tidier(mol, { after: false });
-      for (const id of one.tidier.known) tidier.known.add(id);
+      for (const id of one.tidier.knownIds) tidier.knownIds.add(id);
       return { doc, text: doc.getText("content"), mol, tidier };
     });
     settleAll(clones, lastResorts);
     const ending = clones[0].text.toString();
     if (valid(ending) !== undefined) continue;
-    const found = lost(ending, book);
-    if (found.lostChars.length || found.lostAtoms.length || found.lostPairs.length)
-      return { round, acts, tidied, found, before, states, acted: all.map((one) => Y.encodeStateAsUpdate(one.doc)), after: all.map((one) => one.text.toString()), ending };
+    const losses = lost(ending, book);
+    if (losses.lostChars.length || losses.lostAtoms.length || losses.lostPairs.length)
+      return { round, acts, tidied, found: losses, before, states, acted: all.map((one) => Y.encodeStateAsUpdate(one.doc)), after: all.map((one) => one.text.toString()), ending };
   }
   return undefined;
 };
@@ -488,14 +488,14 @@ export const soak = (seeds: number, rounds: number, hear: number, crowd: number,
   const out: SoakResult = { ...(keep ? { endings: [] } : {}), bad: [], untidy: 0, typed: 0, lostTyping: 0, atoms: 0, lostAtoms: 0, pairs: 0, lostBonds: 0, losses: [] };
   for (let seed = first; seed < first + seeds; seed++) {
     const next = random(seed * 7919);
-    let made = 0;
+    let nextId = 0;
     let char = 0;
     const book = ledger();
     const all = people(crowd);
     for (let round = 0; round < rounds; round++) {
       for (const person of all) {
         if (next() < 0.3) continue;
-        perform(person, randomAct(person, next, () => `s${seed}x${made++}`, () => String.fromCodePoint(0x4e00 + char++)), book);
+        perform(person, randomAct(person, next, () => `s${seed}x${nextId++}`, () => String.fromCodePoint(0x4e00 + char++)), book);
       }
       for (const from of all)
         for (const to of all) {

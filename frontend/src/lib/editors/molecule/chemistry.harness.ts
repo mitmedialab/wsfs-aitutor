@@ -46,7 +46,7 @@ export const built = (name: string) => {
   return {
     formula: formula(structure),
     mass: molarMass(structure),
-    problems: problems(structure).map((one) => one.says),
+    problems: problems(structure).map((one) => one.message),
     name: recognise(structure),
     lonePairs: structure.atoms.map((atom) => `${atom.element}:${electrons(atom.element, counts.get(atom.id) ?? 0, atom.charge).lonePairs}`).join(" "),
   };

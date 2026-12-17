@@ -67,16 +67,16 @@ export type {
 export const connect = (options: Options): Workspace => {
   const { workspace, transport } = options;
   const bytes = options.bytes ?? inMemory();
-  const kept = options.kept ?? nowhere;
+  const store = options.kept ?? nowhere;
   const restored = options.restored ?? nothing;
-  const queue = outbox.queue(restored.entries, kept);
+  const queue = outbox.queue(restored.entries, store);
   const listeners = new Set<Changed>();
 
   let map = confirmed.empty();
-  let shown = effective.of(map, []);
-  let index = paths.index(shown.view);
+  let effectiveView = effective.of(map, []);
+  let index = paths.index(effectiveView.view);
 
-  const { recorded, answered, heard } = answering(kept, restored.recorded);
+  const { recorded, answered, heard } = answering(store, restored.recorded);
 
   const content: Content = cache((entry, version) =>
     transport.content(workspace, entry, version),
@@ -89,10 +89,10 @@ export const connect = (options: Options): Workspace => {
    * prompted it.
    */
   const recomputed = () => {
-    const before = shown;
-    shown = effective.of(map, queue.entries());
-    index = paths.index(shown.view);
-    const what = changes.between(before, shown);
+    const before = effectiveView;
+    effectiveView = effective.of(map, queue.entries());
+    index = paths.index(effectiveView.view);
+    const what = changes.between(before, effectiveView);
     if (what.length === 0) return;
     listeners.forEach((changed) => changed(what));
   };
@@ -140,7 +140,7 @@ export const connect = (options: Options): Workspace => {
     bytes,
     content,
     confirmed: () => map,
-    view: () => shown.view,
+    view: () => effectiveView.view,
     index: () => index,
     entryAt,
     recomputed,
@@ -151,7 +151,7 @@ export const connect = (options: Options): Workspace => {
 
   const recorder = recording({
     confirmed: () => map,
-    view: () => shown.view,
+    view: () => effectiveView.view,
     queue,
     recorded,
     heard,
@@ -163,7 +163,7 @@ export const connect = (options: Options): Workspace => {
     workspace,
     transport,
     content,
-    view: () => shown.view,
+    view: () => effectiveView.view,
     written,
   });
 
@@ -228,7 +228,7 @@ export const connect = (options: Options): Workspace => {
 
   return {
     id: workspace,
-    entries: () => shown.view,
+    entries: () => effectiveView.view,
     index: () => index,
     watch: (changed) => (
       listeners.add(changed),
@@ -276,12 +276,12 @@ export const connect = (options: Options): Workspace => {
        */
       const first = asking.before === undefined;
       try {
-        const said = await transport.history(workspace, entry, asking);
+        const page = await transport.history(workspace, entry, asking);
         return {
           versions: first
-            ? merged(queue.entries(), entry, said.versions)
-            : said.versions.map((one) => one as Told),
-          more: said.more,
+            ? merged(queue.entries(), entry, page.versions)
+            : page.versions.map((one) => one as Told),
+          more: page.more,
           told: true,
         };
       } catch {
@@ -315,7 +315,7 @@ export const connect = (options: Options): Workspace => {
       hear: (token) => transport.hear(workspace, token),
       toolAnswered: (token, call, answer) =>
         transport.toolAnswered(workspace, token, call, answer),
-      said: (asking) => transport.conversation(workspace, asking),
+      transcript: (asking) => transport.conversation(workspace, asking),
     },
 
     assets: {

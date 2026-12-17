@@ -150,25 +150,25 @@ export const notebookJudge = (
 const notCells = (cells: Node | undefined): Edit[] => {
   if (cells === undefined || cells.kind !== "array") return [];
   const children = cells.children;
-  const found: Edit[] = [];
+  const edits: Edit[] = [];
   children.forEach((child, n) => {
     if (child.kind === "object" || child.kind === "missing") return;
     if (n > 0)
-      found.push({
+      edits.push({
         offset: end(children[n - 1]),
         length: end(child) - end(children[n - 1]),
         content: "",
       });
     else if (children.length > 1)
-      found.push({
+      edits.push({
         offset: child.offset,
         length: children[1].offset - child.offset,
         content: "",
       });
     // The only thing in the list: every cell around it removed while somebody typed in one.
-    else found.push({ offset: child.offset, length: child.length, content: "" });
+    else edits.push({ offset: child.offset, length: child.length, content: "" });
   });
-  return found;
+  return edits;
 };
 
 /**
@@ -179,22 +179,22 @@ const notCells = (cells: Node | undefined): Edit[] => {
  * every client, since it is read off the text.
  */
 const laterCopies = (text: string, units: Span[]): Edit[] => {
-  const seen = new Set<string>();
-  const found: Edit[] = [];
+  const seenIds = new Set<string>();
+  const edits: Edit[] = [];
   units.forEach((unit, n) => {
     const raw = text.slice(unit.offset, end(unit));
     const id = cellIdIn(raw);
     if (id === undefined) return;
-    if (!seen.has(id)) {
-      seen.add(id);
+    if (!seenIds.has(id)) {
+      seenIds.add(id);
       return;
     }
     const before = units[n - 1];
     const from = before ? end(before) : unit.offset;
     if (/^[\s,]*$/.test(text.slice(from, unit.offset)))
-      found.push({ offset: from, length: end(unit) - from, content: "" });
+      edits.push({ offset: from, length: end(unit) - from, content: "" });
   });
-  return found;
+  return edits;
 };
 
 /**
@@ -215,7 +215,7 @@ const danglingIn = (
       offset: cell.offset,
       length: cell.length,
     }));
-  const found: Edit[] = [];
+  const edits: Edit[] = [];
   const gaps: { from: number; to: number; keep: boolean }[] = [];
   let from = cells.offset + 1;
   for (const unit of units) {
@@ -230,8 +230,8 @@ const danglingIn = (
     for (let at = gap.from; at < gap.to; at++) {
       if (text[at] !== ",") continue;
       if (!kept) kept = true;
-      else found.push({ offset: at, length: 1, content: "" });
+      else edits.push({ offset: at, length: 1, content: "" });
     }
   }
-  return disjoint(found);
+  return disjoint(edits);
 };

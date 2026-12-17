@@ -198,7 +198,7 @@ export type Transport = {
   ) => Promise<Transcript>;
 };
 
-const REFUSED = 409;
+const CONFLICT = 409;
 /** The row is here but its bytes are gone -- see `blob_response` server side. */
 const GONE = 410;
 
@@ -339,11 +339,11 @@ const stopped = (signal?: AbortSignal | null) => signal?.aborted === true;
  * guess does, so this wins over the backoff whenever it is longer.
  */
 const askedFor = (response: Response_ | undefined) => {
-  const said = response?.headers.get("retry-after");
-  if (!said) return undefined;
-  const seconds = Number(said);
+  const header = response?.headers.get("retry-after");
+  if (!header) return undefined;
+  const seconds = Number(header);
   if (Number.isFinite(seconds)) return Math.max(0, seconds * 1_000);
-  const when = Date.parse(said);
+  const when = Date.parse(header);
   return Number.isNaN(when) ? undefined : Math.max(0, when - Date.now());
 };
 
@@ -452,7 +452,7 @@ export const http = (
     const refused = () => new Error(`${method} ${path}: ${status ?? "no answer"}`);
 
     let reauthorized = false;
-    let sent = 0;
+    let attempts = 0;
     let status: number | undefined;
 
     for (;;) {
@@ -472,7 +472,7 @@ export const http = (
         reauthorized = true;
         if (await reauthorize?.()) continue; // outside the retry budget
       }
-      if (response && (response.ok || response.status === REFUSED || response.status === GONE)) {
+      if (response && (response.ok || response.status === CONFLICT || response.status === GONE)) {
         return response;
       }
       if (response && !TRANSIENT.has(response.status)) throw refused();
@@ -482,13 +482,13 @@ export const http = (
       // most in exactly the case that produced it: a server short of them.
       void response?.body?.cancel().catch(() => undefined);
 
-      sent += 1;
-      if (!mayReplay || sent >= retrying.attempts || stopped(init.signal)) {
+      attempts += 1;
+      if (!mayReplay || attempts >= retrying.attempts || stopped(init.signal)) {
         throw response ? refused() : broke;
       }
 
       const backoff = Math.min(
-        retrying.minDelayMs * 2 ** (sent - 1),
+        retrying.minDelayMs * 2 ** (attempts - 1),
         retrying.maxDelayMs,
       );
       /**
@@ -501,11 +501,11 @@ export const http = (
        * multiplied: the wait is never shorter than asked and never identical
        * across clients.
        */
-      const told = askedFor(response);
+      const requestedDelay = askedFor(response);
       await sleep(
-        told === undefined
+        requestedDelay === undefined
           ? jittered(backoff)
-          : told + Math.random() * Math.min(told, retrying.maxDelayMs),
+          : requestedDelay + Math.random() * Math.min(requestedDelay, retrying.maxDelayMs),
       );
       if (stopped(init.signal)) throw response ? refused() : broke;
     }
@@ -609,13 +609,13 @@ export const http = (
         pending = lines.pop() ?? "";
         for (const line of lines) {
           if (!line.startsWith("data: ")) continue;
-          const said = JSON.parse(line.slice("data: ".length)) as Answering;
-          yield said;
+          const event = JSON.parse(line.slice("data: ".length)) as Answering;
+          yield event;
           /**
            * Read no further once it has ended. Nothing follows it, and
            * holding the body open would hold a connection for nothing.
            */
-          if (said.type === "ended") {
+          if (event.type === "ended") {
             await reader.cancel().catch(() => undefined);
             return;
           }
@@ -624,21 +624,21 @@ export const http = (
     },
 
     conversation: async (workspace, { before, limit }) => {
-      const asked = new URLSearchParams();
-      if (before !== undefined) asked.set("before", before);
-      if (limit !== undefined) asked.set("limit", String(limit));
+      const query = new URLSearchParams();
+      if (before !== undefined) query.set("before", before);
+      if (limit !== undefined) query.set("limit", String(limit));
       return json<Transcript>(
-        await send(`${workspaces(workspace)}/chat?${asked.toString()}`),
+        await send(`${workspaces(workspace)}/chat?${query.toString()}`),
       );
     },
 
     history: async (workspace, entry, { before, limit }) => {
-      const asked = new URLSearchParams();
-      if (before !== undefined) asked.set("before", before);
-      if (limit !== undefined) asked.set("limit", String(limit));
+      const query = new URLSearchParams();
+      if (before !== undefined) query.set("before", before);
+      if (limit !== undefined) query.set("limit", String(limit));
       return json<History>(
         await send(
-          `${workspaces(workspace)}/entries/${entry}/history?${asked.toString()}`,
+          `${workspaces(workspace)}/entries/${entry}/history?${query.toString()}`,
         ),
       );
     },
@@ -667,11 +667,11 @@ export const http = (
        * gone the moment anybody reads it.
        */
       if (!response.ok) {
-        const said = (await response.json().catch(() => undefined)) as
+        const body = (await response.json().catch(() => undefined)) as
           | { reason?: string }
           | undefined;
         throw new Error(
-          `blob: ${response.status}${said?.reason ? ` (${said.reason})` : ""}`,
+          `blob: ${response.status}${body?.reason ? ` (${body.reason})` : ""}`,
         );
       }
     },

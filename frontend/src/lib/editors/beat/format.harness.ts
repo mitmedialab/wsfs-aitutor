@@ -214,9 +214,9 @@ export const pastTheEnd = () => {
   const short = START.replace("[1, 0, 0, 0, 1, 0, 0, 0]", "[1, 0]");
   const [one] = people(1, short);
   one.beat.flush();
-  const done = setStep(one.beat, 0, 5, 1).ok;
+  const performed = setStep(one.beat, 0, 5, 1).ok;
   one.beat.flush();
-  return { done, kick: JSON.parse(one.text.toString()).tracks[0].steps, read: one.beat.value.tracks[0].steps.join("") };
+  return { done: performed, kick: JSON.parse(one.text.toString()).tracks[0].steps, read: one.beat.value.tracks[0].steps.join("") };
 };
 
 /** The things people do, for every pair of them at once. */
@@ -253,10 +253,10 @@ export const everyPair = () => {
 };
 
 /** A random act on whatever the beat says now. */
-const randomAct = (person: Person, next: () => number, made: () => string): Act | undefined => {
+const randomAct = (person: Person, next: () => number, nextId: () => string): Act | undefined => {
   person.beat.flush();
   const tracks = person.beat.value.tracks;
-  if (tracks.length === 0) return { add: (["kick", "bass"] as const)[Math.floor(next() * 2)], id: made() };
+  if (tracks.length === 0) return { add: (["kick", "bass"] as const)[Math.floor(next() * 2)], id: nextId() };
   const track = tracks[Math.floor(next() * tracks.length)];
   const step = Math.floor(next() * 8);
   const roll = next();
@@ -268,7 +268,7 @@ const randomAct = (person: Person, next: () => number, made: () => string): Act 
   if (roll < 0.73) return { over: "tempo", typed: String(60 + Math.floor(next() * 120)) };
   if (roll < 0.78) return { remove: track.id };
   if (roll < 0.85) return { move: track.id, by: next() < 0.5 ? -1 : 1 };
-  if (roll < 0.92) return { add: (["kick", "hat", "lead", "pluck"] as const)[Math.floor(next() * 4)], id: made() };
+  if (roll < 0.92) return { add: (["kick", "hat", "lead", "pluck"] as const)[Math.floor(next() * 4)], id: nextId() };
   if (roll < 0.96) return { sound: track.id, to: (["kick", "snare", "bass", "lead"] as const)[Math.floor(next() * 4)] };
   return { tutor: `tracks[${track.at}].steps[${step}]`, value: next() < 0.5 ? 1 : 0 };
 };
@@ -277,13 +277,13 @@ export const soak = (seeds: number, rounds: number, hear: number, crowd?: number
   const bad: string[] = [];
   for (let seed = 1; seed <= seeds; seed++) {
     const next = random(seed * 7919);
-    let made = 0;
+    let nextId = 0;
     const count = crowd ?? 2 + (seed % 3);
     const all = people(count);
     for (let round = 0; round < rounds; round++) {
       for (const person of all) {
         if (next() < 0.3) continue;
-        const act = randomAct(person, next, () => `t${seed}-${made++}`);
+        const act = randomAct(person, next, () => `t${seed}-${nextId++}`);
         if (act !== undefined && !skip.some((kind) => kind in act)) perform(person, act);
       }
       for (const from of all)
@@ -328,7 +328,7 @@ export const holdsUp = (seeds: number, rounds: number, hear: number, most: numbe
  */
 export const firstLoss = (seed: number, rounds: number, hear: number, crowd: number) => {
   const next = random(seed * 7919);
-  let made = 0;
+  let nextId = 0;
   const all = people(crowd);
   const settledCopy = () => {
     const copies = all.map((one, n) => {
@@ -344,11 +344,11 @@ export const firstLoss = (seed: number, rounds: number, hear: number, crowd: num
   let states: string[] = [];
   for (let round = 0; round < rounds; round++) {
     states = all.map((one) => Buffer.from(Y.encodeStateAsUpdate(one.doc)).toString("base64"));
-    const done: string[] = [];
+    const performed: string[] = [];
     for (const [n, person] of all.entries()) {
       if (next() < 0.3) continue;
-      const act = randomAct(person, next, () => `t${seed}-${made++}`);
-      if (act !== undefined) done.push(`${n + 1}: ${JSON.stringify(act)} -> ${perform(person, act)}`);
+      const act = randomAct(person, next, () => `t${seed}-${nextId++}`);
+      if (act !== undefined) performed.push(`${n + 1}: ${JSON.stringify(act)} -> ${perform(person, act)}`);
     }
     const heard: string[] = [];
     for (const from of all)
@@ -359,7 +359,7 @@ export const firstLoss = (seed: number, rounds: number, hear: number, crowd: num
         heard.push(`${from.doc.clientID}->${to.doc.clientID}`);
       }
     const ending = settledCopy();
-    if (valid(ending) !== undefined) return { round, done, heard, before, after: all.map((one) => one.text.toString()), ending, states, afterStates: all.map((one) => Buffer.from(Y.encodeStateAsUpdate(one.doc)).toString("base64")) };
+    if (valid(ending) !== undefined) return { round, done: performed, heard, before, after: all.map((one) => one.text.toString()), ending, states, afterStates: all.map((one) => Buffer.from(Y.encodeStateAsUpdate(one.doc)).toString("base64")) };
     before = all.map((one) => one.text.toString());
   }
   return undefined;
@@ -379,32 +379,32 @@ export const lossesIn = (
   rounds: number,
   hear: number,
   crowd: number,
-  watch?: (said: string, texts: string[]) => void,
+  watch?: (label: string, texts: string[]) => void,
 ): Account => {
   const next = random(seed * 7919);
-  let made = 0;
+  let nextId = 0;
   const ledger = new Ledger();
   const all = people(crowd, START, ledger);
   const texts = () => all.map((one) => one.text.toString());
   for (let round = 0; round < rounds; round++) {
     for (const person of all) {
       if (next() < 0.3) continue;
-      const act = randomAct(person, next, () => `t${seed}-${made++}`);
+      const act = randomAct(person, next, () => `t${seed}-${nextId++}`);
       if (act === undefined) continue;
-      let done: Act = act;
+      let performed: Act = act;
       if ("name" in act) {
         ledger.cause = "type";
-        perform(person, (done = { ...act, type: ledger.freshen(act.type, act.name) }));
+        perform(person, (performed = { ...act, type: ledger.freshen(act.type, act.name) }));
       } else {
         ledger.cause = "erase" in act ? "erase" : "remove" in act ? "remove" : "move" in act ? "move" : "tutor" in act ? "tutor" : "other";
         // What they had seen when they did it -- if they could: moving the top one up does nothing.
-        const seen = Y.encodeStateVector(person.doc);
+        const stateVector = Y.encodeStateVector(person.doc);
         if (perform(person, act)) {
-          if ("remove" in act) ledger.destroying(act.remove, "remove", seen);
-          if ("move" in act) ledger.destroying(act.move, "move", seen);
+          if ("remove" in act) ledger.destroying(act.remove, "remove", stateVector);
+          if ("move" in act) ledger.destroying(act.move, "move", stateVector);
         }
       }
-      watch?.(`${round} c${person.doc.clientID} ${JSON.stringify(done)}`, texts());
+      watch?.(`${round} c${person.doc.clientID} ${JSON.stringify(performed)}`, texts());
     }
     for (const from of all)
       for (const to of all) {

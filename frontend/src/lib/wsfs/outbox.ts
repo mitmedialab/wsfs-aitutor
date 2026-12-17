@@ -119,15 +119,15 @@ export const isElided = (request: Held): request is Elided =>
   isWrite(request as Submitted) && (request as Elided).content === null;
 
 /**
- * `kept` is told by the queue rather than by its callers.
+ * `store` is told by the queue rather than by its callers.
  *
  * There are six places that move an item, three of them inside `writes.ts`,
  * and one of them is not a call at all -- evicting an item hands the digest it
  * was holding to the chained write behind it. A rule spread over six call
  * sites is one that gets five of them.
  */
-export const queue = (held: Entry[] = [], kept: Kept = nowhere): Queue => {
-  const items = [...held];
+export const queue = (initialEntries: Entry[] = [], store: Kept = nowhere): Queue => {
+  const items = [...initialEntries];
 
   /**
    * Two items can name one digest -- the store is content-addressed, so
@@ -140,11 +140,11 @@ export const queue = (held: Entry[] = [], kept: Kept = nowhere): Queue => {
     );
 
   const freeing = (digests: (Digest | undefined)[]) => {
-    const released: Digest[] = [];
+    const digestsToRelease: Digest[] = [];
     for (const digest of digests)
-      if (digest !== undefined && !referenced(digest) && !released.includes(digest))
-        released.push(digest);
-    return released;
+      if (digest !== undefined && !referenced(digest) && !digestsToRelease.includes(digest))
+        digestsToRelease.push(digest);
+    return digestsToRelease;
   };
 
   return {
@@ -158,41 +158,41 @@ export const queue = (held: Entry[] = [], kept: Kept = nowhere): Queue => {
       ),
 
     capture: (request, content, basis) => {
-      const captured = stamped(elided(request), content, basis);
-      items.push(captured);
-      kept.moved({ written: [captured] });
-      return captured;
+      const item = stamped(elided(request), content, basis);
+      items.push(item);
+      store.moved({ written: [item] });
+      return item;
     },
 
     promote: (transaction, content) => {
       const item = items.find(
-        (queued) => queued.request.transaction === transaction,
+        (candidate) => candidate.request.transaction === transaction,
       );
       if (item === undefined) return [];
       const stale = [item.content, item.basis?.content];
       item.content = content;
       delete item.basis;
-      kept.moved({ written: [item] });
+      store.moved({ written: [item] });
       return freeing(stale);
     },
 
     evict: (transactions) => {
-      const answered = new Set(transactions);
+      const answeredTransactions = new Set(transactions);
       const stale: (Digest | undefined)[] = [];
-      const gone: Transaction[] = [];
-      const amended: Entry[] = [];
+      const evictions: Transaction[] = [];
+      const amendments: Entry[] = [];
       for (let at = items.length - 1; at >= 0; at -= 1) {
         const item = items[at]!;
-        if (!answered.has(item.request.transaction)) continue;
+        if (!answeredTransactions.has(item.request.transaction)) continue;
         items.splice(at, 1);
-        gone.push(item.request.transaction);
+        evictions.push(item.request.transaction);
         /**
          * A chained write behind this one is a delta against bytes that are
          * about to be forgotten. Hand it the digest on the way past: it is now
          * the only reason those bytes are worth keeping.
          */
         const behind = items.find(
-          (queued) => queued.basis?.after === item.request.transaction,
+          (candidate) => candidate.basis?.after === item.request.transaction,
         );
         /**
          * Only WHOLE text. An item leaving while it is still a delta itself --
@@ -204,7 +204,7 @@ export const queue = (held: Entry[] = [], kept: Kept = nowhere): Queue => {
          */
         if (behind?.basis !== undefined && item.content !== undefined && item.basis === undefined) {
           behind.basis.content = item.content;
-          amended.push(behind);
+          amendments.push(behind);
         }
         stale.push(item.content, item.basis?.content);
       }
@@ -213,7 +213,7 @@ export const queue = (held: Entry[] = [], kept: Kept = nowhere): Queue => {
        * amend those could be killed between the two, and what came back would
        * be a delta against a predecessor that is gone.
        */
-      if (gone.length > 0) kept.moved({ written: amended, gone });
+      if (evictions.length > 0) store.moved({ written: amendments, gone: evictions });
       return freeing(stale);
     },
   };
@@ -250,13 +250,13 @@ export const textOf = async (
   queue: Queue,
   bytes: Store,
 ): Promise<string> => {
-  const stored = item.content === undefined ? undefined : await bytes.text(item.content);
-  if (stored === undefined)
+  const storedText = item.content === undefined ? undefined : await bytes.text(item.content);
+  if (storedText === undefined)
     throw new LostBytes(
       item.request.transaction,
       `Queued write ${item.request.transaction} has lost its bytes`,
     );
-  if (item.basis === undefined) return stored;
+  if (item.basis === undefined) return storedText;
 
   /**
    * Resolved through the entry the chain names while it is still queued, so a
@@ -284,7 +284,7 @@ export const textOf = async (
    * whoever asked.
    */
   try {
-    return applyDelta(before, JSON.parse(stored) as Delta);
+    return applyDelta(before, JSON.parse(storedText) as Delta);
   } catch (reason) {
     throw new LostBytes(
       item.request.transaction,
@@ -334,16 +334,16 @@ export const presenting = async (
   queue: Queue,
   bytes: Store,
 ): Promise<Presented> => {
-  const led = new Set<Id>();
-  const presented: Submitted[] = [];
+  const writeIds = new Set<Id>();
+  const submissions: Submitted[] = [];
   const unreadable: Unreadable[] = [];
   for (const item of items) {
     if (isWrite(item.request as Submitted)) {
-      if (led.has(item.request.id)) continue;
-      led.add(item.request.id);
+      if (writeIds.has(item.request.id)) continue;
+      writeIds.add(item.request.id);
     }
     if (!isElided(item.request)) {
-      presented.push(item.request as Submitted);
+      submissions.push(item.request as Submitted);
       continue;
     }
     try {
@@ -360,7 +360,7 @@ export const presenting = async (
         const whole = await bytes.put(text);
         await bytes.forget(queue.promote(item.request.transaction, whole));
       }
-      presented.push({
+      submissions.push({
         ...(item.request as Elided),
         content: { type: "text", content: text },
       });
@@ -379,7 +379,7 @@ export const presenting = async (
       });
     }
   }
-  return { presented, unreadable };
+  return { presented: submissions, unreadable };
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────

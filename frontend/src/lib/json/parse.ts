@@ -206,15 +206,15 @@ const build = (
 
 const markDuplicates = (properties: Node[]) => {
   const last = new Map<string, Node>();
-  const seen = new Map<string, number>();
+  const counts = new Map<string, number>();
   for (const property of properties) {
     const name = property.key!.name;
     last.set(name, property);
-    seen.set(name, (seen.get(name) ?? 0) + 1);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
   }
   for (const property of properties) {
     const name = property.key!.name;
-    if (seen.get(name)! < 2) continue;
+    if (counts.get(name)! < 2) continue;
     property.duplicate = last.get(name) === property ? "winning" : "shadowed";
   }
 };
@@ -337,12 +337,12 @@ export const at = (projection: Projection, offset: number): Node | undefined => 
 
 /** The innermost node whose value (or, for a property, whose `"key": value`) holds `offset`. */
 export const around = (projection: Projection, offset: number): Node | undefined => {
-  let found: Node | undefined;
+  let match: Node | undefined;
   for (const node of walk(projection.root)) {
     const span = node.property ?? node;
-    if (span.offset <= offset && offset < span.offset + span.length) found = node;
+    if (span.offset <= offset && offset < span.offset + span.length) match = node;
   }
-  return found;
+  return match;
 };
 
 /** The node holding `node`, if any. */

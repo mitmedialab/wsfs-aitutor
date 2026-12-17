@@ -137,7 +137,7 @@
       text: () => text.toString(),
       describe: () => describe(doc.value),
       picture: () => pictureOf(board),
-      edit: (edits, seen) => doc.edit(edits, "tutor", seen),
+      edit: (edits, lastRead) => doc.edit(edits, "tutor", lastRead),
     });
     documents.opened(handle);
   });
@@ -169,28 +169,28 @@
    * board (`holdFocus`).
    */
   const textField = (node: HTMLInputElement | HTMLTextAreaElement, field: string) => {
-    let held = field;
-    node.dataset.focusKey = held;
-    node.value = fieldValue(held);
-    fields.set(held, { node, value: () => fieldValue(held) });
+    let binding = field;
+    node.dataset.focusKey = binding;
+    node.value = fieldValue(binding);
+    fields.set(binding, { node, value: () => fieldValue(binding) });
     const input = () => {
-      const path = fieldPath(held);
+      const path = fieldPath(binding);
       const outcome = path ? doc.type(path, node.value) : { ok: false };
-      if (!outcome.ok) sync(node, fieldValue(held));
+      if (!outcome.ok) sync(node, fieldValue(binding));
     };
     node.addEventListener("input", input);
     return {
       update(next: string) {
-        if (next === held) return;
-        if (fields.get(held)?.node === node) fields.delete(held);
-        held = next;
-        node.dataset.focusKey = held;
-        fields.set(held, { node, value: () => fieldValue(held) });
-        sync(node, fieldValue(held));
+        if (next === binding) return;
+        if (fields.get(binding)?.node === node) fields.delete(binding);
+        binding = next;
+        node.dataset.focusKey = binding;
+        fields.set(binding, { node, value: () => fieldValue(binding) });
+        sync(node, fieldValue(binding));
       },
       destroy() {
         node.removeEventListener("input", input);
-        if (fields.get(held)?.node === node) fields.delete(held);
+        if (fields.get(binding)?.node === node) fields.delete(binding);
       },
     };
   };
@@ -239,7 +239,7 @@
   };
 
   /** A part pressed on a dot: chosen when the press turns out to be a click rather than a draw. */
-  let pressed: string | undefined;
+  let pressedPart: string | undefined;
 
   /**
    * One press, three meanings, in this order: on a selected part's END, that
@@ -258,16 +258,16 @@
     const at = pointAt(event);
     const end = target.closest<SVGElement>('[data-region="part-end"]');
     if (end && selected && !readonly) {
-      const held = current().parts.find((one) => one.id === selected);
-      if (held) moving = { id: held.id, end: end.dataset.end as "from" | "to", start: at, at };
+      const selection = current().parts.find((one) => one.id === selected);
+      if (selection) moving = { id: selection.id, end: end.dataset.end as "from" | "to", start: at, at };
     } else {
       const [x, y] = boardAt(event);
       const [dx, dy] = px(at);
       if (Math.hypot(x - dx, y - dy) <= 14 || !part) {
-        pressed = part?.id;
+        pressedPart = part?.id;
         selected = undefined;
         if (!readonly) draft = { from: at, to: at };
-        else selected = pressed;
+        else selected = pressedPart;
       } else {
         selected = part.id;
         if (!readonly) moving = { id: part.id, end: "both", start: at, at };
@@ -285,10 +285,10 @@
 
   const pointerUp = () => {
     if (draft) {
-      if (samePoint(draft.from, draft.to)) selected = pressed;
+      if (samePoint(draft.from, draft.to)) selected = pressedPart;
       else place(draft.from, draft.to);
       draft = undefined;
-      pressed = undefined;
+      pressedPart = undefined;
     }
     if (moving) {
       const { id, end, start, at } = moving;
@@ -345,9 +345,9 @@
   const speed = (amps: number) => (Number.isFinite(amps) ? Math.min(8, Math.max(0.35, 1.2 / Math.abs(amps))) : 0.25);
   const SYMBOL = 26;
   const issueOf = (id: string) => solution.issues.find((issue) => issue.parts.includes(id));
-  const chosen = $derived(circuit.parts.find((part) => part.id === selected));
-  const chosenAmps = $derived(chosen ? (solution.current.get(chosen.id) ?? 0) : 0);
-  const chosenVolts = $derived(chosen ? (solution.across.get(chosen.id) ?? 0) : 0);
+  const selectedPart = $derived(circuit.parts.find((part) => part.id === selected));
+  const chosenAmps = $derived(selectedPart ? (solution.current.get(selectedPart.id) ?? 0) : 0);
+  const chosenVolts = $derived(selectedPart ? (solution.across.get(selectedPart.id) ?? 0) : 0);
   const issueLabel = (issue: Solution["issues"][number]) =>
     issue.parts.map((id) => {
       const part = circuit.parts.find((one) => one.id === id);
@@ -506,8 +506,8 @@
         {/each}
 
         <!-- A selected part's ends, above every part, so the part drawn after it cannot cover them. -->
-        {#if chosen && !readonly}
-          {@const where = shown(chosen)}
+        {#if selectedPart && !readonly}
+          {@const where = shown(selectedPart)}
           {#each ["from", "to"] as const as end (end)}
             {@const [hx, hy] = px(where[end])}
             <circle class="handle" cx={hx} cy={hy} r="7" data-region="part-end" data-end={end} />
@@ -529,57 +529,57 @@
     </div>
 
     <aside class="side">
-      {#if chosen}
-        <section class="inspector" data-region="inspector" data-id={chosen.id}>
+      {#if selectedPart}
+        <section class="inspector" data-region="inspector" data-id={selectedPart.id}>
           <div class="row">
-            <strong>{NAMES[chosen.kind]}</strong>
-            {#if chosen.by === "tutor"}<span class="pill tutor"><Sparkles class="size-3" /> tutor</span>{/if}
+            <strong>{NAMES[selectedPart.kind]}</strong>
+            {#if selectedPart.by === "tutor"}<span class="pill tutor"><Sparkles class="size-3" /> tutor</span>{/if}
             <span class="grow"></span>
             {#if !readonly}
-              <Button size="icon-xs" variant="ghost" title="Swap its ends (turns a battery round)" onclick={() => setPart(chosen.id, { from: chosen.to, to: chosen.from })} data-region="part-reverse"><Swap /></Button>
-              <Button size="icon-xs" variant="ghost" title="Remove this part" onclick={() => remove(chosen.id)} data-region="part-delete"><Trash /></Button>
+              <Button size="icon-xs" variant="ghost" title="Swap its ends (turns a battery round)" onclick={() => setPart(selectedPart.id, { from: selectedPart.to, to: selectedPart.from })} data-region="part-reverse"><Swap /></Button>
+              <Button size="icon-xs" variant="ghost" title="Remove this part" onclick={() => remove(selectedPart.id)} data-region="part-delete"><Trash /></Button>
             {/if}
           </div>
-          <input class="field" placeholder="Label" readonly={readonly} aria-label="Label" data-region="part-label" use:textField={`label:${chosen.id}`} />
-          {#if UNITS[chosen.kind]}
-            {@const units = UNITS[chosen.kind]!}
+          <input class="field" placeholder="Label" readonly={readonly} aria-label="Label" data-region="part-label" use:textField={`label:${selectedPart.id}`} />
+          {#if UNITS[selectedPart.kind]}
+            {@const units = UNITS[selectedPart.kind]!}
             <label class="value">
               <span>{units.name}</span>
               <input
                 type="number"
                 min={units.least}
                 max={units.most}
-                step={chosen.kind === "battery" ? 0.5 : 1}
-                value={chosen.value}
+                step={selectedPart.kind === "battery" ? 0.5 : 1}
+                value={selectedPart.value}
                 disabled={readonly}
                 onchange={(event) => {
                   const value = Number(event.currentTarget.value);
-                  if (Number.isFinite(value)) setPart(chosen.id, { value: Math.min(units.most, Math.max(units.least, value)) });
+                  if (Number.isFinite(value)) setPart(selectedPart.id, { value: Math.min(units.most, Math.max(units.least, value)) });
                 }}
                 data-region="part-value"
               />
               <span>{units.unit}</span>
             </label>
           {/if}
-          {#if chosen.kind === "switch"}
-            <Button size="xs" variant="outline" disabled={readonly} onclick={() => setPart(chosen.id, { closed: !chosen.closed })} data-region="switch-flip" data-closed={chosen.closed}>
-              {chosen.closed ? "Open the switch" : "Close the switch"}
+          {#if selectedPart.kind === "switch"}
+            <Button size="xs" variant="outline" disabled={readonly} onclick={() => setPart(selectedPart.id, { closed: !selectedPart.closed })} data-region="switch-flip" data-closed={selectedPart.closed}>
+              {selectedPart.closed ? "Open the switch" : "Close the switch"}
             </Button>
           {/if}
           <dl class="meter" data-region="inspector-readings">
             <dt>Current</dt><dd data-region="inspector-current">{flow(chosenAmps)}</dd>
             <dt>Voltage across</dt><dd>{reading(Math.abs(chosenVolts), "V")}</dd>
-            {#if chosen.kind === "resistor" || chosen.kind === "bulb"}
-              <dt>Power</dt><dd>{reading(glow(chosen, solution).watts, "W")}</dd>
+            {#if selectedPart.kind === "resistor" || selectedPart.kind === "bulb"}
+              <dt>Power</dt><dd>{reading(glow(selectedPart, solution).watts, "W")}</dd>
             {/if}
           </dl>
-          {#if (chosen.kind === "resistor" || chosen.kind === "bulb") && Number.isFinite(chosenAmps)}
+          {#if (selectedPart.kind === "resistor" || selectedPart.kind === "bulb") && Number.isFinite(chosenAmps)}
             <p class="ohm" data-region="ohms-law">
-              V = I × R: {reading(Math.abs(chosenVolts), "V")} = {reading(Math.abs(chosenAmps), "A")} × {reading(chosen.value, "Ω")}
+              V = I × R: {reading(Math.abs(chosenVolts), "V")} = {reading(Math.abs(chosenAmps), "A")} × {reading(selectedPart.value, "Ω")}
             </p>
           {/if}
-          {#if issueOf(chosen.id)}
-            <p class="warn">{issueOf(chosen.id)!.message}.</p>
+          {#if issueOf(selectedPart.id)}
+            <p class="warn">{issueOf(selectedPart.id)!.message}.</p>
           {/if}
         </section>
       {:else}

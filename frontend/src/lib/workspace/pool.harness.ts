@@ -93,8 +93,8 @@ export const waitersInOrder = async () => {
  */
 export const replacedOnlyOnceDisposed = async () => {
   let finish!: () => void;
-  const held = new Promise<void>((done) => (finish = done));
-  const { pool, log } = made({ max: 1, disposing: (n) => (n === 1 ? held : Promise.resolve()) });
+  const gate = new Promise<void>((done) => (finish = done));
+  const { pool, log } = made({ max: 1, disposing: (n) => (n === 1 ? gate : Promise.resolve()) });
   const lease = await pool.acquire();
   lease.release();
   await drained();
@@ -112,7 +112,7 @@ export const factoryFails = async () => {
   vi.useFakeTimers();
   onTestFinished(() => void vi.useRealTimers());
   const { pool, log } = made({ max: 1, failing: [1] });
-  const told = await Promise.race([
+  const outcome = await Promise.race([
     pool.acquire().then(
       () => "leased",
       (reason: Error) => reason.message,
@@ -122,7 +122,7 @@ export const factoryFails = async () => {
   const beforeRetry = [...log];
   await vi.advanceTimersByTimeAsync(1_000);
   await drained();
-  return { told, beforeRetry, log, after: pool.stats };
+  return { told: outcome, beforeRetry, log, after: pool.stats };
 };
 
 /** A pool closed with one lease out and one caller waiting. */

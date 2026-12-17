@@ -103,7 +103,7 @@ class EntryMapping {
   /** Everything strictly beneath `path`, which a folder carries with it. */
   #under(path: Path): [Id, Path][] {
     const dir = path.endsWith("/") ? path : `${path}/`;
-    return [...this.#byId].filter(([, held]) => held.startsWith(dir));
+    return [...this.#byId].filter(([, childPath]) => childPath.startsWith(dir));
   }
 
   #remove(id: Id, path: string) {

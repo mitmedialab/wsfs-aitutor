@@ -108,7 +108,7 @@
     return "This was added inside something that somebody removed at the same moment, so it landed here instead.";
   };
 
-  const shown = $derived(view.projection.root ? view.projection : view.lastGood);
+  const visibleProjection = $derived(view.projection.root ? view.projection : view.lastGood);
   const stale = $derived(view.projection.root === undefined && view.lastGood !== undefined);
   const empty = $derived(view.projection.text.trim() === "");
 </script>
@@ -172,10 +172,10 @@
   {/each}
 
   <div class="body" data-region="json-body">
-    {#if shown?.root}
+    {#if visibleProjection?.root}
       <ul class="tree" role="tree">
         <JsonNode
-          node={shown.root}
+          node={visibleProjection.root}
           readonly={readonly || stale}
           {control}
           editing={stale ? undefined : editingNow}

@@ -25,7 +25,7 @@ export type AssetHost = {
   get: (digest: string) => Promise<Blob>;
 };
 
-const resolved = new Map<string, Promise<string | null>>();
+const resolutions = new Map<string, Promise<string | null>>();
 
 /** The sha256 an asset's `src` names, or `undefined` for any other `src`. */
 export const digestIn = (src: string | null | undefined) =>
@@ -33,18 +33,18 @@ export const digestIn = (src: string | null | undefined) =>
 
 /** An object URL for an asset the workspace holds, fetched once. */
 export function objectUrlFor(host: AssetHost, digest: string) {
-  let held = resolved.get(digest);
-  if (!held) {
-    held = host
+  let pending = resolutions.get(digest);
+  if (!pending) {
+    pending = host
       .get(digest)
       .then((blob) => URL.createObjectURL(blob))
       .catch(() => {
-        resolved.delete(digest); // let a later look try again
+        resolutions.delete(digest); // let a later look try again
         return null;
       });
-    resolved.set(digest, held);
+    resolutions.set(digest, pending);
   }
-  return held;
+  return pending;
 }
 
 /** Upload bytes and return the `src` an asset should carry. */
@@ -52,7 +52,7 @@ export async function uploaded(host: AssetHost, blob: Blob, purpose: string) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const digest = await host.put(bytes, blob.type || "application/octet-stream", purpose);
   // Already in hand: no need to fetch it back to show it.
-  resolved.set(digest, Promise.resolve(URL.createObjectURL(blob)));
+  resolutions.set(digest, Promise.resolve(URL.createObjectURL(blob)));
   return `${ASSET}${digest}`;
 }
 

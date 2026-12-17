@@ -186,21 +186,21 @@ const changed = (
  * before an arriving one asks for it.
  */
 export const between = (before: Effective, after: Effective): Change[] => {
-  const gone: Change[] = [];
-  const arrived: Change[] = [];
-  const altered: Change[] = [];
+  const removals: Change[] = [];
+  const arrivals: Change[] = [];
+  const alterations: Change[] = [];
 
   for (const [entry, was] of before.view) {
     if (after.view.has(entry)) continue;
     const by = responsible(was, before.overlaid, "name")!;
     const retracting = before.queued.has(by) && !after.queued.has(by) ? by : undefined;
-    gone.push({ entry, by, ...(retracting ? { retracting } : {}), kind: "vanished", was });
+    removals.push({ entry, by, ...(retracting ? { retracting } : {}), kind: "vanished", was });
   }
 
   for (const [entry, now] of after.view) {
     const was = before.view.get(entry);
     if (was === undefined) {
-      arrived.push({
+      arrivals.push({
         entry,
         by: responsible(now, after.overlaid, "name")!,
         kind: "appeared",
@@ -208,13 +208,13 @@ export const between = (before: Effective, after: Effective): Change[] => {
       });
       continue;
     }
-    altered.push(...changed(before, after, was, now));
+    alterations.push(...changed(before, after, was, now));
   }
 
-  return [...gone, ...arrived, ...altered, ...accepted(before, after, [
-    ...gone,
-    ...arrived,
-    ...altered,
+  return [...removals, ...arrivals, ...alterations, ...accepted(before, after, [
+    ...removals,
+    ...arrivals,
+    ...alterations,
   ])];
 };
 
@@ -232,20 +232,20 @@ export const between = (before: Effective, after: Effective): Change[] => {
 const accepted = (
   before: Effective,
   after: Effective,
-  said: readonly Change[],
+  announcements: readonly Change[],
 ): Change[] => {
   const takenBack = new Set(
-    said.map((change) => change.retracting).filter((by) => by !== undefined),
+    announcements.map((change) => change.retracting).filter((by) => by !== undefined),
   );
-  const landed: Change[] = [];
+  const landings: Change[] = [];
 
   for (const [entry, properties] of before.overlaid) {
     for (const by of new Set(Object.values(properties))) {
       if (by === undefined || after.queued.has(by) || takenBack.has(by)) continue;
-      landed.push({ kind: "accepted", entry, by });
+      landings.push({ kind: "accepted", entry, by });
     }
   }
-  return landed;
+  return landings;
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────

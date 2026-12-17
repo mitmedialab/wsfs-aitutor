@@ -31,7 +31,7 @@
     label?: string;
   } = $props();
 
-  const says = $derived(`${label}: ${size.percent}%`);
+  const tooltip = $derived(`${label}: ${size.percent}%`);
 </script>
 
 <!--
@@ -49,7 +49,7 @@
     type="button"
     class="text-muted-foreground hover:text-foreground hover:bg-muted/60 flex size-5 shrink-0 items-center justify-center rounded"
     data-region="text-size-reset"
-    title="{says} — click to put it back"
+    title="{tooltip} — click to put it back"
     aria-label="Reset {label.toLowerCase()}"
     onclick={() => size.reset()}
   >
@@ -66,7 +66,7 @@
     value={size.scale}
     aria-label={label}
     aria-valuetext="{size.percent}%"
-    title={says}
+    title={tooltip}
     oninput={(event) => (size.scale = Number(event.currentTarget.value))}
   />
 

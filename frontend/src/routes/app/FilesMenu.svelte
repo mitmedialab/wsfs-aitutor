@@ -112,9 +112,9 @@
     await user.click(h.clickable(pocket.panel, "Files that go with this activity"));
     await h.sleep(200);
     const links = [...h.surface("files-menu")!.querySelectorAll("a")];
-    const said = links.map((link) => `${h.text(link)} → ${link.getAttribute("href")}`);
-    note(said.join("\n"));
-    expect(said).toEqual([
+    const lines = links.map((link) => `${h.text(link)} → ${link.getAttribute("href")}`);
+    note(lines.join("\n"));
+    expect(lines).toEqual([
       "Your work → /app/?activity=lab-2",
       "Activity files /activity → /app/?activity=lab-2&files=activity",
       "Course files /course → /app/?activity=lab-2&files=course",
@@ -144,9 +144,9 @@
     await user.click(h.clickable(pocket.panel, "Files that go with this activity"));
     await h.sleep(200);
     const links = [...h.surface("files-menu")!.querySelectorAll("a")];
-    const said = links.map((link) => `${h.text(link)} → ${link.getAttribute("href")}`);
-    note(said.join("\n"));
-    expect(said).toEqual([
+    const lines = links.map((link) => `${h.text(link)} → ${link.getAttribute("href")}`);
+    note(lines.join("\n"));
+    expect(lines).toEqual([
       "Their work → /app/?activity=lab-2&user=ENCODED",
       "Activity files /activity → /app/?activity=lab-2&files=activity",
       "Course files /course → /app/?activity=lab-2&files=course",

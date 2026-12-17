@@ -56,25 +56,25 @@ export const merged = (opened: string, ours: string, theirs: string): string => 
 };
 
 /**
- * Put what a person typed into an editor that opened on `opened`, before the
+ * Put what a person typed into an editor that opened on `base`, before the
  * editor was bound to `text`, into `text`.
  *
- * NOTHING TYPED IS DROPPED. When the room still says `opened`, the person's
+ * NOTHING TYPED IS DROPPED. When the room still says `base`, the person's
  * typing is the whole difference and goes in as it is. When the room has
  * moved on -- somebody typed while this editor was opening, or the room holds
  * work from a session that closed before a store landed -- both are kept,
  * merged as if the editor had been in the room all along. Making the room
- * say `typed` would delete the others' text; leaving it as it is drops the
+ * say `ours` would delete the others' text; leaving it as it is drops the
  * person's, in front of them, the moment the binding makes the editor say
  * what the room does.
  *
- * NOTHING TYPED IS ADDED TWICE: a room that already says `typed` is left
+ * NOTHING TYPED IS ADDED TWICE: a room that already says `ours` is left
  * alone.
  */
-export const carryIn = (text: Y.Text, opened: string, typed: string) => {
-  const holds = text.toString();
-  if (typed === opened || holds === typed) return;
-  become(text, holds === opened ? typed : merged(opened, typed, holds));
+export const carryIn = (text: Y.Text, base: string, ours: string) => {
+  const theirs = text.toString();
+  if (ours === base || theirs === ours) return;
+  become(text, theirs === base ? ours : merged(base, ours, theirs));
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────

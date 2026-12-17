@@ -93,13 +93,13 @@ export const DECK: Format<Deck> = {
   empty: () => ({ title: "", about: "", cards: [newCard()] }),
   read: (value: Json | undefined): Deck => {
     const object = value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
-    const seen = new Set<string>();
+    const seenIds = new Set<string>();
     const cards: Card[] = [];
     for (const one of Array.isArray(object.cards) ? object.cards : []) {
       if (one === null || typeof one !== "object" || Array.isArray(one)) continue;
       const id = text(one.id);
-      if (id === "" || seen.has(id)) continue;
-      seen.add(id);
+      if (id === "" || seenIds.has(id)) continue;
+      seenIds.add(id);
       cards.push({
         id,
         front: text(one.front),

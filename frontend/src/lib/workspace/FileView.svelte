@@ -467,7 +467,7 @@
            whole panel: `h-full` under a row that is also in the panel is a
            panel and a bit, and the bottom of the picture goes off the end. -->
         <div class="min-h-0 flex-1">
-          <Preview path={params.opened.path} held={binary} />
+          <Preview path={params.opened.path} payload={binary} />
         </div>
       </div>
     {:else if params.opened.sharedText}
@@ -491,7 +491,7 @@
                 : 'bg-destructive/10 text-destructive border-destructive/30'}"
               data-region="trouble"
             >
-              {trouble.says} — what you type is kept, and goes when it can.
+              {trouble.message} — what you type is kept, and goes when it can.
             </p>
           {/if}
           <SplitView
@@ -758,11 +758,11 @@
     await user.click(h.mustFind(pocket.panel, "run-collapse"));
     await h.sleep(300);
 
-    const reopened = h.heightOf(pocket.panel, "runner");
-    note(`${reopened}px reopened`);
+    const reopenedHeight = h.heightOf(pocket.panel, "runner");
+    note(`${reopenedHeight}px reopened`);
     await capture(pocket.panel, "reopened");
 
-    expect(reopened).toBeGreaterThan(shut);
+    expect(reopenedHeight).toBeGreaterThan(shut);
     expect(h.mustFind(pocket.panel, "outputs").hidden).toBe(false);
   })}
 {/snippet}

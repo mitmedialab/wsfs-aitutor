@@ -107,7 +107,7 @@
    */
   /**
    * What each cell's box showed before its latest keystroke: the keystroke
-   * is made on what the file says now (`setSource`'s `seen`), so a box that
+   * is made on what the file says now (`setSource`'s `previousSource`), so a box that
    * was behind the file deletes none of what it had not shown yet.
    */
   const showing = new WeakMap<HTMLTextAreaElement, string>();
@@ -216,8 +216,8 @@
     } finally {
       count++;
       // Still shown from `running` while the bytes go to the store.
-      const kept = assets ? await held(outputs, assets.put).catch(() => coalesced(outputs)) : coalesced(outputs);
-      notebook.setOutputs(cell.id, kept, count, kernel ? { kernel, at: new Date().toISOString() } : undefined);
+      const storedOutputs = assets ? await held(outputs, assets.put).catch(() => coalesced(outputs)) : coalesced(outputs);
+      notebook.setOutputs(cell.id, storedOutputs, count, kernel ? { kernel, at: new Date().toISOString() } : undefined);
       delete running[cell.id];
     }
   };
@@ -227,13 +227,13 @@
   const ANSI = /\u001b\[[0-9;]*m/g;
 
   /** Held text somebody asked to see, by digest. */
-  let shown = $state<Record<string, string>>({});
+  let fetchedTexts = $state<Record<string, string>>({});
   const show = async (digest: string) => {
     if (!assets) return;
     try {
-      shown[digest] = await (await assets.get(digest)).text();
+      fetchedTexts[digest] = await (await assets.get(digest)).text();
     } catch {
-      shown[digest] = "(could not be fetched from the workspace)";
+      fetchedTexts[digest] = "(could not be fetched from the workspace)";
     }
   };
 
@@ -267,8 +267,8 @@
           {/if}
         {/await}
       {:else if long && assets}
-        {#if shown[long[1].digest] !== undefined}
-          <pre class="output" class:err={holding?.stream === "stderr"} data-region="cell-output">{shown[long[1].digest]}</pre>
+        {#if fetchedTexts[long[1].digest] !== undefined}
+          <pre class="output" class:err={holding?.stream === "stderr"} data-region="cell-output">{fetchedTexts[long[1].digest]}</pre>
         {:else}
           <button type="button" class="more" data-region="cell-output-more" onclick={() => show(long[1].digest)}
             >{joined(data["text/plain"])} — show it</button

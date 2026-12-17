@@ -131,7 +131,7 @@
    */
   let room = $state<Reclamation>({ phase: "idle" });
   let unwatch: (() => void) | undefined;
-  let kept: Keeping | undefined;
+  let keeping: Keeping | undefined;
 
   /**
    * Queued work whose bytes are gone. An event, not a state -- it happened
@@ -233,7 +233,7 @@
         url,
       });
       // Beside opening the workspace, not before it: only the header waits.
-      void signedIn().then((found) => (account = found));
+      void signedIn().then((signedInAccount) => (account = signedInAccount));
 
       if (!activity) {
         /**
@@ -474,7 +474,7 @@
   onDestroy(() => {
     unwatch?.();
     workspace?.stop();
-    void kept?.flushed();
+    void keeping?.flushed();
   });
 </script>
 

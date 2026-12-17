@@ -212,16 +212,16 @@ export async function held(outputs: Output[], put: Put): Promise<Output[]> {
           typeof value === "object" &&
           value !== null
         ) {
-          const written = JSON.stringify(value);
-          if (written.length <= LIMIT) return;
-          bytes = text(written);
+          const json = JSON.stringify(value);
+          if (json.length <= LIMIT) return;
+          bytes = text(json);
           const digest = await store(bytes, mime);
           if (digest !== undefined)
             ref = { digest, size: bytes.length, encoding: "json" };
         } else {
-          const written = joined(value);
-          if (written.length <= LIMIT) return;
-          bytes = text(written);
+          const joinedText = joined(value);
+          if (joinedText.length <= LIMIT) return;
+          bytes = text(joinedText);
           const digest = await store(bytes, mime);
           if (digest !== undefined)
             ref = { digest, size: bytes.length, encoding: "text" };

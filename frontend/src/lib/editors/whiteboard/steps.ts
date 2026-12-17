@@ -185,27 +185,27 @@ export type StepLine = { id?: string; latex: string; why?: string };
 export function stepsAfter(raw: unknown, lines: StepLine[]): StepsJson {
   let steps = raw as StepsJson;
   const before = readSteps(steps);
-  const known = new Set(before.map((one) => one.id));
-  const wanted: string[] = [];
+  const knownIds = new Set(before.map((one) => one.id));
+  const wantedIds: string[] = [];
   let previous: string | undefined;
   for (const line of lines) {
-    if (line.id && known.has(line.id)) {
+    if (line.id && knownIds.has(line.id)) {
       const was = before.find((one) => one.id === line.id)!;
       if (was.text !== line.latex) steps = typed(steps, line.id, "text", line.latex ?? "");
       if (line.why !== undefined && was.why !== line.why) steps = typed(steps, line.id, "why", line.why);
       previous = line.id;
     } else {
-      const made = added(steps, previous, line.latex ?? "", line.why ?? "");
-      steps = made.steps;
-      previous = made.id;
+      const addition = added(steps, previous, line.latex ?? "", line.why ?? "");
+      steps = addition.steps;
+      previous = addition.id;
     }
-    wanted.push(previous);
+    wantedIds.push(previous);
   }
-  for (const one of before) if (!wanted.includes(one.id)) steps = removed(steps, one.id);
+  for (const one of before) if (!wantedIds.includes(one.id)) steps = removed(steps, one.id);
   // The order, if it is not yet the one asked for: every line's index written again, in that order.
-  if (readSteps(steps).map((one) => one.id).join() !== wanted.join()) {
+  if (readSteps(steps).map((one) => one.id).join() !== wantedIds.join()) {
     let index: string | undefined;
-    for (const id of wanted) {
+    for (const id of wantedIds) {
       index = indexBetween(index, undefined);
       steps = { ...steps, [id]: { ...steps[id], index } };
     }
@@ -220,13 +220,13 @@ const cache = new Map<string, (Verdict | undefined)[]>();
 /** Each step's verdict against the step before -- the same text always gives the same answer, so it is kept. */
 export const verdicts = (steps: Step[]): (Verdict | undefined)[] => {
   const key = steps.map((one) => one.text).join("\u0000");
-  let found = cache.get(key);
-  if (!found) {
-    found = checkSteps(steps.map((one) => one.text));
+  let hit = cache.get(key);
+  if (!hit) {
+    hit = checkSteps(steps.map((one) => one.text));
     if (cache.size > 500) cache.clear();
-    cache.set(key, found);
+    cache.set(key, hit);
   }
-  return found;
+  return hit;
 };
 
 /** The steps as a reader -- the tutor -- wants them: each line, its reason, and the checker's verdict. */

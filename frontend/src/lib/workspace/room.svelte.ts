@@ -113,7 +113,7 @@ export class Room {
 
   constructor(
     readonly entry: string,
-    readonly held: Rooms,
+    readonly rooms: Rooms,
   ) {
     if (import.meta.env?.DEV && typeof window !== "undefined" && (window as unknown as { __record?: boolean }).__record) record(entry, this.doc);
   }
@@ -153,13 +153,13 @@ export class Room {
   get #withheld(): (Trouble & { sayable: boolean }) | undefined {
     if (this.replaced !== undefined)
       return {
-        says: "this file is not text any more",
+        message: "this file is not text any more",
         passing: false,
         sayable: true,
       };
     if (this.#ahead)
       return {
-        says: "still handing over what you typed",
+        message: "still handing over what you typed",
         passing: true,
         /**
          * NOT SAID. This is the healthy path: it is true for a fraction of a
@@ -173,7 +173,7 @@ export class Room {
     if (rooms.speaking({ attached: this.attached, behind: this.#missed }))
       return undefined;
     return {
-      says: this.attached ? "catching up" : "not reaching anybody",
+      message: this.attached ? "catching up" : "not reaching anybody",
       passing: true,
       sayable: true,
     };
@@ -189,9 +189,9 @@ export class Room {
    * two, one for the rule and one for the banner, drifting apart.
    */
   get trouble(): Trouble | undefined {
-    const held = this.#withheld;
-    if (held === undefined || !held.sayable) return undefined;
-    return { says: held.says, passing: held.passing };
+    const pending = this.#withheld;
+    if (pending === undefined || !pending.sayable) return undefined;
+    return { message: pending.message, passing: pending.passing };
   }
 
   /**
@@ -227,9 +227,9 @@ export class Room {
    * version it did not ask for.
    */
   async #told(transaction: contract.Transaction) {
-    const held = await this.held.workspace.at(this.entry, transaction);
-    if (held.kind === "binary") {
-      await this.standDown(transaction, held.mime);
+    const payload = await this.rooms.workspace.at(this.entry, transaction);
+    if (payload.kind === "binary") {
+      await this.standDown(transaction, payload.mime);
       return;
     }
     await this.catchUp();
@@ -266,7 +266,7 @@ export class Room {
    */
   async recall(): Promise<void> {
     if (this.#stopKeeping !== undefined) return;
-    const { loaded, stop } = this.held.persist(this.entry, this.doc);
+    const { loaded, stop } = this.rooms.persist(this.entry, this.doc);
     this.#stopKeeping = stop;
     await loaded;
   }
@@ -284,11 +284,11 @@ export class Room {
    */
   async storeWhatNobodyStored(): Promise<void> {
     if (!this.speaks) return;
-    const path = this.held.path(this.entry);
+    const path = this.rooms.path(this.entry);
     if (path === undefined) return;
-    const stored = await this.held.workspace.read(path);
-    if (stored?.kind !== "text") return;
-    if (stored.text === this.text.toString()) return;
+    const payload = await this.rooms.workspace.read(path);
+    if (payload?.kind !== "text") return;
+    if (payload.text === this.text.toString()) return;
     await this.store();
   }
 
@@ -299,7 +299,7 @@ export class Room {
 
   /** Have the server bring this room up to whatever the file now says. */
   async catchUp(): Promise<void> {
-    this.base = await this.held.host.settle(this.entry);
+    this.base = await this.rooms.host.settle(this.entry);
     this.#missed = false;
   }
 
@@ -326,15 +326,15 @@ export class Room {
    */
   async store(): Promise<Written> {
     if (this.attached) await this.#provider?.handedOver();
-    const sent = this.send();
-    if (sent.held) {
-      await sent.settled;
-      return sent;
+    const sending = this.send();
+    if (sending.held) {
+      await sending.settled;
+      return sending;
     }
-    const answer = await sent.settled;
+    const answer = await sending.settled;
     return {
       held: false,
-      transaction: sent.transaction,
+      transaction: sending.transaction,
       rejected: answer.rejected,
     };
   }
@@ -376,7 +376,7 @@ export class Room {
   }
 
   async #attached(): Promise<void> {
-    const { provider, leave } = this.held.enter(this.entry, this.doc);
+    const { provider, leave } = this.rooms.enter(this.entry, this.doc);
     this.#provider = provider;
     this.#leave = leave;
     this.awareness = provider.awareness;

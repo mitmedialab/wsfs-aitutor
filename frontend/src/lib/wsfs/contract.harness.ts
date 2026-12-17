@@ -9,7 +9,7 @@ import {
   isFolder,
   isLive,
   isWrite,
-  SAYS,
+  THINKING_LABELS,
   THINKING,
   type Metadata,
   type Submitted,
@@ -28,4 +28,4 @@ export const entryIs = (type: Metadata["type"], deleted: boolean | undefined) =>
   return { live: isLive(entry), folder: isFolder(entry) };
 };
 
-export const labelsOf = () => THINKING.map((level) => SAYS[level].label);
+export const labelsOf = () => THINKING.map((level) => THINKING_LABELS[level].label);

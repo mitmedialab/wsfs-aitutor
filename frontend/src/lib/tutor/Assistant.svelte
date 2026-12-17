@@ -100,12 +100,12 @@
    */
   let earlier = $state<HTMLElement | undefined>(undefined);
   $effect(() => {
-    const held = earlier;
-    if (held === undefined || !conversation.more) return;
+    const sentinel = earlier;
+    if (sentinel === undefined || !conversation.more) return;
     const watching = new IntersectionObserver((entries) => {
       if (entries.some((one) => one.isIntersecting)) void conversation.earlier();
     });
-    watching.observe(held);
+    watching.observe(sentinel);
     return () => watching.disconnect();
   });
 </script>
@@ -125,7 +125,7 @@
 
   <Transcript class="min-h-0 min-w-0">
     <ConversationContent class="gap-6 p-3">
-      {#if conversation.failed}
+      {#if conversation.failure}
         <!--
           An unreadable transcript must not look like an empty one. What is on
           the server is still there; this says so, and offers to go again.
@@ -136,7 +136,7 @@
         >
           <p class="text-destructive min-w-0 text-xs">
             Your earlier conversation could not be loaded. It has not been
-            lost — {conversation.failed}
+            lost — {conversation.failure}
           </p>
           <Button
             variant="outline"
@@ -187,12 +187,12 @@
             {:else}
               <MessageResponse content={turn.text} class={LISTS} />
             {/if}
-            {#if turn.failed}
+            {#if turn.failure}
               <p
                 class="text-destructive mt-2 text-xs"
                 data-region="answer-failed"
               >
-                The tutor stopped before finishing: {turn.failed}
+                The tutor stopped before finishing: {turn.failure}
               </p>
             {/if}
           </MessageContent>

@@ -81,8 +81,8 @@ export class ObjectProxyHost {
   }
 
   registerTempObject(value: any) {
-    const known = this.identifiers.get(value);
-    if (known !== undefined) return known;
+    const knownId = this.identifiers.get(value);
+    if (knownId !== undefined) return knownId;
 
     const id = this.getId(value);
     this.temporaryReferences.set(id, value);
@@ -229,10 +229,10 @@ export class ObjectProxyClient {
     const existing = this.proxies.get(id)?.deref();
     if (existing !== undefined) return existing as T;
 
-    const created = this.createProxy(id);
-    this.proxies.set(id, new WeakRef(created));
-    this.collected.register(created, id);
-    return created as T;
+    const proxy = this.createProxy(id);
+    this.proxies.set(id, new WeakRef(proxy));
+    this.collected.register(proxy, id);
+    return proxy as T;
   }
 
   private createProxy(id: string) {

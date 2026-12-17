@@ -108,10 +108,10 @@ export type Electrons = {
 
 /** One atom's electrons, by the Lewis count (see the top of this file). */
 export const electrons = (element: string, bonds: number, charge: number): Electrons => {
-  const known = ELEMENTS[element] ?? ELEMENTS.C;
-  const kept = known.valence - charge - bonds;
-  if (known.metal) {
-    const wants = known.valence - charge;
+  const elementInfo = ELEMENTS[element] ?? ELEMENTS.C;
+  const kept = elementInfo.valence - charge - bonds;
+  if (elementInfo.metal) {
+    const wants = elementInfo.valence - charge;
     return {
       bonds,
       wants,
@@ -121,9 +121,9 @@ export const electrons = (element: string, bonds: number, charge: number): Elect
       state: bonds === wants ? "ok" : bonds > wants ? "too-many" : "too-few",
     };
   }
-  const wants = Math.max(0, known.shell - (known.valence - charge));
+  const wants = Math.max(0, elementInfo.shell - (elementInfo.valence - charge));
   const around = kept + 2 * bonds;
-  const state = kept < 0 || around > known.most ? "too-many" : around < known.shell ? "too-few" : "ok";
+  const state = kept < 0 || around > elementInfo.most ? "too-many" : around < elementInfo.shell ? "too-few" : "ok";
   return {
     bonds,
     wants,
@@ -135,7 +135,7 @@ export const electrons = (element: string, bonds: number, charge: number): Elect
 };
 
 /** An atom whose bonds do not add up: its id, its element, which way it is wrong, and that in words. */
-export type Problem = { atom: string; element: string; state: "too-many" | "too-few"; says: string };
+export type Problem = { atom: string; element: string; state: "too-many" | "too-few"; message: string };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -147,17 +147,17 @@ export const problems = (structure: Structure): Problem[] => {
   const counts = bondCounts(structure);
   const out: Problem[] = [];
   for (const atom of structure.atoms) {
-    const known = ELEMENTS[atom.element];
-    if (!known) continue;
+    const elementInfo = ELEMENTS[atom.element];
+    if (!elementInfo) continue;
     const count = electrons(atom.element, counts.get(atom.id) ?? 0, atom.charge);
     if (count.state === "ok") continue;
-    const charged = atom.charge === 0 ? "" : ` with a charge of ${signed(atom.charge)}`;
+    const chargeNote = atom.charge === 0 ? "" : ` with a charge of ${signed(atom.charge)}`;
     const has = `has ${plural(count.bonds, "bond")}${count.bonds > 0 ? " (a double bond counts as 2)" : ""}`;
-    const says =
+    const description =
       count.state === "too-many"
-        ? `This ${known.name} ${has}; ${known.name}${charged} makes ${count.wants}.`
-        : `This ${known.name} ${has}; ${known.name}${charged} makes ${count.wants} -- it needs ${plural(count.wants - count.bonds, "more bond")}${known.symbol !== "H" ? " (or hydrogens)" : ""}.`;
-    out.push({ atom: atom.id, element: atom.element, state: count.state, says });
+        ? `This ${elementInfo.name} ${has}; ${elementInfo.name}${chargeNote} makes ${count.wants}.`
+        : `This ${elementInfo.name} ${has}; ${elementInfo.name}${chargeNote} makes ${count.wants} -- it needs ${plural(count.wants - count.bonds, "more bond")}${elementInfo.symbol !== "H" ? " (or hydrogens)" : ""}.`;
+    out.push({ atom: atom.id, element: atom.element, state: count.state, message: description });
   }
   return out;
 };
@@ -271,8 +271,8 @@ const KNOWN: [formula: string, name: string, fits?: (structure: Structure) => bo
  */
 export const recognise = (structure: Structure): string | undefined => {
   if (structure.atoms.length === 0 || pieces(structure).length !== 1 || charge(structure) !== 0 || problems(structure).length > 0) return undefined;
-  const written = formula(structure);
-  return KNOWN.find(([one, , fits]) => one === written && (fits?.(structure) ?? true))?.[1];
+  const formulaText = formula(structure);
+  return KNOWN.find(([one, , fits]) => one === formulaText && (fits?.(structure) ?? true))?.[1];
 };
 
 /** Directions (degrees, 0 = right, 90 = down, as the screen has it) from one atom to each atom bonded to it. */
@@ -289,13 +289,13 @@ export const bondAngles = (structure: Structure, id: string) => {
 };
 
 /**
- * `count` directions in the widest gaps between `taken` ones -- where lone
+ * `count` directions in the widest gaps between `occupied` ones -- where lone
  * pairs are drawn, and where filled-in hydrogens go: opposite a single bond,
  * then at right angles, the way Lewis structures are drawn by hand. With
  * nothing taken, the first goes up.
  */
-export const openAngles = (taken: number[], count: number): number[] => {
-  const all = taken.map((one) => ((one % 360) + 360) % 360);
+export const openAngles = (occupied: number[], count: number): number[] => {
+  const all = occupied.map((one) => ((one % 360) + 360) % 360);
   const out: number[] = [];
   for (let n = 0; n < count; n++) {
     let angle: number;
@@ -332,8 +332,8 @@ export const filledHydrogens = (structure: Structure) => {
   const atoms: AtomLike[] = [];
   const bonds: BondLike[] = [];
   for (const atom of structure.atoms) {
-    const known = ELEMENTS[atom.element];
-    if (!known || known.metal || atom.element === "H") continue;
+    const elementInfo = ELEMENTS[atom.element];
+    if (!elementInfo || elementInfo.metal || atom.element === "H") continue;
     const count = electrons(atom.element, counts.get(atom.id) ?? 0, atom.charge);
     const missing = count.wants - count.bonds;
     if (missing <= 0) continue;

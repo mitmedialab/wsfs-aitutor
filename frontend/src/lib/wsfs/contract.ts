@@ -165,7 +165,7 @@ export const THINKING: readonly Thinking[] = ["off", "low", "medium", "high"];
  * The trade is the whole reason the control exists, so it is written next to
  * the words rather than left for somebody to infer from their order.
  */
-export const SAYS: Record<Thinking, { label: string; hint: string }> = {
+export const THINKING_LABELS: Record<Thinking, { label: string; hint: string }> = {
   off: { label: "Off", hint: "Answers fastest" },
   low: { label: "Low", hint: "Quick, thinks a little" },
   medium: { label: "Medium", hint: "Slower, thinks it through" },

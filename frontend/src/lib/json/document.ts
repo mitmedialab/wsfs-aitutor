@@ -107,7 +107,7 @@ export type Options = {
  * @example
  * const doc = new JsonDocument(text, DECK, { wrote: save });
  * doc.edit([{ op: "set", path: "cards[0].back", value: "Mitochondria" }]);
- * // { ok: true, said: ["set cards[0].back: done"] }; `value` follows once read
+ * // { ok: true, messages: ["set cards[0].back: done"] }; `value` follows once read
  */
 export class JsonDocument<T> {
   /** The file's shared text: the one truth. */
@@ -177,7 +177,7 @@ export class JsonDocument<T> {
    * a string the format calls text is typed rather than replaced, so a
    * person typing in it keeps their typing. What each did, in order.
    *
-   * `seen`: the text these edits were worked out from -- what the tutor last
+   * `lastRead`: the text these edits were worked out from -- what the tutor last
    * read. Without it, paths and values are taken as meaning the text as it is
    * NOW, and an editor that read the file a while ago (a model thinking for
    * ten seconds) writes over whatever happened since: a `set` on a field
@@ -190,23 +190,23 @@ export class JsonDocument<T> {
    * worked out in sequence, each on the text the ones before it left, so the
    * text they mean moves on with them.
    */
-  edit(edits: DocEdit[], by: "person" | "tutor" = "person", seen?: string): { ok: boolean; said: string[] } {
-    const said: string[] = [];
+  edit(edits: DocEdit[], by: "person" | "tutor" = "person", lastRead?: string): { ok: boolean; messages: string[] } {
+    const messages: string[] = [];
     let ok = true;
     const origin = by === "tutor" ? this.tutorOrigin : this.structured.origin;
     this.#origin = origin;
-    const looking = seen === undefined ? undefined : this.#lookingAt(seen);
+    const looking = lastRead === undefined ? undefined : this.#lookingAt(lastRead);
     try {
       for (const one of edits) {
-        const asked = parsePath(one.path ?? []);
-        const path = looking ? this.#follow(asked, looking) : asked;
+        const segments = parsePath(one.path ?? []);
+        const path = looking ? this.#follow(segments, looking) : segments;
         let outcome: Outcome;
         if (path === undefined) outcome = { ok: false, why: "it was removed by somebody else since you read the file" };
         else
           switch (one.op) {
             case "set": {
               const node = this.node(path);
-              const was = looking?.node(asked);
+              const was = looking?.node(segments);
               outcome =
                 typeof one.value === "string" && node?.kind === "string" && this.format.policy.text?.(node.path, "string")
                   ? this.type(path, one.value, was?.kind === "string" ? (was.value as string) : undefined)
@@ -215,8 +215,8 @@ export class JsonDocument<T> {
             }
             case "insert": {
               const list = this.node(path);
-              const index = one.index ?? (looking ? looking.node(asked)?.children.length : undefined) ?? list?.children.length ?? 0;
-              outcome = this.insert(path, looking ? this.#followIndex(asked, path, index, looking, "after") : index, one.value);
+              const index = one.index ?? (looking ? looking.node(segments)?.children.length : undefined) ?? list?.children.length ?? 0;
+              outcome = this.insert(path, looking ? this.#followIndex(segments, path, index, looking, "after") : index, one.value);
               break;
             }
             case "add":
@@ -226,8 +226,8 @@ export class JsonDocument<T> {
               outcome = this.remove(path);
               break;
             case "move": {
-              const from = looking ? this.#followIndex(asked, path, one.from, looking, "at") : one.from;
-              const to = looking ? this.#followIndex(asked, path, one.to, looking, "at") : one.to;
+              const from = looking ? this.#followIndex(segments, path, one.from, looking, "at") : one.from;
+              const to = looking ? this.#followIndex(segments, path, one.to, looking, "at") : one.to;
               outcome = from < 0 ? { ok: false, why: "it was removed by somebody else since you read the file" } : this.move(path, from, to);
               break;
             }
@@ -236,21 +236,21 @@ export class JsonDocument<T> {
           }
         // The text the editor means moves on with its own edits.
         if (outcome.ok) looking?.edit([one]);
-        said.push(`${(one as { op?: string }).op} ${pathText(asked)}: ${outcome.ok ? "done" : outcome.why}`);
+        messages.push(`${(one as { op?: string }).op} ${pathText(segments)}: ${outcome.ok ? "done" : outcome.why}`);
         ok &&= outcome.ok;
       }
     } finally {
       this.#origin = undefined;
       looking?.destroy();
     }
-    return { ok, said };
+    return { ok, messages };
   }
 
-  /** `seen` as a document of this format, to read and edit apart from the shared one; nothing when it does not read cleanly. */
-  #lookingAt(seen: string): JsonDocument<T> | undefined {
+  /** `lastRead` as a document of this format, to read and edit apart from the shared one; nothing when it does not read cleanly. */
+  #lookingAt(lastRead: string): JsonDocument<T> | undefined {
     const doc = new Y.Doc();
     const text = doc.getText("seen");
-    text.insert(0, seen);
+    text.insert(0, lastRead);
     const scratch = new JsonDocument(text, this.format, { settle: false, repairAfter: 1e9 });
     if (scratch.projection.root === undefined || scratch.projection.problems.length > 0) {
       scratch.destroy();
@@ -260,13 +260,13 @@ export class JsonDocument<T> {
   }
 
   /** A path as `looking` reads it, in the text now: every keyed list's index found again by its item's id (`follow`). */
-  #follow(asked: readonly Segment[], looking: JsonDocument<T>): Segment[] | undefined {
-    return follow(asked, this.format.keyed, (path) => looking.node(path), (path) => this.node(path));
+  #follow(segments: readonly Segment[], looking: JsonDocument<T>): Segment[] | undefined {
+    return follow(segments, this.format.keyed, (path) => looking.node(path), (path) => this.node(path));
   }
 
   /** An index into a list as `looking` reads it, in the list now (`followIndex`). */
-  #followIndex(asked: readonly Segment[], path: readonly Segment[], index: number, looking: JsonDocument<T>, how: "at" | "after"): number {
-    return followIndex(asked, path, index, this.format.keyed, (at) => looking.node(at), (at) => this.node(at), how);
+  #followIndex(segments: readonly Segment[], path: readonly Segment[], index: number, looking: JsonDocument<T>, how: "at" | "after"): number {
+    return followIndex(segments, path, index, this.format.keyed, (at) => looking.node(at), (at) => this.node(at), how);
   }
 
   /** Whose writes these are, while `edit` is working for somebody. */
@@ -370,15 +370,15 @@ export class JsonDocument<T> {
    * A string the format calls text, changed to `next`: written as the
    * characters that changed, so somebody typing in it at the same time keeps
    * their typing. A string the format does not call text is replaced whole.
-   * Give `seen`, what the person's box showed before the keystroke, and the
+   * Give `base`, what the person's box showed before the keystroke, and the
    * keystroke is made on what the file says now (`rebase`).
    */
-  type(path: readonly Segment[], typed: string, seen?: string): Outcome {
+  type(path: readonly Segment[], newText: string, base?: string): Outcome {
     if (this.options.readonly) return { ok: false, why: "this file is read-only" };
     const node = this.node(path);
     if (node?.kind !== "string") return { ok: false, why: `${pathText(path)} is not text` };
     // What the person did to what they saw, done to what is there now -- never undoing what they did not see.
-    const next = seen === undefined ? typed : rebase(seen, typed, node.value as string);
+    const next = base === undefined ? newText : rebase(base, newText, node.value as string);
     const raw = this.text.toString().slice(node.offset, node.offset + node.length);
     const before = JSON.stringify(node.value);
     // Written some other way (escapes of its own): replaced whole rather than diffed wrongly.
@@ -470,11 +470,11 @@ export class JsonDocument<T> {
     if (this.options.readonly || this.options.settle === false || !this.format.keyed?.length) return;
     clearTimeout(this.#quiet);
     if (this.projection.problems.length === 0) return;
-    const seen = this.text.toString();
+    const textBefore = this.text.toString();
     // Quiet, and a moment more of this client's own: see `NotebookText`'s -- clients repairing at once delete more between them than any one meant to.
     const after = this.options.repairAfter ?? 3000;
     this.#quiet = setTimeout(() => {
-      if (this.text.toString() === seen) this.repair();
+      if (this.text.toString() === textBefore) this.repair();
     }, after + Math.random() * after);
   }
 
@@ -542,7 +542,7 @@ declare namespace JsonDocument {
     Invoke<typeof tutorAndPerson, []>,
     "=",
     {
-      told: { ok: true; said: ["set cards[1].back: done"] };
+      told: { ok: true; messages: ["set cards[1].back: done"] };
       merged: "Inside the nucleus (in eukaryotes)";
       same: true;
       afterPersonUndo: "Inside the nucleus";
@@ -560,7 +560,7 @@ declare namespace JsonDocument {
     Invoke<typeof staleTutor, []>,
     "=",
     {
-      told: { ok: true; said: ["set cards[1].back: done", "set cards[0].front: done"] };
+      told: { ok: true; messages: ["set cards[1].back: done", "set cards[0].front: done"] };
       cards: ["n: New / ", "a: What does a mitochondrion make? / Makes ATP", "b: What holds the DNA? / Inside the nucleus (in eukaryotes)"];
     }
   >;
@@ -601,7 +601,7 @@ declare namespace JsonDocument {
   export type TutorOnRemoved = Expect<
     Invoke<typeof tutorOnRemoved, []>,
     "=",
-    { told: { ok: false; said: ["set cards[0].back: it was removed by somebody else since you read the file"] }; backs: ["The nucleus"] }
+    { told: { ok: false; messages: ["set cards[0].back: it was removed by somebody else since you read the file"] }; backs: ["The nucleus"] }
   >;
 
   /** a batch from an old read moves on with itself: its own new card is index 0, and the old read's index 2 is still card b */
@@ -609,7 +609,7 @@ declare namespace JsonDocument {
     Invoke<typeof staleBatch, []>,
     "=",
     {
-      told: { ok: true; said: ["insert cards: done", "set cards[0].front: done", "set cards[2].back: done"] };
+      told: { ok: true; messages: ["insert cards: done", "set cards[0].front: done", "set cards[2].back: done"] };
       cards: ["t: The tutor's / ", "a: What does a mitochondrion do? / Makes ATP", "p: Person's / ", "b: What holds the DNA? / The nucleus, inside a membrane"];
     }
   >;
@@ -621,7 +621,7 @@ declare namespace JsonDocument {
     {
       told: {
         ok: false;
-        said: ["insert cards: done", "set cards[0].front: done", "remove cards[1]: done", "set cards[9].back: nothing at cards[9].back"];
+        messages: ["insert cards: done", "set cards[0].front: done", "remove cards[1]: done", "set cards[9].back: nothing at cards[9].back"];
       };
       fronts: ["What does a mitochondrion make?", "What makes proteins?"];
       by: ["", "tutor"];

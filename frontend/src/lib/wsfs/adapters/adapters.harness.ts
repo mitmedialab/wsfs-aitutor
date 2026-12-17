@@ -17,13 +17,13 @@ const must = <T>(method: T | undefined, name: string): T => {
 const tick = (ms = 20) => new Promise((wake) => setTimeout(wake, ms));
 
 /** A door holding `main.py` open with what somebody is typing, and taking every write. */
-const door = (taken: string[]): FileOverride => ({
+const door = (takenPaths: string[]): FileOverride => ({
   get: (path) => (path === "main.py" ? "typed, unsaved é" : undefined),
-  put: (path) => (taken.push(path), true),
+  put: (path) => (takenPaths.push(path), true),
 });
 
 export const providing = async () => {
-  const { workspace, sent } = await connected();
+  const { workspace, requests } = await connected();
   const files = provider(workspace);
   const announced: string[] = [];
   files.watch((change) => void announced.push(`${change.kind} ${change.path}`));
@@ -32,25 +32,25 @@ export const providing = async () => {
   await files.write("main.py", "new text");
   await files.write("lib/made.py", "made");
   await tick();
-  const taken: string[] = [];
-  const overridden = provider(workspace, door(taken));
-  const before = sent.length;
+  const takenPaths: string[] = [];
+  const overridden = provider(workspace, door(takenPaths));
+  const before = requests.length;
   await overridden.write("main.py", "through the door");
   return {
     paths: [...files.paths()].sort(),
     read,
     missing,
-    sent: sent.slice(0, before).map((one) => one.op),
+    sent: requests.slice(0, before).map((one) => one.op),
     announced,
-    door: { read: await overridden.read("main.py"), taken, sentThroughIt: sent.length - before },
+    door: { read: await overridden.read("main.py"), taken: takenPaths, sentThroughIt: requests.length - before },
   };
 };
 
 export const kernel = async () => {
-  const { workspace, sent } = await connected();
+  const { workspace, requests } = await connected();
   const fs = filesystem(workspace);
-  const taken: string[] = [];
-  const opened = filesystem(workspace, door(taken));
+  const takenPaths: string[] = [];
+  const opened = filesystem(workspace, door(takenPaths));
   await workspace.read("main.py"); // what warming would have done, so `stat` can answer
   const result = {
     getFolder: await fs.get("lib"),
@@ -65,5 +65,5 @@ export const kernel = async () => {
   };
   await fs.put("lib/sub", null);
   await opened.put("main.py", "through the door");
-  return { ...result, sent: sent.map((one) => one.op), taken };
+  return { ...result, sent: requests.map((one) => one.op), taken: takenPaths };
 };

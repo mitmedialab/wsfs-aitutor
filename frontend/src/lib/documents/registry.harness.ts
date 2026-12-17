@@ -13,7 +13,7 @@ const handle = (path: string, entry = path): DocumentHandle => ({
   text: () => "{}",
   describe: () => "",
   picture: async () => undefined,
-  edit: () => ({ ok: true, said: [] }),
+  edit: () => ({ ok: true, messages: [] }),
 });
 
 /** A registry with nothing in it, and a clock that moves only when `tick` says. */
@@ -74,13 +74,13 @@ export const closedByEntry = () => {
 };
 
 /** Opens each path in turn, then asks for one the way the tutor names it. */
-export const found = (opened: string[], asked: string | null) => {
+export const found = (opened: string[], wanted: string | null) => {
   const tick = fresh();
   for (const path of opened) {
     tick();
     documents.opened(handle(path));
   }
-  return documents.find(asked ?? undefined)?.path ?? null;
+  return documents.find(wanted ?? undefined)?.path ?? null;
 };
 
 /**
@@ -89,18 +89,18 @@ export const found = (opened: string[], asked: string | null) => {
  */
 export const seenByEdits = async () => {
   let now = '{"title":"read"}';
-  const seen: (string | null)[] = [];
+  const reads: (string | null)[] = [];
   const shared = readThenEdit({
     ...handle("deck.cards"),
     text: () => now,
     edit: (_edits, read) => {
-      seen.push(read ?? null);
-      return { ok: true, said: [] };
+      reads.push(read ?? null);
+      return { ok: true, messages: [] };
     },
   });
   await shared.edit([]);
   shared.text();
   now = '{"title":"changed since"}';
   await shared.edit([]);
-  return seen;
+  return reads;
 };

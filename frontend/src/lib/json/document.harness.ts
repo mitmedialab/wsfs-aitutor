@@ -38,9 +38,9 @@ export const tutorAndPerson = () => {
   const { decks, hear, done } = two();
   const [person, tutorSide] = decks;
   // The person types at the end of card b's back, a character at a time.
-  for (const typed of [" (in eukaryotes)"]) person.type(["cards", 1, "back"], person.value.cards[1].back + typed);
+  for (const text of [" (in eukaryotes)"]) person.type(["cards", 1, "back"], person.value.cards[1].back + text);
   // At the same moment, in the other browser, the tutor rewrites its start.
-  const told = tutorSide.edit([{ op: "set", path: "cards[1].back", value: "Inside the nucleus" }], "tutor");
+  const result = tutorSide.edit([{ op: "set", path: "cards[1].back", value: "Inside the nucleus" }], "tutor");
   hear();
   const merged = person.value.cards[1].back;
   const same = person.text.toString() === tutorSide.text.toString();
@@ -52,7 +52,7 @@ export const tutorAndPerson = () => {
   hear();
   const afterTutorUndo = person.value.cards[1].back;
   done();
-  return { told, merged, same, afterPersonUndo, canUndo, afterTutorUndo };
+  return { told: result, merged, same, afterPersonUndo, canUndo, afterTutorUndo };
 };
 
 /**
@@ -68,7 +68,7 @@ export const staleTutor = () => {
   person.type(["cards", 1, "back"], `${person.value.cards[1].back} (in eukaryotes)`);
   person.edit([{ op: "insert", path: "cards", index: 0, value: { id: "n", front: "New", back: "", hint: "", box: 1, seen: 0, missed: 0, by: "" } }]);
   hear();
-  const told = tutorSide.edit(
+  const result = tutorSide.edit(
     [
       { op: "set", path: "cards[1].back", value: "Inside the nucleus" },
       { op: "set", path: "cards[0].front", value: "What does a mitochondrion make?" },
@@ -79,7 +79,7 @@ export const staleTutor = () => {
   hear();
   const cards = person.value.cards.map((card) => `${card.id}: ${card.front} / ${card.back}`);
   done();
-  return { told, cards };
+  return { told: result, cards };
 };
 
 /** The tutor's edit to a card the person removed while it was thinking: refused, not done to whatever card took its place. */
@@ -89,11 +89,11 @@ export const tutorOnRemoved = () => {
   const read = tutorSide.text.toString();
   person.edit([{ op: "remove", path: "cards[0]" }]);
   hear();
-  const told = tutorSide.edit([{ op: "set", path: "cards[0].back", value: "Mitochondria" }], "tutor", read);
+  const result = tutorSide.edit([{ op: "set", path: "cards[0].back", value: "Mitochondria" }], "tutor", read);
   hear();
   const backs = person.value.cards.map((card) => card.back);
   done();
-  return { told, backs };
+  return { told: result, backs };
 };
 
 /** A batch worked out from an old read: its own new card at the top, then that card's front set -- index 0 is the tutor's card, not the person's. */
@@ -103,7 +103,7 @@ export const staleBatch = () => {
   const read = tutorSide.text.toString();
   person.edit([{ op: "insert", path: "cards", index: 1, value: { id: "p", front: "Person's", back: "", hint: "", box: 1, seen: 0, missed: 0, by: "" } }]);
   hear();
-  const told = tutorSide.edit(
+  const result = tutorSide.edit(
     [
       { op: "insert", path: "cards", index: 0, value: { id: "t", front: "", back: "", hint: "", box: 1, seen: 0, missed: 0, by: "tutor" } },
       { op: "set", path: "cards[0].front", value: "The tutor's" },
@@ -115,14 +115,14 @@ export const staleBatch = () => {
   hear();
   const cards = person.value.cards.map((card) => `${card.id}: ${card.front} / ${card.back}`);
   done();
-  return { told, cards };
+  return { told: result, cards };
 };
 
 /** A tutor's batch: a new card, a fixed front, a removed card -- in order, each against the deck as the one before left it. */
 export const batch = () => {
   const { decks, hear, done } = two();
   const [tutorSide, person] = decks;
-  const told = tutorSide.edit(
+  const outcome = tutorSide.edit(
     [
       { op: "insert", path: "cards", value: { id: "c", front: "What makes proteins?", back: "Ribosomes", hint: "", box: 1, seen: 0, missed: 0, by: "tutor" } },
       { op: "set", path: ["cards", 0, "front"], value: "What does a mitochondrion make?" },
@@ -133,7 +133,7 @@ export const batch = () => {
   );
   hear();
   const result = {
-    told,
+    told: outcome,
     fronts: person.value.cards.map((card) => card.front),
     by: person.value.cards.map((card) => card.by),
     valid: (() => {
@@ -175,17 +175,17 @@ export const typedWhileMoved = (
   const { docs, decks, hear, done } = two();
   const [typist, mover] = decks;
   const moved = mover.move(["cards"], 1, 0).ok;
-  const typed = () => {
+  const text = () => {
     if (!apart) return;
     Y.applyUpdate(docs[1], Y.encodeStateAsUpdate(docs[0], Y.encodeStateVector(docs[1])));
     mover.flush();
   };
   for (const value of [back].flat()) {
     typist.type(["cards", 1, "back"], value);
-    typed();
+    text();
   }
   typist.type(["cards", 1, "hint"], hint);
-  typed();
+  text();
   hear();
   const cards = (deck: JsonDocument<Deck>) => deck.value.cards.map((card) => `${card.id}: ${card.back} / ${card.hint}`);
   const result = { moved, cards: cards(typist), same: typist.text.toString() === mover.text.toString() };

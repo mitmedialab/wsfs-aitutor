@@ -25,15 +25,15 @@
   let role: Role = $state("student");
 
   const execute = async (addHistory: AddHistory) => {
-    const blocked = type === "role" ? role : value;
-    if (!courseEventID || !Boolean(blocked)) {
+    const target = type === "role" ? role : value;
+    if (!courseEventID || !Boolean(target)) {
       return addHistory("error", "Invalid input");
     }
 
     request("courseEventBlockAdd", "body", {
       course_event_id: courseEventID,
       action,
-      value: blocked,
+      value: target,
       type,
     })
       .then(() => {

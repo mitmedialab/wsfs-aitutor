@@ -93,13 +93,13 @@ export function bindStore(store: TLStore, records: TextRecords<TLRecord>, readon
   const restore = (ids: string[]) =>
     store.mergeRemoteChanges(() => {
       const put: TLRecord[] = [];
-      const gone: TLRecord["id"][] = [];
+      const removedIds: TLRecord["id"][] = [];
       for (const id of ids) {
         const record = records.get(id);
         if (record) put.push(record);
-        else if (store.has(id as TLRecord["id"])) gone.push(id as TLRecord["id"]);
+        else if (store.has(id as TLRecord["id"])) removedIds.push(id as TLRecord["id"]);
       }
-      if (gone.length) store.remove(gone);
+      if (removedIds.length) store.remove(removedIds);
       if (put.length) putSafely(store, upgraded(put));
     });
 
@@ -162,8 +162,8 @@ export function bindStore(store: TLStore, records: TextRecords<TLRecord>, readon
   // Text -> store: what everybody else did, and whatever was typed into the text.
   const stopWatching = records.subscribe(({ put, removed }) => {
     store.mergeRemoteChanges(() => {
-      const gone = (removed as TLRecord["id"][]).filter((id) => store.has(id));
-      if (gone.length) store.remove(gone);
+      const removedIds = (removed as TLRecord["id"][]).filter((id) => store.has(id));
+      if (removedIds.length) store.remove(removedIds);
       if (put.length) putSafely(store, upgraded(put));
     });
   });
@@ -242,11 +242,11 @@ export function bindPresence(
       const presence = states.get(client)?.presence;
       if (presence) put.push(presence);
     }
-    const gone = removed.map((client) =>
+    const removedIds = removed.map((client) =>
       InstancePresenceRecordType.createId(String(client)),
     );
     store.mergeRemoteChanges(() => {
-      if (gone.length) store.remove(gone);
+      if (removedIds.length) store.remove(removedIds);
       if (put.length) store.put(put);
     });
   };

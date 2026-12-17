@@ -32,7 +32,7 @@
   };
 
   /** A refusal, said: the server's `detail`, a sentence or each field's complaint. */
-  export const said = (error: unknown): string => {
+  export const refusalText = (error: unknown): string => {
     const detail = (error as { body?: { detail?: unknown } } | null)?.body?.detail;
     if (typeof detail === "string") return detail;
     if (Array.isArray(detail))
@@ -62,21 +62,21 @@
 
   const addHistory = getAddHistory();
 
-  let listed = $state<AgentTokens>();
+  let tokenList = $state<AgentTokens>();
   let failure = $state<string>();
   let busy = $state(false);
   let name = $state("");
   let days = $state(30);
   /** The token just issued: shown here once, until dismissed. */
-  let issued = $state<IssuedAgentToken>();
+  let issuedToken = $state<IssuedAgentToken>();
   /** The token whose Revoke was pressed once, awaiting the second press. */
   let revoking = $state<string | null>(null);
 
   const load = async () => {
     try {
-      listed = await api.list();
+      tokenList = await api.list();
     } catch (error) {
-      failure = said(error);
+      failure = refusalText(error);
     }
   };
   // svelte-ignore state_referenced_locally
@@ -91,11 +91,11 @@
       // The history keeps the token's name, never the token
       // (`keepsTheTokenOutOfTheHistory`).
       addHistory?.(`Agent token -- issue ${answer.entry.name}`, answer.entry);
-      issued = answer;
+      issuedToken = answer;
       name = "";
       await load();
     } catch (error) {
-      failure = said(error);
+      failure = refusalText(error);
     } finally {
       busy = false;
     }
@@ -110,7 +110,7 @@
       addHistory?.(`Agent token -- revoke ${token.name}`, answer);
       await load();
     } catch (error) {
-      failure = said(error);
+      failure = refusalText(error);
     } finally {
       busy = false;
     }
@@ -124,12 +124,12 @@
     <div role="alert" class="alert alert-error">{failure}</div>
   {/if}
 
-  {#if !listed}
+  {#if !tokenList}
     {#if !failure}<span class="loading loading-ring"></span>{/if}
   {:else}
     <section class="flex flex-col gap-2">
       <h3 class="text-base font-semibold">Tokens AI agents sign in with</h3>
-      {#if !listed.enabled}
+      {#if !tokenList.enabled}
         <p class="alert alert-warning" data-off>
           Agents can't sign in on this server: it needs <code>AGENT_LOGIN=1</code>
           in its settings. Tokens issued now will work once it has it.
@@ -144,15 +144,15 @@
       </p>
     </section>
 
-    {#if issued}
+    {#if issuedToken}
       <section class="flex flex-col gap-2 alert alert-info" data-issued>
         <p>
-          <strong>{issued.entry.name}</strong>: copy it now. It won't be shown
+          <strong>{issuedToken.entry.name}</strong>: copy it now. It won't be shown
           again; if it's lost, revoke it and issue another.
         </p>
-        <code class="break-all select-all" data-token-value>{issued.token}</code>
+        <code class="break-all select-all" data-token-value>{issuedToken.token}</code>
         <div>
-          <button class="btn btn-xs" type="button" onclick={() => (issued = undefined)}>Done</button>
+          <button class="btn btn-xs" type="button" onclick={() => (issuedToken = undefined)}>Done</button>
         </div>
       </section>
     {/if}
@@ -174,7 +174,7 @@
 
     <section class="flex flex-col gap-2">
       <h3 class="text-base font-semibold">Issued</h3>
-      {#if listed.tokens.length === 0}
+      {#if tokenList.tokens.length === 0}
         <p>None yet.</p>
       {:else}
         <table class="table table-sm">
@@ -190,7 +190,7 @@
             </tr>
           </thead>
           <tbody>
-            {#each listed.tokens as token (token.id)}
+            {#each tokenList.tokens as token (token.id)}
               {@const now = standing(token)}
               <tr data-token={token.name} data-standing={now}>
                 <td>{token.name}</td>
@@ -226,8 +226,8 @@
 
 <!-- Issuing: the name and days sent, the token shown once until Done, and listed. -->
 {#snippet issuesAndShowsOnce(Panel: typeof Self, h: typeof harness, test: Test)}
-  {@const made = h.fake()}
-  <Panel api={made.api} />
+  {@const fake = h.fake()}
+  <Panel api={fake.api} />
   {test(async ({ expect, user }) => {
     await h.sleep(10);
     const root = document.querySelector("[data-agent-tokens]") as HTMLElement;
@@ -243,7 +243,7 @@
     await user.click(form.querySelector('button[type="submit"]')!);
     await h.sleep(10);
 
-    expect(made.calls).toEqual([["issue", { name: "nightly checks", days: 7 }]]);
+    expect(fake.calls).toEqual([["issue", { name: "nightly checks", days: 7 }]]);
     expect(root.querySelector("[data-token-value]")?.textContent).toBe(h.TOKEN);
     expect(field("name").value).toBe("");
     const row = root.querySelector('[data-token="nightly checks"]') as HTMLElement;
@@ -259,8 +259,8 @@
 
 <!-- Off, the panel says how to turn it on, and issuing still works. -->
 {#snippet saysWhenOff(Panel: typeof Self, h: typeof harness, test: Test)}
-  {@const made = h.fake({ enabled: false })}
-  <Panel api={made.api} />
+  {@const fake = h.fake({ enabled: false })}
+  <Panel api={fake.api} />
   {test(async ({ expect, user }) => {
     await h.sleep(10);
     const root = document.querySelector("[data-agent-tokens]") as HTMLElement;
@@ -269,20 +269,20 @@
     await user.type(form.querySelector('[name="name"]')!, "ready for later");
     await user.click(form.querySelector('button[type="submit"]')!);
     await h.sleep(10);
-    expect(made.calls).toEqual([["issue", { name: "ready for later", days: 30 }]]);
+    expect(fake.calls).toEqual([["issue", { name: "ready for later", days: 30 }]]);
   })}
 {/snippet}
 
 <!-- Each token says where it stands; only an active one can be revoked. -->
 {#snippet saysWhereEachStands(Panel: typeof Self, h: typeof harness, test: Test)}
-  {@const made = h.fake({
+  {@const fake = h.fake({
     tokens: [
       h.entry({ id: "T3", name: "in use", last_used_at: h.inDays(-0.5) }),
       h.entry({ id: "T2", name: "ran out", expires_at: h.inDays(-1) }),
       h.entry({ id: "T1", name: "stopped", revoked_at: h.inDays(-2) }),
     ],
   })}
-  <Panel api={made.api} />
+  <Panel api={fake.api} />
   {test(async ({ expect }) => {
     await h.sleep(10);
     const row = (name: string) => document.querySelector(`[data-token="${name}"]`) as HTMLElement;
@@ -299,8 +299,8 @@
 
 <!-- Revoking takes a second press, and Keep backs out. -->
 {#snippet revokesOnTheSecondPress(Panel: typeof Self, h: typeof harness, test: Test)}
-  {@const made = h.fake({ tokens: [h.entry()] })}
-  <Panel api={made.api} />
+  {@const fake = h.fake({ tokens: [h.entry()] })}
+  <Panel api={fake.api} />
   {test(async ({ expect, user }) => {
     await h.sleep(10);
     const root = document.querySelector("[data-agent-tokens]") as HTMLElement;
@@ -308,21 +308,21 @@
       [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === text)!;
     await user.click(button("Revoke"));
     await user.click(button("Keep"));
-    expect(made.calls).toEqual([]);
+    expect(fake.calls).toEqual([]);
     await user.click(button("Revoke"));
     await user.click(button("Revoke: it stops signing in"));
     await h.sleep(10);
-    expect(made.calls).toEqual([["revoke", "T1"]]);
+    expect(fake.calls).toEqual([["revoke", "T1"]]);
     expect((root.querySelector('[data-token="nightly checks"]') as HTMLElement).dataset.standing).toBe("revoked");
   })}
 {/snippet}
 
 <!-- A refusal is said, and the form keeps what was typed. -->
 {#snippet saysRefusals(Panel: typeof Self, h: typeof harness, test: Test)}
-  {@const made = h.fake({}, () => ({
+  {@const fake = h.fake({}, () => ({
     body: { detail: [{ loc: ["body", "days"], msg: "Input should be less than or equal to 365" }] },
   }))}
-  <Panel api={made.api} />
+  <Panel api={fake.api} />
   {test(async ({ expect, user }) => {
     await h.sleep(10);
     const root = document.querySelector("[data-agent-tokens]") as HTMLElement;
@@ -356,11 +356,11 @@
       await user.click(button("Revoke: it stops signing in"));
       await h.sleep(10);
 
-      const kept = page.kept();
-      expect(kept).toContain("Agent token -- issue nightly checks");
-      expect(kept).toContain("Agent token -- revoke nightly checks");
-      expect(kept).not.toContain(h.TOKEN);
-      expect(kept).not.toContain("wsfs_agent_");
+      const keptLines = page.kept();
+      expect(keptLines).toContain("Agent token -- issue nightly checks");
+      expect(keptLines).toContain("Agent token -- revoke nightly checks");
+      expect(keptLines).not.toContain(h.TOKEN);
+      expect(keptLines).not.toContain("wsfs_agent_");
       expect(page.root.querySelector("#jsontree")?.textContent).not.toContain(h.TOKEN);
     } finally {
       page.done();

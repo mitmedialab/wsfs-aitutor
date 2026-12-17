@@ -139,8 +139,8 @@ export const formatJudge = (text: string, format: Pick<Format<unknown>, "policy"
        * stranded too), so without this the list stays broken for good.
        */
       if (bare.some((value) => overlaps(stray, value))) return true;
-      const typed = stray.runs[0]?.text ?? "";
-      if (typed.includes('\\"') && /^(?:[^"\\\u0000-\u001f]|\\.)*$/.test(typed)) return true;
+      const strayText = stray.runs[0]?.text ?? "";
+      if (strayText.includes('\\"') && /^(?:[^"\\\u0000-\u001f]|\\.)*$/.test(strayText)) return true;
       return balanced(piecesOf(stray)) && judge.strayed(stray, all);
     },
     extra: () => [

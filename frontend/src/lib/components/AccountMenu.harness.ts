@@ -6,11 +6,11 @@ export { sleep } from "$lib/harness";
 
 /** The menu button (or any button) with this label or text. */
 export const clickable = (panel: HTMLElement, label: string): HTMLElement => {
-  const found = [...panel.querySelectorAll<HTMLElement>("button")].find(
+  const match = [...panel.querySelectorAll<HTMLElement>("button")].find(
     (button) => button.getAttribute("aria-label") === label || text(button) === label,
   );
-  if (!found) throw new Error(`no control named "${label}"`);
-  return found;
+  if (!match) throw new Error(`no control named "${label}"`);
+  return match;
 };
 
 /** The menu, wherever it was portalled to. */
@@ -20,8 +20,8 @@ export const surface = (region: string): HTMLElement | null =>
 export const text = (node: Element) => (node.textContent ?? "").replace(/\s+/g, " ").trim();
 
 export const textIn = (region: string): string => {
-  const found = surface(region);
-  return found ? text(found) : "";
+  const match = surface(region);
+  return match ? text(match) : "";
 };
 
 /** Each link in the region, as `[text, href]`. */
@@ -30,11 +30,11 @@ export const links = (region: string): [string, string | null][] =>
 
 /** The menu item in the region whose text is `label`. */
 export const item = (region: string, label: string): HTMLElement => {
-  const found = [...(surface(region)?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])].find(
+  const match = [...(surface(region)?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])].find(
     (element) => text(element) === label,
   );
-  if (!found) throw new Error(`no menu item "${label}"`);
-  return found;
+  if (!match) throw new Error(`no menu item "${label}"`);
+  return match;
 };
 
 /** A stand-in for signing out that answers `outcome`, and counts its calls. */

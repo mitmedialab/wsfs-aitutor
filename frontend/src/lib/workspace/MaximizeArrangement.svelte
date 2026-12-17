@@ -140,7 +140,7 @@
   test: Test,
 )}
   {@const maximized = h.maximized()}
-  {@const told = h.recording(maximized)}
+  {@const recorder = h.recording(maximized)}
   <div bind:this={pocket.shell}>
     <MaximizeArrangement {maximized} onready={() => (pocket.ready = true)} />
   </div>
@@ -149,11 +149,11 @@
 
     h.doubleClick(pocket.shell);
     expect(maximized.on).toBe(true);
-    expect(told).toEqual([true]);
+    expect(recorder).toEqual([true]);
 
     h.doubleClick(pocket.shell);
     expect(maximized.on).toBe(false);
-    expect(told).toEqual([true, false]);
+    expect(recorder).toEqual([true, false]);
   })}
 {/snippet}
 

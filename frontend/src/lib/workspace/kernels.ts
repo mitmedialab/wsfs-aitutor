@@ -52,12 +52,12 @@ export const kernelPoolFor = (
      * under way, long after the assignment below.
      */
     create: () => {
-      const held: { kernel?: Kernel } = {};
-      held.kernel = new Kernel({
+      const slot: { kernel?: Kernel } = {};
+      slot.kernel = new Kernel({
         fs: fs.readWrite({ ...filesystem(workspace, override), root: ROOT }),
-        input: (prompt) => asking.ask(held.kernel, prompt),
+        input: (prompt) => asking.ask(slot.kernel, prompt),
       });
-      return held.kernel;
+      return slot.kernel;
     },
   });
 
@@ -67,15 +67,15 @@ export const cppRunnerFor = (
   override: FileOverride,
 ): CppRunner => ({
   use: async (use) => {
-    const held: { kernel?: CppKernel } = {};
-    held.kernel = new CppKernel({
+    const slot: { kernel?: CppKernel } = {};
+    slot.kernel = new CppKernel({
       fs: filesystem(workspace, override),
-      input: (prompt) => asking.ask(held.kernel, prompt),
+      input: (prompt) => asking.ask(slot.kernel, prompt),
     });
     try {
-      return await use(held.kernel);
+      return await use(slot.kernel);
     } finally {
-      held.kernel.dispose();
+      slot.kernel.dispose();
     }
   },
 });
@@ -96,7 +96,7 @@ export const runOutOfSight = async (
   const outputs: Output.Specific[] = [];
   const answers = [...inputs];
   let finished = true;
-  const leased = pool.use(async (kernel) => {
+  const lease = pool.use(async (kernel) => {
     asking.by(kernel, async (prompt) => {
       const answer = answers.shift() ?? "";
       outputs.push({ output_type: "stream", name: "stdout", text: prompt + answer } as Output.Specific);
@@ -133,7 +133,7 @@ export const runOutOfSight = async (
   // A kernel that cannot even be had (the runtime still downloading
   // on a slow line) is not waited on for ever either.
   await Promise.race([
-    leased,
+    lease,
     new Promise((done) => setTimeout(() => ((finished = false), done(undefined)), ms * 3)),
   ]);
   return { outputs: [...outputs], finished };

@@ -149,7 +149,7 @@ const isResponse = (message: Node) =>
  * answered.
  */
 export class ChainedTransform {
-  private asked = new Map<string | number, { uri: string; method: string }>();
+  private pendingRequests = new Map<string | number, { uri: string; method: string }>();
 
   constructor(
     private readonly documents: ChainedDocuments,
@@ -163,7 +163,7 @@ export class ChainedTransform {
     if (isSynchronisation(message)) return this.synchronise(message, uri);
     if (this.documents.offset(uri) === undefined) return message;
     if (message.id !== undefined)
-      this.asked.set(message.id, { uri, method: message.method });
+      this.pendingRequests.set(message.id, { uri, method: message.method });
     return { ...message, params: this.shifted(message, uri) };
   };
 
@@ -203,10 +203,10 @@ export class ChainedTransform {
   }
 
   private restoreResult(message: Envelope) {
-    const asked = this.asked.get(message.id);
-    this.asked.delete(message.id);
+    const request = this.pendingRequests.get(message.id);
+    this.pendingRequests.delete(message.id);
     const result = structuredClone(message.result);
-    return restore(this.withoutPrelude(result, asked), asked?.uri, this.documents);
+    return restore(this.withoutPrelude(result, request), request?.uri, this.documents);
   }
 
   /**
@@ -215,10 +215,10 @@ export class ChainedTransform {
    */
   private withoutPrelude(
     result: unknown,
-    asked: { uri: string; method: string } | undefined,
+    request: { uri: string; method: string } | undefined,
   ) {
-    if (asked?.method !== PULL_DIAGNOSTICS || !isObject(result)) return result;
-    const offset = this.documents.offset(asked.uri);
+    if (request?.method !== PULL_DIAGNOSTICS || !isObject(result)) return result;
+    const offset = this.documents.offset(request.uri);
     if (offset === undefined || !Array.isArray(result.items)) return result;
     return {
       ...result,
@@ -230,10 +230,10 @@ export class ChainedTransform {
     const uri = message.params.uri;
     const offset = this.documents.offset(uri);
     if (offset === undefined) return message;
-    const kept = withoutPreludeDiagnostics(
+    const filtered = withoutPreludeDiagnostics(
       structuredClone(message.params),
       offset,
     );
-    return { ...message, params: restore(kept, uri, this.documents) };
+    return { ...message, params: restore(filtered, uri, this.documents) };
   }
 }

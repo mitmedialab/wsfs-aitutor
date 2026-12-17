@@ -65,18 +65,18 @@ const fromOutbox = (entry: Entry): Told | undefined => {
  * in both places.
  */
 export const merged = (
-  queued: Entry[],
+  outboxEntries: Entry[],
   entry: Id,
-  told: Version_[],
+  versions: Version_[],
 ): Told[] => {
-  const answered = new Set<Transaction>(told.map((one) => one.transaction));
-  const mine = queued
-    .filter((held) => (held.request as Submitted).id === entry)
+  const answeredTransactions = new Set<Transaction>(versions.map((one) => one.transaction));
+  const mine = outboxEntries
+    .filter((item) => (item.request as Submitted).id === entry)
     .map(fromOutbox)
     .filter((one): one is Told => one !== undefined)
-    .filter((one) => !answered.has(one.transaction))
+    .filter((one) => !answeredTransactions.has(one.transaction))
     .reverse();
-  return [...mine, ...told.map((one): Told => ({ ...one, size: one.size ?? null }))];
+  return [...mine, ...versions.map((one): Told => ({ ...one, size: one.size ?? null }))];
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────

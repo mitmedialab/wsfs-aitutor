@@ -182,16 +182,16 @@
    * CONTENTS has no shared top and is left alone. (A zip holding only one
    * subfolder is indistinguishable from the first case -- zip its parent.)
    */
-  const relativeToRoot = (picked: Picked[]): Picked[] => {
-    const tops = new Set(picked.map(({ path }) => path.split("/")[0]));
-    const shared = tops.size === 1 && picked.every(({ path }) => path.includes("/"));
-    return shared ? picked.map(({ path, bytes }) => ({ path: withoutTop(path), bytes })) : picked;
+  const relativeToRoot = (pickedFiles: Picked[]): Picked[] => {
+    const tops = new Set(pickedFiles.map(({ path }) => path.split("/")[0]));
+    const shared = tops.size === 1 && pickedFiles.every(({ path }) => path.includes("/"));
+    return shared ? pickedFiles.map(({ path, bytes }) => ({ path: withoutTop(path), bytes })) : pickedFiles;
   };
 
   /** Adds or overwrites by path; text only, since starter files hold text. */
-  const addPicked = (picked: Picked[]) => {
+  const addPicked = (pickedFiles: Picked[]) => {
     const notes: string[] = [];
-    for (const { path, bytes } of picked) {
+    for (const { path, bytes } of pickedFiles) {
       if (JUNK.test(path)) continue;
       let content: string;
       try {
@@ -203,10 +203,10 @@
       const existing = files.find((f) => f.path === path);
       if (existing) existing.content = content;
       else {
-        const added = new StarterFile();
-        added.path = path;
-        added.content = content;
-        files.push(added);
+        const starter = new StarterFile();
+        starter.path = path;
+        starter.content = content;
+        files.push(starter);
       }
     }
     // Added to, not replaced: a folder and then a zip should both be accounted for.
@@ -224,14 +224,14 @@
    */
   const addFromInput = async (event: InputEvent) => {
     const input = event.currentTarget;
-    const picked = await Promise.all(
+    const pickedFiles = await Promise.all(
       [...(input.files ?? [])].map(async (file) => ({
         path: file.webkitRelativePath ? withoutTop(file.webkitRelativePath) : file.name,
         bytes: new Uint8Array(await file.arrayBuffer()),
       }))
     );
     input.value = "";
-    addPicked(picked);
+    addPicked(pickedFiles);
   };
 
   const addFromZip = async (event: InputEvent) => {
@@ -292,7 +292,7 @@
     try {
       // 1. The event itself.
       if (!id) {
-        const created = await request("courseEventCreate", "body", {
+        const courseEvent = await request("courseEventCreate", "body", {
           course_id: courseID,
           name: name.trim(),
           description,
@@ -303,11 +303,11 @@
           // that the existing event should be quietly edited.
           error_on_duplicate: true,
         });
-        id = created.id;
-        currentSlug = created.slug ?? "";
+        id = courseEvent.id;
+        currentSlug = courseEvent.slug ?? "";
         savedDescription = description;
         // As the server read it: a time the clocks skip comes back moved.
-        release = { local: created.release_local, zone: created.time_zone };
+        release = { local: courseEvent.release_local, zone: courseEvent.time_zone };
         savedRelease = releaseKey(release);
         record({
           label: "Create course event",
@@ -320,14 +320,14 @@
 
       // 2. When it opens to students.
       if (releaseKey(release) !== savedRelease) {
-        const stored = await request("courseEventReleaseSet", "body", {
+        const answer = await request("courseEventReleaseSet", "body", {
           course_event_id: eventId,
           release_local: release.local,
           time_zone: release.zone,
         });
-        release = { local: stored.release_local, zone: stored.time_zone };
+        release = { local: answer.release_local, zone: answer.time_zone };
         savedRelease = releaseKey(release);
-        record({ label: "Set release", status: "ok", detail: `${stored.release_local} ${stored.time_zone}` });
+        record({ label: "Set release", status: "ok", detail: `${answer.release_local} ${answer.time_zone}` });
       } else record({
           label: "Set release",
           status: "skipped",
@@ -335,14 +335,14 @@
         });
 
       // 3. Slug -- left blank keeps whatever the event already has.
-      const wanted = slug.trim();
-      if (wanted && wanted !== currentSlug) {
+      const trimmedSlug = slug.trim();
+      if (trimmedSlug && trimmedSlug !== currentSlug) {
         await request("courseEventSlugSet", "query", {
           courseEventId: eventId,
-          slug: wanted,
+          slug: trimmedSlug,
         });
-        currentSlug = wanted;
-        record({ label: "Set slug", status: "ok", detail: wanted });
+        currentSlug = trimmedSlug;
+        record({ label: "Set slug", status: "ok", detail: trimmedSlug });
       } else
         record({ label: "Set slug", status: "skipped", detail: `unchanged (${currentSlug || "none"})` });
 

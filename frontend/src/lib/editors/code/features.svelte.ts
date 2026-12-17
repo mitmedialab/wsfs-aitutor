@@ -14,9 +14,9 @@ const KEY = "wsfs:editor:language-features";
 
 const stored = (): boolean | undefined => {
   try {
-    const held = globalThis.localStorage?.getItem(KEY);
-    if (held === null || held === undefined) return undefined;
-    return held === "true";
+    const storedValue = globalThis.localStorage?.getItem(KEY);
+    if (storedValue === null || storedValue === undefined) return undefined;
+    return storedValue === "true";
   } catch {
     return undefined;
   }

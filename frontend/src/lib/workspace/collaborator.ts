@@ -60,9 +60,9 @@ export const copyName = (entry: string) =>
  * is typed, and outlives the tab that typed it.
  */
 export const persisting: Persist = (entry, doc) => {
-  const kept = new IndexeddbPersistence(copyName(entry), doc);
+  const persistence = new IndexeddbPersistence(copyName(entry), doc);
   return {
-    loaded: kept.whenSynced.then(() => undefined),
+    loaded: persistence.whenSynced.then(() => undefined),
     stop: async () => {
       /**
        * The flush is best effort, and it has to be: a store that is already
@@ -71,12 +71,12 @@ export const persisting: Persist = (entry, doc) => {
        * `persisting.StoppedTwice`, and `Rooms.OneBrokenFlush`.
        */
       try {
-        await storeState(kept, true);
+        await storeState(persistence, true);
       } catch {
         /** Nothing to do about it, and nothing worth stopping for. */
       }
       try {
-        await kept.destroy();
+        await persistence.destroy();
       } catch {
         /** Already gone, which is where this was trying to get to. */
       }

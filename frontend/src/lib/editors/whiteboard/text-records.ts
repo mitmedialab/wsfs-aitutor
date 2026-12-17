@@ -260,7 +260,7 @@ export class TextRecords<T extends Recordlike> {
     const { text } = look;
     const byKey = new Map(records.entries.map((entry) => [entry.key, entry]));
     const edits: Edit[] = [];
-    const refused: string[] = [];
+    const refusals: string[] = [];
     /** What each record now is, and the text it now has -- or undefined, gone. */
     const written = new Map<string, { record: T; raw: string } | undefined>();
     const removing = new Set<string>();
@@ -271,7 +271,7 @@ export class TextRecords<T extends Recordlike> {
         written.set(id, undefined);
         continue;
       }
-      if (!records.sound) refused.push(id);
+      if (!records.sound) refusals.push(id);
       else {
         removing.add(id);
         written.set(id, undefined);
@@ -282,7 +282,7 @@ export class TextRecords<T extends Recordlike> {
       const entry = byKey.get(id);
       if (entry === undefined) {
         if (!records.sound) {
-          refused.push(id);
+          refusals.push(id);
           continue;
         }
         adding.push({ key: id, json });
@@ -291,7 +291,7 @@ export class TextRecords<T extends Recordlike> {
         // Held: somebody is part-way through typing it, and it is theirs until it parses.
         const raw = text.slice(entry.value.offset, end(entry.value));
         if (!entry.intact || (this.#raw.get(id) !== raw && !parsesAs(id, raw))) {
-          refused.push(id);
+          refusals.push(id);
           continue;
         }
         /**
@@ -303,9 +303,9 @@ export class TextRecords<T extends Recordlike> {
          * onto theirs (`mergedOnto`), and the read still to come tells
          * whoever asked what the record became.
          */
-        const known = this.#raw.get(id);
-        if (known !== undefined && known !== raw) {
-          const merged = mergedOnto(JSON.parse(known), JSON.parse(json), JSON.parse(raw));
+        const previousRaw = this.#raw.get(id);
+        if (previousRaw !== undefined && previousRaw !== raw) {
+          const merged = mergedOnto(JSON.parse(previousRaw), JSON.parse(json), JSON.parse(raw));
           const changed = this.#changes(text, entry.value, JSON.stringify(merged));
           edits.push(...changed.edits);
           written.set(id, { record: JSON.parse(json) as T, raw: json });
@@ -353,7 +353,7 @@ export class TextRecords<T extends Recordlike> {
         this.#raw.set(id, now.raw);
       }
     }
-    return { refused };
+    return { refused: refusals };
   }
 
   /** Read what has changed now, rather than when the schedule says. */
@@ -437,14 +437,14 @@ export class TextRecords<T extends Recordlike> {
   #read(look: Look): Change<T> {
     const put: T[] = [];
     const removed: string[] = [];
-    const held: string[] = [];
+    const heldIds: string[] = [];
     const records = look.shape?.records;
     if (look.status === "board" && records) {
-      const seen = new Set<string>();
+      const seenIds = new Set<string>();
       for (const entry of records.entries) {
-        seen.add(entry.key);
+        seenIds.add(entry.key);
         if (!entry.intact) {
-          held.push(entry.key);
+          heldIds.push(entry.key);
           continue;
         }
         const raw = look.text.slice(entry.value.offset, end(entry.value));
@@ -453,11 +453,11 @@ export class TextRecords<T extends Recordlike> {
         try {
           value = JSON.parse(raw);
         } catch {
-          held.push(entry.key);
+          heldIds.push(entry.key);
           continue;
         }
         if (!isRecordFor(entry.key, value)) {
-          held.push(entry.key);
+          heldIds.push(entry.key);
           continue;
         }
         this.#raw.set(entry.key, raw);
@@ -468,21 +468,21 @@ export class TextRecords<T extends Recordlike> {
       }
       if (records.sound)
         for (const id of [...this.#current.keys()])
-          if (!seen.has(id)) {
+          if (!seenIds.has(id)) {
             this.#current.delete(id);
             this.#raw.delete(id);
             removed.push(id);
           }
     }
-    this.#announce(look, held);
+    this.#announce(look, heldIds);
     return { put, removed };
   }
 
-  #announce(look: Look, held: string[]) {
+  #announce(look: Look, heldIds: string[]) {
     const problems: Problem[] = [...(look.projection?.problems ?? look.shape?.problems ?? [])];
-    if (problems.length === 0 && held.length > 0) {
+    if (problems.length === 0 && heldIds.length > 0) {
       // One held record's own problems, to say where to look.
-      const entry = look.shape?.records?.entries.find((one) => one.key === held[0]);
+      const entry = look.shape?.records?.entries.find((one) => one.key === heldIds[0]);
       if (entry) {
         const before = look.text.slice(0, entry.value.offset).split("\n").length - 1;
         const slice = look.text.slice(entry.value.offset, end(entry.value));
@@ -494,7 +494,7 @@ export class TextRecords<T extends Recordlike> {
         );
       }
     }
-    const next: Reading = { status: look.status, problems, held };
+    const next: Reading = { status: look.status, problems, held: heldIds };
     const before = this.#reading;
     this.#reading = next;
     if (

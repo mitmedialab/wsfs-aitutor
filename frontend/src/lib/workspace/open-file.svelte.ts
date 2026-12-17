@@ -308,9 +308,9 @@ export class SharedTextFile {
    */
   #carryInWhatWasTypedWhileOpening(room: Room) {
     if (!this.dirty) return;
-    const typed = this.editor?.getModel()?.getValue();
-    if (typed === undefined) return;
-    carryIn(room.text, this.#openedOn ?? this.initialContent, typed);
+    const editorText = this.editor?.getModel()?.getValue();
+    if (editorText === undefined) return;
+    carryIn(room.text, this.#openedOn ?? this.initialContent, editorText);
   }
 
   /**
@@ -364,11 +364,11 @@ export class SharedTextFile {
    * Stores a version now, and stops being dirty.
    */
   store(): Promise<Written> {
-    const sent = this.send();
-    if (sent.held) return Promise.resolve(sent);
-    return sent.settled.then((answer) => ({
+    const sending = this.send();
+    if (sending.held) return Promise.resolve(sending);
+    return sending.settled.then((answer) => ({
       held: false as const,
-      transaction: sent.transaction,
+      transaction: sending.transaction,
       rejected: answer.rejected,
     }));
   }
@@ -382,7 +382,7 @@ export class SharedTextFile {
   send(): Sending {
     const { id, file } = this;
     const room = this.shared;
-    const sent: Sending =
+    const sending: Sending =
       room === undefined
         ? {
             held: true,
@@ -394,11 +394,11 @@ export class SharedTextFile {
     /**
      * Cleared once the text has left this machine, whichever way it left.
      */
-    if (!sent.held || sent.draft !== null) {
+    if (!sending.held || sending.draft !== null) {
       typingDebouncer.clear(id);
       this.dirty = false;
     }
-    return sent;
+    return sending;
   }
 
   /** The transaction a snapshot can name for this file, if there is one. */
@@ -408,8 +408,8 @@ export class SharedTextFile {
    * Undefined only when there was no text to put anywhere.
    */
   storing(): string | undefined {
-    const sent = this.send();
-    return sent.held ? (sent.draft ?? undefined) : sent.transaction;
+    const sending = this.send();
+    return sending.held ? (sending.draft ?? undefined) : sending.transaction;
   }
 
   /**
@@ -470,9 +470,9 @@ export class SharedTextFile {
   keepWhatWasTyped() {
     if (!this.dirty) return;
     if (this.shared !== undefined) return void this.store();
-    const typed = this.editor?.getModel()?.getValue();
-    if (typed === undefined || typed === this.initialContent) return;
-    void this.workspace.shares(this.id, typed).settled.catch(() => undefined);
+    const editorText = this.editor?.getModel()?.getValue();
+    if (editorText === undefined || editorText === this.initialContent) return;
+    void this.workspace.shares(this.id, editorText).settled.catch(() => undefined);
     /**
      * No longer holding anything nobody else has. The transaction is in the
      * outbox, which is a better place than this model -- and saying so

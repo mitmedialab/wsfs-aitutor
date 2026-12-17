@@ -72,27 +72,27 @@
    * you find out whether this is the version you meant.
    */
   let showing = $state<string | undefined>(undefined);
-  let said = $state<string | undefined>(undefined);
+  let versionText = $state<string | undefined>(undefined);
   let reading_version = $state(false);
 
   const look = async (version: Told) => {
     if (showing === version.transaction) {
       /** Clicking the open one closes it: the list is the thing being used. */
       showing = undefined;
-      said = undefined;
+      versionText = undefined;
       return;
     }
     showing = version.transaction;
-    said = undefined;
+    versionText = undefined;
     reading_version = true;
     try {
-      const held = await workspace.at(entry, version.transaction);
-      said =
-        held.kind === "text"
-          ? held.text
-          : `${held.mime} — ${held.bytes.byteLength} bytes, which cannot be shown here.`;
+      const payload = await workspace.at(entry, version.transaction);
+      versionText =
+        payload.kind === "text"
+          ? payload.text
+          : `${payload.mime} — ${payload.bytes.byteLength} bytes, which cannot be shown here.`;
     } catch (reason) {
-      said = reason instanceof Error ? reason.message : String(reason);
+      versionText = reason instanceof Error ? reason.message : String(reason);
     } finally {
       reading_version = false;
     }
@@ -113,10 +113,10 @@
     failure = undefined;
     try {
       const before = again ? (oldest() ?? undefined) : undefined;
-      const found = await workspace.history(entry, { before, limit: PAGE });
-      versions = again ? [...versions, ...found.versions] : found.versions;
-      more = found.more;
-      told = found.told;
+      const page = await workspace.history(entry, { before, limit: PAGE });
+      versions = again ? [...versions, ...page.versions] : page.versions;
+      more = page.more;
+      told = page.told;
     } catch (reason) {
       failure = reason instanceof Error ? reason.message : String(reason);
     } finally {
@@ -172,7 +172,7 @@
       : new Date(one.at.accepted).toUTCString().slice(0, 22);
   };
 
-  const says: Record<Told["standing"], string> = {
+  const standingLabels: Record<Told["standing"], string> = {
     queued: "not sent yet",
     applied: "saved",
     draft: "kept here",
@@ -189,12 +189,12 @@
   /** Sentinel at the end of the list: seeing it is asking for the next page. */
   let sentinel = $state<HTMLElement | undefined>(undefined);
   $effect(() => {
-    const held = sentinel;
-    if (held === undefined || held === null || !more) return;
+    const element = sentinel;
+    if (element === undefined || element === null || !more) return;
     const watching = new IntersectionObserver((entries) => {
       if (entries.some((one) => one.isIntersecting)) void read(true);
     });
-    watching.observe(held);
+    watching.observe(element);
     return () => watching.disconnect();
   });
 </script>
@@ -255,7 +255,7 @@
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2">
                 <Badge variant={tone(version.standing)} class="shrink-0">
-                  {says[version.standing]}
+                  {standingLabels[version.standing]}
                 </Badge>
                 <span class="text-muted-foreground truncate text-xs">
                   {when(version)}
@@ -299,7 +299,7 @@
                 <p class="text-muted-foreground text-xs">Reading…</p>
               {:else}
                 <pre
-                  class="bg-muted/60 max-h-56 overflow-auto rounded-md p-3 font-mono text-[0.72rem] leading-relaxed whitespace-pre-wrap">{said}</pre>
+                  class="bg-muted/60 max-h-56 overflow-auto rounded-md p-3 font-mono text-[0.72rem] leading-relaxed whitespace-pre-wrap">{versionText}</pre>
               {/if}
             </div>
           {/if}

@@ -43,7 +43,7 @@
   let { entry, path, text, awareness, wrote, readonly = false, assets, user, reveal }: Props = $props();
 
   let host: HTMLDivElement;
-  let failed = $state<string>();
+  let failure = $state<string>();
   let reading = $state<Reading>();
   let mounted: { update: (changed: { awareness?: Awareness }) => void; unmount: () => void } | undefined;
 
@@ -92,7 +92,7 @@
           records.destroy();
         };
       } catch (reason) {
-        failed = String(reason);
+        failure = String(reason);
       }
     })();
     return () => {
@@ -144,8 +144,8 @@
     onpointerdowncapture={() => boards.touched(entry)}
   ></div>
 </div>
-{#if failed}
-  <p class="text-destructive p-4 text-sm">The board could not open: {failed}</p>
+{#if failure}
+  <p class="text-destructive p-4 text-sm">The board could not open: {failure}</p>
 {/if}
 
 <style>

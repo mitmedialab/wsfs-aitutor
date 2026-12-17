@@ -61,10 +61,10 @@
 
   /** This browser's zones, with UTC and `also` added when missing, in order. */
   const zonesWith = (also: string): string[] => {
-    const known = new Set(Intl.supportedValuesOf("timeZone"));
-    known.add("UTC");
-    if (also) known.add(also);
-    return [...known].sort();
+    const knownZones = new Set(Intl.supportedValuesOf("timeZone"));
+    knownZones.add("UTC");
+    if (also) knownZones.add(also);
+    return [...knownZones].sort();
   };
 </script>
 
@@ -95,34 +95,34 @@
    * The server's reading of a wall clock (`asked`) in a zone, or why it
    * refused: the last one answered, which may trail the fields by a request.
    */
-  let shown = $state<{ release: Release; asked: string } | { refusal: string } | undefined>();
+  let reading = $state<{ release: Release; asked: string } | { refusal: string } | undefined>();
 
   const detail = (e: any): string =>
     typeof e?.body?.detail === "string" ? e.body.detail : (e?.message ?? String(e));
 
   /** A counter, so a slow answer for an earlier value never lands on a later one. */
-  let asked = 0;
+  let requestSeq = 0;
   $effect(() => {
     const [releaseLocal, timeZone] = [local, zone];
-    const mine = ++asked;
+    const mine = ++requestSeq;
     request("releasePreview", "query", { releaseLocal, timeZone }).then(
-      (release) => mine === asked && (shown = { release, asked: releaseLocal }),
-      (e) => mine === asked && (shown = { refusal: detail(e) }),
+      (release) => mine === requestSeq && (reading = { release, asked: releaseLocal }),
+      (e) => mine === requestSeq && (reading = { refusal: detail(e) }),
     );
   });
 
   const preview = $derived.by(() => {
-    if (!shown) return "";
-    if ("refusal" in shown) return shown.refusal;
-    const { released_at, time_zone, release_local } = shown.release;
+    if (!reading) return "";
+    if ("refusal" in reading) return reading.refusal;
+    const { released_at, time_zone, release_local } = reading.release;
     const there = shownAt(released_at, time_zone);
-    const moved =
-      release_local.slice(0, 16) !== shown.asked.slice(0, 16)
-        ? ` (${shown.asked.slice(11, 16)} doesn't happen that day there: the clocks go forward)`
+    const shiftNote =
+      release_local.slice(0, 16) !== reading.asked.slice(0, 16)
+        ? ` (${reading.asked.slice(11, 16)} doesn't happen that day there: the clocks go forward)`
         : "";
     const open = Date.parse(released_at) <= Date.now() ? " Students may open it now." : "";
     const yours = here === time_zone ? ", your time" : `, ${shownAt(released_at, here)} here`;
-    return `Opens ${there}${moved}${yours}.${open}`;
+    return `Opens ${there}${shiftNote}${yours}.${open}`;
   });
 </script>
 
@@ -158,8 +158,8 @@
   </div>
   <span
     class="text-xs"
-    class:opacity-60={!shown || "release" in shown}
-    class:text-error={shown && "refusal" in shown}
+    class:opacity-60={!reading || "release" in reading}
+    class:text-error={reading && "refusal" in reading}
     data-region="release-preview">{preview}</span
   >
 </div>

@@ -127,10 +127,10 @@ export const pump = (wiring: Wiring): Pump => {
   const { queue, bytes } = wiring;
 
   /** Answers owed to callers, by the transaction they are about. */
-  const owed = new Map<Transaction, (answer: Response) => void>();
-  const failed = new Map<Transaction, (error: unknown) => void>();
+  const resolvers = new Map<Transaction, (answer: Response) => void>();
+  const rejecters = new Map<Transaction, (error: unknown) => void>();
   /** Sent and still unanswered, or answered and not yet off the queue. */
-  const sent = new Set<Transaction>();
+  const inFlight = new Set<Transaction>();
   /**
    * What THIS page queued. A page that loads picks up every row queued on the
    * workspace -- which is how a tab that died gets its work replayed -- and
@@ -149,7 +149,7 @@ export const pump = (wiring: Wiring): Pump => {
    * transaction as a version -- presenting it would be presenting a token
    * nobody has heard of.
    */
-  const accepted = new Set<Transaction>();
+  const acceptedTransactions = new Set<Transaction>();
   const draining = new Set<Id>();
 
   /**
@@ -173,14 +173,14 @@ export const pump = (wiring: Wiring): Pump => {
 
   const retryLater = (entry: Id) => {
     if (stopped) return;
-    const held = retries.get(entry) ?? { delay: backoff.minMs };
-    retries.set(entry, held);
-    if (held.timer !== undefined) return;
-    held.timer = setTimeout(() => {
-      held.timer = undefined;
-      held.delay = Math.min(held.delay * 2, backoff.maxMs);
+    const retry = retries.get(entry) ?? { delay: backoff.minMs };
+    retries.set(entry, retry);
+    if (retry.timer !== undefined) return;
+    retry.timer = setTimeout(() => {
+      retry.timer = undefined;
+      retry.delay = Math.min(retry.delay * 2, backoff.maxMs);
       void drain(entry);
-    }, jittered(held.delay));
+    }, jittered(retry.delay));
   };
 
   const answeredFor = (entry: Id) => {
@@ -216,12 +216,12 @@ export const pump = (wiring: Wiring): Pump => {
    * remember to tell this file that an eviction happened.
    */
   const tidy = () => {
-    const queued = new Set(
+    const queuedTransactions = new Set(
       queue.entries().map(({ request }) => request.transaction),
     );
-    for (const set of [sent, accepted])
+    for (const set of [inFlight, acceptedTransactions])
       for (const transaction of [...set])
-        if (!queued.has(transaction)) set.delete(transaction);
+        if (!queuedTransactions.has(transaction)) set.delete(transaction);
   };
 
   const released = (digests: Digest[]) => {
@@ -237,14 +237,14 @@ export const pump = (wiring: Wiring): Pump => {
     entry: Id,
     payload: string | Uint8Array,
   ): Promise<{
-    held: string | Uint8Array;
+    body: string | Uint8Array;
     content: Digest;
     basis?: Transaction;
   }> => {
     const chain = queue.chain(entry);
     const tail = chain[chain.length - 1];
     const whole = async () => ({
-      held: payload,
+      body: payload,
       content: await digestOf(payload),
     });
     if (
@@ -279,7 +279,7 @@ export const pump = (wiring: Wiring): Pump => {
     return delta.length >= payload.length
       ? whole()
       : {
-          held: delta,
+          body: delta,
           content: await digestOf(delta),
           basis: tail.request.transaction,
         };
@@ -305,7 +305,7 @@ export const pump = (wiring: Wiring): Pump => {
     payload: string | Uint8Array,
   ): Promise<void> => {
     for (;;) {
-      const { held, content, basis } = await staged(entry, payload);
+      const { body, content, basis } = await staged(entry, payload);
       if (basis !== undefined && queue.find(basis) === undefined) continue;
       /**
        * Row first, bytes second, and no `await` between the check and the
@@ -320,16 +320,16 @@ export const pump = (wiring: Wiring): Pump => {
        * of the page. Saying "the work is gone" is not the same as being right
        * to leave a poisoned tail behind, so the row comes back with it.
        */
-      const captured = queue.capture(
+      const queuedEntry = queue.capture(
         { ...request, offset: offset() },
         content,
         basis,
       );
-      ours.add(captured.request.transaction);
+      ours.add(queuedEntry.request.transaction);
       try {
-        await bytes.put(held, content);
+        await bytes.put(body, content);
       } catch (reason) {
-        released(queue.evict([captured.request.transaction]));
+        released(queue.evict([queuedEntry.request.transaction]));
         throw reason;
       }
       return;
@@ -388,7 +388,7 @@ export const pump = (wiring: Wiring): Pump => {
      * is bringing it into existence.
      */
     const against =
-      ahead !== undefined && accepted.has(ahead.request.transaction)
+      ahead !== undefined && acceptedTransactions.has(ahead.request.transaction)
         ? ahead.request.transaction
         : (wiring.token(request.id) ?? request.content_version);
 
@@ -430,19 +430,19 @@ export const pump = (wiring: Wiring): Pump => {
         tidy();
         const chain = queue.chain(entry);
         const at = chain.findIndex(
-          (item) => !sent.has(item.request.transaction),
+          (item) => !inFlight.has(item.request.transaction),
         );
         if (at < 0) return;
 
         const item = chain[at]!;
         const transaction = item.request.transaction;
-        sent.add(transaction);
+        inFlight.add(transaction);
 
         const abandoned = (error: unknown) => {
-          sent.delete(transaction);
-          failed.get(transaction)?.(error);
-          owed.delete(transaction);
-          failed.delete(transaction);
+          inFlight.delete(transaction);
+          rejecters.get(transaction)?.(error);
+          resolvers.delete(transaction);
+          rejecters.delete(transaction);
         };
 
         let outgoing: Submitted;
@@ -498,9 +498,9 @@ export const pump = (wiring: Wiring): Pump => {
         }
         answeredFor(entry);
 
-        owed.get(transaction)?.(answer);
-        owed.delete(transaction);
-        failed.delete(transaction);
+        resolvers.get(transaction)?.(answer);
+        resolvers.delete(transaction);
+        rejecters.delete(transaction);
 
         if (kept(answer)) {
           /**
@@ -513,7 +513,7 @@ export const pump = (wiring: Wiring): Pump => {
         }
 
         if (!answer.rejected) {
-          accepted.add(transaction);
+          acceptedTransactions.add(transaction);
           continue;
         }
 
@@ -541,9 +541,9 @@ export const pump = (wiring: Wiring): Pump => {
     },
 
     write: (entry, request, payload, mime) => {
-      const answered = new Promise<Response>((settle, broke) => {
-        owed.set(request.transaction, settle);
-        failed.set(request.transaction, broke);
+      const answer = new Promise<Response>((settle, broke) => {
+        resolvers.set(request.transaction, settle);
+        rejecters.set(request.transaction, broke);
       });
       /**
        * Registered before anything is awaited, and the place in the queue is
@@ -562,12 +562,12 @@ export const pump = (wiring: Wiring): Pump => {
            * bytes it named could not be stored and `chainedIn` took the row
            * back with them -- so there is nothing here to undo, only to say.
            */
-          failed.get(request.transaction)?.(error);
-          owed.delete(request.transaction);
-          failed.delete(request.transaction);
+          rejecters.get(request.transaction)?.(error);
+          resolvers.delete(request.transaction);
+          rejecters.delete(request.transaction);
         }
       });
-      return answered;
+      return answer;
     },
   };
 };

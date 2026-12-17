@@ -41,13 +41,13 @@ export class Thinking {
    * what a model with nothing to choose between looks like. Either way the
    * control draws nothing, rather than a dead one.
    */
-  offered = $state<Level[]>([]);
+  levels = $state<Level[]>([]);
 
   /** What the next question will be asked at, or nothing while unknown. */
   level = $state<Level | undefined>(undefined);
 
-  constructor(offered: readonly string[] = []) {
-    this.told(offered);
+  constructor(names: readonly string[] = []) {
+    this.told(names);
   }
 
   /**
@@ -63,9 +63,9 @@ export class Thinking {
    * The chosen level is kept if it is still offered, and is otherwise the
    * least one offered. See the tests under `Thinking` below.
    */
-  told(offered: readonly string[]) {
-    const levels = THINKING.filter((one) => offered.includes(one));
-    this.offered = levels;
+  told(names: readonly string[]) {
+    const levels = THINKING.filter((one) => names.includes(one));
+    this.levels = levels;
     // Somebody who chose `high` is not dropped to the default because the
     // list was set again with `high` still in it.
     this.level =
@@ -76,21 +76,21 @@ export class Thinking {
 
   /** Whether there is anything to choose between. Drives whether it is drawn. */
   get choosable(): boolean {
-    return this.offered.length > 1;
+    return this.levels.length > 1;
   }
 
   /**
-   * Where the chosen level sits along `offered` -- what a slider is set to.
+   * Where the chosen level sits along `levels` -- what a slider is set to.
    * Set past either end, it holds the level at that end.
    */
   get at(): number {
-    const found = this.level === undefined ? -1 : this.offered.indexOf(this.level);
-    return found < 0 ? 0 : found;
+    const position = this.level === undefined ? -1 : this.levels.indexOf(this.level);
+    return position < 0 ? 0 : position;
   }
 
   set at(index: number) {
-    const held = this.offered[Math.min(this.offered.length - 1, Math.max(0, index))];
-    if (held !== undefined) this.level = held;
+    const level = this.levels[Math.min(this.levels.length - 1, Math.max(0, index))];
+    if (level !== undefined) this.level = level;
   }
 }
 

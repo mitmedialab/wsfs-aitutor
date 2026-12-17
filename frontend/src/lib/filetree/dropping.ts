@@ -89,11 +89,11 @@ const refused = (
   operations: readonly Move[],
   taken: (name: string) => boolean,
 ): string | null => {
-  const wanted = new Set<string>();
+  const targetNames = new Set<string>();
   for (const operation of operations) {
     const name = operation.to.endsWith("/") ? operation.to.slice(0, -1) : operation.to;
-    if (wanted.has(name) || taken(name)) return operation.to;
-    wanted.add(name);
+    if (targetNames.has(name) || taken(name)) return operation.to;
+    targetNames.add(name);
   }
   return null;
 };

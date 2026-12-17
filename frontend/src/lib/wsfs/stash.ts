@@ -86,10 +86,10 @@ export const forget = (workspace: Id, entry: Id): void => {
  * open the workspace over it would turn a lost paragraph into a lost session.
  */
 export const stashed = (workspace: Id): Stashed[] => {
-  const held = store();
-  if (!held) return [];
+  const storage = store();
+  if (!storage) return [];
   const prefix = `${PREFIX}${workspace}:`;
-  const found: Stashed[] = [];
+  const stashes: Stashed[] = [];
   try {
     /**
      * THE KEYS FIRST, IN FULL, and only then the reading.
@@ -101,27 +101,27 @@ export const stashed = (workspace: Id): Stashed[] => {
      * be tidying up after a bad one.
      */
     const keys: string[] = [];
-    for (let at = 0; at < held.length; at += 1) {
-      const key = held.key(at);
+    for (let at = 0; at < storage.length; at += 1) {
+      const key = storage.key(at);
       if (key !== null && key.startsWith(prefix)) keys.push(key);
     }
 
     for (const key of keys) {
-      const raw = held.getItem(key);
+      const raw = storage.getItem(key);
       if (raw === null) continue;
       try {
         const one = JSON.parse(raw) as Stashed;
         if (typeof one?.entry === "string" && typeof one?.text === "string")
-          found.push(one);
-        else held.removeItem(key);
+          stashes.push(one);
+        else storage.removeItem(key);
       } catch {
-        held.removeItem(key);
+        storage.removeItem(key);
       }
     }
   } catch {
-    return found;
+    return stashes;
   }
-  return found.sort((left, right) => (right.at ?? 0) - (left.at ?? 0));
+  return stashes.sort((left, right) => (right.at ?? 0) - (left.at ?? 0));
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────

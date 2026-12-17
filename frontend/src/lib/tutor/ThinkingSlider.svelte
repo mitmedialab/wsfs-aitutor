@@ -26,7 +26,7 @@
   named none at all, gets no control rather than a dead one.
 -->
 <script lang="ts">
-  import { SAYS } from "../wsfs/contract";
+  import { THINKING_LABELS } from "../wsfs/contract";
   import type { Thinking } from "./thinking.svelte";
 
   let {
@@ -36,13 +36,13 @@
     thinking: Thinking;
   } = $props();
 
-  const says = $derived(
-    thinking.level === undefined ? undefined : SAYS[thinking.level],
+  const description = $derived(
+    thinking.level === undefined ? undefined : THINKING_LABELS[thinking.level],
   );
   const title = $derived(
-    says === undefined
+    description === undefined
       ? "How hard the tutor thinks before answering"
-      : `Thinking level: ${says.label} — ${says.hint.toLowerCase()}.` +
+      : `Thinking level: ${description.label} — ${description.hint.toLowerCase()}.` +
         " More thinking means slower replies, often better ones.",
   );
 </script>
@@ -70,7 +70,7 @@
         class="text-foreground min-w-0 truncate font-medium text-(length:--text-2xs)"
         data-region="thinking-level"
       >
-        {says?.label ?? ""}
+        {description?.label ?? ""}
       </span>
     </div>
 
@@ -79,12 +79,12 @@
       class="accent-primary h-4 w-full cursor-pointer bg-transparent"
       data-region="thinking-slider"
       min="0"
-      max={thinking.offered.length - 1}
+      max={thinking.levels.length - 1}
       step="1"
       value={thinking.at}
       {title}
       aria-labelledby="thinking-label"
-      aria-valuetext={says?.label ?? ""}
+      aria-valuetext={description?.label ?? ""}
       oninput={(event) => (thinking.at = Number(event.currentTarget.value))}
     />
 

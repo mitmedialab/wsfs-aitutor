@@ -256,17 +256,17 @@ export const builtOn = (text: Y.Text, runs: Run[]): Edit[] => {
     all.push({ item, offset });
     if (!item.deleted) offset += item.length;
   }
-  const taken = new Set<{ item: Item; offset: number }>();
+  const takenItems = new Set<{ item: Item; offset: number }>();
   for (let grew = true; grew;) {
     grew = false;
     for (const one of all) {
-      if (taken.has(one) || !inside(typedAfter(text, one.item))) continue;
-      taken.add(one);
+      if (takenItems.has(one) || !inside(typedAfter(text, one.item))) continue;
+      takenItems.add(one);
       add(one.item.id.client, one.item.id.clock, one.item.length);
       grew = true;
     }
   }
-  return [...taken]
+  return [...takenItems]
     .filter(({ item }) => !item.deleted)
     .map(({ item, offset }) => ({ offset, length: item.length, content: "" }));
 };
@@ -289,7 +289,7 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
   type Placed = { item: Item; offset: number; right: string };
   /** A character that starts somebody's insertion: an item, from character `from` on. */
   type Member = { placed: Placed; from: number };
-  const placed: Placed[] = [];
+  const placements: Placed[] = [];
   const after = new Map<string, Placed[]>();
   const placedOf = new Map<Item, Placed>();
 
@@ -301,7 +301,7 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
   ) {
     if (!counts(item)) continue;
     const one = { item, offset, right: key(item.rightOrigin, "end") };
-    placed.push(one);
+    placements.push(one);
     if (item.origin !== null) {
       const followers = after.get(key(item.origin, "")) ?? [];
       followers.push(one);
@@ -324,7 +324,7 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
     group.push(member);
     byGap.set(gap, group);
   };
-  for (const one of placed) {
+  for (const one of placements) {
     const { origin } = one.item;
     const gap = `${key(origin, "start")}|${one.right}`;
     join(gap, { placed: one, from: 0 });
@@ -420,7 +420,7 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
  */
 export const forksIn = (text: Y.Text): Conflict[] => {
   type Placed = { item: Item; offset: number };
-  const placed: Placed[] = [];
+  const placements: Placed[] = [];
   const placedOf = new Map<Item, Placed>();
   const after = new Map<string, Placed[]>();
   let offset = 0;
@@ -431,7 +431,7 @@ export const forksIn = (text: Y.Text): Conflict[] => {
   ) {
     if (!counts(item)) continue;
     const one = { item, offset };
-    placed.push(one);
+    placements.push(one);
     placedOf.set(item, one);
     if (item.origin !== null) {
       const list = after.get(key(item.origin, "")) ?? [];
@@ -475,7 +475,7 @@ export const forksIn = (text: Y.Text): Conflict[] => {
       (one) => id.clock >= one.clock && id.clock < one.clock + one.length,
     );
 
-  const found: Conflict[] = [];
+  const conflicts: Conflict[] = [];
   for (const [origin, group] of after) {
     // First characters of insertions only: a continuation is part of the run before it.
     const starts = group.filter(
@@ -529,20 +529,20 @@ export const forksIn = (text: Y.Text): Conflict[] => {
         run.pieces.map((piece) => piece.offset + piece.length),
       );
       const start = Math.min(...starts);
-      found.push({
+      conflicts.push({
         offset: start,
         length: Math.max(...ends) - start,
         runs: together,
       });
     }
   }
-  return found.sort((a, b) => a.offset - b.offset);
+  return conflicts.sort((a, b) => a.offset - b.offset);
 };
 
 /** The edits that settle `conflict` by keeping one person's run and dropping the others'. */
-export const keeping = (conflict: Conflict, kept: Run): Edit[] =>
+export const keeping = (conflict: Conflict, keptRun: Run): Edit[] =>
   conflict.runs
-    .filter((run) => run !== kept)
+    .filter((run) => run !== keptRun)
     .flatMap((run) =>
       run.pieces.map(({ offset, length }) => ({ offset, length, content: "" })),
     );
@@ -609,7 +609,7 @@ export const seamsIn = (
           item.id.clock === items[n - 1].id.clock + items[n - 1].length),
     );
 
-  const found: Conflict[] = [];
+  const conflicts: Conflict[] = [];
   const whole = text.toString();
   for (const token of tokens) {
     const end = token.offset + token.length;
@@ -668,7 +668,7 @@ export const seamsIn = (
         !NUMBER.test(whole.slice(seam, end))
       )
         continue;
-      found.push({
+      conflicts.push({
         offset: token.offset,
         length: token.length,
         runs: [
@@ -689,7 +689,7 @@ export const seamsIn = (
       break;
     }
   }
-  return found;
+  return conflicts;
 };
 
 /**
@@ -727,7 +727,7 @@ export const strandedIn = (text: Y.Text): Conflict[] => {
   )
     if (counts(item)) items.push(item);
   const isDeleted = (id: ID | null) => deletedAt(text, id);
-  const found: Conflict[] = [];
+  const conflicts: Conflict[] = [];
   let offset = 0;
   let current: Conflict | undefined;
   let lastId: string | undefined;
@@ -759,7 +759,7 @@ export const strandedIn = (text: Y.Text): Conflict[] => {
             },
           ],
         };
-        found.push(current);
+        conflicts.push(current);
       }
       current.length += item.length;
       current.runs[0].pieces[0].length += item.length;
@@ -770,7 +770,7 @@ export const strandedIn = (text: Y.Text): Conflict[] => {
     }
     offset += item.length;
   }
-  return found;
+  return conflicts;
 };
 
 /**
@@ -799,7 +799,7 @@ export const edgeSeparatorsIn = (text: Y.Text): Edit[] => {
     }
   }
   const whole = text.toString();
-  const found: Edit[] = [];
+  const edits: Edit[] = [];
   for (let n = 0; n < items.length; n++) {
     const { item, offset } = items[n];
     const str = item.content.str ?? "";
@@ -817,7 +817,7 @@ export const edgeSeparatorsIn = (text: Y.Text): Edit[] => {
       let before = offset - 1;
       while (before >= 0 && /\s/.test(whole[before])) before--;
       if (before >= 0 && (whole[before] === "{" || whole[before] === "["))
-        found.push({ offset: offset + lead, length: 1, content: "" });
+        edits.push({ offset: offset + lead, length: 1, content: "" });
     }
     // Its last character, a comma, before a closing bracket, with what it was typed against gone.
     const next = items[n + 1];
@@ -851,10 +851,10 @@ export const edgeSeparatorsIn = (text: Y.Text): Edit[] => {
         after < whole.length &&
         (whole[after] === "}" || whole[after] === "]")
       )
-        found.push({ offset: offset + trail, length: 1, content: "" });
+        edits.push({ offset: offset + trail, length: 1, content: "" });
     }
   }
-  return found;
+  return edits;
 };
 
 /** Whether `text` is what a structured editor writes when it adds a property. */

@@ -59,15 +59,15 @@ export const liveblocks = ({ token }: { token: (room: string) => Promise<{ token
     },
   });
   return (entry, doc) => {
-    const entered = client.enterRoom(entry);
-    const provider = new LiveblocksYjsProvider(entered.room, doc);
+    const session = client.enterRoom(entry);
+    const provider = new LiveblocksYjsProvider(session.room, doc);
     return {
       provider: Object.assign(provider, {
         ahead: () => provider.getStatus() === "synchronizing",
         handedOver: () => untilSynchronized(client, provider),
         watch: (changed: () => void) => client.events.syncStatus.subscribe(changed),
       }),
-      leave: () => entered.leave(),
+      leave: () => session.leave(),
     };
   };
 };

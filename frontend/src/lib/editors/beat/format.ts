@@ -187,14 +187,14 @@ export const BEAT = {
     const length = Math.round(clamp(object.length, 1, 64, 16));
     const scale = (typeof object.scale === "string" && object.scale in SCALES ? object.scale : "minor-pentatonic") as Scale;
     const root = ((ROOTS as readonly string[]).includes(text(object.root)) ? object.root : "A") as Root;
-    const seen = new Set<string>();
+    const seenIds = new Set<string>();
     const tracks: Track[] = [];
     const list = Array.isArray(object.tracks) ? object.tracks : [];
     for (const [at, one] of list.entries()) {
       if (one === null || typeof one !== "object" || Array.isArray(one)) continue;
       const id = text(one.id);
-      if (id === "" || seen.has(id)) continue;
-      seen.add(id);
+      if (id === "" || seenIds.has(id)) continue;
+      seenIds.add(id);
       const sound = ((SOUNDS as string[]).includes(text(one.sound)) ? one.sound : "kick") as Sound;
       const steps = Array.isArray(one.steps) ? one.steps : [];
       tracks.push({

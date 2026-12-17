@@ -50,10 +50,10 @@ const field = (item: Node, name: string) => {
 
 /**
  * The bonds that should not be in `text`, in list order: to an atom that is
- * gone (and that `known` says was an atom), or a second between one pair.
+ * gone (and that `knownIds` says was an atom), or a second between one pair.
  * Nothing while the text does not read cleanly.
  */
-export const untidy = (text: string, known: ReadonlySet<string>): Node[] => {
+export const untidy = (text: string, knownIds: ReadonlySet<string>): Node[] => {
   const projection = project(text, "json");
   if (projection.root === undefined || projection.problems.length > 0) return [];
   const atoms = nodeAt(projection, ["atoms"]);
@@ -66,9 +66,9 @@ export const untidy = (text: string, known: ReadonlySet<string>): Node[] => {
     if (bond.kind !== "object" || !bond.intact) continue;
     const [a, b] = [field(bond, "a"), field(bond, "b")];
     if (a === undefined || b === undefined || a === b) continue;
-    const gone = [a, b].filter((id) => !present.has(id));
-    if (gone.length > 0) {
-      if (gone.every((id) => known.has(id))) out.push(bond);
+    const missing = [a, b].filter((id) => !present.has(id));
+    if (missing.length > 0) {
+      if (missing.every((id) => knownIds.has(id))) out.push(bond);
       continue;
     }
     const pair = pairOf(a, b);
@@ -110,7 +110,7 @@ export class Tidier {
   readonly #text: Y.Text;
   readonly #options: TidyOptions;
   /** Atom ids this client has seen in the molecule: a bond to one of these that is gone is a removal's debris. */
-  readonly known = new Set<string>();
+  readonly knownIds = new Set<string>();
   /** Its own writes: nobody's to undo. */
   readonly origin = { tidying: true };
   #quiet: ReturnType<typeof setTimeout> | undefined;
@@ -128,16 +128,16 @@ export class Tidier {
 
   /** Note the atoms the document reads as having now. */
   look() {
-    for (const atom of this.#doc.value.atoms) this.known.add(atom.id);
+    for (const atom of this.#doc.value.atoms) this.knownIds.add(atom.id);
   }
 
   #schedule() {
     const after = this.#options.after ?? 2000;
     if (after === false || this.#doc.options.readonly) return;
     clearTimeout(this.#quiet);
-    const seen = this.#text.toString();
+    const textBefore = this.#text.toString();
     this.#quiet = setTimeout(() => {
-      if (this.#text.toString() === seen) this.tidy();
+      if (this.#text.toString() === textBefore) this.tidy();
     }, after + Math.random() * after);
   }
 
@@ -149,7 +149,7 @@ export class Tidier {
     // One at a time, each compiled against the text as the last left it: the same steps on every client from the same text.
     for (let guard = 0; guard < 200; guard++) {
       const text = this.#text.toString();
-      const [first] = untidy(text, this.known);
+      const [first] = untidy(text, this.knownIds);
       if (!first) break;
       const compiled = compile(text, { op: "remove", target: targetOf(first) }, "json");
       if (!compiled.ok || compiled.edits.some((edit) => edit.content !== "")) break;

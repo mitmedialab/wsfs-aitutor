@@ -403,7 +403,7 @@ export const authorize = async (): Promise<boolean> => {
   OpenAPI.CREDENTIALS = "include"; // make configured based on dev?
   OpenAPI.WITH_CREDENTIALS = true;
 
-  let renewed: Awaited<ReturnType<typeof DefaultService.authToken>> | null =
+  let renewal: Awaited<ReturnType<typeof DefaultService.authToken>> | null =
     null;
   let refusal: unknown = null;
 
@@ -413,12 +413,12 @@ export const authorize = async (): Promise<boolean> => {
      * call that GETS a token, so it cannot be one that waits for one, and
      * its failures have to be told apart rather than flattened to `false`.
      */
-    renewed = await DefaultService.authToken({});
+    renewal = await DefaultService.authToken({});
   } catch (error) {
     refusal = error;
   }
 
-  if (renewed === null) {
+  if (renewal === null) {
     /**
      * REFUSED and UNANSWERED are different things. 401 is the server saying
      * this session is over -- the refresh cookie has aged out, or somebody
@@ -431,11 +431,11 @@ export const authorize = async (): Promise<boolean> => {
     return false;
   }
 
-  OpenAPI.TOKEN = renewed.access_token;
+  OpenAPI.TOKEN = renewal.access_token;
   renewAtMilliseconds =
     Date.now() +
-    renewed.expiration_milliseconds -
-    bufferFor(renewed.expiration_milliseconds);
+    renewal.expiration_milliseconds -
+    bufferFor(renewal.expiration_milliseconds);
   refreshBackoff = refreshRetryMinMilliseconds;
   lastFailureMilliseconds = 0;
   stopAutoRefresh = false;

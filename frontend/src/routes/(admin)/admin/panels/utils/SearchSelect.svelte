@@ -20,7 +20,7 @@
     });
   };
 
-  let made = 0;
+  let instances = 0;
 </script>
 
 <script lang="ts">
@@ -48,21 +48,21 @@
     onchange,
   }: Props = $props();
 
-  const id = `search-select-${++made}`;
+  const id = `search-select-${++instances}`;
 
   let input = $state<HTMLInputElement>();
   let open = $state(false);
   let query = $state("");
   let active = $state(0);
 
-  const chosen = $derived(options.find((option) => option.value === value));
-  const shown = $derived(matching(options, query));
+  const selected = $derived(options.find((option) => option.value === value));
+  const matches = $derived(matching(options, query));
 
   const show = () => {
     if (open) return;
     open = true;
     query = "";
-    active = Math.max(0, shown.findIndex((option) => option.value === value));
+    active = Math.max(0, matches.findIndex((option) => option.value === value));
   };
 
   const close = () => {
@@ -84,7 +84,7 @@
       case "ArrowDown":
         event.preventDefault();
         if (!open) return show();
-        active = Math.min(active + 1, shown.length - 1);
+        active = Math.min(active + 1, matches.length - 1);
         break;
       case "ArrowUp":
         event.preventDefault();
@@ -94,7 +94,7 @@
       case "Enter":
         if (!open) return;
         event.preventDefault();
-        choose(shown[active]);
+        choose(matches[active]);
         break;
       case "Escape":
         if (!open) return;
@@ -122,9 +122,9 @@
     aria-expanded={open}
     aria-controls={`${id}-list`}
     aria-autocomplete="list"
-    aria-activedescendant={open && shown[active] ? `${id}-${active}` : undefined}
-    placeholder={chosen?.label ?? placeholder}
-    value={open ? query : (chosen?.label ?? "")}
+    aria-activedescendant={open && matches[active] ? `${id}-${active}` : undefined}
+    placeholder={selected?.label ?? placeholder}
+    value={open ? query : (selected?.label ?? "")}
     oninput={(event) => {
       if (!open) show();
       query = event.currentTarget.value;
@@ -141,7 +141,7 @@
       role="listbox"
       class="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-box border border-base-300 bg-base-100 p-1 shadow"
     >
-      {#each shown as option, index (option.value)}
+      {#each matches as option, index (option.value)}
         <!-- The keys are the input's, as a combobox's are: it holds the focus throughout. -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <li
@@ -211,11 +211,11 @@
   pocket: { el: HTMLDivElement; value: Widen<""> },
   test: Test,
 )}
-  {@const told = [] as string[]}
+  {@const picks = [] as string[]}
   <div bind:this={pocket.el}>
     <SearchSelect
       bind:value={pocket.value}
-      onchange={(value) => told.push(value)}
+      onchange={(value) => picks.push(value)}
       options={[
         { value: "a", label: "Intro to Programming" },
         { value: "b", label: "Data Structures" },
@@ -233,13 +233,13 @@
     expect(pocket.value).toBe("c");
     expect(box.value).toBe("Intro to Data Science");
     expect(pocket.el.querySelector('[role="listbox"]')).toBeNull();
-    expect(told).toEqual(["c"]);
+    expect(picks).toEqual(["c"]);
 
     await user.click(box);
     await user.type(box, "science");
     await user.keyboard("{Enter}");
     expect(pocket.value).toBe("c");
-    expect(told).toEqual(["c"]);
+    expect(picks).toEqual(["c"]);
   })}
 {/snippet}
 

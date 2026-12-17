@@ -104,7 +104,7 @@
       class="bg-destructive/10 text-destructive border-destructive/30 shrink-0 border-b px-3 py-2 text-sm"
       data-region="storage-trouble"
     >
-      {storage.says}.{storage.full
+      {storage.message}.{storage.full
         ? " Free some space — until then, anything typed here only lives in this tab."
         : " Anything typed here only lives in this tab until it is sent."}
     </p>

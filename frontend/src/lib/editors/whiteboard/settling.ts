@@ -225,8 +225,8 @@ const glued = (look: Look, board: Board): Edit[] => {
         if (left.at(-1)!.client === right[0].client || !(right[0].afterDeleted || blind(board.text, left, right))) continue;
         if (!GLUED_HALF.test(text(left)) || !GLUED_HALF.test(text(right))) continue;
         const keepLeft = Math.max(...left.map((one) => one.client)) > Math.max(...right.map((one) => one.client));
-        const gone = keepLeft ? right : left;
-        edits.push({ offset: gone[0].offset, length: gone.reduce((sum, one) => sum + one.text.length, 0), content: "" });
+        const losingSide = keepLeft ? right : left;
+        edits.push({ offset: losingSide[0].offset, length: losingSide.reduce((sum, one) => sum + one.text.length, 0), content: "" });
         break;
       }
     }

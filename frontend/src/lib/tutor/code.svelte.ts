@@ -100,25 +100,25 @@ export function placeOf(text: string, find: string): number | string {
  * server's reads: `./main.py` is `main.py`, and the end of a path names the
  * one file it ends.
  */
-export function resolved(files: string[], asked: unknown): { path: string } | { why: string } {
-  const wanted = String(asked ?? "")
+export function resolved(files: string[], tutorPath: unknown): { path: string } | { why: string } {
+  const target = String(tutorPath ?? "")
     .normalize("NFC")
     .trim()
     .replace(/^(\.\/)+/, "")
     .replace(/^\/+|\/+$/g, "");
-  if (wanted === "") return { why: "Give a file's path." };
-  if (files.includes(wanted)) return { path: wanted };
-  const ending = files.filter((one) => one.endsWith(`/${wanted}`));
+  if (target === "") return { why: "Give a file's path." };
+  if (files.includes(target)) return { path: target };
+  const ending = files.filter((one) => one.endsWith(`/${target}`));
   if (ending.length === 1) return { path: ending[0] };
   if (ending.length > 1) return { why: `More than one file is called that: ${ending.sort().join(", ")}. Give the whole path.` };
-  return { why: `There is no file ${wanted} in the workspace.` };
+  return { why: `There is no file ${target} in the workspace.` };
 }
 
 /** A path a new file can have: no empty, `.` or `..` parts. */
 const usable = (path: string) =>
   path !== "" && path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 
-const failed = (text: string): ToolAnswer => ({ ok: false, text, images: [] });
+const failure = (text: string): ToolAnswer => ({ ok: false, text, images: [] });
 
 const whole = (value: unknown, otherwise: number) => {
   const n = Number(value);
@@ -140,21 +140,21 @@ export async function carryOutOnCode(
   /** The student lets the tutor change their files without a card to apply (`consent`). */
   changesWithoutAsking = false,
 ): Promise<ToolAnswer> {
-  if (!hands) return failed("The student's workspace is not open in their browser right now.");
+  if (!hands) return failure("The student's workspace is not open in their browser right now.");
 
   if (name === "create_file") {
     const path = String(input.path ?? "")
       .trim()
       .replace(/^(\.\/)+/, "")
       .replace(/^\/+/, "");
-    if (!usable(path)) return failed(`${JSON.stringify(input.path ?? "")} cannot be a file's path.`);
+    if (!usable(path)) return failure(`${JSON.stringify(input.path ?? "")} cannot be a file's path.`);
     if (hands.files().includes(path))
-      return failed(`${path} already exists. Offer a change to it with propose_edit instead.`);
-    const refused = hands.refusal(path);
-    if (refused) return failed(`The student cannot make files here: ${refused}. Describe the file in words instead.`);
+      return failure(`${path} already exists. Offer a change to it with propose_edit instead.`);
+    const refusal = hands.refusal(path);
+    if (refusal) return failure(`The student cannot make files here: ${refusal}. Describe the file in words instead.`);
     if (changesWithoutAsking) {
-      const made = await hands.create(path, String(input.content ?? ""));
-      if (!made.ok) return failed(`${path} could not be made: ${made.why}`);
+      const outcome = await hands.create(path, String(input.content ?? ""));
+      if (!outcome.ok) return failure(`${path} could not be made: ${outcome.why}`);
       return {
         ok: true,
         text: `Made ${path}: the student lets you change their files without asking. They can delete it.`,
@@ -170,18 +170,18 @@ export async function carryOutOnCode(
     };
   }
 
-  const found = resolved(hands.files(), input.path);
-  if ("why" in found) return failed(found.why);
-  const { path } = found;
+  const match = resolved(hands.files(), input.path);
+  if ("why" in match) return failure(match.why);
+  const { path } = match;
   const text = await hands.text(path);
-  if (text === undefined) return failed(`${path} is not a text file.`);
+  if (text === undefined) return failure(`${path} is not a text file.`);
 
   if (name === "show_lines") {
     const total = text === "" ? 0 : text.replace(/\n$/, "").split("\n").length;
     const start = Math.max(1, whole(input.start_line, 1));
     const end = Math.min(total, Math.max(start, whole(input.end_line, start)));
-    if (start > total) return failed(`${path} has only ${total} line${total === 1 ? "" : "s"}.`);
-    if (!(await hands.show(path, start, end))) return failed(`${path} could not be opened on the student's screen.`);
+    if (start > total) return failure(`${path} has only ${total} line${total === 1 ? "" : "s"}.`);
+    if (!(await hands.show(path, start, end))) return failure(`${path} could not be opened on the student's screen.`);
     return {
       ok: true,
       text: `Showing ${path}, lines ${start}-${end}, highlighted on the student's screen.`,
@@ -191,17 +191,17 @@ export async function carryOutOnCode(
   }
 
   if (name === "propose_edit") {
-    const refused = hands.refusal(path);
-    if (refused)
-      return failed(`The student cannot change ${path}: ${refused}. Describe the change in words instead.`);
+    const refusal = hands.refusal(path);
+    if (refusal)
+      return failure(`The student cannot change ${path}: ${refusal}. Describe the change in words instead.`);
     const find = lf(String(input.find ?? ""));
     const replace = lf(String(input.replace ?? ""));
-    if (find === replace) return failed("That change would leave the file as it is.");
+    if (find === replace) return failure("That change would leave the file as it is.");
     const at = placeOf(text, find);
-    if (typeof at === "string") return failed(`${at} Read ${path} again and copy the lines from it.`);
+    if (typeof at === "string") return failure(`${at} Read ${path} again and copy the lines from it.`);
     if (changesWithoutAsking) {
-      const applied = await hands.apply(path, find, replace);
-      if (!applied.ok) return failed(`${path} could not be changed: ${applied.why}`);
+      const outcome = await hands.apply(path, find, replace);
+      if (!outcome.ok) return failure(`${path} could not be changed: ${outcome.why}`);
       return {
         ok: true,
         text: `Changed ${path} at line ${lineAt(text, at)}: the student lets you change their files without asking. One Ctrl-Z takes it back.`,
@@ -217,7 +217,7 @@ export async function carryOutOnCode(
     };
   }
 
-  return failed(`Unknown tool: ${name}`);
+  return failure(`Unknown tool: ${name}`);
 }
 
 /** One line of a {@link lineDiff}: kept, taken out, or put in. */

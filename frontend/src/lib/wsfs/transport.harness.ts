@@ -26,11 +26,11 @@ type Seen = { url: string; init: RequestInit };
 const BODILESS = new Set([204, 205, 304, 410]);
 
 const answering = (...script: Answer[]) => {
-  const seen: Seen[] = [];
+  const requests: Seen[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = ((url: string, init: RequestInit = {}) => {
-    const answer = script[Math.min(seen.length, script.length - 1)]!;
-    seen.push({ url: String(url), init });
+    const answer = script[Math.min(requests.length, script.length - 1)]!;
+    requests.push({ url: String(url), init });
     if (answer === "unreachable") return Promise.reject(new TypeError("Failed to fetch"));
     return Promise.resolve(
       new Response(
@@ -44,7 +44,7 @@ const answering = (...script: Answer[]) => {
     );
   }) as typeof fetch;
   onTestFinished(() => void (globalThis.fetch = original));
-  return seen;
+  return requests;
 };
 
 /** Short enough that a whole ladder fits in a test rather than a coffee break. */
@@ -73,13 +73,13 @@ const write = (): Submitted =>
   }) as never;
 
 export const submitted = async (keepalive: boolean) => {
-  const seen = answering({ status: 200 });
+  const requests = answering({ status: 200 });
   await transport().submit("WS-1", write(), keepalive ? { keepalive: true } : undefined);
   return {
-    sent: seen.length,
-    path: seen[0]!.url,
-    keepalive: seen[0]!.init.keepalive ?? false,
-    carries: String(seen[0]!.init.body).includes("print('hi')"),
+    sent: requests.length,
+    path: requests[0]!.url,
+    keepalive: requests[0]!.init.keepalive ?? false,
+    carries: String(requests[0]!.init.body).includes("print('hi')"),
   };
 };
 
@@ -98,45 +98,45 @@ const RETRIES: Record<string, { script: Answer[]; act: "content" | "submit" }> =
 
 export const retried = async (name: string) => {
   const { script, act } = RETRIES[name]!;
-  const seen = answering(...script);
+  const requests = answering(...script);
   const wire = transport();
-  const said = await outcome(() =>
+  const result = await outcome(() =>
     act === "content" ? wire.content("WS-1", "E-1", "V-1") : wire.submit("WS-1", write()),
   );
-  return { sent: seen.length, outcome: said };
+  return { sent: requests.length, outcome: result };
 };
 
 export const askedOnceHowever = async () => {
-  const seen = answering({ status: 503 });
-  const said = await outcome(() => transport().ask("WS-1", { question: "why?" } as never));
-  return { sent: seen.length, outcome: said };
+  const requests = answering({ status: 503 });
+  const result = await outcome(() => transport().ask("WS-1", { question: "why?" } as never));
+  return { sent: requests.length, outcome: result };
 };
 
 export const refusalsAreAnswers = async (status: number) => {
-  const seen = answering({ status });
-  const said = await outcome(() => transport().content("WS-1", "E-1", "V-1"));
-  return { sent: seen.length, thrown: said === "thrown" };
+  const requests = answering({ status });
+  const result = await outcome(() => transport().content("WS-1", "E-1", "V-1"));
+  return { sent: requests.length, thrown: result === "thrown" };
 };
 
 export const lapsedTokenThenBusy = async () => {
-  const seen = answering({ status: 401 }, { status: 503 }, { status: 200 });
+  const requests = answering({ status: 401 }, { status: 503 }, { status: 200 });
   let refreshed = 0;
   await transport(IMPATIENT, async () => (refreshed += 1) > 0).content("WS-1", "E-1", "V-1");
-  return { refreshed, sent: seen.length };
+  return { refreshed, sent: requests.length };
 };
 
 export const retryAfterIsAFloor = async () => {
-  const seen = answering({ status: 503, headers: { "retry-after": "1" } }, { status: 200 });
+  const requests = answering({ status: 503, headers: { "retry-after": "1" } }, { status: 200 });
   const started = performance.now();
   await transport({ attempts: 3, minDelayMs: 1, maxDelayMs: 5_000 }).content("WS-1", "E-1", "V-1");
   const waited = performance.now() - started;
-  return { sent: seen.length, atLeastASecond: waited >= 1_000, underTwoAndAHalf: waited < 2_500 };
+  return { sent: requests.length, atLeastASecond: waited >= 1_000, underTwoAndAHalf: waited < 2_500 };
 };
 
 export const initializeOnce = async () => {
-  const seen = answering({ status: 503 });
-  const said = await outcome(() => transport().initialize("WS-1", []));
-  return { sent: seen.length, outcome: said };
+  const requests = answering({ status: 503 });
+  const result = await outcome(() => transport().initialize("WS-1", []));
+  return { sent: requests.length, outcome: result };
 };
 
 export const binaryContent = async (status: number) => {
@@ -145,16 +145,16 @@ export const binaryContent = async (status: number) => {
     headers: { "content-type": "image/png" },
     ...(status === 410 ? {} : { body: new Uint8Array([1, 2, 3]) }),
   });
-  const held = await transport().content("WS-1", "E-1", "V-1");
-  return held.kind === "binary"
-    ? { kind: held.kind, mime: held.mime, length: held.bytes.length, missing: held.missing ?? false }
-    : held;
+  const payload = await transport().content("WS-1", "E-1", "V-1");
+  return payload.kind === "binary"
+    ? { kind: payload.kind, mime: payload.mime, length: payload.bytes.length, missing: payload.missing ?? false }
+    : payload;
 };
 
 export const authorized = async () => {
-  const seen = answering({ status: 200 });
+  const requests = answering({ status: 200 });
   await http("/wsfs/", async () => ({ authorization: "Bearer T" })).submit("WS-1", write());
-  return seen[0]!.init.headers as Record<string, string>;
+  return requests[0]!.init.headers as Record<string, string>;
 };
 
 /** A body that arrives in the chunks given, then ends. */
@@ -195,9 +195,9 @@ export const heard = async () => {
     headers: { "content-type": "text/event-stream" },
     body: chunked(line("delta"), line("ended"), line("delta")),
   });
-  const said: string[] = [];
-  for await (const one of transport().hear("WS-1", "TOKEN")) said.push(one.type);
-  return said;
+  const result: string[] = [];
+  for await (const one of transport().hear("WS-1", "TOKEN")) result.push(one.type);
+  return result;
 };
 
 // ── every endpoint, on the wire and answered ────────────────────────────────
@@ -222,9 +222,9 @@ const CALLS = {
   handOver: (wire) => wire.handOver("WS-1", "E-1", new Uint8Array([7, 8, 9])),
   ask: (wire) => wire.ask("WS-1", { message: "M-1", text: "why?" }),
   hear: async (wire) => {
-    const said: string[] = [];
-    for await (const one of wire.hear("WS-1", "TOKEN")) said.push(one.type);
-    return said;
+    const result: string[] = [];
+    for await (const one of wire.hear("WS-1", "TOKEN")) result.push(one.type);
+    return result;
   },
   toolAnswered: (wire) => wire.toolAnswered("WS-1", "T/1 &", "C-1", { ok: true, text: "ran" }),
   follow: (wire) =>
@@ -256,11 +256,11 @@ const bodied = (body: RequestInit["body"]) =>
  * the page.
  */
 export const onTheWire = async (call: Called) => {
-  const seen = answering({ status: 200 });
+  const requests = answering({ status: 200 });
   await CALLS[call](http("/wsfs", async () => ({ authorization: "Bearer T" })));
-  const [{ url, init }] = seen as [Seen];
+  const [{ url, init }] = requests as [Seen];
   return {
-    sent: seen.length,
+    sent: requests.length,
     method: init.method ?? "GET",
     url,
     headers: init.headers as Record<string, string>,
@@ -304,7 +304,7 @@ const spelled = (got: unknown): unknown =>
  * what a re-authorisation reports when asked; absent, there is none to ask.
  */
 export const answeredWith = async (call: Called, script: Scripted[], reauthorizes?: boolean) => {
-  const seen = answering(...script.map(scripted));
+  const requests = answering(...script.map(scripted));
   const wire = http(
     "/wsfs",
     async () => ({}),
@@ -315,9 +315,9 @@ export const answeredWith = async (call: Called, script: Scripted[], reauthorize
     // Awaited before `seen` is counted: an object literal reads its fields
     // in order, and the count would be taken before anything was sent.
     const got = spelled(await CALLS[call](wire));
-    return { sent: seen.length, got };
+    return { sent: requests.length, got };
   } catch (reason) {
-    return { sent: seen.length, thrown: reason instanceof Error ? reason.message : String(reason) };
+    return { sent: requests.length, thrown: reason instanceof Error ? reason.message : String(reason) };
   }
 };
 
@@ -328,9 +328,9 @@ export const answeredWith = async (call: Called, script: Scripted[], reauthorize
  */
 export const submitNeverAnswered = async () => {
   const original = globalThis.fetch;
-  let sent = 0;
+  let sends = 0;
   globalThis.fetch = ((_: string, init: RequestInit = {}) => {
-    sent += 1;
+    sends += 1;
     return new Promise((_, broke) => {
       const signal = init.signal;
       if (signal?.aborted) return broke(signal.reason);
@@ -340,13 +340,13 @@ export const submitNeverAnswered = async () => {
   onTestFinished(() => void (globalThis.fetch = original));
   const wire = http("/wsfs", async () => ({}), undefined, { ...IMPATIENT, submitTimeoutMs: 60 });
   const started = Date.now();
-  const ended = await wire
+  const end = await wire
     .submit("WS-1", { op: "write", transaction: "TX-1" } as never)
     .then(
       () => "answered",
       (reason: Error) => reason.name,
     );
-  return { ended, sent, withinASecond: Date.now() - started < 1000 };
+  return { ended: end, sent: sends, withinASecond: Date.now() - started < 1000 };
 };
 
 /**
@@ -373,9 +373,9 @@ export const submitWithoutAbortSignalTimeout = async () => {
  */
 export const submitDeadlineGiven = async (characters: number) => {
   const had = AbortSignal.timeout;
-  let asked = -1;
+  let timeoutMs = -1;
   Object.defineProperty(AbortSignal, "timeout", {
-    value: (ms: number) => ((asked = ms), new AbortController().signal),
+    value: (ms: number) => ((timeoutMs = ms), new AbortController().signal),
     configurable: true,
     writable: true,
   });
@@ -386,5 +386,5 @@ export const submitDeadlineGiven = async (characters: number) => {
     transaction: "TX-1",
     content: { type: "text", content: "x".repeat(characters) },
   } as never);
-  return asked === RETRYING.submitTimeoutMs ? { ms: asked } : { seconds: Math.floor(asked / 1000) };
+  return timeoutMs === RETRYING.submitTimeoutMs ? { ms: timeoutMs } : { seconds: Math.floor(timeoutMs / 1000) };
 };

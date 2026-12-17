@@ -79,8 +79,8 @@ export type Options = {
  * which ask the same question.
  */
 export const worthShowing = (projection: Projection, conflict: Conflict): Shown | undefined => {
-  const found = matters(projection, conflict);
-  return found && { ...found, kind: "together" };
+  const match = matters(projection, conflict);
+  return match && { ...match, kind: "together" };
 };
 
 /**
@@ -146,12 +146,12 @@ export class Structured {
    * its own would be made once per client -- two people each deleting the
    * other's run deletes both.
    */
-  resolve(conflict: Conflict, kept: Run): Outcome {
+  resolve(conflict: Conflict, keptRun: Run): Outcome {
     if (this.options.readonly) return { ok: false, why: "this file is read-only" };
     const now = this.#conflicts(this.state.projection).find(
       (one) => one.offset === conflict.offset && one.length === conflict.length,
     );
-    const run = now?.runs.find((one) => one.client === kept.client && one.text === kept.text);
+    const run = now?.runs.find((one) => one.client === keptRun.client && one.text === keptRun.text);
     if (now === undefined || run === undefined)
       return { ok: false, why: "that has already been settled" };
     /**

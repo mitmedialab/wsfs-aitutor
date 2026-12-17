@@ -55,7 +55,7 @@ export type Wiring = {
   recorded: Answers["recorded"];
   heard: Answers["heard"];
   /** Queue a transaction and send it: `submit` in `mutations.ts`. */
-  submit: (submitted: Submitted) => Promise<Response>;
+  submit: (request: Submitted) => Promise<Response>;
   /** What `connect` was given: `snapshotWaits` is read from it for each snapshot. */
   options: Options;
 };
@@ -75,19 +75,19 @@ export const recording = (
         confirmedOnly
           ? undefined
           : (stored.get(id) ?? queue.chain(id).at(-1)?.request.transaction);
-      const seen = entries
+      const seenVersions = entries
         .map((id) => (confirmedOnly ? confirmed().get(id) : (confirmed().get(id) ?? view().get(id))))
-        .filter((held): held is Metadata => held !== undefined)
-        .map((held) => ({
-          id: held.id,
-          name_version: held.name_version,
-          parent_version: held.parent_version,
-          deleted_version: held.deleted_version,
-          content_version: onScreen(held.id) ?? held.content_version ?? null,
+        .filter((metadata): metadata is Metadata => metadata !== undefined)
+        .map((metadata) => ({
+          id: metadata.id,
+          name_version: metadata.name_version,
+          parent_version: metadata.parent_version,
+          deleted_version: metadata.deleted_version,
+          content_version: onScreen(metadata.id) ?? metadata.content_version ?? null,
         }));
-      type Seen = (typeof seen)[number];
+      type Seen = (typeof seenVersions)[number];
 
-      const sent = (named: Seen[]) =>
+      const sent = (versions: Seen[]) =>
         submit({
           op: "snapshot",
           transaction,
@@ -97,14 +97,14 @@ export const recording = (
            * this is the first it holds -- enough for the server to scope it,
            * and never read as the subject.
            */
-          id: named[0]?.id ?? transaction,
-          entries: named,
+          id: versions[0]?.id ?? transaction,
+          entries: versions,
         } as Submitted);
 
       /** This client's own work, named here, that the server has not answered. */
       const waiting = [
         ...new Set(
-          seen
+          seenVersions
             .flatMap((one) => [
               one.name_version,
               one.parent_version,
@@ -120,7 +120,7 @@ export const recording = (
         ),
       ];
       // Nothing to wait for goes into the outbox at once, as it always did.
-      if (waiting.length === 0) return { transaction, settled: sent(seen) };
+      if (waiting.length === 0) return { transaction, settled: sent(seenVersions) };
 
       const within = options.snapshotWaits ?? SNAPSHOT_WAITS;
       const settled = (async () => {
@@ -130,7 +130,7 @@ export const recording = (
             if (!(await heard(version, within))) late.add(version);
           }),
         );
-        const named = seen.flatMap((one): Seen[] => {
+        const knownVersions = seenVersions.flatMap((one): Seen[] => {
           const where = [one.name_version, one.parent_version, one.deleted_version];
           // An entry the server has not heard of at all: nothing to name.
           if (where.some((version) => late.has(version))) return [];
@@ -138,7 +138,7 @@ export const recording = (
             return [{ ...one, content_version: confirmed().get(one.id)?.content_version ?? null }];
           return [one];
         });
-        return sent(named);
+        return sent(knownVersions);
       })();
       return { transaction, settled };
     },
@@ -181,14 +181,14 @@ export const recording = (
   };
 
   function currentVersions(): Set<Transaction> {
-    const held = new Set<Transaction>();
+    const confirmedTransactions = new Set<Transaction>();
     for (const entry of confirmed().values()) {
-      held.add(entry.name_version);
-      held.add(entry.parent_version);
-      held.add(entry.deleted_version);
-      if (entry.content_version != null) held.add(entry.content_version);
+      confirmedTransactions.add(entry.name_version);
+      confirmedTransactions.add(entry.parent_version);
+      confirmedTransactions.add(entry.deleted_version);
+      if (entry.content_version != null) confirmedTransactions.add(entry.content_version);
     }
-    return held;
+    return confirmedTransactions;
   }
 };
 

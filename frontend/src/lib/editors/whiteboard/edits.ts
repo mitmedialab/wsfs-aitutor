@@ -35,9 +35,9 @@ const tokenize = (text: string, from: number, to: number): Tokens | undefined =>
     at = WHITESPACE.lastIndex;
     if (at >= to) return at === to ? tokens : undefined;
     TOKEN.lastIndex = at;
-    const found = TOKEN.exec(text);
-    if (found === null || TOKEN.lastIndex > to) return undefined;
-    tokens.texts.push(found[0]);
+    const match = TOKEN.exec(text);
+    if (match === null || TOKEN.lastIndex > to) return undefined;
+    tokens.texts.push(match[0]);
     tokens.starts.push(at);
     tokens.ends.push(TOKEN.lastIndex);
     at = TOKEN.lastIndex;
@@ -104,7 +104,7 @@ export const tokenEdits = (text: string, span: Span, next: string, textKey?: str
     close();
   }
 
-  const typed = textKey === undefined ? undefined : JSON.stringify(textKey);
+  const textKeyJson = textKey === undefined ? undefined : JSON.stringify(textKey);
   return hunks.map(([from, to, newFrom, newTo]) => {
     const content = b.slice(newFrom, newTo).join("");
     /**
@@ -114,14 +114,14 @@ export const tokenEdits = (text: string, span: Span, next: string, textKey?: str
      * (`settle.ts`). Everything else is a whole token.
      */
     if (
-      typed !== undefined &&
+      textKeyJson !== undefined &&
       to - from === 1 &&
       newTo - newFrom === 1 &&
       a[from].startsWith('"') &&
       content.startsWith('"') &&
       from >= 2 &&
       a[from - 1] === ":" &&
-      a[from - 2] === typed
+      a[from - 2] === textKeyJson
     )
       return jsonTextEdit(old.starts[from], a[from], content);
     if (from < to) return { offset: old.starts[from], length: old.ends[to - 1] - old.starts[from], content };
@@ -175,9 +175,9 @@ export const structuralEdits = (text: string, node: Node, next: unknown, underTe
     const children = node.children;
     if (children.some((child) => child.duplicate !== undefined || !child.key || !child.property)) return undefined;
     const names = children.map((child) => child.key!.name);
-    const kept = names.filter((name) => name in next);
+    const keptNames = names.filter((name) => name in next);
     const order = Object.keys(next);
-    if (order.slice(0, kept.length).join("\u0000") !== kept.join("\u0000")) return undefined;
+    if (order.slice(0, keptNames.length).join("\u0000") !== keptNames.join("\u0000")) return undefined;
     const edits: Edit[] = [];
     for (const child of children) {
       const name = child.key!.name;
@@ -186,7 +186,7 @@ export const structuralEdits = (text: string, node: Node, next: unknown, underTe
       if (inner === undefined) return undefined;
       edits.push(...inner);
     }
-    const adding = order.slice(kept.length).map((key) => `${JSON.stringify(key)}:${JSON.stringify(next[key])}`);
+    const adding = order.slice(keptNames.length).map((key) => `${JSON.stringify(key)}:${JSON.stringify(next[key])}`);
     const gone = (i: number) => !(names[i] in next);
     // Removals: each run of removed entries with the comma before it (after it, for the first).
     for (let i = 0; i < children.length; ) {
@@ -286,7 +286,7 @@ export const entryEdits = (
   }
   if (adding.length === 0) return edits;
 
-  const kept = entries.filter((entry) => !gone(entry));
+  const keptEntries = entries.filter((entry) => !gone(entry));
   const separator =
     entries.length >= 2 && text.slice(end(entries[0].property), entries[1].property.offset).includes(",")
       ? text.slice(end(entries[0].property), entries[1].property.offset)
@@ -296,7 +296,7 @@ export const entryEdits = (
   const entryText = (one: { key: string; json: string }) => JSON.stringify(one.key) + colon + one.json;
   const sorted = [...adding].sort((x, y) => order(x.key, y.key));
 
-  if (kept.length === 0) {
+  if (keptEntries.length === 0) {
     const content = layout.inside.replace("$", sorted.map(entryText).join(separator));
     const inside = { offset: span.offset + 1, length: span.length - 2 };
     // Replaces the removals' edit, if they emptied it -- that was this span.
@@ -305,14 +305,14 @@ export const entryEdits = (
   const after = new Map<number, string>();
   let first = "";
   for (const one of sorted) {
-    const previous = kept.findLast((entry) => order(entry.key, one.key) < 0);
+    const previous = keptEntries.findLast((entry) => order(entry.key, one.key) < 0);
     if (previous === undefined) first += entryText(one) + separator;
     else {
       const offset = end(previous.property);
       after.set(offset, (after.get(offset) ?? "") + separator + entryText(one));
     }
   }
-  if (first !== "") edits.push({ offset: kept[0].property.offset, length: 0, content: first });
+  if (first !== "") edits.push({ offset: keptEntries[0].property.offset, length: 0, content: first });
   for (const [offset, content] of after) {
     // A removal starting exactly here -- of the entries after this one -- is
     // one edit with the insertion, not two at one place.
@@ -333,9 +333,9 @@ const bothTyped = (base: string, mine: string, theirs: string): string => {
   const ours = splice(base, mine);
   const other = splice(base, theirs);
   const [from, to] = [ours.at, ours.at + ours.removed];
-  const moved = theirs.length - base.length;
+  const shift = theirs.length - base.length;
   if (to <= other.at) return theirs.slice(0, from) + ours.inserted + theirs.slice(to);
-  if (from >= other.at + other.removed) return theirs.slice(0, from + moved) + ours.inserted + theirs.slice(to + moved);
+  if (from >= other.at + other.removed) return theirs.slice(0, from + shift) + ours.inserted + theirs.slice(to + shift);
   // Overlapping: their edit stands, and what we typed goes just after it.
   const at = other.at + other.inserted.length;
   return theirs.slice(0, at) + ours.inserted + theirs.slice(at);

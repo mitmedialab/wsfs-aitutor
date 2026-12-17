@@ -108,14 +108,14 @@
     call: () => Promise<T>,
     add: AddHistory,
   ): Promise<T> {
-    const started = Date.now();
+    const startedAt = Date.now();
     for (let attempt = 1; ; attempt++) {
       try {
         return await call();
       } catch (error) {
-        const spent = Date.now() - started;
+        const elapsed = Date.now() - startedAt;
         const done = pushingBack(error)
-          ? spent >= PATIENCE_MS
+          ? elapsed >= PATIENCE_MS
           : attempt >= ATTEMPTS;
         if (done || !worthRetrying(error)) throw error;
         const window = Math.min(

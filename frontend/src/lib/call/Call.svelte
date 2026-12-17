@@ -37,7 +37,7 @@
   let {
     workspaceId,
     open = $bindable(false),
-    call: given,
+    call: providedCall,
   }: {
     /** This workspace, spelled the way the endpoints expect it. */
     workspaceId: string;
@@ -53,7 +53,7 @@
   // Once, for the life of the panel: a call is not handed over mid-way.
   // svelte-ignore state_referenced_locally
   const call =
-    given ??
+    providedCall ??
     new Call(() => request("callToken", "query", { workspace: workspaceId }));
 
   const NAME = "wsfs-call-name";
@@ -70,14 +70,14 @@
 
   const join = (event: SubmitEvent) => {
     event.preventDefault();
-    const chosen = name.trim();
-    if (!chosen) return;
+    const displayName = name.trim();
+    if (!displayName) return;
     try {
-      localStorage.setItem(NAME, chosen);
+      localStorage.setItem(NAME, displayName);
     } catch {
       // A browser that will not remember it asks again next time.
     }
-    void call.join(chosen);
+    void call.join(displayName);
   };
 
   onDestroy(() => {
@@ -206,8 +206,8 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const made = h.fake()}
-  <CallView workspaceId="WS-1" call={made.call} open />
+  {@const fake = h.fake()}
+  <CallView workspaceId="WS-1" call={fake.call} open />
   {test(async ({ expect, user }) => {
     const panel = () => document.querySelector("[data-call-panel]") as HTMLElement;
     const field = panel().querySelector("input")!;
@@ -219,9 +219,9 @@
     await user.type(field, "Ada");
     await user.click(joinButton());
     await h.sleep(20);
-    expect(made.client().joinedAs).toEqual(["TOPIC", "SIGNED", "Ada"]);
+    expect(fake.client().joinedAs).toEqual(["TOPIC", "SIGNED", "Ada"]);
 
-    made.client().arrive(2, "Grace");
+    fake.client().arrive(2, "Grace");
     await h.sleep(20);
     const people = [...panel().querySelectorAll("[data-person]")].map((tile) =>
       tile.getAttribute("data-person"),
@@ -239,7 +239,7 @@
     await user.click(leave);
     await h.sleep(20);
     expect(panel().querySelector("input")).not.toBeNull();
-    expect(made.destroyed()).toBe(1);
+    expect(fake.destroyed()).toBe(1);
   })}
 {/snippet}
 
@@ -249,10 +249,10 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const made = h.fake(async () => {
+  {@const fake = h.fake(async () => {
     throw { body: { detail: "Only a shared workspace has a call. Share it first." } };
   })}
-  <CallView workspaceId="WS-1" call={made.call} open />
+  <CallView workspaceId="WS-1" call={fake.call} open />
   {test(async ({ expect, user }) => {
     const panel = document.querySelector("[data-call-panel]") as HTMLElement;
     const field = panel.querySelector("input")!;
@@ -263,7 +263,7 @@
     expect(panel.querySelector('[role="alert"]')?.textContent).toBe(
       "Only a shared workspace has a call. Share it first.",
     );
-    expect(made.loaded()).toBe(false);
+    expect(fake.loaded()).toBe(false);
     expect(panel.querySelector("input")).not.toBeNull();
   })}
 {/snippet}
@@ -275,12 +275,12 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const made = h.fake()}
+  {@const fake = h.fake()}
   <div bind:this={pocket.el}>
-    <CallView workspaceId="WS-1" call={made.call} open />
+    <CallView workspaceId="WS-1" call={fake.call} open />
   </div>
   {test(async ({ expect, user }) => {
-    await made.call.join("Ada");
+    await fake.call.join("Ada");
     await h.sleep(20);
     const hide = document.querySelector(
       '[data-call-panel] [aria-label="Hide the call (you stay in it)"]',
@@ -288,7 +288,7 @@
     await user.click(hide);
     await h.sleep(20);
     expect(document.querySelector("[data-call-panel]")).toBeNull();
-    expect(made.call.phase).toBe("joined");
+    expect(fake.call.phase).toBe("joined");
     expect(pocket.el.querySelector("button")?.getAttribute("aria-label")).toBe(
       "In a call with 1",
     );

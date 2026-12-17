@@ -51,7 +51,7 @@
   });
 
   const execute = async (addHistory: AddHistory) => {
-    const stored = await request("courseEventUpdate", "body", {
+    const answer = await request("courseEventUpdate", "body", {
       course_event_id: courseEventID,
       name,
       description,
@@ -61,7 +61,7 @@
     });
     addHistory(
       `Updated course event ${courseEventID}`,
-      JSON.stringify({ name, description, released_at: stored.released_at, time_zone: stored.time_zone }),
+      JSON.stringify({ name, description, released_at: answer.released_at, time_zone: answer.time_zone }),
     );
     forceCourseEventSelectRefreshSymbol++;
   };

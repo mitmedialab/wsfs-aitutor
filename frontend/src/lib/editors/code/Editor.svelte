@@ -106,9 +106,9 @@
 
   const afterTheFirst = <T,>(attach: () => Promise<T>): Promise<T> => {
     if (first !== undefined) return first.then(attach);
-    const attached = attach();
-    first = attached.catch(() => {});
-    return attached;
+    const attachment = attach();
+    first = attachment.catch(() => {});
+    return attachment;
   };
 
   /**
@@ -249,7 +249,7 @@
   let container = $state<HTMLElement>();
   let current = $state<ReturnType<typeof attachEditor>>();
   /** The editor as soon as it exists -- see `created` in `attachEditor`. */
-  let made = $state.raw<monaco.editor.IStandaloneCodeEditor>();
+  let editorInstance = $state.raw<monaco.editor.IStandaloneCodeEditor>();
 
   $effect(() => {
     if (!container) return;
@@ -260,12 +260,12 @@
     container.appendChild(child);
     const handle = untrack(() =>
       afterTheFirst(() =>
-        attachEditor(child, file, onEditor, readonlyOverride || file.readonly, (editor) => (made = editor)),
+        attachEditor(child, file, onEditor, readonlyOverride || file.readonly, (editor) => (editorInstance = editor)),
       ),
     );
     current = handle;
     return () => {
-      made = undefined;
+      editorInstance = undefined;
       handle.then(({ dispose }) => dispose());
       container?.removeChild(child);
     };
@@ -274,7 +274,7 @@
   $effect(() => {
     const { readonly } = file;
     const readOnly = readonlyOverride || readonly;
-    if (made) made.updateOptions({ readOnly });
+    if (editorInstance) editorInstance.updateOptions({ readOnly });
     /**
      * READ AGAIN WHEN IT LANDS, not captured now: this waits on the whole
      * attach, and a value captured here can be overtaken -- a file locked
@@ -309,7 +309,7 @@
    */
   $effect(() => {
     const { sourceSync } = file;
-    const editor = made;
+    const editor = editorInstance;
     const model = editor?.getModel();
     if (!sourceSync || !editor || !model) return;
     /**

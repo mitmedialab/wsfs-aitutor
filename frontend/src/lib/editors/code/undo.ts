@@ -90,7 +90,7 @@ export class SharedUndo {
  * Structural rather than `instanceof`, as `bindsModel` in
  * `workspace/edits.ts` is, for the same reason.
  */
-export const steppedBy = (origin: unknown, isMine: (tracked: unknown) => boolean): "undid" | "redid" | undefined => {
+export const steppedBy = (origin: unknown, isMine: (candidate: unknown) => boolean): "undid" | "redid" | undefined => {
   if (typeof origin !== "object" || origin === null || !("trackedOrigins" in origin)) return undefined;
   const { trackedOrigins, undoing, redoing } = origin as { trackedOrigins: unknown; undoing?: boolean; redoing?: boolean };
   if (!(trackedOrigins instanceof Set) || ![...trackedOrigins].some(isMine)) return undefined;

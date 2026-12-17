@@ -35,7 +35,7 @@ import type { Entry } from "./outbox";
  * a person can do something about.
  */
 export type Faltering = {
-  says: string;
+  message: string;
   /** Whether the store is simply full, which a person can act on. */
   full: boolean;
 };
@@ -95,29 +95,29 @@ export const nowhere: Kept = {
  * For tests, and for the shape of the thing: the durable implementation does
  * this against IndexedDB and differs in nothing else.
  */
-export const remembering = (restored: Restored = nothing) => {
+export const remembering = (snapshot: Restored = nothing) => {
   const entries = new Map<Transaction, Entry>(
-    restored.entries.map((entry) => [entry.request.transaction, entry]),
+    snapshot.entries.map((entry) => [entry.request.transaction, entry]),
   );
-  const recorded = new Set<Transaction>(restored.recorded);
+  const recordedTransactions = new Set<Transaction>(snapshot.recorded);
 
-  const kept: Kept = {
+  const store: Kept = {
     moved: ({ written = [], gone = [] }) => {
       for (const entry of written)
         entries.set(entry.request.transaction, entry);
       for (const transaction of gone) entries.delete(transaction);
     },
     answered: (transactions) => {
-      for (const transaction of transactions) recorded.add(transaction);
+      for (const transaction of transactions) recordedTransactions.add(transaction);
     },
   };
 
   return {
-    kept,
+    kept: store,
     /** What a fresh client would be handed, were it to start now. */
     restored: (): Restored => ({
       entries: [...entries.values()],
-      recorded: [...recorded],
+      recorded: [...recordedTransactions],
     }),
   };
 };
@@ -130,12 +130,12 @@ export const remembering = (restored: Restored = nothing) => {
  * deltas against bytes this one is about to call unreferenced.
  */
 export const referenced = (entries: Iterable<Entry>): Set<Digest> => {
-  const held = new Set<Digest>();
+  const digests = new Set<Digest>();
   for (const entry of entries) {
-    if (entry.content !== undefined) held.add(entry.content);
-    if (entry.basis?.content !== undefined) held.add(entry.basis.content);
+    if (entry.content !== undefined) digests.add(entry.content);
+    if (entry.basis?.content !== undefined) digests.add(entry.basis.content);
   }
-  return held;
+  return digests;
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────

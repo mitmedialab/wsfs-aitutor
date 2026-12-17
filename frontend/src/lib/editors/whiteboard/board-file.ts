@@ -115,16 +115,16 @@ export const scan = (text: string): Shape | undefined => {
       let from = at + 1;
       while (open.length > 0) {
         STRUCTURE.lastIndex = from;
-        const found = STRUCTURE.exec(text);
-        if (found === null) return undefined;
-        const char = found[0];
+        const match = STRUCTURE.exec(text);
+        if (match === null) return undefined;
+        const char = match[0];
         if (char === '"') {
-          at = found.index;
+          at = match.index;
           if (string() === undefined) return undefined;
           from = at;
           continue;
         }
-        from = found.index + 1;
+        from = match.index + 1;
         if (char === "{" || char === "[") {
           open.push(char);
           continue;
@@ -144,7 +144,7 @@ export const scan = (text: string): Shape | undefined => {
     if (text[at] !== "{") return undefined;
     const start = at++;
     const entries: Entry[] = [];
-    const seen = new Set<string>();
+    const seenIds = new Set<string>();
     space();
     if (text[at] === "}") {
       at++;
@@ -161,8 +161,8 @@ export const scan = (text: string): Shape | undefined => {
         return undefined;
       }
       // A duplicate is something the slow parse knows how to show.
-      if (seen.has(key)) return undefined;
-      seen.add(key);
+      if (seenIds.has(key)) return undefined;
+      seenIds.add(key);
       space();
       if (text[at] !== ":") return undefined;
       at++;
@@ -228,14 +228,14 @@ export const byLines = (text: string): Shape | undefined => {
   if (close < 0) return undefined;
   const entries: Entry[] = [];
   const problems: Problem[] = [];
-  const seen = new Set<string>();
+  const seenIds = new Set<string>();
   let sound = true;
   for (let n = open + 1; n < close; n++) {
     const line = lines[n];
     if (line.trim() === "") continue;
-    const found = RECORD_LINE.exec(line);
-    if (found === null) return undefined;
-    const [, quoted, value, comma] = found;
+    const match = RECORD_LINE.exec(line);
+    if (match === null) return undefined;
+    const [, quoted, value, comma] = match;
     let key: string;
     try {
       key = JSON.parse(quoted) as string;
@@ -245,16 +245,16 @@ export const byLines = (text: string): Shape | undefined => {
     const keyOffset = starts[n] + line.indexOf(quoted);
     const valueOffset = starts[n] + line.indexOf(value, line.indexOf(quoted) + quoted.length);
     const last = lines.slice(n + 1, close).every((rest) => rest.trim() === "");
-    if ((comma === ",") === last || seen.has(key)) {
+    if ((comma === ",") === last || seenIds.has(key)) {
       sound = false;
       problems.push({
         offset: starts[n],
         length: line.length,
         line: n + 1,
-        message: seen.has(key) ? `${quoted} is here twice` : last ? "there is a comma after the last record" : "a comma is missing",
+        message: seenIds.has(key) ? `${quoted} is here twice` : last ? "there is a comma after the last record" : "a comma is missing",
       });
     }
-    seen.add(key);
+    seenIds.add(key);
     entries.push({
       key,
       keySpan: { offset: keyOffset, length: quoted.length },
@@ -269,21 +269,21 @@ export const byLines = (text: string): Shape | undefined => {
   };
   const members: Entry[] = [];
   for (let n = 0; n < open; n++) {
-    const found = /^\s*"schema"\s*:\s*(.*?),?\s*$/.exec(lines[n]);
-    if (found === null) continue;
+    const match = /^\s*"schema"\s*:\s*(.*?),?\s*$/.exec(lines[n]);
+    if (match === null) continue;
     const keyOffset = starts[n] + lines[n].indexOf('"schema"');
-    const valueOffset = starts[n] + lines[n].indexOf(found[1], lines[n].indexOf('"schema"') + 8);
+    const valueOffset = starts[n] + lines[n].indexOf(match[1], lines[n].indexOf('"schema"') + 8);
     let intact = true;
     try {
-      JSON.parse(found[1]);
+      JSON.parse(match[1]);
     } catch {
       intact = false;
     }
     members.push({
       key: "schema",
       keySpan: { offset: keyOffset, length: 8 },
-      value: { offset: valueOffset, length: found[1].length },
-      property: { offset: keyOffset, length: valueOffset + found[1].length - keyOffset },
+      value: { offset: valueOffset, length: match[1].length },
+      property: { offset: keyOffset, length: valueOffset + match[1].length - keyOffset },
       intact,
     });
   }
