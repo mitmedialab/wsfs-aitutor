@@ -384,7 +384,7 @@ export const persistenceMechanism = async (
     entry,
   });
 
-  const kept: Kept = {
+  const durableStore: Kept = {
     /**
      * ONE IndexedDB transaction, which is what makes it indivisible. The
      * amendment an eviction makes to the write behind it is the only thing
@@ -452,7 +452,7 @@ export const persistenceMechanism = async (
      */
     put: async (content, at) => {
       const digest = at ?? (await digestOf(content));
-      const stored =
+      const encoded =
         typeof content === "string"
           ? new TextEncoder().encode(content)
           : content;
@@ -466,7 +466,7 @@ export const persistenceMechanism = async (
               key: keyed(workspace, digest),
               workspace,
               digest,
-              bytes: stored,
+              bytes: encoded,
               at: now(),
             }),
         ),
@@ -481,8 +481,8 @@ export const persistenceMechanism = async (
     },
     read: async (digest) => (await held(digest))?.bytes,
     text: async (digest) => {
-      const found = await held(digest);
-      return found === undefined ? undefined : asText(found.bytes);
+      const record = await held(digest);
+      return record === undefined ? undefined : asText(record.bytes);
     },
     /**
      * Checked against what is WRITTEN DOWN, not against one queue in memory.
@@ -491,11 +491,11 @@ export const persistenceMechanism = async (
      */
     forget: (digests) => {
       const wanted = [...digests];
-      const asked = (tick += 1);
+      const ticket = (tick += 1);
       const askedAt = now();
       return inOrder(async () => {
         if (wanted.length === 0) return;
-        const unstampedHere = wanted.filter((digest) => (stamped.get(digest) ?? 0) < asked);
+        const unstampedHere = wanted.filter((digest) => (stamped.get(digest) ?? 0) < ticket);
         if (unstampedHere.length === 0) return;
         /**
          * ONE TRANSACTION, the reading and the deleting both. Another tab on
@@ -509,7 +509,7 @@ export const persistenceMechanism = async (
          * inside one the other tab's put lands wholly before or wholly after.
          */
         const transaction = database.transaction([QUEUED, BYTES], "readwrite");
-        const done = committed(transaction);
+        const commit = committed(transaction);
         const rows = (await awaited(
           transaction.objectStore(QUEUED).index(WORKSPACE).getAll(IDBKeyRange.only(workspace)),
         )) as Queued[];
@@ -525,7 +525,7 @@ export const persistenceMechanism = async (
         );
         const releasable = unstamped.filter((_, n) => (written[n]?.at ?? 0) < askedAt);
         await Promise.all(releasable.map((digest) => awaited(store.delete(keyed(workspace, digest)))));
-        await done;
+        await commit;
         for (const digest of releasable) stamped.delete(digest);
       });
     },
@@ -614,7 +614,7 @@ export const persistenceMechanism = async (
 
   return {
     bytes,
-    kept,
+    kept: durableStore,
     faltering: () => faltering,
     watch: (changed) => (watchers.add(changed), () => watchers.delete(changed)),
     flushed: async () => {

@@ -640,12 +640,12 @@
     await h.sleep(100);
     await user.click(h.clickable(pocket.panel, "Share this workspace"));
     await h.sleep(250);
-    const said = h.textIn("share");
-    note(`said → ${said}`);
+    const text = h.textIn("share");
+    note(`said → ${text}`);
     await capture();
 
-    expect(said).toContain("Only your course instructors can join");
-    expect(said).not.toContain("People in this course");
+    expect(text).toContain("Only your course instructors can join");
+    expect(text).not.toContain("People in this course");
     expect(
       h.surface("share")?.querySelector('[data-region="instructors-only"]'),
     ).not.toBe(null);
@@ -673,10 +673,10 @@
     await h.sleep(100);
     await user.click(h.clickable(pocket.panel, "Share this workspace"));
     await h.sleep(250);
-    const said = h.textIn("share");
-    note(`said → ${said}`);
+    const text = h.textIn("share");
+    note(`said → ${text}`);
 
-    expect(said).toContain("People in this course can join with this link");
+    expect(text).toContain("People in this course can join with this link");
     expect(
       h.surface("share")?.querySelector('[data-region="instructors-only"]'),
     ).toBe(null);

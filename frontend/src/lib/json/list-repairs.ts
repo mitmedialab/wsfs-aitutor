@@ -26,13 +26,13 @@ export const laterCopies = (text: string, projection: Projection, lists: readonl
   for (const path of lists) {
     const list = nodeAt(projection, path);
     if (list?.kind !== "array" || list.broken) continue;
-    const seen = new Set<string>();
+    const seenIds = new Set<string>();
     for (const item of list.children) {
       if (item.kind !== "object" || !item.intact) continue;
       const id = item.children.find((child) => child.key?.name === "id")?.value;
       if (typeof id !== "string") continue;
-      if (!seen.has(id)) {
-        seen.add(id);
+      if (!seenIds.has(id)) {
+        seenIds.add(id);
         continue;
       }
       const compiled = compile(text, { op: "remove", target: targetOf(item) });
@@ -177,22 +177,22 @@ const mended = (list: Node, last: Json[], text: string): Json[] => {
   const keys = new Set(last.flatMap((item) => (item !== null && typeof item === "object" && !Array.isArray(item) ? Object.keys(item) : [])));
   const fits = (child: Node) => last.length === 0 || child.children.every((one) => one.key === undefined || keys.has(one.key.name));
   const out: Json[] = [];
-  const placed = new Set<string>();
+  const placedIds = new Set<string>();
   for (const child of list.children) {
     const id = child.kind === "object" ? child.children.find((one) => one.key?.name === "id")?.value : undefined;
-    if (typeof id !== "string" || placed.has(id) || !fits(child)) continue;
+    if (typeof id !== "string" || placedIds.has(id) || !fits(child)) continue;
     const now = child.intact ? valueOf(child) : undefined;
     const value = now !== undefined && idOf(now) === id ? now : before.get(id);
     if (value === undefined) continue;
     out.push(value);
-    placed.add(id);
+    placedIds.add(id);
   }
   last.forEach((item, index) => {
     const id = idOf(item);
-    if (id === undefined || placed.has(id) || !text.includes(JSON.stringify(id))) return;
-    const after = last.slice(0, index).map(idOf).findLast((one) => one !== undefined && placed.has(one));
+    if (id === undefined || placedIds.has(id) || !text.includes(JSON.stringify(id))) return;
+    const after = last.slice(0, index).map(idOf).findLast((one) => one !== undefined && placedIds.has(one));
     out.splice(after === undefined ? 0 : out.findIndex((one) => idOf(one) === after) + 1, 0, item);
-    placed.add(id);
+    placedIds.add(id);
   });
   return out;
 };

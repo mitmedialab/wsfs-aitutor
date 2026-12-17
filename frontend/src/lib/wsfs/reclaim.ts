@@ -119,9 +119,9 @@ export const collectable = (
 ): Payload[] => {
   const wanted = new Map<Id, Set<Digest>>();
   for (const { workspace, entry } of rows) {
-    const held = wanted.get(workspace) ?? new Set<Digest>();
-    for (const digest of referenced([entry])) held.add(digest);
-    wanted.set(workspace, held);
+    const digests = wanted.get(workspace) ?? new Set<Digest>();
+    for (const digest of referenced([entry])) digests.add(digest);
+    wanted.set(workspace, digests);
   }
   return payloads.filter(
     (payload) =>
@@ -134,11 +134,11 @@ const named = ({ workspace, digest }: { workspace: Id; digest: Digest }) =>
   `${workspace}:${digest}`;
 
 /** What is left once the garbage is gone, and which workspaces are holding it. */
-const stillHeld = (payloads: Payload[], gone: Set<string>) => {
-  const kept = payloads.filter((payload) => !gone.has(named(payload)));
+const stillHeld = (payloads: Payload[], missing: Set<string>) => {
+  const remaining = payloads.filter((payload) => !missing.has(named(payload)));
   return {
-    holding: kept.reduce((total, one) => total + one.size, 0),
-    workspaces: [...new Set(kept.map(({ workspace }) => workspace))],
+    holding: remaining.reduce((total, one) => total + one.size, 0),
+    workspaces: [...new Set(remaining.map(({ workspace }) => workspace))],
   };
 };
 

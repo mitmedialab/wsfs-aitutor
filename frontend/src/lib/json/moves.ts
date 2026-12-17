@@ -44,7 +44,7 @@ import type { Edit } from "./compile";
 import { project, type Node, type Projection, type Span } from "./parse";
 
 /** How long a client watches an item it moved for typing that was going on in it, in ms. */
-const KEPT = 20_000;
+const WATCH_MS = 20_000;
 
 /** What a model knows about its own items, for carrying typing into one. */
 export type Carrier<Place, Found extends { node: Node }> = {
@@ -134,7 +134,7 @@ export class Moves<Place, Found extends { node: Node }> {
 
   /** The move happened: watch for typing that went into the old copy. */
   moved(one: Moved<Place>) {
-    this.#moves = [...this.#moves.filter((kept) => Date.now() - kept.when < KEPT), one].slice(-50);
+    this.#moves = [...this.#moves.filter((move) => Date.now() - move.when < WATCH_MS), one].slice(-50);
   }
 
   /** Who wrote the character at `offset`. */
@@ -157,7 +157,7 @@ export class Moves<Place, Found extends { node: Node }> {
     if (this.#moves.length === 0) return;
     if (transaction.local && (transaction.origin !== this.options.settling() || !this.#moves.some((one) => one.waiting.size > 0))) return;
     const now = Date.now();
-    this.#moves = this.#moves.filter((one) => now - one.when < KEPT);
+    this.#moves = this.#moves.filter((one) => now - one.when < WATCH_MS);
     const doc = this.text.doc as Y.Doc;
     /** New in this change: a stray removed in the same change it arrived in was never seen standing, so it counts. */
     const arrived = (client: number, clock: number) =>
@@ -191,18 +191,18 @@ export class Moves<Place, Found extends { node: Node }> {
         return at;
       };
       const projection = project(text, "json");
-      const found = this.carrier.find(projection, one.place);
-      if (found === "wait") {
+      const target = this.carrier.find(projection, one.place);
+      if (target === "wait") {
         // Nowhere to put it yet: kept, to be carried once there is one copy.
         for (const stray of strays) if (!stray.carried) one.waiting.set(stray.key, stray.char);
         continue;
       }
       // Somebody else's copy stayed: theirs to carry it into.
-      if (this.#writerAt(inLive(found.node.offset)) !== doc.clientID) {
+      if (this.#writerAt(inLive(target.node.offset)) !== doc.clientID) {
         one.waiting.clear();
         continue;
       }
-      const edits = this.carrier.carry(before, after, projection, found);
+      const edits = this.carrier.carry(before, after, projection, target);
       if (edits.length === 0) continue;
       for (const stray of strays)
         if (!stray.carried) {
@@ -257,9 +257,9 @@ export class Moves<Place, Found extends { node: Node }> {
           }
           if (found === 0) continue;
           const key = keyed ? `${client}:${clock + n}` : undefined;
-          const carried = key === undefined ? undefined : one.carried.get(key);
+          const carriedChar = key === undefined ? undefined : one.carried.get(key);
           const waiting = key === undefined ? undefined : one.waiting.get(key);
-          if (carried !== undefined) strays.push({ at: next, char: carried, key: key!, carried: true });
+          if (carriedChar !== undefined) strays.push({ at: next, char: carriedChar, key: key!, carried: true });
           else if (waiting !== undefined || (str !== undefined && (!item.deleted || arrived(client, clock + n))))
             strays.push({ at: next, char: waiting ?? str![n], key: key ?? `${client}:${clock + n}`, offset: item.deleted ? undefined : offset + n, carried: false });
         }

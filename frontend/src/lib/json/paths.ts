@@ -37,10 +37,10 @@ const samePath = (a: readonly Segment[], b: readonly Segment[]) =>
 /** The node at a path in a projection; for a duplicated key, the one `JSON.parse` keeps. */
 export const nodeAt = (projection: Projection, path: readonly Segment[]): Node | undefined => {
   // A duplicated key: the one JSON.parse keeps.
-  let found: Node | undefined;
+  let match: Node | undefined;
   for (const node of walk(projection.root))
-    if (samePath(node.path, path) && (found === undefined || node.duplicate !== "shadowed")) found = node;
-  return found;
+    if (samePath(node.path, path) && (match === undefined || node.duplicate !== "shadowed")) match = node;
+  return match;
 };
 
 // ── by id ────────────────────────────────────────────────────────────────────
@@ -63,20 +63,20 @@ export const isKeyed = (keyed: readonly Segment[][] | undefined, path: readonly 
   (keyed ?? []).some((list) => samePath(list, path));
 
 /**
- * A path as `seen` reads it, in the text `now`: every keyed list's index
+ * A path as `then` reads it, in the text `now`: every keyed list's index
  * found again by its item's id. Nothing if one is gone.
  */
-export const follow = (asked: readonly Segment[], keyed: readonly Segment[][] | undefined, seen: Lookup, now: Lookup): Segment[] | undefined => {
+export const follow = (segments: readonly Segment[], keyed: readonly Segment[][] | undefined, then: Lookup, now: Lookup): Segment[] | undefined => {
   const out: Segment[] = [];
-  for (let n = 0; n < asked.length; n++) {
-    const segment = asked[n];
-    if (typeof segment === "number" && isKeyed(keyed, asked.slice(0, n))) {
-      const id = idAt(seen(asked.slice(0, n)), segment);
+  for (let n = 0; n < segments.length; n++) {
+    const segment = segments[n];
+    if (typeof segment === "number" && isKeyed(keyed, segments.slice(0, n))) {
+      const id = idAt(then(segments.slice(0, n)), segment);
       if (id !== undefined) {
         const list = now(out);
-        const found = list?.children.findIndex((_, at) => idAt(list, at) === id) ?? -1;
-        if (found < 0) return undefined;
-        out.push(found);
+        const index = list?.children.findIndex((_, at) => idAt(list, at) === id) ?? -1;
+        if (index < 0) return undefined;
+        out.push(index);
         continue;
       }
     }
@@ -86,22 +86,22 @@ export const follow = (asked: readonly Segment[], keyed: readonly Segment[][] | 
 };
 
 /**
- * An index into a list as `seen` reads it, in the list `now`: `at`, where
+ * An index into a list as `then` reads it, in the list `now`: `at`, where
  * the item there now is; `after`, just after the item before it (an
  * insertion's place). Unchanged in a list that is not keyed; -1 if the item
  * meant is gone.
  */
 export const followIndex = (
-  asked: readonly Segment[],
+  segments: readonly Segment[],
   path: readonly Segment[],
   index: number,
   keyed: readonly Segment[][] | undefined,
-  seen: Lookup,
+  then: Lookup,
   now: Lookup,
   how: "at" | "after",
 ): number => {
-  if (!isKeyed(keyed, asked)) return index;
-  const seenList = seen(asked);
+  if (!isKeyed(keyed, segments)) return index;
+  const seenList = then(segments);
   const list = now(path);
   const find = (id: string | undefined) => (id === undefined ? -1 : (list?.children.findIndex((_, at) => idAt(list, at) === id) ?? -1));
   if (how === "after") {

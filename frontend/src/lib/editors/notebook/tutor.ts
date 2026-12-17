@@ -45,7 +45,7 @@ const ANY: Format<Json | undefined> = { policy: NOTEBOOK, empty: () => ({}), rea
 /**
  * A notebook's handle for the tutor (`documents/registry.svelte.ts`): its
  * text, in words, a picture, and edits by path. Each edit is carried out
- * through the notebook's own operations where it has one; `seen`, when
+ * through the notebook's own operations where it has one; `lastRead`, when
  * given, is the text the edits were worked out from, so a cell is found
  * again by id. Call `destroy` when the notebook closes.
  */

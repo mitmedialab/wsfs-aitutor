@@ -143,7 +143,7 @@
     });
 
     const q: string[] = [courseEventID];
-    const seen: Set<string> = new Set();
+    const seenIds: Set<string> = new Set();
 
     let total_graph: any[] = [];
 
@@ -159,10 +159,10 @@
         break;
       }
 
-      if (seen.has(courseEventID)) {
+      if (seenIds.has(courseEventID)) {
         continue;
       }
-      seen.add(courseEventID);
+      seenIds.add(courseEventID);
 
       const total_responses = await getAssociatedItems(courseEventID);
 

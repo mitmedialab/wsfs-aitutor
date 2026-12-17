@@ -34,7 +34,7 @@
   const areas = new Map<string, HTMLTextAreaElement>();
   /**
    * What each box showed before its latest keystroke: the keystroke is made
-   * on what the file says now (`JsonDocument.type`'s `seen`), so a box that
+   * on what the file says now (`JsonDocument.type`'s `base`), so a box that
    * was behind the file deletes none of what it had not shown yet. As the
    * deck's boxes do (`lib/editors/cards/CardsView.svelte`).
    */

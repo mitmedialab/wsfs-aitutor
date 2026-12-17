@@ -213,11 +213,11 @@ type Context = { references: References; seen: Set<object> };
 const SYMBOL_KIND = { known: 0, registered: 1, local: 2 } as const;
 
 const writeSymbol = (writer: Writer, value: symbol) => {
-  const known = KNOWN_SYMBOLS.indexOf(value);
-  if (known >= 0) return writeSymbolAs(writer, SYMBOL_KIND.known, `${known}`);
-  const registered = Symbol.keyFor(value);
-  if (registered !== undefined)
-    return writeSymbolAs(writer, SYMBOL_KIND.registered, registered);
+  const knownIndex = KNOWN_SYMBOLS.indexOf(value);
+  if (knownIndex >= 0) return writeSymbolAs(writer, SYMBOL_KIND.known, `${knownIndex}`);
+  const registeredKey = Symbol.keyFor(value);
+  if (registeredKey !== undefined)
+    return writeSymbolAs(writer, SYMBOL_KIND.registered, registeredKey);
   writeSymbolAs(writer, SYMBOL_KIND.local, value.description ?? "");
 };
 

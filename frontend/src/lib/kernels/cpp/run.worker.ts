@@ -145,9 +145,9 @@ const mount = (files: Record<string, Uint8Array>) => {
       const existing = at.contents.get(part);
       if (existing instanceof Directory) at = existing;
       else {
-        const made = new Directory(new Map());
-        at.contents.set(part, made);
-        at = made;
+        const directory = new Directory(new Map());
+        at.contents.set(part, directory);
+        at = directory;
       }
     }
     at.contents.set(name, new File(bytes));
@@ -157,7 +157,7 @@ const mount = (files: Record<string, Uint8Array>) => {
 
 /** What differs from what the program started with. */
 const changes = (root: Directory, before: Record<string, Uint8Array>) => {
-  const written: Written[] = [];
+  const writes: Written[] = [];
   const walk = (directory: Directory, prefix: string) => {
     for (const [name, entry] of directory.contents) {
       const path = prefix + name;
@@ -165,12 +165,12 @@ const changes = (root: Directory, before: Record<string, Uint8Array>) => {
       else if (entry instanceof File) {
         const was = before[path];
         if (was === undefined || !sameBytes(was, entry.data))
-          written.push({ path, bytes: entry.data });
+          writes.push({ path, bytes: entry.data });
       }
     }
   };
   walk(root, "");
-  return written;
+  return writes;
 };
 
 addEventListener("message", async (event: MessageEvent<RunRequest>) => {

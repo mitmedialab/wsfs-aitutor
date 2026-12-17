@@ -192,9 +192,9 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const asked = h.signOuts(false)}
+  {@const signOuts = h.signOuts(false)}
   <div bind:this={pocket.panel} class="flex gap-2 p-2">
-    <AccountMenu account={{ email: "ada@example.edu", administers: false }} signOut={asked.signOut} />
+    <AccountMenu account={{ email: "ada@example.edu", administers: false }} signOut={signOuts.signOut} />
   </div>
   {test(async ({ expect, user }) => {
     await user.click(h.clickable(pocket.panel, "Account"));
@@ -202,7 +202,7 @@
     expect(document.querySelector('[data-region="account-menu"] [role="alert"]')).toBeNull();
     await user.click(h.item("account-menu", "Sign out"));
     await h.sleep(100);
-    expect(asked.count).toBe(1);
+    expect(signOuts.count).toBe(1);
     expect(h.surface("account-menu")).not.toBeNull();
     expect(h.text(document.querySelector('[data-region="account-menu"] [role="alert"]')!)).toBe(
       "Couldn't sign out. An AI agent's session can't sign out.",

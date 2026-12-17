@@ -55,9 +55,9 @@ const catalog = new Map(
 );
 
 const entry = (name: Name) => {
-  const found = catalog.get(name);
-  if (!found) throw new Error(`no such theme: ${name}`);
-  return found;
+  const theme = catalog.get(name);
+  if (!theme) throw new Error(`no such theme: ${name}`);
+  return theme;
 };
 
 const matches = (descriptor: Descriptor, filter: Partial<Descriptor>) =>

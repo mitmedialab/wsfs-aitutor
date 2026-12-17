@@ -37,7 +37,7 @@
   };
 
   /** A refusal, said: the server's `detail`, a sentence or each field's complaint. */
-  export const said = (error: unknown): string => {
+  export const refusalText = (error: unknown): string => {
     const detail = (error as { body?: { detail?: unknown } } | null)?.body?.detail;
     if (typeof detail === "string") return detail;
     if (Array.isArray(detail))
@@ -87,16 +87,16 @@
   /** The platform whose Remove was pressed once, awaiting the second press. */
   let removing = $state<string | null>(null);
   /** Each course-in-a-platform's chosen course here; "" for none. */
-  let chosen = $state<Record<string, string>>({});
+  let choices = $state<Record<string, string>>({});
 
   const load = async () => {
     try {
       const [answer, here] = await Promise.all([api.overview(), api.courses()]);
       overview = answer;
       courses = here;
-      chosen = Object.fromEntries(answer.contexts.map((c) => [c.id, c.course_id ?? ""]));
+      choices = Object.fromEntries(answer.contexts.map((c) => [c.id, c.course_id ?? ""]));
     } catch (error) {
-      failure = said(error);
+      failure = refusalText(error);
     }
   };
   // svelte-ignore state_referenced_locally
@@ -112,7 +112,7 @@
       await load();
       return true;
     } catch (error) {
-      failure = said(error);
+      failure = refusalText(error);
       return false;
     } finally {
       busy = false;
@@ -153,7 +153,7 @@
   };
 
   const connect = (contextId: string, title: string) => {
-    const course_id = chosen[contextId] || null;
+    const course_id = choices[contextId] || null;
     return act(`LTI -- ${course_id ? "connect" : "disconnect"} ${title}`, () =>
       api.connect({ id: contextId, course_id }),
     );
@@ -315,36 +315,36 @@
             </tr>
           </thead>
           <tbody>
-            {#each overview.contexts as found (found.id)}
-              {@const title = found.title ?? found.label ?? found.context_id}
-              <tr data-context={found.context_id}>
-                <td>{found.platform}</td>
+            {#each overview.contexts as context (context.id)}
+              {@const title = context.title ?? context.label ?? context.context_id}
+              <tr data-context={context.context_id}>
+                <td>{context.platform}</td>
                 <td>
-                  {title}{#if found.label && found.label !== title}&nbsp;({found.label}){/if}
+                  {title}{#if context.label && context.label !== title}&nbsp;({context.label}){/if}
                   <div class="opacity-60">
-                    {found.context_id}{#if (overview.platforms.find((p) => p.id === found.platform_id)?.deployments.length ?? 0) > 1}, in
-                      {found.deployment_id}{/if}
+                    {context.context_id}{#if (overview.platforms.find((p) => p.id === context.platform_id)?.deployments.length ?? 0) > 1}, in
+                      {context.deployment_id}{/if}
                   </div>
                 </td>
-                <td>{when(found.last_launch_at)}</td>
+                <td>{when(context.last_launch_at)}</td>
                 <td>
-                  <select class="select select-sm select-bordered" aria-label="Course here for {title}" bind:value={chosen[found.id]}>
+                  <select class="select select-sm select-bordered" aria-label="Course here for {title}" bind:value={choices[context.id]}>
                     <option value="">Not connected</option>
                     {#each courses as course (course.id)}
                       <option value={course.id}>{course.name}</option>
                     {/each}
                   </select>
-                  {#if found.course_id}
-                    <div class="opacity-60">now: {courseName(found.course_id)}</div>
+                  {#if context.course_id}
+                    <div class="opacity-60">now: {courseName(context.course_id)}</div>
                   {/if}
                 </td>
                 <td>
                   <button
                     class="btn btn-xs btn-primary"
-                    disabled={busy || (chosen[found.id] ?? "") === (found.course_id ?? "")}
-                    onclick={() => connect(found.id, title)}
+                    disabled={busy || (choices[context.id] ?? "") === (context.course_id ?? "")}
+                    onclick={() => connect(context.id, title)}
                   >
-                    {chosen[found.id] ? "Connect" : "Disconnect"}
+                    {choices[context.id] ? "Connect" : "Disconnect"}
                   </button>
                 </td>
               </tr>
@@ -360,8 +360,8 @@
 
 <!-- Registering: the form's fields, deployments one to a line, sent as the route takes them. -->
 {#snippet registers(Panel: typeof Self, h: typeof harness, test: Test)}
-  {@const made = h.fake()}
-  <Panel api={made.api} />
+  {@const fake = h.fake()}
+  <Panel api={fake.api} />
   {test(async ({ expect, user }) => {
     await h.sleep(10);
     const root = document.querySelector("[data-lti-setup]") as HTMLElement;
@@ -379,7 +379,7 @@
     await user.click(form.querySelector('button[type="submit"]')!);
     await h.sleep(10);
 
-    expect(made.calls).toEqual([
+    expect(fake.calls).toEqual([
       [
         "save",
         {
@@ -402,12 +402,12 @@
 
 <!-- Changing fills the form with the platform; a refusal is said and the form kept. -->
 {#snippet changesAndSaysRefusals(Panel: typeof Self, h: typeof harness, test: Test)}
-  {@const made = h.fake({ platforms: [h.platform()] }, (call) =>
+  {@const fake = h.fake({ platforms: [h.platform()] }, (call) =>
     call[0] === "save" && call[1].client_id === "taken"
       ? { body: { detail: "Another platform has this issuer and client ID." } }
       : undefined,
   )}
-  <Panel api={made.api} />
+  <Panel api={fake.api} />
   {test(async ({ expect, user }) => {
     await h.sleep(10);
     const root = document.querySelector("[data-lti-setup]") as HTMLElement;
@@ -434,15 +434,15 @@
     await user.click(button("Save changes"));
     await h.sleep(10);
     expect(root.querySelector('[role="alert"]')).toBeNull();
-    expect(made.calls.at(-1)).toEqual(["save", { ...h.platform(), trust_email: true }]);
+    expect(fake.calls.at(-1)).toEqual(["save", { ...h.platform(), trust_email: true }]);
     expect(root.querySelector('[data-platform="Example LMS"]')?.textContent).toContain("yes");
   })}
 {/snippet}
 
 <!-- Removing takes a second press, and Keep backs out. -->
 {#snippet removesOnTheSecondPress(Panel: typeof Self, h: typeof harness, test: Test)}
-  {@const made = h.fake({ platforms: [h.platform()] })}
-  <Panel api={made.api} />
+  {@const fake = h.fake({ platforms: [h.platform()] })}
+  <Panel api={fake.api} />
   {test(async ({ expect, user }) => {
     await h.sleep(10);
     const root = document.querySelector("[data-lti-setup]") as HTMLElement;
@@ -450,19 +450,19 @@
       [...root.querySelectorAll("button")].find((b) => b.textContent?.trim().startsWith(text))!;
     await user.click(button("Remove"));
     await user.click(button("Keep"));
-    expect(made.calls).toEqual([]);
+    expect(fake.calls).toEqual([]);
     await user.click(button("Remove"));
     await user.click(button("Remove: its launches stop"));
     await h.sleep(10);
-    expect(made.calls).toEqual([["remove", "P1"]]);
+    expect(fake.calls).toEqual([["remove", "P1"]]);
     expect(root.textContent).toContain("None registered yet.");
   })}
 {/snippet}
 
 <!-- A course launched from is connected to a course here, and disconnected. -->
 {#snippet connectsACourse(Panel: typeof Self, h: typeof harness, test: Test)}
-  {@const made = h.fake({ platforms: [h.platform()], contexts: [h.context()] })}
-  <Panel api={made.api} />
+  {@const fake = h.fake({ platforms: [h.platform()], contexts: [h.context()] })}
+  <Panel api={fake.api} />
   {test(async ({ expect, user }) => {
     await h.sleep(10);
     const row = () => document.querySelector('[data-context="course-101"]') as HTMLElement;
@@ -475,14 +475,14 @@
     expect(act().disabled).toBe(false);
     await user.click(act());
     await h.sleep(10);
-    expect(made.calls).toEqual([["connect", { id: "C1", course_id: "K2" }]]);
+    expect(fake.calls).toEqual([["connect", { id: "C1", course_id: "K2" }]]);
     expect(row().textContent).toContain("now: Programming, Fall");
 
     await user.selectOptions(row().querySelector("select")!, "");
     expect(act().textContent?.trim()).toBe("Disconnect");
     await user.click(act());
     await h.sleep(10);
-    expect(made.calls.at(-1)).toEqual(["connect", { id: "C1", course_id: null }]);
+    expect(fake.calls.at(-1)).toEqual(["connect", { id: "C1", course_id: null }]);
     expect(row().textContent).not.toContain("now:");
   })}
 {/snippet}

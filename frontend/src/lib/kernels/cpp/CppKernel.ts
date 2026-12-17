@@ -61,8 +61,8 @@ const directoryOf = (path: string) => path.split("/").slice(0, -1).join("/");
 /** What is too much to copy into a program's world on every run. */
 const LIMITS = { files: 500, file: 8 << 20, total: 32 << 20 };
 
-const bytesOf = (held: string | Uint8Array) =>
-  typeof held === "string" ? new TextEncoder().encode(held) : held;
+const bytesOf = (contents: string | Uint8Array) =>
+  typeof contents === "string" ? new TextEncoder().encode(contents) : contents;
 
 /**
  * Every file in the workspace, as bytes: what the program finds when it opens
@@ -76,13 +76,13 @@ const collect = async (fs: Environment["fs"]) => {
     for (const name of names) {
       if (Object.keys(files).length >= LIMITS.files) return;
       const path = directory ? `${directory}/${name}` : name;
-      const held = await fs.get(path);
-      if (held === undefined || held === null) continue;
-      if (typeof held === "object" && "directory" in held) {
+      const entry = await fs.get(path);
+      if (entry === undefined || entry === null) continue;
+      if (typeof entry === "object" && "directory" in entry) {
         await walk(path);
         continue;
       }
-      const bytes = bytesOf(held);
+      const bytes = bytesOf(entry);
       if (bytes.byteLength > LIMITS.file || total + bytes.byteLength > LIMITS.total)
         continue;
       total += bytes.byteLength;
@@ -270,10 +270,10 @@ export default class CppKernel {
             break;
           case "question": {
             // A line longer than the buffer is delivered in pieces by the worker's reads.
-            const typed = await this.environment.input(message.prompt);
+            const line = await this.environment.input(message.prompt);
             if (wasStopped()) break;
-            if (typed === END_OF_INPUT) answer(-1);
-            else answer(0, typed + "\n");
+            if (line === END_OF_INPUT) answer(-1);
+            else answer(0, line + "\n");
             break;
           }
           case "exited":

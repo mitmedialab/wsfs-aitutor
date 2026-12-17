@@ -233,17 +233,17 @@ export const winner = (runs: Run[]) =>
  */
 export const settlement = (text: Y.Text, judge: Judge): Edit[] => {
   const edits: Edit[] = [];
-  const taken: Span[] = [];
-  const free = (span: Span) => !taken.some((one) => overlaps(one, span));
+  const takenSpans: Span[] = [];
+  const free = (span: Span) => !takenSpans.some((one) => overlaps(one, span));
   /** Every run dropped: what was typed into them goes as well (`builtOn`). */
   const losers: Run[] = [];
 
   for (const conflict of [...conflictsIn(text), ...forksIn(text)]) {
     if (!free(conflict) || !judge.matters(conflict)) continue;
-    const kept = winner(conflict.runs);
-    edits.push(...keeping(conflict, kept));
-    losers.push(...conflict.runs.filter((run) => run !== kept));
-    taken.push(conflict);
+    const winningRun = winner(conflict.runs);
+    edits.push(...keeping(conflict, winningRun));
+    losers.push(...conflict.runs.filter((run) => run !== winningRun));
+    takenSpans.push(conflict);
   }
 
   const numbers = judge.numbers();
@@ -259,7 +259,7 @@ export const settlement = (text: Y.Text, judge: Judge): Edit[] => {
       edits.push(
         ...keeping(seam, fresh.length === 1 ? fresh[0] : winner(seam.runs)),
       );
-      taken.push(seam);
+      takenSpans.push(seam);
     }
 
   /**
@@ -284,7 +284,7 @@ export const settlement = (text: Y.Text, judge: Judge): Edit[] => {
         content: "",
       })),
     );
-    taken.push(stray);
+    takenSpans.push(stray);
   }
 
   if (losers.length > 0) edits.push(...builtOn(text, losers));
@@ -322,10 +322,10 @@ export const documentJudge = (
       return false;
     },
     numbers: () => {
-      const found: Span[] = [];
+      const spans: Span[] = [];
       for (const node of walk(projection.root))
-        if (node.kind === "number") found.push(numberRun(projection.text, node));
-      return found;
+        if (node.kind === "number") spans.push(numberRun(projection.text, node));
+      return spans;
     },
     /**
      * An insertion with both of its neighbours removed is an edit of
@@ -350,8 +350,8 @@ export const documentJudge = (
  */
 const decisions = new WeakMap<Conflict[], Set<Conflict>>();
 const decider = (projection: Projection) => (all: Conflict[]) => {
-  const known = decisions.get(all);
-  if (known) return known;
+  const decided = decisions.get(all);
+  if (decided) return decided;
   const dropped = new Set<Conflict>();
   const ordered = [...all].sort((a, b) => a.offset - b.offset);
   ordered.forEach((stray, n) => {

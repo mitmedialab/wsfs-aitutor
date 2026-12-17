@@ -54,7 +54,7 @@ export type Phase = "idle" | "joining" | "joined" | "failed";
 const CHANGES = ["user-added", "user-removed", "user-updated", "peer-video-state-change"] as const;
 
 /** Said when Zoom closes a call nobody here left. */
-export const ENDED = "The call ended.";
+export const ENDED_MESSAGE = "The call ended.";
 
 /**
  * A reason, in words.
@@ -266,7 +266,7 @@ export class Call {
     this.#attempt++;
     this.#dispose();
     this.phase = "failed";
-    this.failure = ENDED;
+    this.failure = ENDED_MESSAGE;
   };
 
   /** Forget the client now, and let Zoom go of it in its own time. */

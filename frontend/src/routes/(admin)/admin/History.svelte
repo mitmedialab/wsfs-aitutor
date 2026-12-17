@@ -24,14 +24,14 @@
 
   const storageKey = "admin-history";
 
-  const saved = localStorage.getItem(storageKey);
+  const storedValue = localStorage.getItem(storageKey);
 
   function scrollToBottom() {
     element!.scrollTop = element!.scrollHeight;
   }
 
   let history: { title: string; content: any }[] = $state(
-    saved ? JSON.parse(saved) : []
+    storedValue ? JSON.parse(storedValue) : []
   );
 
   const addHistory: AddHistory = (title: string, content: any) => {

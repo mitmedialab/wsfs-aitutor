@@ -218,30 +218,30 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const asked = h.stubCourses()}
+  {@const stub = h.stubCourses()}
   <div bind:this={pocket.panel}><OpenFromCoursePage /></div>
   {test(async ({ expect, note, capture }) => {
     await h.sleep(300);
     const sections = [...document.querySelectorAll<HTMLElement>("[data-course-id]")];
-    const shown = sections.map((section) => ({
+    const summary = sections.map((section) => ({
       id: section.dataset.courseId,
       role: h.text(section.querySelector('[data-region="role"]')!),
       manage: section.querySelector('[data-region="manage"]')?.getAttribute("href") ?? null,
       open: [...section.querySelectorAll('[data-region="activity"]')].map((a) => a.getAttribute("href")),
       later: [...section.querySelectorAll('[data-region="activity-later"]')].map(h.text),
     }));
-    note(JSON.stringify(shown, null, 1));
+    note(JSON.stringify(summary, null, 1));
     await capture();
 
-    expect(asked.count).toBe(1);
-    expect(shown.map(({ id, role, manage, open }) => ({ id, role, manage, open }))).toEqual([
+    expect(stub.count).toBe(1);
+    expect(summary.map(({ id, role, manage, open }) => ({ id, role, manage, open }))).toEqual([
       { id: "COURSE-A", role: "Student", manage: null, open: ["?activity=week-1"] },
       { id: "COURSE-A2", role: "Student", manage: null, open: [] },
       { id: "COURSE-B", role: "Instructor", manage: "/admin", open: ["?activity=EV-3"] },
     ]);
-    expect(shown[0].later).toHaveLength(1);
+    expect(summary[0].later).toHaveLength(1);
     // 13:00 UTC is 9:00 in New York, where it was set; the year is shown.
-    expect(shown[0].later[0]).toMatch(/^Week 2: Loops · opens .*Sep 8, 2099.* 9:00.*EDT$/);
+    expect(summary[0].later[0]).toMatch(/^Week 2: Loops · opens .*Sep 8, 2099.* 9:00.*EDT$/);
     expect(h.text(sections[1])).toContain("No activities yet.");
   })}
 {/snippet}
@@ -253,12 +253,12 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const asked = h.stubCourses([])}
+  {@const stub = h.stubCourses([])}
   <div bind:this={pocket.panel}><OpenFromCoursePage /></div>
   {test(async ({ expect, note }) => {
     await h.sleep(300);
     note(h.textIn("no-courses"));
-    expect(asked.count).toBe(1);
+    expect(stub.count).toBe(1);
     expect(h.textIn("no-courses")).toContain("You aren't in any course yet.");
     expect(document.querySelectorAll("[data-course-id]")).toHaveLength(0);
   })}
@@ -274,7 +274,7 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const asked = h.stubCourses()}
+  {@const stub = h.stubCourses()}
   {@const leaving = { count: 0 }}
   <div bind:this={pocket.panel}>
     <OpenFromCoursePage
@@ -287,7 +287,7 @@
   </div>
   {test(async ({ expect, user }) => {
     await h.sleep(300);
-    expect(asked.count).toBe(1);
+    expect(stub.count).toBe(1);
     expect(h.textIn("picker-account")).toBe("Signed in as ada@example.edu Sign out");
     await user.click(h.clickable(h.surface("picker-account")!, "Sign out"));
     expect(leaving.count).toBe(1);
@@ -301,12 +301,12 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const asked = h.stubCourses("fail")}
+  {@const stub = h.stubCourses("fail")}
   <div bind:this={pocket.panel}><OpenFromCoursePage /></div>
   {test(async ({ expect }) => {
     await h.sleep(300);
     const alert = document.querySelector('[data-region="open-from-course-page"] [role="alert"]');
-    expect(asked.count).toBe(1);
+    expect(stub.count).toBe(1);
     expect(alert && h.text(alert)).toBe("Your courses couldn't be loaded. Reload the page to try again.");
   })}
 {/snippet}

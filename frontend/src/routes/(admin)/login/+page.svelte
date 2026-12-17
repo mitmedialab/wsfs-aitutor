@@ -46,7 +46,7 @@
   /** The same, as a provider's `?route=` takes it. */
   const providerRoute = route ?? base64Encode(COURSES);
 
-  const offered = request("authProviders");
+  const authProviders = request("authProviders");
 
   const devSession = (email: string) =>
     `${API_BASE}/dev/session?${new URLSearchParams({ email, route: destination })}`;
@@ -58,7 +58,7 @@
   <div class="w-full max-w-md p-6 bg-white rounded-lg shadow-md">
     <h1 class="text-2xl font-semibold text-center mb-6">Sign in</h1>
 
-    {#await offered}
+    {#await authProviders}
       <div class="flex justify-center"><span class="loading loading-spinner"></span></div>
     {:then { providers, development }}
       <div class="flex flex-col space-y-3">

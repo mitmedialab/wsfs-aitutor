@@ -16,7 +16,7 @@ export const drawn = <Props extends Record<string, unknown>>(
   createRawSnippet(() => ({
     render: () => `<div style="display: contents"></div>`,
     setup: (target) => {
-      const shown = mount(component, { target, props });
-      return () => void unmount(shown);
+      const instance = mount(component, { target, props });
+      return () => void unmount(instance);
     },
   }));

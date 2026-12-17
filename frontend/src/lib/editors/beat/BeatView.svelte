@@ -95,7 +95,7 @@
   /** Put what the text now says into a field at once, keeping the caret where it was relative to the text around it. */
   /**
    * What each field showed before its latest keystroke: the keystroke is
-   * made on what the file says now (`JsonDocument.type`'s `seen`), so a field
+   * made on what the file says now (`JsonDocument.type`'s `base`), so a field
    * that was behind the file deletes none of what it had not shown yet.
    */
   const lastShown = new WeakMap<HTMLInputElement, string>();

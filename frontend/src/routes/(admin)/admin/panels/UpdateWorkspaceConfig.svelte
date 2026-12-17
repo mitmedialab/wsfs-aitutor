@@ -40,23 +40,23 @@
 
   let saving = $state(false);
   /** What the last save came to, shown under the form. */
-  let said: { ok: boolean; text: string } | undefined = $state();
+  let notice: { ok: boolean; text: string } | undefined = $state();
 
   const save = async (config: WorkspaceConfig) => {
     if (!courseEventID) {
-      said = { ok: false, text: "Choose an activity first." };
+      notice = { ok: false, text: "Choose an activity first." };
       return;
     }
     saving = true;
-    said = undefined;
+    notice = undefined;
     try {
       await request("workspaceConfigSet", "body", { course_event_id: courseEventID, config });
       addHistory?.("Workspace settings saved", { course_event_id: courseEventID, config });
-      said = { ok: true, text: "Saved." };
+      notice = { ok: true, text: "Saved." };
     } catch (e) {
       const text = `Couldn't save: ${e instanceof Error ? e.message : String(e)}`;
       addHistory?.("Workspace settings not saved", text);
-      said = { ok: false, text };
+      notice = { ok: false, text };
     } finally {
       saving = false;
     }
@@ -78,9 +78,9 @@
     {#if saving}
       <span class="loading loading-dots" data-region="saving"></span>
     {/if}
-    {#if said}
-      <div class="alert {said.ok ? 'alert-success' : 'alert-error'}" data-region="saved" data-ok={said.ok}>
-        {said.text}
+    {#if notice}
+      <div class="alert {notice.ok ? 'alert-success' : 'alert-error'}" data-region="saved" data-ok={notice.ok}>
+        {notice.text}
       </div>
     {/if}
   {/await}
@@ -193,10 +193,10 @@
       await user.click(panel.button("Save settings"));
       await h.sleep(50);
 
-      const said = panel.root.querySelector('[data-region="saved"]');
-      expect(said?.getAttribute("data-ok")).toBe("false");
-      expect(said?.textContent).toContain("Couldn't save");
-      expect(said?.textContent).toContain("Not yours");
+      const savedNote = panel.root.querySelector('[data-region="saved"]');
+      expect(savedNote?.getAttribute("data-ok")).toBe("false");
+      expect(savedNote?.textContent).toContain("Couldn't save");
+      expect(savedNote?.textContent).toContain("Not yours");
     } finally {
       panel.done();
       server.restore();

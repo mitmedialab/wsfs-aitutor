@@ -62,10 +62,10 @@ export type DocumentHandle = {
  * they did: a field the tutor rewrites loses what a student typed into it,
  * and `cards[2]` is another card once one has been added in front of it. So
  * what a handle last said the text was is remembered, and given to `edit`
- * as the text the edits were worked out from (`JsonDocument.edit`'s `seen`).
+ * as the text the edits were worked out from (`JsonDocument.edit`'s `lastRead`).
  */
 export const readThenEdit = <
-  H extends Omit<DocumentHandle, "edit"> & { edit: (edits: DocEdit[], seen: string | undefined) => Edited | Promise<Edited> },
+  H extends Omit<DocumentHandle, "edit"> & { edit: (edits: DocEdit[], lastRead: string | undefined) => Edited | Promise<Edited> },
 >(
   handle: H,
 ): Omit<H, "edit" | "text"> & DocumentHandle => {

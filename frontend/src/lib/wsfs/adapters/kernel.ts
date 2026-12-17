@@ -24,10 +24,10 @@ const DIRECTORY = { directory: true } as const;
  */
 const OPAQUE = "application/octet-stream";
 
-const sized = (held: Contents) =>
-  typeof held === "string"
-    ? new TextEncoder().encode(held).byteLength
-    : held.byteLength;
+const sized = (contents: Contents) =>
+  typeof contents === "string"
+    ? new TextEncoder().encode(contents).byteLength
+    : contents.byteLength;
 
 /**
  * The Python kernel's filesystem over `workspace`, by path.
@@ -45,10 +45,10 @@ export const filesystem = (
     workspace.index().at(path);
 
   const contentsOf = async (path: Path): Promise<Contents | undefined> => {
-    const held = (await workspace.read(path)) ?? undefined;
+    const payload = (await workspace.read(path)) ?? undefined;
     // A blob the store has lost is a file the kernel cannot find, not an empty one.
-    if (held === undefined || (held.kind === "binary" && held.missing)) return undefined;
-    return held.kind === "text" ? held.text : held.bytes;
+    if (payload === undefined || (payload.kind === "binary" && payload.missing)) return undefined;
+    return payload.kind === "text" ? payload.text : payload.bytes;
   };
 
   return {
@@ -81,11 +81,11 @@ export const filesystem = (
       if (override !== undefined)
         return { size: sized(override), directory: false };
 
-      const held = workspace.holding(path);
-      return held === undefined
+      const payload = workspace.holding(path);
+      return payload === undefined
         ? undefined
         : {
-            size: sized(held.kind === "text" ? held.text : held.bytes),
+            size: sized(payload.kind === "text" ? payload.text : payload.bytes),
             directory: false,
           };
     },
