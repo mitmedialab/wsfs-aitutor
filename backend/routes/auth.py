@@ -376,13 +376,13 @@ oidc_config = OIDCConfig(
     response_type="code",
 )
 
-_oidc_discovered: dict | None = None
+_oidc_discovery_document: dict | None = None
 
 
 async def oidc_discovery(client: AsyncClient) -> dict:
     """The issuer's discovery document, fetched once."""
-    global _oidc_discovered
-    if _oidc_discovered is None:
+    global _oidc_discovery_document
+    if _oidc_discovery_document is None:
         response = await client.get(
             oidc_issuer + "/.well-known/openid-configuration"
         )
@@ -391,17 +391,17 @@ async def oidc_discovery(client: AsyncClient) -> dict:
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="The sign-on provider's discovery document is unavailable",
             )
-        _oidc_discovered = response.json()
-    return _oidc_discovered
+        _oidc_discovery_document = response.json()
+    return _oidc_discovery_document
 
 
 async def oidc_endpoints(client: AsyncClient) -> OIDCConfig:
     """`oidc_config`, with the endpoints its discovery document names."""
-    discovered = await oidc_discovery(client)
+    discovery = await oidc_discovery(client)
     return oidc_config.model_copy(
         update={
-            "auth_url": discovered["authorization_endpoint"],
-            "token_url": discovered["token_endpoint"],
+            "auth_url": discovery["authorization_endpoint"],
+            "token_url": discovery["token_endpoint"],
         }
     )
 
@@ -458,8 +458,8 @@ async def oidc_callback(
         header = jwt.get_unverified_header(id_token)
         kid = header["kid"]
 
-        discovered = await oidc_discovery(client)
-        response = await client.get(discovered["jwks_uri"])
+        discovery = await oidc_discovery(client)
+        response = await client.get(discovery["jwks_uri"])
         jwks = response.json()
 
         key = None
@@ -477,14 +477,14 @@ async def oidc_callback(
         algorithms = (
             [config.signing_algorithm]
             if config.signing_algorithm
-            else discovered.get("id_token_signing_alg_values_supported") or ["RS256"]
+            else discovery.get("id_token_signing_alg_values_supported") or ["RS256"]
         )
         decoded_token = jwt.decode(
             id_token,
             key,
             algorithms=algorithms,
             audience=config.client_id,
-            issuer=discovered["issuer"],
+            issuer=discovery["issuer"],
             access_token=json["access_token"],
         )
 

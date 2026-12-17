@@ -93,14 +93,14 @@ async def shared(session: AsyncSession, content: str) -> str:
     return digest
 
 
-def unseeded(delta: Delta, seeded: str | None) -> Delta:
+def unseeded(delta: Delta, seed_text: str | None) -> Delta:
     """A stored delta as the chain reads it.
 
-    A row with a seed was a create stored as a reference to `seeded`, its
+    A row with a seed was a create stored as a reference to `seed_text`, its
     shared text; it reads as the insert of that text. Any other row reads as
     the delta it holds.
     """
-    return delta if seeded is None else [{"insert": seeded}]
+    return delta if seed_text is None else [{"insert": seed_text}]
 
 
 @dataclass(frozen=True)
@@ -121,14 +121,14 @@ class _Reconstructed:
 
     def __init__(self, *, budget: int) -> None:
         self._budget = budget
-        self._held: OrderedDict[tuple[UUID, int], str] = OrderedDict()
+        self._texts: OrderedDict[tuple[UUID, int], str] = OrderedDict()
         self._positions: dict[UUID, set[int]] = {}
         self._characters = 0
 
     def get(self, entry: UUID, position: int) -> str | None:
-        text = self._held.get((entry, position))
+        text = self._texts.get((entry, position))
         if text is not None:
-            self._held.move_to_end((entry, position))
+            self._texts.move_to_end((entry, position))
         return text
 
     def nearest(self, entry: UUID, position: int) -> _Anchor | None:
@@ -138,10 +138,10 @@ class _Reconstructed:
         as many of these as it has versions, and the cache has as many as the
         deployment has files.
         """
-        held = self._positions.get(entry)
-        if not held:
+        positions = self._positions.get(entry)
+        if not positions:
             return None
-        closest = min(held, key=lambda at: abs(at - position))
+        closest = min(positions, key=lambda at: abs(at - position))
         text = self.get(entry, closest)
         return None if text is None else _Anchor(text=text, position=closest)
 
@@ -149,35 +149,35 @@ class _Reconstructed:
         if len(text) > self._budget:
             return  # a line that would evict everything else keeps nothing
         self._forget(entry, position)
-        self._held[(entry, position)] = text
+        self._texts[(entry, position)] = text
         self._positions.setdefault(entry, set()).add(position)
         self._characters += len(text)
         while self._characters > self._budget:
-            (evicted, at), _ = next(iter(self._held.items()))
-            self._forget(evicted, at)
+            (oldest_entry, at), _ = next(iter(self._texts.items()))
+            self._forget(oldest_entry, at)
 
     def _forget(self, entry: UUID, position: int) -> None:
-        text = self._held.pop((entry, position), None)
+        text = self._texts.pop((entry, position), None)
         if text is None:
             return
         self._characters -= len(text)
-        held = self._positions.get(entry)
-        if held is not None:
-            held.discard(position)
-            if not held:
+        positions = self._positions.get(entry)
+        if positions is not None:
+            positions.discard(position)
+            if not positions:
                 del self._positions[entry]
 
 
 @final
 class Text:
     def __init__(self, *, remember: int = REMEMBERED_CHARACTERS) -> None:
-        self._reconstructed = _Reconstructed(budget=remember)
+        self._reconstructions = _Reconstructed(budget=remember)
 
     async def _anchor(self, session: AsyncSession, entry_id: UUID) -> _Anchor:
         """The cached text and the write it is as of; the empty text before
         any write when there is no cache row, as for a file not written since
         it was created."""
-        cached = (
+        row = (
             await session.exec(
                 select(TextContentCache, TextContent)
                 .join(
@@ -187,10 +187,10 @@ class Text:
                 .where(col(TextContentCache.entry_id) == entry_id)
             )
         ).first()
-        if cached is None:
+        if row is None:
             return _Anchor(text="", position=BEFORE_ANY_WRITE)
-        anchored, write = cached
-        return _Anchor(text=anchored.content, position=write.position)
+        cache_row, write = row
+        return _Anchor(text=cache_row.content, position=write.position)
 
     async def _deltas(
         self, session: AsyncSession, entry_id: UUID, *, after: int, through: int
@@ -202,8 +202,8 @@ class Text:
         -> text still reconstructs.
         """
         return [
-            unseeded(delta, seeded)
-            for delta, seeded in await self._stored(
+            unseeded(delta, seed_text)
+            for delta, seed_text in await self._stored(
                 session, entry_id, after=after, through=through
             )
         ]
@@ -223,7 +223,7 @@ class Text:
             )
             .order_by(col(TextContent.position))
         )
-        return [(delta, seeded) for delta, seeded in await session.exec(rows)]
+        return [(delta, seed_text) for delta, seed_text in await session.exec(rows)]
 
     async def at(self, session: AsyncSession, entry_id: UUID, position: int) -> str:
         """The entry's text as of `position` -- empty if it held none by then.
@@ -251,45 +251,45 @@ class Text:
         ONLY FOR WRITES THAT HAVE LANDED. Called with a session in the middle
         of a transaction it would remember rows nobody else can see yet.
         """
-        remembered = self._reconstructed.get(entry_id, position)
-        if remembered is not None:
-            return remembered
+        cached_text = self._reconstructions.get(entry_id, position)
+        if cached_text is not None:
+            return cached_text
 
-        known = self._reconstructed.nearest(entry_id, position)
+        origin = self._reconstructions.nearest(entry_id, position)
         if (
-            known is None
-            or abs(known.position - position) > WALK_WITHOUT_CHECKING_THE_ANCHOR
+            origin is None
+            or abs(origin.position - position) > WALK_WITHOUT_CHECKING_THE_ANCHOR
         ):
             anchor = await self._anchor(session, entry_id)
-            self._reconstructed.put(entry_id, anchor.position, anchor.text)
-            if known is None or abs(anchor.position - position) < abs(
-                known.position - position
+            self._reconstructions.put(entry_id, anchor.position, anchor.text)
+            if origin is None or abs(anchor.position - position) < abs(
+                origin.position - position
             ):
-                known = anchor
+                origin = anchor
 
-        text = await self._folded(session, entry_id, position, known)
-        self._reconstructed.put(entry_id, position, text)
+        text = await self._folded(session, entry_id, position, origin)
+        self._reconstructions.put(entry_id, position, text)
         return text
 
     async def _folded(
-        self, session: AsyncSession, entry_id: UUID, position: int, known: _Anchor
+        self, session: AsyncSession, entry_id: UUID, position: int, origin: _Anchor
     ) -> str:
-        """`known`, walked to `position` -- forwards or backwards as needed.
+        """`origin`, walked to `position` -- forwards or backwards as needed.
 
         Correct from ANY version of this entry, not only from the anchor: the
         deltas in a span are a fact about the span, so folding them onto the
         text at one end reaches the other regardless of where the newest write
         happens to be.
         """
-        if position >= known.position:
+        if position >= origin.position:
             forwards = await self._deltas(
-                session, entry_id, after=known.position, through=position
+                session, entry_id, after=origin.position, through=position
             )
-            return await self._fold(apply_deltas, known.text, forwards)
-        undone = await self._deltas(
-            session, entry_id, after=position, through=known.position
+            return await self._fold(apply_deltas, origin.text, forwards)
+        backwards = await self._deltas(
+            session, entry_id, after=position, through=origin.position
         )
-        return await self._fold(recover_base, known.text, undone)
+        return await self._fold(recover_base, origin.text, backwards)
 
     @staticmethod
     async def _fold(
@@ -303,9 +303,9 @@ class Text:
         return await asyncio.to_thread(fold, base, deltas)
 
     async def remember(
-        self, session: AsyncSession, written: TextContent, content: str
+        self, session: AsyncSession, row: TextContent, content: str
     ) -> None:
-        """Re-anchor the chain at `written`, which must be the entry's newest.
+        """Re-anchor the chain at `row`, which must be the entry's newest.
 
         WRITES ONLY. A create leaves no cache row: its chain is one delta from
         the empty text, and a cache row would store a starter file's text once
@@ -321,21 +321,21 @@ class Text:
         invalidates nothing that is already held: the versions in hand are
         older ones, and what they say stays true.
         """
-        anchored = (
+        cache_row = (
             await session.exec(
                 select(TextContentCache).where(
-                    col(TextContentCache.entry_id) == written.entry_id
+                    col(TextContentCache.entry_id) == row.entry_id
                 )
             )
         ).first()
-        if anchored is None:
+        if cache_row is None:
             session.add(
                 TextContentCache(
-                    entry_id=written.entry_id, content_id=written.id, content=content
+                    entry_id=row.entry_id, content_id=row.id, content=content
                 )
             )
         else:
-            anchored.content_id = written.id
-            anchored.content = content
-            session.add(anchored)
+            cache_row.content_id = row.id
+            cache_row.content = content
+            session.add(cache_row)
         await session.flush()

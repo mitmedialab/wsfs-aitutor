@@ -115,9 +115,9 @@ async def ask(
     """
     # A server with no model provider's key offers nothing, so every name and
     # level would be refused here; it answers instead, saying why (below).
-    configured = getattr(answering.tutor, "configured", True)
+    is_configured = getattr(answering.tutor, "configured", True)
     if (
-        configured
+        is_configured
         and request.model is not None
         and request.model not in answering.offered
     ):
@@ -128,7 +128,7 @@ async def ask(
         )
 
     levels = answering.thinking(request.model)
-    if configured and request.thinking is not None and request.thinking not in levels:
+    if is_configured and request.thinking is not None and request.thinking not in levels:
         raise HTTPException(
             422,
             f"no such thinking level for"
@@ -142,7 +142,7 @@ async def ask(
         )
 
     async with backend.database.session() as session:
-        said = await tutoring.prompt(
+        conversation = await tutoring.prompt(
             session,
             backend.schema.text,
             backend.blobs,
@@ -156,7 +156,7 @@ async def ask(
                 session.add(row)
             await session.commit()
 
-    async def record(finished: tutoring.Finished) -> None:
+    async def record(result: tutoring.Finished) -> None:
         """Written in a session of its own.
 
         The request's is long closed by the time an answer finishes -- that
@@ -176,28 +176,28 @@ async def ask(
                 message_id=request.message,
                 workspace_id=workspace_id,
                 user_id=user,
-                text=finished.text,
-                model=finished.model,
-                thinking=finished.thinking,
-                failure=finished.failure,
-                parts=finished.parts,
+                text=result.text,
+                model=result.model,
+                thinking=result.thinking,
+                failure=result.failure,
+                parts=result.parts,
             )
             writing.add(answer)
             writing.add(
                 ChatTiming(
                     answer_id=answer.id,
-                    first_ms=finished.first_ms,
-                    total_ms=finished.total_ms,
+                    first_ms=result.first_ms,
+                    total_ms=result.total_ms,
                 )
             )
-            if finished.usage is not None:
+            if result.usage is not None:
                 writing.add(
                     ChatUsage(
                         answer_id=answer.id,
-                        input_tokens=finished.usage.input_tokens,
-                        output_tokens=finished.usage.output_tokens,
-                        cache_read_tokens=finished.usage.cache_read_tokens,
-                        cache_write_tokens=finished.usage.cache_write_tokens,
+                        input_tokens=result.usage.input_tokens,
+                        output_tokens=result.usage.output_tokens,
+                        cache_read_tokens=result.usage.cache_read_tokens,
+                        cache_write_tokens=result.usage.cache_write_tokens,
                     )
                 )
             await writing.commit()
@@ -207,7 +207,7 @@ async def ask(
     # A server with no model provider's key refuses every question, saying so.
     refusal = (
         NOT_CONFIGURED
-        if not configured
+        if not is_configured
         else await unavailable_for(user, workspace_id)
     )
     if refusal:
@@ -223,7 +223,7 @@ async def ask(
         return Asked(
             message=request.message,
             token=answering.start(
-                said,
+                conversation,
                 record,
                 request.model,
                 cast(Any, request.thinking),
@@ -257,7 +257,7 @@ async def ask(
     reads = {**code_tutor.server_tools(view), **mounts.server_tools(writer)}
     preparers = {"run_file": writer.prepare_run}
     if folders:
-        said = await _with_folders(said, view, folders)
+        conversation = await _with_folders(conversation, view, folders)
 
     async def pictures(digests: Sequence[str]) -> list[dict[str, Any]]:
         return await _pictures(backend, workspace_id, digests)
@@ -268,25 +268,25 @@ async def ask(
         """A BOARD IS OPEN: the tutor sees it, and has the board's tools
         too. See `board_tutor.py`. Everything above -- the question row, the
         prompt, the recording -- is the same as for any question."""
-        said = _with_workspace(await _with_board(backend, said, request.board, workspace_id))
+        conversation = _with_workspace(await _with_board(backend, conversation, request.board, workspace_id))
         tools = [*board_tutor.TOOLS, *code_tutor.TOOLS, *mounts.TOOLS]
         server = {"show_graph": board_tutor.shown_graph, **reads}
     elif request.document is not None:
         """A STRUCTURED DOCUMENT IS OPEN: the tutor sees its text, its
         description and a picture, and may edit it. See `document_tutor.py`.
         Its tools are carried out in the browser."""
-        said = _with_workspace(await _with_document(backend, said, request.document, workspace_id))
+        conversation = _with_workspace(await _with_document(backend, conversation, request.document, workspace_id))
         tools = [*document_tutor.TOOLS, *code_tutor.TOOLS, *mounts.TOOLS]
         server = dict(reads)
     else:
-        said = _with_workspace(said)
+        conversation = _with_workspace(conversation)
         tools = [*code_tutor.TOOLS, *mounts.TOOLS]
         server = dict(reads)
 
     return Asked(
         message=request.message,
         token=answering.start_with_tools(
-            said,
+            conversation,
             record,
             request.model,
             cast(Any, request.thinking),
@@ -299,7 +299,7 @@ async def ask(
 
 
 async def _with_folders(
-    said: list[tutoring.Said], view: code_tutor.TutorView, folders: list[mounts.Mount]
+    conversation: list[tutoring.Said], view: code_tutor.TutorView, folders: list[mounts.Mount]
 ) -> list[tutoring.Said]:
     """The prompt, with the tutor's other folders: what they are for
     (`mounts.FOLDERS_SYSTEM`) after the system prompts, and what is in them
@@ -310,8 +310,8 @@ async def _with_folders(
     next and a provider can serve it from its cache. It is not stored with
     the question: a later question carries its own, as it carries the files
     on screen."""
-    systems = [one for one in said if one.role == "system"]
-    rest = [one for one in said if one.role != "system"]
+    systems = [one for one in conversation if one.role == "system"]
+    rest = [one for one in conversation if one.role != "system"]
     question = rest[-1]
     folder_listing = await mounts.listing(view, folders)
     return [
@@ -322,12 +322,12 @@ async def _with_folders(
     ]
 
 
-def _with_workspace(said: list[tutoring.Said]) -> list[tutoring.Said]:
+def _with_workspace(conversation: list[tutoring.Said]) -> list[tutoring.Said]:
     """The prompt, with what the workspace tools are for and how to use them
     (`code_tutor.WORKSPACE_SYSTEM`), after every system prompt already there
     and before the conversation."""
-    systems = [one for one in said if one.role == "system"]
-    rest = [one for one in said if one.role != "system"]
+    systems = [one for one in conversation if one.role == "system"]
+    rest = [one for one in conversation if one.role != "system"]
     return [*systems, tutoring.Said(role="system", text=code_tutor.WORKSPACE_SYSTEM), *rest]
 
 
@@ -351,15 +351,15 @@ async def _pictures(
         image = await _owned_picture(backend, workspace_id, digest)
         if image is None:
             continue
-        encoded = base64.b64encode(image.data).decode()
+        base64_text = base64.b64encode(image.data).decode()
         parts.append(
-            {"type": "image_url", "image_url": {"url": f"data:{image.mime};base64,{encoded}"}}
+            {"type": "image_url", "image_url": {"url": f"data:{image.mime};base64,{base64_text}"}}
         )
     return parts
 
 
 async def _with_board(
-    backend: Backend, said: list[tutoring.Said], board: BoardShown, workspace_id: UUID
+    backend: Backend, conversation: list[tutoring.Said], board: BoardShown, workspace_id: UUID
 ) -> list[tutoring.Said]:
     """The prompt, with the board: its instructions after the system
     prompts, and its description and picture with the question."""
@@ -368,24 +368,24 @@ async def _with_board(
         if board.picture
         else None
     )
-    *before, asking = said
+    *before, asking = conversation
     systems = [one for one in before if one.role == "system"]
     turns = [one for one in before if one.role != "system"]
-    described = board_tutor.describe_board(board.path, board.summary, picture is not None)
+    board_description = board_tutor.describe_board(board.path, board.summary, picture is not None)
     return [
         *systems,
         tutoring.Said(role="system", text=board_tutor.BOARD_SYSTEM),
         *turns,
         tutoring.Said(
             role="user",
-            text=f"{asking.text}\n\n{described}",
+            text=f"{asking.text}\n\n{board_description}",
             images=(*asking.images, *([picture] if picture else [])),
         ),
     ]
 
 
 async def _with_document(
-    backend: Backend, said: list[tutoring.Said], document: DocumentShown, workspace_id: UUID
+    backend: Backend, conversation: list[tutoring.Said], document: DocumentShown, workspace_id: UUID
 ) -> list[tutoring.Said]:
     """The prompt, with the document: its instructions after the system
     prompts, and its text, description and picture with the question."""
@@ -394,10 +394,10 @@ async def _with_document(
         if document.picture
         else None
     )
-    *before, asking = said
+    *before, asking = conversation
     systems = [one for one in before if one.role == "system"]
     turns = [one for one in before if one.role != "system"]
-    described = document_tutor.describe_document(
+    document_description = document_tutor.describe_document(
         document.path, document.format, document.text, document.description, picture is not None
     )
     return [
@@ -406,7 +406,7 @@ async def _with_document(
         *turns,
         tutoring.Said(
             role="user",
-            text=f"{asking.text}\n\n{described}",
+            text=f"{asking.text}\n\n{document_description}",
             images=(*asking.images, *([picture] if picture else [])),
         ),
     ]

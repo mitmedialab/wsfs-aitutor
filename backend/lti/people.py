@@ -90,16 +90,16 @@ GUEST_REFUSED = "This is a guest's account here, which can't be signed in to fro
 
 async def person(session: AsyncSession, platform: LtiPlatform, launch: Launch) -> User:
     """The account this launch signs in, made or matched on a first launch."""
-    platform_id, platform_name, trusted = platform.id, platform.name, platform.trust_email
+    platform_id, platform_name, trusts_email = platform.id, platform.name, platform.trust_email
     await one_at_a_time(session, "lti-person", platform_id, launch.sub)
-    found = await _linked(session, platform_id, launch.sub)
-    if found is not None:
-        if found.platform_admin:
+    linked_user = await _linked(session, platform_id, launch.sub)
+    if linked_user is not None:
+        if linked_user.platform_admin:
             raise Refused(ADMIN_REFUSED, 403)
-        if found.guest:
+        if linked_user.guest:
             raise Refused(GUEST_REFUSED, 403)
         await session.commit()
-        return found
+        return linked_user
 
     email = (launch.email or "").strip().lower() or None
     # Sign-in lowercases emails, but an account made another way may not have:
@@ -107,7 +107,7 @@ async def person(session: AsyncSession, platform: LtiPlatform, launch: Launch) -
     matches = (
         (await session.exec(select(User).where(func.lower(User.email) == email))).all() if email else []
     )
-    if matches and not trusted:
+    if matches and not trusts_email:
         raise Refused(
             "An account with your email already exists here. Ask an administrator to "
             f"let {platform_name} sign you in to it.",
@@ -125,8 +125,8 @@ async def person(session: AsyncSession, platform: LtiPlatform, launch: Launch) -
     if matches:
         user = matches[0]
     else:
-        named = email if trusted and email else made_up_email(platform_id, launch.sub)
-        user = User(email=named)
+        account_email = email if trusts_email and email else made_up_email(platform_id, launch.sub)
+        user = User(email=account_email)
         session.add(user)
     session.add(LtiPerson(platform_id=platform_id, sub=launch.sub, user_id=user.id))
     try:
@@ -145,7 +145,7 @@ async def context(session: AsyncSession, platform: LtiPlatform, launch: Launch) 
         return None
     platform_id, deployment = platform.id, launch.deployment_id
     await one_at_a_time(session, "lti-context", platform_id, deployment, launch.context_id)
-    found = (
+    lti_context = (
         await session.exec(
             select(LtiContext)
             .where(col(LtiContext.platform_id) == platform_id)
@@ -153,15 +153,15 @@ async def context(session: AsyncSession, platform: LtiPlatform, launch: Launch) 
             .where(col(LtiContext.context_id) == launch.context_id)
         )
     ).first()
-    if found is None:
-        found = LtiContext(platform_id=platform_id, deployment_id=deployment, context_id=launch.context_id)
-    found.title = launch.context_title or found.title
-    found.label = launch.context_label or found.label
-    found.last_launch_at = now()
-    session.add(found)
+    if lti_context is None:
+        lti_context = LtiContext(platform_id=platform_id, deployment_id=deployment, context_id=launch.context_id)
+    lti_context.title = launch.context_title or lti_context.title
+    lti_context.label = launch.context_label or lti_context.label
+    lti_context.last_launch_at = now()
+    session.add(lti_context)
     await session.commit()
-    await session.refresh(found)
-    return found
+    await session.refresh(lti_context)
+    return lti_context
 
 
 async def enrol(session: AsyncSession, user: User, course_id: ID) -> None:
@@ -172,14 +172,14 @@ async def enrol(session: AsyncSession, user: User, course_id: ID) -> None:
         raise Refused(GUEST_REFUSED, 403)
     user_id = user.id
     await one_at_a_time(session, "enrol", user_id, course_id)
-    enrolled = (
+    enrollment = (
         await session.exec(
             select(CourseEnrollment.id)
             .where(col(CourseEnrollment.user_id) == user_id)
             .where(col(CourseEnrollment.course_id) == course_id)
         )
     ).first()
-    if enrolled is None:
+    if enrollment is None:
         session.add(CourseEnrollment(user_id=user_id, course_id=course_id))
     await session.commit()
 
@@ -187,9 +187,9 @@ async def enrol(session: AsyncSession, user: User, course_id: ID) -> None:
 def activity_of(launch: Launch) -> str | None:
     """The course event the link names: its `activity` custom parameter, or
     an `activity` in the URL it targets."""
-    named = launch.custom.get("activity", "").strip()
-    if named:
-        return named
+    activity = launch.custom.get("activity", "").strip()
+    if activity:
+        return activity
     query = parse_qs(urlsplit(launch.target_link_uri).query)
     return (query.get("activity") or [None])[0] or None
 
@@ -200,14 +200,14 @@ tell the person something instead."""
 
 
 async def landing(
-    session: AsyncSession, launch: Launch, found: LtiContext | None, platform: LtiPlatform
+    session: AsyncSession, launch: Launch, lti_context: LtiContext | None, platform: LtiPlatform
 ) -> Landing:
     """Where the person goes: a page of the app, or something to be told."""
-    if found is not None and found.course_id is None:
-        named = found.title or found.label or found.context_id
+    if lti_context is not None and lti_context.course_id is None:
+        course_name = lti_context.title or lti_context.label or lti_context.context_id
         return (
             "say",
-            f"You're signed in, but the course “{named}” in {platform.name} hasn't "
+            f"You're signed in, but the course “{course_name}” in {platform.name} hasn't "
             "been connected to a course here yet. Ask an administrator to connect it.",
         )
     activity = activity_of(launch)
@@ -222,6 +222,6 @@ async def landing(
     ).first()
     if event is None:
         return ("say", f"This link names an activity, “{activity}”, that doesn't exist here.")
-    if found is not None and event.course_id != found.course_id:
+    if lti_context is not None and event.course_id != lti_context.course_id:
         return ("say", f"This link names an activity, “{activity}”, from another course.")
     return ("go", "/app/?" + urlencode({"activity": activity}))

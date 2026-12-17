@@ -73,8 +73,8 @@ def shown_in(instant: datetime, zone: str) -> str:
     place = zone_or_utc(zone)
     local = instant.astimezone(place)
     abbreviation = local.strftime("%Z")
-    named = "" if abbreviation == place.key else f" ({place.key})"
-    return f"{local:%Y-%m-%d %H:%M} {abbreviation}{named}"
+    zone_suffix = "" if abbreviation == place.key else f" ({place.key})"
+    return f"{local:%Y-%m-%d %H:%M} {abbreviation}{zone_suffix}"
 
 
 def wall_clock_to_instant(wall_clock: str, zone: str) -> datetime:

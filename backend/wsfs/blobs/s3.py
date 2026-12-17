@@ -91,12 +91,12 @@ class S3Blobs:
         from botocore.exceptions import ClientError
 
         try:
-            found = self.client.get_object(Bucket=self.bucket, Key=self.key(digest))
+            response = self.client.get_object(Bucket=self.bucket, Key=self.key(digest))
         except ClientError as error:
             if error.response.get("Error", {}).get("Code") in MISSING:
                 raise FileNotFoundError(digest) from error
             raise
-        return found["Body"].read()
+        return response["Body"].read()
 
     def _put(self, digest: str, data: bytes) -> None:
         # The service re-checks the hash on the way in, so a corrupted upload is refused.

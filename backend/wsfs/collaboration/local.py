@@ -86,12 +86,12 @@ class Local:
 
     def _written(self, room: str) -> None:
         self._writes[room] = self._writes.get(room, 0) + 1
-        for rooms, woken in list(self._watching):
-            if room in rooms and not woken.done():
-                woken.set_result(None)
+        for rooms, waiter in list(self._watching):
+            if room in rooms and not waiter.done():
+                waiter.set_result(None)
 
-    async def watch(self, seen: Mapping[str, str | None], wait: float) -> dict[str, str]:
-        """The rooms in `seen` whose version is no longer the one given, with
+    async def watch(self, versions: Mapping[str, str | None], wait: float) -> dict[str, str]:
+        """The rooms in `versions` whose version is no longer the one given, with
         their versions now: at once if any is, otherwise as soon as one of
         them is written, or nothing after `wait` seconds.
 
@@ -99,17 +99,17 @@ class Local:
         own."""
 
         def changed() -> dict[str, str]:
-            now = {room: self.version(room) for room in seen}
-            return {room: version for room, version in now.items() if version != seen[room]}
+            now = {room: self.version(room) for room in versions}
+            return {room: version for room, version in now.items() if version != versions[room]}
 
         already = changed()
         if already or wait <= 0:
             return already
-        woken: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        watching = (frozenset(seen), woken)
+        waiter: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        watching = (frozenset(versions), waiter)
         self._watching.add(watching)
         try:
-            await asyncio.wait({woken}, timeout=wait)
+            await asyncio.wait({waiter}, timeout=wait)
         finally:
             self._watching.discard(watching)
         return changed()
@@ -127,12 +127,12 @@ class Local:
     async def document(self, room: str) -> bytes:
         """A room nobody has written to (or nobody created) reads as nothing."""
         async with self._database.session() as session:
-            held = (
+            document_bytes = (
                 await session.exec(
                     select(LocalRoom.document).where(col(LocalRoom.room) == room)
                 )
             ).first()
-        return held or b""
+        return document_bytes or b""
 
     async def send(self, room: str, update: bytes) -> None:
         """Merge `update` into the room under its row lock, then wake the
@@ -142,19 +142,19 @@ class Local:
         same time all land (`test_updates_sent_at_once_all_land`).
         """
         async with self._database.session() as session:
-            held = (
+            row = (
                 await session.exec(
                     select(LocalRoom)
                     .where(col(LocalRoom.room) == room)
                     .with_for_update()
                 )
             ).first()
-            if held is None:
+            if row is None:
                 raise RoomNotFound(f"room {room} was never created")
-            doc = _doc(held.document)
+            doc = _doc(row.document)
             doc.apply_update(update)
-            held.document = doc.get_update()
-            session.add(held)
+            row.document = doc.get_update()
+            session.add(row)
             await session.commit()
         # Once committed, so a watch it wakes reads what it was woken for.
         self._written(room)

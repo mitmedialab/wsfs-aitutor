@@ -223,19 +223,19 @@ def chat_messages(messages: Sequence[Msg], *, keep: Sequence[str] = ()) -> Seque
             images = [_image_part(part) for part in normalize_parts(content)]
             images = [image for image in images if image is not None]
             if images:
-                said = "picture" if len(images) == 1 else f"{len(images)} pictures"
-                pictures.append({"type": "text", "text": f"The {said} the call {call} returned:"})
+                pictures_phrase = "picture" if len(images) == 1 else f"{len(images)} pictures"
+                pictures.append({"type": "text", "text": f"The {pictures_phrase} the call {call} returned:"})
                 pictures.extend(images)
             continue
         show_pictures()
         if role == "assistant":
             calls = message.get("tool_calls")
-            rebuilt: dict[str, Any] = {
+            assistant_message: dict[str, Any] = {
                 "role": "assistant",
                 "content": message.get("content") or (None if calls else ""),
             }
             if calls:
-                rebuilt["tool_calls"] = [
+                assistant_message["tool_calls"] = [
                     {
                         "id": call["id"],
                         "type": "function",
@@ -248,8 +248,8 @@ def chat_messages(messages: Sequence[Msg], *, keep: Sequence[str] = ()) -> Seque
                 ]
             for field in keep:
                 if message.get(field):
-                    rebuilt[field] = message[field]
-            out.append(rebuilt)
+                    assistant_message[field] = message[field]
+            out.append(assistant_message)
             continue
         out.append({key: message[key] for key in ("role", "content", "name") if key in message})
     show_pictures()

@@ -280,39 +280,39 @@ async def test_a_reader_is_refused_every_change(
     at = f"/wsfs/workspaces/{files}"
 
     # Staff write the course's files ...
-    written = await test_client.post(
+    write_response = await test_client.post(
         f"{at}/transactions", headers=instructors, json=created(uuid4(), "syllabus.md")
     )
-    assert written.status_code == 200, written.text
+    assert write_response.status_code == 200, write_response.text
 
     # ... and a student may read them,
-    opened = await test_client.post(f"{at}/initialize", headers=students, json={"outbox": []})
-    assert opened.status_code == 200, opened.text
-    assert [entry["name"] for entry in opened.json()["entries"]] == ["syllabus.md"]
+    initialize_response = await test_client.post(f"{at}/initialize", headers=students, json={"outbox": []})
+    assert initialize_response.status_code == 200, initialize_response.text
+    assert [entry["name"] for entry in initialize_response.json()["entries"]] == ["syllabus.md"]
 
     # but changes nothing, by any door.
-    refused = await test_client.post(
+    refusal = await test_client.post(
         f"{at}/transactions", headers=students, json=created(uuid4(), "mine.md")
     )
-    assert refused.status_code == 409, refused.text
-    assert refused.json()["reason"] == Refusal.READ_ONLY
+    assert refusal.status_code == 409, refusal.text
+    assert refusal.json()["reason"] == Refusal.READ_ONLY
 
     queued = created(uuid4(), "queued.md")
-    replayed = await test_client.post(
+    replay = await test_client.post(
         f"{at}/initialize", headers=students, json={"outbox": [queued]}
     )
-    assert replayed.status_code == 200, replayed.text
-    assert replayed.json()["rejected"] == [
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["rejected"] == [
         {"transaction": queued["transaction"], "reason": Refusal.READ_ONLY}
     ]
-    assert [entry["name"] for entry in replayed.json()["entries"]] == ["syllabus.md"]
+    assert [entry["name"] for entry in replay.json()["entries"]] == ["syllabus.md"]
 
-    placed = await test_client.post(
+    placement = await test_client.post(
         f"{at}/files", headers=students, json={"files": {"mine.md": "x"}}
     )
-    assert placed.status_code == status.HTTP_403_FORBIDDEN
+    assert placement.status_code == status.HTTP_403_FORBIDDEN
 
-    entry = opened.json()["entries"][0]["id"]
+    entry = initialize_response.json()["entries"][0]["id"]
     for room_write in ("stored", "updates"):
         response = await test_client.post(
             f"{at}/rooms/{entry}/{room_write}", headers=students, json={}
@@ -340,19 +340,19 @@ async def test_a_room_is_entered_read_only_by_a_reader(
     stranger, _ = await someone(test_session)
     files = await filesystems.made(test_session, "activity", course_event_id=event.id)
     entry = uuid4()
-    written = await test_client.post(
+    write_response = await test_client.post(
         f"/wsfs/workspaces/{files}/transactions",
         headers=instructors,
         json=created(entry, "guide.md"),
     )
-    assert written.status_code == 200, written.text
+    assert write_response.status_code == 200, write_response.text
 
     assert await may_enter(instructor.id, str(entry)) is True
     assert await may_enter(instructor.id, str(entry), to_write=True) is True
     assert await may_enter(student.id, str(entry)) is False
-    with pytest.raises(HTTPException) as refused:
+    with pytest.raises(HTTPException) as refusal:
         await may_enter(student.id, str(entry), to_write=True)
-    assert refused.value.status_code == status.HTTP_403_FORBIDDEN
+    assert refusal.value.status_code == status.HTTP_403_FORBIDDEN
     with pytest.raises(HTTPException):
         await may_enter(stranger.id, str(entry))
 
@@ -469,15 +469,15 @@ async def test_a_joiner_unenrolled_later_loses_the_workspace(
     assistant, assistants = await someone(test_session, (course, "assistant"))
     work = await work_of(test_session, owner, event)
     await work.share(test_session)
-    joined = await test_client.post(
+    join_response = await test_client.post(
         "/workspace/subscribe", headers=assistants, json={"workspace_id": encode_uuid(work.id)}
     )
-    assert joined.status_code == status.HTTP_200_OK, joined.text
+    assert join_response.status_code == status.HTTP_200_OK, join_response.text
     assert await filesystems.access(test_session, assistant.id, work.id) == "write"
 
     async def doors() -> dict[str, int]:
         """What each way into the workspace answers the assistant."""
-        listed = await test_client.get("/workspace/subscribed", headers=assistants)
+        listing = await test_client.get("/workspace/subscribed", headers=assistants)
         return {
             "files": (
                 await test_client.post(
@@ -489,7 +489,7 @@ async def test_a_joiner_unenrolled_later_loses_the_workspace(
                     "/workspace/", headers=assistants, params={"workspace_id": encode_uuid(work.id)}
                 )
             ).status_code,
-            "listed": len(listed.json()["byCourse"]),
+            "listed": len(listing.json()["byCourse"]),
         }
 
     assert await doors() == {"files": 200, "workspace": 200, "listed": 1}

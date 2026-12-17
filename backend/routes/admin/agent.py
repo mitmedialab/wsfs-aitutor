@@ -132,7 +132,7 @@ async def revoke_agent_token(
         id = decode_uuid(request.id)
     except ValueError:
         id = None
-    found = (
+    row = (
         (
             await db.exec(
                 select(AgentToken, User.email)
@@ -143,9 +143,9 @@ async def revoke_agent_token(
         if id is not None
         else None
     )
-    if found is None:
+    if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such agent token.")
-    token, issuer = found
+    token, issuer = row
     if token.revoked_at is None:
         token.revoked_at = now()
         db.add(token)

@@ -28,15 +28,15 @@ from lti.__tests__.mock_platform import (
 NONCE = "nonce-for-this-login"
 
 
-async def _validate(platform: MockPlatform, token: str, **given: Any):
+async def _validate(platform: MockPlatform, token: str, **overrides: Any):
     return await validate(
         token,
-        issuer=given.get("issuer", platform.issuer),
-        client_id=given.get("client_id", platform.client_id),
+        issuer=overrides.get("issuer", platform.issuer),
+        client_id=overrides.get("client_id", platform.client_id),
         jwks_url=platform.jwks_url,
-        nonce=given.get("nonce", NONCE),
-        deployments=given.get("deployments", {platform.deployment}),
-        keys=given.get("keys") or platform.keys(),
+        nonce=overrides.get("nonce", NONCE),
+        deployments=overrides.get("deployments", {platform.deployment}),
+        keys=overrides.get("keys") or platform.keys(),
     )
 
 
@@ -70,8 +70,8 @@ async def test_a_launch_outside_a_course_has_no_context():
 
 
 def _later(platform: MockPlatform, seconds: int) -> dict[str, Any]:
-    issued = int(time.time()) + seconds
-    return {"iat": issued, "exp": issued + 300}
+    issued_at = int(time.time()) + seconds
+    return {"iat": issued_at, "exp": issued_at + 300}
 
 
 REFUSALS: list[tuple[str, Any, str]] = [
@@ -116,25 +116,25 @@ def _impostor(platform: MockPlatform) -> Signer:
 @pytest.mark.parametrize("make, reason", [(make, reason) for _, make, reason in REFUSALS], ids=[r[0] for r in REFUSALS])
 async def test_refused(make, reason: str):
     platform = MockPlatform()
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(Refused) as refusal:
         await _validate(platform, make(platform))
-    assert reason in refused.value.reason
+    assert reason in refusal.value.reason
 
 
 async def test_an_unknown_deployment_is_forbidden_rather_than_bad():
     platform = MockPlatform()
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(Refused) as refusal:
         await _validate(platform, platform.token(NONCE), deployments={"deployment-2"})
-    assert refused.value.status == 403
+    assert refusal.value.status == 403
 
 
 async def test_a_tampered_token_is_refused():
     platform = MockPlatform()
     header, body, signature = platform.token(NONCE).split(".")
     other = platform.token(NONCE, sub="lms-admin-1").split(".")[1]
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(Refused) as refusal:
         await _validate(platform, f"{header}.{other}.{signature}")
-    assert "not signed by the platform" in refused.value.reason
+    assert "not signed by the platform" in refusal.value.reason
     assert body != other
 
 
@@ -169,9 +169,9 @@ async def test_a_keyset_that_cannot_be_had_is_refused_and_not_asked_for_again_at
     keys = platform.keys()
     platform.down = True
     for _ in range(3):
-        with pytest.raises(Refused) as refused:
+        with pytest.raises(Refused) as refusal:
             await _validate(platform, platform.token(NONCE), keys=keys)
-        assert refused.value.status == 502 and "couldn't be fetched" in refused.value.reason
+        assert refusal.value.status == 502 and "couldn't be fetched" in refusal.value.reason
     assert platform.fetches == 1
 
     platform.down = False
@@ -189,17 +189,17 @@ async def test_launches_waiting_on_one_keyset_share_one_fetch():
     ]
     await asyncio.sleep(0.01)
     platform.held.set()
-    launched = await asyncio.gather(*waiting)
-    assert len(launched) == 5 and platform.fetches == 1
+    launches = await asyncio.gather(*waiting)
+    assert len(launches) == 5 and platform.fetches == 1
 
 
 async def test_a_key_this_tool_cannot_read_is_refused():
     platform = MockPlatform()
     unreadable = Signer("unreadable")
     platform.extra = [{k: v for k, v in unreadable.jwk.items() if k != "n"}]  # no modulus
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(Refused) as refusal:
         await _validate(platform, platform.token(NONCE, signer=unreadable))
-    assert refused.value.status == 502 and "can't read" in refused.value.reason
+    assert refusal.value.status == 502 and "can't read" in refusal.value.reason
 
 
 @pytest.mark.parametrize(
@@ -215,20 +215,20 @@ async def test_a_key_this_tool_cannot_read_is_refused():
 async def test_what_is_not_a_keyset(monkeypatch: pytest.MonkeyPatch, answer, said: str):
     """Fetched from where the admin said, and only there: a redirect is not
     followed, and nothing but a JSON object of modest size is a keyset."""
-    asked: list[str] = []
+    urls: list[str] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
-        asked.append(str(request.url))
+        urls.append(str(request.url))
         return answer()
 
     real = httpx.AsyncClient
     monkeypatch.setattr(
         keys_module.httpx, "AsyncClient", lambda **given: real(transport=httpx.MockTransport(handle), **given)
     )
-    with pytest.raises(KeysetUnavailable) as failed:
+    with pytest.raises(KeysetUnavailable) as failure:
         await keys_module._fetch("https://lms.example.edu/jwks")
-    assert said in str(failed.value)
-    assert asked == ["https://lms.example.edu/jwks"]
+    assert said in str(failure.value)
+    assert urls == ["https://lms.example.edu/jwks"]
 
 
 async def test_a_keyset_is_fetched(monkeypatch: pytest.MonkeyPatch):

@@ -89,9 +89,9 @@ async def test_a_reset_forgets_every_room_and_starts_a_new_generation(
     locals_ = len((await test_session.exec(select(wsfs.LocalRoom))).all())
     assert rooms >= 1 and locals_ >= 1
 
-    fresh, forgotten, local = await generation.reset(test_session)
+    fresh, room_count, local = await generation.reset(test_session)
 
-    assert (forgotten, local) == (rooms, locals_)
+    assert (room_count, local) == (rooms, locals_)
     assert (await test_session.exec(select(wsfs.Room))).all() == []
     assert (await test_session.exec(select(wsfs.LocalRoom))).all() == []
     after = (await test_client.get("/collaboration/token", headers=asking)).json()["generation"]
@@ -130,8 +130,8 @@ async def test_a_start_under_another_service_is_refused_while_there_are_rooms(
 
     await generation.reset(test_session)
     await generation.claim(test_session, "liveblocks")
-    held = (await test_session.exec(select(wsfs.RoomsGeneration))).one()
-    assert held.service == "liveblocks"
+    row = (await test_session.exec(select(wsfs.RoomsGeneration))).one()
+    assert row.service == "liveblocks"
 
 
 async def test_only_somebody_in_the_workspace_may_have_its_rooms(
@@ -147,10 +147,10 @@ async def test_only_somebody_in_the_workspace_may_have_its_rooms(
     # The workspace's owner, not (yet) subscribed: no.
     for url in (f"/collaboration/token?room={room}", f"/collaboration/rooms/{room}"):
         assert (await test_client.get(url, headers=asking)).status_code == 403, url
-    sent = await test_client.post(
+    send_response = await test_client.post(
         "/collaboration/rooms", json={"room": room, "update": _b64(b"\x00\x00")}, headers=asking
     )
-    assert sent.status_code == 403
+    assert send_response.status_code == 403
 
     await _member(test_session, test_student, test_workspace)
     assert (await test_client.get(f"/collaboration/token?room={room}", headers=asking)).json() == {
@@ -182,17 +182,17 @@ async def test_what_one_tab_sends_another_reads(
     one = Doc()
     one["content"] = Text()
     one["content"] += "print('hello')\n"
-    sent = await test_client.post(
+    send_response = await test_client.post(
         "/collaboration/rooms", json={"room": room, "update": _b64(one.get_update())}, headers=asking
     )
-    assert sent.status_code == status.HTTP_200_OK, sent.text
+    assert send_response.status_code == status.HTTP_200_OK, send_response.text
 
     other = Doc()
     other["content"] = Text()
-    read = await test_client.get(f"/collaboration/rooms/{room}", headers=asking)
-    other.apply_update(base64.b64decode(read.json()["update"]))
+    read_response = await test_client.get(f"/collaboration/rooms/{room}", headers=asking)
+    other.apply_update(base64.b64decode(read_response.json()["update"]))
     assert str(other["content"]) == "print('hello')\n"
-    assert one.get_update(base64.b64decode(read.json()["state"])) == b"\x00\x00"  # nothing to send
+    assert one.get_update(base64.b64decode(read_response.json()["state"])) == b"\x00\x00"  # nothing to send
 
     # Caught up, a tab is sent nothing new; after another edit, only that.
     caught_up = _b64(other.get_state())
@@ -268,9 +268,9 @@ async def _woken_by(write, test_client: TestClient, asking, room: str, version: 
     await asyncio.sleep(0.2)
     assert not watching.done(), "it answered before anything was written"
     await write()
-    wrote = time.monotonic()
+    write_time = time.monotonic()
     answer = await asyncio.wait_for(watching, 5)
-    return time.monotonic() - wrote, answer.json()
+    return time.monotonic() - write_time, answer.json()
 
 
 async def test_a_watch_wakes_when_a_tab_sends_and_when_the_keeper_writes(
@@ -288,12 +288,12 @@ async def test_a_watch_wakes_when_a_tab_sends_and_when_the_keeper_writes(
     version = (await _watch(test_client, asking, {room: None})).json()["rooms"][room]
 
     async def a_tab_sends():
-        sent = await test_client.post(
+        send_response = await test_client.post(
             "/collaboration/rooms",
             json={"room": room, "update": _b64(_typed("from a tab\n"))},
             headers=asking,
         )
-        assert sent.status_code == status.HTTP_200_OK, sent.text
+        assert send_response.status_code == status.HTTP_200_OK, send_response.text
 
     took, answer = await _woken_by(a_tab_sends, test_client, asking, room, version)
     assert took < 2, took
@@ -317,16 +317,16 @@ async def test_a_watch_is_woken_only_by_its_own_rooms(
     test_student_header: TestStudentHeader,
     test_workspace: TestWorkspace,
 ):
-    watched = await _entry_of(test_session, test_workspace)
+    watched_entry = await _entry_of(test_session, test_workspace)
     other = await _entry_of(test_session, test_workspace)
     await _member(test_session, test_student, test_workspace)
     asking = [test_student_header]
     monkeypatch.setattr(collaboration, "WATCH_SECONDS", 0.6)
-    both = (await _watch(test_client, asking, {watched: None, other: None})).json()["rooms"]
-    assert set(both) == {watched, other}
+    both = (await _watch(test_client, asking, {watched_entry: None, other: None})).json()["rooms"]
+    assert set(both) == {watched_entry, other}
 
     began = time.monotonic()
-    watching = asyncio.create_task(_watch(test_client, asking, {watched: both[watched]}))
+    watching = asyncio.create_task(_watch(test_client, asking, {watched_entry: both[watched_entry]}))
     await asyncio.sleep(0.1)
     service = get_backend().keeper.collaboration
     await service.create(other)

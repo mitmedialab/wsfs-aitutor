@@ -117,43 +117,43 @@ async def test_a_snapshot_may_name_what_the_server_kept_but_did_not_apply(
         test_session, test_client, test_student, test_student_header, test_workspace.id
     )
 
-    entry, created = await me.create("main.py", "one")
+    entry, first_version = await me.create("main.py", "one")
 
-    saved, answer = await me.write(entry, created, "two")
+    second_version, answer = await me.write(entry, first_version, "two")
     assert answer["rejected"] is False, answer
-    refused, answer = await me.write(entry, created, "three, against a stale token")
+    refused_version, answer = await me.write(entry, first_version, "three, against a stale token")
     assert answer["rejected"] is True, answer
-    draft, answer = await me.write(entry, saved, "four, reached nobody", draft=True)
+    draft, answer = await me.write(entry, second_version, "four, reached nobody", draft=True)
     assert answer.get("draft") is True, answer
 
     # Kept, and each reads back as the text that was on screen -- through
     # the route, and through what the tutor reads for a question asking with
     # that snapshot, which names the file on screen.
     backend = get_backend()
-    for named, text in [
-        (saved, "two"),
-        (refused, "three, against a stale token"),
+    for version, text in [
+        (second_version, "two"),
+        (refused_version, "three, against a stale token"),
         (draft, "four, reached nobody"),
     ]:
-        taken, answer = await me.snapshot(entry, created, named)
+        snapshot, answer = await me.snapshot(entry, first_version, version)
         assert answer["rejected"] is False, (text, answer)
-        assert await me.text_of(entry, named) == text
+        assert await me.text_of(entry, version) == text
         asking = Asking(
-            message=mint(), text="why?", snapshot=taken, attached=[Attaching(entry=entry, path="main.py")]
+            message=mint(), text="why?", snapshot=snapshot, attached=[Attaching(entry=entry, path="main.py")]
         )
         async with backend.database.session() as session:
-            shown, _ = await tutor._shown(  # pyright: ignore[reportPrivateUsage]
+            screen_summary, _ = await tutor._shown(  # pyright: ignore[reportPrivateUsage]
                 session, backend.schema.text, backend.blobs, test_workspace.id, asking
             )
             versions = await tutor._versions_in(  # pyright: ignore[reportPrivateUsage]
                 session, test_workspace.id, asking, [entry]
             )
-            rebuilt = await reconstruct.reconstructed(session, backend.schema.text, test_workspace.id, versions)
-        assert "\n- main.py, 1 line" in shown, shown
-        assert [one.content.content for one in rebuilt if one.content and one.content.type == "text"] == [text]
+            reconstructions = await reconstruct.reconstructed(session, backend.schema.text, test_workspace.id, versions)
+        assert "\n- main.py, 1 line" in screen_summary, screen_summary
+        assert [one.content.content for one in reconstructions if one.content and one.content.type == "text"] == [text]
 
     # A version nobody sent is still a state that never existed.
-    _, answer = await me.snapshot(entry, created, mint())
+    _, answer = await me.snapshot(entry, first_version, mint())
     assert answer["rejected"] is True
     assert "never issued" in answer["reason"]
 
@@ -169,7 +169,7 @@ async def test_a_snapshot_may_name_what_the_server_kept_but_did_not_apply(
     theirs, theirs_created = await them.create("main.py", "theirs")
     their_draft, answer = await them.write(theirs, theirs_created, "x", draft=True)
     assert answer.get("draft") is True, answer
-    _, answer = await me.snapshot(entry, created, their_draft)
+    _, answer = await me.snapshot(entry, first_version, their_draft)
     assert answer["rejected"] is True
 
 
@@ -186,29 +186,29 @@ async def test_a_question_names_the_files_on_screen_and_what_their_editor_shows(
     me = await _student_in(
         test_session, test_client, test_student, test_student_header, test_workspace.id
     )
-    entry, created = await me.create("main.py", "def f():\n    return 1 / 0\n\nf()\n")
+    entry, first_version = await me.create("main.py", "def f():\n    return 1 / 0\n\nf()\n")
     other, other_created = await me.create("notes.md", "a secret only a read shows\n")
-    taken, answer = await me.snapshot(entry, created, created)
+    snapshot, answer = await me.snapshot(entry, first_version, first_version)
     assert answer["rejected"] is False, answer
 
     backend = get_backend()
     asking = Asking(
         message=mint(),
         text="why?",
-        snapshot=taken,
+        snapshot=snapshot,
         attached=[
             Attaching(entry=entry, path="src/main.py", seen="lines 1-4 in view; cursor on line 2"),
             Attaching(entry=other, path="notes.md"),
         ],
     )
     async with backend.database.session() as session:
-        shown, images = await tutor._shown(  # pyright: ignore[reportPrivateUsage]
+        screen_summary, images = await tutor._shown(  # pyright: ignore[reportPrivateUsage]
             session, backend.schema.text, backend.blobs, test_workspace.id, asking
         )
     # notes.md is not in the snapshot, so it is named without its size.
-    assert shown.splitlines()[1:] == [
+    assert screen_summary.splitlines()[1:] == [
         "- src/main.py, 4 lines -- lines 1-4 in view; cursor on line 2",
         "- notes.md",
-    ], shown
-    assert "return 1 / 0" not in shown and "secret" not in shown
+    ], screen_summary
+    assert "return 1 / 0" not in screen_summary and "secret" not in screen_summary
     assert images == []

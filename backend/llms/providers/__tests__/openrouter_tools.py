@@ -107,13 +107,13 @@ ASKED = [
 
 async def test_a_call_streamed_in_pieces_arrives_whole_and_once(monkeypatch):
     install(monkeypatch, openrouter, vendor := Vendor(KIMI_CALLS))
-    got = await events(OpenRouterProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
+    output = await events(OpenRouterProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
 
-    assert text_of(got) == "Let me check."  # the reasoning is not the answer
-    assert of_type(got, "tool_call") == [
+    assert text_of(output) == "Let me check."  # the reasoning is not the answer
+    assert of_type(output, "tool_call") == [
         ToolCall(id="call_8a07", name="weather", input={"city": "Paris"})
     ]
-    assert len(of_type(got, "turn")) == 1  # though the finish came twice
+    assert len(of_type(output, "turn")) == 1  # though the finish came twice
     assert vendor.endpoints == ["chat.completions"]
     assert vendor.last["tools"] == [
         {
@@ -129,9 +129,9 @@ async def test_a_call_streamed_in_pieces_arrives_whole_and_once(monkeypatch):
 
 async def test_the_turn_is_the_assistant_message_with_the_reasoning_whole(monkeypatch):
     install(monkeypatch, openrouter, Vendor(KIMI_CALLS))
-    got = await events(OpenRouterProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
+    output = await events(OpenRouterProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
 
-    [turn] = of_type(got, "turn")
+    [turn] = of_type(output, "turn")
     assert turn == {
         "role": "assistant",
         "content": "Let me check.",
@@ -222,8 +222,8 @@ async def test_pictures_follow_the_results_in_a_user_message(monkeypatch):
         ],
     )
 
-    sent = vendor.last["messages"][2:]
-    assert sent == [
+    outgoing = vendor.last["messages"][2:]
+    assert outgoing == [
         # Content is null, not empty, when the model only called.
         {"role": "assistant", "content": None, "tool_calls": turn["tool_calls"]},
         {"role": "tool", "tool_call_id": "call_a", "content": "sunny"},
@@ -267,12 +267,12 @@ async def test_without_tools_nothing_changes(monkeypatch):
     """No tools offered and none used: the messages go exactly as given, and
     no `tools` argument is sent at all."""
     install(monkeypatch, openrouter, vendor := Vendor(ANSWER))
-    got = await events(OpenRouterProvider(), messages=ASKED, model=MODEL)
+    output = await events(OpenRouterProvider(), messages=ASKED, model=MODEL)
 
     assert vendor.last["messages"] is ASKED
     assert "tools" not in vendor.last
-    assert of_type(got, "turn") == [] and of_type(got, "tool_call") == []
-    assert text_of(got) == "Sunny, 21C."
+    assert of_type(output, "turn") == [] and of_type(output, "tool_call") == []
+    assert text_of(output) == "Sunny, 21C."
 
 
 async def test_the_last_round_may_offer_no_tools_after_using_some(monkeypatch):
@@ -299,8 +299,8 @@ async def test_a_call_streamed_without_an_id_is_given_one(monkeypatch):
         chunk({}, finish="tool_calls"),
     ]
     install(monkeypatch, openrouter, Vendor(nameless))
-    got = await events(OpenRouterProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
+    output = await events(OpenRouterProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
 
-    [call] = of_type(got, "tool_call")
-    [turn] = of_type(got, "turn")
+    [call] = of_type(output, "tool_call")
+    [turn] = of_type(output, "turn")
     assert call.id and turn["tool_calls"][0]["id"] == call.id

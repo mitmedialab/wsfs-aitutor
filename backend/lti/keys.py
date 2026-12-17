@@ -69,25 +69,25 @@ def new_private_pem() -> str:
 
 async def tool_private_pem(session: AsyncSession) -> str:
     """This tool's private key: `LTI_PRIVATE_KEY`, or the one kept here."""
-    given = os.environ.get("LTI_PRIVATE_KEY", "").strip()
-    if given:
+    env_pem = os.environ.get("LTI_PRIVATE_KEY", "").strip()
+    if env_pem:
         # A PEM in a one-line env file arrives with its newlines escaped.
-        return given.replace("\\n", "\n")
+        return env_pem.replace("\\n", "\n")
     def first():
         return select(LtiToolKey).order_by(col(LtiToolKey.created_at))
 
-    kept = (await session.exec(first())).first()
-    if kept is not None:
-        return kept.private_pem
+    key_row = (await session.exec(first())).first()
+    if key_row is not None:
+        return key_row.private_pem
     # Made once, under a lock: two processes starting together would each
     # make one, and publish whichever they made.
     await session.exec(select(func.pg_advisory_xact_lock(func.hashtextextended("lti-tool-key", 0))))
-    kept = (await session.exec(first())).first()
-    if kept is None:
+    key_row = (await session.exec(first())).first()
+    if key_row is None:
         pem = new_private_pem()
-        kept = LtiToolKey(kid=public_jwk(pem)["kid"], private_pem=pem)
-        session.add(kept)
-    pem = kept.private_pem
+        key_row = LtiToolKey(kid=public_jwk(pem)["kid"], private_pem=pem)
+        session.add(key_row)
+    pem = key_row.private_pem
     await session.commit()
     return pem
 
@@ -122,14 +122,14 @@ async def _fetch(url: str) -> dict[str, Any]:
                     body += chunk
                     if len(body) > KEYSET_BYTES:
                         raise KeysetUnavailable("too large to be a keyset")
-        found = json.loads(body)
+        keyset = json.loads(body)
     except httpx.HTTPError as error:
         raise KeysetUnavailable(type(error).__name__) from error
     except ValueError as error:
         raise KeysetUnavailable("not JSON") from error
-    if not isinstance(found, dict):
+    if not isinstance(keyset, dict):
         raise KeysetUnavailable("not a keyset")
-    return found
+    return keyset
 
 
 class PlatformKeys:
@@ -147,30 +147,30 @@ class PlatformKeys:
     ):
         self.fetch = fetch
         self.clock = clock
-        self._kept: dict[str, tuple[float, list[dict[str, Any]]]] = {}
-        self._failed: dict[str, float] = {}
+        self._cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+        self._failures: dict[str, float] = {}
         self._fetching: dict[str, asyncio.Future[list[dict[str, Any]]]] = {}
 
     async def _refresh(self, url: str) -> list[dict[str, Any]]:
         try:
-            found = await self.fetch(url)
-            if not isinstance(found, dict):
+            keyset = await self.fetch(url)
+            if not isinstance(keyset, dict):
                 raise KeysetUnavailable("not a keyset")
         except KeysetUnavailable:
-            self._failed[url] = self.clock()
+            self._failures[url] = self.clock()
             raise
-        keys = found.get("keys")
+        keys = keyset.get("keys")
         keys = [key for key in keys if isinstance(key, dict)] if isinstance(keys, list) else []
-        self._kept[url] = (self.clock(), keys)
-        self._failed.pop(url, None)
+        self._cache[url] = (self.clock(), keys)
+        self._failures.pop(url, None)
         return keys
 
     async def _keys(self, url: str, fresh: bool) -> list[dict[str, Any]]:
-        kept = self._kept.get(url)
-        if kept is not None and not fresh and self.clock() - kept[0] < KEEP_SECONDS:
-            return kept[1]
-        failed = self._failed.get(url)
-        if failed is not None and self.clock() - failed < REFETCH_SECONDS:
+        cache_entry = self._cache.get(url)
+        if cache_entry is not None and not fresh and self.clock() - cache_entry[0] < KEEP_SECONDS:
+            return cache_entry[1]
+        last_failure = self._failures.get(url)
+        if last_failure is not None and self.clock() - last_failure < REFETCH_SECONDS:
             raise KeysetUnavailable("it failed moments ago")
         fetching = self._fetching.get(url)
         if fetching is None:
@@ -187,11 +187,11 @@ class PlatformKeys:
         def named(keys: list[dict[str, Any]]):
             return next((key for key in keys if key.get("kid") == kid), None)
 
-        found = named(await self._keys(url, fresh=False))
-        if found is not None:
-            return found
-        kept = self._kept.get(url)
-        if kept is not None and self.clock() - kept[0] < REFETCH_SECONDS:
+        match = named(await self._keys(url, fresh=False))
+        if match is not None:
+            return match
+        cache_entry = self._cache.get(url)
+        if cache_entry is not None and self.clock() - cache_entry[0] < REFETCH_SECONDS:
             return None
         return named(await self._keys(url, fresh=True))
 

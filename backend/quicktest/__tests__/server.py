@@ -72,19 +72,19 @@ def test_a_run_uses_the_quicktest_database_and_the_test_environment():
 
 
 def test_blobs_stay_on_disk_and_rooms_local_unless_the_shell_says_otherwise():
-    defaulted = dict(THIS_CHECKOUT)
-    pin_environment(defaulted)
-    assert defaulted["BLOB_S3_BUCKET"] == ""
-    assert defaulted["COLLABORATION"] == "none"
+    defaults = dict(THIS_CHECKOUT)
+    pin_environment(defaults)
+    assert defaults["BLOB_S3_BUCKET"] == ""
+    assert defaults["COLLABORATION"] == "none"
 
-    chosen = {
+    choices = {
         **THIS_CHECKOUT,
         "BLOB_S3_BUCKET": "a-test-bucket",
         "COLLABORATION": "y-sweet",
     }
-    pin_environment(chosen)
-    assert chosen["BLOB_S3_BUCKET"] == "a-test-bucket"
-    assert chosen["COLLABORATION"] == "y-sweet"
+    pin_environment(choices)
+    assert choices["BLOB_S3_BUCKET"] == "a-test-bucket"
+    assert choices["COLLABORATION"] == "y-sweet"
 
 
 @pytest.mark.parametrize("missing", sorted(THIS_CHECKOUT))

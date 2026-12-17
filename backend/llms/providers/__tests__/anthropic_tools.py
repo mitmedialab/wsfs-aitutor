@@ -89,10 +89,10 @@ ASKED = [
 
 async def test_a_call_is_whole_at_the_end_of_its_block(monkeypatch):
     install(monkeypatch, anthropic, vendor := Vendor(THINKS_THEN_CALLS))
-    got = await events(AnthropicProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
+    output = await events(AnthropicProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
 
-    assert text_of(got) == "Let me check."
-    assert of_type(got, "tool_call") == [
+    assert text_of(output) == "Let me check."
+    assert of_type(output, "tool_call") == [
         ToolCall(id="toolu_01", name="weather", input={"city": "Paris"})
     ]
     assert vendor.last["tools"] == [
@@ -102,9 +102,9 @@ async def test_a_call_is_whole_at_the_end_of_its_block(monkeypatch):
 
 async def test_the_turn_is_the_assistant_message_with_the_blocks_as_they_were(monkeypatch):
     install(monkeypatch, anthropic, Vendor(THINKS_THEN_CALLS))
-    got = await events(AnthropicProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
+    output = await events(AnthropicProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
 
-    [turn] = of_type(got, "turn")
+    [turn] = of_type(output, "turn")
     assert turn == {
         "role": "assistant",
         "content": "Let me check.",
@@ -200,6 +200,6 @@ async def test_the_cache_mark_never_reaches_the_turn_the_caller_holds(monkeypatc
         messages=[*ASKED, turn, {"role": "tool", "tool_call_id": "toolu_01", "content": "sunny"}],
     )
 
-    sent = vendor.last["messages"][-2]["content"][-1]
-    assert (sent["type"], sent["cache_control"]) == ("tool_use", {"type": "ephemeral"})
+    call_block = vendor.last["messages"][-2]["content"][-1]
+    assert (call_block["type"], call_block["cache_control"]) == ("tool_use", {"type": "ephemeral"})
     assert all("cache_control" not in block for block in turn["anthropic_content"])

@@ -66,20 +66,20 @@ def _running(model: str) -> TutorSettings:
     return TutorSettings(model=model, thinking=list(TUTOR.thinking(model)))
 
 
-def tutor_settings_for(forced: str | None = None) -> TutorSettings:
+def tutor_settings_for(model: str | None = None) -> TutorSettings:
     """Which tutor settings this sitting runs with: the configured model and
-    its levels, unless `forced` names another.
+    its levels, unless `model` names another.
 
-    `forced` is a caller saying "this model, now" -- which is what somebody
+    `model` is a caller saying "this model, now" -- which is what somebody
     testing a model means. It is not written down anywhere: a model looked at
     for a minute is not what that student is running.
     """
-    if forced is not None:
-        if forced not in TUTOR.offered:
+    if model is not None:
+        if model not in TUTOR.offered:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=(
-                    f"no such model: {forced}."
+                    f"no such model: {model}."
                     f" Offered: {', '.join(TUTOR.offered)}"
                 ),
             )
@@ -88,7 +88,7 @@ def tutor_settings_for(forced: str | None = None) -> TutorSettings:
         them read an answer from something other than what they think they are
         looking at -- which is the one failure this whole parameter exists to
         avoid."""
-        return _running(forced)
+        return _running(model)
 
     return _running(TUTOR.model)
 
@@ -245,7 +245,7 @@ async def create_workspace(
         )
 
     # extract values to avoid needing to refresh the workspace model
-    shared = workspace.shared
+    is_shared = workspace.shared
     name = workspace.name
     workspace_id = workspace.id
     is_owner = True
@@ -268,7 +268,7 @@ async def create_workspace(
     config = await CourseEvent.Get_Config(db_session, course_event_id)
 
     return CreateWorkspace.Response(
-        shared=shared,
+        shared=is_shared,
         peer_to_peer=peer_to_peer,
         public=encode_uuid(workspace_id),
         private=encode_uuid(subscription.id),
@@ -615,7 +615,7 @@ async def _default_workspace(
         course_event_id, db_session
     )
 
-    tutor = tutor_settings_for(forced=model)
+    tutor = tutor_settings_for(model=model)
     """Decided here rather than by the panel that draws the control.
 
     Which levels a model has is settled long before anybody opens a workspace,

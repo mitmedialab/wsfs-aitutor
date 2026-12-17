@@ -174,10 +174,10 @@ async def guest_link_standing(
     whether one is live. Its owner only (403)."""
     workspace = await _owned(db_session, user_id, workspace_id)
     assert workspace.course_event_id is not None
-    allowed = await filesystems.guest_links_allowed(db_session, workspace.course_event_id)
+    is_allowed = await filesystems.guest_links_allowed(db_session, workspace.course_event_id)
     return GuestLinkStanding(
-        allowed=allowed and not await _is_guest(db_session, user_id),
-        exists=allowed and workspace.guest_link_hash is not None,
+        allowed=is_allowed and not await _is_guest(db_session, user_id),
+        exists=is_allowed and workspace.guest_link_hash is not None,
     )
 
 

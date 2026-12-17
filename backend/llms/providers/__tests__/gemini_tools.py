@@ -77,15 +77,15 @@ def dumped(contents: Any) -> list[dict[str, Any]]:
 
 async def test_a_call_arrives_whole(monkeypatch):
     install(monkeypatch, google, vendor := Vendor(SIGNED_CALL))
-    got = await events(GoogleProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
+    output = await events(GoogleProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
 
-    assert text_of(got) == "Let me look."
-    assert of_type(got, "tool_call") == [
+    assert text_of(output) == "Let me look."
+    assert of_type(output, "tool_call") == [
         ToolCall(id="call_7278104056921083131", name="weather", input={"city": "Paris"})
     ]
     config = vendor.last["config"]
-    [declared] = config["tools"]
-    [weather] = declared.function_declarations
+    [tool_config] = config["tools"]
+    [weather] = tool_config.function_declarations
     assert (weather.name, weather.description) == ("weather", "The weather in a city, now.")
     assert weather.parameters_json_schema == WEATHER.input_schema
     assert weather.parameters is None
@@ -95,9 +95,9 @@ async def test_a_call_arrives_whole(monkeypatch):
 
 async def test_the_turn_keeps_the_models_own_parts(monkeypatch):
     install(monkeypatch, google, Vendor(SIGNED_CALL))
-    got = await events(GoogleProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
+    output = await events(GoogleProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
 
-    [turn] = of_type(got, "turn")
+    [turn] = of_type(output, "turn")
     assert turn["role"] == "assistant"
     assert turn["content"] == "Let me look."
     assert turn["tool_calls"] == [
@@ -173,9 +173,9 @@ async def test_a_signature_on_an_empty_part_is_kept(monkeypatch):
     """Sometimes the signature comes last, on a part with no text at all --
     which is still part of what has to go back."""
     install(monkeypatch, google, Vendor([chunk({"text": "Hello."}), chunk({"text": "", "thought_signature": SIGNATURE})]))
-    got = await events(GoogleProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
+    output = await events(GoogleProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
 
-    [turn] = of_type(got, "turn")
+    [turn] = of_type(output, "turn")
     parts = [genai.Part.model_validate(part) for part in turn["gemini_parts"]]
     assert [(part.text, part.thought_signature) for part in parts] == [
         ("Hello.", None),
@@ -277,22 +277,22 @@ async def test_thoughts_are_not_said(monkeypatch):
         google,
         Vendor([chunk({"text": "Considering...", "thought": True}), chunk({"text": "Hi."})]),
     )
-    got = await events(GoogleProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
-    assert text_of(got) == "Hi."
-    [turn] = of_type(got, "turn")
+    output = await events(GoogleProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
+    assert text_of(output) == "Hi."
+    [turn] = of_type(output, "turn")
     assert turn["content"] == "Hi."
 
 
 async def test_without_tools_nothing_changes(monkeypatch):
     install(monkeypatch, google, vendor := Vendor(ANSWER))
-    got = await events(GoogleProvider(), messages=ASKED, model=MODEL)
+    output = await events(GoogleProvider(), messages=ASKED, model=MODEL)
 
     assert "tools" not in (vendor.last["config"] or {})
     assert dumped(vendor.last["contents"]) == [
         {"role": "user", "parts": [{"text": "Weather in Paris?"}]}
     ]
-    assert of_type(got, "turn") == [] and of_type(got, "tool_call") == []
-    assert text_of(got) == "It is sunny in Paris."
+    assert of_type(output, "turn") == [] and of_type(output, "tool_call") == []
+    assert text_of(output) == "It is sunny in Paris."
 
 
 async def test_the_last_round_may_offer_no_tools_after_using_some(monkeypatch):

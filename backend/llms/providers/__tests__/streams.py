@@ -25,12 +25,12 @@ def _request(**overrides: Any) -> Provider.TextStream.Request:
     )
 
 
-def _chunks(*said: str | Exception) -> Callable[[Any], Any]:
+def _chunks(*pieces: str | Exception) -> Callable[[Any], Any]:
     """A raw stream of these strings, raising where an exception is given."""
 
     async def produce(_: Any) -> AsyncIterator[str]:
         async def stream() -> AsyncIterator[str]:
-            for one in said:
+            for one in pieces:
                 if isinstance(one, Exception):
                     raise one
                 yield one
@@ -40,26 +40,26 @@ def _chunks(*said: str | Exception) -> Callable[[Any], Any]:
     return produce
 
 
-async def _collected(request: Provider.TextStream.Request, *said: str | Exception, **hooks: Any) -> list[Any]:
+async def _collected(request: Provider.TextStream.Request, *pieces: str | Exception, **hooks: Any) -> list[Any]:
     stream = Provider.TextStream.FromChunks(
         request,
-        raw_chunk_producer=_chunks(*said),
+        raw_chunk_producer=_chunks(*pieces),
         delta_content_from_chunk=lambda chunk: chunk or None,
         **hooks,
     )
     return await Provider.TextStream.Collect(stream)
 
 
-def _kinds(collected: list[Any]) -> list[str]:
-    return [event.type for event in collected]
+def _kinds(items: list[Any]) -> list[str]:
+    return [event.type for event in items]
 
 
 # -- FromChunks -------------------------------------------------------------------------
 
 
 async def test_each_delta_comes_with_the_text_so_far_and_its_place():
-    collected = await _collected(_request(), "Hel", "", "lo")
-    assert [event.payload for event in collected] == [
+    items = await _collected(_request(), "Hel", "", "lo")
+    assert [event.payload for event in items] == [
         ("Hel", "Hel", 0),
         ("lo", "Hello", 1),
     ]
@@ -69,42 +69,42 @@ async def test_the_turn_comes_once_the_stream_has_run_out():
     """`events_at_end` is for what is known only at the end: a call whose
     arguments came in pieces, or the turn as a whole."""
     turn = Event.Turn(type="turn", payload=TURN)
-    collected = await _collected(_request(), "hi", " there", events_at_end=lambda: [turn])
-    assert _kinds(collected) == ["chunk", "chunk", "turn"]
+    items = await _collected(_request(), "hi", " there", events_at_end=lambda: [turn])
+    assert _kinds(items) == ["chunk", "chunk", "turn"]
 
 
 async def test_an_interrupted_stream_stops_at_once_and_has_no_turn():
     """A turn after an interrupt would be a half-said message presented as
     the whole of one."""
-    asked = []
+    checks = []
 
     def interrupt() -> bool:
-        asked.append(True)
-        return len(asked) > 1
+        checks.append(True)
+        return len(checks) > 1
 
-    collected = await _collected(
+    items = await _collected(
         _request(interrupt=interrupt),
         "one",
         "two",
         "three",
         events_at_end=lambda: [Event.Turn(type="turn", payload=TURN)],
     )
-    assert _kinds(collected) == ["chunk"]
+    assert _kinds(items) == ["chunk"]
 
 
 async def test_a_failing_stream_ends_in_an_error_without_a_turn_and_still_says_its_usage():
     """What was counted before the failure was still billed."""
-    counted = Usage(input_tokens=10, output_tokens=2)
-    collected = await _collected(
+    usage = Usage(input_tokens=10, output_tokens=2)
+    items = await _collected(
         _request(),
         "partial",
         RuntimeError("the connection dropped"),
-        usage_from_chunk=lambda chunk: counted,
+        usage_from_chunk=lambda chunk: usage,
         events_at_end=lambda: [Event.Turn(type="turn", payload=TURN)],
     )
-    assert _kinds(collected) == ["chunk", "error", "usage"]
-    assert str(collected[1].payload) == "the connection dropped"
-    assert collected[2].payload == counted
+    assert _kinds(items) == ["chunk", "error", "usage"]
+    assert str(items[1].payload) == "the connection dropped"
+    assert items[2].payload == usage
 
 
 async def test_usage_is_merged_across_chunks_and_said_once_last():
@@ -114,19 +114,19 @@ async def test_usage_is_merged_across_chunks_and_said_once_last():
         "a": Usage(input_tokens=90, output_tokens=1),
         "b": Usage(output_tokens=12, cache_read_tokens=40),
     }
-    collected = await _collected(_request(), "a", "b", usage_from_chunk=lambda chunk: counts.get(chunk))
-    assert _kinds(collected) == ["chunk", "chunk", "usage"]
-    assert collected[-1].payload == Usage(input_tokens=90, output_tokens=12, cache_read_tokens=40)
+    items = await _collected(_request(), "a", "b", usage_from_chunk=lambda chunk: counts.get(chunk))
+    assert _kinds(items) == ["chunk", "chunk", "usage"]
+    assert items[-1].payload == Usage(input_tokens=90, output_tokens=12, cache_read_tokens=40)
 
 
 async def test_events_from_a_chunk_come_before_its_text():
     call = ToolCall(id="c1", name="weather", input={"city": "Paris"})
-    collected = await _collected(
+    items = await _collected(
         _request(),
         "said",
         events_from_chunk=lambda chunk: [Event.ToolCall(type="tool_call", payload=call)],
     )
-    assert _kinds(collected) == ["tool_call", "chunk"]
+    assert _kinds(items) == ["tool_call", "chunk"]
 
 
 # -- Select -----------------------------------------------------------------------------
@@ -135,9 +135,9 @@ async def test_events_from_a_chunk_come_before_its_text():
 class _Serving(Provider):
     """A provider that serves `models`, and counts the streams it starts."""
 
-    def __init__(self, *models: str, said: str = "") -> None:
+    def __init__(self, *models: str, reply: str = "") -> None:
         self.models = models
-        self.said = said
+        self.reply = reply
         self.started: list[str] = []
 
     async def try_prepare_text_stream(self, request: Any) -> GetTextStream | None:
@@ -148,7 +148,7 @@ class _Serving(Provider):
             self.started.append(request.model)
             return Provider.TextStream.FromChunks(
                 request,
-                raw_chunk_producer=_chunks(self.said),
+                raw_chunk_producer=_chunks(self.reply),
                 delta_content_from_chunk=lambda chunk: chunk or None,
             )
 
@@ -164,13 +164,13 @@ async def _answer(request: Provider.TextStream.Request, providers: Sequence[Prov
 
 
 async def test_the_first_provider_that_serves_the_model_answers_and_no_other_starts():
-    first, second = _Serving("m", said="first"), _Serving("m", said="second")
+    first, second = _Serving("m", reply="first"), _Serving("m", reply="second")
     assert await _answer(_request(model="m"), [first, second]) == "first"
     assert (first.started, second.started) == (["m"], [])
 
 
 async def test_a_model_nobody_serves_is_asked_of_the_fallback_model_once():
-    serving = _Serving("fallback", said="from the fallback")
+    serving = _Serving("fallback", reply="from the fallback")
     request = _request(model="gone", fallback_model="fallback")
     assert await _answer(request, [serving]) == "from the fallback"
 

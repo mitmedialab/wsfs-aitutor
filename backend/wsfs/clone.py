@@ -122,7 +122,7 @@ class Cloned:
     @property
     def files(self) -> list[UUID]:
         """The target entries that hold content -- what there is to warm."""
-        return [made.entry for made in self.entries if made.type is Type.FILE]
+        return [entry.entry for entry in self.entries if entry.type is Type.FILE]
 
 
 # -- what there is to copy -----------------------------------------------------------
@@ -143,36 +143,36 @@ def reachable(nodes: list[Node]) -> list[Node]:
     client-minted and a walk that trusts that is a walk that can hang.
     """
     live = {node.id: node for node in nodes if not node.deleted}
-    ordered: list[Node] = []
-    settled: dict[UUID, bool] = {}
+    parents_first: list[Node] = []
+    verdicts: dict[UUID, bool] = {}
 
     for node in live.values():
-        if node.id in settled:
+        if node.id in verdicts:
             continue
         # Climb to the first rung with a known answer, remembering the way up.
-        climbed: list[Node] = []
+        path_up: list[Node] = []
         walking: set[UUID] = set()
         at, keep = node, False
         while True:
             if at.id in walking:  # a cycle reaches no root
                 break
-            climbed.append(at)
+            path_up.append(at)
             walking.add(at.id)
             if at.parent is None:
                 keep = True
                 break
-            if at.parent in settled:
-                keep = settled[at.parent]
+            if at.parent in verdicts:
+                keep = verdicts[at.parent]
                 break
             above = live.get(at.parent)
             if above is None:  # deleted, or never there at all
                 break
             at = above
-        for each in reversed(climbed):  # the root end first
-            settled[each.id] = keep
+        for each in reversed(path_up):  # the root end first
+            verdicts[each.id] = keep
             if keep:
-                ordered.append(each)
-    return ordered
+                parents_first.append(each)
+    return parents_first
 
 
 async def content_of(
@@ -191,15 +191,15 @@ async def content_of(
     """
     if node.is_folder:
         return None
-    held = node.content
-    if held is None:
+    content = node.content
+    if content is None:
         return TextBody(content="")
-    if held.kind is Kind.TEXT:
-        return TextBody(content=await schema.text.at(session, node.id, held.position))
-    written = await session.get(BlobContent, held.version)
-    if written is None:
-        raise LookupError(f"blob write {held.version} named by an entry is not there")
-    return BinaryBody(hash=written.hash, size=written.size, mime=written.mime)
+    if content.kind is Kind.TEXT:
+        return TextBody(content=await schema.text.at(session, node.id, content.position))
+    blob_row = await session.get(BlobContent, content.version)
+    if blob_row is None:
+        raise LookupError(f"blob write {content.version} named by an entry is not there")
+    return BinaryBody(hash=blob_row.hash, size=blob_row.size, mime=blob_row.mime)
 
 
 # -- the unit of work ------------------------------------------------------------------
@@ -223,7 +223,7 @@ async def copied_into(
     tree named; the boundary is simply where the read happened.
     """
     schema, session = submission.schema, submission.session
-    cloned = Cloned(source=source, target=submission.workspace)
+    clone_result = Cloned(source=source, target=submission.workspace)
     events: list[Emitted] = []
     copies: dict[UUID, UUID] = {}
     stillborn: set[UUID] = set()
@@ -235,7 +235,7 @@ async def copied_into(
     for node in reachable(await schema.tree.nodes(session, source)):
         if node.parent is not None and node.parent in stillborn:
             stillborn.add(node.id)
-            cloned.refused.append(
+            clone_result.refused.append(
                 NotCopied(
                     source=node.id, name=node.name, reason=Refusal.CREATE_REFUSED
                 )
@@ -254,14 +254,14 @@ async def copied_into(
         events.extend(outcome.events)
         if isinstance(outcome.response, Rejected):
             stillborn.add(node.id)
-            cloned.refused.append(
+            clone_result.refused.append(
                 NotCopied(
                     source=node.id, name=node.name, reason=outcome.response.reason
                 )
             )
             continue
         copies[node.id] = copy
-        cloned.entries.append(
+        clone_result.entries.append(
             ClonedEntry(
                 source=node.id,
                 entry=copy,
@@ -282,4 +282,4 @@ async def copied_into(
         )
 
     events.extend(await service.settle(submission))
-    return cloned, events
+    return clone_result, events

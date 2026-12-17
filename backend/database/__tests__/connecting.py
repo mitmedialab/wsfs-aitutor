@@ -12,14 +12,14 @@ async def test_the_database_s_password_is_not_printed(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The line lands in every server's log, and so would the password."""
-    hidden = "never-in-a-log"
+    canary = "never-in-a-log"
     database = Database()
-    database.connect(CustomConfig("tutor", hidden, "db:5432", "tutor"), null_pool=True)
+    database.connect(CustomConfig("tutor", canary, "db:5432", "tutor"), null_pool=True)
     try:
-        said = capsys.readouterr().out
+        output = capsys.readouterr().out
     finally:
         await database.disconnect()
 
-    assert hidden not in said
+    assert canary not in output
     # Still says where it is connecting.
-    assert "tutor:***@db:5432/tutor" in said
+    assert "tutor:***@db:5432/tutor" in output

@@ -49,14 +49,14 @@ async def test_seeding_twice_is_seeding_once(test_session: TestSession):
     assert {"week-1-python", "week-1-cpp"} <= set(slugs), slugs
     for email in ("admin@example.edu", "student1@example.edu", "student2@example.edu"):
         user = (await test_session.exec(select(User).where(col(User.email) == email))).one()
-        enrolled = (
+        enrollments = (
             await test_session.exec(
                 select(CourseEnrollment)
                 .where(col(CourseEnrollment.user_id) == user.id)
                 .where(col(CourseEnrollment.course_id) == course.id)
             )
         ).all()
-        assert len(enrolled) == 1, email
+        assert len(enrollments) == 1, email
 
     # Every seeded workspace has its owner subscribed exactly once.
     pairs = (await test_session.exec(select(WorkspaceSubscription.workspace_id, WorkspaceSubscription.user_id))).all()
@@ -87,7 +87,7 @@ async def test_a_seeded_workspace_gets_its_starter_file_on_its_owners_first_open
     await role_tables(test_session)
     await populate_for_development()
     admin = (await test_session.exec(select(User).where(col(User.email) == "admin@example.edu"))).one()
-    seeded = (
+    seeded_id = (
         await test_session.exec(
             select(Workspace.id)
             .join(CourseEventSlug, col(CourseEventSlug.course_event_id) == col(Workspace.course_event_id))
@@ -95,14 +95,14 @@ async def test_a_seeded_workspace_gets_its_starter_file_on_its_owners_first_open
         )
     ).one()
 
-    opened = await test_client.get(
+    response = await test_client.get(
         "/workspace/default",
         params={"slug_or_course_event_id": "week-1-python"},
         headers={"Authorization": f"Bearer {create_access_token(admin.id)}"},
     )
 
-    assert UUID(opened.json()["raw_workspace_id"]) == seeded
+    assert UUID(response.json()["raw_workspace_id"]) == seeded_id
     backend = get_backend()
     async with backend.database.session() as session:
-        [(path, node)] = placing.held_paths(await backend.schema.tree.nodes(session, seeded)).items()
+        [(path, node)] = placing.held_paths(await backend.schema.tree.nodes(session, seeded_id)).items()
         assert (path, await placing.text_of(backend.schema, session, node)) == (("main.py",), PYTHON_STARTER)

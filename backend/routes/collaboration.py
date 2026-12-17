@@ -84,7 +84,7 @@ async def may_enter_all(
     except ValueError:
         entries = None
     levels: list[filesystems.Access | None] = []
-    found: set[UUID] = set()
+    existing_entries: set[UUID] = set()
     if entries:
         async with db.session() as session:
             rows = (
@@ -92,10 +92,10 @@ async def may_enter_all(
                     select(Entry.id, Entry.workspace_id).where(col(Entry.id).in_(entries))
                 )
             ).all()
-            found = {entry for entry, _ in rows}
+            existing_entries = {entry for entry, _ in rows}
             for workspace in {workspace for _, workspace in rows}:
                 levels.append(await filesystems.access(session, user_id, workspace))
-    if not entries or found != entries or None in levels:
+    if not entries or existing_entries != entries or None in levels:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have access to this room, or it does not exist.",

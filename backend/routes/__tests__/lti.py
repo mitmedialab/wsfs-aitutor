@@ -124,13 +124,13 @@ async def _launch(
     """A whole launch: login, then the platform posting back a token for it."""
     login = await _login(client, platform)
     assert login.status_code == status.HTTP_302_FOUND, login.text
-    asked = _asked(login)
-    token = platform.token(asked["nonce"], **changes)
-    headers = {"Cookie": f"__Host-lti_states={asked['state']}"} if cookie else {}
+    auth_params = _asked(login)
+    token = platform.token(auth_params["nonce"], **changes)
+    headers = {"Cookie": f"__Host-lti_states={auth_params['state']}"} if cookie else {}
     response = await client.post(
-        "/lti/launch", data={"state": asked["state"], "id_token": token}, headers=headers
+        "/lti/launch", data={"state": auth_params["state"], "id_token": token}, headers=headers
     )
-    return response, asked, token
+    return response, auth_params, token
 
 
 async def _user(session: TestSession, platform: MockPlatform) -> User | None:
@@ -161,20 +161,20 @@ async def test_login_sends_the_browser_to_the_platform(
     response = await _login(test_client, lti, method, lti_message_hint="opaque-hint", lti_deployment_id="deployment-1")
     assert response.status_code == status.HTTP_302_FOUND, response.text
     assert response.headers["location"].startswith(lti.auth_url + "?")
-    asked = _asked(response)
-    assert {k: asked[k] for k in ("scope", "response_type", "response_mode", "prompt", "client_id")} == {
+    auth_params = _asked(response)
+    assert {k: auth_params[k] for k in ("scope", "response_type", "response_mode", "prompt", "client_id")} == {
         "scope": "openid",
         "response_type": "id_token",
         "response_mode": "form_post",
         "prompt": "none",
         "client_id": lti.client_id,
     }
-    assert asked["redirect_uri"] == f"{TOOL}/lti/launch"
-    assert asked["login_hint"] == "hint-123"
-    assert asked["lti_message_hint"] == "opaque-hint"
-    assert len(asked["state"]) >= 32 and len(asked["nonce"]) >= 32
+    assert auth_params["redirect_uri"] == f"{TOOL}/lti/launch"
+    assert auth_params["login_hint"] == "hint-123"
+    assert auth_params["lti_message_hint"] == "opaque-hint"
+    assert len(auth_params["state"]) >= 32 and len(auth_params["nonce"]) >= 32
     cookie = response.headers["set-cookie"]
-    assert cookie.startswith(f"__Host-lti_states={asked['state']};")
+    assert cookie.startswith(f"__Host-lti_states={auth_params['state']};")
     for attribute in ("HttpOnly", "Secure", "SameSite=none", "Path=/"):
         assert attribute.lower() in cookie.lower(), cookie
 
@@ -208,7 +208,7 @@ async def test_a_first_launch_makes_a_student_enrols_them_and_opens_the_activity
     await _connect(test_session, row, test_course)
     activity = await _activity(test_session, test_course_event)
 
-    response, asked, _ = await _launch(test_client, lti, **{claim("custom"): {"activity": activity}})
+    response, auth_params, _ = await _launch(test_client, lti, **{claim("custom"): {"activity": activity}})
     assert response.status_code == status.HTTP_303_SEE_OTHER, response.text
     assert response.headers["location"] == f"/app/?activity={activity}"
     cookies = response.headers.get_list("set-cookie")
@@ -219,12 +219,12 @@ async def test_a_first_launch_makes_a_student_enrols_them_and_opens_the_activity
     user = await _user(test_session, lti)
     assert user is not None and not user.platform_admin
     user_id = user.id
-    enrolled = (
+    enrollment = (
         await test_session.exec(
             select(CourseEnrollment).where(col(CourseEnrollment.user_id) == user.id)
         )
     ).all()
-    assert [(e.course_id, e.role) for e in enrolled] == [(course_id, "student")]
+    assert [(e.course_id, e.role) for e in enrollment] == [(course_id, "student")]
 
     # Again: the same account, still one enrolment.
     again, _, _ = await _launch(test_client, lti, **{claim("custom"): {"activity": activity}})
@@ -243,10 +243,10 @@ async def test_a_course_not_yet_connected_signs_in_and_says_so(
     assert response.status_code == status.HTTP_200_OK
     assert "hasn&#x27;t been connected" in response.text and "Intro to Programming" in response.text
     assert any(c.startswith("refresh_token=") for c in response.headers.get_list("set-cookie"))
-    found = (
+    lti_context = (
         await test_session.exec(select(LtiContext).where(col(LtiContext.platform_id) == row.id))
     ).one()
-    assert (found.context_id, found.title, found.label, found.course_id) == (
+    assert (lti_context.context_id, lti_context.title, lti_context.label, lti_context.course_id) == (
         "course-101",
         "Intro to Programming",
         "CS101",
@@ -275,10 +275,10 @@ async def test_one_course_id_in_two_deployments_is_two_courses(
     assert other.status_code == status.HTTP_200_OK and "hasn&#x27;t been connected" in other.text
     user = await _user(test_session, lti)
     assert user is not None
-    enrolled = (
+    enrollments = (
         await test_session.exec(select(CourseEnrollment).where(col(CourseEnrollment.user_id) == user.id))
     ).all()
-    assert enrolled == []
+    assert enrollments == []
     contexts = (
         await test_session.exec(select(LtiContext).where(col(LtiContext.platform_id) == platform_id))
     ).all()
@@ -326,12 +326,12 @@ async def test_a_launch_is_used_once_and_only_in_the_browser_that_began_it(
     lti: MockPlatform, test_session: TestSession, test_client: TestClient
 ):
     await _register(test_session, lti)
-    first, asked, token = await _launch(test_client, lti)
+    first, auth_params, token = await _launch(test_client, lti)
     assert first.status_code == status.HTTP_200_OK  # not connected, but signed in
     replay = await test_client.post(
         "/lti/launch",
-        data={"state": asked["state"], "id_token": token},
-        headers={"Cookie": f"__Host-lti_states={asked['state']}"},
+        data={"state": auth_params["state"], "id_token": token},
+        headers={"Cookie": f"__Host-lti_states={auth_params['state']}"},
     )
     assert replay.status_code == status.HTTP_400_BAD_REQUEST
     assert "already used" in replay.text
@@ -347,16 +347,16 @@ async def test_a_login_left_too_long_is_refused(
 ):
     await _register(test_session, lti)
     login = await _login(test_client, lti)
-    asked = _asked(login)
-    begun = await test_session.get(LtiLaunch, asked["state"])
-    assert begun is not None
-    begun.expires_at = now() - timedelta(seconds=1)
-    test_session.add(begun)
+    auth_params = _asked(login)
+    launch_row = await test_session.get(LtiLaunch, auth_params["state"])
+    assert launch_row is not None
+    launch_row.expires_at = now() - timedelta(seconds=1)
+    test_session.add(launch_row)
     await test_session.commit()
     response = await test_client.post(
         "/lti/launch",
-        data={"state": asked["state"], "id_token": lti.token(asked["nonce"])},
-        headers={"Cookie": f"__Host-lti_states={asked['state']}"},
+        data={"state": auth_params["state"], "id_token": lti.token(auth_params["nonce"])},
+        headers={"Cookie": f"__Host-lti_states={auth_params['state']}"},
     )
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert "took too long" in response.text
@@ -369,9 +369,9 @@ async def test_one_browser_holds_its_few_newest_logins_in_one_cookie(
     """A page elsewhere can make a browser begin logins here; however many
     it begins, the browser holds one cookie, of the five newest."""
     await _register(test_session, lti)
-    held, states = "", []
+    cookie_value, states = "", []
     for _ in range(7):
-        login = await _login(test_client, lti) if not held else await test_client.get(
+        login = await _login(test_client, lti) if not cookie_value else await test_client.get(
             "/lti/login",
             params={
                 "iss": lti.issuer,
@@ -379,33 +379,33 @@ async def test_one_browser_holds_its_few_newest_logins_in_one_cookie(
                 "target_link_uri": f"{TOOL}/lti/launch",
                 "client_id": lti.client_id,
             },
-            headers={"Cookie": f"__Host-lti_states={held}"},
+            headers={"Cookie": f"__Host-lti_states={cookie_value}"},
         )
-        asked = _asked(login)
-        states.append((asked["state"], asked["nonce"]))
+        auth_params = _asked(login)
+        states.append((auth_params["state"], auth_params["nonce"]))
         [cookie] = login.headers.get_list("set-cookie")
-        held = cookie.split(";")[0].split("=", 1)[1]
-    assert held.split(".") == [state for state, _ in states[-5:]]
+        cookie_value = cookie.split(";")[0].split("=", 1)[1]
+    assert cookie_value.split(".") == [state for state, _ in states[-5:]]
 
     # The oldest fell out: this browser no longer shows it began that launch.
     oldest, nonce = states[0]
-    refused = await test_client.post(
+    refusal = await test_client.post(
         "/lti/launch",
         data={"state": oldest, "id_token": lti.token(nonce)},
-        headers={"Cookie": f"__Host-lti_states={held}"},
+        headers={"Cookie": f"__Host-lti_states={cookie_value}"},
     )
-    assert "another browser" in refused.text
+    assert "another browser" in refusal.text
 
     # A newer one goes through, and the others stay held.
     state, nonce = states[-2]
-    launched = await test_client.post(
+    launch = await test_client.post(
         "/lti/launch",
         data={"state": state, "id_token": lti.token(nonce)},
-        headers={"Cookie": f"__Host-lti_states={held}"},
+        headers={"Cookie": f"__Host-lti_states={cookie_value}"},
     )
-    assert launched.status_code == status.HTTP_200_OK
-    [left] = [c for c in launched.headers.get_list("set-cookie") if c.startswith("__Host-lti_states=")]
-    assert left.split(";")[0].split("=", 1)[1].split(".") == [s for s, _ in states[2:] if s != state]
+    assert launch.status_code == status.HTTP_200_OK
+    [remaining] = [c for c in launch.headers.get_list("set-cookie") if c.startswith("__Host-lti_states=")]
+    assert remaining.split(";")[0].split("=", 1)[1].split(".") == [s for s, _ in states[2:] if s != state]
 
 
 async def test_a_refused_token_signs_nobody_in(
@@ -428,8 +428,8 @@ async def test_the_platforms_error_is_said_in_this_sites_words(lti: MockPlatform
     assert "aren&#x27;t signed in to it" in response.text and "555-0100" not in response.text
     odd = await test_client.post("/lti/launch", data={"error": "<b>Pay here</b>"})
     assert "(unknown)" in odd.text and "Pay here" not in odd.text
-    named = await test_client.post("/lti/launch", data={"error": "invalid_request"})
-    assert "(invalid_request)" in named.text
+    error_page = await test_client.post("/lti/launch", data={"error": "invalid_request"})
+    assert "(invalid_request)" in error_page.text
 
 
 # -- who -------------------------------------------------------------------------
@@ -522,9 +522,9 @@ async def test_a_guests_account_is_never_signed_in_from_a_course(
 async def test_a_launch_never_enrols_a_guest(test_session: TestSession, test_course: TestCourse):
     await create_tables_for_models(test_session, User, Course, CourseEnrollment)
     guest = await User(email=guest_email(), guest=True).create(test_session)
-    with pytest.raises(Refused) as refused:
+    with pytest.raises(Refused) as refusal:
         await enrol(test_session, guest, test_course.id)
-    assert refused.value.status == 403
+    assert refusal.value.status == 403
     enrolments = (
         await test_session.exec(select(CourseEnrollment).where(col(CourseEnrollment.user_id) == guest.id))
     ).all()
@@ -538,15 +538,15 @@ async def test_an_existing_email_is_matched_only_when_the_platform_is_trusted(
     existing = await User(email=lti.email).create(test_session)
     existing_id = existing.id
 
-    refused, _, _ = await _launch(test_client, lti)
-    assert refused.status_code == status.HTTP_409_CONFLICT
-    assert "already exists" in refused.text
+    refusal, _, _ = await _launch(test_client, lti)
+    assert refusal.status_code == status.HTTP_409_CONFLICT
+    assert "already exists" in refusal.text
 
     row.trust_email = True
     test_session.add(row)
     await test_session.commit()
-    matched, _, _ = await _launch(test_client, lti, **{claim("roles"): [LEARNER]})
-    assert matched.status_code == status.HTTP_200_OK
+    match, _, _ = await _launch(test_client, lti, **{claim("roles"): [LEARNER]})
+    assert match.status_code == status.HTTP_200_OK
     link = (await test_session.exec(select(LtiPerson).where(col(LtiPerson.sub) == lti.sub))).one()
     assert link.user_id == existing_id
 
@@ -641,9 +641,9 @@ async def test_the_tools_key_is_made_once_and_kept(
     assert {key["kty"], key["alg"], key["use"], key["e"]} == {"RSA", "RS256", "sig", "AQAB"}
     assert "d" not in key and "p" not in key  # the public half only
 
-    given = new_private_pem()
-    monkeypatch.setenv("LTI_PRIVATE_KEY", given.replace("\n", "\\n"))
-    assert (await test_client.get("/lti/jwks.json")).json() == {"keys": [public_jwk(given)]}
+    env_pem = new_private_pem()
+    monkeypatch.setenv("LTI_PRIVATE_KEY", env_pem.replace("\n", "\\n"))
+    assert (await test_client.get("/lti/jwks.json")).json() == {"keys": [public_jwk(env_pem)]}
 
 
 # -- administering ---------------------------------------------------------------------
@@ -679,9 +679,9 @@ async def test_registering_a_platform_and_connecting_its_course(
         "jwks_url": lti.jwks_url,
         "deployments": [" deployment-1 ", "deployment-1", ""],
     }
-    saved = await test_client.post("/admin/lti/platform", json=entry, headers=admin)
-    assert saved.status_code == status.HTTP_200_OK, saved.text
-    assert saved.json()["deployments"] == ["deployment-1"]
+    creation = await test_client.post("/admin/lti/platform", json=entry, headers=admin)
+    assert creation.status_code == status.HTTP_200_OK, creation.text
+    assert creation.json()["deployments"] == ["deployment-1"]
     again = await test_client.post("/admin/lti/platform", json=entry, headers=admin)
     assert again.status_code == status.HTTP_409_CONFLICT
     blank = await test_client.post("/admin/lti/platform", json={**entry, "deployments": [" "]}, headers=admin)
@@ -690,8 +690,8 @@ async def test_registering_a_platform_and_connecting_its_course(
     # every launch is checked against.
     for field in ("jwks_url", "auth_url"):
         plain = {**entry, field: entry[field].replace("https://", "http://")}
-        refused = await test_client.post("/admin/lti/platform", json=plain, headers=admin)
-        assert refused.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, field
+        refusal = await test_client.post("/admin/lti/platform", json=plain, headers=admin)
+        assert refusal.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, field
 
     overview = (await test_client.get("/admin/lti", headers=admin)).json()
     assert overview["tool"] == {
@@ -703,39 +703,39 @@ async def test_registering_a_platform_and_connecting_its_course(
     assert mine["trust_email"] is False
 
     # It launches now; its course appears, unconnected, for an admin to connect.
-    launched, _, _ = await _launch(test_client, lti)
-    assert launched.status_code == status.HTTP_200_OK
+    launch, _, _ = await _launch(test_client, lti)
+    assert launch.status_code == status.HTTP_200_OK
     overview = (await test_client.get("/admin/lti", headers=admin)).json()
     [context] = [c for c in overview["contexts"] if c["platform_id"] == mine["id"]]
     assert context["course_id"] is None and context["title"] == "Intro to Programming"
 
-    connected = await test_client.post(
+    connection = await test_client.post(
         "/admin/lti/context",
         json={"id": context["id"], "course_id": encode_uuid(test_course.id)},
         headers=admin,
     )
-    assert connected.status_code == status.HTTP_204_NO_CONTENT
-    relaunched, _, _ = await _launch(test_client, lti, **{claim("custom"): DROP})
-    assert relaunched.status_code == status.HTTP_303_SEE_OTHER
+    assert connection.status_code == status.HTTP_204_NO_CONTENT
+    relaunch, _, _ = await _launch(test_client, lti, **{claim("custom"): DROP})
+    assert relaunch.status_code == status.HTTP_303_SEE_OTHER
     # Left out, the course disconnects (as the client sends it).
-    disconnected = await test_client.post("/admin/lti/context", json={"id": context["id"]}, headers=admin)
-    assert disconnected.status_code == status.HTTP_204_NO_CONTENT
+    disconnection = await test_client.post("/admin/lti/context", json={"id": context["id"]}, headers=admin)
+    assert disconnection.status_code == status.HTTP_204_NO_CONTENT
     overview = (await test_client.get("/admin/lti", headers=admin)).json()
     [context] = [c for c in overview["contexts"] if c["platform_id"] == mine["id"]]
     assert context["course_id"] is None
 
     # Changed: trusted, and a second deployment.
-    changed = await test_client.post(
+    change_response = await test_client.post(
         "/admin/lti/platform",
         json={**entry, "id": mine["id"], "trust_email": True, "deployments": ["deployment-1", "deployment-2"]},
         headers=admin,
     )
-    assert changed.status_code == status.HTTP_200_OK
+    assert change_response.status_code == status.HTTP_200_OK
     [mine] = [p for p in (await test_client.get("/admin/lti", headers=admin)).json()["platforms"] if p["issuer"] == lti.issuer]
     assert (mine["trust_email"], mine["deployments"]) == (True, ["deployment-1", "deployment-2"])
 
-    gone = await test_client.delete("/admin/lti/platform", params={"id": mine["id"]}, headers=admin)
-    assert gone.status_code == status.HTTP_204_NO_CONTENT
+    removal = await test_client.delete("/admin/lti/platform", params={"id": mine["id"]}, headers=admin)
+    assert removal.status_code == status.HTTP_204_NO_CONTENT
     assert (await _login(test_client, lti)).status_code == status.HTTP_403_FORBIDDEN
 
 
@@ -756,23 +756,23 @@ async def test_a_platform_people_launched_from_keeps_its_issuer_and_client(
         "jwks_url": lti.jwks_url,
         "deployments": [lti.deployment],
     }
-    saved = (await test_client.post("/admin/lti/platform", json=entry, headers=admin)).json()
+    stored_entry = (await test_client.post("/admin/lti/platform", json=entry, headers=admin)).json()
     # Unused, it may be corrected.
-    fixed = await test_client.post(
-        "/admin/lti/platform", json={**saved, "client_id": "tool-client-2"}, headers=admin
+    fix = await test_client.post(
+        "/admin/lti/platform", json={**stored_entry, "client_id": "tool-client-2"}, headers=admin
     )
-    assert fixed.status_code == status.HTTP_200_OK
-    back = await test_client.post("/admin/lti/platform", json=saved, headers=admin)
+    assert fix.status_code == status.HTTP_200_OK
+    back = await test_client.post("/admin/lti/platform", json=stored_entry, headers=admin)
     assert back.status_code == status.HTTP_200_OK
 
-    launched, _, _ = await _launch(test_client, lti)
-    assert launched.status_code == status.HTTP_200_OK
+    launch, _, _ = await _launch(test_client, lti)
+    assert launch.status_code == status.HTTP_200_OK
     for change in ({"issuer": "https://another-lms.example.edu"}, {"client_id": "tool-client-2"}):
-        refused = await test_client.post("/admin/lti/platform", json={**saved, **change}, headers=admin)
-        assert refused.status_code == status.HTTP_409_CONFLICT, change
-        assert "Register the other LMS as a new platform" in refused.json()["detail"]
-    renamed = await test_client.post("/admin/lti/platform", json={**saved, "name": "Renamed"}, headers=admin)
-    assert renamed.status_code == status.HTTP_200_OK
+        refusal = await test_client.post("/admin/lti/platform", json={**stored_entry, **change}, headers=admin)
+        assert refusal.status_code == status.HTTP_409_CONFLICT, change
+        assert "Register the other LMS as a new platform" in refusal.json()["detail"]
+    rename = await test_client.post("/admin/lti/platform", json={**stored_entry, "name": "Renamed"}, headers=admin)
+    assert rename.status_code == status.HTTP_200_OK
 
 
 async def test_a_platform_left_without_a_deployment_is_listed(

@@ -109,7 +109,7 @@ async def assign_slug(db: DBSessionDependency, course_event: CourseEvent) -> str
     base_slug = slugify(course_event.name, lowercase=True)
     await one_at_a_time(db, "course-event-slug", base_slug)
 
-    taken = set(
+    existing_slugs = set(
         (
             await db.exec(
                 select(CourseEventSlug.slug).where(
@@ -123,7 +123,7 @@ async def assign_slug(db: DBSessionDependency, course_event: CourseEvent) -> str
     candidate: str
     while True:
         candidate = f"{base_slug}-{n}" if n > 0 else base_slug
-        if candidate not in taken:
+        if candidate not in existing_slugs:
             break
         n += 1
 
@@ -265,14 +265,14 @@ async def clone_course_event(
         raise HTTPException(status_code=404, detail="Course not found")
 
     await one_at_a_time(db, "course-event-name", course_id, name)
-    taken = (
+    namesake = (
         await CourseEvent.Get(
             db,
             lambda cls: cls.course_id == course_id,
             lambda cls: cls.name == name,
         )
     ).one_or_none()
-    if taken is not None:
+    if namesake is not None:
         raise HTTPException(
             status_code=409, detail="That course already has a course event of that name"
         )
@@ -464,23 +464,23 @@ async def set_workspace_config(
         await guest_links.revoke_in_activity(db_session, course_event_id)
     await db_session.commit()
 
-    updated = (
+    event_row = (
         await db_session.exec(
             select(CourseEvent).where(CourseEvent.id == course_event_id)
         )
     ).one()
 
-    if updated.workspace_config is None:
+    if event_row.workspace_config is None:
         raise HTTPException(
             status_code=500, detail="Failed to update workspace config (None)"
         )
 
-    if updated.workspace_config != request.config:
+    if event_row.workspace_config != request.config:
         raise HTTPException(
             status_code=500, detail="Failed to update workspace config (mismatch)"
         )
 
-    return updated.workspace_config
+    return event_row.workspace_config
 
 
 class CourseEventBlock:
@@ -769,11 +769,11 @@ async def set_course_event_slug(
     old slug stop working. 400 if any activity already has it, this one
     included. Answers `{"status": "ok"}`."""
     await roles.require_event(db_session, user_id, decode_uuid(course_event_id))
-    taken = (
+    same_slug = (
         await CourseEventSlug.Get(db_session, lambda cls: cls.slug == slug)
     ).one_or_none()
 
-    if taken is not None:
+    if same_slug is not None:
         raise HTTPException(status_code=400, detail="Slug is already taken")
 
     event_id = decode_uuid(course_event_id)

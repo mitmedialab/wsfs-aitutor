@@ -64,14 +64,14 @@ async def test_development_sign_in_is_offered_only_in_development(
     assert (await test_client.get(providers_endpoint)).json()["development"] is None
 
     monkeypatch.setattr(mode, "dev_mode", True)
-    offered = (await test_client.get(providers_endpoint)).json()["development"]
+    is_offered = (await test_client.get(providers_endpoint)).json()["development"]
 
-    assert [person["email"] for person in offered["people"]] == list(USER_ROLES)
-    assert offered["people"][0] == {
+    assert [person["email"] for person in is_offered["people"]] == list(USER_ROLES)
+    assert is_offered["people"][0] == {
         "email": "admin@example.edu",
         "about": "Platform admin, and instructor in Intro to Programming",
     }
-    assert offered["people"][1]["about"] == "Student in Intro to Programming"
+    assert is_offered["people"][1]["about"] == "Student in Intro to Programming"
 
 
 def test_a_deployment_must_bring_its_own_signing_key(monkeypatch: MonkeyPatch):

@@ -413,7 +413,7 @@ class TutorView:
 
     _student_files: _FileSet | None = field(default=None, init=False, repr=False)
     _folder_files: dict[str, _File] | None = field(default=None, init=False, repr=False)
-    _opened: set[str] = field(default_factory=set, init=False, repr=False)
+    _open_folders: set[str] = field(default_factory=set, init=False, repr=False)
     """The lazy folders a tool has asked into, by where they are."""
     _texts: dict[str, str | None] = field(default_factory=dict, init=False, repr=False)
 
@@ -442,7 +442,7 @@ class TutorView:
             files: dict[str, _File] = {}
             async with self.backend.database.session() as session:
                 for folder in self.folders:
-                    if folder.workspace is None or (folder.lazy and folder.at not in self._opened):
+                    if folder.workspace is None or (folder.lazy and folder.at not in self._open_folders):
                         continue
                     current = await _current_files(session, self.backend.schema, folder.workspace, None)
                     for path, file in current.files.items():
@@ -455,17 +455,17 @@ class TutorView:
         """Read the lazy folders `path` is in, or holds, from now on:
         `/activities/week-2/work/main.py` opens `/activities/week-2/work`, and
         `/activities/week-2` opens all three of that activity's."""
-        wanted = "/" + path.strip().strip("/")
+        target = "/" + path.strip().strip("/")
         newly = {
             folder.at
             for folder in self.folders
             if folder.lazy
-            and folder.at not in self._opened
-            and (wanted == folder.at or wanted.startswith(folder.at + "/") or folder.at.startswith(wanted + "/"))
-            and wanted != "/" + folder.at.strip("/").split("/")[0]
+            and folder.at not in self._open_folders
+            and (target == folder.at or target.startswith(folder.at + "/") or folder.at.startswith(target + "/"))
+            and target != "/" + folder.at.strip("/").split("/")[0]
         }
         if newly:
-            self._opened |= newly
+            self._open_folders |= newly
             self._folder_files = None
 
     @property
@@ -517,13 +517,13 @@ class TutorView:
 
     # -- the tools --------------------------------------------------------------------
 
-    async def list_files(self, given: dict[str, Any]) -> dict[str, Any]:
+    async def list_files(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         """`list_files`: every path, with its kind and size -- the student's
         workspace, then each of the tutor's other folders. With a path, the
         files in that folder only."""
         if not await self._allowed():
             return _refused(NOT_ALLOWED)
-        folder = str(given.get("path") or "").strip()
+        folder = str(tool_input.get("path") or "").strip()
         if folder and folder.strip("/.") != "":
             return await self._listed_folder(folder)
         student = await self.student_files()
@@ -555,48 +555,48 @@ class TutorView:
                 )
         return _ok(answer)
 
-    async def _listed_folder(self, asked: str) -> dict[str, Any]:
+    async def _listed_folder(self, raw_path: str) -> dict[str, Any]:
         """The files under one folder, or the folders under a lazy one's
         parent (`/activities`)."""
-        wanted = unicodedata.normalize("NFC", asked).strip()
-        while wanted.startswith("./"):
-            wanted = wanted[2:]
-        top = "/" + wanted.strip("/").split("/")[0]
-        in_folder = wanted.startswith("/") and top in self.roots
-        wanted = ("/" if in_folder else "") + wanted.strip("/")
-        self.open(wanted)
+        folder = unicodedata.normalize("NFC", raw_path).strip()
+        while folder.startswith("./"):
+            folder = folder[2:]
+        top = "/" + folder.strip("/").split("/")[0]
+        in_folder = folder.startswith("/") and top in self.roots
+        folder = ("/" if in_folder else "") + folder.strip("/")
+        self.open(folder)
         files = await self.all_files()
-        inside = sorted(path for path in files.files if path.startswith(wanted + "/"))
-        lazy_here = [one for one in self.folders if one.lazy and one.at.startswith(wanted + "/")]
+        inside = sorted(path for path in files.files if path.startswith(folder + "/"))
+        lazy_here = [one for one in self.folders if one.lazy and one.at.startswith(folder + "/")]
         if not inside and not lazy_here:
-            if wanted in files.files:
-                return _refused(f"{wanted} is a file, not a folder. Read it with read_file.")
-            return _refused(f"There is no folder {wanted}.")
+            if folder in files.files:
+                return _refused(f"{folder} is a file, not a folder. Read it with read_file.")
+            return _refused(f"There is no folder {folder}.")
         lines = [_listing_line(files.files[path]) for path in inside[:MOST_LISTED]]
         if lazy_here and not inside:
             lines = [f"{one.at}  -- {one.about}" for one in lazy_here]
-            return _ok(f"{wanted}: {_count(len(lazy_here), 'folder')}.\n" + "\n".join(lines))
+            return _ok(f"{folder}: {_count(len(lazy_here), 'folder')}.\n" + "\n".join(lines))
         more = f"\n…and {len(inside) - MOST_LISTED} more." if len(inside) > MOST_LISTED else ""
-        return _ok(f"{wanted}, {files.as_of}: {_count(len(inside), 'file')}.\n" + "\n".join(lines) + more)
+        return _ok(f"{folder}, {files.as_of}: {_count(len(inside), 'file')}.\n" + "\n".join(lines) + more)
 
-    async def read_file(self, given: dict[str, Any]) -> dict[str, Any]:
+    async def read_file(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         """`read_file`: numbered lines, a part at a time."""
         if not await self._allowed():
             return _refused(NOT_ALLOWED)
-        files, file = await self._resolved(given.get("path"))
+        files, file = await self._resolved(tool_input.get("path"))
         if isinstance(file, str):
             return _refused(file)
         if file.content is None:
             return _refused(f"{file.path}'s contents could not be recovered.")
         as_of = files.as_of
         body: str | None
-        if given.get("version") is not None:
+        if tool_input.get("version") is not None:
             versions = await self._versions(file)
-            number = _as_int(given.get("version"), 0)
+            number = _as_int(tool_input.get("version"), 0)
             version = next((one for one in versions if one.number == number), None)
             if version is None:
                 return _refused(
-                    f"{file.path} has no version {given.get('version')}; "
+                    f"{file.path} has no version {tool_input.get('version')}; "
                     + (f"its versions are 1 to {len(versions)}." if versions else "it has no saved versions.")
                 )
             if version.kind != "text":
@@ -623,21 +623,21 @@ class TutorView:
         if lines and lines[-1] == "" and len(lines) > 1:
             lines.pop()
         total = len(lines)
-        start = max(1, _as_int(given.get("start_line"), 1))
-        end = min(total, _as_int(given.get("end_line"), total))
+        start = max(1, _as_int(tool_input.get("start_line"), 1))
+        end = min(total, _as_int(tool_input.get("end_line"), total))
         if total == 0 or body == "":
             return _ok(f"{file.path} is empty, {as_of}.", path=file.path, lines=0)
         if start > total:
             return _refused(f"{file.path} has only {_count(total, 'line')}.")
         width = len(str(end))
-        shown: list[str] = []
+        numbered_lines: list[str] = []
         characters = 0
         last_line = start - 1
         for number in range(start, max(start, end) + 1):
             line = f"{number:>{width}}\t{lines[number - 1]}"
-            if len(shown) >= MOST_LINES_SHOWN or characters + len(line) + 1 > MOST_CHARACTERS_SHOWN:
+            if len(numbered_lines) >= MOST_LINES_SHOWN or characters + len(line) + 1 > MOST_CHARACTERS_SHOWN:
                 break
-            shown.append(line)
+            numbered_lines.append(line)
             characters += len(line) + 1
             last_line = number
         head = f"{file.path}, lines {start}-{last_line} of {total}, {as_of}:"
@@ -646,21 +646,21 @@ class TutorView:
             if last_line < end
             else ""
         )
-        return _ok(f"{head}\n" + "\n".join(shown) + tail, path=file.path, lines=total)
+        return _ok(f"{head}\n" + "\n".join(numbered_lines) + tail, path=file.path, lines=total)
 
-    async def search_files(self, given: dict[str, Any]) -> dict[str, Any]:
+    async def search_files(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         """`search_files`: path:line: text for each matching line."""
         if not await self._allowed():
             return _refused(NOT_ALLOWED)
-        pattern = str(given.get("pattern") or "")
+        pattern = str(tool_input.get("pattern") or "")
         if pattern == "":
             return _refused("Give a pattern to search for.")
-        flags = re.IGNORECASE if given.get("ignore_case") else 0
+        flags = re.IGNORECASE if tool_input.get("ignore_case") else 0
         try:
-            matcher = re.compile(pattern if given.get("regex") else re.escape(pattern), flags)
+            matcher = re.compile(pattern if tool_input.get("regex") else re.escape(pattern), flags)
         except re.error as reason:
             return _refused(f"That is not a regular expression Python can read: {reason}.")
-        glob = str(given.get("path_glob") or "").strip()
+        glob = str(tool_input.get("path_glob") or "").strip()
         if glob.startswith("/"):
             # Up to the first wildcard: `/activities/week-2/*` opens that activity.
             self.open(re.split(r"[*?\[]", glob, maxsplit=1)[0].rstrip("/"))
@@ -687,46 +687,46 @@ class TutorView:
                     continue
                 matches_here += 1
                 if len(matches) < MOST_MATCHES:
-                    cut = line if len(line) <= LONGEST_MATCH_SHOWN else line[:LONGEST_MATCH_SHOWN] + "…"
-                    matches.append(f"{path}:{number}: {cut}")
+                    excerpt = line if len(line) <= LONGEST_MATCH_SHOWN else line[:LONGEST_MATCH_SHOWN] + "…"
+                    matches.append(f"{path}:{number}: {excerpt}")
             files_matching += 1 if matches_here else 0
-        skipped = f"\nNot searched, too large: {', '.join(too_large)}." if too_large else ""
+        too_large_note = f"\nNot searched, too large: {', '.join(too_large)}." if too_large else ""
         if not matches:
-            return _ok(f"Nothing matches {pattern!r}, {files.as_of}.{skipped}", matches=0)
+            return _ok(f"Nothing matches {pattern!r}, {files.as_of}.{too_large_note}", matches=0)
         more = "" if len(matches) < MOST_MATCHES else f" (the first {MOST_MATCHES} shown)"
         return _ok(
             f"Lines matching {pattern!r} in {_count(files_matching, 'file')},"
-            f" {files.as_of}{more}:\n" + "\n".join(matches) + skipped,
+            f" {files.as_of}{more}:\n" + "\n".join(matches) + too_large_note,
             matches=len(matches),
         )
 
-    async def file_history(self, given: dict[str, Any]) -> dict[str, Any]:
+    async def file_history(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         """`file_history`: a file's saved versions, newest first."""
         if not await self._allowed():
             return _refused(NOT_ALLOWED)
-        _, file = await self._resolved(given.get("path"))
+        _, file = await self._resolved(tool_input.get("path"))
         if isinstance(file, str):
             return _refused(file)
         versions = await self._versions(file)
         if not versions:
             return _ok(f"{file.path} has no saved versions yet: it has never been saved.", versions=0)
-        before = _as_int(given.get("before_version"), len(versions) + 1)
-        listed = [one for one in reversed(versions) if one.number < before][:MOST_VERSIONS_LISTED]
-        if not listed:
+        before = _as_int(tool_input.get("before_version"), len(versions) + 1)
+        page = [one for one in reversed(versions) if one.number < before][:MOST_VERSIONS_LISTED]
+        if not page:
             return _refused(f"{file.path} has no versions before version {before}.")
         authors: dict[UUID, str] = {}
         lines: list[str] = []
-        for version in listed:
+        for version in page:
             if version.user_id not in authors:
                 authors[version.user_id] = await self.author_label(file.workspace, version.user_id)
-            seen = " -- the one this question sees" if version.content_version == file.content_version else ""
+            current_note = " -- the one this question sees" if version.content_version == file.content_version else ""
             what = "" if version.kind == "text" else ", not text"
             lines.append(
                 f"version {version.number}: saved {_time_before_question(version.saved_at, self.asked_at)} "
-                f"by {authors[version.user_id]}, {version.size:,} bytes{what}{seen}"
+                f"by {authors[version.user_id]}, {version.size:,} bytes{what}{current_note}"
             )
-        older = listed[-1].number - 1
-        tail = f"\n(Older versions: file_history with before_version={listed[-1].number}.)" if older > 0 else ""
+        older = page[-1].number - 1
+        tail = f"\n(Older versions: file_history with before_version={page[-1].number}.)" if older > 0 else ""
         return _ok(
             f"{file.path}: {_count(len(versions), 'version')}, newest first.\n" + "\n".join(lines) + tail,
             versions=len(versions),
@@ -738,39 +738,39 @@ class TutorView:
         rows: list[tuple[UUID, datetime, UUID, int, Literal["text", "binary"]]] = []
         async with self.backend.database.session() as session:
             for log, kind in ((TextContent, "text"), (BlobContent, "binary")):
-                found = await session.exec(
+                results = await session.exec(
                     select(log.id, log.timestamp, log.user_id, log.size).where(col(log.entry_id) == file.entry)
                 )
-                rows.extend((row[0], row[1], row[2], row[3], kind) for row in found)  # pyright: ignore[reportArgumentType]
+                rows.extend((row[0], row[1], row[2], row[3], kind) for row in results)  # pyright: ignore[reportArgumentType]
         rows.sort(key=lambda row: (row[1], str(row[0])))
         return [
             _Version(number=index, content_version=row[0], saved_at=row[1], user_id=row[2], size=row[3], kind=row[4])
             for index, row in enumerate(rows, start=1)
         ]
 
-    async def read_run_output(self, given: dict[str, Any]) -> dict[str, Any]:
+    async def read_run_output(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         """`read_run_output`: the latest recorded runs, newest first."""
         if not await self._allowed():
             return _refused(NOT_ALLOWED)
         student = await self.student_files()
-        wanted = max(1, min(MOST_RUNS, _as_int(given.get("runs"), 1)))
-        named = given.get("path")
+        run_count = max(1, min(MOST_RUNS, _as_int(tool_input.get("runs"), 1)))
+        path = tool_input.get("path")
         by_entry = {file.entry: file for file in student.files.values()}
 
         query = select(Execution).where(col(Execution.workspace_id) == self.workspace_id)
-        if named:
-            file = _resolve(student, named, ())
+        if path:
+            file = _resolve(student, path, ())
             if isinstance(file, str):
                 return _refused(file)
             query = query.where(col(Execution.entry_id) == file.entry)
         async with self.backend.database.session() as session:
             rows = (
-                await session.exec(query.order_by(col(Execution.timestamp).desc()).limit(wanted))
+                await session.exec(query.order_by(col(Execution.timestamp).desc()).limit(run_count))
             ).all()
             versions_run = await _versions_run(session, self.workspace_id, rows)
 
         if not rows:
-            where = f" of {named}" if named else ""
+            where = f" of {path}" if path else ""
             return _ok(f"No runs{where} have been recorded.", runs=0)
         blocks: list[str] = []
         for number, row in enumerate(rows, start=1):
@@ -840,7 +840,7 @@ async def _files_at_snapshot(
     ).all()
     if not rows:
         return None
-    placed = await reconstruct.reconstructed(
+    entries = await reconstruct.reconstructed(
         session,
         schema.text,
         workspace_id,
@@ -864,7 +864,7 @@ async def _files_at_snapshot(
         if node.is_folder
     }
     files: dict[str, _File] = {}
-    for one in placed:
+    for one in entries:
         if one.deleted or one.name is None:
             continue
         path = _path_of(one.name, one.parent, folders)
@@ -938,12 +938,12 @@ async def _content_infos(
         for token, size, mime in rows:
             infos.setdefault(token, _Content(kind, size, mime))  # pyright: ignore[reportArgumentType]
     if user_id is not None:
-        for kept, kind in ((RefusedText, "text"), (RefusedBlob, "binary")):
+        for table, kind in ((RefusedText, "text"), (RefusedBlob, "binary")):
             rows = await session.exec(
-                select(kept.transaction, kept.size, kept.mime).where(
-                    col(kept.workspace_id) == workspace_id,
-                    col(kept.user_id) == user_id,
-                    col(kept.transaction).in_(tokens),
+                select(table.transaction, table.size, table.mime).where(
+                    col(table.workspace_id) == workspace_id,
+                    col(table.user_id) == user_id,
+                    col(table.transaction).in_(tokens),
                 )
             )
             for token, size, mime in rows:
@@ -973,12 +973,12 @@ def _path_of(
     """A file's path, walked up through the folders. None when a folder on the
     way is unknown, or the walk goes round in a circle."""
     parts = [name]
-    visited: set[UUID] = set()
+    ancestors: set[UUID] = set()
     at = parent
     while at is not None:
-        if at in visited or at not in folders:
+        if at in ancestors or at not in folders:
             return None
-        visited.add(at)
+        ancestors.add(at)
         folder, at = folders[at]
         parts.append(folder)
     return "/".join(reversed(parts))
@@ -987,7 +987,7 @@ def _path_of(
 # -- small things -----------------------------------------------------------------------
 
 
-def _resolve(files: _FileSet, asked: Any, roots: Sequence[str] = ()) -> _File | str:
+def _resolve(files: _FileSet, raw_path: Any, roots: Sequence[str] = ()) -> _File | str:
     """The file a model's path names, or why there is none.
 
     Forgiving where it costs nothing: `./main.py` and `/main.py` are
@@ -997,31 +997,31 @@ def _resolve(files: _FileSet, asked: Any, roots: Sequence[str] = ()) -> _File | 
     must be whole; without its slash (`course/README.md`) it is the folder's
     only when the student has no such file.
     """
-    wanted = unicodedata.normalize("NFC", str(asked or "")).strip()
-    while wanted.startswith("./"):
-        wanted = wanted[2:]
-    in_folder = wanted.startswith("/") and "/" + wanted.strip("/").split("/")[0] in roots
-    wanted = ("/" if in_folder else "") + wanted.strip("/")
-    if wanted in ("", "/"):
+    target = unicodedata.normalize("NFC", str(raw_path or "")).strip()
+    while target.startswith("./"):
+        target = target[2:]
+    in_folder = target.startswith("/") and "/" + target.strip("/").split("/")[0] in roots
+    target = ("/" if in_folder else "") + target.strip("/")
+    if target in ("", "/"):
         return "Give a file's path."
-    if wanted in files.files:
-        return files.files[wanted]
-    inside = [path for path in files.files if path.startswith(wanted + "/")]
+    if target in files.files:
+        return files.files[target]
+    inside = [path for path in files.files if path.startswith(target + "/")]
     if inside:
-        return f"{wanted} is a folder. It holds: {', '.join(sorted(inside)[:30])}."
-    if not in_folder and "/" + wanted in files.files and wanted.split("/")[0] in [root[1:] for root in roots]:
-        return files.files["/" + wanted]
+        return f"{target} is a folder. It holds: {', '.join(sorted(inside)[:30])}."
+    if not in_folder and "/" + target in files.files and target.split("/")[0] in [root[1:] for root in roots]:
+        return files.files["/" + target]
     ending = [
-        path for path in files.files if path.endswith("/" + wanted) and not (path.startswith("/") or in_folder)
+        path for path in files.files if path.endswith("/" + target) and not (path.startswith("/") or in_folder)
     ]
     if len(ending) == 1:
         return files.files[ending[0]]
     if ending:
         return f"More than one file is called that: {', '.join(sorted(ending))}. Give the whole path."
     if in_folder:
-        root = "/" + wanted.strip("/").split("/")[0]
+        root = "/" + target.strip("/").split("/")[0]
         paths_in_root = sorted(path for path in files.files if path.startswith(root + "/"))
-        return f"There is no file {wanted}." + (
+        return f"There is no file {target}." + (
             f" {root} holds: {', '.join(paths_in_root[:30])}{'…' if len(paths_in_root) > 30 else ''}."
             if paths_in_root
             else f" {root} is empty."
@@ -1029,7 +1029,7 @@ def _resolve(files: _FileSet, asked: Any, roots: Sequence[str] = ()) -> _File | 
     student_paths = sorted(path for path in files.files if not path.startswith("/"))
     some = student_paths[:30]
     return (
-        f"There is no file {wanted} in the workspace, {files.as_of}."
+        f"There is no file {target} in the workspace, {files.as_of}."
         + (f" Its files: {', '.join(some)}{'…' if len(student_paths) > 30 else ''}." if some else "")
     )
 

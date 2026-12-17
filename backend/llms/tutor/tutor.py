@@ -185,7 +185,7 @@ class ITutor(Protocol):
 
     def answer(
         self,
-        said: Sequence[Said],
+        conversation: Sequence[Said],
         model: str | None = None,
         thinking: Thinking | None = None,
     ) -> AsyncIterator[str | Usage]:
@@ -272,13 +272,13 @@ def _abridged(text: str, name: str, most: int = MOST_CHARACTERS) -> str:
     half = most // 2
 
     def kept(over: Iterable[str]) -> list[str]:
-        taken, held = 0, []
+        length, kept_lines = 0, []
         for line in over:
-            taken += len(line) + 1
-            if taken > half:
+            length += len(line) + 1
+            if length > half:
                 break
-            held.append(line)
-        return held
+            kept_lines.append(line)
+        return kept_lines
 
     head = kept(lines)
     tail = kept(reversed(lines))
@@ -296,12 +296,12 @@ def _abridged(text: str, name: str, most: int = MOST_CHARACTERS) -> str:
         )
 
     first, last = len(head) + 1, len(lines) - len(tail)
-    gone = len("\n".join(lines[len(head) : last]))
+    elided_characters = len("\n".join(lines[len(head) : last]))
     return "\n".join(
         [
             *head,
             f"{_ELIDED} lines {first:,}-{last:,} of {len(lines):,} in {name}"
-            f" ({gone:,} characters). If you need this part, ask the student to"
+            f" ({elided_characters:,} characters). If you need this part, ask the student to"
             " show it -- name the file and the line numbers.",
             *tail,
         ]
@@ -326,8 +326,8 @@ def _outputs(outputs: Iterable[Any]) -> str:
         if isinstance(output, str):
             lines.append(output)
         elif isinstance(output, dict):
-            said = output.get("text") or output.get("data") or output
-            lines.append(said if isinstance(said, str) else repr(said))
+            text = output.get("text") or output.get("data") or output
+            lines.append(text if isinstance(text, str) else repr(text))
         else:
             lines.append(repr(output))
     return "\n".join(lines).strip()
@@ -356,10 +356,10 @@ def fitted(name: str, mime: str, data: bytes) -> Image | None:
     try:
         from PIL import Image as Pillow
 
-        with Pillow.open(io.BytesIO(data)) as opened:
-            if len(data) <= MOST_IMAGE_BYTES and max(opened.size) <= LONGEST_EDGE:
+        with Pillow.open(io.BytesIO(data)) as source:
+            if len(data) <= MOST_IMAGE_BYTES and max(source.size) <= LONGEST_EDGE:
                 return Image(name=name, mime=mime, data=data)
-            picture = opened.convert("RGBA")
+            picture = source.convert("RGBA")
         picture.thumbnail((LONGEST_EDGE, LONGEST_EDGE))
         flat = Pillow.new("RGB", picture.size, "white")
         flat.paste(picture, mask=picture.getchannel("A"))
@@ -396,28 +396,28 @@ async def _shown(
     if not request.attached:
         return "", []
 
-    wanted = [one.entry for one in request.attached]
-    versions = await _versions_in(session, workspace_id, request, wanted)
-    rebuilt = {
-        held.id: held
-        for held in await reconstruct.reconstructed(session, text, workspace_id, versions)
+    entry_ids = [one.entry for one in request.attached]
+    versions = await _versions_in(session, workspace_id, request, entry_ids)
+    reconstructions = {
+        entry.id: entry
+        for entry in await reconstruct.reconstructed(session, text, workspace_id, versions)
     }
     runs = await _runs(session, workspace_id, request)
 
     lines: list[str] = []
     images: list[Image] = []
     for one in request.attached:
-        held = rebuilt.get(one.entry)
-        name = one.path or (held.name if held else None) or str(one.entry)
-        body = held.content if held else None
-        seen = f" -- {one.seen.strip()}" if one.seen and one.seen.strip() else ""
+        entry = reconstructions.get(one.entry)
+        name = one.path or (entry.name if entry else None) or str(one.entry)
+        body = entry.content if entry else None
+        view_note = f" -- {one.seen.strip()}" if one.seen and one.seen.strip() else ""
         if body is None:
-            lines.append(f"- {name}{seen}")
+            lines.append(f"- {name}{view_note}")
         elif body.type == "text":
             count = len(body.content.splitlines())
-            lines.append(f"- {name}, {_count_of(count, 'line')}{seen}")
+            lines.append(f"- {name}, {_count_of(count, 'line')}{view_note}")
         elif body.mime not in IMAGE_MIMES:
-            lines.append(f"- {name} ({body.mime}, not text){seen}")
+            lines.append(f"- {name} ({body.mime}, not text){view_note}")
         else:
             image = None
             try:
@@ -426,21 +426,21 @@ async def _shown(
             except FileNotFoundError:
                 pass
             if image is None:
-                lines.append(f"- {name} ({body.mime}; it could not be shown to you){seen}")
+                lines.append(f"- {name} ({body.mime}; it could not be shown to you){view_note}")
             else:
                 images.append(image)
-                lines.append(f"- {name}: attached above as Image {len(images)}{seen}")
+                lines.append(f"- {name}: attached above as Image {len(images)}{view_note}")
 
-        shown = [runs[execution] for execution in one.executions if execution in runs]
-        if shown:
-            latest = max(shown, key=lambda run: run.timestamp)
-            ended = (
+        terminal_runs = [runs[execution] for execution in one.executions if execution in runs]
+        if terminal_runs:
+            latest = max(terminal_runs, key=lambda run: run.timestamp)
+            outcome = (
                 f"raised: {_last_line(_outputs(latest.outputs))}"
                 if not latest.ok
                 else "ran without error"
             )
             lines.append(
-                f"  its terminal shows {_count_of(len(shown), 'run')}; the latest {ended}"
+                f"  its terminal shows {_count_of(len(terminal_runs), 'run')}; the latest {outcome}"
             )
 
     return (
@@ -454,9 +454,9 @@ def _count_of(count: int, thing: str) -> str:
     return f"{count} {thing}" if count == 1 else f"{count} {thing}s"
 
 
-def _last_line(said: str) -> str:
+def _last_line(output: str) -> str:
     """The last line a run printed that says anything: a traceback's error."""
-    for line in reversed(said.splitlines()):
+    for line in reversed(output.splitlines()):
         if line.strip():
             return line.strip()[:200]
     return "(it printed nothing)"
@@ -466,7 +466,7 @@ async def _versions_in(
     session: AsyncSession,
     workspace_id: UUID,
     request: Asking,
-    wanted: Sequence[UUID],
+    entry_ids: Sequence[UUID],
 ) -> list[Versions]:
     """The tokens the snapshot recorded for the entries being asked about.
 
@@ -479,7 +479,7 @@ async def _versions_in(
             select(Snapshotted).where(
                 col(Snapshotted.snapshot) == request.snapshot,
                 col(Snapshotted.workspace_id) == workspace_id,
-                col(Snapshotted.entry_id).in_(wanted),
+                col(Snapshotted.entry_id).in_(entry_ids),
             )
         )
     ).all()
@@ -498,13 +498,13 @@ async def _versions_in(
 async def _runs(
     session: AsyncSession, workspace_id: UUID, request: Asking
 ) -> dict[UUID, Any]:
-    asked = {one for attached in request.attached for one in attached.executions}
-    if not asked:
+    execution_ids = {one for attachment in request.attached for one in attachment.executions}
+    if not execution_ids:
         return {}
     rows = (
         await session.exec(
             select(Execution).where(
-                col(Execution.id).in_(asked),
+                col(Execution.id).in_(execution_ids),
                 col(Execution.workspace_id) == workspace_id,
             )
         )
@@ -583,14 +583,14 @@ def _replayed(turns: Sequence[Turned], asking: Said) -> list[Said]:
     the same question with no history behind it made the call every time.
     See `test_an_answer_that_used_tools_is_replayed_with_its_calls`.
     """
-    said: list[Said] = []
-    numbered = iter(range(1, 1_000_000))
+    messages: list[Said] = []
+    call_numbers = iter(range(1, 1_000_000))
     for turn in turns:
-        said.append(Said(role="user", text=turn.question))
+        messages.append(Said(role="user", text=turn.question))
         if turn.answer:
-            said.extend(_answered(turn.answer, turn.parts, numbered))
-    said.append(asking)
-    return said
+            messages.extend(_answered(turn.answer, turn.parts, call_numbers))
+    messages.append(asking)
+    return messages
 
 
 REPLAYED_RESULT = 1_500
@@ -603,7 +603,7 @@ and every question after it would carry that again. The model can call the
 tool again for the document as it is now."""
 
 
-def _answered(answer: str, parts: list[dict[str, Any]] | None, numbered: Iterator[int]) -> list[Said]:
+def _answered(answer: str, parts: list[dict[str, Any]] | None, call_numbers: Iterator[int]) -> list[Said]:
     """One earlier answer: an assistant line for each stretch of words with
     the calls that followed it, and a `tool` line for each call's result.
 
@@ -613,29 +613,29 @@ def _answered(answer: str, parts: list[dict[str, Any]] | None, numbered: Iterato
     id). PICTURES ARE NOT REPLAYED; the result says there was one."""
     if not parts:
         return [Said(role="assistant", text=answer)]
-    said: list[Said] = []
+    messages: list[Said] = []
     words = ""
     calls: list[Called] = []
     results: list[Said] = []
     for part in parts:
         if part.get("type") == "tool":
-            called = Called(
-                id=f"earlier_{next(numbered)}",
+            call = Called(
+                id=f"earlier_{next(call_numbers)}",
                 name=str(part.get("name", "")),
                 input=dict(part.get("input") or {}),
             )
-            calls.append(called)
-            results.append(_result(called.id, part.get("result") or {}))
+            calls.append(call)
+            results.append(_result(call.id, part.get("result") or {}))
             continue
         if calls:
-            said.append(Said(role="assistant", text=words, calls=tuple(calls)))
-            said.extend(results)
+            messages.append(Said(role="assistant", text=words, calls=tuple(calls)))
+            messages.extend(results)
             words, calls, results = "", [], []
         words += str(part.get("text", ""))
     if words or calls:
-        said.append(Said(role="assistant", text=words, calls=tuple(calls)))
-        said.extend(results)
-    return said
+        messages.append(Said(role="assistant", text=words, calls=tuple(calls)))
+        messages.extend(results)
+    return messages
 
 
 def _result(call: str, result: dict[str, Any]) -> Said:
@@ -707,9 +707,9 @@ async def prompt(
     because instructions that arrive halfway through a conversation read as
     something somebody said in it.
     """
-    shown, images = await _shown(session, text, blobs, workspace_id, request)
+    screen_summary, images = await _shown(session, text, blobs, workspace_id, request)
     context = (request.context or "").strip()
-    asking = "\n\n".join(part for part in (request.text, shown, context) if part)
+    asking = "\n\n".join(part for part in (request.text, screen_summary, context) if part)
     standing = (request.system or "").strip()
     return [
         Said(role="system", text=SYSTEM),
@@ -734,12 +734,12 @@ async def already_asked(
     again -- which would cost a second generation and put two of the same
     question in the transcript.
     """
-    found = (
+    existing = (
         await session.exec(
             select(ChatAsked.id).where(col(ChatAsked.id) == message).limit(1)
         )
     ).first()
-    return found is not None
+    return existing is not None
 
 
 def rows_for(
@@ -756,12 +756,12 @@ def rows_for(
             utc_offset=request.offset,
         )
     ]
-    for attached in request.attached:
-        if not attached.executions:
+    for attachment in request.attached:
+        if not attachment.executions:
             rows.append(
                 ChatAttachment(
                     message_id=request.message,
-                    entry_id=attached.entry,
+                    entry_id=attachment.entry,
                     execution_id=None,
                 )
             )
@@ -769,10 +769,10 @@ def rows_for(
         rows.extend(
             ChatAttachment(
                 message_id=request.message,
-                entry_id=attached.entry,
+                entry_id=attachment.entry,
                 execution_id=execution,
             )
-            for execution in attached.executions
+            for execution in attachment.executions
         )
     return rows
 
@@ -813,7 +813,7 @@ async def transcript(
     rows = list(rows[:limit])
 
     answers = await _answers(session, [row.id for row in rows])
-    attached = await _attached(session, [row.id for row in rows])
+    attachments = await _attached(session, [row.id for row in rows])
 
     return Transcript(
         turns=[
@@ -826,7 +826,7 @@ async def transcript(
                 ),
                 text=row.text,
                 snapshot=row.snapshot,
-                attached=attached.get(row.id, []),
+                attached=attachments.get(row.id, []),
                 answer=None if row.id not in answers else answers[row.id].text,
                 failure=None if row.id not in answers else answers[row.id].failure,
                 model=None if row.id not in answers else answers[row.id].model,
@@ -862,26 +862,26 @@ async def _attached(
         [row.execution_id for row in rows if row.execution_id is not None],
     )
 
-    folded: dict[UUID, dict[UUID, Attached]] = {}
+    by_message: dict[UUID, dict[UUID, Attached]] = {}
     for row in rows:
-        files = folded.setdefault(row.message_id, {})
-        held = files.setdefault(row.entry_id, Attached(entry=row.entry_id))
+        files = by_message.setdefault(row.message_id, {})
+        attachment = files.setdefault(row.entry_id, Attached(entry=row.entry_id))
         run = runs.get(row.execution_id) if row.execution_id is not None else None
         if run is not None:
-            held.executions.append(run)
+            attachment.executions.append(run)
     return {
-        message: list(files.values()) for message, files in folded.items()
+        message: list(files.values()) for message, files in by_message.items()
     }
 
 
 async def _executions(
-    session: AsyncSession, wanted: Sequence[UUID]
+    session: AsyncSession, execution_ids: Sequence[UUID]
 ) -> dict[UUID, Executed]:
-    if not wanted:
+    if not execution_ids:
         return {}
     rows = (
         await session.exec(
-            select(Execution).where(col(Execution.id).in_(set(wanted)))
+            select(Execution).where(col(Execution.id).in_(set(execution_ids)))
         )
     ).all()
     return {
@@ -984,23 +984,23 @@ class Generation:
     listener is free (`test_a_listener_who_attaches_after_the_end_still_hears_all_of_it`).
     """
 
-    said: list[str | dict[str, Any]] = field(default_factory=list)
+    pieces: list[str | dict[str, Any]] = field(default_factory=list)
     """Text deltas, and -- for an answer using tools -- tool events between
     them (dicts: `{type: "tool" | "tool_result", ...}`)."""
     done: bool = False
     """The answer has ended, however it ended."""
     failure: str | None = None
     """Why it ended early, or None."""
-    moved: asyncio.Condition = field(default_factory=asyncio.Condition)
-    """Notified whenever `said` grows or the answer ends."""
-    finished: datetime | None = None
+    progress: asyncio.Condition = field(default_factory=asyncio.Condition)
+    """Notified whenever `pieces` grows or the answer ends."""
+    finished_at: datetime | None = None
     """When it ended, on the wall clock. Read by `Tutoring._forget_the_stale`."""
 
     async def add(self, delta: str) -> None:
         """Say some more text, and wake every listener."""
-        async with self.moved:
-            self.said.append(delta)
-            self.moved.notify_all()
+        async with self.progress:
+            self.pieces.append(delta)
+            self.progress.notify_all()
 
     waiting: dict[str, asyncio.Future[dict[str, Any]]] = field(default_factory=dict)
     """Tool calls the browser has been asked to carry out, by call id."""
@@ -1008,9 +1008,9 @@ class Generation:
     async def event(self, event: dict[str, Any]) -> None:
         """Say a tool event (`{type: "tool" | "tool_result", ...}`), and wake
         every listener."""
-        async with self.moved:
-            self.said.append(event)
-            self.moved.notify_all()
+        async with self.progress:
+            self.pieces.append(event)
+            self.progress.notify_all()
 
     def expect(self, call: str) -> asyncio.Future[dict[str, Any]]:
         """Wait for the browser's result for `call`; `answered` sets it."""
@@ -1028,32 +1028,32 @@ class Generation:
 
     async def end(self, failure: str | None, when: datetime) -> None:
         """The answer is over: every listener's `follow` finishes."""
-        async with self.moved:
+        async with self.progress:
             self.failure = failure
             self.done = True
-            self.finished = when
-            self.moved.notify_all()
+            self.finished_at = when
+            self.progress.notify_all()
 
     async def follow(self) -> AsyncIterator[str | dict[str, Any]]:
         """Every delta from the first, then every one as it arrives."""
         at = 0
         while True:
-            async with self.moved:
-                await self.moved.wait_for(
-                    lambda: len(self.said) > at or self.done
+            async with self.progress:
+                await self.progress.wait_for(
+                    lambda: len(self.pieces) > at or self.done
                 )
-                deltas = self.said[at:]
-                at = len(self.said)
-                ended = self.done
+                deltas = self.pieces[at:]
+                at = len(self.pieces)
+                is_over = self.done
             for delta in deltas:
                 yield delta
-            if ended:
+            if is_over:
                 return
 
     @property
     def text(self) -> str:
         """Everything said so far, without the tool events."""
-        return "".join(piece for piece in self.said if isinstance(piece, str))
+        return "".join(piece for piece in self.pieces if isinstance(piece, str))
 
 
 class Tutoring:
@@ -1110,7 +1110,7 @@ class Tutoring:
 
     def start(
         self,
-        said: Sequence[Said],
+        conversation: Sequence[Said],
         record: Any,
         model: str | None = None,
         thinking: Thinking | None = None,
@@ -1127,12 +1127,12 @@ class Tutoring:
         by the time there is a generation there is nobody left to refuse.
         """
         return self._launch(
-            lambda generation: self._write(generation, said, record, model, thinking)
+            lambda generation: self._write(generation, conversation, record, model, thinking)
         )
 
     def start_with_tools(
         self,
-        said: Sequence[Said],
+        conversation: Sequence[Said],
         record: Any,
         model: str | None,
         thinking: Thinking | None,
@@ -1153,14 +1153,14 @@ class Tutoring:
         """
         return self._launch(
             lambda generation: self._converse(
-                generation, said, record, model, thinking, tools, server, pictures, preparers or {}
+                generation, conversation, record, model, thinking, tools, server, pictures, preparers or {}
             )
         )
 
     async def _converse(
         self,
         generation: Generation,
-        said: Sequence[Said],
+        conversation: Sequence[Said],
         record: Any,
         model: str | None,
         thinking: Thinking | None,
@@ -1170,22 +1170,22 @@ class Tutoring:
         preparers: Mapping[str, Preparer],
     ) -> None:
         tutor = cast(Any, self._tutor)
-        answered = model or tutor.model
+        answering_model = model or tutor.model
         hard = thinking or tutor.level(model)
         failure: str | None = None
-        started = self._elapsed()
+        start_time = self._elapsed()
         first: float | None = None
         usage: Usage | None = None
         parts: list[dict[str, Any]] = []
-        messages: list[Any] = tutor.messages(said)
+        messages: list[Any] = tutor.messages(conversation)
         try:
             for round_ in range(MOST_TOOL_ROUNDS + 1):
                 calls: list[Any] = []
                 turn: dict[str, Any] | None = None
                 text = ""
                 # The last round offers no tools, so the answer ends in words.
-                offered = tools if round_ < MOST_TOOL_ROUNDS else ()
-                async for piece in tutor.converse(messages, offered, model, thinking):
+                round_tools = tools if round_ < MOST_TOOL_ROUNDS else ()
+                async for piece in tutor.converse(messages, round_tools, model, thinking):
                     if isinstance(piece, Usage):
                         usage = piece if usage is None else _summed(usage, piece)
                     elif isinstance(piece, str):
@@ -1210,22 +1210,22 @@ class Tutoring:
                 messages.append(turn or {"role": "assistant", "content": text})
                 for call in calls:
                     on_server = call.name in server
-                    sent, answered_here, finish = call.input, None, None
+                    browser_input, result_without_browser, finish = call.input, None, None
                     if not on_server and call.name in preparers:
-                        sent, answered_here, finish = await _prepared(preparers[call.name], call.input)
+                        browser_input, result_without_browser, finish = await _prepared(preparers[call.name], call.input)
                     await generation.event(
                         {
                             "type": "tool",
                             "id": call.id,
                             "name": call.name,
-                            "input": sent,
-                            "client": not on_server and answered_here is None,
+                            "input": browser_input,
+                            "client": not on_server and result_without_browser is None,
                         }
                     )
                     if on_server:
                         result = await _carried_out(server[call.name], call.input)
-                    elif answered_here is not None:
-                        result = answered_here
+                    elif result_without_browser is not None:
+                        result = result_without_browser
                     else:
                         try:
                             result = await asyncio.wait_for(
@@ -1277,17 +1277,17 @@ class Tutoring:
         finally:
             for waiting in generation.waiting.values():
                 waiting.cancel()
-            ended = self._elapsed()
+            end_time = self._elapsed()
             await generation.end(failure, self._now())
             try:
                 await record(
                     Finished(
                         text=generation.text,
                         failure=failure,
-                        model=answered,
+                        model=answering_model,
                         thinking=hard,
-                        first_ms=None if first is None else round((first - started) * 1000),
-                        total_ms=round((ended - started) * 1000),
+                        first_ms=None if first is None else round((first - start_time) * 1000),
+                        total_ms=round((end_time - start_time) * 1000),
                         usage=usage,
                         parts=parts if any(p["type"] == "tool" for p in parts) else None,
                     )
@@ -1346,12 +1346,12 @@ class Tutoring:
     async def _write(
         self,
         generation: Generation,
-        said: Sequence[Said],
+        conversation: Sequence[Said],
         record: Any,
         model: str | None = None,
         thinking: Thinking | None = None,
     ) -> None:
-        answered = model or self._tutor.model
+        answering_model = model or self._tutor.model
         hard = thinking or self._tutor.level(model)
         """WHAT IS RECORDED IS WHAT WAS ASKED FOR, resolved here rather than
         read off the tutor afterwards -- the tutor's own `model` is the default
@@ -1366,11 +1366,11 @@ class Tutoring:
         See `test_a_failed_answer_is_recorded_with_the_model_and_level_it_was_asked_for`.
         """
         failure: str | None = None
-        started = self._elapsed()
+        start_time = self._elapsed()
         first: float | None = None
         usage: Usage | None = None
         try:
-            async for delta in self._tutor.answer(said, model, thinking):
+            async for delta in self._tutor.answer(conversation, model, thinking):
                 if isinstance(delta, Usage):
                     usage = delta
                     continue
@@ -1385,17 +1385,17 @@ class Tutoring:
         except Exception as reason:  # noqa: BLE001 -- reported, not swallowed
             failure = str(reason) or reason.__class__.__name__
         finally:
-            ended = self._elapsed()
+            end_time = self._elapsed()
             await generation.end(failure, self._now())
             try:
                 await record(
                     Finished(
                         text=generation.text,
                         failure=failure,
-                        model=answered,
+                        model=answering_model,
                         thinking=hard,
-                        first_ms=None if first is None else round((first - started) * 1000),
-                        total_ms=round((ended - started) * 1000),
+                        first_ms=None if first is None else round((first - start_time) * 1000),
+                        total_ms=round((end_time - start_time) * 1000),
                         usage=usage,
                     )
                 )
@@ -1416,7 +1416,7 @@ class Tutoring:
         """
         cutoff = self._now() - KEPT_AFTER_FINISHING
         for token, generation in list(self._live.items()):
-            if generation.finished is not None and generation.finished < cutoff:
+            if generation.finished_at is not None and generation.finished_at < cutoff:
                 del self._live[token]
 
 
@@ -1459,21 +1459,21 @@ Finisher = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
 async def _prepared(
-    preparer: Preparer, given: dict[str, Any]
+    preparer: Preparer, tool_input: dict[str, Any]
 ) -> tuple[dict[str, Any], dict[str, Any] | None, Finisher | None]:
     """What to send the browser, the result if there is no need to, and what
     finishes the browser's result: a preparation that raises answers the
     call as failed, as a server tool's does."""
     try:
-        preparation = await preparer(given)
+        preparation = await preparer(tool_input)
     except Exception as reason:  # noqa: BLE001 -- told to the model, which carries on
-        return given, {
+        return tool_input, {
             "ok": False,
             "text": f"That tool failed: {reason or reason.__class__.__name__}. Carry on without it.",
         }, None
     if "result" in preparation:
-        return given, preparation["result"], None
-    return preparation.get("input", given), None, preparation.get("finish")
+        return tool_input, preparation["result"], None
+    return preparation.get("input", tool_input), None, preparation.get("finish")
 
 
 async def _finished(finish: Finisher, result: dict[str, Any]) -> dict[str, Any]:
@@ -1490,11 +1490,11 @@ async def _finished(finish: Finisher, result: dict[str, Any]) -> dict[str, Any]:
 
 
 
-async def _carried_out(tool: ServerTool, given: dict[str, Any]) -> dict[str, Any]:
+async def _carried_out(tool: ServerTool, tool_input: dict[str, Any]) -> dict[str, Any]:
     """A server tool's result -- awaited if it has to be, and a failure the
     model is told about rather than the end of the answer if it raises."""
     try:
-        result = tool(given)
+        result = tool(tool_input)
         if inspect.isawaitable(result):
             result = await result
         return cast(dict[str, Any], result)

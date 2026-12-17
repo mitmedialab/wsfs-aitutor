@@ -119,16 +119,16 @@ async def test_many_opens_racing_the_fill_still_seed_exactly_once() -> None:
 
 
 def _placed(*entries: tuple[str, Type, Change]) -> Placed:
-    placed = Placed(workspace=uuid4())
+    placement = Placed(workspace=uuid4())
     for path, kind, change in entries:
-        placed.entries.append(PlacedEntry(path, uuid4(), kind, change))
-    return placed
+        placement.entries.append(PlacedEntry(path, uuid4(), kind, change))
+    return placement
 
 
 def test_large_files_are_left_for_their_first_open() -> None:
     big = "x" * (WARM_AHEAD_MOST_CHARS + 1)
     edge = "x" * WARM_AHEAD_MOST_CHARS
-    placed = _placed(
+    placement = _placed(
         ("pset.py", Type.FILE, Change.CREATED),
         ("data", Type.FOLDER, Change.CREATED),
         ("data/large.json", Type.FILE, Change.CREATED),
@@ -141,13 +141,13 @@ def test_large_files_are_left_for_their_first_open() -> None:
         "/data/edge.json": edge,  # spelled differently from how it was placed
         "same.py": TEXT,
     }
-    by_path = {e.path: e.entry for e in placed.entries}
-    assert worth_warming_ahead(placed, files) == [by_path["pset.py"], by_path["data/edge.json"]]
+    by_path = {e.path: e.entry for e in placement.entries}
+    assert worth_warming_ahead(placement, files) == [by_path["pset.py"], by_path["data/edge.json"]]
 
 
 def test_a_written_file_is_still_warmed_so_its_room_is_told() -> None:
-    placed = _placed(("pset.py", Type.FILE, Change.WRITTEN))
-    assert worth_warming_ahead(placed, {"pset.py": TEXT}) == [placed.entries[0].entry]
+    placement = _placed(("pset.py", Type.FILE, Change.WRITTEN))
+    assert worth_warming_ahead(placement, {"pset.py": TEXT}) == [placement.entries[0].entry]
 
 
 # -- one kept connection ----------------------------------------------------------------

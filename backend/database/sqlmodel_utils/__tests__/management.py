@@ -42,9 +42,9 @@ async def test_a_parent_named_before_its_child_makes_both(test_session: TestSess
 
     await create_tables_for_models(test_session, Parent, Child)
 
-    made = await tables_in(test_session)
-    assert Parent.Get_Tablename() in made
-    assert Child.Get_Tablename() in made
+    tables = await tables_in(test_session)
+    assert Parent.Get_Tablename() in tables
+    assert Child.Get_Tablename() in tables
 
 
 async def test_a_missing_parent_table_fails_the_whole_batch_silently(
@@ -62,9 +62,9 @@ async def test_a_missing_parent_table_fails_the_whole_batch_silently(
     await create_tables_for_models(test_session, Bystander, Child)
 
     assert "Exception trying to create tables" in capsys.readouterr().out
-    made = await tables_in(test_session)
-    assert Child.Get_Tablename() not in made
-    assert Bystander.Get_Tablename() not in made
+    tables = await tables_in(test_session)
+    assert Child.Get_Tablename() not in tables
+    assert Bystander.Get_Tablename() not in tables
 
     with raises(ProgrammingError, match="does not exist"):
         await test_session.exec(select(Bystander))

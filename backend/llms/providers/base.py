@@ -210,10 +210,10 @@ def call_arguments(raw: str) -> dict[str, Any]:
     broken call does on any provider."""
     if not raw.strip():
         return {}
-    parsed = json.loads(raw)
-    if not isinstance(parsed, dict):
+    arguments = json.loads(raw)
+    if not isinstance(arguments, dict):
         raise ValueError(f"tool call arguments are not an object: {raw[:200]}")
-    return parsed
+    return arguments
 
 
 def openai_tool_call(call: ToolCall) -> dict[str, Any]:

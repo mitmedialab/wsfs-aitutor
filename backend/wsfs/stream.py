@@ -56,16 +56,16 @@ class Positions:
     which costs nothing -- positions have to increase, not to be dense.
     """
 
-    def __init__(self, used: int) -> None:
-        self._used = used
+    def __init__(self, last: int) -> None:
+        self._last = last
 
     @property
     def at(self) -> int:
-        return self._used
+        return self._last
 
     def take(self) -> int:
-        self._used += 1
-        return self._used
+        self._last += 1
+        return self._last
 
 
 @final
@@ -78,43 +78,43 @@ class Stream:
         after: int,
         through: int | None,
     ) -> list[TransactionRow]:
-        applied = (
+        query = (
             select(log)
             .join(Entry, col(Entry.id) == col(log.entry_id))
             .where(col(Entry.workspace_id) == workspace_id, col(log.position) > after)
         )
         if through is not None:
-            applied = applied.where(col(log.position) <= through)
-        return list(await session.exec(applied))
+            query = query.where(col(log.position) <= through)
+        return list(await session.exec(query))
 
     def _value(
-        self, event: Event, applied: list[TransactionRow], entry: Entry
+        self, event: Event, rows: list[TransactionRow], entry: Entry
     ) -> Metadata | Moved | str | UUID | bool | None:
         """What a transaction says about the entry it names."""
         if event is Event.CREATE:
-            return self._born(applied, entry)
+            return self._born(rows, entry)
         if event is Event.MOVE:
             return Moved(
-                name=_one(applied, Name).name,
-                parent=_one(applied, Parent).parent_entry_id,
+                name=_one(rows, Name).name,
+                parent=_one(rows, Parent).parent_entry_id,
             )
         if event is Event.NAME:
-            return _one(applied, Name).name
+            return _one(rows, Name).name
         if event is Event.PARENT:
-            return _one(applied, Parent).parent_entry_id
+            return _one(rows, Parent).parent_entry_id
         if event is Event.DELETE:
-            return _one(applied, Deletion).deleted
+            return _one(rows, Deletion).deleted
         # A write is a PURE INVALIDATION SIGNAL: cached content and its kind
         # are stale, and the next Content fetch reveals the rest.
         return None
 
-    def _born(self, applied: list[TransactionRow], entry: Entry) -> Metadata:
+    def _born(self, rows: list[TransactionRow], entry: Entry) -> Metadata:
         """A create writes every log at once, which is exactly what makes it
         recognisable: no other transaction touches more than one."""
-        naming = _one(applied, Name)
-        parentage = _one(applied, Parent)
-        deletion = _one(applied, Deletion)
-        content = _first(applied, ContentRow)
+        naming = _one(rows, Name)
+        parentage = _one(rows, Parent)
+        deletion = _one(rows, Deletion)
+        content = _first(rows, ContentRow)
         return Node(
             entry=entry,
             name=naming.name,
@@ -141,7 +141,7 @@ class Stream:
         return Kind.TEXT if isinstance(content, TextContent) else Kind.BINARY
 
     async def emitted(
-        self, session: AsyncSession, applied: list[TransactionRow]
+        self, session: AsyncSession, rows: list[TransactionRow]
     ) -> Emitted:
         """The event one transaction's rows are.
 
@@ -149,26 +149,26 @@ class Stream:
         it writes them: reading them back out of five logs to say what just
         happened would be asking the database to tell us what we told it.
         """
-        caused = applied[0]
-        entry = await session.get(Entry, caused.entry_id)
+        first_row = rows[0]
+        entry = await session.get(Entry, first_row.entry_id)
         assert entry is not None
-        event = announced(applied)
+        event = announced(rows)
         return Emitted(
-            position=caused.position,
+            position=first_row.position,
             event=StreamEvent(
                 type=event,
-                id=caused.entry_id,
-                transaction=caused.id,
-                value=self._value(event, applied, entry),
-                user=caused.user_id,
-                at=occurrence_of(caused),
+                id=first_row.entry_id,
+                transaction=first_row.id,
+                value=self._value(event, rows, entry),
+                user=first_row.user_id,
+                at=occurrence_of(first_row),
             ),
         )
 
     async def _between(
         self, session: AsyncSession, workspace_id: UUID, after: int, through: int | None
     ) -> list[Emitted]:
-        applied = sorted(
+        all_rows = sorted(
             chain.from_iterable(
                 [
                     await self._changes(session, log, workspace_id, after, through)
@@ -183,7 +183,7 @@ class Stream:
         # never a wrong one.
         return [
             await self.emitted(session, list(rows))
-            for _, rows in groupby(applied, key=attrgetter("id"))
+            for _, rows in groupby(all_rows, key=attrgetter("id"))
         ]
 
     async def since(
@@ -218,7 +218,7 @@ class Stream:
         one re-issuing positions that are already committed. The rows cannot
         lie.
         """
-        used: list[int | None] = [
+        maxima: list[int | None] = [
             (
                 await session.exec(
                     select(func.max(col(log.position)))
@@ -228,7 +228,7 @@ class Stream:
             ).one()
             for log in LOGS
         ]
-        return max((position for position in used if position is not None), default=0)
+        return max((position for position in maxima if position is not None), default=0)
 
 
 SHAPES = (Name, Parent, Deletion, ContentRow)
@@ -244,37 +244,37 @@ ANNOUNCES: dict[frozenset[type[TransactionRow]], Event] = {
 }
 
 
-def announced(applied: list[TransactionRow]) -> Event:
+def announced(rows: list[TransactionRow]) -> Event:
     """Which logs a transaction wrote IS which event it was.
 
     A create writes the three that place an entry (and the content a file is
     born with); a move writes the two that say where it lives; everything else
     writes exactly one.
     """
-    wrote = frozenset(
-        shape for shape in SHAPES if any(isinstance(row, shape) for row in applied)
+    shapes = frozenset(
+        shape for shape in SHAPES if any(isinstance(row, shape) for row in rows)
     )
-    if wrote not in ANNOUNCES:
+    if shapes not in ANNOUNCES:
         # Unreachable: every operation writes one of these combinations, and
         # `since` reads all five logs at one snapshot so a transaction cannot
         # be seen half-written. Named anyway, because the bare KeyError this
         # replaces said only that a frozenset was missing.
         raise AssertionError(
-            f"no event writes {sorted(shape.__name__ for shape in wrote)} "
-            f"(transaction {applied[0].id})"
+            f"no event writes {sorted(shape.__name__ for shape in shapes)} "
+            f"(transaction {rows[0].id})"
         )
-    return ANNOUNCES[wrote]
+    return ANNOUNCES[shapes]
 
 
 Row = TypeVar("Row", bound=TransactionRow)
 
 
-def _one(applied: list[TransactionRow], kind: type[Row]) -> Row:
+def _one(rows: list[TransactionRow], kind: type[Row]) -> Row:
     """The row a create wrote to one particular log -- there is exactly one."""
-    (found,) = (row for row in applied if isinstance(row, kind))
-    return found
+    (match,) = (row for row in rows if isinstance(row, kind))
+    return match
 
 
-def _first(applied: list[TransactionRow], kind: type[Row]) -> Row | None:
+def _first(rows: list[TransactionRow], kind: type[Row]) -> Row | None:
     """A folder is born without content, so this one may be missing."""
-    return next((row for row in applied if isinstance(row, kind)), None)
+    return next((row for row in rows if isinstance(row, kind)), None)

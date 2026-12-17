@@ -105,10 +105,10 @@ def pin_environment(environ: MutableMapping[str, str]) -> None:
     `QUICKTEST_DB_SYSTEM_ID`, which the client takes from `db-env.sh`: with
     no `DB_HOST`, `.env`'s would be used, and that is not this checkout's.
     """
-    for needed in ("DB_HOST", "QUICKTEST_DB_SYSTEM_ID"):
-        if not environ.get(needed):
+    for variable in ("DB_HOST", "QUICKTEST_DB_SYSTEM_ID"):
+        if not environ.get(variable):
             raise WrongDatabase(
-                f"{needed} is not set: start the server with backend/cli/quicktest.sh"
+                f"{variable} is not set: start the server with backend/cli/quicktest.sh"
             )
     environ["DB_NAME"] = DB_NAME
     environ["ENVIRONMENT"] = "test"
@@ -140,7 +140,7 @@ def project_sources(root: str = str(BACKEND)) -> dict[str, int]:
     Files under `__tests__/` are left out: a RUN imports them fresh, so editing
     a test needs no new WARM. (`conftest.py` is not under `__tests__/`.)
     """
-    found: dict[str, int] = {}
+    mtimes: dict[str, int] = {}
     stack = [root]
     while stack:
         with os.scandir(stack.pop()) as entries:
@@ -152,10 +152,10 @@ def project_sources(root: str = str(BACKEND)) -> dict[str, int]:
                     stack.append(entry.path)
                 elif name.endswith(".py"):
                     try:
-                        found[entry.path] = entry.stat().st_mtime_ns
+                        mtimes[entry.path] = entry.stat().st_mtime_ns
                     except FileNotFoundError:
                         pass
-    return found
+    return mtimes
 
 
 def mtimes(paths: list[Any]) -> dict[str, int]:
@@ -250,17 +250,17 @@ def run(conn: socket.socket, request: dict[str, Any], import_error: str | None) 
 
         from quicktest.plugin import Reporter
 
-        asked: list[str] = request.get("args", [])
+        user_args: list[str] = request.get("args", [])
         # `print` shows as it happens, and is still captured per test: tee-sys
         # passes Python's writes through as well as capturing them. Left alone
         # when the run asks for its own capture mode (`-s`, `--capture=...`).
         capture = (
             []
-            if any(a == "-s" or a.startswith("--capture") for a in asked)
+            if any(a == "-s" or a.startswith("--capture") for a in user_args)
             else ["--capture=tee-sys"]
         )
         args = [
-            *asked,
+            *user_args,
             *capture,
             "-p", "no:cacheprovider",
             "-p", "no:sugar",
@@ -299,7 +299,7 @@ def reset_database(name: str = DB_NAME, system_id: str | None = None) -> None:
 
     from database.config import ConfigFromEnvironment
 
-    expected = (
+    expected_id = (
         system_id
         if system_id is not None
         else os.environ.get("QUICKTEST_DB_SYSTEM_ID", "")
@@ -316,15 +316,15 @@ def reset_database(name: str = DB_NAME, system_id: str | None = None) -> None:
             database="postgres",
         )
         try:
-            found = str(
+            actual_id = str(
                 await connection.fetchval(
                     "SELECT system_identifier FROM pg_control_system()"
                 )
             )
-            if not expected or found != expected:
+            if not expected_id or actual_id != expected_id:
                 raise WrongDatabase(
-                    f"{config.DB_HOST} is Postgres {found}, not this checkout's dev database "
-                    f"({expected or 'unknown'}); nothing was dropped"
+                    f"{config.DB_HOST} is Postgres {actual_id}, not this checkout's dev database "
+                    f"({expected_id or 'unknown'}); nothing was dropped"
                 )
             await connection.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
             await connection.execute(f'CREATE DATABASE "{name}"')
@@ -375,7 +375,7 @@ def warm(control: socket.socket) -> None:
             os._exit(0)
         conn = socket.socket(fileno=fds[0])
         request = json.loads(message)
-        started = time.monotonic()
+        start_time = time.monotonic()
         pid = os.fork()
         if pid == 0:
             control.close()
@@ -383,7 +383,7 @@ def warm(control: socket.socket) -> None:
         outcome = supervise(pid, conn)
         conn.close()
         log(
-            f"WARM: {' '.join(request.get('args', [])) or '(all)'} -> {outcome} in {time.monotonic() - started:.2f}s"
+            f"WARM: {' '.join(request.get('args', [])) or '(all)'} -> {outcome} in {time.monotonic() - start_time:.2f}s"
         )
         control.send(b'{"done": true}')
 
@@ -394,36 +394,36 @@ def supervise(pid: int, conn: socket.socket) -> str:
     poller = selectors.DefaultSelector()
     poller.register(pidfd, selectors.EVENT_READ)
     poller.register(conn, selectors.EVENT_READ)
-    cancelled = False
+    was_cancelled = False
     try:
         while True:
             for key, _ in poller.select():
                 if key.fd == pidfd:
                     os.waitpid(pid, 0)
-                    return "cancelled" if cancelled else "done"
-                if not cancelled:
+                    return "cancelled" if was_cancelled else "done"
+                if not was_cancelled:
                     try:
-                        hung_up = (
+                        client_gone = (
                             conn.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) == b""
                         )
                     except BlockingIOError:
-                        hung_up = False
+                        client_gone = False
                     except OSError:
-                        hung_up = True
-                    if hung_up:
+                        client_gone = True
+                    if client_gone:
                         poller.unregister(conn)
                         # A client hangs up as soon as it has the `exit`
                         # event, which is a moment before the RUN is gone;
                         # only one still going after that was cancelled.
-                        finished = selectors.DefaultSelector()
-                        finished.register(pidfd, selectors.EVENT_READ)
-                        if not finished.select(timeout=0.3):
-                            cancelled = True
+                        exit_watch = selectors.DefaultSelector()
+                        exit_watch.register(pidfd, selectors.EVENT_READ)
+                        if not exit_watch.select(timeout=0.3):
+                            was_cancelled = True
                             try:
                                 os.killpg(pid, signal.SIGKILL)
                             except ProcessLookupError:
                                 pass
-                        finished.close()
+                        exit_watch.close()
     finally:
         poller.close()
         os.close(pidfd)
@@ -433,8 +433,8 @@ def supervise(pid: int, conn: socket.socket) -> str:
 
 
 class Warm:
-    def __init__(self, inherited: list[Any]) -> None:
-        """`inherited`: what BASE holds that the fork must let go of -- the
+    def __init__(self, handles: list[Any]) -> None:
+        """`handles`: what BASE holds that the fork must let go of -- the
         listening socket, the lock, and any client connection still waiting,
         whose copy here would keep that client from ever seeing it close."""
         self.control, child_end = socket.socketpair(
@@ -443,8 +443,8 @@ class Warm:
         self.pid = os.fork()
         if self.pid == 0:
             self.control.close()
-            for held in inherited:
-                held.close()
+            for handle in handles:
+                handle.close()
             warm(child_end)
         child_end.close()
         self.ready = False
@@ -462,14 +462,14 @@ class Warm:
 
 
 def preimport(names: list[str]) -> None:
-    started = time.monotonic()
-    imported = 0
+    start_time = time.monotonic()
+    import_count = 0
     for name in names:
         if name in sys.modules:
             continue
         try:
             importlib.import_module(name)
-            imported += 1
+            import_count += 1
         except BaseException:
             pass
     threads = [
@@ -480,7 +480,7 @@ def preimport(names: list[str]) -> None:
             f"BASE: WARNING, pre-importing started threads {threads}; forking after this is unsafe"
         )
     freeze()
-    log(f"BASE: pre-imported {imported} modules in {time.monotonic() - started:.2f}s")
+    log(f"BASE: pre-imported {import_count} modules in {time.monotonic() - start_time:.2f}s")
 
 
 def freeze() -> None:
@@ -672,10 +672,10 @@ def serve() -> None:
             last_poll = now
             latest = project_sources()
             if latest != sources:
-                changed = sorted(set(latest.items()) ^ set(sources.items()))
+                differences = sorted(set(latest.items()) ^ set(sources.items()))
                 sources = latest
                 log(
-                    f"BASE: {os.path.relpath(changed[0][0], BACKEND)} changed; re-warming"
+                    f"BASE: {os.path.relpath(differences[0][0], BACKEND)} changed; re-warming"
                 )
                 for w in warms:
                     w.retire()

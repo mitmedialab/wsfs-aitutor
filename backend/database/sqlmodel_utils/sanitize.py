@@ -22,16 +22,16 @@ def sanitize(tablename: str, preserve_empty=False, automatically_truncate=True) 
     """
     if tablename == "" and preserve_empty:
         return tablename
-    sanitized = re.sub(NON_ALPHANUMERIC_OR_UNDERSCORE, "_", tablename)
-    if not re.match(OPENING_LETTER_OR_UNDERSCORE, sanitized):
-        sanitized = "_" + sanitized
-    if automatically_truncate and len(sanitized) > 63:
-        sanitized = sanitized[:63]
-    if re.match(COMBINED, sanitized):
-        return sanitized
+    safe_name = re.sub(NON_ALPHANUMERIC_OR_UNDERSCORE, "_", tablename)
+    if not re.match(OPENING_LETTER_OR_UNDERSCORE, safe_name):
+        safe_name = "_" + safe_name
+    if automatically_truncate and len(safe_name) > 63:
+        safe_name = safe_name[:63]
+    if re.match(COMBINED, safe_name):
+        return safe_name
     else:
         raise ValueError(
-            f"Invalid table name after sanitization. {tablename} -> {sanitized}"
+            f"Invalid table name after sanitization. {tablename} -> {safe_name}"
         )
 
 

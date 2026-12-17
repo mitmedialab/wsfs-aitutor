@@ -63,11 +63,11 @@ class _Base:
     def take(self, count: int) -> bytes:
         return self._units[self._at : self._advance(count)]
 
-    def drop(self, removed: str, *, validate: bool) -> None:
-        was = self._units[self._at : self._advance(utf16_len(removed))]
-        if validate and was != _units(removed):
+    def drop(self, text: str, *, validate: bool) -> None:
+        actual = self._units[self._at : self._advance(utf16_len(text))]
+        if validate and actual != _units(text):
             raise ValueError(
-                f"delete mismatch: expected {removed!r}, found {_text(was)!r}"
+                f"delete mismatch: expected {text!r}, found {_text(actual)!r}"
             )
 
     def rest(self) -> bytes:
@@ -157,17 +157,17 @@ def diff_to_delta(before: str, after: str, *, cleanup: str = "Efficiency") -> De
 
 def invert_delta(delta: Delta) -> Delta:
     """The delta undoing `delta` -- inserts become deletes, and vice versa."""
-    inverted: Delta = []
+    inverse: Delta = []
     for op in delta:
         if "retain" in op:
-            inverted.append(RetainOperation(retain=op["retain"]))
+            inverse.append(RetainOperation(retain=op["retain"]))
         elif "insert" in op:
-            inverted.append(DeleteOperation(delete=op["insert"]))
+            inverse.append(DeleteOperation(delete=op["insert"]))
         elif "delete" in op:
-            inverted.append(InsertOperation(insert=op["delete"]))
+            inverse.append(InsertOperation(insert=op["delete"]))
         else:
             raise ValueError(f"unknown delta operation: {op!r}")
-    return inverted
+    return inverse
 
 
 def recover_base(

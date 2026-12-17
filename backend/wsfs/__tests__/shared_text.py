@@ -72,13 +72,13 @@ async def _cached(session: TestSession, entry: UUID) -> wsfs.TextContentCache | 
 
 
 async def _workspaces(session: TestSession, event: TestCourseEvent, count: int) -> list[Workspace]:
-    made: list[Workspace] = []
+    workspaces: list[Workspace] = []
     for _ in range(count):
         owner = await User(email=f"shared-text-{uuid4().hex}@example.edu").create(session)
-        made.append(
+        workspaces.append(
             await Workspace(name="default", user_id=owner.id, course_event_id=event.id).create(session)
         )
-    return made
+    return workspaces
 
 
 WORKSPACES = 50
@@ -99,16 +99,16 @@ async def test_workspaces_given_the_same_starter_text_store_it_once(
     spaces = await _workspaces(test_session, test_course_event, WORKSPACES)
     entries: list[UUID] = []
     for space in spaces:
-        placed = await place(
+        placement = await place(
             workspace=space.id, files={"pset/main.py": starter}, user=space.user_id, warm=False
         )
-        entries.extend(placed.files)
+        entries.extend(placement.files)
     assert len(entries) == WORKSPACES
 
     digest = digest_of(starter)
     for entry in entries:
-        [created] = await _rows(test_session, entry)
-        assert (created.seed, created.delta, created.size) == (digest, [], len(starter.encode()))
+        [create_row] = await _rows(test_session, entry)
+        assert (create_row.seed, create_row.delta, create_row.size) == (digest, [], len(starter.encode()))
         assert await _cached(test_session, entry) is None
 
     ids = [str(entry) for entry in entries]
@@ -151,22 +151,22 @@ async def test_a_students_first_edit_after_a_seeded_create_reads_and_diffs_corre
     starter = _starter()
     edited = starter.replace("def ", "async def ", 1)
 
-    entry, created = await me.create("main.py", starter)
+    entry, first_version = await me.create("main.py", starter)
     [row] = await _rows(test_session, entry)
     assert (row.seed, row.delta) == (digest_of(starter), [])
 
-    wrote, answer = await me.write(entry, created, edited)
+    second_version, answer = await me.write(entry, first_version, edited)
     assert answer["rejected"] is False, answer
 
     _, write = await _rows(test_session, entry)
     assert write.seed is None
     assert {"insert": "async "} in write.delta, "the edit is diffed against the starter text"
     assert sum(len(op.get("insert", "")) for op in write.delta) == len("async ")
-    cached = await _cached(test_session, entry)
-    assert cached is not None and (cached.content_id, cached.content) == (wrote, edited)
+    cache_row = await _cached(test_session, entry)
+    assert cache_row is not None and (cache_row.content_id, cache_row.content) == (second_version, edited)
 
-    assert await me.text_of(entry, created) == starter
-    assert await me.text_of(entry, wrote) == edited
+    assert await me.text_of(entry, first_version) == starter
+    assert await me.text_of(entry, second_version) == edited
     newest = await test_client.get(f"{me.at}/entries/{entry}/content", headers=[test_student_header])
     assert newest.json()["content"] == edited
 
@@ -181,24 +181,24 @@ async def test_history_and_restore_of_the_first_version_still_return_the_starter
     await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
     me = await _student_in(test_session, test_client, test_student, test_student_header, test_workspace.id)
     starter = _starter()
-    entry, created = await me.create("main.py", starter)
-    first, _ = await me.write(entry, created, "print('mine now')\n")
+    entry, first_version = await me.create("main.py", starter)
+    first, _ = await me.write(entry, first_version, "print('mine now')\n")
     second, _ = await me.write(entry, first, "print('mine now')\nprint('and more')\n")
 
     history = await test_client.get(f"{me.at}/entries/{entry}/history", headers=[test_student_header])
     oldest = history.json()["versions"][-1]
-    assert (oldest["transaction"], oldest["size"]) == (str(created), len(starter.encode()))
+    assert (oldest["transaction"], oldest["size"]) == (str(first_version), len(starter.encode()))
 
     at_first = await test_client.get(
-        f"{me.at}/entries/{entry}/content", params={"content": str(created)}, headers=[test_student_header]
+        f"{me.at}/entries/{entry}/content", params={"content": str(first_version)}, headers=[test_student_header]
     )
     assert at_first.json()["content"] == starter
 
-    restored, answer = await me.write(entry, second, at_first.json()["content"])
+    restore_version, answer = await me.write(entry, second, at_first.json()["content"])
     assert answer["rejected"] is False, answer
     newest = await test_client.get(f"{me.at}/entries/{entry}/content", headers=[test_student_header])
-    assert (newest.json()["content"], newest.json()["version"]) == (starter, str(restored))
-    assert await me.text_of(entry, created) == starter
+    assert (newest.json()["content"], newest.json()["version"]) == (starter, str(restore_version))
+    assert await me.text_of(entry, first_version) == starter
 
 
 async def test_a_clone_of_a_seeded_file_reads_correctly(
@@ -213,7 +213,7 @@ async def test_a_clone_of_a_seeded_file_reads_correctly(
     await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
     starter = _starter()
     await _student_in(test_session, test_client, test_student, test_student_header, test_workspace.id)
-    placed = await place(
+    placement = await place(
         workspace=test_workspace.id, files={"main.py": starter}, user=test_student.id, warm=False
     )
     target = await Workspace(
@@ -221,12 +221,12 @@ async def test_a_clone_of_a_seeded_file_reads_correctly(
     ).create(test_session)
     copy = await _student_in(test_session, test_client, test_student, test_student_header, target.id)
 
-    cloned = await clone(source=test_workspace.id, target=target.id, user=test_student.id, warm=False)
+    clone_result = await clone(source=test_workspace.id, target=target.id, user=test_student.id, warm=False)
 
-    [made] = cloned.files
-    newest = await test_client.get(f"{copy.at}/entries/{made}/content", headers=[test_student_header])
+    [copy_entry] = clone_result.files
+    newest = await test_client.get(f"{copy.at}/entries/{copy_entry}/content", headers=[test_student_header])
     assert newest.json()["content"] == starter
-    [source] = await _rows(test_session, placed.files[0])
+    [source] = await _rows(test_session, placement.files[0])
     assert source.seed == digest_of(starter)
-    [copied] = await _rows(test_session, made)
-    assert copied.seed == digest_of(starter)
+    [copy_row] = await _rows(test_session, copy_entry)
+    assert copy_row.seed == digest_of(starter)
