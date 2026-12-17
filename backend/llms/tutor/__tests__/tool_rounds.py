@@ -143,3 +143,88 @@ async def _run(tutor: Tutor, server: dict[str, Any] | None = None) -> Finished:
 def _text(chunks: list[Any], module: ModuleType) -> str:
     said: Callable[[Any], str | None] = module.delta_content_from_chunk
     return "".join(filter(None, map(said, chunks)))
+
+
+# -- a browser call the server prepares ------------------------------------------------
+
+
+async def _prepared_run(
+    monkeypatch: pytest.MonkeyPatch, preparing: Any, browser: dict[str, Any] | None = None
+) -> tuple[Finished, list[dict[str, Any]], Vendor]:
+    """`weather` as a browser tool with `preparing` for it: what finished,
+    the tool events the stream said, and the vendor. `browser`, if given, is
+    what the browser answers once it is asked."""
+    install(monkeypatch, anthropic, vendor := Vendor(anthropic_tools.THINKS_THEN_CALLS, anthropic_tools.ANSWER))
+    done: asyncio.Future[Finished] = asyncio.get_running_loop().create_future()
+
+    async def record(finished: Finished) -> None:
+        done.set_result(finished)
+
+    async def pictures(_: Any) -> list[dict[str, Any]]:
+        return []
+
+    tutoring = Tutoring(
+        Tutor(model=anthropic_tools.MODEL, providers=(AnthropicProvider(),), fallback=None),
+        now=lambda: datetime.now(timezone.utc),
+    )
+    token = tutoring.start_with_tools(
+        [Said(role="user", text="Weather in Paris?")],
+        record,
+        None,
+        None,
+        [WEATHER],
+        {},
+        pictures,
+        {"weather": preparing},
+    )
+    generation = tutoring.claim(token)
+    assert generation is not None
+    if browser is not None:
+        while not generation.waiting:
+            await asyncio.sleep(0.01)
+        [call] = generation.waiting
+        assert generation.answered(call, browser)
+    finished = await asyncio.wait_for(done, 5)
+    events = [said for said in generation.said if isinstance(said, dict)]
+    return finished, events, vendor
+
+
+async def test_a_browser_call_is_sent_what_the_server_adds_and_recorded_as_the_model_made_it(monkeypatch):
+    async def preparing(given: dict[str, Any]) -> dict[str, Any]:
+        return {"input": {**given, "forecast": [1, 2, 3]}}
+
+    finished, events, vendor = await _prepared_run(
+        monkeypatch, preparing, {"ok": True, "text": "sunny in Paris"}
+    )
+
+    [asked] = [event for event in events if event["type"] == "tool"]
+    assert (asked["input"], asked["client"]) == ({"city": "Paris", "forecast": [1, 2, 3]}, True)
+    [tool] = [part for part in finished.parts or [] if part["type"] == "tool"]
+    assert tool["input"] == {"city": "Paris"}
+    assert anthropic_answered(vendor.last)
+
+
+async def test_a_browser_call_the_server_can_answer_never_reaches_the_browser(monkeypatch):
+    async def preparing(given: dict[str, Any]) -> dict[str, Any]:
+        return {"result": {"ok": True, "text": f"sunny in {given['city']}"}}
+
+    finished, events, vendor = await _prepared_run(monkeypatch, preparing)
+
+    [asked] = [event for event in events if event["type"] == "tool"]
+    assert asked["client"] is False
+    [answer] = [event for event in events if event["type"] == "tool_result"]
+    assert (answer["ok"], answer["text"]) == (True, "sunny in Paris")
+    assert finished.failure is None
+    assert anthropic_answered(vendor.last)
+
+
+async def test_a_preparation_that_fails_answers_the_call_as_failed(monkeypatch):
+    async def preparing(given: dict[str, Any]) -> dict[str, Any]:
+        raise RuntimeError("no forecast")
+
+    finished, events, _ = await _prepared_run(monkeypatch, preparing)
+
+    [answer] = [event for event in events if event["type"] == "tool_result"]
+    assert answer["ok"] is False
+    assert "no forecast" in answer["text"]
+    assert finished.failure is None

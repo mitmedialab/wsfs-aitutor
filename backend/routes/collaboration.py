@@ -28,9 +28,9 @@ from fastapi import APIRouter, HTTPException, Path, status
 from pydantic import BaseModel, Field
 from sqlmodel import col, select
 
-from database.models.workspace_subscription import WorkspaceSubscription
 from database.root import db
-from routes.dependencies import UserIDDependency
+from routes import filesystems
+from routes.dependencies import READ_ONLY, UserIDDependency
 from wsfs.backend import get_backend
 from wsfs.collaboration import Kind, Liveblocks, Local, YSweet, chosen, generation
 from wsfs.models import Entry
@@ -64,39 +64,46 @@ class RoomRead(RoomUpdate):
     browser can send only what it lacks."""
 
 
-async def may_enter(user_id: UUID, room: str) -> None:
-    """Refuse unless the room is an entry in a workspace this user is in."""
-    await may_enter_all(user_id, [room])
+async def may_enter(user_id: UUID, room: str, *, to_write: bool = False) -> bool:
+    """Refuse unless the room is an entry in a workspace this user may read
+    (or, `to_write`, change); answer whether they may change it."""
+    return await may_enter_all(user_id, [room], to_write=to_write)
 
 
-async def may_enter_all(user_id: UUID, rooms: Collection[str]) -> None:
-    """`may_enter`, for several rooms in one query: refuse unless every one
-    of them is an entry in a workspace this user is in."""
+async def may_enter_all(
+    user_id: UUID, rooms: Collection[str], *, to_write: bool = False
+) -> bool:
+    """`may_enter`, for several rooms: refuse unless every one of them is an
+    entry in a workspace this user may read (`routes/filesystems.access`),
+    and, `to_write`, change. Answers whether they may change every one.
+
+    One query for the rooms' workspaces, then one decision per workspace
+    rather than per room: a tab's rooms are nearly always all in one."""
     try:
         entries = {UUID(room) for room in rooms}
     except ValueError:
         entries = None
-    allowed: set[UUID] = set()
+    levels: list[filesystems.Access | None] = []
+    found: set[UUID] = set()
     if entries:
         async with db.session() as session:
-            allowed = set(
-                (
-                    await session.exec(
-                        select(Entry.id)
-                        .join(
-                            WorkspaceSubscription,
-                            col(WorkspaceSubscription.workspace_id) == col(Entry.workspace_id),
-                        )
-                        .where(col(Entry.id).in_(entries))
-                        .where(col(WorkspaceSubscription.user_id) == user_id)
-                    )
-                ).all()
-            )
-    if not entries or allowed != entries:
+            rows = (
+                await session.exec(
+                    select(Entry.id, Entry.workspace_id).where(col(Entry.id).in_(entries))
+                )
+            ).all()
+            found = {entry for entry, _ in rows}
+            for workspace in {workspace for _, workspace in rows}:
+                levels.append(await filesystems.access(session, user_id, workspace))
+    if not entries or found != entries or None in levels:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have access to this room, or it does not exist.",
         )
+    writable = all(level == "write" for level in levels)
+    if to_write and not writable:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=READ_ONLY)
+    return writable
 
 
 @router.get("/token", operation_id="collaboration.token")
@@ -105,17 +112,22 @@ async def collaboration_token(
 ) -> CollaborationToken:
     """Which service this deployment uses and, with `room` (an entry's id),
     what the browser needs to join that room. 403 unless the room is an
-    entry in a workspace the caller is in."""
+    entry in a workspace the caller may read; somebody who may only read it
+    gets a token that can't change the room."""
     kind = chosen()
     if room is None:
         async with db.session() as session:
             return CollaborationToken(provider=kind, generation=await generation.current(session))
-    await may_enter(user_id, room)
+    writable = await may_enter(user_id, room)
     service = get_backend().keeper.collaboration
     if isinstance(service, Liveblocks):
-        return CollaborationToken(provider=kind, token=await service.token(str(user_id), room))
+        return CollaborationToken(
+            provider=kind, token=await service.token(str(user_id), room, writable=writable)
+        )
     if isinstance(service, YSweet):
-        return CollaborationToken(provider=kind, client_token=await service.token(room))
+        return CollaborationToken(
+            provider=kind, client_token=await service.token(room, writable=writable)
+        )
     return CollaborationToken(provider=kind)
 
 
@@ -166,7 +178,7 @@ async def room_send(body: RoomSent, user_id: UserIDDependency) -> None:
     The room is in the body, not the path, so the generated client sends this
     like every other body (`request(..., "body", ...)`)."""
     _local()
-    await may_enter(user_id, body.room)
+    await may_enter(user_id, body.room, to_write=True)
     await get_backend().keeper.hand_over(body.room, _decoded(body.update))
 
 

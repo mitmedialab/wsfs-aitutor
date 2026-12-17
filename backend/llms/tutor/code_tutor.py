@@ -26,9 +26,9 @@ from __future__ import annotations
 import fnmatch
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Any, Awaitable, Callable, Literal, Mapping
+from typing import Any, Awaitable, Callable, Literal, Mapping, Protocol, Sequence
 from uuid import UUID
 
 from sqlmodel import col, select
@@ -242,6 +242,17 @@ MOST_LISTED = 300
 ServerTool = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
+class Mounted(Protocol):
+    """One of the tutor's other folders, as `Looking` reads it (`mounts.Mount`)."""
+
+    @property
+    def at(self) -> str: ...
+    @property
+    def workspace(self) -> UUID | None: ...
+    @property
+    def about(self) -> str: ...
+
+
 # -- what the tutor can see -------------------------------------------------------------
 
 
@@ -260,6 +271,9 @@ class _File:
     content: _Content | None
     """None when the version named could not be found: work that never reached
     this server."""
+    workspace: UUID | None = None
+    """The workspace it is in, for a file in one of the tutor's other folders
+    (`mounts.py`); None for the student's own."""
 
 
 @dataclass(frozen=True)
@@ -309,8 +323,13 @@ class Looking:
     before every read, since an answer outlives the request that asked."""
     asked: datetime | None = None
     """When the question was asked, for saying how long before it a run was."""
+    mounted: Sequence[Mounted] = ()
+    """The tutor's other folders, beside the student's workspace: each
+    path they are at (`/course`), the workspace there (None for one nobody
+    has made yet, which reads as empty), and what it is. See `mounts.py`."""
 
     _seen: _Seen | None = field(default=None, init=False, repr=False)
+    _elsewhere: dict[str, _File] | None = field(default=None, init=False, repr=False)
     _texts: dict[str, str | None] = field(default_factory=dict, init=False, repr=False)
 
     async def _allowed(self) -> bool:
@@ -320,14 +339,50 @@ class Looking:
             return False
         return True
 
-    async def seen(self) -> _Seen:
-        """The workspace's files as this question sees them. See the class."""
+    async def own(self) -> _Seen:
+        """The student's workspace's files as this question sees them. See
+        the class."""
         if self._seen is None:
             async with self.backend.database.session() as session:
                 self._seen = await _from_snapshot(
                     session, self.backend.schema, self.workspace_id, self.user_id, self.snapshot
                 ) or await _live(session, self.backend.schema, self.workspace_id, self.snapshot)
         return self._seen
+
+    async def elsewhere(self) -> dict[str, _File]:
+        """The files in the tutor's other folders, as they are now, by their
+        whole path (`/course/README.md`)."""
+        if self._elsewhere is None:
+            found: dict[str, _File] = {}
+            async with self.backend.database.session() as session:
+                for mount in self.mounted:
+                    if mount.workspace is None:
+                        continue
+                    live = await _live(session, self.backend.schema, mount.workspace, None)
+                    for path, file in live.files.items():
+                        whole = f"{mount.at}/{path}"
+                        found[whole] = replace(file, path=whole, workspace=mount.workspace)
+            self._elsewhere = found
+        return self._elsewhere
+
+    @property
+    def mounts(self) -> list[str]:
+        """Where the other folders are: `/course`, `/tutor`, ..."""
+        return [mount.at for mount in self.mounted]
+
+    def forget(self, at: str) -> None:
+        """Read the folder at `at` afresh next time: the tutor just wrote it."""
+        self._elsewhere = None
+        for path in [path for path in self._texts if path.startswith(at + "/")]:
+            del self._texts[path]
+
+    async def seen(self) -> _Seen:
+        """Every file this question can read: the student's, then the other
+        folders'."""
+        own = await self.own()
+        if not self.mounted:
+            return own
+        return _Seen(files={**own.files, **await self.elsewhere()}, as_of=own.as_of)
 
     async def text(self, file: _File) -> str | None:
         """A text file's contents, or None for anything else."""
@@ -344,7 +399,7 @@ class Looking:
             [one] = await reconstruct.reconstructed(
                 session,
                 self.backend.schema.text,
-                self.workspace_id,
+                file.workspace or self.workspace_id,
                 [Versions(id=file.entry, content_version=file.content_version)],
             )
         return one.content.content if isinstance(one.content, TextBody) else None
@@ -352,27 +407,39 @@ class Looking:
     # -- the tools --------------------------------------------------------------------
 
     async def list_files(self, _: dict[str, Any]) -> dict[str, Any]:
-        """`list_files`: every path, with its kind and size."""
+        """`list_files`: every path, with its kind and size -- the student's
+        workspace, then each of the tutor's other folders."""
         if not await self._allowed():
             return _refused(NOT_ALLOWED)
-        seen = await self.seen()
+        seen = await self.own()
         paths = sorted(seen.files)
         lines = [_described(seen.files[path]) for path in paths[:MOST_LISTED]]
         more = f"\n…and {len(paths) - MOST_LISTED} more." if len(paths) > MOST_LISTED else ""
-        if not paths:
-            return _ok(f"The workspace has no files, {seen.as_of}.")
-        return _ok(
-            f"The workspace {seen.as_of}: {len(paths)} file{'s' if len(paths) != 1 else ''}.\n"
+        said = (
+            f"The workspace has no files, {seen.as_of}."
+            if not paths
+            else f"The workspace {seen.as_of}: {len(paths)} file{'s' if len(paths) != 1 else ''}.\n"
             + "\n".join(lines)
             + more
         )
+        if self.mounted:
+            elsewhere = await self.elsewhere()
+            for mount in self.mounted:
+                inside = sorted(path for path in elsewhere if path.startswith(mount.at + "/"))
+                said += f"\n\n{mount.at} -- {mount.about}: " + (
+                    f"{len(inside)} file{'s' if len(inside) != 1 else ''}.\n"
+                    + "\n".join(_described(elsewhere[path]) for path in inside[:MOST_LISTED])
+                    if inside
+                    else "empty."
+                )
+        return _ok(said)
 
     async def read_file(self, given: dict[str, Any]) -> dict[str, Any]:
         """`read_file`: numbered lines, a part at a time."""
         if not await self._allowed():
             return _refused(NOT_ALLOWED)
         seen = await self.seen()
-        found = _find(seen, given.get("path"))
+        found = _find(seen, given.get("path"), self.mounts)
         if isinstance(found, str):
             return _refused(found)
         if found.content is None:
@@ -472,14 +539,14 @@ class Looking:
         """`read_run_output`: the latest recorded runs, newest first."""
         if not await self._allowed():
             return _refused(NOT_ALLOWED)
-        seen = await self.seen()
+        seen = await self.own()
         wanted = max(1, min(MOST_RUNS, _integer(given.get("runs"), 1)))
         named = given.get("path")
         by_entry = {file.entry: file for file in seen.files.values()}
 
         query = select(Execution).where(col(Execution.workspace_id) == self.workspace_id)
         if named:
-            found = _find(seen, named)
+            found = _find(seen, named, self.mounts)
             if isinstance(found, str):
                 return _refused(found)
             query = query.where(col(Execution.entry_id) == found.entry)
@@ -706,33 +773,50 @@ def _path_of(
 # -- small things -----------------------------------------------------------------------
 
 
-def _find(seen: _Seen, asked: Any) -> _File | str:
+def _find(seen: _Seen, asked: Any, mounts: Sequence[str] = ()) -> _File | str:
     """The file a model's path names, or why there is none.
 
     Forgiving where it costs nothing: `./main.py` and `/main.py` are
     `main.py`, and a path that ends one file's path names that file
-    (`util.py` for `src/util.py`) when exactly one does.
+    (`util.py` for `src/util.py`) when exactly one does. A path starting with
+    one of `mounts` (`/course`) is in that folder, not the workspace, and
+    must be whole; without its slash (`course/README.md`) it is the folder's
+    only when the student has no such file.
     """
     wanted = unicodedata.normalize("NFC", str(asked or "")).strip()
     while wanted.startswith("./"):
         wanted = wanted[2:]
-    wanted = wanted.strip("/")
-    if not wanted:
+    mounted = wanted.startswith("/") and "/" + wanted.strip("/").split("/")[0] in mounts
+    wanted = ("/" if mounted else "") + wanted.strip("/")
+    if wanted in ("", "/"):
         return "Give a file's path."
     if wanted in seen.files:
         return seen.files[wanted]
     inside = [path for path in seen.files if path.startswith(wanted + "/")]
     if inside:
         return f"{wanted} is a folder. It holds: {', '.join(sorted(inside)[:30])}."
-    ending = [path for path in seen.files if path.endswith("/" + wanted)]
+    if not mounted and "/" + wanted in seen.files and wanted.split("/")[0] in [at[1:] for at in mounts]:
+        return seen.files["/" + wanted]
+    ending = [
+        path for path in seen.files if path.endswith("/" + wanted) and not (path.startswith("/") or mounted)
+    ]
     if len(ending) == 1:
         return seen.files[ending[0]]
     if ending:
         return f"More than one file is called that: {', '.join(sorted(ending))}. Give the whole path."
-    some = sorted(seen.files)[:30]
+    if mounted:
+        at = "/" + wanted.strip("/").split("/")[0]
+        held = sorted(path for path in seen.files if path.startswith(at + "/"))
+        return f"There is no file {wanted}." + (
+            f" {at} holds: {', '.join(held[:30])}{'…' if len(held) > 30 else ''}."
+            if held
+            else f" {at} is empty."
+        )
+    own = sorted(path for path in seen.files if not path.startswith("/"))
+    some = own[:30]
     return (
         f"There is no file {wanted} in the workspace, {seen.as_of}."
-        + (f" Its files: {', '.join(some)}{'…' if len(seen.files) > 30 else ''}." if some else "")
+        + (f" Its files: {', '.join(some)}{'…' if len(own) > 30 else ''}." if some else "")
     )
 
 

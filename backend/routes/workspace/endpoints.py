@@ -87,6 +87,17 @@ def tutor_settings_for(forced: str | None = None) -> TutorSettings:
     return _running(TUTOR.model)
 
 
+def _work_only(workspace: Workspace) -> None:
+    """Refuse (400) to share, join or make read-only anything but a
+    person's work. Course, activity and tutor files are opened by course role
+    (`routes/filesystems.py`), never by a share."""
+    if workspace.kind != "work":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"A {workspace.kind} workspace is opened by course role, not shared or joined.",
+        )
+
+
 class GetWorkspace:
     class Request(BaseModel):
         workspace_id: str
@@ -137,6 +148,7 @@ async def get_workspace(
         )
         .where(Workspace.id == decode_uuid(request.workspace_id))
         .where(WorkspaceSubscription.user_id == user_id)
+        .where(Workspace.kind == "work")
     )
 
     result = await db_session.exec(query)
@@ -149,6 +161,7 @@ async def get_workspace(
         )
 
     workspace, subscription_id = tuple
+    assert workspace.course_event_id is not None and workspace.user_id is not None
 
     peer_to_peer = await CourseEvent.Supports_Peer_to_Peer(
         db_session, workspace.course_event_id
@@ -295,6 +308,9 @@ async def subscribe_to_workspace(
             detail="Workspace or owner not found.",
         )
 
+    _work_only(result)
+    assert result.course_event_id is not None and result.user_id is not None
+
     if result.user_id == user_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -382,6 +398,7 @@ async def share_workspace(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found."
         )
+    _work_only(workspace)
     if workspace.owner_id != user_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -557,6 +574,7 @@ async def _default_workspace(
         db_session.exec(
             select(Workspace.id)
             .join(User, onclause=Workspace.MatchToUser())
+            .where(Workspace.kind == "work")
             .where(Workspace.course_event_id == course_event_id)
             .where(User.id == user_id)
         ),
@@ -730,6 +748,7 @@ async def get_course_event_default_for_owner(
             select(Workspace.id, User.email)
             .join(User, Workspace.MatchToUser())
             .join(CourseEvent, Workspace.MatchToCourseEvent())
+            .where(Workspace.kind == "work")
             .where(User.id == owner_id)
             .where(CourseEvent.id == course_event_id)
         )
@@ -783,6 +802,7 @@ async def set_workspace_readonly(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found."
         )
+    _work_only(workspace)
     if workspace.owner_id != user_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

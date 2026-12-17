@@ -3,13 +3,14 @@
   One tool the tutor used, as it appears in the conversation.
 
   - `show_graph`: a live Desmos graph, with "Add to board".
-  - `run_python`: the figures it drew, with "Add to board", and the code
-    folded away underneath.
+  - `run_python`, `run_file`: the figures it drew, with "Add to board", and
+    the code (or, for one of its own files, what it printed) folded away
+    underneath.
   - `propose_edit`, `create_file`: a card with the change, and Apply (or
     Create) and Dismiss. See `ProposedChange.svelte`.
   - `show_lines`: which lines it pointed at; clicking shows them again.
-  - any other tool -- the board's, the document's, the workspace's reads: a
-    short line saying what it did.
+  - any other tool -- the board's, the document's, the workspace's reads,
+    its writes in its own folders: a short line saying what it did.
 
   "Add to board" shows only while a board is open.
 -->
@@ -144,6 +145,23 @@
     read_file: "Reading a file…",
     search_files: "Searching your files…",
     read_run_output: "Reading what your program printed…",
+    write_file: "Writing a file…",
+    edit_file: "Changing a file…",
+    delete_file: "Deleting a file…",
+    run_file: "Running one of its files…",
+  };
+
+  /** What a write in one of the other folders did, in a few words. */
+  const wrote = (name: string, input: Record<string, any>): string | undefined => {
+    const path = input.path ?? "a file";
+    switch (name) {
+      case "write_file":
+        return `Wrote ${path}`;
+      case "edit_file":
+        return `Changed ${path}`;
+      case "delete_file":
+        return `Deleted ${path}`;
+    }
   };
 
   /** What a workspace read did, in a few words, from what it was asked. */
@@ -199,10 +217,12 @@
       {/if}
     </div>
   </figure>
-{:else if part.name === "run_python"}
-  <div class="my-2 w-full shrink-0 rounded-md border" data-region="tool-python">
+{:else if part.name === "run_python" || part.name === "run_file"}
+  <div class="my-2 w-full shrink-0 rounded-md border" data-region="tool-python" data-tool={part.name}>
     {#if !part.result}
-      <p class="text-muted-foreground p-2 text-xs">{doing.run_python}</p>
+      <p class="text-muted-foreground p-2 text-xs">{doing[part.name]}</p>
+    {:else if part.name === "run_file"}
+      <p class="text-muted-foreground border-b px-2 py-1 text-xs">Ran {part.input?.path ?? "a file"}</p>
     {/if}
     {#each figures as digest (digest)}
       <figure class="border-b last:border-b-0">
@@ -233,8 +253,12 @@
       <p class="text-muted-foreground px-2 pb-1 text-xs">Added to {added.split("/").at(-1)}</p>
     {/if}
     <details class="border-t px-2 py-1 text-xs">
-      <summary class="text-muted-foreground cursor-pointer select-none">Show code</summary>
-      <pre class="bg-muted mt-1 overflow-x-auto rounded p-2 text-[11px] leading-snug"><code>{part.input.code}</code></pre>
+      <summary class="text-muted-foreground cursor-pointer select-none">
+        {part.name === "run_file" ? "Show what it printed" : "Show code"}
+      </summary>
+      {#if part.name === "run_python"}
+        <pre class="bg-muted mt-1 overflow-x-auto rounded p-2 text-[11px] leading-snug"><code>{part.input.code}</code></pre>
+      {/if}
       {#if part.result?.text}
         <pre class="mt-1 overflow-x-auto p-1 text-[11px] whitespace-pre-wrap">{part.result.text.replace(/Figures \(shown[\s\S]*$/, "")}</pre>
       {/if}
@@ -262,18 +286,19 @@
   </p>
 {:else}
   {@const reading = read(part.name, part.input ?? {})}
+  {@const writing = wrote(part.name, part.input ?? {})}
   <p
     class="text-muted-foreground my-1 flex items-center gap-1.5 text-xs"
-    data-region={reading ? "tool-read" : "tool-board"}
+    data-region={reading ? "tool-read" : writing ? "tool-write" : "tool-board"}
     data-tool={part.name}
   >
     <span aria-hidden="true">{reading ? "⌕" : "✎"}</span>
     {#if !part.result}
       {doing[part.name] ?? `Using ${part.name}…`}
     {:else if part.result.ok}
-      {reading ?? said[part.name] ?? part.name}{#if part.name === "edit_document" && part.input?.why}: {part.input.why}{/if}
+      {reading ?? writing ?? said[part.name] ?? part.name}{#if part.name === "edit_document" && part.input?.why}: {part.input.why}{/if}
     {:else}
-      <span class="text-destructive">{reading ?? said[part.name] ?? part.name}: {part.result.text}</span>
+      <span class="text-destructive">{reading ?? writing ?? said[part.name] ?? part.name}: {part.result.text}</span>
     {/if}
   </p>
 {/if}

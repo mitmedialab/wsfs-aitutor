@@ -386,6 +386,28 @@ node e2e/browser/tutor-code.mjs
 MODEL=gpt-5.6-terra node e2e/browser/tutor-code.mjs   # any offered model, without restarting the backend
 ```
 
+`browser/filesystems.mjs` is the file systems beside a person's work, for
+real (see `FILESYSTEMS.md`). Staff write the course's files; a student reads
+them and the server refuses them a write. The student opens their tutor's
+notes in a second tab, then asks in their work a question only the course
+README answers and asks for a note: the answer has it, the tutor writes
+`/tutor/notes.md` (dated today), and the notes tab shows it appear without a
+reload. Asked to check a claim, the tutor writes `/tutor/check.py`, which
+imports the student's file, and runs it with `run_file`; it printed the
+right thing and the student's file is unchanged. Last, the Files menu leads
+from the work to the notes. Safe to run again: the course's README is
+written once.
+
+`browser/run-file.mjs` checks `run_file`'s kernel with no model: imports of
+the student's files and the tutor's own, a second run in the same page, a
+file one run writes gone in the next, a shadowed file, an error, and
+`__main__`. It imports the app's source through the vite dev server.
+
+```bash
+node e2e/browser/filesystems.mjs
+node e2e/browser/run-file.mjs
+```
+
 `MODEL=` works for every script built on `collab.mjs`'s `session`: each
 workspace is asked for with `?model=`, which the backend honours for any
 model it offers (and refuses, rather than swaps, for one it doesn't).

@@ -18,6 +18,7 @@ import type { DocEdit } from "../json/document";
 import { Kernel, type Contents } from "../kernels/python";
 import type { Workspace } from "../wsfs/";
 import { CODE_TOOLS, carryOutOnCode, code } from "./code.svelte";
+import { filesForRun, scratch, type RunFile } from "./scratch";
 
 /** What a tool did, as it goes back to the server and on to the model. */
 export type ToolAnswer = {
@@ -44,40 +45,35 @@ const bytesOf = (url: string) => {
 };
 
 /**
- * ITS OWN KERNEL, with an empty filesystem: the tutor's code must never be
- * able to read or change the student's files, which is exactly what the
- * workspace's kernels are mounted on. Made the first time it is needed and
- * kept, so the second figure does not wait for Pyodide again.
+ * ITS OWN KERNEL, never mounted on the student's workspace: the tutor's code
+ * must never be able to change the student's files, which is exactly what
+ * the workspace's kernels are mounted on. Its filesystem is an empty folder
+ * in memory. Made the first time `run_python` needs it and kept, so the
+ * second figure does not wait for Pyodide again.
  */
 let kernel: Kernel | undefined;
 const tutorKernel = () =>
-  (kernel ??= new Kernel(Kernel.Environment({ fs: Kernel.ReadWriteFileSystem(scratch()) })));
+  (kernel ??= new Kernel(Kernel.Environment({ fs: Kernel.ReadWriteFileSystem(scratch(new Map())) })));
 
 /**
- * A filesystem that is only the tutor's: one folder, in memory, gone with the
- * page. Real enough for the kernel's own setup (which writes a file into its
- * root) and for code that saves a figure to disk; nothing to do with the
- * student's files.
+ * A KERNEL FOR ONE RUN, over `files`, gone when the run is: `run_file`'s.
+ *
+ * NOT THE KEPT ONE REFILLED. The kernel's filesystem layer keeps a node for
+ * every path it has seen, so files swapped underneath it between runs are
+ * found where they no longer are -- a run's own `__init__.py`, written into
+ * the top folder, fails the next run with "no such file". A fresh kernel
+ * costs Pyodide's start, a few seconds, and makes "nothing a run does is
+ * kept" true by construction.
  */
-function scratch() {
-  const files = new Map<string, Contents>();
-  const sized = (held: Contents) =>
-    typeof held === "string" ? new TextEncoder().encode(held).byteLength : held.byteLength;
-  const top = (path: string) => path === "" || path === "/" || path === ".";
-  return {
-    get: (path: string) => (top(path) ? { directory: true as const } : files.get(path)),
-    listDirectory: (path: string) => (top(path) ? [...files.keys()] : undefined),
-    stat: (path: string) => {
-      if (top(path)) return { size: 0, directory: true };
-      const held = files.get(path);
-      return held === undefined ? undefined : { size: sized(held), directory: false };
-    },
-    put: (path: string, value: Contents | null) => {
-      if (value !== null) files.set(path, value);
-    },
-    delete: (path: string) => void files.delete(path),
-  };
-}
+const runOnce = async <T>(files: Map<string, Contents>, work: (kernel: Kernel) => Promise<T>) => {
+  const once = new Kernel(Kernel.Environment({ fs: Kernel.ReadWriteFileSystem(scratch(files)) }));
+  try {
+    return await work(once);
+  } finally {
+    once.dispose();
+  }
+};
+
 
 const RUN_LIMIT_MS = 90_000;
 
@@ -95,11 +91,24 @@ export type Ran = {
  * Run the tutor's Python and keep its figures.
  *
  * In a kernel of the tutor's own, which cannot see the student's files.
+ * For `run_file`, a kernel made for the one run, over a copy of them that is
+ * thrown away with it (`runOnce`).
  * Interrupted after 90 seconds. Each figure is stored in the workspace's
  * assets before this resolves.
  */
-export async function runPython(workspace: Workspace, code: string): Promise<Ran> {
-  const job = tutorKernel().run({ code, path: "tutor.py" });
+export async function runPython(
+  workspace: Workspace,
+  code: string,
+  /** For `run_file`: where `code` is, and every file to run it among. */
+  among?: { path: string; files: Map<string, Contents> },
+): Promise<Ran> {
+  if (among)
+    return runOnce(among.files, (once) => ranIn(once, workspace, code, among.path));
+  return ranIn(tutorKernel(), workspace, code, "tutor.py");
+}
+
+async function ranIn(kernel: Kernel, workspace: Workspace, code: string, path: string): Promise<Ran> {
+  const job = kernel.run({ code, path });
   const timer = setTimeout(() => job.interrupt(), RUN_LIMIT_MS);
   let outputs;
   try {
@@ -159,11 +168,24 @@ export async function carryOut(
   try {
     if (CODE_TOOLS.has(name)) return await carryOutOnCode(code.current, name, input);
 
-    if (name === "run_python") {
-      const ran = await runPython(workspace, String(input.code ?? ""));
+    if (name === "run_python" || name === "run_file") {
+      const run = input as RunFile;
+      const laid = name === "run_file" ? filesForRun(run) : undefined;
+      const source = laid?.files.get(String(run.file));
+      if (laid && typeof source !== "string")
+        return failed(`${run.path} was not sent with the call, so it could not run.`);
+      const ran = laid
+        ? await runPython(workspace, source as string, { path: String(run.file), files: laid.files })
+        : await runPython(workspace, String(input.code ?? ""));
       const lines = [
         ran.printed ? `Printed:\n${ran.printed.slice(0, 8_000)}` : "Printed nothing.",
         ran.error ? `Error: ${ran.error}` : "",
+        laid?.shadowed.length
+          ? `Your own file took the place of the student's of the same name: ${laid.shadowed.join(", ")}`
+          : "",
+        run.left_out?.length
+          ? `Too large to send, so not there to import or open: ${run.left_out.join(", ")}`
+          : "",
         ran.figures.length
           ? `Figures (shown to the student; add one to the board with add_to_board kind "image"): ${ran.figures
               .map((f, i) => `figure ${i + 1} id=${f.digest}`)

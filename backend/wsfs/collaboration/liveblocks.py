@@ -18,6 +18,10 @@ import httpx
 API = "https://api.liveblocks.io"
 
 
+READ_ONLY = ["room:read", "room:presence:write"]
+"""Liveblocks' `READ_ACCESS`: see the room and who is in it, change nothing."""
+
+
 @final
 class Liveblocks:
     """An `ICollaboration` over Liveblocks' REST API, in plain HTTP.
@@ -96,15 +100,18 @@ class Liveblocks:
             headers={"content-type": "application/octet-stream"},
         )
 
-    async def token(self, user: str, room: str) -> str:
+    async def token(self, user: str, room: str, *, writable: bool = True) -> str:
         """A token for one person in one room, for the browser's provider.
 
-        Write access to that room only. Who may have one is the caller's
-        decision (`routes/collaboration.py`)."""
+        That room only: write access, or with `writable=False` read access
+        and presence (Liveblocks' own read-only set), so the room refuses the
+        browser's changes. Who may have which is the caller's decision
+        (`routes/collaboration.py`)."""
+        permissions = ["*:write"] if writable else READ_ONLY
         answer = await self._asked(
             "POST",
             "/v2/authorize-user",
-            json={"userId": user, "userInfo": {}, "permissions": {room: ["*:write"]}},
+            json={"userId": user, "userInfo": {}, "permissions": {room: permissions}},
         )
         if answer.status_code != 200:
             raise RuntimeError(f"liveblocks token: {answer.status_code} {answer.text}")

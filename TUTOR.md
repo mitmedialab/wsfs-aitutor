@@ -24,9 +24,13 @@ cache.
 | `show_lines(path, start_line, end_line)` | browser | opens the file and highlights the lines on the student's screen |
 | `propose_edit(path, find, replace, why)` | browser | a card with the change and Apply and Dismiss buttons |
 | `create_file(path, content, why)` | browser | a card with the new file and Create and Dismiss buttons |
+| `write_file(path, content)` | server | writes a file in `/tutor` or `/memory` |
+| `edit_file(path, old_text, new_text)` | server | changes text that is in a `/tutor` or `/memory` file exactly once |
+| `delete_file(path)` | server | deletes a file or folder from `/tutor` or `/memory` |
+| `run_file(path)` | browser | runs a Python file from `/tutor` in the tutor's own kernel, among a copy of the student's files |
 
-The server tools are in `backend/llms/tutor/code_tutor.py`. The browser tools
-are in `frontend/src/lib/tutor/code.svelte.ts`. The card is
+The reads are in `backend/llms/tutor/code_tutor.py`. The browser tools are in
+`frontend/src/lib/tutor/code.svelte.ts`. The card is
 `ProposedChange.svelte`, and the workspace does the changing
 (`codeHands`, in `frontend/src/lib/workspace/handles.ts`).
 
@@ -51,9 +55,18 @@ never to rewrite a whole file or solution (`WORKSPACE_SYSTEM`).
 
 **Read-only.** A read-only workspace (`readonly_filesystem`), a file an add-on
 keeps read-only, or an activity whose side panel owns the files: the browser
-tools refuse to propose there, and Apply refuses too. This is enforced in the
-browser only, as it is for the student's own typing. The server does not
-refuse writes to a read-only workspace.
+tools refuse to propose there, and Apply refuses too. The server also
+refuses every write to a workspace the person may only read
+([FILESYSTEMS.md](FILESYSTEMS.md)). A file an add-on keeps read-only, and a
+side panel's files, are enforced in the browser only, as they are for the
+student's own typing.
+
+**The tutor's own folders.** Beside the workspace, a question may have
+`/course`, `/activity`, `/tutor` and `/memory`: the course's and the
+activity's files from staff, and the tutor's own files and notes about the
+asker. The reads read them by their whole path. The tutor writes only
+`/tutor` and `/memory`, and runs its own Python files from `/tutor`. The
+student can read all of it. See [FILESYSTEMS.md](FILESYSTEMS.md).
 
 **A tool that fails** on the server is told to the model as a failure, and the
 answer goes on without it (`_carried_out` in `tutor.py`).
@@ -88,7 +101,8 @@ its tools, and answers "can you fix it?" with "I can't directly modify
 files". Gemini offers no `off` because its API has none.
 
 Tests: `backend/llms/tutor/__tests__/workspace_tools.py` (the reads),
-`tool_rounds.py` (the loop, against every provider's fake), `replayed.py`
+`folders.py` (the tutor's own folders), `tool_rounds.py` (the loop, against
+every provider's fake, and a browser call the server prepares), `replayed.py`
 (earlier answers, and how each provider is given them), `offers.py`, the
 tests at the bottom of `code.svelte.ts` and `ProposedChange.svelte`, and,
 with a real model, `e2e/browser/tutor-code.mjs` and `tutor-documents.mjs`

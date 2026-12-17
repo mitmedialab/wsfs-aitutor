@@ -8,6 +8,20 @@ import { request } from "$lib/api";
 import type { Workspace } from "$lib/client";
 
 /**
+ * The file systems that are not somebody's work, by the name a link gives
+ * them (`&files=`): the course's and the activity's own files, the tutor's
+ * notes beside the work, and what every tutor keeps across the course. See
+ * `backend/routes/filesystems.py`.
+ */
+export const FILES = ["activity", "course", "tutor", "memory"] as const;
+
+export type Files = (typeof FILES)[number];
+
+/** A link's `files`, if it names one of `FILES`; anything else is no files. */
+export const filesNamed = (value: string | null | undefined): Files | undefined =>
+  FILES.find((kind) => kind === value);
+
+/**
  * A link to one workspace.
  *
  * `user` is the OWNER's encoded id, and leaving it off is what makes the link
@@ -15,17 +29,24 @@ import type { Workspace } from "$lib/client";
  * the same rule the Share button is shown by. So a subscription to a
  * workspace you happen to own drops it too, rather than sending you the long
  * way round to your own files.
+ *
+ * `files` makes it a link to the activity's file systems instead of its
+ * work: the activity's or the course's own files, or the tutor's notes on
+ * `user` (on you, without one).
  */
 export const workspaceUrl = ({
   activity,
   user,
+  files,
 }: {
   activity: string;
   user?: string;
+  files?: Files;
 }): string => {
   const url = new URL("/app/", window.location.origin);
   url.searchParams.set("activity", activity);
   if (user) url.searchParams.set("user", user);
+  if (files) url.searchParams.set("files", files);
   return `${url.pathname}${url.search}`;
 };
 
@@ -59,7 +80,7 @@ export const setWorkspaceReadonly = (workspaceId: string, readonly: boolean) =>
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build.
-import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 
 declare namespace workspaceUrl {
   /** a link is built from the activity and the owner */
@@ -81,5 +102,25 @@ declare namespace workspaceUrl {
     Invoke<typeof workspaceUrl, [{ activity: "lab 2"; user: "" }]>,
     "=",
     "/app/?activity=lab+2"
+  >;
+
+  /** files of an activity, and the tutor's notes on somebody, are links too */
+  export type Files = Expect<
+    Invoke<typeof workspaceUrl, [{ activity: "lab-2"; user: "ENCODED"; files: "tutor" }]>,
+    "=",
+    "/app/?activity=lab-2&user=ENCODED&files=tutor"
+  >;
+}
+
+declare namespace filesNamed {
+  export type Named = Table<
+    typeof filesNamed,
+    [
+      [["course"], "course"],
+      [["memory"], "memory"],
+      [["work"], undefined],
+      [[null], undefined],
+      [[""], undefined],
+    ]
   >;
 }

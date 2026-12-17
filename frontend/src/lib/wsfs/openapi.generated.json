@@ -8,6 +8,7 @@
     "/wsfs/workspaces/{workspace_id}/initialize": {
       "post": {
         "summary": "Initialize",
+        "description": "A reader is answered like anybody else: their queued changes come\nback refused (`Refusal.READ_ONLY`), their snapshots are recorded.",
         "operationId": "initialize_wsfs_workspaces__workspace_id__initialize_post",
         "parameters": [
           {
@@ -58,6 +59,7 @@
     "/wsfs/workspaces/{workspace_id}/transactions": {
       "post": {
         "summary": "Transact",
+        "description": "A change from somebody who may only read is refused, 409 with\n`Refusal.READ_ONLY`, as a change the workspace can't take is.",
         "operationId": "transact_wsfs_workspaces__workspace_id__transactions_post",
         "parameters": [
           {

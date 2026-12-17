@@ -1,0 +1,189 @@
+"""Every file system somebody may reach, and what they may do in it.
+
+A workspace is a file system that belongs to something (`WorkspaceKind`):
+one person's work in an activity, a course, an activity, the tutor's own
+files beside one person's conversation, or the notes every tutor of one
+person keeps across a course. This module answers two questions about them,
+and nothing else answers either:
+
+- `access`: may this person read this file system, write it, or neither?
+- `find` and `made`: which workspace is the one of this kind for this scope?
+
+WHO MAY DO WHAT, by kind (`access`):
+
+| kind | writes | reads |
+| --- | --- | --- |
+| `work` | its owner, and whoever joined it | joined, when the owner made it read-only for others |
+| `course` | course staff | everyone enrolled in the course |
+| `activity` | course staff | everyone who may open the activity |
+| `tutor` | course staff; the tutor, for its person | the person it is for |
+| `memory` | course staff; the tutor, for its person | the person it is for |
+
+"Course staff" is `roles.may_administer_course`: the course's assistants and
+instructors, and platform admins. The tutor is not a caller here: it writes
+in-process on behalf of the person asking, and only ever into that person's
+own `tutor` and `memory` workspaces (`llms/tutor/mounts.py`).
+
+EVERYBODY READS WHAT THEIR TUTOR READS. A person can get their tutor to
+repeat anything it can read, so hiding a file from the person while showing
+it to their tutor would hide nothing. That is why a student may read the
+course's and the activity's files, and the notes kept about them: course
+files are no place for an answer key, and the notes are open to the person
+they are about.
+
+NOTHING IS CACHED. Every answer is read from the database, so a role changed,
+an activity's date passing, or a workspace made read-only holds from the next
+request.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from fastapi import HTTPException
+from sqlalchemy import text
+from sqlalchemy.dialects.postgresql import insert
+from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from database.models.course import Course
+from database.models.course_event import CourseEvent
+from database.models.workspace import SCOPES, Workspace, WorkspaceKind
+from database.models.workspace_subscription import WorkspaceSubscription
+from database.sqlmodel_utils.associations import ID, get_id
+from routes import roles
+
+Access = Literal["read", "write"]
+"""What somebody may do in a file system: read it, or read and write it."""
+
+NAMES: dict[WorkspaceKind, str] = {
+    "work": "Work",
+    "course": "Course files",
+    "activity": "Activity files",
+    "tutor": "Tutor's notes",
+    "memory": "Tutor's memory",
+}
+"""The name a workspace of each kind is made with, shown in its header."""
+
+
+async def access(session: AsyncSession, user_id: ID, workspace_id: ID) -> Access | None:
+    """What `user_id` may do in this workspace: `write`, `read`, or None for
+    nothing at all (which is also the answer for a workspace that doesn't
+    exist, so the two can't be told apart)."""
+    workspace = (
+        await session.exec(select(Workspace).where(Workspace.id == workspace_id))
+    ).one_or_none()
+    if workspace is None:
+        return None
+    return await access_to(session, user_id, workspace)
+
+
+async def access_to(session: AsyncSession, user_id: ID, workspace: Workspace) -> Access | None:
+    """`access`, for a workspace already read."""
+    kind = workspace.kind
+    if kind == "work":
+        joined = (
+            await session.exec(
+                select(WorkspaceSubscription.id)
+                .where(WorkspaceSubscription.workspace_id == workspace.id)
+                .where(WorkspaceSubscription.user_id == user_id)
+            )
+        ).first()
+        if joined is None:
+            return None
+        if workspace.user_id != user_id and workspace.force_readonly_for_others:
+            return "read"
+        return "write"
+
+    course_id = await course_of(session, workspace)
+    if course_id is None:
+        return None
+    if await roles.may_administer_course(session, user_id, course_id):
+        return "write"
+
+    if kind == "course":
+        enrolled = await roles.role_in_course(session, user_id, course_id)
+        return "read" if enrolled is not None else None
+    if kind == "activity":
+        assert workspace.course_event_id is not None
+        try:
+            await roles.require_may_open(session, user_id, workspace.course_event_id)
+        except HTTPException:
+            return None
+        return "read"
+    # `tutor` and `memory`: the person they are for, and nobody else.
+    return "read" if workspace.user_id == user_id else None
+
+
+async def course_of(session: AsyncSession, workspace: Workspace) -> ID | None:
+    """The course a workspace of any kind belongs to; None if what it
+    belongs to has gone."""
+    if workspace.course_id is not None:
+        return workspace.course_id
+    if workspace.course_event_id is not None:
+        return await roles.course_of_event(session, workspace.course_event_id)
+    if workspace.for_workspace_id is not None:
+        beside = (
+            await session.exec(select(Workspace).where(Workspace.id == workspace.for_workspace_id))
+        ).one_or_none()
+        return None if beside is None else await course_of(session, beside)
+    return None
+
+
+def _scope(kind: WorkspaceKind, given: dict[str, ID]) -> dict[str, ID]:
+    """The scope columns a kind needs, all of them and nothing else, or
+    `ValueError`."""
+    wanted = SCOPES[kind]
+    if set(given) != wanted:
+        raise ValueError(f"a {kind} workspace is found by {sorted(wanted)}, not {sorted(given)}")
+    return given
+
+
+async def find(session: AsyncSession, kind: WorkspaceKind, **scope: ID) -> ID | None:
+    """The workspace of this kind for this scope, if it has been made.
+
+    Not for `work`, which has no rule of one per scope: a person's workspace
+    in an activity is found by `/workspace/default`."""
+    if kind == "work":
+        raise ValueError("a work workspace is found by /workspace/default")
+    query = select(Workspace.id).where(Workspace.kind == kind)
+    for column, value in _scope(kind, scope).items():
+        query = query.where(getattr(Workspace, column) == value)
+    return (await session.exec(query)).one_or_none()
+
+
+async def made(session: AsyncSession, kind: WorkspaceKind, **scope: ID) -> ID:
+    """The workspace of this kind for this scope, made first if need be.
+
+    Two callers that both find none both make it, and both get the same one:
+    the insert does nothing on the kind's unique index, and the second read
+    finds the first's. Commits. Does not check that anybody may have it; the
+    caller has done that."""
+    found = await find(session, kind, **scope)
+    if found is not None:
+        return found
+    columns = _scope(kind, scope)
+    await session.exec(
+        insert(Workspace)
+        .values(id=get_id(), kind=kind, name=NAMES[kind], **columns)
+        .on_conflict_do_nothing(
+            index_elements=sorted(columns),
+            index_where=text(f"kind = '{kind}'"),
+        )
+    )
+    await session.commit()
+    found = await find(session, kind, **scope)
+    assert found is not None, f"no {kind} workspace after making one"
+    return found
+
+
+async def course_named(session: AsyncSession, course_id: ID) -> str | None:
+    """A course's name; None for no such course."""
+    return (await session.exec(select(Course.name).where(Course.id == course_id))).one_or_none()
+
+
+async def event_named(session: AsyncSession, course_event_id: ID) -> str | None:
+    """An activity's name; None for no such activity."""
+    return (
+        await session.exec(select(CourseEvent.name).where(CourseEvent.id == course_event_id))
+    ).one_or_none()
