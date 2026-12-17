@@ -117,10 +117,9 @@ one kind of help, listed by what it is for: read it when that is what you are \
 doing.
 - /tutor is yours, beside this student's work in this activity. Keep your notes \
 on how their work is going in /tutor/notes.md. Try things out there too: \
-write a Python file and run it with run_file, in your own kernel in the \
-student's browser, where their files (as they were when they asked) can be \
-imported by name -- `from main import average`. Nothing you run can change \
-their files.
+write a Python file and run it with run_file, in a kernel of your own in the \
+student's browser, beside a copy of their files (as they were when they \
+asked) -- `from main import average`. Nothing you run can change their files.
 - /memory is shared with every other tutor this student has in the course: \
 what holds beyond this activity, in /memory/README.md.
 
@@ -193,10 +192,13 @@ TOOLS: list[Tool] = [
     Tool(
         name="run_file",
         description=(
-            "Run a Python file from /tutor in your own kernel in the student's browser (Pyodide: "
+            "Run a Python file from /tutor in a kernel of your own in the student's browser (Pyodide: "
             "numpy, sympy, matplotlib available), and get back what it printed, whether it raised, "
-            "and any figures. The student's files, as they were when they asked, can be imported by "
-            "name; nothing it does changes them or /tutor. Stopped after 90 seconds."
+            "and any figures. It runs as if dropped into the student's workspace, beside a copy of "
+            "their files as they were when they asked: it imports theirs and your other /tutor files "
+            "by name, and one of yours with the same name as theirs is used instead. Nothing it does "
+            "changes their files or /tutor. Stopped after 90 seconds. Tell the student only what it "
+            "actually printed: if it failed, say so."
         ),
         input_schema={
             "type": "object",
@@ -377,7 +379,8 @@ class Desk:
         texts, left_out = await self._texts([(mine, True), (own.files, False)])
         return {
             "input": {
-                "path": path[len(tutor.at) + 1 :],
+                "path": path,
+                "file": path[len(tutor.at) + 1 :],
                 "files": texts[0],
                 "workspace": texts[1],
                 "left_out": left_out,
@@ -431,7 +434,7 @@ def _refused(text: str) -> dict[str, Any]:
 async def listing(looking: code_tutor.Looking, mounts: list[Mount]) -> str:
     """Every folder and its files, for the question: the READMEs and the
     tutor's notes written out while they fit, everything else by what it says
-    it is (`described`)."""
+    it is (`described`). Headed by the day it was asked, for dating notes."""
     elsewhere = await looking.elsewhere()
     texts: dict[str, str] = {}
     for path, file in elsewhere.items():
@@ -453,7 +456,10 @@ async def listing(looking: code_tutor.Looking, mounts: list[Mount]) -> str:
             written.add(path)
             left -= len(texts[path])
 
-    lines = ["[Your other folders, as this question was asked.]"]
+    # THE DATE, because notes are dated and a model doesn't know today's: one
+    # asked to date a note, and not told the date, makes one up.
+    on = f" on {looking.asked:%Y-%m-%d}" if looking.asked is not None else ""
+    lines = [f"[Your other folders, as this question was asked{on}.]"]
     for mount in mounts:
         inside = sorted(path for path in elsewhere if path.startswith(mount.at + "/"))
         lines.append(f"{mount.at} -- {mount.about}" + ("" if inside else ": empty"))

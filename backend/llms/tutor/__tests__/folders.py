@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
@@ -280,7 +281,8 @@ async def test_a_run_is_sent_the_tutors_files_and_a_copy_of_the_students(test_se
     prepared = await desk.prepare_run({"path": "/tutor/check.py"})
     assert prepared == {
         "input": {
-            "path": "check.py",
+            "path": "/tutor/check.py",
+            "file": "check.py",
             "files": {"check.py": check, "helpers.py": "cases = [[1, 2], [3]]\n"},
             "workspace": {"main.py": MAIN},
             "left_out": [],
@@ -313,6 +315,9 @@ async def test_the_listing_writes_out_the_readmes_and_notes_and_describes_the_re
 
     listed = await mounts.listing(looking, looking.mounted)  # pyright: ignore[reportArgumentType]
     assert listed.splitlines()[0] == "[Your other folders, as this question was asked.]"
+    looking.asked = datetime(2026, 12, 17, 9, 30, tzinfo=timezone.utc)
+    dated = await mounts.listing(looking, looking.mounted)  # pyright: ignore[reportArgumentType]
+    assert dated.splitlines()[0] == "[Your other folders, as this question was asked on 2026-12-17.]"
     assert "    | Be kind, be curious. Office hours are on Tuesdays." in listed
     assert "  skills/hints/SKILL.md (" in listed and "-- How to give a hint without giving the answer away." in listed
     assert "  syllabus.md (" in listed and "-- Week 1: lists" in listed
@@ -384,7 +389,7 @@ async def test_a_question_carries_the_folders_and_the_tutors_note_lands(
 
     first = json.dumps(vendor.requests[0])
     assert json.dumps(mounts.FOLDERS_SYSTEM)[1:60] in first
-    assert "[Your other folders, as this question was asked.]" in first
+    assert "[Your other folders, as this question was asked on " in first
     assert "Office hours are on Tuesdays." in first
     assert {tool["name"] for tool in vendor.requests[0]["tools"]} >= {"write_file", "edit_file", "delete_file", "run_file"}
     assert "Wrote /tutor/notes.md" in json.dumps(vendor.requests[1])

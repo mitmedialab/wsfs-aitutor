@@ -117,7 +117,8 @@ for, to follow a `SKILL.md` when doing what it describes, to keep notes in
 `/tutor/notes.md` and `/memory/README.md`, and how to write a note: short,
 dated, "(they said)", "(I saw)" or "(I think)", about learning only, an
 observation and never a rule, readable by the student. The question itself
-carries a listing of the folders:
+carries a listing of the folders, headed by the date, so notes are dated
+correctly:
 
 - the READMEs and the tutor's own `.md` notes are written out whole, while
   they fit in 8,000 characters;
@@ -157,12 +158,15 @@ tutor's own Pyodide kernel, in the student's browser. The server fills in
 the call (`Desk.prepare_run`, through the loop's `prepared` hook in
 `tutor.py`). The browser is sent the tutor's files and a copy of the
 student's text files as this question reads them, up to 1 MB with the
-tutor's first. It is told which files were left out. The kernel's
-filesystem holds the tutor's files at the top and the student's under
-`workspace/` (`frontend/src/lib/tutor/scratch.ts`). The kernel puts every
-folder holding a `.py` file on `sys.path`, so `from main import average`
-works. Nothing a run does is kept: not in the student's files, not in
-`/tutor`. A run is stopped after 90 seconds. What it printed, whether it
+tutor's first. It is told which files were left out. The file runs as if
+dropped into the student's workspace: the kernel holds a copy of their
+files where their own kernel has them, with the tutor's laid over them
+(`frontend/src/lib/tutor/scratch.ts`). So `from main import average`
+works, and so does importing another of the tutor's files. A tutor's file
+with the same path as one of theirs is used instead, and the result says
+so. Each run gets a kernel of its own, disposed afterwards, so nothing a
+run does is kept: not in the student's files, not in `/tutor`, not for
+the next run. A run is stopped after 90 seconds. What it printed, whether it
 raised, and its figures go back to the model, and the figures show in the
 chat with "Add to board". The model's call is recorded as it made it
 (`{path}`), not with the files it was sent.

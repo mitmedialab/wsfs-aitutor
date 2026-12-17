@@ -47,14 +47,32 @@ const bytesOf = (url: string) => {
 /**
  * ITS OWN KERNEL, never mounted on the student's workspace: the tutor's code
  * must never be able to change the student's files, which is exactly what
- * the workspace's kernels are mounted on. Its filesystem is `held`, in
- * memory, refilled before every run. Made the first time it is needed and
- * kept, so the second run does not wait for Pyodide again.
+ * the workspace's kernels are mounted on. Its filesystem is an empty folder
+ * in memory. Made the first time `run_python` needs it and kept, so the
+ * second figure does not wait for Pyodide again.
  */
 let kernel: Kernel | undefined;
-const held = new Map<string, Contents>();
 const tutorKernel = () =>
-  (kernel ??= new Kernel(Kernel.Environment({ fs: Kernel.ReadWriteFileSystem(scratch(held)) })));
+  (kernel ??= new Kernel(Kernel.Environment({ fs: Kernel.ReadWriteFileSystem(scratch(new Map())) })));
+
+/**
+ * A KERNEL FOR ONE RUN, over `files`, gone when the run is: `run_file`'s.
+ *
+ * NOT THE KEPT ONE REFILLED. The kernel's filesystem layer keeps a node for
+ * every path it has seen, so files swapped underneath it between runs are
+ * found where they no longer are -- a run's own `__init__.py`, written into
+ * the top folder, fails the next run with "no such file". A fresh kernel
+ * costs Pyodide's start, a few seconds, and makes "nothing a run does is
+ * kept" true by construction.
+ */
+const runOnce = async <T>(files: Map<string, Contents>, work: (kernel: Kernel) => Promise<T>) => {
+  const once = new Kernel(Kernel.Environment({ fs: Kernel.ReadWriteFileSystem(scratch(files)) }));
+  try {
+    return await work(once);
+  } finally {
+    once.dispose();
+  }
+};
 
 
 const RUN_LIMIT_MS = 90_000;
@@ -72,8 +90,9 @@ export type Ran = {
 /**
  * Run the tutor's Python and keep its figures.
  *
- * In a kernel of the tutor's own, which cannot see the student's files --
- * only, for `run_file`, a copy of them that is thrown away afterwards.
+ * In a kernel of the tutor's own, which cannot see the student's files.
+ * For `run_file`, a kernel made for the one run, over a copy of them that is
+ * thrown away with it (`runOnce`).
  * Interrupted after 90 seconds. Each figure is stored in the workspace's
  * assets before this resolves.
  */
@@ -83,13 +102,13 @@ export async function runPython(
   /** For `run_file`: where `code` is, and every file to run it among. */
   among?: { path: string; files: Map<string, Contents> },
 ): Promise<Ran> {
-  held.clear();
-  for (const [path, contents] of among?.files ?? []) held.set(path, contents);
-  const job = tutorKernel().run({
-    code,
-    path: among?.path ?? "tutor.py",
-    unloadLocalModules: among !== undefined,
-  });
+  if (among)
+    return runOnce(among.files, (once) => ranIn(once, workspace, code, among.path));
+  return ranIn(tutorKernel(), workspace, code, "tutor.py");
+}
+
+async function ranIn(kernel: Kernel, workspace: Workspace, code: string, path: string): Promise<Ran> {
+  const job = kernel.run({ code, path });
   const timer = setTimeout(() => job.interrupt(), RUN_LIMIT_MS);
   let outputs;
   try {
@@ -151,16 +170,19 @@ export async function carryOut(
 
     if (name === "run_python" || name === "run_file") {
       const run = input as RunFile;
-      const files = name === "run_file" ? filesForRun(run) : undefined;
-      const source = files?.get(String(run.path));
-      if (files && typeof source !== "string")
+      const laid = name === "run_file" ? filesForRun(run) : undefined;
+      const source = laid?.files.get(String(run.file));
+      if (laid && typeof source !== "string")
         return failed(`${run.path} was not sent with the call, so it could not run.`);
-      const ran = files
-        ? await runPython(workspace, source as string, { path: String(run.path), files })
+      const ran = laid
+        ? await runPython(workspace, source as string, { path: String(run.file), files: laid.files })
         : await runPython(workspace, String(input.code ?? ""));
       const lines = [
         ran.printed ? `Printed:\n${ran.printed.slice(0, 8_000)}` : "Printed nothing.",
         ran.error ? `Error: ${ran.error}` : "",
+        laid?.shadowed.length
+          ? `Your own file took the place of the student's of the same name: ${laid.shadowed.join(", ")}`
+          : "",
         run.left_out?.length
           ? `Too large to send, so not there to import or open: ${run.left_out.join(", ")}`
           : "",
