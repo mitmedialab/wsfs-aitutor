@@ -37,7 +37,8 @@
 
   /**
    * `iso` on a clock in `zone`, with the zone's abbreviation: "Tue, Jan 5,
-   * 2027, 9:00 AM EST". A zone this browser doesn't know is shown as UTC.
+   * 2027, 9:00 AM EST". A zone this browser doesn't know is shown as UTC;
+   * text that isn't an instant, as it is.
    */
   export const shownAt = (iso: string, zone: string): string => {
     const options: Intl.DateTimeFormatOptions = {
@@ -50,6 +51,7 @@
       timeZoneName: "short",
     };
     const instant = new Date(iso);
+    if (Number.isNaN(instant.getTime())) return iso;
     try {
       return new Intl.DateTimeFormat(undefined, { ...options, timeZone: zone }).format(instant);
     } catch {
@@ -84,8 +86,9 @@
 
   let { local = $bindable(), zone = $bindable(), here = browserZone() }: Props = $props();
 
-  const day = $derived(local.slice(0, 10));
-  const time = $derived(local.slice(11, 16));
+  /** `local`'s two halves; either may be empty while it is being edited. */
+  const day = $derived(local.split("T")[0] ?? "");
+  const time = $derived((local.split("T")[1] ?? "").slice(0, 5));
   const zones = $derived(zonesWith(zone));
 
   /** The server's reading of `local` in `zone`, or why it refused. */
@@ -112,7 +115,7 @@
     const there = shownAt(released_at, time_zone);
     const moved =
       release_local.slice(0, 16) !== local.slice(0, 16)
-        ? ` (${local.slice(11, 16)} doesn't happen that day there: the clocks go forward)`
+        ? ` (${time} doesn't happen that day there: the clocks go forward)`
         : "";
     const open = Date.parse(released_at) <= Date.now() ? " Students may open it now." : "";
     const yours = here === time_zone ? ", your time" : `, ${shownAt(released_at, here)} here`;
@@ -204,7 +207,8 @@
 
 <!--
   Changing the date, the time or the zone changes what is bound, and asks the
-  server again; what it refuses is said in place of the preview.
+  server again; what it refuses is said in place of the preview. Clearing the
+  date leaves the time as it was.
 -->
 {#snippet editsTheWallClockAndZone(
   ReleaseInput: typeof Self,
@@ -215,6 +219,8 @@
   {@const server = h.serve({
     releasePreview: ({ releaseLocal, timeZone }: { releaseLocal: string; timeZone: string }) => {
       if (timeZone === "Asia/Tokyo") throw h.refusal(422, "Unknown time zone 'Asia/Tokyo': give an IANA name.");
+      if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(releaseLocal))
+        throw h.refusal(422, `'${releaseLocal}' is not a date and time.`);
       return { released_at: `${releaseLocal}:00+00:00`, time_zone: timeZone, release_local: releaseLocal };
     },
   })}
@@ -246,6 +252,13 @@
         ["2027-02-01T17:45", "UTC"],
         ["2027-02-01T17:45", "Asia/Tokyo"],
       ]);
+
+      await user.selectOptions(pocket.el.querySelector("select")!, "UTC");
+      field("date").value = "";
+      field("date").dispatchEvent(new Event("input", { bubbles: true }));
+      await h.sleep(10);
+      expect([pocket.local, field("time").value]).toEqual(["T17:45", "17:45"]);
+      expect(preview()).toBe("'T17:45' is not a date and time.");
     } finally {
       server.restore();
     }
