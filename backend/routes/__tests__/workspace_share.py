@@ -113,10 +113,10 @@ async def test_a_classmate_who_joined_is_out_once_peer_to_peer_is_turned_off(
     work = await work_of(test_session, student, event)
     await share(test_client, students, encode_uuid(work.id))
     for header in (classmates, assistants):
-        joined = await test_client.post(
+        join_response = await test_client.post(
             "/workspace/subscribe", headers=header, json={"workspace_id": encode_uuid(work.id)}
         )
-        assert joined.status_code == status.HTTP_200_OK, joined.text
+        assert join_response.status_code == status.HTTP_200_OK, join_response.text
     assert await filesystems.access(test_session, classmate.id, work.id) == "write"
 
     event.peer_to_peer = False
@@ -126,7 +126,7 @@ async def test_a_classmate_who_joined_is_out_once_peer_to_peer_is_turned_off(
     assert await filesystems.access(test_session, classmate.id, work.id) is None
     assert await filesystems.access(test_session, assistant.id, work.id) == "write"
     assert await filesystems.access(test_session, student.id, work.id) == "write"
-    reopened = await test_client.get(
+    reopen_response = await test_client.get(
         "/workspace/", headers=classmates, params={"workspace_id": encode_uuid(work.id)}
     )
-    assert reopened.status_code == status.HTTP_403_FORBIDDEN, reopened.text
+    assert reopen_response.status_code == status.HTTP_403_FORBIDDEN, reopen_response.text

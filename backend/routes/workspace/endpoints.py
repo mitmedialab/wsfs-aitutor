@@ -662,21 +662,21 @@ async def _work_for(
     the second request, let through, finds both. An open that finds its
     workspace, which is every open but the first, takes no lock.
     """
-    found = await filesystems.work_of(db_session, user_id, course_event_id)
-    if found is not None:
-        return found, False
+    existing = await filesystems.work_of(db_session, user_id, course_event_id)
+    if existing is not None:
+        return existing, False
     await one_at_a_time(db_session, "work", user_id, course_event_id)
-    found = await filesystems.work_of(db_session, user_id, course_event_id)
-    if found is not None:
+    existing = await filesystems.work_of(db_session, user_id, course_event_id)
+    if existing is not None:
         await db_session.commit()
-        return found, False
-    made = Workspace(user_id=user_id, course_event_id=course_event_id, name="default")
-    made_id = made.id
-    db_session.add(made)
+        return existing, False
+    workspace = Workspace(user_id=user_id, course_event_id=course_event_id, name="default")
+    workspace_id = workspace.id
+    db_session.add(workspace)
     await db_session.flush()
-    db_session.add(WorkspaceSubscription(user_id=user_id, workspace_id=made_id))
+    db_session.add(WorkspaceSubscription(user_id=user_id, workspace_id=workspace_id))
     await db_session.commit()
-    return made_id, True
+    return workspace_id, True
 
 
 async def _give(

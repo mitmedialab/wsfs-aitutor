@@ -351,7 +351,7 @@ async def test_activities_made_at_once_each_get_their_own_slug_and_name(
     courses = [await a_course(test_session) for _ in range(4)]
     name = f"Week {uuid4().hex[:8]}"
 
-    async def made(course, staff):
+    async def create_named(course, staff):
         return await test_client.post(
             "/admin/course_event/create",
             headers=staff,
@@ -364,25 +364,24 @@ async def test_activities_made_at_once_each_get_their_own_slug_and_name(
             },
         )
 
-    answers = await asyncio.gather(*(made(course, staff) for course, staff, _ in courses))
+    answers = await asyncio.gather(*(create_named(course, staff) for course, staff, _ in courses))
     assert [answer.status_code for answer in answers] == [200] * 4, [answer.text for answer in answers]
     slugs = {answer.json()["slug"] for answer in answers}
     assert len(slugs) == 4
     for answer in answers:
-        held = (
+        slug_rows = (
             await test_session.exec(
                 select(CourseEventSlug.slug).where(
                     CourseEventSlug.course_event_id == decode_uuid(answer.json()["id"])
                 )
             )
         ).all()
-        assert held == [answer.json()["slug"]]
+        assert slug_rows == [answer.json()["slug"]]
 
     course, staff, _ = courses[0]
-    again = await asyncio.gather(*(made(course, staff) for _ in range(3)))
-    assert sorted(answer.status_code for answer in again) == [409, 409, 409]
-    same_name = f"Lab {uuid4().hex[:8]}"
-    name = same_name
+    repeats = await asyncio.gather(*(create_named(course, staff) for _ in range(3)))
+    assert sorted(answer.status_code for answer in repeats) == [409, 409, 409]
+    name = f"Lab {uuid4().hex[:8]}"
     other, others, _ = courses[1]
-    once = await asyncio.gather(*(made(other, others) for _ in range(3)))
-    assert sorted(answer.status_code for answer in once) == [200, 409, 409], [a.text for a in once]
+    one_course = await asyncio.gather(*(create_named(other, others) for _ in range(3)))
+    assert sorted(answer.status_code for answer in one_course) == [200, 409, 409], [a.text for a in one_course]

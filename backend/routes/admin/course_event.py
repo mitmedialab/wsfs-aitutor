@@ -127,10 +127,10 @@ async def assign_slug(db: DBSessionDependency, course_event: CourseEvent) -> str
             break
         n += 1
 
-    made = await CourseEventSlug.Try_Create(
+    slug_row = await CourseEventSlug.Try_Create(
         db, CourseEventSlug(course_event_id=course_event.id, slug=candidate)
     )
-    if made is None:
+    if slug_row is None:
         raise HTTPException(status_code=500, detail=f"The slug {candidate!r} could not be given.")
     return candidate
 

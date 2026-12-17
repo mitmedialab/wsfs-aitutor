@@ -46,25 +46,25 @@ async def test_a_persons_work_is_the_same_one_every_time(test_session: TestSessi
     assert await filesystems.work_of(test_session, student.id, event.id) == works[0]
     assert await filesystems.work_of(test_session, student.id, uuid4()) is None
 
-    opened = await test_client.get(
+    default = await test_client.get(
         "/workspace/default", headers=students, params={"slug_or_course_event_id": activity}
     )
-    assert opened.status_code == status.HTTP_200_OK, opened.text
-    assert (opened.json()["raw_workspace_id"], opened.json()["new"]) == (str(works[0]), False)
+    assert default.status_code == status.HTTP_200_OK, default.text
+    assert (default.json()["raw_workspace_id"], default.json()["new"]) == (str(works[0]), False)
 
     # Staff are shown the same one once it is shared: not a 500 for there
     # being three, and not another of them.
-    shared = await test_client.post(
+    share_response = await test_client.post(
         "/workspace/share", headers=students, json={"workspace_id": encode_uuid(works[0])}
     )
-    assert shared.status_code == status.HTTP_204_NO_CONTENT, shared.text
-    theirs = await test_client.get(
+    assert share_response.status_code == status.HTTP_204_NO_CONTENT, share_response.text
+    owner_view = await test_client.get(
         "/workspace/default/owner",
         headers=instructors,
         params={"owner": encode_uuid(student.id), "slug_or_course_event_id": activity},
     )
-    assert theirs.status_code == status.HTTP_200_OK, theirs.text
-    assert theirs.json()["raw_workspace_id"] == str(works[0])
+    assert owner_view.status_code == status.HTTP_200_OK, owner_view.text
+    assert owner_view.json()["raw_workspace_id"] == str(works[0])
 
     # And so is the tutor's notes' work.
     notes = await test_client.get(
@@ -73,12 +73,12 @@ async def test_a_persons_work_is_the_same_one_every_time(test_session: TestSessi
         params={"kind": "tutor", "activity": activity, "user": encode_uuid(student.id)},
     )
     assert notes.status_code == status.HTTP_200_OK, notes.text
-    beside = (
+    work_id = (
         await test_session.exec(
             select(Workspace.for_workspace_id).where(Workspace.id == decode_uuid(notes.json()["workspace_id"]))
         )
     ).one()
-    assert beside == works[0]
+    assert work_id == works[0]
 
 
 async def test_two_first_opens_at_once_make_one_workspace(test_session: TestSession, test_client: TestClient):
@@ -98,18 +98,18 @@ async def test_two_first_opens_at_once_make_one_workspace(test_session: TestSess
     assert len({answer.json()["raw_workspace_id"] for answer in answers}) == 1
     assert sum(answer.json()["new"] for answer in answers) == 1
 
-    made = (
+    work_ids = (
         await test_session.exec(
             select(Workspace.id).where(Workspace.kind == "work").where(Workspace.user_id == student.id)
         )
     ).all()
-    assert len(made) == 1
-    subscribed = (
+    assert len(work_ids) == 1
+    subscriptions = (
         await test_session.exec(
-            select(WorkspaceSubscription.id).where(col(WorkspaceSubscription.workspace_id) == made[0])
+            select(WorkspaceSubscription.id).where(col(WorkspaceSubscription.workspace_id) == work_ids[0])
         )
     ).all()
-    assert len(subscribed) == 1
+    assert len(subscriptions) == 1
 
 
 async def test_whose_notes_go_with_a_persons_work(test_session: TestSession):
@@ -125,11 +125,11 @@ async def test_whose_notes_go_with_a_persons_work(test_session: TestSession):
         "somebody else": (await someone(test_session))[0],
     }
 
-    whose = {
+    learners = {
         name: await filesystems.learner(test_session, viewer.id, student.id, course.id)
         for name, viewer in viewers.items()
     }
-    assert whose == {
+    assert learners == {
         "the student": student.id,
         "a classmate": viewers["a classmate"].id,
         "its instructor": student.id,
@@ -152,15 +152,15 @@ async def test_the_files_route_opens_the_notes_the_tutor_reads_beside_a_persons_
     outsider, outsiders = await someone(test_session, (course, "student"))
     _, instructors = await someone(test_session, (course, "instructor"))
     work = await work_of(test_session, student, event)
-    shared = await test_client.post("/workspace/share", headers=students, json={"workspace_id": encode_uuid(work.id)})
-    assert shared.status_code == status.HTTP_204_NO_CONTENT, shared.text
-    joined = await test_client.post(
+    share_response = await test_client.post("/workspace/share", headers=students, json={"workspace_id": encode_uuid(work.id)})
+    assert share_response.status_code == status.HTTP_204_NO_CONTENT, share_response.text
+    join_response = await test_client.post(
         "/workspace/subscribe", headers=classmates, json={"workspace_id": encode_uuid(work.id)}
     )
-    assert joined.status_code == status.HTTP_200_OK, joined.text
+    assert join_response.status_code == status.HTTP_200_OK, join_response.text
     activity, owner = encode_uuid(event.id), encode_uuid(student.id)
 
-    async def opened(header, kind: str, **query) -> tuple[int, dict]:
+    async def open_files(header, kind: str, **query) -> tuple[int, dict]:
         response = await test_client.get("/workspace/files", headers=header, params={"kind": kind, **query})
         return response.status_code, response.json()
 
@@ -174,28 +174,28 @@ async def test_the_files_route_opens_the_notes_the_tutor_reads_beside_a_persons_
         ).one()
 
     # Staff naming the student: the student's notes, the ones the student opens.
-    code, staffs = await opened(instructors, "tutor", activity=activity, user=owner)
-    assert code == status.HTTP_200_OK, staffs
-    assert staffs["title"] == f"Tutor's notes on {student.email}"
-    code, own = await opened(students, "tutor", activity=activity)
-    assert own["workspace_id"] == staffs["workspace_id"]
-    assert await scope_of(own) == (work.id, student.id)
+    code, staffs_view = await open_files(instructors, "tutor", activity=activity, user=owner)
+    assert code == status.HTTP_200_OK, staffs_view
+    assert staffs_view["title"] == f"Tutor's notes on {student.email}"
+    code, students_view = await open_files(students, "tutor", activity=activity)
+    assert students_view["workspace_id"] == staffs_view["workspace_id"]
+    assert await scope_of(students_view) == (work.id, student.id)
 
     # A classmate in the work, naming its owner: their own notes beside it,
     # which they read and their tutor writes.
-    code, classmates_view = await opened(classmates, "tutor", activity=activity, user=owner)
+    code, classmates_view = await open_files(classmates, "tutor", activity=activity, user=owner)
     assert code == status.HTTP_200_OK, classmates_view
     assert (classmates_view["title"], classmates_view["readonly"]) == ("Your tutor's notes", True)
     assert await scope_of(classmates_view) == (work.id, classmate.id)
-    code, memory = await opened(classmates, "memory", activity=activity, user=owner)
+    code, memory = await open_files(classmates, "memory", activity=activity, user=owner)
     assert (code, memory["title"]) == (status.HTTP_200_OK, "What your tutors remember")
 
     # Somebody not in it, naming its owner: refused, and nothing made for them.
-    assert (await opened(outsiders, "tutor", activity=activity, user=owner))[0] == status.HTTP_403_FORBIDDEN
-    assert (await opened(outsiders, "memory", activity=activity, user=owner))[0] == status.HTTP_403_FORBIDDEN
+    assert (await open_files(outsiders, "tutor", activity=activity, user=owner))[0] == status.HTTP_403_FORBIDDEN
+    assert (await open_files(outsiders, "memory", activity=activity, user=owner))[0] == status.HTTP_403_FORBIDDEN
     assert (await test_session.exec(select(Workspace.id).where(Workspace.user_id == outsider.id))).all() == []
 
     # The course's files are nobody's, whoever is named: no email comes back.
-    code, course_files = await opened(outsiders, "course", activity=activity, user=owner)
+    code, course_files = await open_files(outsiders, "course", activity=activity, user=owner)
     assert code == status.HTTP_200_OK, course_files
     assert course_files["email"] is None
