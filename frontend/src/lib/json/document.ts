@@ -107,7 +107,7 @@ export type Options = {
  * @example
  * const doc = new JsonDocument(text, DECK, { wrote: save });
  * doc.edit([{ op: "set", path: "cards[0].back", value: "Mitochondria" }]);
- * // { ok: true, said: ["set cards[0].back: done"] }; `value` follows once read
+ * // { ok: true, messages: ["set cards[0].back: done"] }; `value` follows once read
  */
 export class JsonDocument<T> {
   /** The file's shared text: the one truth. */
@@ -190,8 +190,8 @@ export class JsonDocument<T> {
    * worked out in sequence, each on the text the ones before it left, so the
    * text they mean moves on with them.
    */
-  edit(edits: DocEdit[], by: "person" | "tutor" = "person", seen?: string): { ok: boolean; said: string[] } {
-    const said: string[] = [];
+  edit(edits: DocEdit[], by: "person" | "tutor" = "person", seen?: string): { ok: boolean; messages: string[] } {
+    const messages: string[] = [];
     let ok = true;
     const origin = by === "tutor" ? this.tutorOrigin : this.structured.origin;
     this.#origin = origin;
@@ -236,14 +236,14 @@ export class JsonDocument<T> {
           }
         // The text the editor means moves on with its own edits.
         if (outcome.ok) looking?.edit([one]);
-        said.push(`${(one as { op?: string }).op} ${pathText(asked)}: ${outcome.ok ? "done" : outcome.why}`);
+        messages.push(`${(one as { op?: string }).op} ${pathText(asked)}: ${outcome.ok ? "done" : outcome.why}`);
         ok &&= outcome.ok;
       }
     } finally {
       this.#origin = undefined;
       looking?.destroy();
     }
-    return { ok, said };
+    return { ok, messages };
   }
 
   /** `seen` as a document of this format, to read and edit apart from the shared one; nothing when it does not read cleanly. */
@@ -542,7 +542,7 @@ declare namespace JsonDocument {
     Invoke<typeof tutorAndPerson, []>,
     "=",
     {
-      told: { ok: true; said: ["set cards[1].back: done"] };
+      told: { ok: true; messages: ["set cards[1].back: done"] };
       merged: "Inside the nucleus (in eukaryotes)";
       same: true;
       afterPersonUndo: "Inside the nucleus";
@@ -560,7 +560,7 @@ declare namespace JsonDocument {
     Invoke<typeof staleTutor, []>,
     "=",
     {
-      told: { ok: true; said: ["set cards[1].back: done", "set cards[0].front: done"] };
+      told: { ok: true; messages: ["set cards[1].back: done", "set cards[0].front: done"] };
       cards: ["n: New / ", "a: What does a mitochondrion make? / Makes ATP", "b: What holds the DNA? / Inside the nucleus (in eukaryotes)"];
     }
   >;
@@ -601,7 +601,7 @@ declare namespace JsonDocument {
   export type TutorOnRemoved = Expect<
     Invoke<typeof tutorOnRemoved, []>,
     "=",
-    { told: { ok: false; said: ["set cards[0].back: it was removed by somebody else since you read the file"] }; backs: ["The nucleus"] }
+    { told: { ok: false; messages: ["set cards[0].back: it was removed by somebody else since you read the file"] }; backs: ["The nucleus"] }
   >;
 
   /** a batch from an old read moves on with itself: its own new card is index 0, and the old read's index 2 is still card b */
@@ -609,7 +609,7 @@ declare namespace JsonDocument {
     Invoke<typeof staleBatch, []>,
     "=",
     {
-      told: { ok: true; said: ["insert cards: done", "set cards[0].front: done", "set cards[2].back: done"] };
+      told: { ok: true; messages: ["insert cards: done", "set cards[0].front: done", "set cards[2].back: done"] };
       cards: ["t: The tutor's / ", "a: What does a mitochondrion do? / Makes ATP", "p: Person's / ", "b: What holds the DNA? / The nucleus, inside a membrane"];
     }
   >;
@@ -621,7 +621,7 @@ declare namespace JsonDocument {
     {
       told: {
         ok: false;
-        said: ["insert cards: done", "set cards[0].front: done", "remove cards[1]: done", "set cards[9].back: nothing at cards[9].back"];
+        messages: ["insert cards: done", "set cards[0].front: done", "remove cards[1]: done", "set cards[9].back: nothing at cards[9].back"];
       };
       fronts: ["What does a mitochondrion make?", "What makes proteins?"];
       by: ["", "tutor"];

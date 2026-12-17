@@ -148,7 +148,7 @@ export class NotebookText {
   #waitForQuiet() {
     clearTimeout(this.#quiet);
     if (this.options.readonly || this.#destroyed) return;
-    const seen = this.text.toString();
+    const textBefore = this.text.toString();
     /**
      * Quiet, and then a moment more that is this client's own: every client
      * holding the notebook goes quiet at once, and several rewriting the
@@ -158,7 +158,7 @@ export class NotebookText {
      * own moment comes, and their text is no longer what they saw.
      */
     this.#quiet = setTimeout(() => {
-      if (!this.#destroyed && this.text.toString() === seen) this.repair();
+      if (!this.#destroyed && this.text.toString() === textBefore) this.repair();
     }, 3000 + Math.random() * 3000);
   }
 
@@ -229,11 +229,11 @@ export class NotebookText {
   /**
    * Make a cell's source `source`, as the characters that changed: typing
    * in a cell is typing into the file. False if the cell is held or gone.
-   * Give `seen`, what the cell's box showed before the keystroke, and the
+   * Give `previousSource`, what the cell's box showed before the keystroke, and the
    * keystroke is made on what the file says now (`rebase`), deleting none of
    * what others typed that the box had not shown yet.
    */
-  setSource(id: string, typed: string, seen?: string): boolean {
+  setSource(id: string, newSource: string, previousSource?: string): boolean {
     const look = this.#seen();
     const node = this.#cellNode(look, id);
     if (node === undefined || this.#isHeld(node)) return false;
@@ -244,9 +244,9 @@ export class NotebookText {
     const current = valueOf(sourceNode);
     const now = Array.isArray(current) ? current.join("") : current;
     const source =
-      seen === undefined || typeof now !== "string"
-        ? typed
-        : rebase(seen, typed, now);
+      previousSource === undefined || typeof now !== "string"
+        ? newSource
+        : rebase(previousSource, newSource, now);
     const raw = look.text.slice(sourceNode.offset, end(sourceNode));
     const next = this.#sourceText(look.text, sourceNode, source);
     if (next === raw) return true;
@@ -375,12 +375,12 @@ export class NotebookText {
             content: "",
           };
     const neighbour = cells[other];
-    const placed: Edit =
+    const edit: Edit =
       by < 0
         ? { offset: neighbour.offset, length: 0, content: `${own}${between}` }
         : { offset: end(neighbour), length: 0, content: `${between}${own}` };
     const old = this.#moves?.remember(id, moving);
-    this.#write([removal, placed]);
+    this.#write([removal, edit]);
     if (old) this.#moves?.moved(old);
     return true;
   }
@@ -401,14 +401,14 @@ export class NotebookText {
    * the cell is now -- the source whole, lines joined, so a line the typing
    * split (Enter) is carried like any other keystroke.
    */
-  #carry = (before: Projection, after: Projection, projection: Projection, found: { node: Node }): Edit[] => {
+  #carry = (before: Projection, after: Projection, projection: Projection, match: { node: Node }): Edit[] => {
     const was = before.root && sourceIn(before.root);
-    const typed = after.root && sourceIn(after.root);
-    const target = found.node.children.find((child) => child.key?.name === "source");
-    const now = sourceIn(found.node);
-    if (was === undefined || typed === undefined || was === typed || target === undefined || now === undefined || this.#isHeld(found.node)) return [];
+    const newSource = after.root && sourceIn(after.root);
+    const target = match.node.children.find((child) => child.key?.name === "source");
+    const now = sourceIn(match.node);
+    if (was === undefined || newSource === undefined || was === newSource || target === undefined || now === undefined || this.#isHeld(match.node)) return [];
     const raw = projection.text.slice(target.offset, end(target));
-    const next = this.#sourceText(projection.text, target, rebase(was, typed, now));
+    const next = this.#sourceText(projection.text, target, rebase(was, newSource, now));
     return next === raw ? [] : [jsonTextEdit(target.offset, raw, next)];
   };
 
@@ -428,18 +428,18 @@ export class NotebookText {
   }
 
   /** What running a cell made: its outputs, its run count and which kernel ran it, written whole. */
-  setOutputs(id: string, outputs: Output[], count: number | null, ran?: Ran): boolean {
+  setOutputs(id: string, outputs: Output[], count: number | null, run?: Ran): boolean {
     // Only a code cell has outputs: one made markdown since it was run keeps none (`MadeMarkdown`).
     if (this.cells.find((one) => one.id === id)?.kind !== "code") return false;
     return this.#rewriteCell(id, (value) => {
       if (value.cell_type !== "code") return value;
-      if (ran === undefined) return { ...value, execution_count: count, outputs };
+      if (run === undefined) return { ...value, execution_count: count, outputs };
       const metadata = (value.metadata ?? {}) as Record<string, unknown>;
       const ours = (metadata.wsfs ?? {}) as Record<string, unknown>;
       return {
         ...value,
         execution_count: count,
-        metadata: { ...metadata, wsfs: { ...ours, ran } },
+        metadata: { ...metadata, wsfs: { ...ours, ran: run } },
         outputs,
       };
     });
@@ -553,11 +553,11 @@ export class NotebookText {
     if (look === this.#readLook) return;
     this.#readLook = look;
     const cells: Cell[] = [];
-    const seen = new Set<string>();
+    const seenIds = new Set<string>();
     for (const node of look.cellsNode?.children ?? []) {
       const id = this.#idOf(node);
-      if (id === undefined || seen.has(id)) continue;
-      seen.add(id);
+      if (id === undefined || seenIds.has(id)) continue;
+      seenIds.add(id);
       if (this.#isHeld(node)) {
         const last = this.#lastGood.get(id);
         if (last) cells.push({ ...last, held: true });

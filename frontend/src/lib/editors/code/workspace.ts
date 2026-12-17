@@ -76,6 +76,6 @@ export const analyse = async (source: string, text?: string) => {
   const path = relative(source);
   // The editor opens the document; this makes the path exist in the server's
   // filesystem too, so other open files can import it.
-  const registered = client.then((c) => createFile(c, uri(path).toString()));
-  await Promise.all([registered, imports.reach(path, text)]);
+  const registration = client.then((c) => createFile(c, uri(path).toString()));
+  await Promise.all([registration, imports.reach(path, text)]);
 };

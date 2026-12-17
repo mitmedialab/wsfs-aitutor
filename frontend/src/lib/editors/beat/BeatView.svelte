@@ -98,10 +98,10 @@
    * made on what the file says now (`JsonDocument.type`'s `seen`), so a field
    * that was behind the file deletes none of what it had not shown yet.
    */
-  const shown = new WeakMap<HTMLInputElement, string>();
+  const lastShown = new WeakMap<HTMLInputElement, string>();
 
   const sync = (node: HTMLInputElement, value: string) => {
-    shown.set(node, value);
+    lastShown.set(node, value);
     if (node.value === value) return;
     const change = characterEdit(0, node.value, value);
     const moved = (at: number) =>
@@ -131,8 +131,8 @@
     if (fields.size === 0) return;
     const now = current();
     for (const { node, value } of fields.values()) {
-      const says = value(now);
-      if (says !== undefined) sync(node, says);
+      const textNow = value(now);
+      if (textNow !== undefined) sync(node, textNow);
     }
   };
   const observer = () => syncFields();
@@ -157,7 +157,7 @@
       text: () => text.toString(),
       describe: () => describe(doc.value),
       picture: () => pictureOf(grid),
-      edit: (edits, seen) => doc.edit(edits, "tutor", seen),
+      edit: (edits, lastRead) => doc.edit(edits, "tutor", lastRead),
     });
     documents.opened(handle);
   });
@@ -176,30 +176,30 @@
    * track's place in the file can change.
    */
   const textField = (node: HTMLInputElement, field: { key: string; path: (now: Beat) => Segment[] | undefined; value: Value }) => {
-    let held = field;
-    node.dataset.focusKey = held.key;
-    node.value = held.value(current()) ?? "";
-    shown.set(node, node.value);
-    fields.set(held.key, { node, value: (now) => held.value(now) });
+    let binding = field;
+    node.dataset.focusKey = binding.key;
+    node.value = binding.value(current()) ?? "";
+    lastShown.set(node, node.value);
+    fields.set(binding.key, { node, value: (now) => binding.value(now) });
     const input = () => {
       const now = current();
-      const path = held.path(now);
-      const outcome = path ? doc.type(path, node.value, shown.get(node)) : { ok: false };
-      if (!outcome.ok) sync(node, held.value(current()) ?? node.value);
+      const path = binding.path(now);
+      const outcome = path ? doc.type(path, node.value, lastShown.get(node)) : { ok: false };
+      if (!outcome.ok) sync(node, binding.value(current()) ?? node.value);
       // What the field shows is what the next keystroke is made on; the rest of the file comes in as it is read.
-      else shown.set(node, node.value);
+      else lastShown.set(node, node.value);
     };
     node.addEventListener("input", input);
     return {
       update(next: typeof field) {
-        if (next.key !== held.key) fields.delete(held.key);
-        held = next;
-        fields.set(held.key, { node, value: (now) => held.value(now) });
-        sync(node, held.value(current()) ?? node.value);
+        if (next.key !== binding.key) fields.delete(binding.key);
+        binding = next;
+        fields.set(binding.key, { node, value: (now) => binding.value(now) });
+        sync(node, binding.value(current()) ?? node.value);
       },
       destroy() {
         node.removeEventListener("input", input);
-        if (fields.get(held.key)?.node === node) fields.delete(held.key);
+        if (fields.get(binding.key)?.node === node) fields.delete(binding.key);
       },
     };
   };
@@ -207,21 +207,21 @@
   /** A track as the text says it now, found by id: its place may have changed since the grid was drawn. */
   const live = (id: string) => current().tracks.find((one) => one.id === id);
 
-  const toggle = (shown: Track, step: number) => {
-    const track = live(shown.id);
+  const toggle = (gridTrack: Track, step: number) => {
+    const track = live(gridTrack.id);
     if (readonly || !track) return;
     setStep(doc, track.at, step, track.steps[step] ? 0 : 1);
   };
 
-  const note = (shown: Track, step: number, degree: number) => {
-    const track = live(shown.id);
+  const note = (gridTrack: Track, step: number, degree: number) => {
+    const track = live(gridTrack.id);
     if (readonly || !track) return;
     setStep(doc, track.at, step, track.steps[step] === degree ? null : degree);
   };
 
   /** Set one field of a track, wherever it is now. */
-  const setTrack = (shown: Track, field: string, value: Parameters<typeof doc.set>[1]) => {
-    const track = live(shown.id);
+  const setTrack = (gridTrack: Track, field: string, value: Parameters<typeof doc.set>[1]) => {
+    const track = live(gridTrack.id);
     if (!readonly && track) doc.edit([{ op: "set", path: ["tracks", track.at, field], value }]);
   };
 
@@ -229,8 +229,8 @@
     if (!readonly) doc.edit([{ op: "set", path, value }]);
   };
 
-  const changeSound = (shown: Track, sound: Sound) => {
-    const track = live(shown.id);
+  const changeSound = (gridTrack: Track, sound: Sound) => {
+    const track = live(gridTrack.id);
     if (readonly || !track || sound === track.sound) return;
     const edits = [{ op: "set" as const, path: ["tracks", track.at, "sound"], value: sound }];
     // Across drums and melodies a step means something else: hits keep their places.
@@ -245,8 +245,8 @@
     doc.edit([{ op: "insert", path: ["tracks"], index: list?.children.length ?? 0, value: newTrack(adding, beat.length) }]);
   };
 
-  const move = (shown: Track, by: -1 | 1) => {
-    const track = live(shown.id);
+  const move = (gridTrack: Track, by: -1 | 1) => {
+    const track = live(gridTrack.id);
     if (readonly || !track) return;
     doc.edit([{ op: "move", path: ["tracks"], from: track.at, to: track.at + by }]);
   };

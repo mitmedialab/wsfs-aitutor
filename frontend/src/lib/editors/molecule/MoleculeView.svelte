@@ -136,7 +136,7 @@
       text: () => text.toString(),
       describe: () => describe(doc.value),
       picture: () => pictureOf(root),
-      edit: (edits, seen) => doc.edit(edits, "tutor", seen),
+      edit: (edits, lastRead) => doc.edit(edits, "tutor", lastRead),
     });
     documents.opened(handle);
   });
@@ -224,21 +224,21 @@
   };
 
   const up = (event: PointerEvent) => {
-    const held = gesture;
+    const active = gesture;
     gesture = undefined;
-    if (!held) return;
+    if (!active) return;
     const at = point(event);
-    if (held.kind === "move") {
-      if (held.moved) moveAtom(doc, held.id, at.x, at.y);
-      else selected = held.id;
-    } else if (held.kind === "bond") {
-      const target = atomAt(at.x, at.y, held.from);
-      if (target) bondAtoms(doc, held.from, target.id);
-      else if (Math.hypot(at.x - held.startX, at.y - held.startY) > 22) placeAtom(doc, element, at.x, at.y, { bondTo: held.from });
-      else selected = held.from;
-    } else if (held.kind === "place") {
-      const placed = placeAtom(doc, element, at.x, at.y);
-      if (placed.ok) selected = placed.id;
+    if (active.kind === "move") {
+      if (active.moved) moveAtom(doc, active.id, at.x, at.y);
+      else selected = active.id;
+    } else if (active.kind === "bond") {
+      const target = atomAt(at.x, at.y, active.from);
+      if (target) bondAtoms(doc, active.from, target.id);
+      else if (Math.hypot(at.x - active.startX, at.y - active.startY) > 22) placeAtom(doc, element, at.x, at.y, { bondTo: active.from });
+      else selected = active.from;
+    } else if (active.kind === "place") {
+      const placement = placeAtom(doc, element, at.x, at.y);
+      if (placement.ok) selected = placement.id;
     }
   };
 
@@ -251,7 +251,7 @@
     }
   };
 
-  const chosen = $derived(selected ? byId.get(selected) : undefined);
+  const selectedAtom = $derived(selected ? byId.get(selected) : undefined);
 
   /** Two short lines either side of a bond's line, or three, for a double or a triple. */
   const lines = (a: { x: number; y: number }, b: { x: number; y: number }, order: number) => {
@@ -371,7 +371,7 @@
         {/if}
         {#each molecule.atoms as atom (atom.id)}
           {@const at = spot(atom)}
-          {@const known = ELEMENTS[atom.element]}
+          {@const elementInfo = ELEMENTS[atom.element]}
           {@const problem = wrongBy.get(atom.id)}
           <g
             class="atom"
@@ -382,11 +382,11 @@
             data-problem={problem?.state ?? ""}
             onpointerdown={(event) => downOnAtom(event, atom)}
           >
-            <title>{problem ? problem.says : `${known.name}${atom.charge ? `, charge ${signed(atom.charge)}` : ""}`}</title>
+            <title>{problem ? problem.says : `${elementInfo.name}${atom.charge ? `, charge ${signed(atom.charge)}` : ""}`}</title>
             {#if problem}<circle cx={at.x} cy={at.y} r={radius(atom.element) + 5} class="wrong" />{/if}
             {#if atom.by === "tutor"}<circle cx={at.x} cy={at.y} r={radius(atom.element) + 3} class="tutor-ring" data-region="tutor-badge" />{/if}
-            <circle cx={at.x} cy={at.y} r={radius(atom.element)} fill={known.color} class="ball" />
-            <text x={at.x} y={at.y} fill={known.ink} class="symbol">{atom.element}</text>
+            <circle cx={at.x} cy={at.y} r={radius(atom.element)} fill={elementInfo.color} class="ball" />
+            <text x={at.x} y={at.y} fill={elementInfo.ink} class="symbol">{atom.element}</text>
             {#if atom.charge}
               <text x={at.x + radius(atom.element) + 2} y={at.y - radius(atom.element) + 2} class="charge">{signed(atom.charge)}</text>
             {/if}
@@ -425,25 +425,25 @@
         <div class="ok" data-region="valence-ok">Every atom's bonds add up.</div>
       {/if}
 
-      {#if chosen && !readonly}
-        {@const count = electrons(chosen.element, counts.get(chosen.id) ?? 0, chosen.charge)}
-        <section class="chosen" data-region="selected-atom" data-id={chosen.id}>
+      {#if selectedAtom && !readonly}
+        {@const count = electrons(selectedAtom.element, counts.get(selectedAtom.id) ?? 0, selectedAtom.charge)}
+        <section class="chosen" data-region="selected-atom" data-id={selectedAtom.id}>
           <div class="row">
-            <strong>{ELEMENTS[chosen.element].name}</strong>
+            <strong>{ELEMENTS[selectedAtom.element].name}</strong>
             <span class="muted">{count.bonds} of {count.wants} bonds · {count.lonePairs} lone pair{count.lonePairs === 1 ? "" : "s"}</span>
           </div>
           <div class="row">
             <span class="muted">Charge</span>
-            <Button size="icon-xs" variant="outline" onclick={() => changeCharge(doc, chosen.id, -1)} data-region="charge-down" title="One more electron">−</Button>
-            <span data-region="charge">{chosen.charge === 0 ? "0" : signed(chosen.charge)}</span>
-            <Button size="icon-xs" variant="outline" onclick={() => changeCharge(doc, chosen.id, 1)} data-region="charge-up" title="One fewer electron">+</Button>
+            <Button size="icon-xs" variant="outline" onclick={() => changeCharge(doc, selectedAtom.id, -1)} data-region="charge-down" title="One more electron">−</Button>
+            <span data-region="charge">{selectedAtom.charge === 0 ? "0" : signed(selectedAtom.charge)}</span>
+            <Button size="icon-xs" variant="outline" onclick={() => changeCharge(doc, selectedAtom.id, 1)} data-region="charge-up" title="One fewer electron">+</Button>
             <span class="grow"></span>
-            <Button size="icon-xs" variant="ghost" onclick={() => removeAtom(doc, chosen.id)} data-region="atom-delete" title="Remove this atom and its bonds"><Trash /></Button>
+            <Button size="icon-xs" variant="ghost" onclick={() => removeAtom(doc, selectedAtom.id)} data-region="atom-delete" title="Remove this atom and its bonds"><Trash /></Button>
           </div>
           <div class="row wrap">
             <span class="muted">Make it</span>
-            {#each PALETTE.filter((one) => one !== chosen.element) as symbol (symbol)}
-              <button type="button" class="tag" style={`--fill: ${ELEMENTS[symbol].color}; --ink: ${ELEMENTS[symbol].ink}`} onclick={() => setElement(doc, chosen.id, symbol)} data-region="change-element" data-element={symbol}>{symbol}</button>
+            {#each PALETTE.filter((one) => one !== selectedAtom.element) as symbol (symbol)}
+              <button type="button" class="tag" style={`--fill: ${ELEMENTS[symbol].color}; --ink: ${ELEMENTS[symbol].ink}`} onclick={() => setElement(doc, selectedAtom.id, symbol)} data-region="change-element" data-element={symbol}>{symbol}</button>
             {/each}
           </div>
         </section>

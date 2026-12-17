@@ -25,7 +25,7 @@ import type { DocEdit } from "../json/document";
  * and one line per edit, in order, saying it was done or why not
  * (`set cards[2].back: done`). The lines go back to the tutor as they are.
  */
-export type Edited = { ok: boolean; said: string[] };
+export type Edited = { ok: boolean; messages: string[] };
 
 /**
  * One open document, as the tutor reaches it: registered with

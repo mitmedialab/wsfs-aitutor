@@ -294,8 +294,8 @@ export async function change(name: string, input: Record<string, any>, path: str
       const outcome = await handle.edit(input.edits as DocEdit[]);
       return {
         ok: outcome.ok,
-        text: `${outcome.said.join("\n")}\n\nThe document now:\n${documentNow(handle)}`,
-        data: { said: outcome.said },
+        text: `${outcome.messages.join("\n")}\n\nThe document now:\n${documentNow(handle)}`,
+        data: { said: outcome.messages },
       };
     }
     const board = boards.current;

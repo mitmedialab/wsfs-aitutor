@@ -58,7 +58,7 @@ const GREEK = new Set([
 ]);
 
 /** Commands that are only spacing or decoration: read as nothing. */
-const IGNORED = new Set([",", ";", ":", "!", " ", "quad", "qquad", "displaystyle", "textstyle", "left.", "right.", "big", "Big", "bigg", "Bigg"]);
+const IGNORED_TOKENS = new Set([",", ";", ":", "!", " ", "quad", "qquad", "displaystyle", "textstyle", "left.", "right.", "big", "Big", "bigg", "Bigg"]);
 
 const RELATIONS: Record<string, Relation> = {
   "=": "=", "<": "<", ">": ">", lt: "<", gt: ">", le: "≤", leq: "≤", leqslant: "≤", ge: "≥", geq: "≥", geqslant: "≥",
@@ -124,10 +124,10 @@ const tokenize = (latex: string): Token[] => {
           const body = /^\s*\{([^{}]*)\}/.exec(s.slice(at));
           if (!body) throw new Unreadable(`\\${word} without {…}`);
           at += body[0].length;
-          const said = body[1].trim();
-          if (said === "or") out.push({ t: "or" });
-          else if (word === "operatorname" && FUNCTIONS[said]) out.push({ t: "cmd", v: said });
-          else if (word !== "operatorname" && /^[a-zA-Z]$/.test(said)) out.push({ t: "letter", v: said });
+          const argument = body[1].trim();
+          if (argument === "or") out.push({ t: "or" });
+          else if (word === "operatorname" && FUNCTIONS[argument]) out.push({ t: "cmd", v: argument });
+          else if (word !== "operatorname" && /^[a-zA-Z]$/.test(argument)) out.push({ t: "letter", v: argument });
           continue;
         }
         if (word === "left" || word === "right") {
@@ -135,7 +135,7 @@ const tokenize = (latex: string): Token[] => {
           if (s[at] === ".") at++;
           continue;
         }
-        if (IGNORED.has(word)) continue;
+        if (IGNORED_TOKENS.has(word)) continue;
         if (RELATIONS[word]) out.push({ t: "rel", v: RELATIONS[word] });
         else if (word === "lor" || word === "vee") out.push({ t: "or" });
         else if (word === "Rightarrow" || word === "implies" || word === "therefore" || word === "iff" || word === "Leftrightarrow") {
@@ -149,7 +149,7 @@ const tokenize = (latex: string): Token[] => {
       if (next === "{" || next === "}") out.push({ t: "sym", v: next === "{" ? "(" : ")" });
       else if (next === "|") out.push({ t: "sym", v: "|" });
       else if (next === "\\") throw new Unreadable("more than one line");
-      else if (IGNORED.has(next)) continue;
+      else if (IGNORED_TOKENS.has(next)) continue;
       else throw new Unreadable(`\\${next}`);
       continue;
     }
@@ -586,14 +586,14 @@ const at = (env: Env) =>
 /** Two expressions equal wherever both are defined -- or the value that shows they are not. */
 const sameExpression = (a: Expr, b: Expr, next: () => number): Verdict => {
   const vars = names(join(a, b));
-  let tried = 0;
+  let attempts = 0;
   let both = 0;
   let onlyOne = 0;
   for (let n = 0; n < 60 && both < 24; n++) {
     const env = sample(vars, next, n);
     for (const sign of a.vars.has(PM) || b.vars.has(PM) ? [1, -1] : [1]) {
       env[PM] = sign;
-      tried++;
+      attempts++;
       const x = valueAt(a, env);
       const y = valueAt(b, env);
       if (Number.isNaN(x) && Number.isNaN(y)) continue;
@@ -606,7 +606,7 @@ const sameExpression = (a: Expr, b: Expr, next: () => number): Verdict => {
     }
   }
   if (both < 5) return { mark: "unknown", note: "couldn't find values where both are defined" };
-  if (onlyOne > tried / 4) return { mark: "warn", note: "equal only where both are defined" };
+  if (onlyOne > attempts / 4) return { mark: "warn", note: "equal only where both are defined" };
   return { mark: "ok", note: "" };
 };
 
@@ -700,9 +700,9 @@ const sameEquation = (before: Line, now: Line, next: () => number): Verdict => {
   if (was.length === 1 && is.length === 1 && !was[0].vars.has(PM) && !is[0].vars.has(PM)) {
     let ratio: number | undefined;
     let proportional = true;
-    let seen = 0;
+    let samples = 0;
     let zeroBoth = 0;
-    for (let n = 0; n < 40 && proportional && seen < 16; n++) {
+    for (let n = 0; n < 40 && proportional && samples < 16; n++) {
       const env = sample(vars, next);
       const x = valueAt(was[0], env);
       const y = valueAt(is[0], env);
@@ -716,12 +716,12 @@ const sameEquation = (before: Line, now: Line, next: () => number): Verdict => {
         break;
       }
       const r = y / x;
-      seen++;
+      samples++;
       if (ratio === undefined) ratio = r;
       else if (!close(r, ratio, 1e-6)) proportional = false;
     }
-    if (zeroBoth >= 8 && seen === 0) return { mark: "ok", note: "both are true for every value" };
-    if (proportional && seen >= 5) return { mark: "ok", note: "" };
+    if (zeroBoth >= 8 && samples === 0) return { mark: "ok", note: "both are true for every value" };
+    if (proportional && samples >= 5) return { mark: "ok", note: "" };
   }
   // The solutions themselves, along each variable in turn.
   let foundAny = false;
@@ -733,18 +733,18 @@ const sameEquation = (before: Line, now: Line, next: () => number): Verdict => {
     const a = solutionsAlong(was, v, env);
     const b = solutionsAlong(is, v, env);
     if (a.length > 0 || b.length > 0) foundAny = true;
-    const lost = a.filter((r) => !b.some((s) => close(r, s, 1e-5)));
+    const lostRoots = a.filter((r) => !b.some((s) => close(r, s, 1e-5)));
     const extra = b.filter((s) => !a.some((r) => close(r, s, 1e-5)));
-    const held = vars.length > 1 ? ` (with ${at(env)})` : "";
-    if (lost.length > 0 && extra.length === 0)
-      return { mark: "wrong", note: `loses a solution: ${v} = ${shown(Number(lost[0].toPrecision(6)))} solves the line before but not this one${held}` };
-    if (lost.length > 0)
+    const withNote = vars.length > 1 ? ` (with ${at(env)})` : "";
+    if (lostRoots.length > 0 && extra.length === 0)
+      return { mark: "wrong", note: `loses a solution: ${v} = ${shown(Number(lostRoots[0].toPrecision(6)))} solves the line before but not this one${withNote}` };
+    if (lostRoots.length > 0)
       return {
         mark: "wrong",
-        note: `different solutions: the line before gives ${v} = ${shown(Number(lost[0].toPrecision(6)))}, this gives ${v} = ${shown(Number(extra[0].toPrecision(6)))}${held}`,
+        note: `different solutions: the line before gives ${v} = ${shown(Number(lostRoots[0].toPrecision(6)))}, this gives ${v} = ${shown(Number(extra[0].toPrecision(6)))}${withNote}`,
       };
     if (extra.length > 0 && added === undefined)
-      added = `adds a solution: ${v} = ${shown(Number(extra[0].toPrecision(6)))} solves this but not the line before -- check your answers in the original${held}`;
+      added = `adds a solution: ${v} = ${shown(Number(extra[0].toPrecision(6)))} solves this but not the line before -- check your answers in the original${withNote}`;
   }
   if (added) return { mark: "warn", note: added };
   if (!foundAny) return { mark: "unknown", note: "no solutions between -20 and 20 to compare" };
@@ -799,7 +799,7 @@ const sameTruth = (before: Line, now: Line, next: () => number): Verdict => {
   }
   const tell = (env: Env, a: boolean) =>
     ({ mark: "wrong", note: `at ${at(env)}: the line before is ${a ? "true" : "false"}, this is ${a ? "false" : "true"}` }) as Verdict;
-  let compared = 0;
+  let comparisons = 0;
   for (let trial = 0; trial < Math.max(2, vars.length * 3); trial++) {
     const v = vars[trial % vars.length];
     const env = sample(vars, next);
@@ -813,11 +813,11 @@ const sameTruth = (before: Line, now: Line, next: () => number): Verdict => {
       const a = truthAt(before, here);
       const b = truthAt(now, here);
       if (a === undefined || b === undefined) continue;
-      compared++;
+      comparisons++;
       if (a !== b) return tell(here, a);
     }
   }
-  if (compared < 10) return { mark: "unknown", note: "couldn't find values where both are defined" };
+  if (comparisons < 10) return { mark: "unknown", note: "couldn't find values where both are defined" };
   return { mark: "ok", note: "" };
 };
 
@@ -834,8 +834,8 @@ const chainInside = (one: Alternative, next: () => number): Verdict | undefined 
   for (let i = 1; i < one.parts.length; i++) {
     const verdict = sameExpression(one.parts[i - 1], one.parts[i], next);
     // Said of parts, not lines: both are in this one.
-    const said = verdict.note.replace("the line before is", "the part before is").replace(", this is", ", this part is");
-    if (verdict.mark === "wrong") return { mark: "wrong", note: `inside this line, part ${i + 1}: ${said}` };
+    const note = verdict.note.replace("the line before is", "the part before is").replace(", this is", ", this part is");
+    if (verdict.mark === "wrong") return { mark: "wrong", note: `inside this line, part ${i + 1}: ${note}` };
   }
   return undefined;
 };

@@ -35,9 +35,9 @@ const COLORS = [
   "orange", "green", "light-green", "light-red", "red",
 ] as const;
 
-const colorOf = (asked: string | undefined, fallback: TLDefaultColorStyle) =>
-  (COLORS as readonly string[]).includes(asked ?? "")
-    ? (asked as TLDefaultColorStyle)
+const colorOf = (color: string | undefined, fallback: TLDefaultColorStyle) =>
+  (COLORS as readonly string[]).includes(color ?? "")
+    ? (color as TLDefaultColorStyle)
     : fallback;
 
 // -- reading ---------------------------------------------------------------------
@@ -68,7 +68,7 @@ export function summarize(editor: Editor): Summary {
 
 function describe(editor: Editor, shape: TLShape): Record<string, unknown> {
   const bounds = editor.getShapePageBounds(shape) ?? new Box();
-  const said: Record<string, unknown> = {
+  const summary: Record<string, unknown> = {
     id: shape.id,
     type: shape.type,
     x: round(bounds.x),
@@ -76,52 +76,52 @@ function describe(editor: Editor, shape: TLShape): Record<string, unknown> {
     w: round(bounds.w),
     h: round(bounds.h),
   };
-  if ((shape.meta as { by?: string })?.by === "tutor") said.by = "tutor";
+  if ((shape.meta as { by?: string })?.by === "tutor") summary.by = "tutor";
   const props = shape.props as Record<string, any>;
   if (props.richText) {
     const text = renderPlaintextFromRichText(editor, props.richText);
-    if (text) said.text = text;
+    if (text) summary.text = text;
   }
-  if (typeof props.text === "string" && props.text) said.text = props.text;
-  if (props.color) said.color = props.color;
+  if (typeof props.text === "string" && props.text) summary.text = props.text;
+  if (props.color) summary.color = props.color;
   switch (shape.type) {
     case "draw":
     case "highlight":
       // Handwriting is read from the picture; its points mean nothing as text.
-      said.type = shape.type === "draw" ? "ink" : "highlighter";
+      summary.type = shape.type === "draw" ? "ink" : "highlighter";
       break;
     case "geo":
-      said.geo = props.geo;
+      summary.geo = props.geo;
       break;
     case "math":
-      said.latex = props.latex;
+      summary.latex = props.latex;
       break;
     case "steps":
       // Each line, its reason, and the checker's verdict against the line before -- what a tutor needs to point at the step that broke.
-      said.steps = describeSteps(readSteps(props.steps));
+      summary.steps = describeSteps(readSteps(props.steps));
       break;
     case "numberline":
-      said.numberline = describeLine(readLine(props));
+      summary.numberline = describeLine(readLine(props));
       break;
     case "desmos":
-      said.graph = specOf(props.state);
-      if (props.title) said.title = props.title;
+      summary.graph = specOf(props.state);
+      if (props.title) summary.title = props.title;
       break;
     case "image": {
       const asset = props.assetId ? editor.getAsset(props.assetId) : undefined;
-      said.image = props.altText || (asset?.meta as any)?.caption || asset?.props?.name || "image";
+      summary.image = props.altText || (asset?.meta as any)?.caption || asset?.props?.name || "image";
       break;
     }
     case "arrow": {
       const bindings = editor.getBindingsFromShape(shape, "arrow");
       for (const binding of bindings) {
         const terminal = (binding.props as { terminal: string }).terminal;
-        said[terminal === "start" ? "from" : "to"] = binding.toId;
+        summary[terminal === "start" ? "from" : "to"] = binding.toId;
       }
       break;
     }
   }
-  return said;
+  return summary;
 }
 
 /**
@@ -160,7 +160,7 @@ export type Placement = {
  * the shape it was asked to be near, or in empty space beside what is on
  * screen.
  */
-function place(editor: Editor, w: number, h: number, at: Placement, taken: Box[]) {
+function place(editor: Editor, w: number, h: number, at: Placement, occupied: Box[]) {
   if (at.x !== undefined && at.y !== undefined) return { x: at.x, y: at.y };
   const near = at.near ? editor.getShapePageBounds(at.near as TLShapeId) : undefined;
   if (near) {
@@ -176,7 +176,7 @@ function place(editor: Editor, w: number, h: number, at: Placement, taken: Box[]
     }
   }
   const view = editor.getViewportPageBounds();
-  const onScreen = taken.filter((box) => box.collides(view));
+  const onScreen = occupied.filter((box) => box.collides(view));
   if (onScreen.length === 0)
     return { x: view.x + view.w / 2 - w / 2, y: view.y + view.h / 2 - h / 2 };
   // Below everything on screen, lined up with its left edge.
@@ -262,10 +262,10 @@ export type Item = Placement & {
 export type Made = { id: string; kind: string; x: number; y: number; w: number; h: number };
 
 const imageSize = (url: string) =>
-  new Promise<{ w: number; h: number }>((done) => {
+  new Promise<{ w: number; h: number }>((resolve) => {
     const image = new Image();
-    image.onload = () => done({ w: image.naturalWidth, h: image.naturalHeight });
-    image.onerror = () => done({ w: 480, h: 360 });
+    image.onload = () => resolve({ w: image.naturalWidth, h: image.naturalHeight });
+    image.onerror = () => resolve({ w: 480, h: 360 });
     image.src = url;
   });
 
@@ -281,11 +281,11 @@ export async function add(
   meta: Record<string, string> = TUTOR,
 ): Promise<Made[]> {
   editor.markHistoryStoppingPoint("tutor adds to the board");
-  const taken = takenBoxes(editor);
-  const made: Made[] = [];
+  const occupied = takenBoxes(editor);
+  const newItems: Made[] = [];
   const by = meta.by === "tutor";
-  const tint = (fallback: TLDefaultColorStyle, asked?: string) =>
-    colorOf(asked, by ? fallback : "black");
+  const tint = (fallback: TLDefaultColorStyle, color?: string) =>
+    colorOf(color, by ? fallback : "black");
 
   for (const item of items) {
     const id = createShapeId();
@@ -461,22 +461,22 @@ export async function add(
         bind("start", start.shape);
         bind("end", finish.shape);
         const box = editor.getShapePageBounds(id);
-        if (box) made.push({ id, kind: "arrow", x: round(box.x), y: round(box.y), w: round(box.w), h: round(box.h) });
+        if (box) newItems.push({ id, kind: "arrow", x: round(box.x), y: round(box.y), w: round(box.w), h: round(box.h) });
         continue;
       }
     }
     if (!shape) continue;
-    const at = place(editor, w, h, item, taken);
+    const at = place(editor, w, h, item, occupied);
     editor.createShape({ id, x: at.x, y: at.y, meta, ...shape } as never);
     const box = editor.getShapePageBounds(id) ?? new Box(at.x, at.y, w, h);
-    taken.push(box);
-    made.push({ id, kind: item.kind, x: round(box.x), y: round(box.y), w: round(box.w), h: round(box.h) });
+    occupied.push(box);
+    newItems.push({ id, kind: item.kind, x: round(box.x), y: round(box.y), w: round(box.w), h: round(box.h) });
   }
   reveal(
     editor,
-    made.map((m) => new Box(m.x, m.y, m.w, m.h)),
+    newItems.map((m) => new Box(m.x, m.y, m.w, m.h)),
   );
-  return made;
+  return newItems;
 }
 
 /** A change to one shape, by id: only the fields given change. */

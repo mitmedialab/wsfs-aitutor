@@ -90,8 +90,8 @@ export class Navigation implements monaco.editor.ICodeEditorOpener {
     if (target) this.pending.set(path, target);
     await this.opener(path);
     // A tab that was merely inactive is now in view without any editor attaching.
-    const shown = visible(uri);
-    if (shown) this.arrived(path, shown);
+    const editor = visible(uri);
+    if (editor) this.arrived(path, editor);
     return true;
   }
 

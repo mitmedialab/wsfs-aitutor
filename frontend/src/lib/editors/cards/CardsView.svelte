@@ -97,10 +97,10 @@
    * on what the file says now (`JsonDocument.type`'s `seen`), so a box that
    * was behind the file deletes none of what it had not shown yet.
    */
-  const shown = new WeakMap<HTMLTextAreaElement | HTMLInputElement, string>();
+  const lastShown = new WeakMap<HTMLTextAreaElement | HTMLInputElement, string>();
 
   const sync = (area: HTMLTextAreaElement | HTMLInputElement, value: string) => {
-    shown.set(area, value);
+    lastShown.set(area, value);
     if (area.value === value) return;
     const change = characterEdit(0, area.value, value);
     const moved = (at: number) =>
@@ -163,16 +163,16 @@
     text: () => text.toString(),
     describe: () => describe(doc.value),
     picture: () => pictureOf(root),
-    edit: (edits, seen) => doc.edit(edits, "tutor", seen),
+    edit: (edits, lastRead) => doc.edit(edits, "tutor", lastRead),
   });
 
   onMount(() => {
     if (!readonly && text.toString().trim() === "") doc.begin();
     documents.opened(handle);
-    const held = root ? holdFocus(root) : undefined;
+    const releaseFocus = root ? holdFocus(root) : undefined;
     const fitted = refit();
     return () => {
-      held?.();
+      releaseFocus?.();
       fitted?.();
     };
   });
@@ -187,7 +187,7 @@
   /** A box: filled once, then kept in step by `sync` and written from by `typed`. */
   const box = (node: HTMLTextAreaElement | HTMLInputElement, args: { id: string; field: Field; value: string }) => {
     node.value = args.value;
-    shown.set(node, args.value);
+    lastShown.set(node, args.value);
     const name = key(args.id, args.field);
     node.dataset.focusKey = name;
     areas.set(name, node);
@@ -205,9 +205,9 @@
 
   const typed = (id: string, field: Field, node: HTMLTextAreaElement | HTMLInputElement) => {
     const path = id === "" ? [field === "front" ? "title" : "about"] : ["cards", indexNow(id), field];
-    const ok = (id === "" || path[1] !== -1) && doc.type(path, node.value, shown.get(node)).ok;
+    const ok = (id === "" || path[1] !== -1) && doc.type(path, node.value, lastShown.get(node)).ok;
     // What the box shows is what the next keystroke is made on; the rest of the file comes in as it is read.
-    if (ok) shown.set(node, node.value);
+    if (ok) lastShown.set(node, node.value);
     else {
       // Held, or gone: what the file says goes back in.
       const now = doc.value;
@@ -258,17 +258,17 @@
     if (mode === "study" && current === undefined && deck.cards.length > 0) untrack(() => fresh());
   });
 
-  const grade = (got: boolean) => {
+  const grade = (correct: boolean) => {
     const card = studying;
     if (!card) return;
     const index = indexNow(card.id);
     if (index < 0) return fresh();
     doc.edit([
-      { op: "set", path: ["cards", index, "box"], value: got ? Math.min(BOXES, card.box + 1) : 1 },
+      { op: "set", path: ["cards", index, "box"], value: correct ? Math.min(BOXES, card.box + 1) : 1 },
       { op: "set", path: ["cards", index, "seen"], value: card.seen + 1 },
-      ...(got ? [] : [{ op: "set" as const, path: ["cards", index, "missed"], value: card.missed + 1 }]),
+      ...(correct ? [] : [{ op: "set" as const, path: ["cards", index, "missed"], value: card.missed + 1 }]),
     ]);
-    session = got ? { ...session, got: session.got + 1 } : { ...session, missed: session.missed + 1 };
+    session = correct ? { ...session, got: session.got + 1 } : { ...session, missed: session.missed + 1 };
     doc.flush();
     deck = doc.value;
     fresh(card.id);

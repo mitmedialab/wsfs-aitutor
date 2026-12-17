@@ -69,15 +69,15 @@ export const cellsSpan = (text: string): Span | undefined => {
   closing.lastIndex = from;
   let last: RegExpExecArray | null = null;
   for (
-    let found = closing.exec(text);
-    found !== null;
-    found = closing.exec(text)
+    let match = closing.exec(text);
+    match !== null;
+    match = closing.exec(text)
   ) {
-    last = found;
+    last = match;
     // The first closing line followed by the notebook's own fields.
     if (
       /^\s*"(metadata|nbformat|nbformat_minor)"/.test(
-        text.slice(found.index + found[0].length + 1),
+        text.slice(match.index + match[0].length + 1),
       )
     )
       break;
@@ -112,16 +112,16 @@ export const mendedCells = (text: string, stretches: [from: number, to: number][
   const idOf = (value: unknown) =>
     value !== null && typeof value === "object" && typeof (value as { id?: unknown }).id === "string" ? (value as { id: string }).id : undefined;
   const out: unknown[] = [];
-  const placed = new Set<string>();
+  const placedIds = new Set<string>();
   for (const [from, to] of stretches)
     for (let at = text.indexOf("{", from); at >= 0 && at < to; ) {
       const close = closingBrace(text, at);
       if (close !== undefined && close < to && parsesAsCell(text.slice(at, close + 1))) {
         const value = JSON.parse(text.slice(at, close + 1)) as unknown;
         const id = idOf(value)!;
-        if (!placed.has(id)) {
+        if (!placedIds.has(id)) {
           out.push(value);
-          placed.add(id);
+          placedIds.add(id);
         }
         at = text.indexOf("{", close + 1);
         continue;
@@ -130,10 +130,10 @@ export const mendedCells = (text: string, stretches: [from: number, to: number][
     }
   last.forEach((cell, index) => {
     const id = idOf(cell);
-    if (id === undefined || placed.has(id) || !text.includes(JSON.stringify(id))) return;
-    const after = last.slice(0, index).map(idOf).findLast((one) => one !== undefined && placed.has(one));
+    if (id === undefined || placedIds.has(id) || !text.includes(JSON.stringify(id))) return;
+    const after = last.slice(0, index).map(idOf).findLast((one) => one !== undefined && placedIds.has(one));
     out.splice(after === undefined ? 0 : out.findIndex((one) => idOf(one) === after) + 1, 0, cell);
-    placed.add(id);
+    placedIds.add(id);
   });
   return out;
 };

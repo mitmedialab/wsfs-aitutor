@@ -52,8 +52,8 @@ class Boards {
 
   /** Mark a board as the one the person is working on now. */
   touched(entry: string) {
-    const held = this.#open.find((o) => o.handle.entry === entry);
-    if (held) held.active = Date.now();
+    const slot = this.#open.find((o) => o.handle.entry === entry);
+    if (slot) slot.active = Date.now();
   }
 
   /** Forget a board, whichever handle registered it. */

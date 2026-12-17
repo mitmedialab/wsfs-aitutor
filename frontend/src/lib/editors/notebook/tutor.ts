@@ -22,8 +22,8 @@ const outputSaid = (output: Output) => {
   if (output.output_type === "stream") return joined(output.text).trimEnd().slice(0, 400);
   if (output.output_type === "error") return `${output.ename}: ${output.evalue}`;
   const data = (output.data ?? {}) as Record<string, unknown>;
-  const held = holdingOf(output);
-  if (held && Object.keys(held.held).some((mime) => mime.startsWith("image/"))) return "[a figure]";
+  const holding = holdingOf(output);
+  if (holding && Object.keys(holding.held).some((mime) => mime.startsWith("image/"))) return "[a figure]";
   if (typeof data["image/png"] === "string") return "[a figure]";
   return joined(data["text/plain"]).slice(0, 400);
 };
@@ -52,7 +52,7 @@ const ANY: Format<Json | undefined> = { policy: NOTEBOOK, empty: () => ({}), rea
 export const notebookHandle = (
   notebook: NotebookText,
   where: { entry: string; path: string; text: Y.Text; picture: () => Promise<Blob | undefined> },
-): Omit<DocumentHandle, "edit"> & { edit: (edits: DocEdit[], seen?: string) => Edited; destroy: () => void } => {
+): Omit<DocumentHandle, "edit"> & { edit: (edits: DocEdit[], lastRead?: string) => Edited; destroy: () => void } => {
   // For edits the notebook has no operation of its own for; it settles the text itself.
   const plain = new JsonDocument(where.text, ANY, { settle: false });
   /**
@@ -62,10 +62,10 @@ export const notebookHandle = (
    * -- found again by id -- not whatever is second now.
    */
   type Read = { id: string; source: string }[];
-  const readOf = (seen: string | undefined): Read | undefined => {
-    if (seen === undefined) return undefined;
+  const readOf = (lastRead: string | undefined): Read | undefined => {
+    if (lastRead === undefined) return undefined;
     try {
-      const cells = (JSON.parse(seen) as { cells?: { id?: unknown; source?: unknown }[] }).cells;
+      const cells = (JSON.parse(lastRead) as { cells?: { id?: unknown; source?: unknown }[] }).cells;
       if (!Array.isArray(cells)) return undefined;
       return cells.map((cell) => ({ id: typeof cell.id === "string" ? cell.id : "", source: joined(cell.source) }));
     } catch {
@@ -88,8 +88,8 @@ export const notebookHandle = (
         const id = idAt(path[1]);
         if (!id) return { ok: false, why: read ? "it was removed by somebody else since you read the file" : `no cell ${path[1]}` };
         // As the keystrokes it amounts to, on what the cell says now: typing in it since the read is kept.
-        const seen = read?.find((cell) => cell.id === id)?.source;
-        return { ok: notebook.setSource(id, joined(edit.value), seen), why: "the cell is being edited in its text" };
+        const readSource = read?.find((cell) => cell.id === id)?.source;
+        return { ok: notebook.setSource(id, joined(edit.value), readSource), why: "the cell is being edited in its text" };
       }
       if (edit.op === "set" && path.length === 3 && path[2] === "cell_type") {
         const id = idAt(path[1]);
@@ -104,8 +104,8 @@ export const notebookHandle = (
         const kind = value.cell_type === "markdown" || value.cell_type === "raw" ? value.cell_type : "code";
         // After the cell it was read as following, wherever that is now.
         const after = index === 0 ? undefined : (idAt(index - 1) ?? cells[Math.min(index, cells.length) - 1]?.id);
-        const made = notebook.addCell(after, kind, joined(value.source));
-        return made ? { ok: true } : { ok: false, why: "the cell could not be added" };
+        const cellId = notebook.addCell(after, kind, joined(value.source));
+        return cellId ? { ok: true } : { ok: false, why: "the cell could not be added" };
       }
       if (edit.op === "remove" && path.length === 2) {
         const id = idAt(path[1]);
@@ -125,8 +125,8 @@ export const notebookHandle = (
         return { ok: true };
       }
     }
-    const done = plain.edit([edit], "tutor");
-    return { ok: done.ok, why: done.said[0]?.replace(/^[^:]*: /, "") };
+    const result = plain.edit([edit], "tutor");
+    return { ok: result.ok, why: result.messages[0]?.replace(/^[^:]*: /, "") };
   };
 
   return {
@@ -136,17 +136,17 @@ export const notebookHandle = (
     text: () => where.text.toString(),
     describe: () => describeNotebook(notebook.cells),
     picture: where.picture,
-    edit: (edits: DocEdit[], seen?: string): Edited => {
-      read = readOf(seen);
-      const said: string[] = [];
+    edit: (edits: DocEdit[], lastRead?: string): Edited => {
+      read = readOf(lastRead);
+      const messages: string[] = [];
       let ok = true;
       for (const edit of edits) {
-        const done = one(edit);
+        const result = one(edit);
         notebook.flush();
-        said.push(`${edit.op} ${pathText(parsePath(edit.path ?? []))}: ${done.ok ? "done" : (done.why ?? "not done")}`);
-        ok &&= done.ok;
+        messages.push(`${edit.op} ${pathText(parsePath(edit.path ?? []))}: ${result.ok ? "done" : (result.why ?? "not done")}`);
+        ok &&= result.ok;
       }
-      return { ok, said };
+      return { ok, messages };
     },
     destroy: () => plain.destroy(),
   };
@@ -166,7 +166,7 @@ declare namespace NotebookHandle {
     Invoke<typeof editsWhatItRead, []>,
     "=",
     {
-      told: { ok: true; said: ["set cells[1].source: done"] };
+      told: { ok: true; messages: ["set cells[1].source: done"] };
       sources: ["# Top", "# Title\nSome words.", "import math\nx = 2\nprint('loaded')\nprint(x)", "y = x + 1"];
       same: true;
     }
@@ -177,7 +177,7 @@ declare namespace NotebookHandle {
     Invoke<typeof fixWhileTyping, []>,
     "=",
     {
-      told: { ok: true; said: ["set cells[1].source: done"] };
+      told: { ok: true; messages: ["set cells[1].source: done"] };
       source: "import math\nx = 2\nprint('loaded')\nprint(x)";
       same: true;
       valid: true;

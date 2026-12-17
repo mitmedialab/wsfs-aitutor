@@ -38,11 +38,11 @@
    * was behind the file deletes none of what it had not shown yet. As the
    * deck's boxes do (`lib/editors/cards/CardsView.svelte`).
    */
-  const shown = new WeakMap<HTMLTextAreaElement, string>();
+  const lastShown = new WeakMap<HTMLTextAreaElement, string>();
 
   /** A box shows `value`, its caret kept where it was in what did not change. */
   const sync = (area: HTMLTextAreaElement, value: string) => {
-    shown.set(area, value);
+    lastShown.set(area, value);
     if (area.value === value) return;
     const change = characterEdit(0, area.value, value);
     const moved = (at: number) =>
@@ -91,7 +91,7 @@
     text: () => text.toString(),
     describe: () => describe(doc.value),
     picture: () => pictureOf(root),
-    edit: (edits, seen) => doc.edit(edits, "tutor", seen),
+    edit: (edits, lastRead) => doc.edit(edits, "tutor", lastRead),
   });
 
   onMount(() => {
@@ -119,14 +119,14 @@
   const pick = (block: Block, option: number) => {
     const index = indexNow(block.id);
     if (index < 0) return;
-    const picked = chosen(block.answer);
+    const choices = chosen(block.answer);
     const one = letter(option);
     let answer: string;
     if (block.kind === "choice") answer = one;
     else {
-      if (picked.has(one)) picked.delete(one);
-      else picked.add(one);
-      answer = [...picked].sort().join(",");
+      if (choices.has(one)) choices.delete(one);
+      else choices.add(one);
+      answer = [...choices].sort().join(",");
     }
     doc.edit([{ op: "set", path: ["blocks", index, "answer"], value: answer }, ...unchecked(block, index)]);
   };
@@ -134,9 +134,9 @@
   /** A keystroke in a short or code answer: only the characters that changed are written. */
   const typed = (block: Block, area: HTMLTextAreaElement) => {
     const index = indexNow(block.id);
-    const ok = index >= 0 && doc.type(["blocks", index, "answer"], area.value, shown.get(area)).ok;
+    const ok = index >= 0 && doc.type(["blocks", index, "answer"], area.value, lastShown.get(area)).ok;
     if (ok) {
-      shown.set(area, area.value);
+      lastShown.set(area, area.value);
       if (block.checked) doc.edit(unchecked(block, index));
     } else sync(area, doc.value.blocks.find((one) => one.id === block.id)?.answer ?? area.value);
   };
@@ -145,7 +145,7 @@
   const box = (node: HTMLTextAreaElement, id: string) => {
     const value = doc.value.blocks.find((one) => one.id === id)?.answer ?? "";
     node.value = value;
-    shown.set(node, value);
+    lastShown.set(node, value);
     node.dataset.focusKey = `answer:${id}`;
     areas.set(id, node);
     return {
@@ -167,7 +167,7 @@
     code: "Code",
   };
   const exercises = $derived(reading.blocks.filter(isExercise));
-  const done = $derived(exercises.filter((block) => block.checked).length);
+  const checkedCount = $derived(exercises.filter((block) => block.checked).length);
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -181,8 +181,8 @@
   <header>
     <h2>{reading.title || "Reading"}</h2>
     <div class="progress" data-region="reading-progress">
-      <span class="track"><span class="fill" style:width="{exercises.length ? (100 * done) / exercises.length : 0}%"></span></span>
-      {done} of {exercises.length} exercises checked
+      <span class="track"><span class="fill" style:width="{exercises.length ? (100 * checkedCount) / exercises.length : 0}%"></span></span>
+      {checkedCount} of {exercises.length} exercises checked
     </div>
   </header>
 
@@ -259,8 +259,8 @@
           >
           {#if block.checked}
             {#if block.kind === "choice" || block.kind === "multi"}
-              {@const said = verdict(block)}
-              <span class="verdict" class:ok={said === "Right!"} data-region="verdict">{said}</span>
+              {@const verdictText = verdict(block)}
+              <span class="verdict" class:ok={verdictText === "Right!"} data-region="verdict">{verdictText}</span>
             {:else if block.expected}
               <span class="verdict" data-region="verdict">Compare: <code>{block.expected}</code></span>
             {:else}

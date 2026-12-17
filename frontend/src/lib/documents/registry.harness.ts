@@ -13,7 +13,7 @@ const handle = (path: string, entry = path): DocumentHandle => ({
   text: () => "{}",
   describe: () => "",
   picture: async () => undefined,
-  edit: () => ({ ok: true, said: [] }),
+  edit: () => ({ ok: true, messages: [] }),
 });
 
 /** A registry with nothing in it, and a clock that moves only when `tick` says. */
@@ -95,7 +95,7 @@ export const seenByEdits = async () => {
     text: () => now,
     edit: (_edits, read) => {
       seen.push(read ?? null);
-      return { ok: true, said: [] };
+      return { ok: true, messages: [] };
     },
   });
   await shared.edit([]);
