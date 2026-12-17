@@ -984,23 +984,23 @@ class Generation:
     listener is free (`test_a_listener_who_attaches_after_the_end_still_hears_all_of_it`).
     """
 
-    said: list[str | dict[str, Any]] = field(default_factory=list)
+    pieces: list[str | dict[str, Any]] = field(default_factory=list)
     """Text deltas, and -- for an answer using tools -- tool events between
     them (dicts: `{type: "tool" | "tool_result", ...}`)."""
     done: bool = False
     """The answer has ended, however it ended."""
     failure: str | None = None
     """Why it ended early, or None."""
-    moved: asyncio.Condition = field(default_factory=asyncio.Condition)
-    """Notified whenever `said` grows or the answer ends."""
-    finished: datetime | None = None
+    progress: asyncio.Condition = field(default_factory=asyncio.Condition)
+    """Notified whenever `pieces` grows or the answer ends."""
+    finished_at: datetime | None = None
     """When it ended, on the wall clock. Read by `Tutoring._forget_the_stale`."""
 
     async def add(self, delta: str) -> None:
         """Say some more text, and wake every listener."""
-        async with self.moved:
-            self.said.append(delta)
-            self.moved.notify_all()
+        async with self.progress:
+            self.pieces.append(delta)
+            self.progress.notify_all()
 
     waiting: dict[str, asyncio.Future[dict[str, Any]]] = field(default_factory=dict)
     """Tool calls the browser has been asked to carry out, by call id."""
@@ -1008,9 +1008,9 @@ class Generation:
     async def event(self, event: dict[str, Any]) -> None:
         """Say a tool event (`{type: "tool" | "tool_result", ...}`), and wake
         every listener."""
-        async with self.moved:
-            self.said.append(event)
-            self.moved.notify_all()
+        async with self.progress:
+            self.pieces.append(event)
+            self.progress.notify_all()
 
     def expect(self, call: str) -> asyncio.Future[dict[str, Any]]:
         """Wait for the browser's result for `call`; `answered` sets it."""
@@ -1028,22 +1028,22 @@ class Generation:
 
     async def end(self, failure: str | None, when: datetime) -> None:
         """The answer is over: every listener's `follow` finishes."""
-        async with self.moved:
+        async with self.progress:
             self.failure = failure
             self.done = True
-            self.finished = when
-            self.moved.notify_all()
+            self.finished_at = when
+            self.progress.notify_all()
 
     async def follow(self) -> AsyncIterator[str | dict[str, Any]]:
         """Every delta from the first, then every one as it arrives."""
         at = 0
         while True:
-            async with self.moved:
-                await self.moved.wait_for(
-                    lambda: len(self.said) > at or self.done
+            async with self.progress:
+                await self.progress.wait_for(
+                    lambda: len(self.pieces) > at or self.done
                 )
-                deltas = self.said[at:]
-                at = len(self.said)
+                deltas = self.pieces[at:]
+                at = len(self.pieces)
                 is_over = self.done
             for delta in deltas:
                 yield delta
@@ -1053,7 +1053,7 @@ class Generation:
     @property
     def text(self) -> str:
         """Everything said so far, without the tool events."""
-        return "".join(piece for piece in self.said if isinstance(piece, str))
+        return "".join(piece for piece in self.pieces if isinstance(piece, str))
 
 
 class Tutoring:
@@ -1416,7 +1416,7 @@ class Tutoring:
         """
         cutoff = self._now() - KEPT_AFTER_FINISHING
         for token, generation in list(self._live.items()):
-            if generation.finished is not None and generation.finished < cutoff:
+            if generation.finished_at is not None and generation.finished_at < cutoff:
                 del self._live[token]
 
 

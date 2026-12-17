@@ -292,12 +292,12 @@ class Tutor(ITutor):
         whether it recognises the model and every one of them answers by
         prefix, so exactly one ever says yes."""
         self._most_tokens = most_tokens
-        self._offered = {
+        self._offers = {
             name: offer
             for name, offer in (OFFERED if offers is None else offers).items()
             if self._served(name)
         }
-        self._model = model or next(iter(self._offered), MODEL)
+        self._model = model or next(iter(self._offers), MODEL)
         self._fallback = fallback if fallback and self._served(fallback) else None
 
     def _served(self, model: str) -> bool:
@@ -325,7 +325,7 @@ class Tutor(ITutor):
         """
         if not self.configured:
             return ()
-        return tuple(dict.fromkeys((self._model, *self._offered)))
+        return tuple(dict.fromkeys((self._model, *self._offers)))
 
     def thinking(self, model: str | None = None) -> Sequence[Thinking]:
         """Which levels that model has, least first, or none if it has no say.
@@ -335,17 +335,17 @@ class Tutor(ITutor):
         whatever that provider does by default, and a panel that draws no
         slider because there is nothing to slide.
         """
-        offer = self._offered.get(model or self._model)
+        offer = self._offers.get(model or self._model)
         return () if offer is None else offer.offered
 
     def level(self, model: str | None = None) -> Thinking | None:
         """What that model answers at when a question names no level."""
-        offer = self._offered.get(model or self._model)
+        offer = self._offers.get(model or self._model)
         return None if offer is None else offer.default
 
     def nearest(self, model: str | None, level: Thinking) -> Thinking:
         """The closest level that model has to the one asked for. See `Offer`."""
-        offer = self._offered.get(model or self._model)
+        offer = self._offers.get(model or self._model)
         return level if offer is None else offer.nearest(level)
 
     async def answer(
@@ -360,7 +360,7 @@ class Tutor(ITutor):
         already yielded stays said.
         """
         model_name = model or self._model
-        offer = self._offered.get(model_name)
+        offer = self._offers.get(model_name)
         level = thinking or (offer.default if offer else "off")
         stream = await Provider.TextStream.Select(
             Provider.TextStream.Request(
@@ -416,7 +416,7 @@ class Tutor(ITutor):
         what each of them does.
         """
         model_name = model or self._model
-        offer = self._offered.get(model_name)
+        offer = self._offers.get(model_name)
         level = thinking or (offer.default if offer else "off")
         stream = await Provider.TextStream.Select(
             Provider.TextStream.Request(

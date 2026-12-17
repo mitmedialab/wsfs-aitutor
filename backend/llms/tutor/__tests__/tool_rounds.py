@@ -186,7 +186,7 @@ async def _prepared_run(
         [call] = generation.waiting
         assert generation.answered(call, browser)
     finished = await asyncio.wait_for(done, 5)
-    events = [said for said in generation.said if isinstance(said, dict)]
+    events = [piece for piece in generation.pieces if isinstance(piece, dict)]
     return finished, events, vendor
 
 

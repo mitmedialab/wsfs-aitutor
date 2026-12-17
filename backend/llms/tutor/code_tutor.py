@@ -413,7 +413,7 @@ class TutorView:
 
     _student_files: _FileSet | None = field(default=None, init=False, repr=False)
     _folder_files: dict[str, _File] | None = field(default=None, init=False, repr=False)
-    _opened: set[str] = field(default_factory=set, init=False, repr=False)
+    _open_folders: set[str] = field(default_factory=set, init=False, repr=False)
     """The lazy folders a tool has asked into, by where they are."""
     _texts: dict[str, str | None] = field(default_factory=dict, init=False, repr=False)
 
@@ -442,7 +442,7 @@ class TutorView:
             files: dict[str, _File] = {}
             async with self.backend.database.session() as session:
                 for folder in self.folders:
-                    if folder.workspace is None or (folder.lazy and folder.at not in self._opened):
+                    if folder.workspace is None or (folder.lazy and folder.at not in self._open_folders):
                         continue
                     current = await _current_files(session, self.backend.schema, folder.workspace, None)
                     for path, file in current.files.items():
@@ -460,12 +460,12 @@ class TutorView:
             folder.at
             for folder in self.folders
             if folder.lazy
-            and folder.at not in self._opened
+            and folder.at not in self._open_folders
             and (target == folder.at or target.startswith(folder.at + "/") or folder.at.startswith(target + "/"))
             and target != "/" + folder.at.strip("/").split("/")[0]
         }
         if newly:
-            self._opened |= newly
+            self._open_folders |= newly
             self._folder_files = None
 
     @property
