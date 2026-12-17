@@ -30,8 +30,10 @@ WORK NEEDS A SUBSCRIPTION AND THE COURSE. Holding a `WorkspaceSubscription`
 (the owner's, or one joining made) is not enough by itself: its holder must
 also be a platform admin or pass `roles.require_may_open` for the workspace's
 activity -- enrolled in its course, not blocked, and for a student, once it
-has opened. So somebody taken out of the course, or blocked from the activity,
-loses the workspace from the next request, its owner included. The one
+has opened -- and a student in another student's work needs the activity to
+be peer-to-peer (`students_kept_apart`). So somebody taken out of the course,
+or blocked from the activity, loses the workspace from the next request, its
+owner included, and a classmate loses it when staff turn peer-to-peer off. The one
 exception is a subscription made by opening a GUEST LINK (`by_guest_link`):
 the link was the permission, so it needs no enrolment, only that the activity
 still allows guest links and that the workspace's owner may still be in it
@@ -116,6 +118,8 @@ async def access_to(session: AsyncSession, user_id: ID, workspace: Workspace) ->
                 return None
         elif not await may_open_work(session, user_id, workspace.course_event_id):
             return None
+        elif workspace.user_id != user_id and await students_kept_apart(session, user_id, workspace):
+            return None
         if workspace.user_id != user_id and workspace.force_readonly_for_others:
             return "read"
         return "write"
@@ -137,6 +141,26 @@ async def access_to(session: AsyncSession, user_id: ID, workspace: Workspace) ->
         return None
     is_enrolled = await roles.role_in_course(session, user_id, course_id) is not None
     return "read" if is_enrolled else None
+
+
+async def students_kept_apart(session: AsyncSession, user_id: ID, workspace: Workspace) -> bool:
+    """Whether the PEER-TO-PEER RULE keeps `user_id` out of somebody else's
+    work: both are students in its course ("student" by `roles.is_student_in`,
+    so staff and platform admins never are), and its activity does not let
+    students into each other's work (`CourseEvent.peer_to_peer`).
+
+    Asked when somebody joins (`/workspace/subscribe`) and on every request
+    after (`access_to`), so a classmate who joined while the activity allowed
+    it is out from the next request after staff turn it off."""
+    assert workspace.course_event_id is not None and workspace.user_id is not None
+    if await CourseEvent.Supports_Peer_to_Peer(session, workspace.course_event_id):
+        return False
+    course_id = await roles.course_of_event(session, workspace.course_event_id)
+    if course_id is None:
+        return True
+    return await roles.is_student_in(session, user_id, course_id) and await roles.is_student_in(
+        session, workspace.user_id, course_id
+    )
 
 
 async def may_open(session: AsyncSession, user_id: ID, course_event_id: ID) -> bool:

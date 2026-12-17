@@ -346,7 +346,7 @@ async def subscribe_to_workspace(
     ).first()
 
     if subscription is None or not subscription.by_guest_link:
-        await _require_may_join(db_session, user_id, result, supports_peer_to_peer)
+        await _require_may_join(db_session, user_id, result)
     elif await filesystems.access_to(db_session, user_id, result) is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -383,9 +383,7 @@ async def subscribe_to_workspace(
     )
 
 
-async def _require_may_join(
-    db_session: AsyncSession, user_id: UUID, workspace: Workspace, peer_to_peer: bool
-) -> None:
+async def _require_may_join(db_session: AsyncSession, user_id: UUID, workspace: Workspace) -> None:
     """Refuse unless the caller may join this workspace by its ordinary
     link: it is shared (400), they may open its activity or are a platform
     admin (403), and the peer-to-peer rule lets them (400)."""
@@ -401,14 +399,7 @@ async def _require_may_join(
         await roles.require_may_open(db_session, user_id, workspace.course_event_id)
 
     # Students relative to THIS course: staffing another one changes nothing.
-    course_id = await roles.course_of_event(db_session, workspace.course_event_id)
-    subscriber_is_student = course_id is None or await roles.is_student_in(
-        db_session, user_id, course_id
-    )
-    owner_is_student = course_id is None or await roles.is_student_in(
-        db_session, workspace.user_id, course_id
-    )
-    if subscriber_is_student and not peer_to_peer and owner_is_student:
+    if await filesystems.students_kept_apart(db_session, user_id, workspace):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot subscribe to another student's non-peer-to-peer workspace as a student.",
