@@ -15,7 +15,6 @@
 import type { ChatStatus } from "../components/ai-elements/prompt-input";
 import type { Attaching, Id, Turn as Told, Workspace } from "../wsfs/";
 import type { BoardShown, DocumentShown } from "../wsfs/contract";
-import { standing } from "./instructions";
 import { carryOut, type ToolAnswer } from "./tools";
 
 /**
@@ -213,7 +212,6 @@ export class Conversation {
    * out as they arrive (`tools.ts`); every question is offered tools.
    *
    * @param attached the files that go with the question, and their runs
-   * @param system the activity's standing instructions; empty for none
    * @param snapshot the id of the workspace snapshot taken for this question: the files as they were when it was asked
    * @param model which model answers; the server chooses when absent
    * @param thinking how hard it thinks: a level the model offers
@@ -222,7 +220,6 @@ export class Conversation {
   async ask(
     text: string,
     attached: Attachment[],
-    system: string,
     snapshot?: string,
     model?: string,
     thinking?: string,
@@ -249,7 +246,6 @@ export class Conversation {
     try {
       const { message, token } = await workspace.tutor.ask({
         ...(messageId === undefined ? {} : { message: messageId }),
-        system: standing(system),
         text: question,
         /**
          * Which model answers this one, when the caller has an opinion.
@@ -274,7 +270,7 @@ export class Conversation {
         thinking: thinking ?? null,
         /**
          * What goes with this question but not ahead of the conversation --
-         * the problem, an open page. Kept out of `system` so that `system`
+         * the problem, an open page. Kept out of the system prompt so that it
          * reads the same every time, which is what lets a provider cache it.
          */
         context: context ?? null,

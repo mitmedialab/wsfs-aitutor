@@ -19,6 +19,7 @@ import CourseConnectionGraph from "./panels/CourseConnectionGraph.svelte";
 import CourseEventBlock from "./panels/CourseEventBlock.svelte";
 import CourseEventSetup from "./panels/CourseEventSetup.svelte";
 import CourseEventSlug from "./panels/CourseEventSlug.svelte";
+import CourseTutorSettings from "./panels/CourseTutorSettings.svelte";
 import CreateCourse from "./panels/CreateCourse.svelte";
 import CreateCourseEvent from "./panels/CreateCourseEvent.svelte";
 import CreateUser from "./panels/CreateUser.svelte";
@@ -83,8 +84,9 @@ export const PANELS = {
     component: StarterFiles,
   },
   UpdateCourseEventDescription: {
-    title: "Tutor instructions",
-    about: "Edit an activity's description, which the tutor is given as its instructions.",
+    title: "Activity description",
+    about:
+      "Edit an activity's description, which the tutor follows as the activity's instructions when it has no /activity/TUTOR.md.",
     group: "Activities",
     component: UpdateCourseEventDescription,
   },
@@ -103,7 +105,8 @@ export const PANELS = {
   },
   UpdateWorkspaceConfig: {
     title: "Workspace settings",
-    about: "Settings for an activity's workspaces, such as whether the tutor answers.",
+    about:
+      "Settings for an activity's workspaces: whether the tutor answers, and how it behaves there, over the course's.",
     group: "Activities",
     component: UpdateWorkspaceConfig,
   },
@@ -136,6 +139,13 @@ export const PANELS = {
     about: "Draw an activity's links, followed out as far as you choose.",
     group: "Linked activities",
     component: CourseConnectionGraph,
+  },
+  CourseTutorSettings: {
+    title: "Course tutor settings",
+    about:
+      "How the tutor behaves across a course: whether it may change students' work, keeps notes and runs code, and which model answers.",
+    group: "Courses and people",
+    component: CourseTutorSettings,
   },
   GetCourses: {
     title: "Your courses",

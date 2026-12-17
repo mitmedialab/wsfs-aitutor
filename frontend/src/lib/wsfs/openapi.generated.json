@@ -1548,7 +1548,7 @@
         },
         "type": "object",
         "title": "BoardShown",
-        "description": "A whiteboard the person had open when they asked, as the tutor is to\nsee it: a short description of every shape on it, and a picture.\n\nPRESENT ONLY WHEN A BOARD IS OPEN, and its presence is what turns on the\nboard's tools (graphs, figures, editing the board), beside the workspace\ntools every question is offered (`code_tutor.py`)."
+        "description": "A whiteboard the person had open when they asked, as the tutor is to\nsee it: a short description of every shape on it, and a picture.\n\nPRESENT ONLY WHEN A BOARD IS OPEN, and its presence is what turns on the\nboard's tools (graphs, figures, editing the board), beside the workspace\ntools every question is offered (`workspace.py`)."
       },
       "Change": {
         "type": "string",
@@ -1763,7 +1763,7 @@
         },
         "type": "object",
         "title": "DocumentShown",
-        "description": "A structured document the person had on screen when they asked -- a\nflashcard deck, a beat, a notebook, a JSON file -- as the tutor is to see\nit: the file's own JSON text, what it says in words, and a picture of\nthe editor the person is looking at.\n\nTHE SAME DOCUMENT, TWO WAYS. A person works in an editor made for the\nformat; the tutor works on the text underneath, which models read and\nwrite well, and looks at the picture to see what the person sees.\n\nPRESENT ONLY WHEN SUCH A DOCUMENT IS OPEN (and no board is), and its\npresence is what turns on the document tools. See `document_tutor.py`."
+        "description": "A structured document the person had on screen when they asked -- a\nflashcard deck, a beat, a notebook, a JSON file -- as the tutor is to see\nit: the file's own JSON text, what it says in words, and a picture of\nthe editor the person is looking at.\n\nTHE SAME DOCUMENT, TWO WAYS. A person works in an editor made for the\nformat; the tutor works on the text underneath, which models read and\nwrite well, and looks at the picture to see what the person sees.\n\nPRESENT ONLY WHEN SUCH A DOCUMENT IS OPEN (and no board is), and its\npresence is what brings the document kit. See `document.py`."
       },
       "Event": {
         "type": "string",

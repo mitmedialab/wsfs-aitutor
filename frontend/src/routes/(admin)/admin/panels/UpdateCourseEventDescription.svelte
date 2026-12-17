@@ -1,6 +1,8 @@
 <!--
   @component
-  Edits a course event's description, which is the tutor's system prompt.
+  Edits a course event's description, which the tutor follows as the
+  activity's instructions when the activity has no `/activity/TUTOR.md`
+  (see `backend/llms/tutor/briefing.py`).
   "Sanitize" undoes the quoting of a prompt pasted as a JSON string.
 
   **Calls** `GET /course-event/description` and `POST /admin/description`.

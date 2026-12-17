@@ -58,6 +58,7 @@
   import { setDesmosAvailable, setDesmosScript } from "$lib/editors/whiteboard/desmos";
   import SubscribedWorkspaces from "./SubscribedWorkspaces.svelte";
   import FilesMenu from "./FilesMenu.svelte";
+  import type { Changes } from "$lib/tutor/consent.svelte";
   import { filesNamed, type Files } from "./sharing";
   import AccountMenu from "$lib/components/AccountMenu.svelte";
   import { signedIn, type Account } from "$lib/account";
@@ -91,9 +92,10 @@
   /**
    * Where this page is, for the Files menu: the activity and, when it is
    * somebody else's, whose -- and which of the activity's file systems is
-   * open, if not the work itself (`&files=`).
+   * open, if not the work itself (`&files=`). `notes` arrives with the
+   * workspace: whether the tutor keeps notes here at all.
    */
-  let here = $state<{ activity: string; user?: string; files?: Files }>();
+  let here = $state<{ activity: string; user?: string; files?: Files; notes?: boolean }>();
   let event = $state("");
   let course = $state("");
 
@@ -151,12 +153,12 @@
     );
 
   let entering = $state<Enter>();
-  let system = $state<string>();
   let readonly = $state(false);
   let encodedId = $state<string>();
 
   let tutorModel = $state<string | undefined>(undefined);
   let tutorThinking = $state<string[] | undefined>(undefined);
+  let tutorChanges = $state<Changes | undefined>(undefined);
 
   /**
    * What the header needs to offer sharing, and the rule for whether it may.
@@ -299,7 +301,6 @@
         response
           ? (response["readonly"] ?? false)
           : false;
-      system = response.course_event_description;
       /**
        * BOTH STRAIGHT FROM THE ANSWER: the server is what resolved the model,
        * and it sent the levels that go with it. A client that chose either
@@ -312,6 +313,14 @@
        */
       tutorModel = response.model ?? undefined;
       tutorThinking = response.thinking ?? undefined;
+      /**
+       * What the tutor may do here, as the activity's and the course's tutor
+       * settings say (`routes/tutor_settings.py`). Notes off is a menu
+       * without the tutor's folders: there is nothing of this activity's in
+       * them to look at.
+       */
+      tutorChanges = response.tutor_changes ?? undefined;
+      here = { ...here!, notes: response.tutor_notes ?? true };
       encodedId = response.workspace_id;
       shared = files ? false : Boolean(user) || response.workspace.shared;
 
@@ -553,15 +562,15 @@
       <OpenFromCoursePage {account} />
     {:else if failure}
       <p class="text-destructive p-4 text-sm">{failure}</p>
-    {:else if workspace && entering && system !== undefined && system !== null}
+    {:else if workspace && entering}
       <WorkspacePane
         {workspace}
         {entering}
         {storage}
         {room}
-        {system}
         {tutorModel}
         {tutorThinking}
+        {tutorChanges}
         {readonly}
         {addons}
       />

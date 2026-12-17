@@ -22,6 +22,12 @@
   as it does for the tutor (`filesystems.learner`): staff get the student's,
   a classmate in a shared workspace their own beside it. So the labels say
   neither, and the page that opens says which.
+
+  NO NOTES, NO NOTE FOLDERS. An activity whose tutor settings turn notes off
+  (`notes: false`, see `backend/routes/tutor_settings.py`) has a tutor that
+  neither reads nor writes `/tutor` or `/memory`, so the menu leaves them
+  out. They are not locked: anything written before the switch is still
+  where it was, at the same link.
 -->
 <script lang="ts">
   import FolderIcon from "@lucide/svelte/icons/folder-open";
@@ -39,9 +45,11 @@
     user?: string;
     /** Which of these is open; none for the work itself. */
     files?: Files;
+    /** Whether the tutor keeps notes here: false leaves out `/tutor` and `/memory`. */
+    notes?: boolean;
   };
 
-  let { activity, user, files }: Props = $props();
+  let { activity, user, files, notes = true }: Props = $props();
 
   const theirs = $derived(user !== undefined);
 
@@ -49,12 +57,16 @@
     { label: theirs ? "Their work" : "Your work", whose: true },
     { files: "activity", label: "Activity files", whose: false },
     { files: "course", label: "Course files", whose: false },
-    { files: "tutor", label: theirs ? "Tutor's notes" : "Your tutor's notes", whose: true },
-    {
-      files: "memory",
-      label: theirs ? "What tutors remember" : "What your tutors remember",
-      whose: true,
-    },
+    ...(notes
+      ? [
+          { files: "tutor" as const, label: theirs ? "Tutor's notes" : "Your tutor's notes", whose: true },
+          {
+            files: "memory" as const,
+            label: theirs ? "What tutors remember" : "What your tutors remember",
+            whose: true,
+          },
+        ]
+      : []),
   ]);
 
   /** Where the tutor finds each beside the work: the same name, so the two agree. */
@@ -155,6 +167,31 @@
     ]);
     expect(links.filter((link) => link.getAttribute("aria-current")).map(h.text)).toEqual([
       "Their work",
+    ]);
+  })}
+{/snippet}
+
+<!-- Notes off: the work and the activity's and course's files, and not the
+     tutor's folders, which it neither reads nor writes here. -->
+{#snippet withoutNotes(
+  FilesMenu: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  <div bind:this={pocket.panel} class="p-2">
+    <FilesMenu activity="lab-2" notes={false} />
+  </div>
+  {test(async ({ expect, note, user }) => {
+    await user.click(h.clickable(pocket.panel, "Files that go with this activity"));
+    await h.sleep(200);
+    const links = [...h.surface("files-menu")!.querySelectorAll("a")];
+    const lines = links.map((link) => `${h.text(link)} → ${link.getAttribute("href")}`);
+    note(lines.join("\n"));
+    expect(lines).toEqual([
+      "Your work → /app/?activity=lab-2",
+      "Activity files /activity → /app/?activity=lab-2&files=activity",
+      "Course files /course → /app/?activity=lab-2&files=course",
     ]);
   })}
 {/snippet}

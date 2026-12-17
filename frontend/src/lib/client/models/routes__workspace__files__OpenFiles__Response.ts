@@ -20,6 +20,8 @@ export type routes__workspace__files__OpenFiles__Response = {
     encoded_user_id: string;
     model?: (string | null);
     thinking?: (Array<string> | null);
+    tutor_changes?: ('never' | 'offer' | 'offer_or_apply' | null);
+    tutor_notes?: (boolean | null);
     email?: (string | null);
     readonly?: boolean;
     kind: string;

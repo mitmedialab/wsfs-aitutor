@@ -79,6 +79,7 @@ export type { routes__admin__course__CreateCourse__Request } from './models/rout
 export type { routes__admin__course__CreateCourse__Response } from './models/routes__admin__course__CreateCourse__Response';
 export type { routes__admin__course__ListCourses__Response } from './models/routes__admin__course__ListCourses__Response';
 export type { routes__admin__course__ListCourses__Response__Entry } from './models/routes__admin__course__ListCourses__Response__Entry';
+export type { routes__admin__course__SetCourseTutorConfig__Request } from './models/routes__admin__course__SetCourseTutorConfig__Request';
 export type { routes__admin__course_event__AssociateCourseEvent__Request } from './models/routes__admin__course_event__AssociateCourseEvent__Request';
 export type { routes__admin__course_event__BatchCourseEventBlock__Request } from './models/routes__admin__course_event__BatchCourseEventBlock__Request';
 export type { routes__admin__course_event__CloneCourseEvent__Request } from './models/routes__admin__course_event__CloneCourseEvent__Request';
@@ -127,6 +128,7 @@ export type { TextBody } from './models/TextBody';
 export type { ToolAnswer } from './models/ToolAnswer';
 export type { Transcript } from './models/Transcript';
 export type { Turn } from './models/Turn';
+export type { TutorConfig } from './models/TutorConfig';
 export type { Type } from './models/Type';
 export type { ValidationError } from './models/ValidationError';
 export type { Version } from './models/Version';

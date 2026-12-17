@@ -24,6 +24,13 @@ NOT_SET = "Not set here (the course's setting, or the default)"
 alike: an activity's falls to its course's, and a course's to the default."""
 
 
+def _choice(value: str | bool | None, title: str) -> dict:
+    """One choice in a form's drop-down: the value, its JSON type and what it
+    is called."""
+    kind = "null" if value is None else "boolean" if isinstance(value, bool) else "string"
+    return {"type": kind, "enum": [value], "title": title}
+
+
 class TutorConfig(BaseModel):
     """How the tutor behaves, set for a course and for each activity. An
     activity's setting holds over its course's, and a course's over the
@@ -36,7 +43,9 @@ class TutorConfig(BaseModel):
 
     Each field's JSON schema is written out (`WithJsonSchema`) so the admin
     form draws a choice for it, "not set" included, rather than a nullable
-    field it cannot draw."""
+    field it cannot draw. Each choice is a one-value `enum` with its type
+    (`_choice`) rather than a `const`: the form reads either as a choice, and
+    the generated TypeScript client can only spell the first."""
 
     changes: Annotated[
         Optional[Changes],
@@ -50,10 +59,10 @@ class TutorConfig(BaseModel):
                     "may also let it change their work without asking. The default is the last."
                 ),
                 "oneOf": [
-                    {"const": None, "title": NOT_SET},
-                    {"const": "never", "title": "Never"},
-                    {"const": "offer", "title": "Offer each change"},
-                    {"const": "offer_or_apply", "title": "Offer, or apply when the student allows it"},
+                    _choice(None, NOT_SET),
+                    _choice("never", "Never"),
+                    _choice("offer", "Offer each change"),
+                    _choice("offer_or_apply", "Offer, or apply when the student allows it"),
                 ],
                 "default": None,
             }
@@ -71,9 +80,9 @@ class TutorConfig(BaseModel):
                     "can read. Off, it has neither, and cannot run files of its own. On by default."
                 ),
                 "oneOf": [
-                    {"const": None, "title": NOT_SET},
-                    {"const": True, "title": "On"},
-                    {"const": False, "title": "Off"},
+                    _choice(None, NOT_SET),
+                    _choice(True, "On"),
+                    _choice(False, "Off"),
                 ],
                 "default": None,
             }
@@ -91,9 +100,9 @@ class TutorConfig(BaseModel):
                     "own code either way. On by default."
                 ),
                 "oneOf": [
-                    {"const": None, "title": NOT_SET},
-                    {"const": True, "title": "On"},
-                    {"const": False, "title": "Off"},
+                    _choice(None, NOT_SET),
+                    _choice(True, "On"),
+                    _choice(False, "Off"),
                 ],
                 "default": None,
             }
@@ -149,7 +158,7 @@ def with_models(schema: dict, offered: list[str]) -> dict:
     choices = {
         "title": "Model",
         "description": "Which model answers. The default is the server's.",
-        "oneOf": [{"const": None, "title": NOT_SET}, *({"const": name, "title": name} for name in offered)],
+        "oneOf": [_choice(None, NOT_SET), *(_choice(name, name) for name in offered)],
         "default": None,
     }
     tutor_schema = schema.get("$defs", {}).get("TutorConfig", schema)
