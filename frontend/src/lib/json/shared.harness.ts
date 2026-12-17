@@ -88,13 +88,13 @@ export const typedTogether = (initial: string, at: number, a: string, b: string)
  * Settling a concurrent number edit by keeping `kept`, on one side: both
  * copies end with that value and no conflict.
  */
-export const settled = (kept: string) => {
+export const settled = (keptText: string) => {
   const [one, two] = replicas('{"n": 10, "after": true}', 2);
   act(one, { path: ["n"], op: "set", value: 20 });
   act(two, { path: ["n"], op: "set", value: 30 });
   syncAll([one, two]);
   const conflict = conflictsIn(one.getText("content"))[0];
-  write(one.getText("content"), keeping(conflict, conflict.runs.find((run) => run.text === kept)!), "structured");
+  write(one.getText("content"), keeping(conflict, conflict.runs.find((run) => run.text === keptText)!), "structured");
   syncAll([one, two]);
   return { one: textOf(one), two: textOf(two), left: conflictsIn(two.getText("content")).length };
 };
@@ -147,8 +147,8 @@ export const converges = (trials: number) => {
 };
 
 /** Monaco-style typing: one character per transaction, as `y-monaco` sends keystrokes. */
-const type = (text: Y.Text, at: number, typed: string) => {
-  for (let n = 0; n < typed.length; n++) text.insert(at + n, typed[n]);
+const type = (text: Y.Text, at: number, chars: string) => {
+  for (let n = 0; n < chars.length; n++) text.insert(at + n, chars[n]);
 };
 
 /** One realistic text edit by a person in Monaco, on whatever the file says now. */
@@ -221,10 +221,10 @@ const takeTurns = (turns: number, seed: number) => {
       if (step !== undefined && act(doc, step)) structured++;
     } else textEdit(text, next);
     syncAll(docs);
-    const shown = new Structured(text, { dialect: "json" }).state.conflicts;
-    if (shown.length > 0) {
+    const conflicts = new Structured(text, { dialect: "json" }).state.conflicts;
+    if (conflicts.length > 0) {
       falseAlarms++;
-      if (alarms.length < 6) alarms.push(`${shown[0].kind} ${JSON.stringify(shown[0].runs.map((run) => run.text))} in ${JSON.stringify(text.toString())}`);
+      if (alarms.length < 6) alarms.push(`${conflicts[0].kind} ${JSON.stringify(conflicts[0].runs.map((run) => run.text))} in ${JSON.stringify(text.toString())}`);
       /** Start clean, so one false alarm is counted once rather than every turn after. */
       text.delete(0, text.length);
       text.insert(0, SEED_DOC);

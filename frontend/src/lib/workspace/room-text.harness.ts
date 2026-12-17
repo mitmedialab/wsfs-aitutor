@@ -10,10 +10,10 @@ import { carryIn } from "./room-text";
  * What a room that says `holds` says once typing done in an editor that
  * opened on `opened`, before it was bound, is carried into it.
  */
-export const carriedIn = (opened: string, typed: string, holds: string) => {
+export const carriedIn = (base: string, ours: string, theirs: string) => {
   const doc = new Y.Doc();
   const text = doc.getText("content");
-  text.insert(0, holds);
-  carryIn(text, opened, typed);
+  text.insert(0, theirs);
+  carryIn(text, base, ours);
   return text.toString();
 };

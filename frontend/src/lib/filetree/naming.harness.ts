@@ -11,4 +11,4 @@ export const draftIn = (paths: string[], within: string, kind: "file" | "folder"
 
 /** The first free spelling of `path`, in a tree holding `paths`. */
 export const vacantAmong = (paths: string[], path: string) =>
-  vacant((held) => paths.includes(held), path);
+  vacant((candidate) => paths.includes(candidate), path);

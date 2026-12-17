@@ -38,18 +38,18 @@ export const undoesEach = () => {
     [["name"], { op: "rename", name: "title" }],
     [["tags", 0], { op: "remove" }],
   ];
-  const seen = [text.toString()];
+  const texts = [text.toString()];
   for (const [path, asked] of steps) {
     editor.apply(aimed(editor, path, asked));
-    seen.push(text.toString());
+    texts.push(text.toString());
   }
   let eachStep = true;
   for (let n = steps.length - 1; n >= 0; n--) {
     editor.undo();
-    if (text.toString() !== seen[n]) eachStep = false;
+    if (text.toString() !== texts[n]) eachStep = false;
   }
   editor.redo();
-  return { restored: text.toString() === seen[1] && seen[0] === FILE, eachStep, canUndo: editor.state.canUndo };
+  return { restored: text.toString() === texts[1] && texts[0] === FILE, eachStep, canUndo: editor.state.canUndo };
 };
 
 /** Undo takes back this editor's work and leaves what somebody typed alone. */
@@ -65,13 +65,13 @@ export const undoesOnlyItsOwn = () => {
 /** Every write this editor makes is announced, so that it gets stored; refusals are not. */
 export const announces = () => {
   const { text } = textIn(FILE);
-  let wrote = 0;
-  const editor = new Structured(text, { dialect: "json", wrote: () => wrote++ });
+  let writes = 0;
+  const editor = new Structured(text, { dialect: "json", wrote: () => writes++ });
   editor.apply(aimed(editor, ["count"], { op: "set", value: 1 }));
   editor.apply(aimed(editor, ["name"], { op: "rename", name: "count" })); // refused: taken
   editor.undo();
   text.insert(0, " "); // somebody else
-  return wrote;
+  return writes;
 };
 
 export const readonlyRefuses = () => {
@@ -126,13 +126,13 @@ export const showsANumberConflict = () => {
       on: conflict.node?.path,
       offered: conflict.runs.map((run) => run.text).sort(),
     }));
-  const shown = describe(a);
-  const sameOnBoth = JSON.stringify(describe(b)) === JSON.stringify(shown);
+  const description = describe(a);
+  const sameOnBoth = JSON.stringify(describe(b)) === JSON.stringify(description);
   const conflict = b.state.conflicts[0];
   b.resolve(conflict, conflict.runs.find((run) => run.text === "20")!);
   sync();
   return {
-    shown,
+    shown: description,
     sameOnBoth,
     after: a.text.toString(),
     left: a.state.conflicts.length + b.state.conflicts.length,
@@ -168,12 +168,12 @@ export const focusFollows = () => {
   const { text } = textIn('{\n  "outer": {\n    "target": 5\n  }\n}');
   const before = project(text.toString());
   const target = [...walk(before.root)].find((node) => node.path.join(".") === "outer.target")!;
-  const held = anchor(text, target.offset);
+  const anchorPos = anchor(text, target.offset);
   text.insert(2, '"added": [1, 2, 3],\n  ');
   const key = text.toString().indexOf('"outer"');
   text.delete(key, '"outer"'.length);
   text.insert(key, '"renamed"');
-  const now = resolve(text, held)!;
+  const now = resolve(text, anchorPos)!;
   return around(project(text.toString()), now)?.path;
 };
 

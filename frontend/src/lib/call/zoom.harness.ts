@@ -77,14 +77,14 @@ export class FakeClient {
   holdJoin?: Promise<void>;
   stream = new FakeStream(this);
 
-  constructor(private asked: string[]) {}
+  constructor(private requests: string[]) {}
 
   init = async (...args: unknown[]) => {
-    this.asked.push("init");
+    this.requests.push("init");
     this.initArgs = args;
   };
   join = async (topic: string, signature: string, name: string) => {
-    this.asked.push("join");
+    this.requests.push("join");
     await this.holdJoin;
     if (this.joinFails) throw this.joinFails;
     this.joinedAs = [topic, signature, name];
@@ -134,14 +134,14 @@ export const fake = (
   destroy: () => Promise<void> = async () => {},
   patience = 5000,
 ) => {
-  const asked: string[] = [];
+  const requests: string[] = [];
   const clients: FakeClient[] = [];
   let destroyed = 0;
   let loaded = false;
   const zoom = {
     default: {
       createClient: () => {
-        const client = new FakeClient(asked);
+        const client = new FakeClient(requests);
         prepare(client);
         clients.push(client);
         return client;
@@ -155,11 +155,11 @@ export const fake = (
   } as unknown as Zoom;
   const call = new Call(
     async () => {
-      asked.push("ticket");
+      requests.push("ticket");
       return ticket();
     },
     async () => {
-      asked.push("load");
+      requests.push("load");
       loaded = true;
       return zoom;
     },
@@ -167,7 +167,7 @@ export const fake = (
   );
   return {
     call,
-    asked,
+    requests,
     client: () => clients.at(-1)!,
     clients: () => clients.length,
     destroyed: () => destroyed,
@@ -181,11 +181,11 @@ const names = (call: Call) =>
   );
 
 export const joining = async () => {
-  const { call, asked, client } = fake();
+  const { call, requests, client } = fake();
   await call.join("  Ada ");
   return {
     phase: call.phase,
-    asked,
+    asked: requests,
     joinedAs: client().joinedAs,
     assets: client().initArgs?.[1],
     startedMuted: client().stream.startedMuted,
@@ -246,12 +246,12 @@ export const leaving = async () => {
 
 export const leavingWhileJoining = async () => {
   let release = () => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
-  const { call, asked, client } = fake(undefined, (client) => {
-    client.holdJoin = held;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const { call, requests, client } = fake(undefined, (client) => {
+    client.holdJoin = gate;
   });
   const joining = call.join("Ada");
-  while (!asked.includes("join")) await new Promise((resolve) => setTimeout(resolve, 0));
+  while (!requests.includes("join")) await new Promise((resolve) => setTimeout(resolve, 0));
   await call.leave();
   const leftBefore = client().left;
   release();
@@ -261,7 +261,7 @@ export const leavingWhileJoining = async () => {
 };
 
 export const stuckLettingGo = async () => {
-  const { call, asked } = fake(
+  const { call, requests } = fake(
     undefined,
     (client) => {
       client.joinFails = REFUSAL;
@@ -270,11 +270,11 @@ export const stuckLettingGo = async () => {
     20,
   );
   await call.join("Ada");
-  const refused = call.phase;
+  const phase = call.phase;
   call.leave(); // never settles: the destroy it waits for does not
   const left = call.phase;
   await call.join("Ada");
-  return { refused, left, rejoined: call.phase, joins: asked.filter((step) => step === "join").length };
+  return { refused: phase, left, rejoined: call.phase, joins: requests.filter((step) => step === "join").length };
 };
 
 export const endedByZoom = async () => {

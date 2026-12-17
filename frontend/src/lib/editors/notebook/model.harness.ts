@@ -519,7 +519,7 @@ export const explain = async (a: Act, b: Act) => {
   exchange(one.doc, two.doc);
   exchange(two.doc, one.doc);
   const merged = one.text.toString();
-  const seen = {
+  const stateVector = {
     conflicts: conflictsIn(one.text).map((c) =>
       c.runs.map((r) => `${r.client}:${r.text}`),
     ),
@@ -529,7 +529,7 @@ export const explain = async (a: Act, b: Act) => {
     strays: strandedIn(one.text).map((c) => c.runs[0].text),
   };
   settleAll([one, two]);
-  return { merged, seen, settled: one.text.toString() };
+  return { merged, seen: stateVector, settled: one.text.toString() };
 };
 
 /**
@@ -595,7 +595,7 @@ export const firstLoss = async (
         exchange(from.doc, to.doc);
         const before = to.text.toString();
         const cellsBefore = to.notebook.cells.length;
-        const seen = {
+        const stateVector = {
           conflicts: conflictsIn(to.text).map((c) =>
             c.runs.map((r) => `${r.client}:${JSON.stringify(r.text)}`),
           ),
@@ -620,7 +620,7 @@ export const firstLoss = async (
             sides,
             before,
             after,
-            seen,
+            seen: stateVector,
             cells: [cellsBefore, to.notebook.cells.length],
           };
       }
@@ -707,7 +707,7 @@ export const losses = (
   crowd: number,
   from = 1,
   /** Told each thing done, for finding where something went. */
-  watch?: (said: string, texts: string[]) => void,
+  watch?: (label: string, texts: string[]) => void,
 ): Account => {
   const accounts: Account[] = [];
   for (let seed = from; seed < from + seeds; seed++) {
@@ -719,23 +719,23 @@ export const losses = (
         if (next() < 0.3) continue;
         const act = randomAct(person, next);
         if (act === undefined) continue;
-        let done: Act = act;
+        let performed: Act = act;
         if ("type" in act) {
           ledger.cause = "type";
-          perform(person, (done = { ...act, type: ledger.freshen(act.type, act.cell) }));
+          perform(person, (performed = { ...act, type: ledger.freshen(act.type, act.cell) }));
         } else if ("raw" in act) {
           ledger.cause = "raw";
-          perform(person, (done = { ...act, raw: ledger.freshen(act.raw, /"id": "([^"]+)"/.exec(act.at)?.[1] ?? null) }));
+          perform(person, (performed = { ...act, raw: ledger.freshen(act.raw, /"id": "([^"]+)"/.exec(act.at)?.[1] ?? null) }));
         } else {
           ledger.cause = "erase" in act ? "erase" : "remove" in act ? "remove" : "move" in act ? "move" : "other";
           // What they had seen when they did it -- if they could: moving the top one up does nothing.
-          const seen = Y.encodeStateVector(person.doc);
+          const stateVector = Y.encodeStateVector(person.doc);
           if (perform(person, act)) {
-            if ("remove" in act) ledger.destroying(act.remove, "remove", seen);
-            if ("move" in act) ledger.destroying(act.move, "move", seen);
+            if ("remove" in act) ledger.destroying(act.remove, "remove", stateVector);
+            if ("move" in act) ledger.destroying(act.move, "move", stateVector);
           }
         }
-        watch?.(`${round} c${person.doc.clientID} ${JSON.stringify(done)}`, all.map((one) => one.text.toString()));
+        watch?.(`${round} c${person.doc.clientID} ${JSON.stringify(performed)}`, all.map((one) => one.text.toString()));
       }
       for (const from of all)
         for (const to of all) {
