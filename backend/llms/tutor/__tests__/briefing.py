@@ -19,13 +19,14 @@ from conftest import TestSession
 from database.models.course import Course, TutorConfig
 from database.models.course_event import CourseEvent, WorkspaceConfig
 from database.models.workspace import Workspace
+from database.models.workspace_subscription import WorkspaceSubscription
 from llms.tutor import board, briefing, document, mounts, scratch
 from llms.tutor import tutor as tutoring
 from llms.tutor import workspace as workspace_kit
 from llms.tutor.__tests__.folders import _Here
 from llms.tutor.contract import Asking, BoardShown, DocumentShown
 from routes import filesystems
-from routes.__tests__.filesystems import work_of
+from routes.__tests__.filesystems import someone, work_of
 from routes.tutor_settings import TutorSettings, level_for, merged, offered_levels, tutor_settings
 from wsfs import main as wsfs
 from wsfs.backend import get_backend
@@ -257,6 +258,37 @@ async def test_the_courses_then_the_activitys_instructions_are_said_last(test_se
     assert systems[-1].startswith("THIS ACTIVITY'S INSTRUCTIONS, from its staff (/activity/TUTOR.md)")
     assert "Ask about loops first." in systems[-1]
     assert not any("go gently" in text for text in systems)
+
+
+async def test_someone_who_may_not_open_the_courses_files_is_not_taught_by_them(test_session: TestSession):
+    """A guest -- in the work by a guest link, enrolled nowhere -- is taught
+    by the default: not the course's or the activity's TUTOR.md, which they
+    may not open, nor the description, which they are not sent."""
+    here = await _Here.made(test_session)
+    await wsfs.place(
+        workspace=here.course_files, files={"TUTOR.md": "Made-up course rule.\n"}, user=here.staff.id, warm=False
+    )
+    activity_files = await filesystems.made(test_session, "activity", course_event_id=here.event.id)
+    await wsfs.place(
+        workspace=activity_files, files={"TUTOR.md": "Made-up activity rule.\n"}, user=here.staff.id, warm=False
+    )
+    guest, _ = await someone(test_session)
+    await WorkspaceSubscription(user_id=guest.id, workspace_id=here.work.id).create(test_session)
+
+    systems = _systems(await _briefed(test_session, here, asker=guest))
+    assert systems[-1] == briefing.DEFAULT_TEACHING
+    assert not any("Made-up" in text for text in systems)
+
+    # The description too, with no TUTOR.md of the activity's in front of it.
+    await wsfs.place(workspace=activity_files, files={"TUTOR.md": ""}, user=here.staff.id, warm=False)
+    event = await test_session.get(CourseEvent, here.event.id)
+    assert event is not None
+    event.description = "Made-up description."
+    await test_session.commit()
+    systems = _systems(await _briefed(test_session, here, asker=guest))
+    assert systems[-1] == briefing.DEFAULT_TEACHING
+    student_systems = _systems(await _briefed(test_session, here))
+    assert "Made-up description." in student_systems[-1]
 
 
 async def test_a_long_tutor_md_is_cut_and_says_so(test_session: TestSession):

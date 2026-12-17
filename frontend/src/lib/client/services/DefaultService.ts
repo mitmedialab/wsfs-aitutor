@@ -493,6 +493,9 @@ export class DefaultService {
      * `TutorConfig`'s JSON schema, with the models this server offers as the
      * model's choices: what the admin page draws a course's tutor settings
      * form from. Asks for no sign-in.
+     *
+     * Titled and described for the staff who read the form, not with the
+     * class's docstring, which is written for whoever reads the code.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -729,6 +732,9 @@ export class DefaultService {
      * `WorkspaceConfig`'s JSON schema, which the admin page draws its form
      * from, with the models this server offers as the tutor's model's choices.
      * Asks for no sign-in.
+     *
+     * Titled and described for the staff who read the form, not with the
+     * class's docstring, which is written for whoever reads the code.
      * @returns any Successful Response
      * @throws ApiError
      */

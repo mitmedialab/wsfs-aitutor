@@ -27,8 +27,9 @@ The tutor's view (`describe` in `format.ts`) lists:
 - each answer, and whether it is right.
 
 A student can ask "can you help with 1.8?" without explaining anything. The
-tutor's prompt (`backend/llms/tutor/document_tutor.py`) tells it to hint, not
-to fill answers in.
+tutor's document kit (`backend/llms/tutor/document.py`) tells it an
+exercise's answer is the student's, never to be filled in. How it hints is
+the course's to say, in its `TUTOR.md`, or the default: hint first.
 
 ## Writing a reading
 

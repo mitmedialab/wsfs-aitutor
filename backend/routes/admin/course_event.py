@@ -410,8 +410,17 @@ async def set_course_event_description(
 async def get_workspace_config_schema() -> dict[str, Any]:
     """`WorkspaceConfig`'s JSON schema, which the admin page draws its form
     from, with the models this server offers as the tutor's model's choices.
-    Asks for no sign-in."""
-    return with_models(WorkspaceConfig.model_json_schema(), list(TUTOR.offered))
+    Asks for no sign-in.
+
+    Titled and described for the staff who read the form, not with the
+    class's docstring, which is written for whoever reads the code."""
+    schema = with_models(WorkspaceConfig.model_json_schema(), list(TUTOR.offered))
+    schema["title"] = "Workspace settings for the activity"
+    schema["description"] = (
+        "Settings for every student's workspace in this activity. The tutor's settings here "
+        "hold over the course's (Course tutor settings)."
+    )
+    return schema
 
 
 @router.get("/workspace/config", operation_id="workspace.config.get")

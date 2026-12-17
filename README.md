@@ -32,6 +32,10 @@ Every term, its behaviour and how it relates to the rest is in
   beside them (`/course`, `/activity`, `/tutor`, `/memory`). It writes
   freely only in its own folders. A change to the student's files is a
   suggestion they apply, unless they let it change them without asking.
+  There is one tutor, whatever is open. How it teaches is the course's and
+  the activity's to say, in a `TUTOR.md` in their files. What it may do
+  (change the work, keep notes, run code, which model answers) is a set of
+  switches per course and per activity ([TUTOR.md](TUTOR.md)).
 
 ## Quick start
 

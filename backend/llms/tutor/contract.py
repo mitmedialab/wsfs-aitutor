@@ -120,8 +120,12 @@ class Asking(BaseModel):
     OPTIONAL AND PER-QUESTION. The tutor has a system prompt of its own and
     this does not replace it -- it is said after it and before anything that
     was ever asked, which is where a caller with something extra to say about
-    THIS workspace belongs: what is being taught, what not to give away, who
-    the person is.
+    THIS workspace belongs: an agent, or a host embedding the workspace.
+
+    NOT HOW TO TEACH. That is the course's and the activity's, in their
+    `TUTOR.md`, which the server reads itself (`briefing.py`); the app sends
+    nothing here. Said before the kits and those instructions, so where they
+    differ the course's hold.
 
     NOT WRITTEN DOWN, deliberately. What a transcript holds is what was said
     to and by the tutor, and instructions nobody uttered are neither. A caller

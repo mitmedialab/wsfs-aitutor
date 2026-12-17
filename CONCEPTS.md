@@ -50,8 +50,9 @@ and under what names, is decided each time somebody looks (`mounts_for`).
 **Platform admin.** A user who may make courses and users, enrol people, and
 staff every course. It is set in the database, not through the app.
 
-**Course.** A class: its people (**enrolments**), its **activities**, and its
-own **course workspace**.
+**Course.** A class: its people (**enrolments**), its **activities**, its
+own **course workspace**, and its **tutor settings** (`tutor_config`), which
+its activities' hold over.
 
 **Enrolment** (`CourseUser`). One user in one course, with a **role**:
 - `student`;
@@ -73,8 +74,9 @@ event", people say "activity"). One piece of work in a course: a lab, a
 reading, a problem set.
 - It has a name and a **slug**. These are unique within the course by the
   admin routes' choice, not by the database.
-- It has an optional **workspace config**: which editors and tools are on,
-  and the tutor's settings.
+- It has an optional **workspace config**: whether the tutor answers,
+  whether guest links may be made, and its **tutor settings**, which hold
+  over its course's.
 - It has **starter files**.
 - It has a **release**.
 - Each student gets their own **work** workspace in it.
@@ -260,6 +262,39 @@ workspace, through Zoom's Video SDK. It is optional, and off without keys.
 **Tutor** ([TUTOR.md](TUTOR.md)). The AI assistant beside a person's work.
 It answers in a **conversation**, using **tools**.
 
+**One tutor** (`llms/tutor/briefing.py`). There is one tutor, whatever is
+open. Each question is briefed in the same order: what every tutor is, its
+**kits**, what it may do to the student's work, how to teach (the
+**instructions**), and who is asking. What is on screen decides only which
+kits. How the tutor behaves is the course's and the activity's to set, never
+the editor's.
+
+**Kit** (`llms/tutor/kit.py`). A few paragraphs and the tools that go with
+them, given to a question because of what is open or what the tutor may do:
+- the board's or a document's, when one is open;
+- the workspace's (reading files, offering changes);
+- its own Python's (`run_python`), when it runs code;
+- the folders' (`/course`, `/activity`, and `/tutor` and `/memory` when it
+  keeps notes).
+
+A kit says what its tools do, and never how to teach.
+
+**Instructions** (`TUTOR.md`). How the tutor teaches, written by staff as a
+file: `/course/TUTOR.md` for the course, then `/activity/TUTOR.md` for an
+activity, which holds where they differ. A course with none gets the default
+(hint first); an activity with none falls back to its description. They are
+read as the asker could read them: students can open both, and a guest
+cannot, so a guest's tutor teaches by the default.
+
+**Tutor settings** (`TutorConfig`, `routes/tutor_settings.py`). The switches
+for how the tutor behaves, set for a course and for an activity, the
+activity's over the course's over the default:
+- **changes**: `never`, `offer` (always a card), or `offer_or_apply` (the
+  default: a card, or made at once if the student allows);
+- **notes**: whether it keeps `/tutor` and `/memory`;
+- **runs code**: whether it may run Python of its own;
+- **model** and **thinking levels**. Only staff may name another model.
+
 **Conversation.** One person's questions and the tutor's answers in one
 workspace, kept on the server. Each question carries:
 - the question;
@@ -305,9 +340,11 @@ student's progress, and `file_history` reads that story back.
 - When the tutor changes code, a document or the board, the change is a card
   with Apply and Dismiss. Nothing changes until the student presses Apply
   (`ProposedChange`, `ProposedAction`).
-- A student who would rather the tutor just did it switches on "let the
-  tutor change my files without asking". The switch is kept in their
-  browser (`consent.svelte.ts`).
+- Where the activity's **tutor settings** allow it (`offer_or_apply`), a
+  student who would rather the tutor just did it switches on "let the tutor
+  change my files without asking". The switch is kept in their browser
+  (`consent.svelte.ts`). Where they say `offer`, there is no switch; where
+  they say `never`, the tutor is given no tool that changes the work.
 - With the switch on, the same changes are made at once, each one step to
   undo, and the tutor is told which happened.
 
@@ -319,8 +356,9 @@ every folder it can read in place, at the same paths it knows them by:
 Anything the run writes in `/tutor` or `/memory` is kept. A change anywhere
 else is reported and thrown away.
 
-**Workspace config** (`workspace_config`). Per activity: which editors and
-tutor tools are on, which model answers, and the thinking levels offered.
+**Workspace config** (`workspace_config`). Per activity: whether the tutor
+answers, whether guest links may be made, and the activity's **tutor
+settings**.
 
 ## Getting in
 

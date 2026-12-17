@@ -25,7 +25,11 @@ class WorkspaceConfig(BaseModel):
     existed read back with the default.
     """
 
-    tutor_enabled: bool = True
+    tutor_enabled: bool = pydantic.Field(
+        default=True,
+        title="The tutor answers",
+        description="Off, a question to the tutor is answered with a short refusal instead: for an exam, say.",
+    )
     """Whether the tutor answers in this activity's workspaces. Off, a question
     is answered with a short refusal instead (see `routes/tutor_settings.py`)
     -- for an exam, say."""

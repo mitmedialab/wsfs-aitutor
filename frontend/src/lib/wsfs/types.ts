@@ -262,7 +262,9 @@ export type Workspace = {
      * `system`, if sent, is standing instructions for this question -- said
      * after the tutor's own system prompt and before any of the conversation.
      * Per-question and never written down, so a caller that wants it on the
-     * next question sends it again. See `Asking.system` on the server.
+     * next question sends it again. See `Asking.system` on the server. The
+     * app sends none: how the tutor teaches is the course's and the
+     * activity's `TUTOR.md`, which the server reads itself.
      *
      * `model`, if sent, is which model answers this one, by the name its
      * provider gives it -- and it must be one the server offers, which is a

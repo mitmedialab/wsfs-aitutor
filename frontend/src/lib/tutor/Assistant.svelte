@@ -253,7 +253,7 @@
         holds nothing but the send button has nothing to divide off, and
         drawing the rule anyway would change the look of every workspace that
         was given no thinking levels -- which includes the courses deliberately
-        left running exactly as they were. See `tutor_settings_for`.
+        left running exactly as they were. See `backend/routes/tutor_settings.py`.
       -->
       <PromptInputToolbar
         class="gap-2 px-2 pb-2 {thinking?.choosable ? 'mt-1 border-t pt-2' : ''}"

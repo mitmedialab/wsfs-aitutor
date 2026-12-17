@@ -81,8 +81,19 @@ async def list_courses(
 async def get_course_tutor_config_schema() -> dict[str, Any]:
     """`TutorConfig`'s JSON schema, with the models this server offers as the
     model's choices: what the admin page draws a course's tutor settings
-    form from. Asks for no sign-in."""
-    return with_models(TutorConfig.model_json_schema(), list(TUTOR.offered))
+    form from. Asks for no sign-in.
+
+    Titled and described for the staff who read the form, not with the
+    class's docstring, which is written for whoever reads the code."""
+    schema = with_models(TutorConfig.model_json_schema(), list(TUTOR.offered))
+    schema["title"] = "Tutor settings for the course"
+    schema["description"] = (
+        "How the tutor behaves in every activity of this course. An activity's own settings "
+        "(Workspace settings) hold over these, and anything not set here is the default. "
+        "How the tutor teaches is not set here: write it in the course's TUTOR.md, in its "
+        "course files, and in an activity's own TUTOR.md."
+    )
+    return schema
 
 
 @router.get("/course/tutor-config", operation_id="course.tutor_config.get")

@@ -144,6 +144,9 @@ async def test_staff_set_a_courses_tutor_settings_and_students_may_not(
         "offer",
         "offer_or_apply",
     ]
+    # Told to staff, in their words: not the class's docstring.
+    assert schema["title"] == "Tutor settings for the course"
+    assert "TUTOR.md" in schema["description"] and "`" not in schema["description"]
 
     unset = await test_client.get("/admin/course/tutor-config", headers=instructors, params={"course_id": course_id})
     assert unset.status_code == status.HTTP_200_OK, unset.text
@@ -179,6 +182,8 @@ async def test_an_activitys_tutor_settings_are_saved_with_its_others_and_checked
     schema = (await test_client.get("/admin/workspace/config/schema")).json()
     model = schema["$defs"]["TutorConfig"]["properties"]["model"]
     assert [choice["enum"][0] for choice in model["oneOf"]] == [None, "plain", "deep"]
+    assert schema["title"] == "Workspace settings for the activity"
+    assert schema["properties"]["tutor_enabled"]["title"] == "The tutor answers"
 
     saved = await test_client.post(
         "/admin/workspace/config",

@@ -27,10 +27,12 @@ is open and who is asking, so a provider can serve it from its cache. What
 changes from one question to the next -- the board, the document, the
 listing of the folders -- goes with the question.
 
-`TUTOR.md` IS READ FOR THE SERVER, not for the asker: a guest, who may not
-open the course's files, is still taught as the course says. So it reaches
-every tutor in the course, and staff should write nothing there they would
-not have a guest's tutor follow.
+`TUTOR.md` IS READ AS THE ASKER COULD READ IT. The instructions are files
+in the course's and the activity's folders, which every student in the
+course may open -- so staff should write nothing there they would not have a
+student read -- and which a guest, come by a guest link, may not. A guest's
+tutor is taught by neither, nor by the activity's description, which a
+guest is not sent either; it teaches by `DEFAULT_TEACHING`.
 """
 
 from __future__ import annotations
@@ -43,7 +45,7 @@ from uuid import UUID
 from sqlmodel import col, select
 
 from database.models.course_event import CourseEvent
-from database.models.workspace import Workspace
+from database.models.workspace import Workspace, WorkspaceKind
 from llms.providers.base import Tool
 from routes import filesystems, roles
 from routes.dependencies import authorize_workspace_access
@@ -127,21 +129,37 @@ def _framed(heading: str, text: str) -> str:
 
 
 async def instructions(
-    backend: Backend, here: Workspace, settings: TutorSettings, staff_asking: bool
+    backend: Backend, here: Workspace, settings: TutorSettings, staff_asking: bool, asker: UUID
 ) -> list[str]:
     """How to teach, for a question asked in `here`: the course's
     instructions or the default, the activity's, where the question is
-    asked, and who is asking, in that order. See the module's docstring."""
+    asked, and who is asking, in that order. See the module's docstring.
+
+    ONLY WHAT THE ASKER COULD READ. The course's and the activity's
+    instructions are files in their folders, and the description is the
+    activity's: an asker who may not open those (a guest, by a guest link)
+    is not taught by them either, and gets the default -- the same answer
+    their tutor gave before the server read any of this, and the same line
+    the folders draw (`mounts.mounts_for`). A tutor told something can be
+    talked into repeating it."""
     said: list[str] = []
     async with backend.database.session() as session:
+
+        async def readable(kind: WorkspaceKind, **scope: UUID) -> bool:
+            probe = Workspace(kind=kind, name="", **scope)
+            return await filesystems.access_to(session, asker, probe) is not None
+
         course_files = (
             await filesystems.find(session, "course", course_id=settings.course_id)
-            if settings.course_id is not None
+            if settings.course_id is not None and await readable("course", course_id=settings.course_id)
             else None
+        )
+        activity_readable = settings.course_event_id is not None and await readable(
+            "activity", course_event_id=settings.course_event_id
         )
         activity_files = (
             await filesystems.find(session, "activity", course_event_id=settings.course_event_id)
-            if settings.course_event_id is not None
+            if activity_readable
             else None
         )
         description = (
@@ -150,7 +168,7 @@ async def instructions(
                     select(CourseEvent.description).where(col(CourseEvent.id) == settings.course_event_id)
                 )
             ).one_or_none()
-            if settings.course_event_id is not None and here.kind == "work"
+            if activity_readable and here.kind == "work"
             else None
         )
     course_text = await workspace.text_at(backend, course_files, INSTRUCTIONS_FILE) if course_files else None
@@ -261,7 +279,7 @@ async def briefing_for(
     systems = [
         *(one.system for one in kits),
         CHANGES[settings.changes],
-        *await instructions(backend, here, settings, staff_asking),
+        *await instructions(backend, here, settings, staff_asking, asker),
     ]
     briefed = _with_systems(conversation, systems)
     if folders:

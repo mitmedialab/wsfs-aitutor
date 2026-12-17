@@ -19,9 +19,11 @@ ThinkingLevel = Literal["off", "low", "medium", "high"]
 """A thinking level a course may offer: `Thinking` in `llms/tutor/tutor.py`,
 without `default`, which is nobody's choice."""
 
-NOT_SET = "Not set here (the course's setting, or the default)"
+NOT_SET = "Not set here"
 """What an unset setting says in the admin form, for a course and an activity
-alike: an activity's falls to its course's, and a course's to the default."""
+alike: an activity's falls to its course's, and a course's to the default,
+which the form's description says. Not "the course's" in the choice itself:
+on the course's own form that reads as itself."""
 
 
 def _choice(value: str | bool | None, title: str) -> dict:

@@ -1,9 +1,11 @@
 """The tutor in the student's workspace: what it can look at, and what it can offer.
 
-Every question to a tutor that can use tools is offered these (`routes.py`),
-after the board's or the document's own tools when one of those is open. The
-same list every time for each kind of question, so a provider can serve the
-prompt's start from its cache.
+The workspace's KIT (`kit.py`): every question to a tutor that can use tools
+is offered these (`briefing.py`), after the board's or the document's own
+tools when one of those is open -- the reads always, and `propose_edit` and
+`create_file` (`CHANGE_TOOLS`) unless the activity says the tutor changes
+nothing (`TutorSettings.changes`). The same list every time for each kind of
+question, so a provider can serve the prompt's start from its cache.
 
 The tools are carried out in two places:
 
