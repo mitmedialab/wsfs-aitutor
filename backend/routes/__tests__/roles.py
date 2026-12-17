@@ -279,7 +279,7 @@ async def test_who_may_join_a_shared_workspace(
         description="",
         chat_endpoint="",
         peer_to_peer=True,
-        timestamp=now() + timedelta(days=7),
+        released_at=now() + timedelta(days=7),
     ).create(test_session)
     elsewhere, _ = await course_with_events(test_session)
 
