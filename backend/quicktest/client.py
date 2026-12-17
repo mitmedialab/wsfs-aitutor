@@ -147,8 +147,8 @@ def send_run(payload: bytes) -> tuple[socket.socket, bytes]:
         if first:
             return conn, first
         conn.close()
-        gone = time.monotonic() + 5
-        while SOCKET.exists() and time.monotonic() < gone:
+        deadline = time.monotonic() + 5
+        while SOCKET.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
     sys.exit(
         f"quicktest: the server closed the connection without running anything; see {LOG}"

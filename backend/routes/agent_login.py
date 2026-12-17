@@ -134,38 +134,38 @@ async def agent_login(
 
     # Lower-cased, as the other sign-ins lower-case what their provider says.
     email = (x_agent_email or "").strip().lower()
-    asked = _shown(email)
+    email_label = _shown(email)
 
     token = _presented(authorization)
     if token is None:
-        raise _refused("no agent token, as %s", asked)
+        raise _refused("no agent token, as %s", email_label)
 
-    held = (
+    agent_token = (
         await db_session.exec(select(AgentToken).where(col(AgentToken.digest) == digest(token)))
     ).one_or_none()
-    if held is None:
-        raise _refused("unknown token, as %s", asked)
-    name = held.name
+    if agent_token is None:
+        raise _refused("unknown token, as %s", email_label)
+    name = agent_token.name
     at = now()
-    if not held.live(at):
+    if not agent_token.live(at):
         raise _refused(
-            "token %r is %s, as %s", name, "revoked" if held.revoked_at is not None else "expired", asked
+            "token %r is %s, as %s", name, "revoked" if agent_token.revoked_at is not None else "expired", email_label
         )
     if not email:
         raise _refused("token %r named no email", name)
 
     user = (await User.Get(db_session, lambda cls: cls.email == email)).one_or_none()
     if user is None:
-        raise _refused("token %r, as %s: no account has that email", name, asked)
+        raise _refused("token %r, as %s: no account has that email", name, email_label)
     user_id = user.id
-    held_id = held.id
+    agent_token_id = agent_token.id
 
-    held.last_used_at = at
-    db_session.add(held)
+    agent_token.last_used_at = at
+    db_session.add(agent_token)
     await db_session.commit()
 
-    logger.warning("agent sign-in: token %r signed in as %s", name, asked)
+    logger.warning("agent sign-in: token %r signed in as %s", name, email_label)
     return AccessToken.Response(
-        access_token=create_access_token(user_id, agent=held_id),
+        access_token=create_access_token(user_id, agent=agent_token_id),
         expiration_milliseconds=access_token_expiration.total_seconds() * 1000,
     )

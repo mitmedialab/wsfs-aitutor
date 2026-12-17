@@ -61,7 +61,7 @@ async def _applied(
     which is where the workspace is recorded -- rather than repeated as a
     column these tables do not have.
     """
-    found: list[Version] = []
+    versions: list[Version] = []
     for log in CONTENT:
         where = [col(log.entry_id) == entry_id]
         if before is not None:
@@ -71,7 +71,7 @@ async def _applied(
                 select(log).where(*where).order_by(desc(col(log.timestamp))).limit(limit)
             )
         ).all()
-        found.extend(
+        versions.extend(
             Version(
                 transaction=row.id,
                 at=_occurred(row.id, row.utc_offset, row.timestamp),
@@ -81,7 +81,7 @@ async def _applied(
             )
             for row in rows
         )
-    return found
+    return versions
 
 
 async def _mine(
@@ -92,35 +92,35 @@ async def _mine(
     before: datetime | None,
     limit: int,
 ) -> list[Version]:
-    found: list[Version] = []
-    for kept in REFUSED_CONTENT:
+    versions: list[Version] = []
+    for table in REFUSED_CONTENT:
         where = [
-            col(kept.entry_id) == entry_id,
-            col(kept.workspace_id) == workspace_id,
-            col(kept.user_id) == user_id,
+            col(table.entry_id) == entry_id,
+            col(table.workspace_id) == workspace_id,
+            col(table.user_id) == user_id,
         ]
         if before is not None:
-            where.append(col(kept.timestamp) < before)
+            where.append(col(table.timestamp) < before)
         rows = (
             await session.exec(
-                select(kept)
+                select(table)
                 .where(*where)
-                .order_by(desc(col(kept.timestamp)))
+                .order_by(desc(col(table.timestamp)))
                 .limit(limit)
             )
         ).all()
-        found.extend(
+        versions.extend(
             Version(
                 transaction=row.transaction,
                 at=_occurred(row.transaction, None, row.timestamp),
                 standing=_standing(row.reason),
-                kind=Kind.TEXT if kept is RefusedText else Kind.BINARY,
+                kind=Kind.TEXT if table is RefusedText else Kind.BINARY,
                 size=_sized(row),
                 why=None if row.reason == Refusal.NOT_SHARED else row.reason,
             )
             for row in rows
         )
-    return found
+    return versions
 
 
 def _sized(row: Any) -> int:
@@ -158,13 +158,13 @@ async def of_entry(
         entry would read its history through a door opened for this one."""
         return [], False
 
-    wanted = limit + 1
-    found = [
-        *await _applied(session, entry_id, before, wanted),
-        *await _mine(session, workspace_id, entry_id, user_id, before, wanted),
+    fetch_count = limit + 1
+    versions = [
+        *await _applied(session, entry_id, before, fetch_count),
+        *await _mine(session, workspace_id, entry_id, user_id, before, fetch_count),
     ]
-    found.sort(key=_ordering, reverse=True)
-    return found[:limit], len(found) > limit
+    versions.sort(key=_ordering, reverse=True)
+    return versions[:limit], len(versions) > limit
 
 
 def _ordering(version: Version) -> datetime:

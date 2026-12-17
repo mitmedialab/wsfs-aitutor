@@ -38,23 +38,23 @@ async def test_only_a_room_s_own_write_that_landed_moves_its_standing(
     me = await _student_in(
         test_session, test_client, test_student, test_student_header, test_workspace.id
     )
-    entry, created = await me.create("main.py", "one\n")
+    entry, first_version = await me.create("main.py", "one\n")
 
-    shared, answer = await me.write(entry, created, "one\ntwo\n", shared=True)
+    shared_version, answer = await me.write(entry, first_version, "one\ntwo\n", shared=True)
     assert answer["rejected"] is False, answer
-    assert await _base(test_session, entry) == shared
+    assert await _base(test_session, entry) == shared_version
 
     # Kept as a draft: not the file's content, so the room does not stand at it.
-    _, answer = await me.write(entry, shared, "one\ntwo\nthree\n", shared=True, draft=True)
+    _, answer = await me.write(entry, shared_version, "one\ntwo\nthree\n", shared=True, draft=True)
     assert answer["draft"] is True, answer
-    assert await _base(test_session, entry) == shared
+    assert await _base(test_session, entry) == shared_version
 
     # Not the room's: somebody else wrote it, and the room has yet to hear.
-    _, answer = await me.write(entry, shared, "one\ntwo\nfour\n")
+    _, answer = await me.write(entry, shared_version, "one\ntwo\nfour\n")
     assert answer["rejected"] is False, answer
-    assert await _base(test_session, entry) == shared
+    assert await _base(test_session, entry) == shared_version
 
     # Refused: a lost race lands nothing.
-    _, answer = await me.write(entry, created, "one\nfive\n", shared=True)
+    _, answer = await me.write(entry, first_version, "one\nfive\n", shared=True)
     assert answer["rejected"] is True, answer
-    assert await _base(test_session, entry) == shared
+    assert await _base(test_session, entry) == shared_version

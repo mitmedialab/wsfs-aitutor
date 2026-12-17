@@ -72,22 +72,22 @@ async def test_a_student_waits_for_the_release_in_its_own_time_zone(
         test_client, staff, course, release_local=an_hour_ago, time_zone="America/New_York"
     )
     assert (in_utc.status_code, in_new_york.status_code) == (200, 200), in_new_york.text
-    opened = await stored(test_session, in_utc.json()["id"])
+    released_event = await stored(test_session, in_utc.json()["id"])
     waiting = await stored(test_session, in_new_york.json()["id"])
 
     entries = await listed(test_client, student, course)
-    assert entries[encode_uuid(opened.id)].available is True
+    assert entries[encode_uuid(released_event.id)].available is True
     later = entries[encode_uuid(waiting.id)]
     assert later.available is False
     assert (later.time_zone, later.release_local) == ("America/New_York", an_hour_ago)
 
-    assert (await _open(test_client, student, opened)).status_code == status.HTTP_200_OK
-    refused = await _open(test_client, student, waiting)
-    assert refused.status_code == status.HTTP_403_FORBIDDEN
+    assert (await _open(test_client, student, released_event)).status_code == status.HTTP_200_OK
+    refusal = await _open(test_client, student, waiting)
+    assert refusal.status_code == status.HTTP_403_FORBIDDEN
     shown = an_hour_ago.replace("T", " ")
     assert re.fullmatch(
-        rf"This activity opens at {shown} E[SD]T \(America/New_York\)\.", refused.json()["detail"]
-    ), refused.json()["detail"]
+        rf"This activity opens at {shown} E[SD]T \(America/New_York\)\.", refusal.json()["detail"]
+    ), refusal.json()["detail"]
 
     staff_entries = await listed(test_client, staff, course)
     assert staff_entries[encode_uuid(waiting.id)].available is True
@@ -130,9 +130,9 @@ async def test_an_activitys_timestamp_is_when_it_was_made_not_when_it_opens(
     course, staff, _ = await a_course(test_session)
     before = now()
 
-    made = await create(test_client, staff, course, release_local="2030-01-05T09:00", time_zone="UTC")
+    creation = await create(test_client, staff, course, release_local="2030-01-05T09:00", time_zone="UTC")
 
-    event = await stored(test_session, made.json()["id"])
+    event = await stored(test_session, creation.json()["id"])
     assert event.released_at == datetime(2030, 1, 5, 9, tzinfo=UTC)
     assert before <= event.timestamp <= now()
 
@@ -142,9 +142,9 @@ async def test_a_release_left_out_is_now_in_utc(test_client: TestClient, test_se
     course, staff, student = await a_course(test_session)
     before = now()
 
-    made = await create(test_client, staff, course)
+    creation = await create(test_client, staff, course)
 
-    event = await stored(test_session, made.json()["id"])
+    event = await stored(test_session, creation.json()["id"])
     assert before <= event.released_at <= now()
     assert event.time_zone == "UTC"
     assert (await listed(test_client, student, course))[encode_uuid(event.id)].available is True
@@ -165,10 +165,10 @@ async def test_a_release_that_cannot_be_read_is_refused_saying_why(
     await tables(test_session)
     course, staff, _ = await a_course(test_session)
 
-    made = await create(test_client, staff, course, **release)
+    creation = await create(test_client, staff, course, **release)
 
-    assert made.status_code == 422
-    assert refusal in made.json()["detail"]
+    assert creation.status_code == 422
+    assert refusal in creation.json()["detail"]
     assert (await listed(test_client, staff, course)) == {}
 
 
@@ -180,16 +180,16 @@ async def test_an_old_zone_name_a_browser_gives_is_stored_as_its_name_now(
     await tables(test_session)
     course, staff, _ = await a_course(test_session)
 
-    made = await create(
+    creation = await create(
         test_client, staff, course, release_local="2027-01-05T09:00", time_zone="Asia/Calcutta"
     )
 
-    assert made.status_code == 200, made.text
-    assert (made.json()["time_zone"], made.json()["released_at"]) == (
+    assert creation.status_code == 200, creation.text
+    assert (creation.json()["time_zone"], creation.json()["released_at"]) == (
         "Asia/Kolkata",
         "2027-01-05T09:00:00+05:30",
     )
-    assert (await stored(test_session, made.json()["id"])).time_zone == "Asia/Kolkata"
+    assert (await stored(test_session, creation.json()["id"])).time_zone == "Asia/Kolkata"
 
 
 async def test_a_wall_time_the_clocks_skip_lands_an_hour_later(
@@ -201,13 +201,13 @@ async def test_a_wall_time_the_clocks_skip_lands_an_hour_later(
     await tables(test_session)
     course, staff, _ = await a_course(test_session)
 
-    made = await create(
+    creation = await create(
         test_client, staff, course, release_local="2027-03-14T02:30", time_zone="America/New_York"
     )
 
-    assert made.json()["released_at"] == "2027-03-14T03:30:00-04:00"
-    assert made.json()["release_local"] == "2027-03-14T03:30"
-    assert (await stored(test_session, made.json()["id"])).released_at == datetime(
+    assert creation.json()["released_at"] == "2027-03-14T03:30:00-04:00"
+    assert creation.json()["release_local"] == "2027-03-14T03:30"
+    assert (await stored(test_session, creation.json()["id"])).released_at == datetime(
         2027, 3, 14, 7, 30, tzinfo=UTC
     )
 
@@ -220,11 +220,11 @@ async def test_a_wall_time_the_clocks_repeat_is_the_first_of_the_two(
     await tables(test_session)
     course, staff, _ = await a_course(test_session)
 
-    made = await create(
+    creation = await create(
         test_client, staff, course, release_local="2027-11-07T01:30", time_zone="America/New_York"
     )
 
-    assert made.json()["released_at"] == "2027-11-07T01:30:00-04:00"
+    assert creation.json()["released_at"] == "2027-11-07T01:30:00-04:00"
 
 
 async def test_staff_change_a_release_with_the_details_or_alone(
@@ -232,8 +232,8 @@ async def test_staff_change_a_release_with_the_details_or_alone(
 ):
     await tables(test_session)
     course, staff, student = await a_course(test_session)
-    made = await create(test_client, staff, course, release_local="2099-01-05T09:00", time_zone="UTC")
-    event_id = made.json()["id"]
+    creation = await create(test_client, staff, course, release_local="2099-01-05T09:00", time_zone="UTC")
+    event_id = creation.json()["id"]
 
     details = await test_client.get(
         "/admin/course_event/update", params={"course_event_id_str": event_id}, headers=staff
@@ -244,7 +244,7 @@ async def test_staff_change_a_release_with_the_details_or_alone(
         "released_at": "2099-01-05T09:00:00+00:00",
     }
 
-    updated = await test_client.post(
+    update = await test_client.post(
         "/admin/course_event/update",
         headers=staff,
         json={
@@ -254,8 +254,8 @@ async def test_staff_change_a_release_with_the_details_or_alone(
             "time_zone": "Europe/Berlin",
         },
     )
-    assert updated.status_code == 200, updated.text
-    assert updated.json()["released_at"] == "2099-06-01T08:00:00+02:00"
+    assert update.status_code == 200, update.text
+    assert update.json()["released_at"] == "2099-06-01T08:00:00+02:00"
 
     alone = await test_client.post(
         "/admin/course_event/release",
@@ -267,12 +267,12 @@ async def test_staff_change_a_release_with_the_details_or_alone(
     assert (event.time_zone, event.name) == ("UTC", details.json()["name"])
     assert (await listed(test_client, student, course))[event_id].available is True
 
-    refused = await test_client.post(
+    refusal = await test_client.post(
         "/admin/course_event/release",
         headers=student,
         json={"course_event_id": event_id, "release_local": "2099-01-05T09:00", "time_zone": "UTC"},
     )
-    assert refused.status_code == status.HTTP_403_FORBIDDEN
+    assert refusal.status_code == status.HTTP_403_FORBIDDEN
 
 
 async def test_a_copy_reads_its_release_in_the_originals_zone_unless_told(
@@ -280,7 +280,7 @@ async def test_a_copy_reads_its_release_in_the_originals_zone_unless_told(
 ):
     await tables(test_session)
     course, staff, _ = await a_course(test_session)
-    made = await create(
+    creation = await create(
         test_client, staff, course, release_local="2027-01-05T09:00", time_zone="Europe/Berlin"
     )
 
@@ -288,16 +288,16 @@ async def test_a_copy_reads_its_release_in_the_originals_zone_unless_told(
         response = await test_client.post(
             "/admin/course_event/clone",
             headers=staff,
-            json={"course_event_id": made.json()["id"], "name": f"Copy {uuid4().hex[:8]}", **release},
+            json={"course_event_id": creation.json()["id"], "name": f"Copy {uuid4().hex[:8]}", **release},
         )
         assert response.status_code == 200, response.text
         return response.json()
 
     same_zone = await copy(release_local="2028-01-04T09:00")
-    told = await copy(release_local="2028-01-04T09:00", time_zone="Asia/Tokyo")
+    tokyo_copy = await copy(release_local="2028-01-04T09:00", time_zone="Asia/Tokyo")
 
     assert (same_zone["time_zone"], same_zone["released_at"]) == ("Europe/Berlin", "2028-01-04T09:00:00+01:00")
-    assert (told["time_zone"], told["released_at"]) == ("Asia/Tokyo", "2028-01-04T09:00:00+09:00")
+    assert (tokyo_copy["time_zone"], tokyo_copy["released_at"]) == ("Asia/Tokyo", "2028-01-04T09:00:00+09:00")
 
 
 async def test_the_list_goes_by_release_not_by_when_each_was_made(
@@ -326,9 +326,9 @@ async def test_the_preview_converts_a_release_without_storing_it(
             headers=header,
         )
 
-    shown = await preview(staff, "2027-03-14T02:30", "America/New_York")
-    assert shown.status_code == 200, shown.text
-    assert shown.json() == {
+    preview_text = await preview(staff, "2027-03-14T02:30", "America/New_York")
+    assert preview_text.status_code == 200, preview_text.text
+    assert preview_text.json() == {
         "released_at": "2027-03-14T03:30:00-04:00",
         "time_zone": "America/New_York",
         "release_local": "2027-03-14T03:30",

@@ -40,24 +40,24 @@ class _GitHub:
 
 @pytest.fixture
 def github(monkeypatch: pytest.MonkeyPatch):
-    made = _GitHub()
+    fake = _GitHub()
     real = httpx.AsyncClient
-    monkeypatch.setattr(auth, "AsyncClient", lambda: real(transport=httpx.MockTransport(made)))
+    monkeypatch.setattr(auth, "AsyncClient", lambda: real(transport=httpx.MockTransport(fake)))
     monkeypatch.setattr(auth.github_config, "client_id", "wsfs-aitutor-test")
     monkeypatch.setattr(auth.github_config, "client_secret", "not-a-real-secret")
     monkeypatch.setattr(auth.github_config, "auth_url", "https://github.example/login/oauth/authorize")
     monkeypatch.setattr(auth.github_config, "token_url", TOKEN_URL)
-    return made
+    return fake
 
 
 async def _signed_in(client: TestClient) -> httpx.Response:
-    started = await client.get("/login/github", params={"route": ""})
-    assert started.status_code == 302, started.text
-    state = parse_qs(urlparse(started.headers["location"]).query)["state"][0]
+    start = await client.get("/login/github", params={"route": ""})
+    assert start.status_code == 302, start.text
+    state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
     return await client.get(
         "/login/github/callback",
         params={"code": "the-code", "state": state},
-        cookies={"state": started.cookies["state"]},
+        cookies={"state": start.cookies["state"]},
     )
 
 
@@ -109,9 +109,9 @@ async def test_without_a_client_github_is_neither_offered_nor_answered(
 ):
     monkeypatch.setattr(auth.github_config, "client_id", "")
 
-    offered = (await test_client.get("/login/providers")).json()["providers"]
+    providers = (await test_client.get("/login/providers")).json()["providers"]
 
-    assert "github" not in [p["path"] for p in offered]
+    assert "github" not in [p["path"] for p in providers]
     assert (await test_client.get("/login/github", params={"route": ""})).status_code == 404
     assert (await test_client.get("/login/github/callback")).status_code == 404
     assert github.asked == []

@@ -58,8 +58,8 @@ async def _twice(test_db: Database, platform_id, act):
 
     async def one():
         async with test_db.session() as session:
-            found = await session.get(LtiPlatform, platform_id)
-            return await act(session, found)
+            platform = await session.get(LtiPlatform, platform_id)
+            return await act(session, platform)
 
     return await asyncio.gather(one(), one())
 
@@ -82,8 +82,8 @@ async def test_a_course_launched_from_twice_at_once_is_remembered_once(
     test_db: Database, test_session: TestSession, platform: LtiPlatform
 ):
     launch = _launch()
-    found = await _twice(test_db, platform.id, lambda s, p: context(s, p, launch))
-    assert found[0] is not None and found[1] is not None and found[0].id == found[1].id
+    contexts = await _twice(test_db, platform.id, lambda s, p: context(s, p, launch))
+    assert contexts[0] is not None and contexts[1] is not None and contexts[0].id == contexts[1].id
     rows = (
         await test_session.exec(select(LtiContext).where(col(LtiContext.context_id) == launch.context_id))
     ).all()
@@ -98,8 +98,8 @@ async def test_enrolling_twice_at_once_enrols_once(
     user_id = user.id
 
     async def act(session, _platform):
-        found = await session.get(User, user_id)
-        await enrol(session, found, course_id)
+        user = await session.get(User, user_id)
+        await enrol(session, user, course_id)
 
     await _twice(test_db, platform.id, act)
     rows = (

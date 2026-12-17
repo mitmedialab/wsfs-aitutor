@@ -28,17 +28,17 @@ def build_from_json_schema(json_schema: str) -> type[BaseModel]:
     obj = json.loads(json_schema)
     title = obj.get("title")
 
-    generated = generate(
+    model_code = generate(
         json_schema,
         input_file_type=InputFileType.JsonSchema,
         input_filename="example.json",
         output_model_type=DataModelType.PydanticV2BaseModel,
     )
-    if not isinstance(generated, str) or not generated.strip():
+    if not isinstance(model_code, str) or not model_code.strip():
         raise ValueError("Failed to generate pydantic model code from schema")
 
     namespace: dict[str, object] = {}
-    exec(generated, namespace)
+    exec(model_code, namespace)
 
     generated_models = [
         value

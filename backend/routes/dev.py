@@ -122,10 +122,10 @@ async def db(
         columns = list[str](Model.__fields__.keys())
         statement = select(Model)
 
-        filtered = False
+        is_filtered = False
         if column and value and column in columns:
             statement = statement.where(col(getattr(Model, column)).ilike(f"%{value}%"))
-            filtered = True
+            is_filtered = True
 
         result = await db_session.exec(statement)
         entries = result.all()
@@ -150,7 +150,7 @@ async def db(
         <h1>Model: {model}</h1>
         <p>Table: {table_name}</p>
         <p>Total entries: {len(entries)}</p>
-        {f"<p>Filtered by <em>{column}</em> containing '{value}' - {len(entries)} results</p>" if filtered else ''}
+        {f"<p>Filtered by <em>{column}</em> containing '{value}' - {len(entries)} results</p>" if is_filtered else ''}
         <table border="1">
             {tr("th", *columns)}
             {"".join(tr("td", *row) for row in rows)}

@@ -93,9 +93,9 @@ async def events(provider: Provider, **request: Any) -> list[Any]:
     return await Provider.TextStream.Collect(stream)
 
 
-def of_type(collected: list[Any], kind: str) -> list[Any]:
-    return [event.payload for event in collected if event.type == kind]
+def of_type(items: list[Any], kind: str) -> list[Any]:
+    return [event.payload for event in items if event.type == kind]
 
 
-def text_of(collected: list[Any]) -> str:
-    return "".join(chunk.delta for chunk in of_type(collected, "chunk"))
+def text_of(items: list[Any]) -> str:
+    return "".join(chunk.delta for chunk in of_type(items, "chunk"))

@@ -79,8 +79,8 @@ async def test_issuing_shows_the_token_once_and_keeps_only_its_digest(
     assert row.issued_by == admin_id
     assert token not in [str(value) for value in row.model_dump().values()]
 
-    listed = (await test_client.get(LIST, headers=[test_admin_header])).json()
-    assert token not in str(listed)
+    listing = (await test_client.get(LIST, headers=[test_admin_header])).json()
+    assert token not in str(listing)
 
 
 async def test_an_issued_token_signs_in(
@@ -148,8 +148,8 @@ async def test_revoking_ends_sign_in_and_keeps_the_first_time(
     agents, test_client: TestClient, test_session: TestSession, test_admin_header: TestAdminHeader
 ):
     email = await _person(test_session)
-    issued = (await _issue(test_client, test_admin_header)).json()
-    token, id = issued["token"], issued["entry"]["id"]
+    issue = (await _issue(test_client, test_admin_header)).json()
+    token, id = issue["token"], issue["entry"]["id"]
 
     first = await test_client.post(REVOKE, headers=[test_admin_header], json={"id": id})
     again = await test_client.post(REVOKE, headers=[test_admin_header], json={"id": id})
@@ -157,17 +157,17 @@ async def test_revoking_ends_sign_in_and_keeps_the_first_time(
     assert first.status_code == again.status_code == status.HTTP_200_OK
     assert first.json()["revoked_at"] is not None
     assert again.json()["revoked_at"] == first.json()["revoked_at"]
-    refused = await test_client.post(SIGN_IN, headers={"Authorization": f"Agent {token}", "X-Agent-Email": email})
-    assert refused.status_code == status.HTTP_401_UNAUTHORIZED
+    refusal = await test_client.post(SIGN_IN, headers={"Authorization": f"Agent {token}", "X-Agent-Email": email})
+    assert refusal.status_code == status.HTTP_401_UNAUTHORIZED
 
 
 @pytest.mark.parametrize("id", ["unknown", "malformed"])
 async def test_revoking_a_token_that_isnt_there_is_404(
     id: str, agents, test_client: TestClient, test_admin_header: TestAdminHeader
 ):
-    named = encode_uuid(uuid.uuid4()) if id == "unknown" else "not-an-id-0OIl"
+    public_id = encode_uuid(uuid.uuid4()) if id == "unknown" else "not-an-id-0OIl"
 
-    answer = await test_client.post(REVOKE, headers=[test_admin_header], json={"id": named})
+    answer = await test_client.post(REVOKE, headers=[test_admin_header], json={"id": public_id})
 
     assert answer.status_code == status.HTTP_404_NOT_FOUND
 
@@ -209,10 +209,10 @@ async def test_an_agent_session_reaches_none_of_them_even_as_an_admin(
     signed in with, and which it would have seen: so here it is refused."""
     admin_email = f"agent-admin-{uuid.uuid4().hex[:8]}@example.org"
     await User(email=admin_email, platform_admin=True).create(test_session)
-    issued = (await _issue(test_client, test_admin_header, name=_unique("as an admin"))).json()
-    token, id = issued["token"], issued["entry"]["id"]
-    signed = await test_client.post(SIGN_IN, headers={"Authorization": f"Agent {token}", "X-Agent-Email": admin_email})
-    agent = {"Authorization": f"Bearer {signed.json()['access_token']}"}
+    issue = (await _issue(test_client, test_admin_header, name=_unique("as an admin"))).json()
+    token, id = issue["token"], issue["entry"]["id"]
+    sign_in = await test_client.post(SIGN_IN, headers={"Authorization": f"Agent {token}", "X-Agent-Email": admin_email})
+    agent = {"Authorization": f"Bearer {sign_in.json()['access_token']}"}
     assert (await test_client.get("/admin/check", headers=agent)).status_code == status.HTTP_200_OK
     before = await _tokens(test_session)
 
@@ -221,10 +221,10 @@ async def test_an_agent_session_reaches_none_of_them_even_as_an_admin(
         "list": lambda: test_client.get(LIST, headers=agent),
         "revoke": lambda: test_client.post(REVOKE, headers=agent, json={"id": id}),
     }[route]
-    refused = await answer()
+    refusal = await answer()
 
-    assert refused.status_code == status.HTTP_403_FORBIDDEN
-    assert PREFIX not in refused.text and issued["entry"]["name"] not in refused.text
+    assert refusal.status_code == status.HTTP_403_FORBIDDEN
+    assert PREFIX not in refusal.text and issue["entry"]["name"] not in refusal.text
     assert await _tokens(test_session) == before
     still = (await test_client.get(LIST, headers=[test_admin_header])).json()["tokens"]
     assert next(t for t in still if t["id"] == id)["revoked_at"] is None

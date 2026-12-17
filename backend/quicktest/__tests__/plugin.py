@@ -73,7 +73,7 @@ def events(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, Any]
     where = tmp_path_factory.mktemp("plugin")
     (where / "test_cases.py").write_text(textwrap.dedent(CASES))
     (where / "test_broken.py").write_text(textwrap.dedent(BROKEN))
-    done = subprocess.run(
+    process = subprocess.run(
         [sys.executable, "-c", RUN, str(where)],
         cwd=where,
         env={**os.environ, "PYTHONPATH": str(BACKEND)},
@@ -81,48 +81,48 @@ def events(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, Any]
         text=True,
         timeout=60,
     )
-    line = next(l for l in done.stdout.splitlines() if l.startswith("EVENTS "))
-    sent = json.loads(line.removeprefix("EVENTS "))
-    return {e["nodeid"]: e for e in sent if e["event"] == "test"}
+    line = next(l for l in process.stdout.splitlines() if l.startswith("EVENTS "))
+    reported = json.loads(line.removeprefix("EVENTS "))
+    return {e["nodeid"]: e for e in reported if e["event"] == "test"}
 
 
 def test_a_passing_test_is_reported_with_what_it_printed(events):
-    passed = events["test_cases.py::test_passes"]
-    assert passed["outcome"] == "passed"
-    assert "Captured stdout call" in passed["output"]
-    assert "said while passing" in passed["output"]
+    report = events["test_cases.py::test_passes"]
+    assert report["outcome"] == "passed"
+    assert "Captured stdout call" in report["output"]
+    assert "said while passing" in report["output"]
 
 
 def test_a_failure_points_at_the_line_in_the_test_that_failed(events):
-    failed = events["test_cases.py::test_fails"]
-    assert failed["outcome"] == "failed"
-    assert failed["location"]["line"] == 14
-    assert "assert 1 == 2" in failed["message"]
+    report = events["test_cases.py::test_fails"]
+    assert report["outcome"] == "failed"
+    assert report["location"]["line"] == 14
+    assert "assert 1 == 2" in report["message"]
 
 
 def test_a_failure_deep_in_a_library_points_at_the_test_line_that_led_there(events):
-    failed = events["test_cases.py::test_fails_in_a_library"]
-    assert failed["location"]["path"].endswith("test_cases.py")
-    assert failed["location"]["line"] == 24
+    report = events["test_cases.py::test_fails_in_a_library"]
+    assert report["location"]["path"].endswith("test_cases.py")
+    assert report["location"]["line"] == 24
 
 
 def test_a_teardown_that_raises_after_a_passing_call_is_an_error(events):
     """As pytest's own summary counts it, and one event, not two."""
-    errored = events["test_cases.py::test_teardown_fails"]
-    assert errored["outcome"] == "error"
-    assert "teardown broke" in errored["message"]
+    report = events["test_cases.py::test_teardown_fails"]
+    assert report["outcome"] == "error"
+    assert "teardown broke" in report["message"]
 
 
 def test_the_calls_failure_outranks_a_teardown_error(events):
-    failed = events["test_cases.py::test_fails_and_teardown_fails"]
-    assert failed["outcome"] == "failed"
-    assert "the call broke" in failed["message"]
+    report = events["test_cases.py::test_fails_and_teardown_fails"]
+    assert report["outcome"] == "failed"
+    assert "the call broke" in report["message"]
 
 
 def test_a_skip_says_why(events):
-    skipped = events["test_cases.py::test_skipped"]
-    assert skipped["outcome"] == "skipped"
-    assert "not today" in skipped["message"]
+    report = events["test_cases.py::test_skipped"]
+    assert report["outcome"] == "skipped"
+    assert "not today" in report["message"]
 
 
 def test_each_parametrized_case_is_reported_on_its_own(events):
@@ -132,7 +132,7 @@ def test_each_parametrized_case_is_reported_on_its_own(events):
 
 def test_a_module_that_does_not_import_is_an_error_at_its_bad_line(events):
     """Keyed by the module's node id, so the editor marks every test in it."""
-    broken = events["test_broken.py"]
-    assert broken["outcome"] == "error"
-    assert broken["location"]["line"] == 3
-    assert "a_module_that_does_not_exist" in broken["message"]
+    report = events["test_broken.py"]
+    assert report["outcome"] == "error"
+    assert report["location"]["line"] == 3
+    assert "a_module_that_does_not_exist" in report["message"]

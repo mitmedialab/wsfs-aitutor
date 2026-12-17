@@ -169,15 +169,15 @@ MOST_TEXT = 60_000
 
 
 def describe_document(
-    path: str, format: str, text: str, description: str, pictured: bool
+    path: str, format: str, text: str, description: str, has_picture: bool
 ) -> str:
     """What the model reads about the document with a question."""
     name = path.rsplit("/", 1)[-1] or "the document"
     body = text if len(text) <= MOST_TEXT else text[:MOST_TEXT] + "\n…(cut)"
-    picture = " A picture of the editor as they see it is attached." if pictured else ""
-    said = description.strip()
+    picture = " A picture of the editor as they see it is attached." if has_picture else ""
+    editor_view = description.strip()
     return (
         f"The student has `{name}` open ({format}).{picture}\n"
-        + (f"As the editor shows it:\n```\n{said[:20_000]}\n```\n" if said else "")
+        + (f"As the editor shows it:\n```\n{editor_view[:20_000]}\n```\n" if editor_view else "")
         + f"The file's JSON text:\n```json\n{body}\n```"
     )

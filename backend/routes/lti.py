@@ -83,8 +83,8 @@ _ERROR = re.compile(r"^[a-z_]{1,64}$")
 
 def _pending(request: Request) -> list[str]:
     """The states this browser began, oldest first."""
-    held = request.cookies.get(STATE_COOKIE, "")
-    return [state for state in held.split(".") if _STATE.match(state)][-PENDING:]
+    cookie = request.cookies.get(STATE_COOKIE, "")
+    return [state for state in cookie.split(".") if _STATE.match(state)][-PENDING:]
 
 
 def _hold(response: Response, states: list[str]) -> None:
@@ -154,14 +154,14 @@ async def login(request: Request, db_session: DBSessionDependency) -> Response:
     platform = platforms[0]
     deployment = params.get("lti_deployment_id") or params.get("deployment_id")
     if deployment:
-        known = (
+        deployment_row = (
             await db_session.exec(
                 select(LtiDeployment.id)
                 .where(col(LtiDeployment.platform_id) == platform.id)
                 .where(col(LtiDeployment.deployment_id) == deployment)
             )
         ).first()
-        if known is None:
+        if deployment_row is None:
             return page(
                 "This deployment of the tool isn't registered here. Ask an administrator to add it.",
                 403,
@@ -180,7 +180,7 @@ async def login(request: Request, db_session: DBSessionDependency) -> Response:
     )
     await db_session.commit()
 
-    asked = {
+    auth_params = {
         "scope": "openid",
         "response_type": "id_token",
         "response_mode": "form_post",
@@ -192,9 +192,9 @@ async def login(request: Request, db_session: DBSessionDependency) -> Response:
         "nonce": nonce,
     }
     if params.get("lti_message_hint"):
-        asked["lti_message_hint"] = params["lti_message_hint"]
+        auth_params["lti_message_hint"] = params["lti_message_hint"]
     joiner = "&" if "?" in platform.auth_url else "?"
-    response = RedirectResponse(platform.auth_url + joiner + urlencode(asked), status_code=302)
+    response = RedirectResponse(platform.auth_url + joiner + urlencode(auth_params), status_code=302)
     _hold(response, _pending(request) + [state])
     return response
 
@@ -222,15 +222,15 @@ async def launch(request: Request, db_session: DBSessionDependency) -> Response:
 
     # Taken and deleted in one statement, so two posts of one launch cannot
     # both find it.
-    begun = (
+    launch_row = (
         await db_session.exec(
             delete(LtiLaunch).where(col(LtiLaunch.state) == state).returning(LtiLaunch)
         )
     ).scalars().first()
     await db_session.commit()
-    if begun is None:
+    if launch_row is None:
         return page("This launch was already used, or wasn't begun here. Launch again from your course.")
-    if begun.expires_at < now():
+    if launch_row.expires_at < now():
         return page("This launch took too long. Launch again from your course.")
     pending = _pending(request)
     if state not in pending:
@@ -239,7 +239,7 @@ async def launch(request: Request, db_session: DBSessionDependency) -> Response:
             "Launch again from your course, in this browser.",
         )
 
-    platform = await db_session.get(LtiPlatform, begun.platform_id)
+    platform = await db_session.get(LtiPlatform, launch_row.platform_id)
     if platform is None:
         return page("The platform you came from is no longer registered here.", 403)
     deployments = set(
@@ -253,31 +253,31 @@ async def launch(request: Request, db_session: DBSessionDependency) -> Response:
     # connection, is held while they are.
     await db_session.commit()
     try:
-        launched = await validate(
+        claims = await validate(
             id_token,
             issuer=platform.issuer,
             client_id=platform.client_id,
             jwks_url=platform.jwks_url,
-            nonce=begun.nonce,
+            nonce=launch_row.nonce,
             deployments=deployments,
             keys=platform_keys,
         )
-        user = await person(db_session, platform, launched)
-    except Refused as refused:
-        logger.info("lti launch refused: %s", refused.reason)
-        return page(refused.reason, refused.status)
+        user = await person(db_session, platform, claims)
+    except Refused as refusal:
+        logger.info("lti launch refused: %s", refusal.reason)
+        return page(refusal.reason, refusal.status)
 
-    found = await context(db_session, platform, launched)
-    if found is not None and found.course_id is not None:
-        await enrol(db_session, user, found.course_id)
-    where = await landing(db_session, launched, found, platform)
+    lti_context = await context(db_session, platform, claims)
+    if lti_context is not None and lti_context.course_id is not None:
+        await enrol(db_session, user, lti_context.course_id)
+    where = await landing(db_session, claims, lti_context, platform)
     response: Response = (
         RedirectResponse(where[1], status_code=303)
         if where[0] == "go"
         else page(where[1], 200, home=True)
     )
     set_refresh_token_cookie(response, user.id, user.refresh_token_version)
-    _hold(response, [held for held in pending if held != state])
+    _hold(response, [one for one in pending if one != state])
     return response
 
 

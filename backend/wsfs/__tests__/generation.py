@@ -51,7 +51,7 @@ async def test_only_a_room_holding_typing_no_stored_version_has_is_listed() -> N
         }
     )
 
-    found = await unsaved(service, files, [(entry, "v1") for entry in rooms])
+    at_risk = await unsaved(service, files, [(entry, "v1") for entry in rooms])
 
     # A file that is gone has nothing to keep.
-    assert found == ["typed", "both"]
+    assert at_risk == ["typed", "both"]

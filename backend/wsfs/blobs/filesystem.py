@@ -42,6 +42,6 @@ class FilesystemBlobs:
 
     @staticmethod
     def _write_atomically(path: Path, data: bytes) -> None:
-        staged = path.with_suffix(".staged")
-        _ = staged.write_bytes(data)
-        os.replace(staged, path)
+        staging_path = path.with_suffix(".staged")
+        _ = staging_path.write_bytes(data)
+        os.replace(staging_path, path)

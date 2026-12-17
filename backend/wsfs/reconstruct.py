@@ -96,7 +96,7 @@ async def _applied(
 
 
 async def _refused(
-    session: AsyncSession, refused: Any, workspace_id: UUID, tokens: set[UUID]
+    session: AsyncSession, table: Any, workspace_id: UUID, tokens: set[UUID]
 ) -> dict[UUID, Any]:
     """Scoped by the row's own column, because a refused create left no entry
     to reach one through.
@@ -108,22 +108,22 @@ async def _refused(
     if not tokens:
         return {}
     rows = await session.exec(
-        select(refused)
+        select(table)
         .where(
-            col(refused.workspace_id) == workspace_id,
-            col(refused.transaction).in_(tokens),
+            col(table.workspace_id) == workspace_id,
+            col(table.transaction).in_(tokens),
         )
-        .order_by(col(refused.transaction), desc(col(refused.timestamp)))
+        .order_by(col(table.transaction), desc(col(table.timestamp)))
     )
-    found: dict[UUID, Any] = {}
+    newest: dict[UUID, Any] = {}
     for row in rows:
-        found.setdefault(row.transaction, row)
-    return found
+        newest.setdefault(row.transaction, row)
+    return newest
 
 
-def _tokens(wanted: Iterable[Versions], field: str) -> set[UUID]:
-    asked = (getattr(entry, field) for entry in wanted)
-    return {token for token in asked if token is not None}
+def _tokens(versions: Iterable[Versions], field: str) -> set[UUID]:
+    candidates = (getattr(entry, field) for entry in versions)
+    return {token for token in candidates if token is not None}
 
 
 async def _content(
@@ -149,7 +149,7 @@ async def reconstructed(
     session: AsyncSession,
     text: Text,
     workspace_id: UUID,
-    wanted: Sequence[Versions],
+    versions: Sequence[Versions],
 ) -> list[Reconstructed]:
     """The filesystem those tokens describe, one answer per entry asked about.
 
@@ -159,42 +159,42 @@ async def reconstructed(
     file, and there is no batching that away.
     """
     names = _Found(
-        applied=await _applied(session, Name, workspace_id, _tokens(wanted, NAME)),
+        applied=await _applied(session, Name, workspace_id, _tokens(versions, NAME)),
         refused=await _refused(
-            session, RefusedName, workspace_id, _tokens(wanted, NAME)
+            session, RefusedName, workspace_id, _tokens(versions, NAME)
         ),
     )
     parents = _Found(
         applied=await _applied(
-            session, Parent, workspace_id, _tokens(wanted, PARENT)
+            session, Parent, workspace_id, _tokens(versions, PARENT)
         ),
         refused=await _refused(
-            session, RefusedParent, workspace_id, _tokens(wanted, PARENT)
+            session, RefusedParent, workspace_id, _tokens(versions, PARENT)
         ),
     )
     deletions = _Found(
         applied=await _applied(
-            session, Deletion, workspace_id, _tokens(wanted, DELETED)
+            session, Deletion, workspace_id, _tokens(versions, DELETED)
         ),
         refused=await _refused(
-            session, RefusedDeletion, workspace_id, _tokens(wanted, DELETED)
+            session, RefusedDeletion, workspace_id, _tokens(versions, DELETED)
         ),
     )
 
-    held = _tokens(wanted, CONTENT)
+    content_tokens = _tokens(versions, CONTENT)
     contents = _Found(
         applied={
-            **await _applied(session, TextContent, workspace_id, held),
-            **await _applied(session, BlobContent, workspace_id, held),
+            **await _applied(session, TextContent, workspace_id, content_tokens),
+            **await _applied(session, BlobContent, workspace_id, content_tokens),
         },
         refused={
-            **await _refused(session, RefusedText, workspace_id, held),
-            **await _refused(session, RefusedBlob, workspace_id, held),
+            **await _refused(session, RefusedText, workspace_id, content_tokens),
+            **await _refused(session, RefusedBlob, workspace_id, content_tokens),
         },
     )
 
     answers: list[Reconstructed] = []
-    for entry in wanted:
+    for entry in versions:
         name = names.at(entry.name_version)
         parent = parents.at(entry.parent_version)
         deletion = deletions.at(entry.deleted_version)
@@ -213,13 +213,13 @@ async def reconstructed(
                 ),
                 unresolved=[
                     field
-                    for field, token, found in (
+                    for field, token, row in (
                         (NAME, entry.name_version, name),
                         (PARENT, entry.parent_version, parent),
                         (DELETED, entry.deleted_version, deletion),
                         (CONTENT, entry.content_version, content),
                     )
-                    if token is not None and found is None
+                    if token is not None and row is None
                 ],
             )
         )

@@ -67,13 +67,13 @@ def delta_content_from_chunk(chunk: ChatCompletionChunk) -> str | None:
 
 def usage_from_chunk(chunk: ChatCompletionChunk) -> Usage | None:
     """The counts on the final chunk, sent when `stream_options` asks for them."""
-    counted = getattr(chunk, "usage", None)
-    if counted is None:
+    usage = getattr(chunk, "usage", None)
+    if usage is None:
         return None
-    details = getattr(counted, "prompt_tokens_details", None)
+    details = getattr(usage, "prompt_tokens_details", None)
     return Usage(
-        input_tokens=getattr(counted, "prompt_tokens", None),
-        output_tokens=getattr(counted, "completion_tokens", None),
+        input_tokens=getattr(usage, "prompt_tokens", None),
+        output_tokens=getattr(usage, "completion_tokens", None),
         cache_read_tokens=getattr(details, "cached_tokens", None),
         cache_write_tokens=getattr(details, "cache_write_tokens", None),
     )
@@ -262,13 +262,13 @@ def usage_from_event(event: Any) -> Usage | None:
     """The counts on the finished response."""
     if getattr(event, "type", None) not in ("response.completed", "response.incomplete"):
         return None
-    counted = getattr(event.response, "usage", None)
-    if counted is None:
+    usage = getattr(event.response, "usage", None)
+    if usage is None:
         return None
-    details = getattr(counted, "input_tokens_details", None)
+    details = getattr(usage, "input_tokens_details", None)
     return Usage(
-        input_tokens=counted.input_tokens,
-        output_tokens=counted.output_tokens,
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
         cache_read_tokens=getattr(details, "cached_tokens", None),
         cache_write_tokens=getattr(details, "cache_write_tokens", None),
     )

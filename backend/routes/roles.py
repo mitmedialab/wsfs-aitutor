@@ -169,7 +169,7 @@ async def require_may_open(session: AsyncSession, user_id: ID, course_event_id: 
     role = None if event is None else await role_in_course(session, user_id, event.course_id)
     if event is None or role is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=NOT_ENROLLED)
-    blocked = (
+    is_blocked = (
         await session.exec(
             select(CourseEventUserAccessBlock.id).where(
                 CourseEventUserAccessBlock.course_event_id == course_event_id,
@@ -184,7 +184,7 @@ async def require_may_open(session: AsyncSession, user_id: ID, course_event_id: 
             )
         )
     ).first() is not None
-    if blocked:
+    if is_blocked:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=NOT_FOR_YOU)
     if not administers(await is_platform_admin(session, user_id), role) and not is_released(
         event, now()

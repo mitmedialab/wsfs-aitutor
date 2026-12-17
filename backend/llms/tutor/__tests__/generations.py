@@ -67,8 +67,8 @@ class _Scripted:
     def level(self, model: str | None = None) -> str:
         return "low" if model == "other-model" else "default"
 
-    def messages(self, said: Sequence[Said]) -> list[Any]:
-        return [{"role": one.role, "content": one.text} for one in said]
+    def messages(self, conversation: Sequence[Said]) -> list[Any]:
+        return [{"role": one.role, "content": one.text} for one in conversation]
 
     async def _said(self, script: Sequence[Any]) -> AsyncIterator[Any]:
         for piece in script:
@@ -79,12 +79,12 @@ class _Scripted:
             else:
                 yield piece
 
-    def answer(self, said: Sequence[Said], model: str | None = None, thinking: Any = None) -> AsyncIterator[Any]:
+    def answer(self, conversation: Sequence[Said], model: str | None = None, thinking: Any = None) -> AsyncIterator[Any]:
         return self._said(self.script)
 
-    def converse(self, messages: list[Any], offered: Sequence[Any], model: Any, thinking: Any) -> AsyncIterator[Any]:
-        self.conversed.append((list(messages), offered))
-        return self._said(self.rounds(offered))
+    def converse(self, messages: list[Any], tools: Sequence[Any], model: Any, thinking: Any) -> AsyncIterator[Any]:
+        self.conversed.append((list(messages), tools))
+        return self._said(self.rounds(tools))
 
 
 class _Recorded:
@@ -93,8 +93,8 @@ class _Recorded:
     def __init__(self) -> None:
         self.finished: asyncio.Future[Finished] = asyncio.get_running_loop().create_future()
 
-    async def __call__(self, finished: Finished) -> None:
-        self.finished.set_result(finished)
+    async def __call__(self, result: Finished) -> None:
+        self.finished.set_result(result)
 
     async def wait(self) -> Finished:
         return await asyncio.wait_for(self.finished, 5)
@@ -113,9 +113,9 @@ async def test_a_listener_who_attaches_after_the_end_still_hears_all_of_it():
     """The answer is kept, not queued. The request that asks returns before
     anybody listens, so attaching late is the ordinary case, and a second
     listener hears the same."""
-    answering, recorded = Tutoring(_Scripted("It ", "never ", "ends."), now=_Wall()), _Recorded()
-    token = answering.start(ASKED, recorded)
-    await recorded.wait()
+    answering, recorder = Tutoring(_Scripted("It ", "never ", "ends."), now=_Wall()), _Recorded()
+    token = answering.start(ASKED, recorder)
+    await recorder.wait()
 
     assert await _heard(answering, token) == ["It ", "never ", "ends."]
     assert await _heard(answering, token) == ["It ", "never ", "ends."]
@@ -126,9 +126,9 @@ async def test_a_token_names_its_answer_until_the_answer_is_old():
     for `KEPT_AFTER_FINISHING` after it ends; forgotten when the next answer
     starts after that."""
     wall = _Wall()
-    answering, recorded = Tutoring(_Scripted("Hi."), now=wall), _Recorded()
-    token = answering.start(ASKED, recorded)
-    await recorded.wait()
+    answering, recorder = Tutoring(_Scripted("Hi."), now=wall), _Recorded()
+    token = answering.start(ASKED, recorder)
+    await recorder.wait()
     assert answering.claim(token) is not None
     assert answering.claim(token) is answering.claim(token)
 
@@ -146,11 +146,11 @@ async def test_time_to_first_character_is_counted_from_the_first_that_says_somet
     time would say when the connection opened, not when the answer began."""
     clock = _Clock()
     tutor = _Scripted(Tick(1), "", Tick(2), "Hi", Tick(4), "!", clock=clock)
-    answering, recorded = Tutoring(tutor, now=_Wall(), elapsed=clock), _Recorded()
-    answering.start(ASKED, recorded)
+    answering, recorder = Tutoring(tutor, now=_Wall(), elapsed=clock), _Recorded()
+    answering.start(ASKED, recorder)
 
-    finished = await recorded.wait()
-    assert (finished.first_ms, finished.total_ms) == (3000, 7000)
+    result = await recorder.wait()
+    assert (result.first_ms, result.total_ms) == (3000, 7000)
 
 
 async def test_a_failed_answer_is_recorded_with_the_model_and_level_it_was_asked_for():
@@ -158,12 +158,12 @@ async def test_a_failed_answer_is_recorded_with_the_model_and_level_it_was_asked
     `model` is only the default. A failed turn is the one a comparison most
     wants to tell apart."""
     tutor = _Scripted("Partly", RuntimeError("overloaded"))
-    answering, recorded = Tutoring(tutor, now=_Wall()), _Recorded()
-    answering.start(ASKED, recorded, model="other-model")
+    answering, recorder = Tutoring(tutor, now=_Wall()), _Recorded()
+    answering.start(ASKED, recorder, model="other-model")
 
-    finished = await recorded.wait()
-    assert (finished.text, finished.failure) == ("Partly", "overloaded")
-    assert (finished.model, finished.thinking) == ("other-model", "low")
+    result = await recorder.wait()
+    assert (result.text, result.failure) == ("Partly", "overloaded")
+    assert (result.model, result.thinking) == ("other-model", "low")
 
 
 # -- an answer that uses tools ---------------------------------------------------------
@@ -171,36 +171,36 @@ async def test_a_failed_answer_is_recorded_with_the_model_and_level_it_was_asked
 DRAW = ToolCall(id="c1", name="draw", input={"shape": "circle"})
 
 
-def _always_a_call(offered: Sequence[Any]) -> list[Any]:
+def _always_a_call(tools: Sequence[Any]) -> list[Any]:
     """Calls a tool whenever one is offered; answers in words when none is."""
-    return [DRAW, Usage(10, 1, None, None)] if offered else ["In words.", Usage(10, 1, None, None)]
+    return [DRAW, Usage(10, 1, None, None)] if tools else ["In words.", Usage(10, 1, None, None)]
 
 
 async def _with_tools(tutor: _Scripted, server: dict[str, Any]) -> Finished:
     async def pictures(_: Any) -> list[dict[str, Any]]:
         return []
 
-    answering, recorded = Tutoring(tutor, now=_Wall()), _Recorded()
-    answering.start_with_tools(ASKED, recorded, None, None, ["draw"], server, pictures)
-    return await recorded.wait()
+    answering, recorder = Tutoring(tutor, now=_Wall()), _Recorded()
+    answering.start_with_tools(ASKED, recorder, None, None, ["draw"], server, pictures)
+    return await recorder.wait()
 
 
 async def test_the_last_round_offers_no_tools_so_the_answer_ends_in_words():
     """A bound on cost, and on a tutor stuck redrawing the same graph."""
     tutor = _Scripted(rounds=_always_a_call)
-    finished = await _with_tools(tutor, {"draw": lambda _: {"ok": True}})
+    result = await _with_tools(tutor, {"draw": lambda _: {"ok": True}})
 
     assert len(tutor.conversed) == tutoring.MOST_TOOL_ROUNDS + 1
-    assert [bool(offered) for _, offered in tutor.conversed][-2:] == [True, False]
-    assert finished.text == "In words."
+    assert [bool(tools) for _, tools in tutor.conversed][-2:] == [True, False]
+    assert result.text == "In words."
 
 
 async def test_every_round_is_billed():
     tutor = _Scripted(rounds=_always_a_call)
-    finished = await _with_tools(tutor, {"draw": lambda _: {"ok": True}})
+    result = await _with_tools(tutor, {"draw": lambda _: {"ok": True}})
 
     rounds = tutoring.MOST_TOOL_ROUNDS + 1
-    assert finished.usage == Usage(10 * rounds, rounds, None, None)
+    assert result.usage == Usage(10 * rounds, rounds, None, None)
 
 
 async def test_the_model_s_turn_goes_back_as_the_provider_gave_it():
@@ -223,11 +223,11 @@ async def test_a_browser_that_never_answers_a_call_is_given_up_on(monkeypatch: p
     """The model is told to carry on without it, and the answer goes on."""
     monkeypatch.setattr(tutoring, "TOOL_WAIT_SECONDS", 0.01)
     tutor = _Scripted(rounds=lambda offered: [DRAW] if len(tutor.conversed) == 1 else ["Without it."])
-    finished = await _with_tools(tutor, server={})  # `draw` is the browser's
+    result = await _with_tools(tutor, server={})  # `draw` is the browser's
 
-    assert finished.failure is None
-    assert finished.text == "Without it."
-    [part] = [part for part in finished.parts or [] if part["type"] == "tool"]
+    assert result.failure is None
+    assert result.text == "Without it."
+    [part] = [part for part in result.parts or [] if part["type"] == "tool"]
     assert part["result"]["ok"] is False
     assert "did not answer" in part["result"]["text"]
 
@@ -240,9 +240,9 @@ async def test_a_server_tool_that_fails_is_told_to_the_model_and_the_answer_goes
         raise RuntimeError("the database went away")
 
     tutor = _Scripted(rounds=lambda offered: [DRAW] if len(tutor.conversed) == 1 else ["Without it."])
-    finished = await _with_tools(tutor, {"draw": broken})
+    result = await _with_tools(tutor, {"draw": broken})
 
-    assert (finished.failure, finished.text) == (None, "Without it.")
+    assert (result.failure, result.text) == (None, "Without it.")
     second, _ = tutor.conversed[1]
     assert second[-1] == {
         "role": "tool",

@@ -76,7 +76,7 @@ async def give(
         return
 
     files: dict[str, str] = {}
-    offered: list[UUID] = []
+    starter_ids: list[UUID] = []
     for starter_file_id, path, content in ungiven:
         try:
             placing.segments(path)
@@ -84,28 +84,28 @@ async def give(
             logger.warning("starter file %s not placed: %s", starter_file_id, unusable)
             continue
         files[path] = content
-        offered.append(starter_file_id)
-    if not offered:
+        starter_ids.append(starter_file_id)
+    if not starter_ids:
         return
     # Ends this session's read, so the request does not hold its connection
     # while the placement runs on a connection of its own.
     await db_session.commit()
 
-    for placed, sent in await _placed(workspace_id, owner_id, files):
-        if placed.refused:
+    for placement, files_sent in await _placed(workspace_id, owner_id, files):
+        if placement.refused:
             logger.info(
                 "workspace %s refused starter files: %s",
                 workspace_id,
-                ", ".join(f"{refused.path} ({refused.reason})" for refused in placed.refused),
+                ", ".join(f"{refusal.path} ({refusal.reason})" for refusal in placement.refused),
             )
-        warm_later(get_backend(), worth_warming_ahead(placed, sent))
+        warm_later(get_backend(), worth_warming_ahead(placement, files_sent))
 
     await db_session.exec(
         insert(StarterFilePlacement)
         .values(
             [
-                {"id": get_id(), "workspace_id": workspace_id, "starter_file_id": given}
-                for given in offered
+                {"id": get_id(), "workspace_id": workspace_id, "starter_file_id": starter_id}
+                for starter_id in starter_ids
             ]
         )
         .on_conflict_do_nothing(index_elements=["workspace_id", "starter_file_id"])

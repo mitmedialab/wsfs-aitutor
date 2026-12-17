@@ -89,7 +89,7 @@ class ControllerRegistry:
         self._counts: dict[UUID, int] = {}
         self._pending: dict[UUID, asyncio.Task[None]] = {}
         self._seeding: dict[UUID, asyncio.Lock] = {}
-        self._issued: dict[UUID, int] = {}
+        self._floors: dict[UUID, int] = {}
         self._lock = asyncio.Lock()
 
     # -- access -----------------------------------------------------------
@@ -145,11 +145,11 @@ class ControllerRegistry:
                 existing = self._controllers.get(workspace_id)
                 if existing is not None:
                     return self._counted(workspace_id, existing)
-            committed = await self._committed(workspace_id)
+            high_water = await self._committed(workspace_id)
             async with self._lock:
                 controller = self._controllers.get(workspace_id)
                 if controller is None:
-                    controller = self._seeded(workspace_id, committed)
+                    controller = self._seeded(workspace_id, high_water)
                 return self._counted(workspace_id, controller)
 
     def _counted(
@@ -175,7 +175,7 @@ class ControllerRegistry:
         async with self._database.session() as session:
             return await self._stream.high_water(session, workspace_id)
 
-    def _seeded(self, workspace_id: UUID, committed: int) -> WorkspaceController:
+    def _seeded(self, workspace_id: UUID, high_water: int) -> WorkspaceController:
         """A controller starting above everything this workspace has used.
 
         The logs are the truth, and a fresh process has nothing else to read.
@@ -191,7 +191,7 @@ class ControllerRegistry:
         while this one was being seeded still raises the floor.
         """
         controller = WorkspaceController(
-            workspace_id, Positions(max(committed, self._issued.get(workspace_id, 0)))
+            workspace_id, Positions(max(high_water, self._floors.get(workspace_id, 0)))
         )
         self._controllers[workspace_id] = controller
         return controller
@@ -225,8 +225,8 @@ class ControllerRegistry:
         _ = self._seeding.pop(workspace_id, None)
         retiring = self._controllers.pop(workspace_id, None)
         if retiring is not None:
-            self._issued[workspace_id] = max(
-                retiring.positions.at, self._issued.get(workspace_id, 0)
+            self._floors[workspace_id] = max(
+                retiring.positions.at, self._floors.get(workspace_id, 0)
             )
 
     async def shutdown(self) -> None:

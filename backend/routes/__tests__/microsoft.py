@@ -71,26 +71,26 @@ class _Microsoft:
 
 @pytest.fixture
 def microsoft(monkeypatch: pytest.MonkeyPatch):
-    made = _Microsoft()
+    fake = _Microsoft()
     real = httpx.AsyncClient
-    monkeypatch.setattr(auth, "AsyncClient", lambda: real(transport=httpx.MockTransport(made)))
+    monkeypatch.setattr(auth, "AsyncClient", lambda: real(transport=httpx.MockTransport(fake)))
     monkeypatch.setattr(auth, "microsoft_tenant", TENANT)
     monkeypatch.setattr(auth.microsoft_config, "client_id", CLIENT)
     monkeypatch.setattr(auth.microsoft_config, "client_secret", "not-a-real-secret")
     monkeypatch.setattr(auth.microsoft_config, "auth_url", f"{AUTHORITY}/{TENANT}/oauth2/v2.0/authorize")
     monkeypatch.setattr(auth.microsoft_config, "token_url", f"{AUTHORITY}/{TENANT}/oauth2/v2.0/token")
-    return made
+    return fake
 
 
 async def _signed_in(client: TestClient) -> httpx.Response:
-    started = await client.get("/login/microsoft", params={"route": ""})
-    assert started.status_code == 302, started.text
-    assert urlparse(started.headers["location"]).path == f"/{TENANT}/oauth2/v2.0/authorize"
-    state = parse_qs(urlparse(started.headers["location"]).query)["state"][0]
+    start = await client.get("/login/microsoft", params={"route": ""})
+    assert start.status_code == 302, start.text
+    assert urlparse(start.headers["location"]).path == f"/{TENANT}/oauth2/v2.0/authorize"
+    state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
     return await client.get(
         "/login/microsoft/callback",
         params={"code": "the-code", "state": state},
-        cookies={"state": started.cookies["state"]},
+        cookies={"state": start.cookies["state"]},
     )
 
 
@@ -140,8 +140,8 @@ async def test_without_a_tenant_microsoft_is_neither_offered_nor_answered(
 ):
     monkeypatch.setattr(auth, "microsoft_tenant", "")
 
-    offered = (await test_client.get("/login/providers")).json()["providers"]
+    providers = (await test_client.get("/login/providers")).json()["providers"]
 
-    assert "microsoft" not in [p["path"] for p in offered]
+    assert "microsoft" not in [p["path"] for p in providers]
     assert (await test_client.get("/login/microsoft", params={"route": ""})).status_code == 404
     assert (await test_client.get("/login/microsoft/callback")).status_code == 404

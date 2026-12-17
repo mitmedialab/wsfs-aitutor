@@ -59,15 +59,15 @@ async def test_a_live_session_is_renewed(
 
     assert response.status_code == status.HTTP_200_OK
 
-    renewed = response.json()
-    assert renewed["expiration_milliseconds"] > 0
+    renewal = response.json()
+    assert renewal["expiration_milliseconds"] > 0
 
     # The token it hands back is one the rest of the API accepts, which is the
     # only thing that makes renewing worth doing.
-    reached = await test_client.get(
-        user_info_endpoint, headers=bearing(renewed["access_token"])
+    followup = await test_client.get(
+        user_info_endpoint, headers=bearing(renewal["access_token"])
     )
-    assert reached.status_code == status.HTTP_200_OK
+    assert followup.status_code == status.HTTP_200_OK
 
 
 async def test_logging_out_stops_every_device_renewing(
@@ -96,10 +96,10 @@ async def test_logging_out_stops_every_device_renewing(
     )
     assert before.status_code == status.HTTP_200_OK
 
-    ended = await test_client.post(
+    logout = await test_client.post(
         logout_endpoint, headers=bearing(create_access_token(test_student.id))
     )
-    assert ended.status_code == status.HTTP_200_OK
+    assert logout.status_code == status.HTTP_200_OK
 
     with caplog.at_level(logging.WARNING, logger="routes.auth"):
         after = await test_client.get(

@@ -131,8 +131,8 @@ async def agent_token_stands(id: str) -> bool:
     except (ValueError, TypeError, AttributeError):
         return False
     async with db.session() as session:
-        held = await session.get(AgentToken, key)
-        return held is not None and held.live(now())
+        agent_token = await session.get(AgentToken, key)
+        return agent_token is not None and agent_token.live(now())
 
 
 UserIDDependency = Annotated[ID, Depends(get_user_from_token)]

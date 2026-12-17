@@ -31,8 +31,8 @@ async def test_a_new_users_email_is_stored_lowercased(
     response = await create(test_client, test_admin_header, lowered.upper())
 
     assert response.status_code == status.HTTP_200_OK
-    made = (await test_session.exec(select(User).where(User.email == lowered))).one()
-    assert response.json() == {"id": encode_uuid(made.id)}
+    user = (await test_session.exec(select(User).where(User.email == lowered))).one()
+    assert response.json() == {"id": encode_uuid(user.id)}
 
 
 async def test_making_a_user_that_exists_answers_the_one_there_is(

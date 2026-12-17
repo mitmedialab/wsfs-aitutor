@@ -75,14 +75,14 @@ def _credentials() -> tuple[str, str] | None:
 
 
 def signature(
-    key: str, secret: str, topic: str, role: int, issued: int, lifetime: int = LIFETIME_SECONDS
+    key: str, secret: str, topic: str, role: int, issued_at: int, lifetime: int = LIFETIME_SECONDS
 ) -> str:
     """A Video SDK JWT for joining `topic` as `role`, for `lifetime` seconds.
 
     Only the fields Zoom requires. The optional ones (recording, regions,
     `user_key`, `session_key`) are left to Zoom's defaults.
     """
-    iat = issued - SKEW_SECONDS
+    iat = issued_at - SKEW_SECONDS
     return jwt.encode(
         {
             "app_key": key,
@@ -102,11 +102,11 @@ def topic(workspace: Workspace) -> str:
     is live a digest of that link, so ending or replacing the link starts a
     session that signatures made before cannot name. The digest is of the
     stored hash, and short: it tells nobody anything about the link."""
-    encoded = encode_uuid(workspace.id)
+    encoded_id = encode_uuid(workspace.id)
     if workspace.guest_link_hash is None:
-        return encoded
+        return encoded_id
     digest = hashlib.sha256(f"call:{workspace.guest_link_hash}".encode()).hexdigest()[:16]
-    return f"{encoded}-{digest}"
+    return f"{encoded_id}-{digest}"
 
 
 class CallAvailable(BaseModel):
@@ -147,22 +147,22 @@ async def call_token(
         workspace_id = decode_uuid(workspace)
     except Exception:  # noqa: BLE001 -- not an id is the same as not yours
         workspace_id = None
-    found = None
+    workspace_row = None
     if workspace_id is not None:
-        found = (
+        workspace_row = (
             await db_session.exec(select(Workspace).where(col(Workspace.id) == workspace_id))
         ).one_or_none()
     if (
-        found is None
-        or found.kind != "work"
-        or await filesystems.access_to(db_session, user_id, found) is None
+        workspace_row is None
+        or workspace_row.kind != "work"
+        or await filesystems.access_to(db_session, user_id, workspace_row) is None
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You are not in this workspace, or it does not exist.",
         )
-    owner, shared = found.user_id, found.shared
-    if not shared:
+    owner, is_shared = workspace_row.user_id, workspace_row.shared
+    if not is_shared:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only a shared workspace has a call. Share it first.",
@@ -172,7 +172,7 @@ async def call_token(
     key, secret = credentials
     # Spelled the one way this server spells it, whatever spelling was asked
     # with, so everybody in the workspace lands in the same session.
-    session_name = topic(found)
+    session_name = topic(workspace_row)
     return CallToken(
         topic=session_name,
         signature=signature(

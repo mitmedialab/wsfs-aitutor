@@ -152,13 +152,13 @@ async def test_the_read_tools_read_the_folders_by_their_whole_path(test_session:
     view, _ = await here.asked(test_session)
     tools = code_tutor.server_tools(view)
 
-    listed = (await tools["list_files"]({}))["text"]
-    assert "main.py" in listed
-    assert "/course -- the course's own files" in listed and "/course/skills/hints/SKILL.md" in listed
-    assert "/tutor -- your own files" in listed and listed.count(": empty.") == 3
+    listing = (await tools["list_files"]({}))["text"]
+    assert "main.py" in listing
+    assert "/course -- the course's own files" in listing and "/course/skills/hints/SKILL.md" in listing
+    assert "/tutor -- your own files" in listing and listing.count(": empty.") == 3
 
-    read = await tools["read_file"]({"path": "/course/README.md"})
-    assert read["ok"] and "Office hours are on Tuesdays." in read["text"]
+    read_result = await tools["read_file"]({"path": "/course/README.md"})
+    assert read_result["ok"] and "Office hours are on Tuesdays." in read_result["text"]
     # Without its slash it is still the course's, since the student has none.
     assert (await tools["read_file"]({"path": "course/syllabus.md"}))["ok"]
     # A bare name is the student's own files only, never the course's.
@@ -169,8 +169,8 @@ async def test_the_read_tools_read_the_folders_by_their_whole_path(test_session:
     empty = await tools["read_file"]({"path": "/tutor/progress.md"})
     assert not empty["ok"] and "/tutor is empty." in empty["text"]
 
-    found = (await tools["search_files"]({"pattern": "stacks"}))["text"]
-    assert "/course/syllabus.md:2:" in found
+    matches = (await tools["search_files"]({"pattern": "stacks"}))["text"]
+    assert "/course/syllabus.md:2:" in matches
 
 
 # -- writing --------------------------------------------------------------------------------
@@ -180,15 +180,15 @@ async def test_the_tutor_writes_its_own_folders_made_on_its_first_write(test_ses
     here = await _Here.made(test_session)
     view, writer = await here.asked(test_session)
 
-    wrote = await writer.write_file({"path": "/tutor/progress.md", "content": "- 12/17 (I saw) divides by len\n"})
-    assert wrote == {"ok": True, "text": "Wrote /tutor/progress.md (31 characters)."}, len("- 12/17 (I saw) divides by len\n")
-    made = await filesystems.find(test_session, "tutor", for_workspace_id=here.work.id, user_id=here.student.id)
-    assert made is not None and writer.mounts[2].workspace == made
+    write_result = await writer.write_file({"path": "/tutor/progress.md", "content": "- 12/17 (I saw) divides by len\n"})
+    assert write_result == {"ok": True, "text": "Wrote /tutor/progress.md (31 characters)."}, len("- 12/17 (I saw) divides by len\n")
+    tutor_workspace = await filesystems.find(test_session, "tutor", for_workspace_id=here.work.id, user_id=here.student.id)
+    assert tutor_workspace is not None and writer.mounts[2].workspace == tutor_workspace
     # The read tools see it at once.
     assert "divides by len" in (await code_tutor.server_tools(view)["read_file"]({"path": "/tutor/progress.md"}))["text"]
 
-    changed = await writer.edit_file({"path": "/tutor/progress.md", "old_text": "divides", "new_text": "always divides"})
-    assert changed["ok"], changed
+    edit_result = await writer.edit_file({"path": "/tutor/progress.md", "old_text": "divides", "new_text": "always divides"})
+    assert edit_result["ok"], edit_result
     assert await _text(view, "/tutor/progress.md") == "- 12/17 (I saw) always divides by len\n"
 
     await writer.write_file({"path": "/memory/progress.md", "content": "Likes worked examples (they said).\n"})
@@ -202,8 +202,8 @@ async def test_the_tutor_is_refused_what_it_may_not_write(test_session: TestSess
     view, writer = await here.asked(test_session)
     await writer.write_file({"path": "/tutor/progress.md", "content": "a\na\nb\n"})
 
-    async def refused(tool: str, **given: Any) -> str:
-        result = await getattr(writer, tool)(given)
+    async def refused(tool: str, **tool_input: Any) -> str:
+        result = await getattr(writer, tool)(tool_input)
         assert result["ok"] is False, result
         return result["text"]
 
@@ -252,7 +252,7 @@ async def test_changes_that_come_at_once_all_land(test_session: TestSession):
         return lambda now: (now or "") + line + "\n"
 
     await asyncio.gather(
-        *(wsfs.revise(workspace=notes, path="progress.md", revised=appended(f"line {i}"), user=here.student.id) for i in range(8))
+        *(wsfs.revise(workspace=notes, path="progress.md", edit=appended(f"line {i}"), user=here.student.id) for i in range(8))
     )
     view, _ = await here.asked(test_session)
     lines = (await _text(view, "/tutor/progress.md") or "").splitlines()
@@ -263,7 +263,7 @@ async def test_changes_that_come_at_once_all_land(test_session: TestSession):
         raise ValueError("not this")
 
     with pytest.raises(ValueError):
-        await wsfs.revise(workspace=notes, path="progress.md", revised=refusing, user=here.student.id)
+        await wsfs.revise(workspace=notes, path="progress.md", edit=refusing, user=here.student.id)
     assert len((await _text(view, "/tutor/progress.md") or "").splitlines()) == 8
     assert await wsfs.remove(workspace=notes, path="nowhere.md", user=here.student.id) == "nothing is at nowhere.md"
 
@@ -304,8 +304,8 @@ async def test_a_run_is_sent_every_folder_and_a_copy_of_the_students_files(test_
     await wsfs.place(workspace=here.work.id, files={"data.csv": "1,2\n" * 50}, user=here.student.id, warm=False)
     _, writer = await here.asked(test_session)
     monkeypatch.setattr(mounts, "MOST_BYTES_RUN_WITH", len(check) + 22 + len(MAIN))
-    sent = (await writer.prepare_run({"path": "/tutor/check.py"}))["input"]
-    assert (sorted(sent["folders"]["/tutor"]), sorted(sent["workspace"]), sorted(sent["left_out"])) == (
+    run_input = (await writer.prepare_run({"path": "/tutor/check.py"}))["input"]
+    assert (sorted(run_input["folders"]["/tutor"]), sorted(run_input["workspace"]), sorted(run_input["left_out"])) == (
         ["check.py", "helpers.py"],
         ["main.py"],
         ["/course/README.md", "/course/skills/hints/SKILL.md", "/course/syllabus.md", "data.csv"],
@@ -317,7 +317,7 @@ async def test_what_a_run_writes_in_the_tutors_folders_is_kept_and_nothing_else(
     view, writer = await here.asked(test_session)
     await writer.write_file({"path": "/tutor/old.txt", "content": "gone soon\n"})
 
-    finished = await writer.finish_run(
+    result = await writer.finish_run(
         {
             "ok": True,
             "text": "Printed: 3.0",
@@ -329,13 +329,13 @@ async def test_what_a_run_writes_in_the_tutors_folders_is_kept_and_nothing_else(
         }
     )
 
-    assert finished["ok"] is True
-    text = finished["text"]
+    assert result["ok"] is True
+    text = result["text"]
     assert text.startswith("Printed: 3.0\nKept: wrote /memory/progress.md; wrote /tutor/table.csv; deleted /tutor/old.txt.")
     assert "You can write only under /tutor/ and /memory/" in text
     assert "not kept" in text and "main.py" in text
     # What is recorded names what was kept, not the text of it.
-    assert finished["data"] == {
+    assert result["data"] == {
         "not_kept": ["main.py"],
         "kept": ["wrote /memory/progress.md", "wrote /tutor/table.csv", "deleted /tutor/old.txt"],
     }
@@ -375,8 +375,8 @@ async def test_a_progress_file_changed_in_place_keeps_its_history_for_the_tutor_
     now = await tools["read_file"]({"path": "/tutor/progress.md"})
     assert "Can do: empty lists" in now["text"]
     assert "its versions are 1 to 3" in (await tools["read_file"]({"path": "/tutor/progress.md", "version": 9}))["text"]
-    paged = await tools["file_history"]({"path": "/tutor/progress.md", "before_version": 2})
-    assert paged["text"].splitlines()[1:] and "version 1:" in paged["text"] and "version 2:" not in paged["text"]
+    page = await tools["file_history"]({"path": "/tutor/progress.md", "before_version": 2})
+    assert page["text"].splitlines()[1:] and "version 1:" in page["text"] and "version 2:" not in page["text"]
 
     # The student's own file: saved by the student, then by staff.
     await wsfs.place(workspace=here.work.id, files={"main.py": MAIN + "# reviewed\n"}, user=here.staff.id, warm=False)
@@ -412,10 +412,10 @@ async def test_another_activitys_folders_are_read_only_when_asked_for(test_sessi
 
     # Nothing of it is read until a tool asks.
     assert not any(path.startswith("/activities") for path in await view.folder_files())
-    listed = await mounts.listing(view, view.folders)  # pyright: ignore[reportArgumentType]
-    assert "/activities -- their other activities in this course" in listed
-    assert "  week-0 -- “Week 0: setup”: their work, your files" in listed
-    assert "hello.py" not in listed
+    listing = await mounts.listing(view, view.folders)  # pyright: ignore[reportArgumentType]
+    assert "/activities -- their other activities in this course" in listing
+    assert "  week-0 -- “Week 0: setup”: their work, your files" in listing
+    assert "hello.py" not in listing
 
     tools = code_tutor.server_tools(view)
     everything = (await tools["list_files"]({}))["text"]
@@ -424,13 +424,13 @@ async def test_another_activitys_folders_are_read_only_when_asked_for(test_sessi
     assert "/activities/week-0/work  -- their work in “Week 0: setup”" in folders
     one = (await tools["list_files"]({"path": "/activities/week-0"}))["text"]
     assert "/activities/week-0/work/hello.py" in one and "/activities/week-0/tutor/progress.md" in one
-    read = await tools["read_file"]({"path": "/activities/week-0/tutor/progress.md"})
-    assert read["ok"] and "Can do: print" in read["text"]
-    found = (await tools["search_files"]({"pattern": "print", "path_glob": "/activities/week-0/*"}))["text"]
-    assert "/activities/week-0/work/hello.py:1:" in found
+    read_result = await tools["read_file"]({"path": "/activities/week-0/tutor/progress.md"})
+    assert read_result["ok"] and "Can do: print" in read_result["text"]
+    matches = (await tools["search_files"]({"pattern": "print", "path_glob": "/activities/week-0/*"}))["text"]
+    assert "/activities/week-0/work/hello.py:1:" in matches
 
-    refused = await writer.write_file({"path": "/activities/week-0/tutor/progress.md", "content": "x"})
-    assert not refused["ok"] and "only under /tutor/ and /memory/" in refused["text"]
+    refusal = await writer.write_file({"path": "/activities/week-0/tutor/progress.md", "content": "x"})
+    assert not refusal["ok"] and "only under /tutor/ and /memory/" in refusal["text"]
 
     # Staff asking in the student's work see the activities as staff may:
     # the unreleased one too, with their own (empty) work and notes there.
@@ -450,17 +450,17 @@ async def test_the_listing_writes_out_the_readmes_and_notes_and_describes_the_re
     await writer.write_file({"path": "/tutor/progress.md", "content": "- (I saw) divides by len\n"})
     view, _ = await here.asked(test_session)
 
-    listed = await mounts.listing(view, view.folders)  # pyright: ignore[reportArgumentType]
-    assert listed.splitlines()[0] == "[Your other folders, as this question was asked.]"
+    listing = await mounts.listing(view, view.folders)  # pyright: ignore[reportArgumentType]
+    assert listing.splitlines()[0] == "[Your other folders, as this question was asked.]"
     view.asked_at = datetime(2026, 12, 17, 9, 30, tzinfo=timezone.utc)
-    dated = await mounts.listing(view, view.folders)  # pyright: ignore[reportArgumentType]
-    assert dated.splitlines()[0] == "[Your other folders, as this question was asked on 2026-12-17.]"
-    assert "    | Be kind, be curious. Office hours are on Tuesdays." in listed
-    assert "  skills/hints/SKILL.md (" in listed and "-- How to give a hint without giving the answer away." in listed
-    assert "  syllabus.md (" in listed and "-- Week 1: lists" in listed
-    assert "    | - (I saw) divides by len" in listed
-    assert "/activity -- this activity's own files, from its staff (read only): empty" in listed
-    assert "/memory -- what every tutor" in listed and listed.rstrip().endswith(": empty")
+    dated_listing = await mounts.listing(view, view.folders)  # pyright: ignore[reportArgumentType]
+    assert dated_listing.splitlines()[0] == "[Your other folders, as this question was asked on 2026-12-17.]"
+    assert "    | Be kind, be curious. Office hours are on Tuesdays." in listing
+    assert "  skills/hints/SKILL.md (" in listing and "-- How to give a hint without giving the answer away." in listing
+    assert "  syllabus.md (" in listing and "-- Week 1: lists" in listing
+    assert "    | - (I saw) divides by len" in listing
+    assert "/activity -- this activity's own files, from its staff (read only): empty" in listing
+    assert "/memory -- what every tutor" in listing and listing.rstrip().endswith(": empty")
 
     # Past the budget, a README is described like everything else.
     monkeypatch.setattr(mounts, "WRITTEN_OUT_WITH_A_QUESTION", 10)
@@ -517,11 +517,11 @@ async def test_a_question_carries_the_folders_and_the_tutors_note_lands(
 
     with _answering(Tutor(model=anthropic_tools.MODEL, providers=(AnthropicProvider(),), fallback=None)):
         at = f"/wsfs/workspaces/{here.work.id}"
-        asked = await test_client.post(
+        response = await test_client.post(
             f"{at}/chat", headers=header, json={"message": str(uuid4()), "text": "why does it crash?"}
         )
-        assert asked.status_code == 200, asked.text
-        heard = await test_client.get(f"{at}/chat/stream", params={"token": asked.json()["token"]}, headers=header)
+        assert response.status_code == 200, response.text
+        heard = await test_client.get(f"{at}/chat/stream", params={"token": response.json()["token"]}, headers=header)
         assert heard.status_code == 200
 
     first = json.dumps(vendor.requests[0])

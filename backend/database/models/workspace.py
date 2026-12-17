@@ -46,12 +46,12 @@ SCOPE_COLUMNS = ("course_id", "course_event_id", "for_workspace_id", "user_id")
 def _scope_rule() -> str:
     """`SCOPES` as SQL: one clause per kind, naming every column."""
     clauses = []
-    for kind, set_columns in SCOPES.items():
-        held = " AND ".join(
-            f"{column} IS {'NOT NULL' if column in set_columns else 'NULL'}"
+    for kind, non_null_columns in SCOPES.items():
+        conditions = " AND ".join(
+            f"{column} IS {'NOT NULL' if column in non_null_columns else 'NULL'}"
             for column in SCOPE_COLUMNS
         )
-        clauses.append(f"(kind = '{kind}' AND {held})")
+        clauses.append(f"(kind = '{kind}' AND {conditions})")
     return " OR ".join(clauses)
 
 

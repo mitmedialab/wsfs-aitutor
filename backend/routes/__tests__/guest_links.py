@@ -110,9 +110,9 @@ async def redeem(client: TestClient, secret: str, headers: dict[str, str] | None
 def refresh_cookie(response) -> str | None:
     """The refresh cookie a response sets, if it sets one."""
     for line in response.headers.get_list("set-cookie"):
-        found = re.match(rf"{refresh_token_cookie_key}=([^;]+)", line)
-        if found:
-            return found.group(1)
+        match = re.match(rf"{refresh_token_cookie_key}=([^;]+)", line)
+        if match:
+            return match.group(1)
     return None
 
 
@@ -122,17 +122,17 @@ def carrying(cookie: str) -> dict[str, str]:
 
 async def signed_in(client: TestClient, cookie: str) -> dict[str, str]:
     """The header a page holding this refresh cookie would send."""
-    renewed = await client.get("/login/access_token", headers=carrying(cookie))
-    assert renewed.status_code == status.HTTP_200_OK, renewed.text
-    return {"Authorization": f"Bearer {renewed.json()['access_token']}"}
+    renewal = await client.get("/login/access_token", headers=carrying(cookie))
+    assert renewal.status_code == status.HTTP_200_OK, renewal.text
+    return {"Authorization": f"Bearer {renewal.json()['access_token']}"}
 
 
 async def a_guest(client: TestClient, secret: str) -> tuple[UUID, str, dict[str, str]]:
     """Open the link with no sign-in: the guest's id, cookie and header."""
-    opened = await redeem(client, secret)
-    assert opened.status_code == status.HTTP_200_OK, opened.text
-    assert opened.json()["guest"] is True
-    cookie = refresh_cookie(opened)
+    redemption = await redeem(client, secret)
+    assert redemption.status_code == status.HTTP_200_OK, redemption.text
+    assert redemption.json()["guest"] is True
+    cookie = refresh_cookie(redemption)
     assert cookie is not None
     header = await signed_in(client, cookie)
     info = await client.get("/user/info", headers=header)
@@ -169,18 +169,18 @@ async def test_a_guest_link_lets_somebody_in_without_an_account(
         await test_session.exec(select(Workspace.shared, Workspace.guest_link_hash).where(Workspace.id == sitting.work.id))
     ).one() == (True, guest_links.guest_link_hash(secret))
 
-    opened = await redeem(browser, secret)
-    assert opened.status_code == status.HTTP_200_OK, opened.text
-    assert opened.json() == {
+    redemption = await redeem(browser, secret)
+    assert redemption.status_code == status.HTTP_200_OK, redemption.text
+    assert redemption.json() == {
         "activity": sitting.slug,
         "owner": encode_uuid(sitting.owner.id),
         "workspace_id": encode_uuid(sitting.work.id),
         "guest": True,
     }
-    cookie_line = next(line for line in opened.headers.get_list("set-cookie") if line.startswith(refresh_token_cookie_key))
+    cookie_line = next(line for line in redemption.headers.get_list("set-cookie") if line.startswith(refresh_token_cookie_key))
     assert "HttpOnly" in cookie_line and "Secure" in cookie_line
 
-    cookie = refresh_cookie(opened)
+    cookie = refresh_cookie(redemption)
     assert cookie is not None
     guest = await signed_in(browser, cookie)
     info = (await browser.get("/user/info", headers=guest)).json()
@@ -191,16 +191,16 @@ async def test_a_guest_link_lets_somebody_in_without_an_account(
     assert (await subscriptions(test_session, sitting.work))[guest_id] is True
 
     # Landed in the workspace, as the page opens it, and may write in it.
-    landed = await browser.get(
+    landing = await browser.get(
         "/workspace/default/owner",
         headers=guest,
         params={"owner": encode_uuid(sitting.owner.id), "slug_or_course_event_id": sitting.slug},
     )
-    assert landed.status_code == status.HTTP_200_OK, landed.text
-    assert landed.json()["workspace_id"] == encode_uuid(sitting.work.id)
+    assert landing.status_code == status.HTTP_200_OK, landing.text
+    assert landing.json()["workspace_id"] == encode_uuid(sitting.work.id)
     at = f"/wsfs/workspaces/{sitting.work.id}"
-    written = await browser.post(f"{at}/transactions", headers=guest, json=created(uuid4(), "board.md"))
-    assert written.status_code == status.HTTP_200_OK, written.text
+    write_response = await browser.post(f"{at}/transactions", headers=guest, json=created(uuid4(), "board.md"))
+    assert write_response.status_code == status.HTTP_200_OK, write_response.text
     assert await access(test_session, guest_id, sitting.work) == "write"
 
     # The call beside it: the link shared the workspace, so there is one.
@@ -236,12 +236,12 @@ async def test_a_signed_in_person_opens_a_guest_link_as_themselves(
     assert (await subscriptions(test_session, sitting.work))[visitor.id] is True
     assert await access(test_session, visitor.id, sitting.work) == "write"
     # Come by the guest link, they are told what a guest is told.
-    landed = await browser.get(
+    landing = await browser.get(
         "/workspace/default/owner",
         headers=visitors,
         params={"owner": encode_uuid(sitting.owner.id), "slug_or_course_event_id": sitting.slug},
     )
-    assert (landed.json()["email"], landed.json()["course_event_description"]) == (None, "")
+    assert (landing.json()["email"], landing.json()["course_event_description"]) == (None, "")
 
     by_cookie = await redeem(browser, secret, carrying(get_refresh_token(other.id, other.refresh_token_version)))
     assert by_cookie.json()["guest"] is False and refresh_cookie(by_cookie) is None
@@ -268,15 +268,15 @@ async def test_a_revoked_guest_link_ends_the_guests_access(
     visitor, visitors = await someone(test_session)
     assert (await redeem(browser, secret, visitors)).status_code == status.HTTP_200_OK
     classmate, classmates = await someone(test_session, (sitting.course, "assistant"))
-    joined = await browser.post(
+    join_response = await browser.post(
         "/workspace/subscribe", headers=classmates, json={"workspace_id": encode_uuid(sitting.work.id)}
     )
-    assert joined.status_code == status.HTTP_200_OK, joined.text
+    assert join_response.status_code == status.HTTP_200_OK, join_response.text
 
-    revoked = await browser.delete(
+    revocation = await browser.delete(
         "/workspace/guest-link", headers=sitting.owners, params={"workspace_id": encode_uuid(sitting.work.id)}
     )
-    assert revoked.status_code == status.HTTP_204_NO_CONTENT, revoked.text
+    assert revocation.status_code == status.HTTP_204_NO_CONTENT, revocation.text
 
     # Everybody who came in by it is out, by every door; the course's own stay.
     assert await access(test_session, guest_id, sitting.work) is None
@@ -395,10 +395,10 @@ async def test_a_guest_link_ends_with_its_owners_standing(
     assert (await browser.post(f"{at}/initialize", headers=guest, json={"outbox": []})).status_code == 403
     assert (await redeem(browser, secret)).status_code == status.HTTP_403_FORBIDDEN
 
-    revoked = await browser.delete(
+    revocation = await browser.delete(
         "/workspace/guest-link", headers=sitting.owners, params={"workspace_id": encode_uuid(sitting.work.id)}
     )
-    assert revoked.status_code == status.HTTP_204_NO_CONTENT, revoked.text
+    assert revocation.status_code == status.HTTP_204_NO_CONTENT, revocation.text
     assert set(await subscriptions(test_session, sitting.work)) == {sitting.owner.id}
     assert (await redeem(browser, secret)).status_code == status.HTTP_404_NOT_FOUND
 
@@ -425,10 +425,10 @@ async def test_ending_or_replacing_a_guest_link_moves_the_call(
     first = await made(browser, sitting.owners, sitting.work)
     _, _, guest = await a_guest(browser, first)
     _, classmates = await someone(test_session, (sitting.course, "assistant"))
-    joined = await browser.post(
+    join_response = await browser.post(
         "/workspace/subscribe", headers=classmates, json={"workspace_id": encode_uuid(sitting.work.id)}
     )
-    assert joined.status_code == status.HTTP_200_OK, joined.text
+    assert join_response.status_code == status.HTTP_200_OK, join_response.text
     guests_call, owners_call = await call(guest), await call(sitting.owners)
     assert guests_call["topic"] == owners_call["topic"] == (await call(classmates))["topic"]
     assert guests_call["topic"].startswith(encode_uuid(sitting.work.id) + "-")
@@ -437,20 +437,20 @@ async def test_ending_or_replacing_a_guest_link_moves_the_call(
 
     # A new link: those still allowed, the guest among them, move together.
     await made(browser, sitting.owners, sitting.work)
-    moved = await call(guest)
-    assert moved["topic"] != guests_call["topic"]
-    assert (await call(sitting.owners))["topic"] == moved["topic"]
+    new_call = await call(guest)
+    assert new_call["topic"] != guests_call["topic"]
+    assert (await call(sitting.owners))["topic"] == new_call["topic"]
 
     # Turned off: the guest is refused, and everybody else moves on again.
-    revoked = await browser.delete(
+    revocation = await browser.delete(
         "/workspace/guest-link", headers=sitting.owners, params={"workspace_id": encode_uuid(sitting.work.id)}
     )
-    assert revoked.status_code == status.HTTP_204_NO_CONTENT
+    assert revocation.status_code == status.HTTP_204_NO_CONTENT
     assert (await browser.get("/call/token", headers=guest, params=workspace)).status_code == 403
     after = await call(sitting.owners)
     assert after["topic"] == encode_uuid(sitting.work.id)
     assert (await call(classmates))["topic"] == after["topic"]
-    assert after["topic"] not in {guests_call["topic"], moved["topic"]}
+    assert after["topic"] not in {guests_call["topic"], new_call["topic"]}
 
 
 class FakeStreams:
@@ -476,11 +476,11 @@ class FakeStreams:
 async def test_a_stream_ends_at_the_heartbeat_after_access_is_lost(busy: bool):
     """Idle or busy, the stream asks again once a heartbeat, and ends."""
     answers = iter([True, True, False])
-    asked: list[bool] = []
+    checks: list[bool] = []
 
     async def allowed() -> bool:
-        asked.append(next(answers))
-        return asked[-1]
+        checks.append(next(answers))
+        return checks[-1]
 
     queue: asyncio.Queue = asyncio.Queue()
 
@@ -500,7 +500,7 @@ async def test_a_stream_ends_at_the_heartbeat_after_access_is_lost(busy: bool):
     finally:
         if feeding:
             feeding.cancel()
-    assert asked == [True, True, False]
+    assert checks == [True, True, False]
     assert chunks, "it streamed before it ended"
 
 
@@ -514,9 +514,9 @@ async def test_a_guests_stream_ends_when_their_link_is_turned_off(
     sitting = await a_session(test_session)
     _, _, guest = await a_guest(browser, await made(browser, sitting.owners, sitting.work))
     at = f"/wsfs/workspaces/{sitting.work.id}"
-    initialized = await browser.post(f"{at}/initialize", headers=guest, json={"outbox": []})
-    assert initialized.status_code == status.HTTP_200_OK, initialized.text
-    token = initialized.json()["token"]
+    initialize_response = await browser.post(f"{at}/initialize", headers=guest, json={"outbox": []})
+    assert initialize_response.status_code == status.HTTP_200_OK, initialize_response.text
+    token = initialize_response.json()["token"]
 
     from main import app
 
@@ -526,12 +526,12 @@ async def test_a_guests_stream_ends_when_their_link_is_turned_off(
     try:
         await asyncio.sleep(0.3)
         assert not streaming.done(), "the stream runs while the guest may be there"
-        revoked = await browser.delete(
+        revocation = await browser.delete(
             "/workspace/guest-link", headers=sitting.owners, params={"workspace_id": encode_uuid(sitting.work.id)}
         )
-        assert revoked.status_code == status.HTTP_204_NO_CONTENT
-        ended = await asyncio.wait_for(streaming, timeout=5)
-        assert ended.status_code == status.HTTP_200_OK
+        assert revocation.status_code == status.HTTP_204_NO_CONTENT
+        stream_response = await asyncio.wait_for(streaming, timeout=5)
+        assert stream_response.status_code == status.HTTP_200_OK
     finally:
         streaming.cancel()
         app.dependency_overrides.pop(wsfs_backend.backend_dependency, None)
@@ -605,9 +605,9 @@ async def test_a_guest_link_lets_in_so_many_and_no_more(
     guests = [await a_guest(browser, secret) for _ in range(2)]
     users_before = len((await test_session.exec(select(User.id))).all())
 
-    refused = await redeem(browser, secret)
+    refusal = await redeem(browser, secret)
 
-    assert refused.status_code == status.HTTP_403_FORBIDDEN
+    assert refusal.status_code == status.HTTP_403_FORBIDDEN
     assert len((await test_session.exec(select(User.id))).all()) == users_before
 
     # A guest who signs out frees their place.
@@ -676,11 +676,11 @@ def gates(route: RouteContext) -> set[Any]:
     """Every dependency a route runs, however deep."""
 
     def under(dependant) -> set[Any]:
-        found = set()
+        calls = set()
         for one in dependant.dependencies:
-            found.add(one.call)
-            found |= under(one)
-        return found
+            calls.add(one.call)
+            calls |= under(one)
+        return calls
 
     return under(route.dependant)
 
@@ -693,7 +693,7 @@ def every_route() -> list[tuple[str, str, RouteContext]]:
         ((method, route.path, route) for route in iter_route_contexts(app.routes)
          if isinstance(route.original_route, APIRoute) and route.path
          for method in route.methods or ()),
-        key=lambda found: found[:2],
+        key=lambda item: item[:2],
     )
 
 
@@ -716,15 +716,15 @@ async def test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to(
     theirs = await work_of(test_session, classmate, sitting.event)
     await theirs.share(test_session)
     entry = uuid4()
-    written = await browser.post(
+    write_response = await browser.post(
         f"/wsfs/workspaces/{theirs.id}/transactions", headers=classmates, json=created(entry, "notes.md")
     )
-    assert written.status_code == status.HTTP_200_OK, written.text
+    assert write_response.status_code == status.HTTP_200_OK, write_response.text
     course_files = await filesystems.made(test_session, "course", course_id=sitting.course.id)
     activity = encode_uuid(sitting.event.id)
 
-    async def ask(method: str, path: str, **given) -> int:
-        return (await browser.request(method, path, headers=guest, **given)).status_code
+    async def ask(method: str, path: str, **options) -> int:
+        return (await browser.request(method, path, headers=guest, **options)).status_code
 
     # What a guest may do: be in the workspace they were invited to.
     allowed = {
@@ -745,13 +745,13 @@ async def test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to(
     # Landing, a guest is not told who the owner is, nor the tutor's
     # instructions; somebody in the course joining by the ordinary link is.
     owners_workspace = {"owner": encode_uuid(sitting.owner.id), "slug_or_course_event_id": sitting.slug}
-    landed = (await browser.get("/workspace/default/owner", headers=guest, params=owners_workspace)).json()
-    assert (landed["email"], landed["course_event_description"]) == (None, "")
-    joined = (await browser.get("/workspace/default/owner", headers=classmates, params=owners_workspace)).json()
-    assert joined["email"] == sitting.owner.email
-    assert joined["course_event_description"] == "Made-up tutor instructions, for the course's eyes only."
-    listed = (await browser.get("/workspace/subscribed", headers=guest)).json()["byCourse"]
-    assert [[one["owner_encoded_id"] for one in workspaces] for workspaces in listed.values()] == [
+    landing = (await browser.get("/workspace/default/owner", headers=guest, params=owners_workspace)).json()
+    assert (landing["email"], landing["course_event_description"]) == (None, "")
+    join_response = (await browser.get("/workspace/default/owner", headers=classmates, params=owners_workspace)).json()
+    assert join_response["email"] == sitting.owner.email
+    assert join_response["course_event_description"] == "Made-up tutor instructions, for the course's eyes only."
+    listing = (await browser.get("/workspace/subscribed", headers=guest)).json()["byCourse"]
+    assert [[one["owner_encoded_id"] for one in workspaces] for workspaces in listing.values()] == [
         [encode_uuid(sitting.owner.id)]
     ]
     assert (await browser.get("/course-event/all", headers=guest)).json()["courses"] == []
@@ -818,7 +818,7 @@ async def test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to(
     assert refused[stream] == 401
 
     # Every admin route, and every file system route on anything but theirs.
-    swept: dict[tuple[str, str], int] = {}
+    statuses: dict[tuple[str, str], int] = {}
     named = set(allowed) | set(refused) | NEEDS_NO_SIGN_IN | {("POST", "/login/logout")}
     unnamed = []
     for method, path, route in every_route():
@@ -833,11 +833,11 @@ async def test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to(
         else:
             unnamed.append((method, path))
             continue
-        given = {"json": {}} if method in ("POST", "PUT", "PATCH") else {}
-        swept[(method, path)] = await ask(method, at, **given)
+        request_options = {"json": {}} if method in ("POST", "PUT", "PATCH") else {}
+        statuses[(method, path)] = await ask(method, at, **request_options)
     assert unnamed == [], "say what these answer a guest"
-    assert len(swept) > 30
-    assert swept == {key: 403 for key in swept}
+    assert len(statuses) > 30
+    assert statuses == {key: 403 for key in statuses}
     for gated in (f"/wsfs/workspaces/{course_files}/initialize",):
         assert await ask("POST", gated, json={"outbox": []}) == 403
 

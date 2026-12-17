@@ -205,17 +205,17 @@ def _edits(change: Change) -> Iterator[Edit]:
     did. See `test_a_carried_change_keeps_another_member_s_unsaved_typing`.
     """
     at = 0
-    reached = 0
+    after_at = 0
     for op, length in diff(change.before, change.after, timelimit=0, checklines=False):
         if op == "=":
             at += length
-            reached += length
+            after_at += length
         elif op == "-":
             yield Edit(at=at, remove=length, insert="")
             at += length
         else:
-            yield Edit(at=at, remove=0, insert=change.after[reached : reached + length])
-            reached += length
+            yield Edit(at=at, remove=0, insert=change.after[after_at : after_at + length])
+            after_at += length
 
 
 def _elsewhere(before: str, live: str):
@@ -247,14 +247,14 @@ def _upto(before: str, live: str):
     blocks = SequenceMatcher(None, before, live, autojunk=False).get_matching_blocks()
 
     def ending(at: int) -> int:
-        reached = 0
+        end = 0
         for starts, lands, size in blocks:
             if at <= starts:
                 break
             if at <= starts + size:
                 return lands + (at - starts)
-            reached = lands + size
-        return reached
+            end = lands + size
+        return end
 
     return ending
 
@@ -296,7 +296,7 @@ def _carry(text: Text, change: Change) -> None:
     whole of the bookkeeping this would otherwise need.
     """
     live = str(text)
-    moved = _elsewhere(change.before, live)
+    live_position = _elsewhere(change.before, live)
     ending = _upto(change.before, live)
     for edit in sorted(_edits(change), key=lambda edit: edit.at, reverse=True):
         if not edit.remove:
@@ -307,7 +307,7 @@ def _carry(text: Text, change: Change) -> None:
             if have < len(edit.insert):
                 text.insert(at + have, edit.insert[have:])
             continue
-        at = moved(edit.at)
+        at = live_position(edit.at)
         if edit.remove:
             # Both ends are placed in the room, not the start plus a length:
             # the span may be shorter here, and pycrdt panics rather than

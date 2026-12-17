@@ -125,8 +125,8 @@ async def access_to(session: AsyncSession, user_id: ID, workspace: Workspace) ->
         return "write"
 
     if kind == "course":
-        enrolled = await roles.role_in_course(session, user_id, course_id)
-        return "read" if enrolled is not None else None
+        role = await roles.role_in_course(session, user_id, course_id)
+        return "read" if role is not None else None
     if kind == "activity":
         assert workspace.course_event_id is not None
         return "read" if await may_open(session, user_id, workspace.course_event_id) else None
@@ -178,13 +178,13 @@ async def course_of(session: AsyncSession, workspace: Workspace) -> ID | None:
     return None
 
 
-def _scope(kind: WorkspaceKind, given: dict[str, ID]) -> dict[str, ID]:
+def _scope(kind: WorkspaceKind, scope: dict[str, ID]) -> dict[str, ID]:
     """The scope columns a kind needs, all of them and nothing else, or
     `ValueError`."""
-    wanted = SCOPES[kind]
-    if set(given) != wanted:
-        raise ValueError(f"a {kind} workspace is found by {sorted(wanted)}, not {sorted(given)}")
-    return given
+    columns = SCOPES[kind]
+    if set(scope) != columns:
+        raise ValueError(f"a {kind} workspace is found by {sorted(columns)}, not {sorted(scope)}")
+    return scope
 
 
 async def find(session: AsyncSession, kind: WorkspaceKind, **scope: ID) -> ID | None:
@@ -207,9 +207,9 @@ async def made(session: AsyncSession, kind: WorkspaceKind, **scope: ID) -> ID:
     the insert does nothing on the kind's unique index, and the second read
     finds the first's. Commits. Does not check that anybody may have it; the
     caller has done that."""
-    found = await find(session, kind, **scope)
-    if found is not None:
-        return found
+    workspace_id = await find(session, kind, **scope)
+    if workspace_id is not None:
+        return workspace_id
     columns = _scope(kind, scope)
     await session.exec(
         insert(Workspace)
@@ -220,9 +220,9 @@ async def made(session: AsyncSession, kind: WorkspaceKind, **scope: ID) -> ID:
         )
     )
     await session.commit()
-    found = await find(session, kind, **scope)
-    assert found is not None, f"no {kind} workspace after making one"
-    return found
+    workspace_id = await find(session, kind, **scope)
+    assert workspace_id is not None, f"no {kind} workspace after making one"
+    return workspace_id
 
 
 async def course_named(session: AsyncSession, course_id: ID) -> str | None:

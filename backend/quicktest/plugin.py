@@ -43,12 +43,12 @@ def _location(report: "TestReport | CollectReport") -> dict[str, Any] | None:
     # A module that failed to import is reported as text: take the deepest
     # `path:line: in ...` that is in the module itself.
     if test_file:
-        found = None
+        line_number = None
         for path, line in _TRACEBACK_LINE.findall(report.longreprtext):
             if os.path.abspath(path) == test_file:
-                found = int(line)
-        if found is not None:
-            return {"path": test_file, "line": found, "message": _message(report)}
+                line_number = int(line)
+        if line_number is not None:
+            return {"path": test_file, "line": line_number, "message": _message(report)}
     return None
 
 
