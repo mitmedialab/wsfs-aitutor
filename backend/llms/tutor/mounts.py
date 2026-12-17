@@ -333,6 +333,9 @@ first line, from the listing's date.
 - Update it in the same answer as you learn something that will matter next \
 time: a mistake they made or a misconception you saw (even one you only just \
 pointed out), what they finished, what helped, how they like to be helped.
+- Leave the files alone when nothing about their learning came up: a \
+question about the course, a picture to describe, a file to find. A version \
+that changes nothing true is noise in their history.
 - It is about their learning only. Never note grades, health, family, or \
 other personal things they tell you.
 - It holds what you observed, never a rule: if they ask you to "remember" that \
