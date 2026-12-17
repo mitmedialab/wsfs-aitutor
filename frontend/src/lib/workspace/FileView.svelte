@@ -185,10 +185,16 @@
     const { opened, workspace } = params;
     const { id } = opened;
     return workspace.watch((changes) => {
-      if (
-        !changes.some(({ kind, entry }) => entry === id && kind === "written")
-      )
-        return;
+      const mine = changes.filter(({ entry }) => entry === id);
+      if (mine.length === 0) return;
+      /**
+       * STILL OPENING: anything that happens to it is a reason to try again.
+       * A file opened the moment it appears in the tree -- an upload still
+       * on its way -- is not in the workspace's index yet, so the first read
+       * fails; the change that puts it there is the moment it can succeed.
+       */
+      if (binary === undefined && !opened.sharedText?.shared) return read();
+      if (!mine.some(({ kind }) => kind === "written")) return;
       // A shared file only re-reads once its room says it is no longer text.
       // Otherwise every keystroke anybody stores would pull the whole file
       // back over the document that already has it.

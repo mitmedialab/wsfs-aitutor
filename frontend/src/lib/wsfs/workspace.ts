@@ -235,7 +235,13 @@ export const connect = (options: Options): Workspace => {
       () => listeners.delete(changed)
     ),
 
-    read: (path) => content.read(entryAt(path)),
+    /**
+     * ASYNC, so a path not in the index yet REJECTS rather than throws. A
+     * caller writing `read(path).then(...).catch(...)` -- a file opened the
+     * moment its upload appeared in the tree -- would otherwise never see the
+     * error, and never try again.
+     */
+    read: async (path) => content.read(entryAt(path)),
     holding: (path) => content.holding(entryAt(path)),
     /**
      * Straight to the transport, past the cache. The cache is keyed by the

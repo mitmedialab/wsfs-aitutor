@@ -315,8 +315,19 @@
       },
     );
 
+    /**
+     * Bumped on every change to the workspace, and read below, so the list
+     * is worked out again when one happens. What is on screen is reactive;
+     * the workspace's index is not, and a file opened the moment it appears
+     * -- an upload still on its way -- is on screen before it is in the
+     * index, so it would be left out until something else moved.
+     */
+    let workspaceChanged = $state(0);
+    cleanup.add(workspace.watch(() => workspaceChanged++));
+
     /** What the assistant panel lists as going with the next question. */
     const attachmentsShown = () => {
+      void workspaceChanged;
       const held = snapshot();
       return held.visible.map(({ entry, path, executions }) => ({
         entry,
