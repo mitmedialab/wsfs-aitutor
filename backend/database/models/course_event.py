@@ -5,11 +5,14 @@ from database.sqlmodel_utils.tablenames import tablename
 from database.sqlmodel_utils.factory import Factory
 from database.sqlmodel_utils.columns import PydanticAsJSONColumn
 
+from utils.time import now
+
 from pydantic import BaseModel
-from sqlmodel import Field, SQLModel, and_, select, Column
+from sqlmodel import Field, SQLModel, TIMESTAMP, and_, select, Column
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from abc import ABC as IsAbstractClass
+from datetime import datetime
 from typing import Annotated, Optional
 
 
@@ -35,11 +38,35 @@ class CourseEvent(
     table=True,
 ):
     """An activity in a course: what a link opens, and what each student
-    gets a workspace in. Its `timestamp` is when it opens to students; staff
-    see it at once (`routes.roles`). Its name is unique within its course
-    only by the admin routes' choice; the database doesn't insist."""
+    gets a workspace in. Students may open it from `released_at` on
+    (`is_released`); staff may open it at any time (`routes.roles`). Its
+    `timestamp` is only when it was made. Its name is unique within its
+    course only by the admin routes' choice; the database doesn't insist."""
 
     name: str = Field(nullable=False, description="The name of the course event.")
+
+    released_at: datetime = Field(
+        sa_type=TIMESTAMP(timezone=True),  # pyright: ignore[reportArgumentType]
+        nullable=False,
+        index=True,
+        default_factory=now,
+        description="When students may open it.",
+    )
+    """The instant it opens to students. Staff set it as a wall-clock time
+    in `time_zone`, and the admin routes convert it
+    (`utils.time.wall_clock_to_instant`). Defaults to the moment the row is
+    made: open at once."""
+
+    time_zone: str = Field(
+        default="UTC",
+        nullable=False,
+        sa_column_kwargs={"server_default": "UTC"},
+        description="The IANA time zone its release was set in, and is shown in.",
+    )
+    """The IANA name of the zone staff set the release in
+    (`America/New_York`). It doesn't change when it opens, which
+    `released_at` holds; it says how to show and edit that instant: `09:00
+    EST`, not `14:00 UTC`."""
 
     description: str = Field(nullable=False, description="A description of the event.")
 
@@ -91,6 +118,13 @@ class CourseEvent(
         if not course_event:
             raise Exception(f"Course event with id {course_event_id} not found.")
         return course_event.workspace_config
+
+
+def is_released(event: CourseEvent, current: datetime) -> bool:
+    """Whether students may open `event` as of `current`: from its
+    `released_at` on, that instant included. Whoever administers its course
+    doesn't wait (`routes.roles.require_may_open`)."""
+    return event.released_at <= current
 
 
 class WithCourseEventReference(SQLModel, IsAbstractClass):

@@ -52,7 +52,7 @@ async def event_in(session: TestSession, course: Course):
         course_id=course.id,
         description="",
         chat_endpoint="",
-        timestamp=now(),
+        released_at=now(),
     ).create(session)
 
 
@@ -84,7 +84,7 @@ def calls(course: Course, event: CourseEvent, other_event: CourseEvent, user: Us
         "create event": (
             "post",
             "/admin/course_event/create",
-            {"json": {"course_id": encode_uuid(course.id), "name": f"New {uuid4().hex[:8]}", "description": "", "chat_endpoint": "", "iso_date": now().isoformat()}},
+            {"json": {"course_id": encode_uuid(course.id), "name": f"New {uuid4().hex[:8]}", "description": "", "chat_endpoint": "", "release_local": "2027-01-05T09:00", "time_zone": "America/New_York"}},
         ),
         "associate": ("post", "/admin/course_event/associate", {"json": {"support": encode_uuid(other_event.id), "target": e}}),
         "associations": ("get", "/admin/course_event/associations", {"params": {"course_event_id_str": e}}),
@@ -93,7 +93,8 @@ def calls(course: Course, event: CourseEvent, other_event: CourseEvent, user: Us
         "set config": ("post", "/admin/workspace/config", {"json": {"course_event_id": e, "config": {}}}),
         "block": ("post", "/admin/course_event/block", {"json": {"course_event_id": e, "type": "user", "value": encode_uuid(user.id), "action": "add"}}),
         "details": ("get", "/admin/course_event/update", {"params": {"course_event_id_str": e}}),
-        "update": ("post", "/admin/course_event/update", {"json": {"course_event_id": e, "name": f"Renamed {uuid4().hex[:8]}", "description": "", "peer2peer": False}}),
+        "update": ("post", "/admin/course_event/update", {"json": {"course_event_id": e, "name": f"Renamed {uuid4().hex[:8]}", "description": "", "peer2peer": False, "release_local": "2027-01-05T09:00", "time_zone": "UTC"}}),
+        "set release": ("post", "/admin/course_event/release", {"json": {"course_event_id": e, "release_local": "2027-01-05T09:00", "time_zone": "Europe/Berlin"}}),
         "batch block": ("post", "/admin/course_event/block/batch", {"json": {"course_event_id": e, "emails": [user.email], "action": "add"}}),
         "slug": ("get", "/admin/course_event/slug", {"params": {"course_event_id": e}}),
         "set slug": ("post", "/admin/course_event/slug", {"params": {"course_event_id": e, "slug": f"slug-{uuid4().hex[:8]}"}}),

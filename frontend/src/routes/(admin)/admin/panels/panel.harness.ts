@@ -93,3 +93,37 @@ export const mounted = (Panel: Component<any>) => {
     },
   };
 };
+
+/**
+ * `GET /admin/release` as if every zone were UTC: the wall clock given,
+ * read back as it was. Enough for a panel's preview; the real conversion is
+ * the server's, and is tested there (`backend/routes/__tests__/release.py`).
+ */
+export const preview = ({ releaseLocal, timeZone }: { releaseLocal: string; timeZone: string }) => ({
+  released_at: `${releaseLocal}:00+00:00`,
+  time_zone: timeZone,
+  release_local: releaseLocal,
+});
+
+/** An activity as `GET /admin/for_course` lists it, released as given. */
+export const listed = (id: string, name: string, local = "2026-09-01T09:00", zone = "UTC") => ({
+  id,
+  name,
+  available: true,
+  slug: null,
+  ...preview({ releaseLocal: local, timeZone: zone }),
+});
+
+/** The calls that change an activity, in order, each with what it sent. */
+export const writes = (server: { calls: Call[] }) =>
+  server.calls
+    .filter(({ name }) =>
+      [
+        "courseEventCreate",
+        "courseEventReleaseSet",
+        "courseEventSlugSet",
+        "courseEventDescriptionPost",
+        "postAdminFsStarter",
+      ].includes(name),
+    )
+    .map(({ name, args }) => [name, args.requestBody ?? args]);

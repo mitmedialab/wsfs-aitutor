@@ -3,11 +3,14 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * The details that can be updated for a course event.
+ * An activity's details as stored.
  */
-export type UpdatableCourseEventDetails = {
+export type CourseEventDetails = {
     name: string;
     description: string;
     peer2peer: boolean;
+    release_local: string;
+    time_zone: string;
+    released_at: string;
 };
 

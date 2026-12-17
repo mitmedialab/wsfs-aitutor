@@ -9,9 +9,9 @@ A user is a platform admin or not (`users.platform_admin`); `student`,
 - the admin page answers platform admins and anybody who staffs a course;
   making courses and users, enrolling, and the encode/decode routes answer
   platform admins only;
-- a student waits for an activity's date; a platform admin, or the course's
-  assistant or instructor, doesn't -- and staffing one course makes nobody
-  more than a student in another;
+- a student waits for an activity's release; a platform admin, or the
+  course's assistant or instructor, doesn't -- and staffing one course makes
+  nobody more than a student in another;
 - a block on a role hides an activity from people with that role in its
   course;
 - a student can't join another student's shared workspace unless the
@@ -87,7 +87,7 @@ async def course_with_events(session: TestSession, *days_from_now: int, peer_to_
             description="",
             chat_endpoint="",
             peer_to_peer=peer_to_peer,
-            timestamp=now() + timedelta(days=days),
+            released_at=now() + timedelta(days=days),
         ).create(session)
         for days in days_from_now
     ]
@@ -195,7 +195,7 @@ async def test_running_the_platform_is_for_platform_admins_only(
         assert (path, response.status_code) in {(path, 200), (path, 404)}, (path, response.text)
 
 
-async def test_only_students_wait_for_an_activitys_date_and_only_in_that_course(
+async def test_only_students_wait_for_an_activitys_release_and_only_in_that_course(
     test_client: TestClient, test_session: TestSession
 ):
     await tables(test_session)
@@ -270,7 +270,7 @@ async def test_who_may_join_a_shared_workspace(
         description="",
         chat_endpoint="",
         peer_to_peer=True,
-        timestamp=now() - timedelta(days=1),
+        released_at=now() - timedelta(days=1),
     ).create(test_session)
     elsewhere, _ = await course_with_events(test_session)
 

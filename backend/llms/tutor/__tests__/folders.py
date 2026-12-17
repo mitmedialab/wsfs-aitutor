@@ -133,7 +133,7 @@ async def test_the_folders_a_question_has_follow_where_it_is_asked_and_who_asks(
     activity = await filesystems.made(test_session, "activity", course_event_id=here.event.id)
     assert [m.at for m in await mounts.mounts_for(test_session, here.staff.id, activity)] == ["/course"]
 
-    # Only what the asker may open: an activity whose date hasn't come is not
+    # Only what the asker may open: an activity not released yet is not
     # theirs to read, so it is not their tutor's either.
     early = await work_of(test_session, here.student, here.later)
     assert "/activity" not in [m.at for m in await mounts.mounts_for(test_session, here.student.id, early.id)]

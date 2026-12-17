@@ -69,7 +69,7 @@ async def someone(session: TestSession, *in_courses: tuple[Course, CourseRole], 
 
 
 async def a_course(session: TestSession):
-    """A course with an open activity and one whose date hasn't come."""
+    """A course with an open activity and one not released yet."""
     course = await Course(name=f"Course {uuid4().hex}", description="").create(session)
 
     async def event(days: int):
@@ -78,7 +78,7 @@ async def a_course(session: TestSession):
             course_id=course.id,
             description="",
             chat_endpoint="",
-            timestamp=now() + timedelta(days=days),
+            released_at=now() + timedelta(days=days),
         ).create(session)
 
     return course, await event(-1), await event(7)

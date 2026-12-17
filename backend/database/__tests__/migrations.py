@@ -14,6 +14,7 @@ from database.config import ConfigFromEnvironment
 import asyncpg
 
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -166,3 +167,32 @@ async def test_the_shared_texts_upgrade_and_its_downgrade_preserve_every_text():
 
         _alembic(env, "downgrade", "lti")
         assert await rows() == before
+
+
+async def test_release_dates_open_each_activity_when_it_opened_before_and_its_downgrade_keeps_that():
+    """`release_dates` copies each activity's `timestamp`, which was when it
+    opened to students, into `released_at`, in UTC. Its downgrade copies
+    `released_at` back, so the code before it still opens each activity
+    when it was last set to open."""
+    async with _fresh_database() as (env, db):
+        _alembic(env, "upgrade", "workspace_kinds")
+
+        course, event = uuid.uuid4(), uuid.uuid4()
+        opens = datetime(2027, 1, 5, 14, tzinfo=timezone.utc)
+        await db.execute("INSERT INTO courses (id, name) VALUES ($1, 'Releasing')", course)
+        await db.execute(
+            "INSERT INTO course_events (id, timestamp, course_id, name, description, chat_endpoint, peer_to_peer)"
+            " VALUES ($1, $2, $3, 'Week 1', '', '', false)",
+            event,
+            opens,
+            course,
+        )
+
+        _alembic(env, "upgrade", "release_dates")
+        row = await db.fetchrow("SELECT timestamp, released_at, time_zone FROM course_events WHERE id = $1", event)
+        assert tuple(row) == (opens, opens, "UTC")
+
+        later = datetime(2027, 2, 1, 14, tzinfo=timezone.utc)
+        await db.execute("UPDATE course_events SET released_at = $1 WHERE id = $2", later, event)
+        _alembic(env, "downgrade", "workspace_kinds")
+        assert await db.fetchval("SELECT timestamp FROM course_events WHERE id = $1", event) == later

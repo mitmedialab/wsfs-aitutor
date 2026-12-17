@@ -12,7 +12,9 @@
   - **One section per course,** in name order. The person's role in it is
     shown, and a course they administer links to `/admin`.
   - **An activity they may open** is a link to `?activity=<slug>` (or its id
-    when it has no slug). One not open yet is listed with its date.
+    when it has no slug). One not released yet is listed with when it opens,
+    on the clock of the zone staff set it in ("Tue, Jan 5, 2027, 9:00 AM
+    EST"), so everybody reads the time the course announced.
   - **No courses:** says how one gets into a course.
   - **Who is signed in,** with "Sign out", once the page knows (`account`):
     the dialog covers the header, and with it the account menu.
@@ -31,15 +33,27 @@
     instructor: "Instructor",
   };
 
-  /** When an activity opens, as a person reads it: "Mon, Jan 5, 9:00 AM". */
-  const opens = (iso: string) =>
-    new Date(iso).toLocaleString(undefined, {
+  /**
+   * When an activity opens, on a clock in the zone its release was set in:
+   * "Tue, Jan 5, 2027, 9:00 AM EST". Formatting only: the server sent the
+   * instant. A zone this browser doesn't know is shown as UTC.
+   */
+  const opens = (iso: string, zone: string) => {
+    const options: Intl.DateTimeFormatOptions = {
       weekday: "short",
+      year: "numeric",
       month: "short",
       day: "numeric",
       hour: "numeric",
       minute: "2-digit",
-    });
+      timeZoneName: "short",
+    };
+    try {
+      return new Date(iso).toLocaleString(undefined, { ...options, timeZone: zone });
+    } catch {
+      return new Date(iso).toLocaleString(undefined, { ...options, timeZone: "UTC" });
+    }
+  };
 </script>
 
 <script lang="ts">
@@ -146,7 +160,7 @@
                         data-region="activity-later"
                       >
                         {activity.name}
-                        <span class="text-xs">· opens {opens(activity.iso_date)}</span>
+                        <span class="text-xs">· opens {opens(activity.released_at, activity.time_zone)}</span>
                       </span>
                     {/if}
                   </li>
@@ -195,7 +209,8 @@
 <!--
   Each course is its own section, one with no activities included; the
   person's role shows; only a course they administer links to `/admin`; an open
-  activity links by its slug (or id), and one not open yet shows its date.
+  activity links by its slug (or id), and one not released yet says when it
+  opens, on its own zone's clock.
 -->
 {#snippet listsEachCourseWithTheRoleInIt(
   OpenFromCoursePage: typeof Self,
@@ -225,7 +240,8 @@
       { id: "COURSE-B", role: "Instructor", manage: "/admin", open: ["?activity=EV-3"] },
     ]);
     expect(shown[0].later).toHaveLength(1);
-    expect(shown[0].later[0]).toMatch(/^Week 2: Loops · opens /);
+    // 13:00 UTC is 9:00 in New York, where it was set; the year is shown.
+    expect(shown[0].later[0]).toMatch(/^Week 2: Loops · opens .*Sep 8, 2099.* 9:00.*EDT$/);
     expect(h.text(sections[1])).toContain("No activities yet.");
   })}
 {/snippet}

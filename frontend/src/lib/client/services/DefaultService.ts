@@ -12,6 +12,7 @@ import type { CallToken } from '../models/CallToken';
 import type { Clearing } from '../models/Clearing';
 import type { CollaborationToken } from '../models/CollaborationToken';
 import type { ConnectContext } from '../models/ConnectContext';
+import type { CourseEventDetails } from '../models/CourseEventDetails';
 import type { CourseEventEntry } from '../models/CourseEventEntry';
 import type { Create } from '../models/Create';
 import type { Delete } from '../models/Delete';
@@ -31,6 +32,7 @@ import type { Placed } from '../models/Placed';
 import type { PlacementRequest } from '../models/PlacementRequest';
 import type { ReconstructionRequest } from '../models/ReconstructionRequest';
 import type { ReconstructionResponse } from '../models/ReconstructionResponse';
+import type { Release } from '../models/Release';
 import type { Rename } from '../models/Rename';
 import type { Reparent } from '../models/Reparent';
 import type { RevokeAgentToken } from '../models/RevokeAgentToken';
@@ -50,7 +52,9 @@ import type { routes__admin__course_event__CloneCourseEvent__Request } from '../
 import type { routes__admin__course_event__CloneCourseEvent__Response } from '../models/routes__admin__course_event__CloneCourseEvent__Response';
 import type { routes__admin__course_event__CourseEventBlock__Request } from '../models/routes__admin__course_event__CourseEventBlock__Request';
 import type { routes__admin__course_event__CreateCourseEvent__Request } from '../models/routes__admin__course_event__CreateCourseEvent__Request';
+import type { routes__admin__course_event__CreateCourseEvent__Response } from '../models/routes__admin__course_event__CreateCourseEvent__Response';
 import type { routes__admin__course_event__PostDescription__Request } from '../models/routes__admin__course_event__PostDescription__Request';
+import type { routes__admin__course_event__SetRelease__Request } from '../models/routes__admin__course_event__SetRelease__Request';
 import type { routes__admin__course_event__UpdateCourseEvent__Request } from '../models/routes__admin__course_event__UpdateCourseEvent__Request';
 import type { routes__admin__file_system__SetStarterFiles__Entry } from '../models/routes__admin__file_system__SetStarterFiles__Entry';
 import type { routes__admin__file_system__SetStarterFiles__Request } from '../models/routes__admin__file_system__SetStarterFiles__Request';
@@ -81,7 +85,6 @@ import type { StrandedDrafts } from '../models/StrandedDrafts';
 import type { StreamEvent } from '../models/StreamEvent';
 import type { ToolAnswer } from '../models/ToolAnswer';
 import type { Transcript } from '../models/Transcript';
-import type { UpdatableCourseEventDetails } from '../models/UpdatableCourseEventDetails';
 import type { WorkspaceConfig } from '../models/WorkspaceConfig';
 import type { Write } from '../models/Write';
 import type { CancelablePromise } from '../core/CancelablePromise';
@@ -477,7 +480,8 @@ export class DefaultService {
     }
     /**
      * Get Course Events For Course
-     * A course's activities, every one marked available, whatever its date.
+     * A course's activities, every one marked available, whatever its
+     * release.
      * @returns CourseEventEntry Successful Response
      * @throws ApiError
      */
@@ -502,9 +506,10 @@ export class DefaultService {
     }
     /**
      * Create Course Event
-     * A new activity in a course, with a slug made from its name (see
-     * `assign_slug`). Answers `CreateCourseEvent.Response`.
-     * @returns any Successful Response
+     * A new activity in a course, released when `release_local` says, with
+     * a slug made from its name (see `assign_slug`). 422 for a release that
+     * can't be read (see the top of this module).
+     * @returns routes__admin__course_event__CreateCourseEvent__Response Successful Response
      * @throws ApiError
      */
     public static courseEventCreate({
@@ -513,7 +518,7 @@ export class DefaultService {
     }: {
         requestBody: routes__admin__course_event__CreateCourseEvent__Request,
         autoconnect?: any,
-    }): CancelablePromise<any> {
+    }): CancelablePromise<routes__admin__course_event__CreateCourseEvent__Response> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/admin/course_event/create',
@@ -530,9 +535,9 @@ export class DefaultService {
     /**
      * Clone Course Event
      * A new course event with the original's description, settings and
-     * starter files (with their metadata), and a slug of its own. Workspaces,
-     * access blocks and associations stay with the original: they belong to the
-     * people and the course events of its own run.
+     * starter files (with their metadata), a release of its own, and a slug of
+     * its own. Workspaces, access blocks and associations stay with the
+     * original: they belong to the people and the course events of its own run.
      *
      * Course staff may copy an event of a course they staff into a course they
      * staff (the same one, or another); a platform admin, any into any.
@@ -737,9 +742,9 @@ export class DefaultService {
     }
     /**
      * Get Course Event Details To Update
-     * An activity's name, description and peer-to-peer setting, to edit.
-     * 404 if there is no such activity.
-     * @returns UpdatableCourseEventDetails Successful Response
+     * An activity's name, description, peer-to-peer setting and release,
+     * to edit. 404 if there is no such activity.
+     * @returns CourseEventDetails Successful Response
      * @throws ApiError
      */
     public static courseEventUpdateGet({
@@ -748,7 +753,7 @@ export class DefaultService {
     }: {
         courseEventIdStr: string,
         autoconnect?: any,
-    }): CancelablePromise<UpdatableCourseEventDetails> {
+    }): CancelablePromise<CourseEventDetails> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/admin/course_event/update',
@@ -763,9 +768,10 @@ export class DefaultService {
     }
     /**
      * Update Course Event
-     * Replace an activity's name, description and peer-to-peer setting. Its
-     * slug stays. 404 if there is no such activity.
-     * @returns any Successful Response
+     * Replace an activity's name, description, peer-to-peer setting and
+     * release, and answer them as stored. Its slug stays. 404 if there is no
+     * such activity; 422 for a release that can't be read.
+     * @returns CourseEventDetails Successful Response
      * @throws ApiError
      */
     public static courseEventUpdate({
@@ -774,7 +780,7 @@ export class DefaultService {
     }: {
         requestBody: routes__admin__course_event__UpdateCourseEvent__Request,
         autoconnect?: any,
-    }): CancelablePromise<any> {
+    }): CancelablePromise<CourseEventDetails> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/admin/course_event/update',
@@ -783,6 +789,65 @@ export class DefaultService {
             },
             body: requestBody,
             mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Set Course Event Release
+     * Set when an activity opens to students, and nothing else about it,
+     * and answer it as stored. 404 if there is no such activity; 422 for a
+     * release that can't be read.
+     * @returns Release Successful Response
+     * @throws ApiError
+     */
+    public static courseEventReleaseSet({
+        requestBody,
+        autoconnect,
+    }: {
+        requestBody: routes__admin__course_event__SetRelease__Request,
+        autoconnect?: any,
+    }): CancelablePromise<Release> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/admin/course_event/release',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Preview Release
+     * The release `release_local` in `time_zone` would store, stored
+     * nowhere: what the admin panels show under the fields as they are
+     * filled in, so that the browser does no time-zone arithmetic. 422 as
+     * the routes that store one would.
+     * @returns Release Successful Response
+     * @throws ApiError
+     */
+    public static releasePreview({
+        releaseLocal,
+        timeZone,
+        autoconnect,
+    }: {
+        releaseLocal: string,
+        timeZone: string,
+        autoconnect?: any,
+    }): CancelablePromise<Release> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/admin/release',
+            query: {
+                'release_local': releaseLocal,
+                'time_zone': timeZone,
+                'autoconnect': autoconnect,
+            },
             errors: {
                 422: `Validation Error`,
             },
@@ -1274,10 +1339,10 @@ export class DefaultService {
     /**
      * Get Course Events For User
      * The courses this user is enrolled in, each with its activities as they
-     * see them there: a block on them or on their role in that course hides
-     * one, and they wait for its date unless they administer that course
-     * (`routes/roles.py`). What the workspace page lists for somebody who
-     * arrives without an activity.
+     * see them there, in the order they are released: a block on them or on
+     * their role in that course hides one, and they wait for its release
+     * unless they administer that course (`routes/roles.py`). What the
+     * workspace page lists for somebody who arrives without an activity.
      * @returns routes__course_event__GetAllCourseEvents__Response Successful Response
      * @throws ApiError
      */

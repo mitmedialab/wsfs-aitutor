@@ -4,6 +4,14 @@ them, their settings, slugs, associations and access blocks.
 Every route here answers a platform admin, or the staff of the activity's
 course (`routes.roles.require_course` / `require_event`), and 403s anybody
 else. Ids are encoded (`utils.base58`).
+
+RELEASES ARE SET AS A WALL CLOCK READS THEM. A route that sets when an
+activity opens to students takes `release_local` (`2027-01-05T09:00`, no
+offset) and `time_zone` (`America/New_York`), and the server works out the
+instant (`utils.time.wall_clock_to_instant`, which also says what happens
+to a time the clocks skip or repeat). The browser does no time-zone
+arithmetic. An unknown zone, or a time that isn't one, is a 422 that says
+what was wrong. Answers carry the stored release as `routes.course_event.Release`.
 """
 
 from database.models.course import Course
@@ -20,11 +28,17 @@ from database.models.course_event import (
 from database.models.relationships import CoursEventAssociation
 from routes.admin.auth import admin_prefix
 from routes.admin.file_system import get_existing
-from routes.course_event import CourseEventEntry, event_to_entry
+from routes.course_event import (
+    CourseEventEntry,
+    Release,
+    event_to_entry,
+    release_fields,
+    release_of,
+)
 from routes import roles
 from routes.dependencies import DBSessionDependency, CourseAdminIDDependency
 from utils.base58 import encode_uuid, decode_uuid
-from utils.time import now, iso_to_datetime
+from utils.time import now, wall_clock_to_instant, zone_named
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -32,9 +46,25 @@ from sqlmodel import select, col
 from slugify import slugify
 
 
+from datetime import datetime
 from typing import Any, Dict, Literal, List
 
 router = APIRouter(prefix=admin_prefix)
+
+
+def release_from(release_local: str | None, time_zone: str) -> tuple[datetime, str]:
+    """The instant a clock in `time_zone` reads `release_local` (now, when
+    it is None), and the zone's name to store: an old name a browser gives
+    is stored as the zone's name now (`utils.time.RENAMED_ZONES`). 422,
+    saying what was wrong, for an unknown zone (checked either way) or a
+    time that isn't one."""
+    try:
+        zone = zone_named(time_zone).key
+        if release_local is None:
+            return now(), zone
+        return wall_clock_to_instant(release_local, zone), zone
+    except ValueError as reason:
+        raise HTTPException(status_code=422, detail=str(reason))
 
 
 class CreateCourseEvent:
@@ -47,13 +77,17 @@ class CreateCourseEvent:
         """What the tutor is told about the activity."""
         chat_endpoint: str
         """Unused: kept for the column of the same name."""
-        iso_date: str
-        """When students may open it, as ISO 8601 (`Z` accepted)."""
+        release_local: str | None = None
+        """When students may open it, as a clock in `time_zone` reads it:
+        `2027-01-05T09:00`, no offset. Left out: now."""
+        time_zone: str = "UTC"
+        """The IANA zone `release_local` is read in, and the release is
+        shown in afterwards: `America/New_York`."""
         error_on_duplicate: bool = False
         """True: a name the course already has is a 409. False: that
-        activity is answered, as if just made."""
+        activity is answered, as if just made, with its own release."""
 
-    class Response(BaseModel):
+    class Response(Release):
         id: str
         """The activity's encoded id."""
         slug: str | None
@@ -92,7 +126,8 @@ async def assign_slug(db: DBSessionDependency, course_event: CourseEvent) -> str
 async def get_course_events_for_course(
     course_id_str: str, db_session: DBSessionDependency, user_id: CourseAdminIDDependency
 ) -> List[CourseEventEntry]:
-    """A course's activities, every one marked available, whatever its date."""
+    """A course's activities, every one marked available, whatever its
+    release."""
     course_id = decode_uuid(course_id_str)
     await roles.require_course(db_session, user_id, course_id)
     current = now()
@@ -108,11 +143,13 @@ async def create_course_event(
     request: CreateCourseEvent.Request,
     db: DBSessionDependency,
     user_id: CourseAdminIDDependency,
-):
-    """A new activity in a course, with a slug made from its name (see
-    `assign_slug`). Answers `CreateCourseEvent.Response`."""
+) -> CreateCourseEvent.Response:
+    """A new activity in a course, released when `release_local` says, with
+    a slug made from its name (see `assign_slug`). 422 for a release that
+    can't be read (see the top of this module)."""
     course_id = decode_uuid(request.course_id)
     await roles.require_course(db, user_id, course_id)
+    released_at, time_zone = release_from(request.release_local, request.time_zone)
     existing = (
         await CourseEvent.Get(
             db,
@@ -131,7 +168,7 @@ async def create_course_event(
                 )
             ).one_or_none()
             return CreateCourseEvent.Response(
-                id=encode_uuid(existing.id), slug=maybe_slug
+                id=encode_uuid(existing.id), slug=maybe_slug, **release_of(existing)
             )
         raise HTTPException(status_code=409, detail="Course event already exists")
 
@@ -140,14 +177,15 @@ async def create_course_event(
         name=request.name,
         description=request.description,
         chat_endpoint=request.chat_endpoint,
-        timestamp=(
-            now() if request.iso_date is None else iso_to_datetime(request.iso_date)
-        ),
+        released_at=released_at,
+        time_zone=time_zone,
     ).create(db)
 
     slug = await assign_slug(db, course_event)
 
-    return CreateCourseEvent.Response(id=encode_uuid(course_event.id), slug=slug)
+    return CreateCourseEvent.Response(
+        id=encode_uuid(course_event.id), slug=slug, **release_of(course_event)
+    )
 
 
 class CloneCourseEvent:
@@ -158,10 +196,14 @@ class CloneCourseEvent:
         """The copy's name: it must be free in the course the copy goes to."""
         course_id: str | None = None
         """The course the copy goes to; by default, the original's."""
-        iso_date: str | None = None
-        """The copy's date; by default, now."""
+        release_local: str | None = None
+        """When students may open the copy, as a clock in `time_zone` reads
+        it: `2027-01-11T09:00`. Left out: now."""
+        time_zone: str | None = None
+        """The IANA zone `release_local` is read in; by default, the
+        original's."""
 
-    class Response(BaseModel):
+    class Response(Release):
         id: str
         slug: str
         starter_files: int
@@ -174,9 +216,9 @@ async def clone_course_event(
     user_id: CourseAdminIDDependency,
 ) -> CloneCourseEvent.Response:
     """A new course event with the original's description, settings and
-    starter files (with their metadata), and a slug of its own. Workspaces,
-    access blocks and associations stay with the original: they belong to the
-    people and the course events of its own run.
+    starter files (with their metadata), a release of its own, and a slug of
+    its own. Workspaces, access blocks and associations stay with the
+    original: they belong to the people and the course events of its own run.
 
     Course staff may copy an event of a course they staff into a course they
     staff (the same one, or another); a platform admin, any into any."""
@@ -192,6 +234,11 @@ async def clone_course_event(
     ).one_or_none()
     if source is None:
         raise HTTPException(status_code=404, detail="Course event not found")
+
+    released_at, time_zone = release_from(
+        request.release_local,
+        source.time_zone if request.time_zone is None else request.time_zone,
+    )
 
     course_id = (
         source.course_id if request.course_id is None else decode_uuid(request.course_id)
@@ -227,9 +274,8 @@ async def clone_course_event(
         chat_endpoint=source.chat_endpoint,
         peer_to_peer=source.peer_to_peer,
         workspace_config=config,
-        timestamp=(
-            now() if request.iso_date is None else iso_to_datetime(request.iso_date)
-        ),
+        released_at=released_at,
+        time_zone=time_zone,
     ).create(db)
 
     for file, metadata in files:
@@ -244,7 +290,7 @@ async def clone_course_event(
     slug = await assign_slug(db, copy)
 
     return CloneCourseEvent.Response(
-        id=encode_uuid(copy.id), slug=slug, starter_files=len(files)
+        id=encode_uuid(copy.id), slug=slug, starter_files=len(files), **release_of(copy)
     )
 
 
@@ -485,6 +531,29 @@ class UpdatableCourseEventDetails(BaseModel):
     peer2peer: bool
     """Whether students may join one another's shared workspaces in it
     (`CourseEvent.peer_to_peer`)."""
+    release_local: str
+    """When students may open it, as a clock in `time_zone` reads it:
+    `2027-01-05T09:00`, no offset."""
+    time_zone: str
+    """The IANA zone `release_local` is read in: `America/New_York`."""
+
+
+class CourseEventDetails(UpdatableCourseEventDetails):
+    """An activity's details as stored."""
+
+    released_at: str
+    """The instant it opens to students, ISO 8601 with the offset
+    `time_zone` has then (`routes.course_event.Release`)."""
+
+
+def details_of(course_event: CourseEvent) -> CourseEventDetails:
+    """`course_event`'s details, as the update routes answer them."""
+    return CourseEventDetails(
+        name=course_event.name,
+        description=course_event.description,
+        peer2peer=course_event.peer_to_peer,
+        **release_of(course_event),
+    )
 
 
 @router.get("/course_event/update", operation_id="course_event.update.get")
@@ -492,9 +561,9 @@ async def get_course_event_details_to_update(
     course_event_id_str: str,
     db_session: DBSessionDependency,
     user_id: CourseAdminIDDependency,
-) -> UpdatableCourseEventDetails:
-    """An activity's name, description and peer-to-peer setting, to edit.
-    404 if there is no such activity."""
+) -> CourseEventDetails:
+    """An activity's name, description, peer-to-peer setting and release,
+    to edit. 404 if there is no such activity."""
     course_event_id = decode_uuid(course_event_id_str)
     await roles.require_event(db_session, user_id, course_event_id)
     course_event = (
@@ -504,11 +573,7 @@ async def get_course_event_details_to_update(
     if not course_event:
         raise HTTPException(status_code=404, detail="Course event not found")
 
-    return UpdatableCourseEventDetails(
-        name=course_event.name,
-        description=course_event.description,
-        peer2peer=course_event.peer_to_peer,
-    )
+    return details_of(course_event)
 
 
 class UpdateCourseEvent:
@@ -522,11 +587,13 @@ async def update_course_event(
     request: UpdateCourseEvent.Request,
     db_session: DBSessionDependency,
     user_id: CourseAdminIDDependency,
-):
-    """Replace an activity's name, description and peer-to-peer setting. Its
-    slug stays. 404 if there is no such activity."""
+) -> CourseEventDetails:
+    """Replace an activity's name, description, peer-to-peer setting and
+    release, and answer them as stored. Its slug stays. 404 if there is no
+    such activity; 422 for a release that can't be read."""
     course_event_id = decode_uuid(request.course_event_id)
     await roles.require_event(db_session, user_id, course_event_id)
+    released_at, time_zone = release_from(request.release_local, request.time_zone)
 
     course_event = (
         await CourseEvent.Get(db_session, lambda cls: cls.id == course_event_id)
@@ -538,7 +605,57 @@ async def update_course_event(
     course_event.name = request.name
     course_event.description = request.description
     course_event.peer_to_peer = request.peer2peer
+    course_event.released_at = released_at
+    course_event.time_zone = time_zone
     await db_session.commit()
+    await db_session.refresh(course_event)
+    return details_of(course_event)
+
+
+class SetRelease:
+    class Request(BaseModel):
+        course_event_id: str
+        """The activity's encoded id."""
+        release_local: str
+        """When students may open it, as a clock in `time_zone` reads it:
+        `2027-01-05T09:00`, no offset."""
+        time_zone: str
+        """The IANA zone `release_local` is read in: `America/New_York`."""
+
+
+@router.post("/course_event/release", operation_id="course_event.release.set")
+async def set_course_event_release(
+    request: SetRelease.Request,
+    db_session: DBSessionDependency,
+    user_id: CourseAdminIDDependency,
+) -> Release:
+    """Set when an activity opens to students, and nothing else about it,
+    and answer it as stored. 404 if there is no such activity; 422 for a
+    release that can't be read."""
+    course_event_id = decode_uuid(request.course_event_id)
+    await roles.require_event(db_session, user_id, course_event_id)
+    released_at, time_zone = release_from(request.release_local, request.time_zone)
+    course_event = (
+        await CourseEvent.Get(db_session, lambda cls: cls.id == course_event_id)
+    ).one_or_none()
+    if not course_event:
+        raise HTTPException(status_code=404, detail="Course event not found")
+    course_event.released_at = released_at
+    course_event.time_zone = time_zone
+    await db_session.commit()
+    await db_session.refresh(course_event)
+    return Release(**release_of(course_event))
+
+
+@router.get("/release", operation_id="release.preview")
+async def preview_release(
+    release_local: str, time_zone: str, user_id: CourseAdminIDDependency
+) -> Release:
+    """The release `release_local` in `time_zone` would store, stored
+    nowhere: what the admin panels show under the fields as they are
+    filled in, so that the browser does no time-zone arithmetic. 422 as
+    the routes that store one would."""
+    return Release(**release_fields(*release_from(release_local, time_zone)))
 
 
 class BatchCourseEventBlock:

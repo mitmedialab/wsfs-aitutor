@@ -6,9 +6,11 @@
  * An activity in a list.
  */
 export type CourseEventEntry = {
+    released_at: string;
+    time_zone: string;
+    release_local: string;
     id: string;
     name: string;
-    iso_date: string;
     available: boolean;
     slug?: (string | null);
 };

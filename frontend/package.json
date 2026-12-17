@@ -87,7 +87,6 @@
     "browser-basedpyright": "1.39.10",
     "clsx": "^2.1.1",
     "cytoscape": "^3.32.0",
-    "date-picker-svelte": "^2.16.0",
     "dockview": "^8.1.0",
     "jsonc-parser": "^3.3.1",
     "jszip": "^3.10.1",

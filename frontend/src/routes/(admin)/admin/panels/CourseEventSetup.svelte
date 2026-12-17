@@ -1,14 +1,15 @@
 <!--
   @component
   One panel for setting up a course event end to end: create it (or pick an
-  existing one), then set its slug, its description -- which is the tutor's
-  system prompt -- and its starter files. Starter files can be added one by
-  one, from a folder, or from a zip. The server gives each workspace each
-  starter file once, on its owner's next open; the panel says so beside them
-  (see `backend/routes/workspace/starter_files.py`).
+  existing one) and say when it opens to students (`ReleaseInput`: a date, a
+  time and a time zone), then set its slug, its description -- which is the
+  tutor's system prompt -- and its starter files. Starter files can be added
+  one by one, from a folder, or from a zip. The server gives each workspace
+  each starter file once, on its owner's next open; the panel says so beside
+  them (see `backend/routes/workspace/starter_files.py`).
 
-  THE SAME FOUR ENDPOINTS the single-purpose panels call, in order, so there
-  is nothing new on the server. Two of them need handling here:
+  THE SAME ENDPOINTS the single-purpose panels call, in order, so there is
+  nothing new on the server. Two of them need handling here:
 
   - `courseEventSlugSet` refuses a slug that is taken, including by the very
     event being saved -- so an unchanged slug is skipped, not re-sent.
@@ -19,17 +20,21 @@
   twice and safe to press after editing only one field. See the
   `savesOnlyWhatChanged` test.
 
-  **Calls** `GET /admin/for_course`; to load an event, `GET /admin/course_event/slug`,
-  `GET /course-event/description` and `GET /admin/fs/starter_files`; to save,
-  `POST /admin/course_event/create`, `POST /admin/course_event/slug`,
-  `POST /admin/description` and `POST /admin/fs/starter_files`.
+  **Calls** `GET /admin/for_course` (which carries each event's release); to
+  load an event, `GET /admin/course_event/slug`, `GET /course-event/description`
+  and `GET /admin/fs/starter_files`; to save, `POST /admin/course_event/create`,
+  `POST /admin/course_event/release`, `POST /admin/course_event/slug`,
+  `POST /admin/description` and `POST /admin/fs/starter_files`; and
+  `GET /admin/release` for the release's preview.
   **For** platform admins, and a course's assistants and instructors for that course.
 -->
 <script lang="ts">
   import { request } from "$lib/api";
   import { getAddHistory } from "..";
   import CourseSelect from "./utils/CourseSelect.svelte";
+  import ReleaseInput, { defaultRelease } from "./utils/ReleaseInput.svelte";
   import SearchSelect from "./utils/SearchSelect.svelte";
+  import type { CourseEventEntry } from "$lib/client";
   import type Self from "./CourseEventSetup.svelte";
   import type { Test } from "../../../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./panel.harness";
@@ -39,7 +44,6 @@
   /** The event list's option for making a new one, rather than editing. */
   const NEW = "__new__";
 
-  type Option = { id: string; name: string };
   type Step = {
     label: string;
     status: "ok" | "skipped" | "error";
@@ -53,10 +57,12 @@
   }
 
   let courseID = $state("");
-  let events = $state<Option[]>([]);
+  let events = $state<CourseEventEntry[]>([]);
   let choice = $state(NEW);
 
   let name = $state("");
+  /** When it opens to students: a wall clock and its zone, as the admin routes take them. */
+  let release = $state(defaultRelease());
   let slug = $state("");
   let description = $state("");
   let files = $state<StarterFile[]>([]);
@@ -67,7 +73,7 @@
   let label = $state("");
 
   /** What the server held when this event was loaded -- the baseline for "changed". */
-  let loaded = $state({ slug: "", description: "", files: "[]" });
+  let loaded = $state({ slug: "", description: "", files: "[]", release: "" });
 
   let loading = $state(false);
   let saving = $state(false);
@@ -79,6 +85,9 @@
         ? e.body.detail
         : JSON.stringify(e.body.detail)
       : (e?.message ?? String(e));
+
+  /** A release as one string, to compare with what was loaded. */
+  const releaseKey = ({ local, zone }: { local: string; zone: string }) => `${local} ${zone}`;
 
   const serialize = (list: StarterFile[]) =>
     JSON.stringify(
@@ -102,8 +111,9 @@
 
   const reset = () => {
     name = slug = description = label = "";
+    release = defaultRelease();
     files = [];
-    loaded = { slug: "", description: "", files: "[]" };
+    loaded = { slug: "", description: "", files: "[]", release: "" };
     steps = [];
     skipped = [];
   };
@@ -123,7 +133,9 @@
         request("getAdminFsStarter", "query", { courseEventId: id }),
       ]);
       if (mine !== generation) return;
-      name = events.find((e) => e.id === id)?.name ?? "";
+      const entry = events.find((e) => e.id === id);
+      name = entry?.name ?? "";
+      release = entry ? { local: entry.release_local, zone: entry.time_zone } : defaultRelease();
       slug = currentSlug ?? "";
       description = currentDescription ?? "";
       files = Object.entries(starter).map(([path, entry]) => {
@@ -133,7 +145,7 @@
         file.metadata = entry.metadata ?? "";
         return file;
       });
-      loaded = { slug, description, files: serialize(files) };
+      loaded = { slug, description, files: serialize(files), release: releaseKey(release) };
     } catch (e) {
       if (mine === generation)
         steps = [{ label: "Load", status: "error", detail: errorText(e) }];
@@ -275,20 +287,18 @@
     let id = choice === NEW ? undefined : choice;
     let currentSlug = loaded.slug;
     let savedDescription = loaded.description;
+    let savedRelease = loaded.release;
 
     try {
       // 1. The event itself.
       if (!id) {
-        const midnight = new Date();
-        midnight.setHours(0, 0, 0, 0);
-        // Typed here because the route declares no response model, so the
-        // client calls it `any`; this is `CreateCourseEvent.Response`.
-        const created: { id: string; slug: string | null } = await request("courseEventCreate", "body", {
+        const created = await request("courseEventCreate", "body", {
           course_id: courseID,
           name: name.trim(),
           description,
           chat_endpoint: "",
-          iso_date: midnight.toISOString(),
+          release_local: release.local,
+          time_zone: release.zone,
           // A name that already exists means the wrong option was picked, not
           // that the existing event should be quietly edited.
           error_on_duplicate: true,
@@ -296,6 +306,9 @@
         id = created.id;
         currentSlug = created.slug ?? "";
         savedDescription = description;
+        // As the server read it: a time the clocks skip comes back moved.
+        release = { local: created.release_local, zone: created.time_zone };
+        savedRelease = releaseKey(release);
         record({
           label: "Create course event",
           status: "ok",
@@ -305,7 +318,23 @@
 
       const eventId: string = id;
 
-      // 2. Slug -- left blank keeps whatever the event already has.
+      // 2. When it opens to students.
+      if (releaseKey(release) !== savedRelease) {
+        const stored = await request("courseEventReleaseSet", "body", {
+          course_event_id: eventId,
+          release_local: release.local,
+          time_zone: release.zone,
+        });
+        release = { local: stored.release_local, zone: stored.time_zone };
+        savedRelease = releaseKey(release);
+        record({ label: "Set release", status: "ok", detail: `${stored.release_local} ${stored.time_zone}` });
+      } else record({
+          label: "Set release",
+          status: "skipped",
+          detail: choice === NEW ? "sent with the new event" : "unchanged",
+        });
+
+      // 3. Slug -- left blank keeps whatever the event already has.
       const wanted = slug.trim();
       if (wanted && wanted !== currentSlug) {
         await request("courseEventSlugSet", "query", {
@@ -317,7 +346,7 @@
       } else
         record({ label: "Set slug", status: "skipped", detail: `unchanged (${currentSlug || "none"})` });
 
-      // 3. Description, the tutor's system prompt.
+      // 4. Description, the tutor's system prompt.
       if (description !== savedDescription) {
         await request("courseEventDescriptionPost", "body", {
           course_event_id: eventId,
@@ -334,7 +363,7 @@
           detail: choice === NEW ? "sent with the new event" : "unchanged",
         });
 
-      // 4. Starter files, replaced as a set.
+      // 5. Starter files, replaced as a set.
       if (filesChanged) {
         const { actions } = await request("postAdminFsStarter", "body", {
           course_event_id: eventId,
@@ -358,7 +387,7 @@
       await refreshEvents();
       choice = id!;
       slug = currentSlug;
-      loaded = { slug: currentSlug, description, files: serialize(files) };
+      loaded = { slug: currentSlug, description, files: serialize(files), release: savedRelease };
     } catch (e) {
       record({ label: "Stopped", status: "error", detail: errorText(e) });
       addHistory(`Course Event Setup -- ${name.trim()} (failed)`, steps);
@@ -367,7 +396,12 @@
       if (id && choice === NEW) {
         await refreshEvents();
         choice = id;
-        loaded = { slug: currentSlug, description: savedDescription, files: loaded.files };
+        loaded = {
+          slug: currentSlug,
+          description: savedDescription,
+          files: loaded.files,
+          release: savedRelease,
+        };
       }
     } finally {
       saving = false;
@@ -409,6 +443,7 @@
           <input type="text" class="grow" bind:value={name} placeholder="e.g. Lecture 16 in class" />
         </label>
       {/if}
+      <ReleaseInput bind:local={release.local} bind:zone={release.zone} />
       {#if loading}
         <span class="loading loading-spinner loading-sm"></span>
       {/if}
@@ -560,28 +595,26 @@
   Save sends only what changed since the event was loaded or last saved:
   nothing at all for an event left as it was, and only the description after
   the description is edited. So a second press sends nothing more, an
-  unchanged slug is never refused as taken by its own event, and the starter
-  files are never replaced by the same set.
+  unchanged slug is never refused as taken by its own event, the release is
+  never set to what it was, and the starter files are never replaced by the
+  same set.
 -->
 {#snippet savesOnlyWhatChanged(Panel: typeof Self, h: typeof harness, test: Test)}
   {test(async ({ expect, user }) => {
     const server = h.serve({
       coursesList: () => h.COURSES,
-      courseEventsForCourse: () => [{ id: "E1", name: "Week 1" }],
+      courseEventsForCourse: () => [h.listed("E1", "Week 1")],
+      releasePreview: h.preview,
       courseEventSlugGet: () => "week-1",
       courseEventDescriptionGet: () => "Be kind.",
       getAdminFsStarter: () => ({ "hello.py": { content: "print(1)", metadata: null } }),
       courseEventCreate: () => ({ id: "E2", slug: null }),
+      courseEventReleaseSet: () => null,
       courseEventSlugSet: () => null,
       courseEventDescriptionPost: () => null,
       postAdminFsStarter: () => ({ actions: [] }),
     });
-    const writes = () =>
-      server.calls
-        .filter(({ name }) =>
-          ["courseEventCreate", "courseEventSlugSet", "courseEventDescriptionPost", "postAdminFsStarter"].includes(name),
-        )
-        .map(({ name, args }) => [name, args.requestBody ?? args]);
+    const writes = () => h.writes(server);
     const panel = h.mounted(Panel);
     try {
       await h.sleep(10);
@@ -597,6 +630,7 @@
       await h.sleep(10);
       expect(writes()).toEqual([]);
       expect(panel.root.textContent).toContain("Set slug: unchanged (week-1)");
+      expect(panel.root.textContent).toContain("Set release: unchanged");
 
       await user.type(panel.root.querySelector("textarea")!, " Always.");
       await user.click(panel.button("Save changes"));
@@ -606,6 +640,92 @@
       expect(writes()).toEqual([
         ["courseEventDescriptionPost", { course_event_id: "E1", description: "Be kind. Always." }],
       ]);
+    } finally {
+      panel.done();
+      server.restore();
+    }
+  })}
+{/snippet}
+
+<!--
+  A new event's release goes with it, as the fields show it: a date, a time
+  and a zone, never an instant worked out here. An event that exists has its
+  release loaded, and a change to it alone is set alone.
+-->
+{#snippet sendsTheReleaseAsAWallClockAndZone(Panel: typeof Self, h: typeof harness, test: Test)}
+  {test(async ({ expect, user }) => {
+    const server = h.serve({
+      coursesList: () => h.COURSES,
+      courseEventsForCourse: () => [h.listed("E1", "Week 1", "2027-01-05T09:00", "Europe/Berlin")],
+      releasePreview: h.preview,
+      courseEventSlugGet: () => "week-1",
+      courseEventDescriptionGet: () => "",
+      getAdminFsStarter: () => ({}),
+      courseEventCreate: ({ requestBody }: any) => ({
+        id: "E2",
+        slug: "week-2",
+        ...h.preview({ releaseLocal: requestBody.release_local, timeZone: requestBody.time_zone }),
+      }),
+      courseEventReleaseSet: ({ requestBody }: any) =>
+        h.preview({ releaseLocal: requestBody.release_local, timeZone: requestBody.time_zone }),
+      courseEventSlugSet: () => null,
+      courseEventDescriptionPost: () => null,
+      postAdminFsStarter: () => ({ actions: [] }),
+    });
+    const panel = h.mounted(Panel);
+    const field = (type: string) => panel.root.querySelector(`input[type="${type}"]`) as HTMLInputElement;
+    const zone = () => panel.root.querySelector('[data-region="release"] select') as HTMLSelectElement;
+    const setTime = (value: string) => {
+      field("time").value = value;
+      field("time").dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    try {
+      await h.sleep(10);
+      await user.click(panel.combobox("Course"));
+      await user.click(panel.option("Intro to Programming"));
+      await h.sleep(10);
+      const today = field("date").value;
+      expect(today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(field("time").value).toBe("00:00");
+
+      await user.type(panel.root.querySelector('input[placeholder^="e.g. Lecture"]')!, "Week 2");
+      setTime("09:15");
+      await user.selectOptions(zone(), "America/New_York");
+      await h.sleep(10);
+      await user.click(panel.button("Create and save"));
+      await h.sleep(10);
+      expect(h.writes(server)).toEqual([
+        [
+          "courseEventCreate",
+          {
+            course_id: "K1",
+            name: "Week 2",
+            description: "",
+            chat_endpoint: "",
+            release_local: `${today}T09:15`,
+            time_zone: "America/New_York",
+            error_on_duplicate: true,
+          },
+        ],
+      ]);
+      expect(panel.root.textContent).toContain("Set release: sent with the new event");
+
+      await user.click(panel.combobox(1));
+      await user.click(panel.option("Week 1"));
+      await h.sleep(10);
+      expect([field("date").value, field("time").value, zone().value]).toEqual([
+        "2027-01-05",
+        "09:00",
+        "Europe/Berlin",
+      ]);
+      setTime("10:30");
+      await h.sleep(10);
+      await user.click(panel.button("Save changes"));
+      await h.sleep(10);
+      expect(h.writes(server).slice(1)).toEqual([
+        ["courseEventReleaseSet", { course_event_id: "E1", release_local: "2027-01-05T10:30", time_zone: "Europe/Berlin" }],
+      ]);
+      expect(panel.root.textContent).toContain("Set release: 2027-01-05T10:30 Europe/Berlin");
     } finally {
       panel.done();
       server.restore();

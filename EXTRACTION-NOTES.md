@@ -350,8 +350,8 @@ the fix:
 
 - **Only a workspace's owner may share it,** as only the owner may make it read-only.
   `routes/__tests__/workspace_share.py`.
-- **An activity opens only for those enrolled in its course,** not before its date for
-  a student, and never for somebody it is blocked for. A block holds for a workspace
+- **An activity opens only for those enrolled in its course,** not before its release
+  for a student, and never for somebody it is blocked for. A block holds for a workspace
   made before it. This is checked where a workspace is made and where the default
   one is opened, in one place: `require_may_open` in `routes/roles.py`.
   `routes/__tests__/opening.py`.
@@ -484,6 +484,17 @@ here too.
   stops ending the file with a newline after cells it takes back from past
   the closing brace (`restoreCells`). Both now have tests: `TextRecords.Commas`,
   and the `ending` checked by `NotebookText.Leftovers`.
+- **An activity has a release.** `course_events.timestamp` meant both "made" and
+  "opens to students"; the second is now `released_at`, with `time_zone`, the IANA
+  zone staff set it in (the `release_dates` migration copies `timestamp` across, so
+  nothing opens at a different time). Staff set a release in the admin panels as a
+  date, a time and a zone (`ReleaseInput`); the server works out the instant, and
+  reads a wall time the clocks skip or repeat with `fold=0`. A student sees an
+  activity not released yet listed with when it opens, on its zone's clock, and is
+  refused it until then; staff open it at any time. Browsers name some zones by
+  their old names (`Asia/Calcutta`), which Debian's zone database no longer has, so
+  the server reads those as their names now (`utils.time.RENAMED_ZONES`).
+  `backend/routes/__tests__/release.py`.
 
 ## Roles belong to a course
 
@@ -501,7 +512,7 @@ question about a person in every course. Now:
   go through the enrolment. Old SQL that still sets `users.role` fails loudly
   rather than writing a value that nothing reads.
 - **"Not a student" in a course** means a platform admin, or an assistant or
-  instructor of that course. It decides who sees an activity before its date,
+  instructor of that course. It decides who opens an activity before its release,
   and who may open another student's shared workspace in an activity that isn't
   peer-to-peer. It is per course: an instructor of one course is a student in
   another.

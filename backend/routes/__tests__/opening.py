@@ -1,7 +1,8 @@
 """Who may open an activity: a link opens exactly what the list offers.
 
 `/course-event/all` lists the activities of a person's courses, minus those
-blocked for them, and marks those a student must wait for. Opening one by
+blocked for them, and marks those a student must wait for (released later:
+see `routes/__tests__/release.py`). Opening one by
 link -- `/workspace/default` and `/workspace/create` -- follows the same rule
 (`routes.roles.require_may_open`), so a link can't reach what the list hides
 or what isn't open yet. An activity's description is for the people who
@@ -43,10 +44,10 @@ async def _create(test_client: TestClient, header, event):
 CASES = {
     # who                                   when    block                  listed  opens   refusal
     "a student, once it is open": ("student", PAST, None, True, True, None),
-    "a student, before its date": ("student", FUTURE, None, True, False, "opens at"),
-    "its instructor, before its date": ("instructor", FUTURE, None, True, True, None),
-    "its assistant, before its date": ("assistant", FUTURE, None, True, True, None),
-    "a platform admin enrolled as a student, before its date": ("admin", FUTURE, None, True, True, None),
+    "a student, before its release": ("student", FUTURE, None, True, False, "opens at"),
+    "its instructor, before its release": ("instructor", FUTURE, None, True, True, None),
+    "its assistant, before its release": ("assistant", FUTURE, None, True, True, None),
+    "a platform admin enrolled as a student, before its release": ("admin", FUTURE, None, True, True, None),
     "somebody not enrolled": (None, PAST, None, False, False, roles.NOT_ENROLLED),
     "a student blocked by name": ("student", PAST, "user", False, False, roles.NOT_FOR_YOU),
     "a student, when students are blocked": ("student", PAST, "student", False, False, roles.NOT_FOR_YOU),

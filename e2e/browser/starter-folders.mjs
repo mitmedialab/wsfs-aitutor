@@ -82,7 +82,8 @@ try {
     name: `Starter folders ${stamp}`,
     description: "",
     chat_endpoint: "",
-    iso_date: new Date(Date.now() - 60_000).toISOString(),
+    release_local: new Date(Date.now() - 60_000).toISOString().slice(0, 16),
+    time_zone: "UTC",
   });
   check("a new activity", made.status === 200 && made.body?.slug, JSON.stringify(made));
 

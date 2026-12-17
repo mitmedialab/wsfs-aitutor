@@ -49,7 +49,7 @@ rooms, the tutor.
 | --- | --- | --- |
 | `work` | its owner, and whoever joined it | whoever joined it, when the owner made it read-only for others |
 | `course` | course staff | everyone enrolled in the course |
-| `activity` | course staff | everyone who may open the activity (its date, blocks) |
+| `activity` | course staff | everyone who may open the activity (its release, blocks) |
 | `tutor` | course staff; the tutor, for the person asking | the person it is for |
 | `memory` | course staff; the tutor, for the person asking | the person it is for |
 

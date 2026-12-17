@@ -87,10 +87,10 @@ another, register it as a new platform.
   setting, and whenever it became an admin's. Admins sign in directly.
 - **A launch enrols a student,** whatever roles it names. The LMS's roles
   are not read. Course staff here (an enrolment's `assistant` or
-  `instructor` role) see activities before their dates and open students'
-  shared workspaces, so an admin says who they are: the `EnrollUser` panel,
-  with the account and the course. A launch never changes an enrolment's
-  role, and never makes anybody a platform admin.
+  `instructor` role) open activities before they are released and join
+  students' shared workspaces, so an admin says who they are: the
+  `EnrollUser` panel, with the account and the course. A launch never changes
+  an enrolment's role, and never makes anybody a platform admin.
 - **Enrolment** only ever adds: a course connected here enrols whoever
   launches from it. Leaving the LMS course does not unenrol anybody here.
 

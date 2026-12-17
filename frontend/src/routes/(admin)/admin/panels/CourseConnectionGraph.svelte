@@ -27,7 +27,8 @@
   interface CourseEvent {
     id: string;
     name: string;
-    iso_date: string;
+    released_at: string;
+    time_zone: string;
     available: boolean;
   }
 

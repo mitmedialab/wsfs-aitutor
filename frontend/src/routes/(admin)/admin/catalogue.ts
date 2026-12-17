@@ -58,20 +58,21 @@ export const PANELS = {
   CourseEventSetup: {
     title: "Set up an activity",
     about:
-      "Create an activity, or pick one, and set its link, the tutor's instructions and its starter files, in one place.",
+      "Create an activity, or pick one, and set when it opens to students, its link, the tutor's instructions and its starter files, in one place.",
     group: "Activities",
     component: CourseEventSetup,
   },
   CreateCourseEvent: {
     title: "New activity",
-    about: "Make an activity in a course: its name, the tutor's instructions and its date.",
+    about:
+      "Make an activity in a course: its name, the tutor's instructions, and when it opens to students (a date, a time and a time zone).",
     group: "Activities",
     component: CreateCourseEvent,
   },
   CloneCourseEvent: {
     title: "Copy an activity",
     about:
-      "Copy an activity's description, settings and starter files under a new name, into its own course or another.",
+      "Copy an activity's description, settings and starter files under a new name, into its own course or another, opening when you say.",
     group: "Activities",
     component: CloneCourseEvent,
   },
@@ -90,7 +91,7 @@ export const PANELS = {
   UpdateCourseEventDetails: {
     title: "Activity details",
     about:
-      "Rename an activity, edit its description, and choose whether students may open each other's workspaces.",
+      "Rename an activity, edit its description, change when it opens to students, and choose whether students may open each other's workspaces.",
     group: "Activities",
     component: UpdateCourseEventDetails,
   },

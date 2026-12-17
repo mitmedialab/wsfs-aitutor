@@ -6,6 +6,7 @@ export type routes__admin__course_event__CloneCourseEvent__Request = {
     course_event_id: string;
     name: string;
     course_id?: (string | null);
-    iso_date?: (string | null);
+    release_local?: (string | null);
+    time_zone?: (string | null);
 };
 

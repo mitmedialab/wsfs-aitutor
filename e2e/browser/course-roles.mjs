@@ -8,7 +8,7 @@
  *     panels and none of the platform's; their course picker lists A alone;
  *     they can make an activity in A and are refused one in B; naming a
  *     platform panel in the address shows nothing;
- *   - an activity dated next week is open to that instructor and waits for
+ *   - an activity released next week is open to that instructor and waits for
  *     A's students;
  *   - a student of A shares a workspace in an activity that is NOT
  *     peer-to-peer: the instructor follows the link and gets in, a classmate
@@ -192,7 +192,8 @@ try {
     name: `B work ${RUN}`,
     description: "",
     chat_endpoint: "",
-    iso_date: new Date(Date.now() - 86_400_000).toISOString(),
+    release_local: new Date(Date.now() - 86_400_000).toISOString().slice(0, 16),
+    time_zone: "UTC",
   });
   check(inB.status === 200, "a platform admin makes an activity in any course", inB);
   // A file in it, so that opening its workspace has a tree to show.
@@ -228,7 +229,8 @@ try {
     name: `Later ${RUN}`,
     description: "",
     chat_endpoint: "",
-    iso_date: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+    release_local: new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 16),
+    time_zone: "UTC",
   });
   check(later.status === 200, "an instructor makes an activity in their course", later);
 
@@ -237,7 +239,8 @@ try {
     name: `Open ${RUN}`,
     description: "",
     chat_endpoint: "",
-    iso_date: new Date(Date.now() - 86_400_000).toISOString(),
+    release_local: new Date(Date.now() - 86_400_000).toISOString().slice(0, 16),
+    time_zone: "UTC",
   });
   const starter = await api(instructor, "POST", "/admin/fs/starter_files", {
     course_event_id: open.body?.id,
@@ -250,7 +253,8 @@ try {
     name: `Not mine ${RUN}`,
     description: "",
     chat_endpoint: "",
-    iso_date: new Date().toISOString(),
+    release_local: new Date().toISOString().slice(0, 16),
+    time_zone: "UTC",
   });
   check(refused.status === 403, "an instructor is refused an activity in a course where they are a student", refused);
 
@@ -304,7 +308,7 @@ try {
   await treeShown(instructor);
   check(true, "following it opens that activity's workspace");
 
-  // ---- Who waits for an activity's date. ----
+  // ---- Who waits for an activity's release. ----
   const student = await as(STUDENT);
   const seen = async (page) =>
     (await api(page, "GET", "/course-event/all")).body.courses.find((course) => course.name === A)?.activities ?? [];
