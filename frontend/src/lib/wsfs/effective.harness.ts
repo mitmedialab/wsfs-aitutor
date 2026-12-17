@@ -21,15 +21,15 @@ export const overlaidBy = (op: keyof typeof QUEUED) => {
   const item = QUEUED[op]();
   const id = (item.request as { id: string }).id;
   const effective = of(confirmed(), [item]);
-  const shown = effective.view.get(id)!;
+  const metadata = effective.view.get(id)!;
   return {
     entry: {
-      name: shown.name,
-      parent: shown.parent ?? null,
-      deleted: shown.deleted === true,
-      name_version: shown.name_version,
-      content_version: shown.content_version ?? null,
-      accepted: shown.modified?.accepted ?? null,
+      name: metadata.name,
+      parent: metadata.parent ?? null,
+      deleted: metadata.deleted === true,
+      name_version: metadata.name_version,
+      content_version: metadata.content_version ?? null,
+      accepted: metadata.modified?.accepted ?? null,
     },
     overlaid: effective.overlaid.get(id),
   };

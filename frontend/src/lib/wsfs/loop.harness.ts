@@ -26,8 +26,8 @@ export const timeline = async (
     vi.restoreAllMocks();
   });
   const started = Date.now();
-  const said: string[] = [];
-  const at = (what: string) => said.push(`${what}@${Date.now() - started}`);
+  const log: string[] = [];
+  const at = (what: string) => log.push(`${what}@${Date.now() - started}`);
   let tokens = 0;
   let stop = () => {};
 
@@ -71,7 +71,7 @@ export const timeline = async (
     const horizon = { refusing: 1_200, dropping: 250, swallowed: 1_150, heartbeating: 3_000 };
     await vi.advanceTimersByTimeAsync(horizon[scenario as keyof typeof horizon] ?? 50);
   }
-  const seen = [...said]; // before stopping, which takes back whatever is open
+  const logBeforeStop = [...log]; // before stopping, which takes back whatever is open
   loop.stop();
-  return seen;
+  return logBeforeStop;
 };

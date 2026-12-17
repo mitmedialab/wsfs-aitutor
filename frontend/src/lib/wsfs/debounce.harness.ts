@@ -34,18 +34,18 @@ export const burst = (every: number, count: number) => {
 export const flushes = () => {
   faked();
   const debouncer = made({ idleMs: 100, maxWaitMs: 1_000 });
-  const ran: string[] = [];
-  debouncer.enqueue("a", () => void ran.push("a"));
-  debouncer.enqueue("b", () => void ran.push("b"));
+  const runs: string[] = [];
+  debouncer.enqueue("a", () => void runs.push("a"));
+  debouncer.enqueue("b", () => void runs.push("b"));
   const size = [debouncer.size];
   debouncer.flush("a");
   size.push(debouncer.size);
-  const flushed = [...ran];
+  const flushed = [...runs];
   const cleared = debouncer.clear("b");
   size.push(debouncer.size);
   const clearedAgain = debouncer.clear("b");
   vi.runAllTimers();
-  return { flushed, cleared, clearedAgain, size, afterTimers: ran };
+  return { flushed, cleared, clearedAgain, size, afterTimers: runs };
 };
 
 export const reentrant = () => {
@@ -71,7 +71,7 @@ export const reentrant = () => {
 
 export const oneThrowsTheRestRun = async () => {
   const debouncer = made();
-  const ran: string[] = [];
+  const runs: string[] = [];
   const surfaced: string[] = [];
   const caught = (error: unknown) => void surfaced.push((error as Error).message);
   process.on("uncaughtException", caught);
@@ -86,39 +86,39 @@ export const oneThrowsTheRestRun = async () => {
       }
     });
   onTestFinished(() => void (globalThis.queueMicrotask = real));
-  debouncer.enqueue("a", () => void ran.push("a"));
+  debouncer.enqueue("a", () => void runs.push("a"));
   debouncer.enqueue("b", () => {
     throw new Error("b broke");
   });
-  debouncer.enqueue("c", () => void ran.push("c"));
+  debouncer.enqueue("c", () => void runs.push("c"));
   debouncer.flushAll();
   await new Promise((done) => setTimeout(done, 0));
-  return { ran, surfaced };
+  return { ran: runs, surfaced };
 };
 
 export const hidden = (how: "pagehide" | "hidden" | "visible", flushWhenHidden: boolean) => {
   const debouncer = made({ idleMs: 10_000, maxWaitMs: 20_000, flushWhenHidden });
-  const ran: string[] = [];
-  debouncer.enqueue("k", () => void ran.push("saved"));
+  const runs: string[] = [];
+  debouncer.enqueue("k", () => void runs.push("saved"));
   if (how === "pagehide") window.dispatchEvent(new Event("pagehide"));
   else {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: how });
     onTestFinished(() => void delete (document as { visibilityState?: string }).visibilityState);
     document.dispatchEvent(new Event("visibilitychange"));
   }
-  return ran;
+  return runs;
 };
 
 export const disposing = () => {
-  const ran: string[] = [];
+  const runs: string[] = [];
   const dropping = made({ idleMs: 10_000, maxWaitMs: 20_000 });
-  dropping.enqueue("k", () => void ran.push("dropped"));
+  dropping.enqueue("k", () => void runs.push("dropped"));
   dropping.dispose();
-  const dropped = [...ran];
+  const dropped = [...runs];
   const flushing = made({ idleMs: 10_000, maxWaitMs: 20_000 });
-  flushing.enqueue("k", () => void ran.push("kept"));
+  flushing.enqueue("k", () => void runs.push("kept"));
   flushing.dispose({ flush: true });
-  const flushed = [...ran];
+  const flushed = [...runs];
   window.dispatchEvent(new Event("pagehide"));
   let enqueue = "accepted";
   try {
@@ -126,7 +126,7 @@ export const disposing = () => {
   } catch (error) {
     enqueue = (error as Error).message;
   }
-  return { dropped, flushed, afterPagehide: ran.slice(flushed.length), enqueue };
+  return { dropped, flushed, afterPagehide: runs.slice(flushed.length), enqueue };
 };
 
 export const rejected = (config: Config) => {

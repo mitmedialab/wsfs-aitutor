@@ -174,14 +174,14 @@ export const forgetting = async () => {
   const mine = await persistenceMechanism("W-1");
   const otherTab = await persistenceMechanism("W-1");
   const otherWorkspace = await persistenceMechanism("W-2");
-  const named = await mine.bytes.put("named by the other tab");
+  const digest = await mine.bytes.put("named by the other tab");
   const unnamed = await mine.bytes.put("named by nobody");
   await otherWorkspace.bytes.put("named by nobody");
-  otherTab.kept.moved({ written: [held("TX-1", named)] });
+  otherTab.kept.moved({ written: [held("TX-1", digest)] });
   await otherTab.flushed();
-  await mine.bytes.forget([named, unnamed]);
+  await mine.bytes.forget([digest, unnamed]);
   return {
-    named: await mine.bytes.text(named),
+    named: await mine.bytes.text(digest),
     unnamed: await mine.bytes.text(unnamed),
     elsewhere: await otherWorkspace.bytes.text(unnamed),
   };
@@ -218,10 +218,10 @@ const reasons = {
  * One queue write the store refuses. Answers what the outbox then says, and
  * whether a pass at making room started without anybody asking for one.
  */
-export const troubleWhen = async (refused: keyof typeof reasons) => {
+export const troubleWhen = async (reason: keyof typeof reasons) => {
   disk();
   const outbox = await persistenceMechanism("W-1");
-  failingOnce(reasons[refused]());
+  failingOnce(reasons[reason]());
   outbox.kept.moved({ written: [held("TX-1")] });
   await outbox.flushed();
   const swept = outbox.reclamation().phase === "sweeping";
@@ -237,8 +237,8 @@ export const troubleWhen = async (refused: keyof typeof reasons) => {
 export const recovering = async () => {
   disk();
   const outbox = await persistenceMechanism("W-1");
-  let told = 0;
-  outbox.watch(() => void (told += 1));
+  let notifications = 0;
+  outbox.watch(() => void (notifications += 1));
   failingOnce(new Error("the disk is on fire"));
   outbox.kept.moved({ written: [held("TX-1")] });
   outbox.kept.moved({ written: [held("TX-2")] });
@@ -246,7 +246,7 @@ export const recovering = async () => {
   await outbox.flushed();
   return {
     after: outbox.faltering(),
-    told,
+    told: notifications,
     landed: transactions((await persistenceMechanism("W-1")).restored.entries),
   };
 };
@@ -290,11 +290,11 @@ export const payloadRefused = async () => {
   disk();
   const outbox = await persistenceMechanism("W-1");
   failingOnce(new Error("the disk is on fire"));
-  const stored = await outbox.bytes.put("lost", "D-1").then(
+  const storeResult = await outbox.bytes.put("lost", "D-1").then(
     () => "stored",
     (reason: Error) => `refused: ${reason.message}`,
   );
-  return { stored, says: outbox.faltering()?.says };
+  return { stored: storeResult, says: outbox.faltering()?.says };
 };
 
 const prefixed = (reason: unknown) =>
@@ -305,15 +305,15 @@ const prefixed = (reason: unknown) =>
  * a database a later build upgraded, met by this one. `blocked`: another tab
  * holding the database open at an older version and not letting go.
  */
-export const refusedWhen = async (found: "missing" | "newer" | "blocked") => {
-  if (found === "missing") replacing(globalThis, "indexedDB", undefined);
+export const refusedWhen = async (state: "missing" | "newer" | "blocked") => {
+  if (state === "missing") replacing(globalThis, "indexedDB", undefined);
   else {
     const factory = disk();
     const old = await new Promise<IDBDatabase>((done) => {
-      const request = factory.open("wsfs", found === "newer" ? 3 : 1);
+      const request = factory.open("wsfs", state === "newer" ? 3 : 1);
       request.onsuccess = () => done(request.result);
     });
-    if (found === "newer") old.close();
+    if (state === "newer") old.close();
     else onTestFinished(() => old.close());
   }
   return persistenceMechanism("W-1").then(() => "opened", prefixed);
@@ -363,8 +363,8 @@ export const started = async () => {
   disk();
   const earlier = await persistenceMechanism("W-2");
   const orphan = await earlier.bytes.put("stale");
-  const named = await earlier.bytes.put("still queued");
-  earlier.kept.moved({ written: [held("TX-1", named)] });
+  const digest = await earlier.bytes.put("still queued");
+  earlier.kept.moved({ written: [held("TX-1", digest)] });
   await earlier.flushed();
   // older than the sweep, by the clock it reads
   await tick(5);
@@ -384,7 +384,7 @@ export const started = async () => {
     heard,
     askedToPersist: persisting.length,
     orphan: await after.bytes.text(orphan),
-    named: await after.bytes.text(named),
+    named: await after.bytes.text(digest),
   };
 };
 

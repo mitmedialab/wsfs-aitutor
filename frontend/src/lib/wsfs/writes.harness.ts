@@ -71,9 +71,9 @@ export const heldBackIsKept = async () => {
 };
 
 export const refusedCreateStillDrains = async () => {
-  const refused = Promise.reject(new Error("create refused"));
-  refused.catch(() => undefined); // the barrier folds this away; keep node quiet
-  const rig = rigged({ landed: () => refused });
+  const refusal = Promise.reject(new Error("create refused"));
+  refusal.catch(() => undefined); // the barrier folds this away; keep node quiet
+  const rig = rigged({ landed: () => refusal });
   void write(rig, "TX-1", "typed");
   await settle();
   return { sent: rig.wire.length };
@@ -107,8 +107,8 @@ export const chainOfTwo = async () => {
   await Promise.all([one, two]);
   return {
     beforeFirstAnswer,
-    wire: rig.wire.map((sent) => {
-      const write = sent as Write & { predecessor: string | null };
+    wire: rig.wire.map((request) => {
+      const write = request as Write & { predecessor: string | null };
       return {
         transaction: write.transaction,
         against: write.content_version,
@@ -130,10 +130,10 @@ const ANSWERS: Record<string, Response> = {
 
 export const answered = async (answer: keyof typeof ANSWERS) => {
   const rig = rigged({ answer: async () => ANSWERS[answer]! });
-  const said = await write(rig, "TX-1", "typed");
+  const response = await write(rig, "TX-1", "typed");
   await settle();
   return {
-    caller: said.rejected ? "refused" : said.draft ? "draft" : "applied",
+    caller: response.rejected ? "refused" : response.draft ? "draft" : "applied",
     queued: rig.queued(),
     announced: rig.counts.announced,
     unsound: rig.counts.unsound,
