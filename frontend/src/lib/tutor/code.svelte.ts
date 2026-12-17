@@ -91,7 +91,7 @@ export function placeOf(text: string, find: string): number | string {
   let count = 1;
   for (let at = text.indexOf(find, first + 1); at !== -1; at = text.indexOf(find, at + 1)) count += 1;
   if (count > 1)
-    return `The text to find is in the file ${count} times. Include a neighbouring line so that it is there once.`;
+    return `The text to find is in the file ${count} times. Include a neighboring line so that it is there once.`;
   return first;
 }
 

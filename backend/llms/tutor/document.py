@@ -68,7 +68,7 @@ cannot run the student's cells; ask them to.
 - molecule (a molecular model kit): {name, notes, atoms: [{id, element, x, \
 y, charge, by}], bonds: [{id, a, b, order, by}]}. Bonds name two atoms by \
 id; order is 1, 2 or 3. Hydrogens are atoms like any other. x is right and \
-y down on a 720x440 canvas; a bonded neighbour sits about 50 away. The \
+y down on a 720x440 canvas; a bonded neighbor sits about 50 away. The \
 description gives the formula, each atom's bonds and lone pairs, and every \
 atom whose bonds do not add up -- that is where a Lewis structure is wrong. \
 To add an atom with a bond, insert into `atoms` and into `bonds` in one call, \

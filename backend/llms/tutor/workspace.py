@@ -212,7 +212,7 @@ TOOLS: list[Tool] = [
             "Apply and Dismiss buttons, and nothing changes unless they press Apply (or have let "
             "you apply changes yourself: the result says which). `find` is the exact text to "
             "replace, copied from the file without line numbers and with its indentation, and must "
-            "be in the file exactly once: include a neighbouring line if it is not unique. Answers "
+            "be in the file exactly once: include a neighboring line if it is not unique. Answers "
             "at once, before they choose."
         ),
         input_schema={

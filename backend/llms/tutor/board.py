@@ -89,7 +89,7 @@ _EXPRESSION = {
             "type": "string",
             "description": "Desmos LaTeX: y=x^2, f(x)=\\sin(x), a=1 (a slider), (1,2) (a point), y=f'(a)(x-a)+f(a).",
         },
-        "color": {"type": "string", "description": "A CSS colour, e.g. #c74440."},
+        "color": {"type": "string", "description": "A CSS color, e.g. #c74440."},
         "hidden": {"type": "boolean"},
         "sliderBounds": {
             "type": "object",
@@ -242,7 +242,7 @@ TOOLS: list[Tool] = [
     Tool(
         name="update_board_items",
         description=(
-            "Change items on the board: their text or LaTeX, colour, position or size; a steps item's "
+            "Change items on the board: their text or LaTeX, color, position or size; a steps item's "
             "lines (steps); a numberline's points, intervals and range. Offered to the student to apply, "
             "unless they let you change their files without asking: the result says which."
         ),

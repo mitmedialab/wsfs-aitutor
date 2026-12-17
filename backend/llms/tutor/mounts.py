@@ -583,7 +583,7 @@ class FolderWriter:
                 if occurrences != 1:
                     raise _Refused(
                         f"old_text is in {whole} {occurrences} times; it must be there exactly once. "
-                        + ("Copy it from the file exactly." if occurrences == 0 else "Include a neighbouring line.")
+                        + ("Copy it from the file exactly." if occurrences == 0 else "Include a neighboring line.")
                     )
                 result = current.replace(old, new, 1)
                 if len(result) > MOST_CHARACTERS_WRITTEN:
