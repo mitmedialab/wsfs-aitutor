@@ -30,7 +30,8 @@ const pick = async (page, box, text) => {
   await box.fill(text);
   await page.getByRole("option", { name: text, exact: true }).click({ timeout: 30_000 });
 };
-const shownOptions = (page) => page.getByRole("option").allInnerTexts();
+// The pickers' own options: the release's zone <select> has options too.
+const shownOptions = (page) => page.locator('[role="listbox"] [role="option"]').allInnerTexts();
 const browser = await launch();
 try {
   const admin = await newContext(browser);
