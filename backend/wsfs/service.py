@@ -108,13 +108,13 @@ class Deferrals:
     """
 
     def __init__(self) -> None:
-        self._created: list[UUID] = []
+        self._new_entries: list[UUID] = []
 
     def note(self, entry_id: UUID) -> None:
-        self._created.append(entry_id)
+        self._new_entries.append(entry_id)
 
     def __iter__(self):
-        return iter(self._created)
+        return iter(self._new_entries)
 
 
 @final
@@ -338,7 +338,7 @@ async def _destination(submission: Submission, parent: UUID | None) -> Destinati
     )
 
 
-def _unwelcoming(where: Destination, called: Unwelcoming) -> str | None:
+def _unwelcoming(where: Destination, reasons: Unwelcoming) -> str | None:
     """A folder that cannot take an entry, and why.
 
     "Never existed" and "was deleted" are kept apart deliberately. Under
@@ -351,12 +351,12 @@ def _unwelcoming(where: Destination, called: Unwelcoming) -> str | None:
     if where.parent is None:
         return None  # the root takes everything
     if where.holder is None:
-        return called.unknown
+        return reasons.unknown
     if not where.holder.is_folder:
-        return called.not_a_folder
+        return reasons.not_a_folder
     assert where.lineage is not None
     if where.holder.deleted or where.lineage.interrupted:
-        return called.deleted
+        return reasons.deleted
     return None
 
 
@@ -394,8 +394,8 @@ async def _refuses_delete(submission: Submission, request: Delete) -> str | None
         return Refusal.ENTRY_UNKNOWN
     if node.deleted:
         return None  # already what was asked for; nothing to refuse
-    if (fabricated := await _any_unissued(submission, node, request.seen)) is not None:
-        return fabricated
+    if (unissued_reason := await _any_unissued(submission, node, request.seen)) is not None:
+        return unissued_reason
     if _still_as_seen(node, request.seen):
         return None
     return _what_later_versions_touched(node, request.seen)
@@ -614,7 +614,7 @@ async def _conflicting_version(
 Applied = tuple[TransactionRow, ...]
 
 
-async def approve(submission: Submission, *applied: TransactionRow) -> Applied:
+async def approve(submission: Submission, *rows: TransactionRow) -> Applied:
     """Take the next position, stamp it onto the rows, append them.
 
     The position comes from the controller that owns this workspace, in
@@ -628,25 +628,25 @@ async def approve(submission: Submission, *applied: TransactionRow) -> Applied:
     position would be asking the database to repeat what we just told it.
     """
     position = submission.positions.take()
-    for row in applied:
+    for row in rows:
         row.position = position
         submission.changed(row.entry_id)
-    submission.session.add_all(applied)
+    submission.session.add_all(rows)
     await submission.session.flush()
-    return applied
+    return rows
 
 
-async def _acknowledge(submission: Submission, applied: Applied) -> Outcome:
-    return Outcome(Acknowledged(), await _announcing(submission, applied))
+async def _acknowledge(submission: Submission, rows: Applied) -> Outcome:
+    return Outcome(Acknowledged(), await _announcing(submission, rows))
 
 
 async def _announcing(
     submission: Submission, *transactions: Applied | None
 ) -> list[stream.Emitted]:
     return [
-        await submission.stream.emitted(submission.session, list(applied))
-        for applied in transactions
-        if applied
+        await submission.stream.emitted(submission.session, list(rows))
+        for rows in transactions
+        if rows
     ]
 
 
@@ -675,10 +675,10 @@ def _numbered(name: str, suffix: object) -> str:
     return f"{stem} ({suffix}){dot}{extension}"
 
 
-def _candidates(desired: str) -> Iterator[str]:
+def _candidates(name: str) -> Iterator[str]:
     """`notes (2).md`, `notes (3).md`, and so on."""
     for index in islice(count(2), MOST_NUMBERED_CANDIDATES):
-        yield _numbered(desired, index)
+        yield _numbered(name, index)
 
 
 async def _available_name(submission: Submission, node: Node) -> str:
@@ -713,28 +713,28 @@ async def _apply_create(submission: Submission, request: Create) -> Outcome:
     # own tokens. They diverge on first mutation.
     # A file is born with content and a folder with none, so a create is the
     # only transaction that writes a fourth log.
-    appended: list[TransactionRow] = [
+    new_rows: list[TransactionRow] = [
         Name(entry_id=entry.id, name=request.name, **stamp),
         Parent(entry_id=entry.id, parent_entry_id=request.parent, **stamp),
         Deletion(entry_id=entry.id, deleted=False, **stamp),
     ]
-    written = await _content_row(
+    content = await _content_row(
         submission, entry.id, request, request.content, base=""
     )
-    if written is not None:
-        appended.append(written)
-    born = await approve(submission, *appended)
+    if content is not None:
+        new_rows.append(content)
+    stamped_rows = await approve(submission, *new_rows)
     # No `_anchor_text`: a create's chain is one delta from the empty text,
     # and anchoring it would store its text again. See `Text.remember`.
     submission.deferrals.note(entry.id)
-    return await _acknowledge(submission, born)
+    return await _acknowledge(submission, stamped_rows)
 
 
 async def _anchor_text(
-    submission: Submission, written: ContentRow | None, body: Body | None
+    submission: Submission, row: ContentRow | None, body: Body | None
 ) -> None:
-    if isinstance(written, TextContent) and isinstance(body, TextBody):
-        await submission.text.remember(submission.session, written, body.content)
+    if isinstance(row, TextContent) and isinstance(body, TextBody):
+        await submission.text.remember(submission.session, row, body.content)
 
 
 async def settle(submission: Submission) -> list[stream.Emitted]:
@@ -836,7 +836,7 @@ async def _apply_move(submission: Submission, request: Move) -> Outcome:
 async def _apply_write(submission: Submission, request: Write) -> Outcome:
     node = await _live(submission, request)
     body = request.content
-    written = await _content_row(
+    row = await _content_row(
         submission,
         node.id,
         request,
@@ -845,10 +845,10 @@ async def _apply_write(submission: Submission, request: Write) -> Outcome:
             submission.session, node.id, node.content_position
         ),
     )
-    assert written is not None
-    applied = await approve(submission, written)
-    await _anchor_text(submission, written, body)
-    return await _acknowledge(submission, applied)
+    assert row is not None
+    stamped_rows = await approve(submission, row)
+    await _anchor_text(submission, row, body)
+    return await _acknowledge(submission, stamped_rows)
 
 
 async def _content_row(
@@ -950,14 +950,14 @@ async def _spent_on(
     One round trip rather than one per log, because the answer has to span
     logs this request has no other reason to touch.
     """
-    asked = union_all(
+    logs_query = union_all(
         *(
             select(literal(index).label("log"), col(log.entry_id).label("entry_id"))
             .where(col(log.id) == transaction)
             for index, log in enumerate(LOGS)
         )
     ).subquery()
-    rows = (await submission.session.exec(select(asked.c.log, asked.c.entry_id))).all()
+    rows = (await submission.session.exec(select(logs_query.c.log, logs_query.c.entry_id))).all()
     return {LOGS[index]: entry_id for index, entry_id in rows}
 
 
@@ -984,13 +984,13 @@ async def _already_applied(
     would find nothing and call the id fresh.
     """
     writes = _writes(request)
-    spent = await _spent_on(submission, request.transaction)
-    if not spent:
+    uses = await _spent_on(submission, request.transaction)
+    if not uses:
         return None
-    reused = set(spent) != set(writes) or any(
-        entry_id != request.id for entry_id in spent.values()
+    is_reused = set(uses) != set(writes) or any(
+        entry_id != request.id for entry_id in uses.values()
     )
-    return Outcome(Rejected(reason=Refusal.ID_TAKEN) if reused else Acknowledged())
+    return Outcome(Rejected(reason=Refusal.ID_TAKEN) if is_reused else Acknowledged())
 
 
 async def _minted_elsewhere(submission: Submission, request: Create) -> bool:
@@ -1040,18 +1040,18 @@ async def adjudicate(submission: Submission, request: Submitted) -> Outcome:
         return await _recorded(submission, request)
     if _asks_to_be_kept(request):
         return await kept(submission, cast(Write, request))
-    applied = await _already_applied(submission, request)
-    if applied is not None:
-        if isinstance(applied.response, Rejected):
-            return await declined(submission, request, applied.response.reason)
-        return applied  # a replay after a dropped response: free, by design
+    replay = await _already_applied(submission, request)
+    if replay is not None:
+        if isinstance(replay.response, Rejected):
+            return await declined(submission, request, replay.response.reason)
+        return replay  # a replay after a dropped response: free, by design
     if not submission.writable:
         return await declined(submission, request, Refusal.READ_ONLY)
     if isinstance(request, Create) and await _minted_elsewhere(submission, request):
         return await declined(submission, request, Refusal.ID_TAKEN)
-    refused = await refusal(submission, request)
-    if refused is not None:
-        return await declined(submission, request, refused)
+    reason = await refusal(submission, request)
+    if reason is not None:
+        return await declined(submission, request, reason)
     return await _APPLICATION[request.op](submission, request)
 
 

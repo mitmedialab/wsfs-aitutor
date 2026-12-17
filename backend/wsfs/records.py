@@ -50,13 +50,13 @@ async def _issued(session: AsyncSession, versions: set[UUID]) -> set[UUID]:
     """
     if not versions:
         return set()
-    found: set[UUID] = set()
+    matches: set[UUID] = set()
     for log in LOGS:
         rows = (
             await session.exec(select(log.id).where(col(log.id).in_(versions)))
         ).all()
-        found.update(rows)
-    return found
+        matches.update(rows)
+    return matches
 
 
 async def _kept_aside(
@@ -73,18 +73,18 @@ async def _kept_aside(
     """
     if not versions:
         return set()
-    found: set[UUID] = set()
-    for refused in REFUSED_LOGS:
+    matches: set[UUID] = set()
+    for table in REFUSED_LOGS:
         rows = (
             await session.exec(
-                select(refused.transaction).where(
-                    col(refused.workspace_id) == workspace_id,
-                    col(refused.transaction).in_(versions),
+                select(table.transaction).where(
+                    col(table.workspace_id) == workspace_id,
+                    col(table.transaction).in_(versions),
                 )
             )
         ).all()
-        found.update(rows)
-    return found
+        matches.update(rows)
+    return matches
 
 
 def _named(request: Snapshot) -> set[UUID]:
@@ -107,8 +107,8 @@ async def refuses_snapshot(
     if not request.entries:
         return "a snapshot of nothing describes nothing"
 
-    known = await _issued(session, _named(request))
-    unknown = _named(request) - known
+    issued_versions = await _issued(session, _named(request))
+    unknown = _named(request) - issued_versions
     unknown -= await _kept_aside(session, workspace_id, unknown)
     if unknown:
         return (
@@ -163,22 +163,22 @@ async def already_recorded(
     can name an entry property, so there is no other table to collide in.
     """
     if isinstance(request, Snapshot):
-        found = (
+        existing = (
             await session.exec(
                 select(Snapshotted.id)
                 .where(col(Snapshotted.snapshot) == request.transaction)
                 .limit(1)
             )
         ).first()
-        return found is not None
-    found = (
+        return existing is not None
+    existing = (
         await session.exec(
             select(Execution.id)
             .where(col(Execution.id) == request.transaction)
             .limit(1)
         )
     ).first()
-    return found is not None
+    return existing is not None
 
 
 def snapshot_rows(

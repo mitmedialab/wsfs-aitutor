@@ -218,7 +218,7 @@ async def test_a_distant_version_is_not_walked_to_when_the_anchor_is_closer():
     """
     history = _chain(40)
     text = _over(history)
-    text._reconstructed.put(  # pyright: ignore[reportPrivateUsage]
+    text._reconstructions.put(  # pyright: ignore[reportPrivateUsage]
         ENTRY, 1, history.at(1)
     )
 
@@ -236,7 +236,7 @@ async def test_a_nearby_version_is_walked_to_without_asking_for_the_anchor():
     """
     history = _chain(40)
     text = _over(history)
-    text._reconstructed.put(  # pyright: ignore[reportPrivateUsage]
+    text._reconstructions.put(  # pyright: ignore[reportPrivateUsage]
         ENTRY, 20, history.at(20)
     )
 

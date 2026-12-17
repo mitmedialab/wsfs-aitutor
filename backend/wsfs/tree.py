@@ -142,10 +142,10 @@ def modified_of(
     A tie is not a problem when it happens: rows sharing a position share a
     transaction, so they share an occurrence too.
     """
-    landed = [(row.position, occurrence_of(row)) for row in (name, parent, deletion)]
+    candidates = [(row.position, occurrence_of(row)) for row in (name, parent, deletion)]
     if content is not None:
-        landed.append((content.position, content.at))
-    return max(landed, key=itemgetter(0))[1]
+        candidates.append((content.position, content.at))
+    return max(candidates, key=itemgetter(0))[1]
 
 
 def node_of(row: Row[Any]) -> Node:
@@ -258,9 +258,9 @@ class Tree:
         )
 
     def _current(self, workspace_id: UUID, entry_id: UUID | None = None):
-        placed = self._namespace(workspace_id, entry_id)
+        namespace = self._namespace(workspace_id, entry_id)
         content = self._newest_content(workspace_id, entry_id)
-        return placed.statement.add_columns(
+        return namespace.statement.add_columns(
             content.c.version,
             content.c.position,
             content.c.kind,
@@ -282,10 +282,10 @@ class Tree:
         return [node_of(row) for row in await session.exec(self._current(workspace_id))]
 
     def _live_children(self, workspace_id: UUID, holder: UUID | None):
-        placed = self._namespace(workspace_id)
-        return placed, placed.statement.where(
-            _under(placed.parent, holder),
-            col(placed.deletion.deleted) == False,  # noqa: E712
+        namespace = self._namespace(workspace_id)
+        return namespace, namespace.statement.where(
+            _under(namespace.parent, holder),
+            col(namespace.deletion.deleted) == False,  # noqa: E712
         )
 
     async def name_taken(
@@ -307,9 +307,9 @@ class Tree:
         partial unique index can express it. What holds it up is the workspace
         controller -- one writer at a time, per workspace.
         """
-        placed, siblings = self._live_children(workspace_id, parent)
+        namespace, siblings = self._live_children(workspace_id, parent)
         conflicting = siblings.where(
-            col(placed.name.name) == name, self._other_than(excluding)
+            col(namespace.name.name) == name, self._other_than(excluding)
         )
         return (await session.exec(conflicting)).first() is not None
 
@@ -329,10 +329,10 @@ class Tree:
         settled in the order they arrived rather than the order they are
         looked at.
         """
-        placed, siblings = self._live_children(workspace_id, parent)
+        namespace, siblings = self._live_children(workspace_id, parent)
         earlier = siblings.where(
-            col(placed.name.name) == name,
-            col(placed.name.position) < before,
+            col(namespace.name.name) == name,
+            col(namespace.name.position) < before,
             col(Entry.id) != excluding,
         )
         return (await session.exec(earlier)).first() is not None
@@ -373,13 +373,13 @@ class Tree:
         database every time.
         """
         find = look_up or (lambda at: self.node(session, workspace_id, at))
-        seen: set[UUID] = set()
+        rungs: set[UUID] = set()
         at = await find(entry_id)
-        while at is not None and at.parent is not None and at.parent not in seen:
-            followed = at.parent
-            seen.add(followed)
-            at = await find(followed)
-            yield Step(id=followed, node=at)
+        while at is not None and at.parent is not None and at.parent not in rungs:
+            parent_id = at.parent
+            rungs.add(parent_id)
+            at = await find(parent_id)
+            yield Step(id=parent_id, node=at)
 
     async def lineage(
         self,
@@ -391,14 +391,14 @@ class Tree:
     ) -> Lineage:
         """Deleting a folder tombstones the folder, not its contents. What the
         subtree loses is reachability, and that is what nothing may be added to."""
-        walked: list[UUID] = []
+        ancestor_ids: list[UUID] = []
         interrupted = False
         async for step in self.ancestors(
             session, workspace_id, entry_id, look_up=look_up
         ):
-            walked.append(step.id)
+            ancestor_ids.append(step.id)
             interrupted = interrupted or step.node is None or step.node.deleted
-        return Lineage(ancestors=tuple(walked), interrupted=interrupted)
+        return Lineage(ancestors=tuple(ancestor_ids), interrupted=interrupted)
 
     async def descends_from(
         self,

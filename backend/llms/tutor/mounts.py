@@ -456,7 +456,7 @@ class FolderWriter:
 
     async def _revise(self, mount: Mount, inside: str, revision: Any) -> None:
         outcome = await wsfs.revise(
-            workspace=await self._workspace(mount), path=inside, revised=revision, user=self.asker
+            workspace=await self._workspace(mount), path=inside, edit=revision, user=self.asker
         )
         self.view.reload(mount.at)
         if outcome.refused:

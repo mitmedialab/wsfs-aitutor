@@ -252,7 +252,7 @@ async def test_changes_that_come_at_once_all_land(test_session: TestSession):
         return lambda now: (now or "") + line + "\n"
 
     await asyncio.gather(
-        *(wsfs.revise(workspace=notes, path="progress.md", revised=appended(f"line {i}"), user=here.student.id) for i in range(8))
+        *(wsfs.revise(workspace=notes, path="progress.md", edit=appended(f"line {i}"), user=here.student.id) for i in range(8))
     )
     view, _ = await here.asked(test_session)
     lines = (await _text(view, "/tutor/progress.md") or "").splitlines()
@@ -263,7 +263,7 @@ async def test_changes_that_come_at_once_all_land(test_session: TestSession):
         raise ValueError("not this")
 
     with pytest.raises(ValueError):
-        await wsfs.revise(workspace=notes, path="progress.md", revised=refusing, user=here.student.id)
+        await wsfs.revise(workspace=notes, path="progress.md", edit=refusing, user=here.student.id)
     assert len((await _text(view, "/tutor/progress.md") or "").splitlines()) == 8
     assert await wsfs.remove(workspace=notes, path="nowhere.md", user=here.student.id) == "nothing is at nowhere.md"
 

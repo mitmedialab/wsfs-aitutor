@@ -24,7 +24,7 @@ rather than losing typing or doubling files; after a reset, the next start
 claims whatever service it is given.
 
 RUN `reset` WITH THE BACKEND STOPPED. The keeper keeps what it knows about
-each room in memory (`Keeper._known`); a backend running through a reset
+each room in memory (`Keeper._room_states`); a backend running through a reset
 would go on believing in rooms the database has forgotten. The procedure
 around it is in COLLABORATION.md, "Changing service":
 
@@ -61,17 +61,17 @@ async def current(session: AsyncSession) -> str:
 
     Asked on every page load, so it only writes when there is nothing to read.
     """
-    held = (await session.exec(select(RoomsGeneration.generation))).first()
-    if held is not None:
-        return held
+    generation = (await session.exec(select(RoomsGeneration.generation))).first()
+    if generation is not None:
+        return generation
     await session.exec(
         insert(RoomsGeneration)
         .values(id=1, generation="")
         .on_conflict_do_nothing(index_elements=["id"])
     )
-    held = (await session.exec(select(RoomsGeneration.generation))).one()
+    generation = (await session.exec(select(RoomsGeneration.generation))).one()
     await session.commit()
-    return held
+    return generation
 
 
 class ServiceChanged(RuntimeError):
@@ -93,21 +93,21 @@ async def claim(session: AsyncSession, kind: str) -> None:
         .values(id=1, generation="")
         .on_conflict_do_nothing(index_elements=["id"])
     )
-    held = (await session.exec(select(RoomsGeneration).with_for_update())).one()
-    claimed = held.service
-    if claimed == kind:
+    row = (await session.exec(select(RoomsGeneration).with_for_update())).one()
+    existing_service = row.service
+    if existing_service == kind:
         await session.commit()
         return
-    if claimed is not None and await _any_rooms(session):
+    if existing_service is not None and await _any_rooms(session):
         await session.rollback()
         raise ServiceChanged(
-            f"COLLABORATION={kind}, but this database's rooms are in {claimed}. "
+            f"COLLABORATION={kind}, but this database's rooms are in {existing_service}. "
             "Starting would lose typing, or put files' text in twice. Set "
-            f"COLLABORATION={claimed} again, or change service as "
+            f"COLLABORATION={existing_service} again, or change service as "
             "COLLABORATION.md says (\"Changing service\")."
         )
-    held.service = kind
-    session.add(held)
+    row.service = kind
+    session.add(row)
     await session.commit()
 
 
@@ -128,7 +128,7 @@ async def reset(session: AsyncSession) -> tuple[str, int, int]:
     `wsfs_local_rooms`). Nothing in any service is touched: its rooms are
     simply never asked for again, since the next open makes a room afresh.
     """
-    forgotten = (await session.exec(delete(Room))).rowcount
+    room_count = (await session.exec(delete(Room))).rowcount
     local = (await session.exec(delete(LocalRoom))).rowcount
     fresh = str(uuid.uuid4())
     # No service yet: the next start claims whichever it is given.
@@ -140,7 +140,7 @@ async def reset(session: AsyncSession) -> tuple[str, int, int]:
         )
     )
     await session.commit()
-    return fresh, forgotten, local
+    return fresh, room_count, local
 
 
 async def unsaved(
@@ -155,24 +155,24 @@ async def unsaved(
     open, and the new room is made from where it moved to. A file that is
     gone, or is not text, has nothing to keep.
     """
-    found: list[str] = []
+    at_risk: list[str] = []
     for entry, base in rooms:
         file = await files.now(entry)
         if file is None:
             continue
         text = standing_of(await collaboration.document(entry), base).text
         if text != file.text and text != await files.at(entry, base):
-            found.append(entry)
-    return found
+            at_risk.append(entry)
+    return at_risk
 
 
 async def _seeded(session: AsyncSession) -> list[tuple[str, str]]:
     """Every room somebody filled, with its base. One never filled holds
     nothing to lose: it is filled before anyone can type into it."""
-    held = await session.exec(
+    rows = await session.exec(
         select(Room.entry_id, Room.base).where(col(Room.base).is_not(None))
     )
-    return [(str(entry), str(base)) for entry, base in held]
+    return [(str(entry), str(base)) for entry, base in rows]
 
 
 async def _main(argv: list[str]) -> int:
@@ -185,19 +185,19 @@ async def _main(argv: list[str]) -> int:
 
         async with db.session() as session:
             rooms = await _seeded(session)
-        found = await unsaved(from_environment(db), WsfsFiles(Workspaces(), db), rooms)
-        for entry in found:
+        at_risk = await unsaved(from_environment(db), WsfsFiles(Workspaces(), db), rooms)
+        for entry in at_risk:
             print(entry)
         print(
-            f"{len(found)} of {len(rooms)} rooms hold typing their files never got"
-            + (": open each once, under these settings, before a reset" if found else ""),
+            f"{len(at_risk)} of {len(rooms)} rooms hold typing their files never got"
+            + (": open each once, under these settings, before a reset" if at_risk else ""),
             file=sys.stderr,
         )
-        return 1 if found else 0
+        return 1 if at_risk else 0
     if argv == ["reset"]:
         async with db.session() as session:
-            fresh, forgotten, local = await reset(session)
-        print(f"forgot {forgotten} rooms ({local} kept by `none`); rooms generation is now {fresh}")
+            fresh, room_count, local = await reset(session)
+        print(f"forgot {room_count} rooms ({local} kept by `none`); rooms generation is now {fresh}")
         return 0
     print("usage: python -m wsfs.collaboration.generation check|reset", file=sys.stderr)
     return 2
