@@ -103,17 +103,17 @@ async def mounts_for(session: AsyncSession, asker: UUID, workspace_id: UUID) -> 
     if here is None:
         return []
     course = await filesystems.course_of(session, here)
-    wanted: list[tuple[WorkspaceKind, dict[str, UUID]]] = []
+    candidates: list[tuple[WorkspaceKind, dict[str, UUID]]] = []
     if course is not None and here.kind != "course":
-        wanted.append(("course", {"course_id": course}))
+        candidates.append(("course", {"course_id": course}))
     if here.kind == "work":
         assert here.course_event_id is not None
-        wanted.append(("activity", {"course_event_id": here.course_event_id}))
-        wanted.append(("tutor", {"for_workspace_id": here.id, "user_id": asker}))
+        candidates.append(("activity", {"course_event_id": here.course_event_id}))
+        candidates.append(("tutor", {"for_workspace_id": here.id, "user_id": asker}))
         if course is not None:
-            wanted.append(("memory", {"course_id": course, "user_id": asker}))
+            candidates.append(("memory", {"course_id": course, "user_id": asker}))
     mounts: list[Mount] = []
-    for kind, scope in wanted:
+    for kind, scope in candidates:
         probe = Workspace(kind=kind, name="", **scope)
         if await filesystems.access_to(session, asker, probe) is None:
             continue
@@ -420,10 +420,10 @@ class FolderWriter:
     mounts: list[Mount]
     asker: UUID
 
-    def _target(self, given: Any) -> tuple[Mount, str]:
+    def _target(self, raw_path: Any) -> tuple[Mount, str]:
         """The writable folder and the path inside it that a tool's `path`
         names, or `_Refused`."""
-        path = str(given or "").strip()
+        path = str(raw_path or "").strip()
         writable = [mount for mount in self.mounts if mount.writable]
         if not writable:
             raise _Refused("There is nothing to write here: this question has no /tutor or /memory.")
@@ -462,10 +462,10 @@ class FolderWriter:
         if outcome.refused:
             raise _Refused(f"{mount.at}/{inside} was not written: {outcome.refused[0].reason}.")
 
-    async def write_file(self, given: dict[str, Any]) -> dict[str, Any]:
+    async def write_file(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         try:
-            mount, inside = self._target(given.get("path"))
-            content = given.get("content")
+            mount, inside = self._target(tool_input.get("path"))
+            content = tool_input.get("content")
             if not isinstance(content, str):
                 raise _Refused("Give the file's whole content as text.")
             if len(content) > MOST_CHARACTERS_WRITTEN:
@@ -481,10 +481,10 @@ class FolderWriter:
             return _refused(str(reason))
         return {"ok": True, "text": f"Wrote {whole} ({len(content):,} characters)."}
 
-    async def edit_file(self, given: dict[str, Any]) -> dict[str, Any]:
+    async def edit_file(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         try:
-            mount, inside = self._target(given.get("path"))
-            old, new = given.get("old_text"), given.get("new_text", "")
+            mount, inside = self._target(tool_input.get("path"))
+            old, new = tool_input.get("old_text"), tool_input.get("new_text", "")
             if not isinstance(old, str) or old == "" or not isinstance(new, str):
                 raise _Refused("Give old_text, copied exactly from the file, and new_text.")
             whole = f"{mount.at}/{inside}"
@@ -508,9 +508,9 @@ class FolderWriter:
             return _refused(str(reason))
         return {"ok": True, "text": f"Changed {whole}."}
 
-    async def delete_file(self, given: dict[str, Any]) -> dict[str, Any]:
+    async def delete_file(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         try:
-            mount, inside = self._target(given.get("path"))
+            mount, inside = self._target(tool_input.get("path"))
             whole = f"{mount.at}/{inside}"
             if mount.workspace is None:
                 raise _Refused(f"There is nothing at {whole}: {mount.at} is empty.")
@@ -524,13 +524,13 @@ class FolderWriter:
 
     # -- running ----------------------------------------------------------------------
 
-    async def prepare_run(self, given: dict[str, Any]) -> dict[str, Any]:
+    async def prepare_run(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         """What the browser is sent for `run_file`: the file to run, and the
         files it runs among -- a copy of the student's, as this question reads
         them, and every folder's that isn't lazy. Or the refusal, for nothing
         to run. Then `finish_run`, for what it wrote."""
         tutor = next((mount for mount in self.mounts if mount.kind == "tutor" and not mount.lazy), None)
-        path = str(given.get("path") or "").strip()
+        path = str(tool_input.get("path") or "").strip()
         if tutor is None:
             return {"result": _refused("There is no /tutor here to run a file from.")}
         if not path.startswith(tutor.at + "/"):
@@ -551,14 +551,14 @@ class FolderWriter:
             groups[mount.at] = {
                 one[len(mount.at) + 1 :]: file for one, file in folder_files.items() if one.startswith(mount.at + "/")
             }
-        texts, left_out = await self._texts(groups)
+        texts, overflow_paths = await self._texts(groups)
         return {
             "input": {
                 "path": path,
                 "workspace": texts.get("", {}),
                 "folders": {mount.at: texts.get(mount.at, {}) for mount in eager},
                 "writable": [mount.at for mount in eager if mount.writable],
-                "left_out": left_out,
+                "left_out": overflow_paths,
             },
             "finish": self.finish_run,
         }
@@ -569,7 +569,7 @@ class FolderWriter:
         """Each group's text files, in `RUN_ORDER` and smallest first while
         they fit in `MOST_BYTES_RUN_WITH`; the whole paths of what didn't."""
         order = {at: index for index, at in enumerate(RUN_ORDER)}
-        sized = sorted(
+        candidates = sorted(
             (
                 (order.get(at, len(order)), file.content.size, at, path, file)
                 for at, files in groups.items()
@@ -579,19 +579,19 @@ class FolderWriter:
             key=lambda one: (one[0], one[1], one[3]),
         )
         texts: dict[str, dict[str, str]] = {at: {} for at in groups}
-        left_out: list[str] = []
-        bytes_sent = 0
-        for _, size, at, path, file in sized:
+        overflow_paths: list[str] = []
+        byte_total = 0
+        for _, size, at, path, file in candidates:
             whole = f"{at}/{path}" if at else path
-            if bytes_sent + size > MOST_BYTES_RUN_WITH:
-                left_out.append(whole)
+            if byte_total + size > MOST_BYTES_RUN_WITH:
+                overflow_paths.append(whole)
                 continue
             body = await self.view.text(file)
             if body is None:
                 continue
             texts[at][path] = body
-            bytes_sent += size
-        return texts, left_out
+            byte_total += size
+        return texts, overflow_paths
 
     async def finish_run(self, result: dict[str, Any]) -> dict[str, Any]:
         """A run's result, with what it wrote in `/tutor` and `/memory` kept.
@@ -612,39 +612,39 @@ class FolderWriter:
         data = result.get("data") if isinstance(result.get("data"), dict) else None
         if data is None:
             return result
-        written = data.get("written") if isinstance(data.get("written"), dict) else {}
-        deleted = [one for one in data.get("deleted") or [] if isinstance(one, str)]
-        not_kept = [one for one in data.get("not_kept") or [] if isinstance(one, str)]
-        kept: list[str] = []
+        writes = data.get("written") if isinstance(data.get("written"), dict) else {}
+        deletions = [one for one in data.get("deleted") or [] if isinstance(one, str)]
+        other_changes = [one for one in data.get("not_kept") or [] if isinstance(one, str)]
+        successes: list[str] = []
         refusals: list[str] = []
-        for path, content in sorted(written.items())[:MOST_FILES]:
+        for path, content in sorted(writes.items())[:MOST_FILES]:
             outcome = await self.write_file({"path": path, "content": content})
-            (kept if outcome["ok"] else refusals).append(
+            (successes if outcome["ok"] else refusals).append(
                 f"wrote {path}" if outcome["ok"] else outcome["text"]
             )
-        for path in sorted(deleted)[:MOST_FILES]:
+        for path in sorted(deletions)[:MOST_FILES]:
             outcome = await self.delete_file({"path": path})
-            (kept if outcome["ok"] else refusals).append(
+            (successes if outcome["ok"] else refusals).append(
                 f"deleted {path}" if outcome["ok"] else outcome["text"]
             )
         notes: list[str] = []
-        if kept:
-            notes.append("Kept: " + "; ".join(kept) + ".")
+        if successes:
+            notes.append("Kept: " + "; ".join(successes) + ".")
         if refusals:
             notes.append("Not kept: " + " ".join(refusals))
-        if not_kept:
+        if other_changes:
             notes.append(
                 "Changed by the run but not kept (only /tutor and /memory are kept; "
                 "the student's own files are theirs to change -- offer it with propose_edit): "
-                + ", ".join(sorted(not_kept)[:30])
+                + ", ".join(sorted(other_changes)[:30])
                 + "."
             )
-        recorded = {
+        result_data = {
             **{key: value for key, value in data.items() if key not in ("written", "deleted")},
-            "kept": kept,
+            "kept": successes,
         }
         text = str(result.get("text") or "")
-        return {**result, "text": "\n".join([text, *notes]).strip(), "data": recorded}
+        return {**result, "text": "\n".join([text, *notes]).strip(), "data": result_data}
 
 
 def server_tools(writer: FolderWriter) -> dict[str, code_tutor.ServerTool]:
@@ -706,18 +706,18 @@ async def listing(view: code_tutor.TutorView, mounts: list[Mount]) -> str:
             body = await view.text(file)
             if body is not None:
                 texts[path] = body
-    ordered = [path for path in WRITTEN_OUT_FIRST if path in texts] + sorted(
+    paths_in_order = [path for path in WRITTEN_OUT_FIRST if path in texts] + sorted(
         path
         for path in texts
         if path not in WRITTEN_OUT_FIRST
         and any(path.startswith(mount.at + "/") for mount in mounts if mount.writable)
         and path.endswith(".md")
     )
-    written_out: set[str] = set()
+    paths_in_full: set[str] = set()
     budget = WRITTEN_OUT_WITH_A_QUESTION
-    for path in ordered:
+    for path in paths_in_order:
         if len(texts[path]) <= budget:
-            written_out.add(path)
+            paths_in_full.add(path)
             budget -= len(texts[path])
 
     # THE DATE, because progress files are dated and a model doesn't know
@@ -733,7 +733,7 @@ async def listing(view: code_tutor.TutorView, mounts: list[Mount]) -> str:
             name = path[len(mount.at) + 1 :]
             file = folder_files[path]
             size = file.content.size if file.content is not None else 0
-            if path in written_out:
+            if path in paths_in_full:
                 lines.append(f"  {name} ({size:,} bytes):")
                 lines.append("\n".join(f"    | {line}" for line in texts[path].rstrip("\n").split("\n")))
             elif path in texts:

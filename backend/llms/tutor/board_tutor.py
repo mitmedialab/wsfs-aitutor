@@ -342,7 +342,7 @@ TOOLS: list[Tool] = [
 ]
 
 
-def describe_board(path: str, summary: dict[str, Any], pictured: bool) -> str:
+def describe_board(path: str, summary: dict[str, Any], has_picture: bool) -> str:
     """What the model reads about the board with a question."""
     name = path.rsplit("/", 1)[-1] or "the board"
     body = json.dumps(summary, ensure_ascii=False, separators=(",", ":"))
@@ -350,7 +350,7 @@ def describe_board(path: str, summary: dict[str, Any], pictured: bool) -> str:
         body = body[:40_000] + "…(cut)"
     picture = (
         " A picture of the whole board is attached."
-        if pictured
+        if has_picture
         else " The board is empty."
     )
     return (

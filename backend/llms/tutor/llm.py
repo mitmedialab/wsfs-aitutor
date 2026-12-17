@@ -191,8 +191,8 @@ class Offer:
         mine = self.offered
         if not mine or level in self.levels:
             return level if level in self.levels else (mine[0] if mine else level)
-        wanted = THINKING.index(level)
-        return min(mine, key=lambda one: (abs(THINKING.index(one) - wanted), one))
+        target_rank = THINKING.index(level)
+        return min(mine, key=lambda one: (abs(THINKING.index(one) - target_rank), one))
 
 
 OFFERED: Mapping[str, Offer] = {
@@ -276,7 +276,7 @@ class Tutor(ITutor):
         fallback: str | None = FALLBACK,
         providers: Sequence[Provider] | None = None,
         most_tokens: int = MOST_TOKENS,
-        offered: Mapping[str, Offer] | None = None,
+        offers: Mapping[str, Offer] | None = None,
     ) -> None:
         self._providers = (
             tuple(providers)
@@ -294,7 +294,7 @@ class Tutor(ITutor):
         self._most_tokens = most_tokens
         self._offered = {
             name: offer
-            for name, offer in (OFFERED if offered is None else offered).items()
+            for name, offer in (OFFERED if offers is None else offers).items()
             if self._served(name)
         }
         self._model = model or next(iter(self._offered), MODEL)
@@ -350,7 +350,7 @@ class Tutor(ITutor):
 
     async def answer(
         self,
-        said: Sequence[Said],
+        conversation: Sequence[Said],
         model: str | None = None,
         thinking: Thinking | None = None,
     ) -> AsyncIterator[str | Usage]:
@@ -359,13 +359,13 @@ class Tutor(ITutor):
         Raises what the provider's stream failed with, as it arrives. Text
         already yielded stays said.
         """
-        chosen = model or self._model
-        offer = self._offered.get(chosen)
+        model_name = model or self._model
+        offer = self._offered.get(model_name)
         level = thinking or (offer.default if offer else "off")
         stream = await Provider.TextStream.Select(
             Provider.TextStream.Request(
-                messages=_messages(said),
-                model=chosen,
+                messages=_messages(conversation),
+                model=model_name,
                 fallback_model=self._fallback,
                 model_metadata=self._metadata(offer, level),
             ),
@@ -386,10 +386,10 @@ class Tutor(ITutor):
                 continue  # tool events: none without tools, which `answer` never offers
             yield event.payload.delta
 
-    def messages(self, said: Sequence[Said]) -> list[Msg]:
+    def messages(self, conversation: Sequence[Said]) -> list[Msg]:
         """Ours, in the library's shape -- for a caller about to add tool
         calls and results to them. See `_messages`."""
-        return _messages(said)
+        return _messages(conversation)
 
     async def converse(
         self,
@@ -415,13 +415,13 @@ class Tutor(ITutor):
         that reaches this side of the dict. See `Tool` in the library for
         what each of them does.
         """
-        chosen = model or self._model
-        offer = self._offered.get(chosen)
+        model_name = model or self._model
+        offer = self._offered.get(model_name)
         level = thinking or (offer.default if offer else "off")
         stream = await Provider.TextStream.Select(
             Provider.TextStream.Request(
                 messages=messages,
-                model=chosen,
+                model=model_name,
                 fallback_model=self._fallback,
                 model_metadata=self._metadata(offer, level),
                 tools=tuple(tools),
@@ -468,21 +468,21 @@ class Tutor(ITutor):
         being taken past by it. Each level's settings and the cap have to end
         up in the same object, which is what `replace` is doing here.
         """
-        asked = {
+        level_settings = {
             type(one): one
             for one in (tuple(offer.levels.get(level, ())) if offer else ())
         }
         return [
             replace(
-                asked.get(kind) or kind(),
-                **{names: self._most_tokens},
+                level_settings.get(kind) or kind(),
+                **{cap_field: self._most_tokens},
                 **CACHED.get(kind, {}),
             )
-            for kind, names in CAPPED.items()
+            for kind, cap_field in CAPPED.items()
         ]
 
 
-def _messages(said: Sequence[Said]) -> list[Msg]:
+def _messages(conversation: Sequence[Said]) -> list[Msg]:
     """Ours, in the shape the library takes.
 
     The library's `Msg` is OpenAI's message param whichever provider ends up
@@ -493,7 +493,7 @@ def _messages(said: Sequence[Said]) -> list[Msg]:
     into its own image block. Each is introduced by name, so the text can
     refer to "Image 2" and the model knows which one that is.
     """
-    return [_message(one) for one in said]
+    return [_message(one) for one in conversation]
 
 
 def _message(one: Said) -> Msg:
@@ -525,10 +525,10 @@ def _content(one: Said) -> str | list[dict[str, Any]]:
         return one.text
     parts: list[dict[str, Any]] = []
     for number, image in enumerate(one.images, start=1):
-        encoded = base64.b64encode(image.data).decode()
+        base64_text = base64.b64encode(image.data).decode()
         parts.append({"type": "text", "text": f"Image {number}: {image.name}"})
         parts.append(
-            {"type": "image_url", "image_url": {"url": f"data:{image.mime};base64,{encoded}"}}
+            {"type": "image_url", "image_url": {"url": f"data:{image.mime};base64,{base64_text}"}}
         )
     parts.append({"type": "text", "text": one.text})
     return parts
