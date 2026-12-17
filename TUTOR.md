@@ -93,9 +93,12 @@ student's own typing.
 **The tutor's own folders.** Beside the workspace, a question may have:
 - `/course` and `/activity`: the course's and the activity's files from
   staff;
-- `/tutor` and `/memory`: the tutor's own files and notes about the asker,
-  with its **progress files**;
-- `/activities/<slug>/…`: the asker's other activities, opened only when
+- `/tutor` and `/memory`: the tutor's own files and notes about the
+  **learner**, with its **progress files**. The learner is the person asking,
+  except when course staff ask in a student's work: then these are the
+  student's, read only, and the tutor is told it is answering staff
+  (`filesystems.learner`, [FILESYSTEMS.md](FILESYSTEMS.md#the-tutors-folders));
+- `/activities/<slug>/…`: the learner's other activities, opened only when
   asked for.
 
 The reads read them by their whole path. The tutor writes only `/tutor` and

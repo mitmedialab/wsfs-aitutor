@@ -401,8 +401,12 @@ reload. Asked to check a claim, the tutor writes `/tutor/check.py`, which
 imports the student's file, and runs it with `run_file`; it printed the
 right thing and the student's file is unchanged. Asked to bring its progress
 file up to date and say how it has changed, it edits the one file and reads
-its `file_history`. Last, the Files menu leads from the work to the notes,
-each entry named by the folder the tutor knows it as. Safe to run again: the
+its `file_history`. The Files menu leads from the work to the notes, each
+entry named by the folder the tutor knows it as. Last, the student shares
+their work and staff join it: asked how the student is getting on, the
+staff member's tutor answers from the student's progress notes, changes
+none of them and writes nothing of the staff member's own, and the staff
+member's Files menu opens those same notes at `/tutor`. Safe to run again: the
 course's README is written once. On a stack started with `stack.sh` or
 `./dev.sh --id <id>`, give the same `DEV_ID=<id>` so `enroll.sh` finds its
 database.
