@@ -111,20 +111,20 @@ async def ask(
     # A server with no model provider's key offers nothing, so every name and
     # level would be refused here; it answers instead, saying why (below).
     is_configured = getattr(answering.tutor, "configured", True)
-    catalogue = answering.tutor
+    catalog = answering.tutor
     async with backend.database.session() as session:
-        settings = await tutor_settings_of(session, workspace_id, catalogue)
+        settings = await tutor_settings_of(session, workspace_id, catalog)
         if settings is None:
             raise HTTPException(404, "no such workspace")
         """THE MODEL AND ITS LEVELS ARE THE COURSE'S (`routes/tutor_settings.py`).
         A question may name another model only when the asker may choose one
         -- staff trying models out -- and a level only of those offered."""
         model = (
-            await require_model(session, user, settings, request.model, catalogue)
+            await require_model(session, user, settings, request.model, catalog)
             if is_configured
             else request.model
         )
-    levels = thinking_for(settings, model, catalogue) if model is not None else ()
+    levels = thinking_for(settings, model, catalog) if model is not None else ()
     if is_configured and request.thinking is not None and request.thinking not in levels:
         raise HTTPException(
             422,
@@ -138,7 +138,7 @@ async def ask(
             ),
         )
     thinking = (
-        level_for(settings, model, request.thinking, catalogue)
+        level_for(settings, model, request.thinking, catalog)
         if is_configured and model is not None
         else request.thinking
     )

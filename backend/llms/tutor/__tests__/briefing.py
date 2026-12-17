@@ -7,7 +7,7 @@
 - how to teach: the course's TUTOR.md or the default, then the activity's
   TUTOR.md or its description, then where it is asked and who asks.
 
-A stand-in catalogue of models (`_Catalogue`) keeps model names and levels
+A stand-in catalog of models (`_Catalog`) keeps model names and levels
 the test's own. Every name and text here is made up for the test.
 """
 
@@ -32,7 +32,7 @@ from wsfs import main as wsfs
 from wsfs.backend import get_backend
 
 
-class _Catalogue:
+class _Catalog:
     """Two models: `plain`, the default, with every level, and `deep`, with
     only two."""
 
@@ -46,7 +46,7 @@ class _Catalogue:
         return {"plain": "medium", "deep": "high"}.get(model or self.model)
 
 
-CATALOGUE = _Catalogue()
+CATALOG = _Catalog()
 READS = ["list_files", "read_file", "search_files", "file_history", "read_run_output", "show_lines"]
 
 
@@ -64,7 +64,7 @@ async def _set(session: TestSession, here: _Here, course: TutorConfig | None = N
 
 
 async def _settings(session: TestSession, workspace: Workspace) -> TutorSettings:
-    return await tutor_settings(session, workspace, CATALOGUE)
+    return await tutor_settings(session, workspace, CATALOG)
 
 
 async def _briefed(session: TestSession, here: _Here, asker=None, workspace: Workspace | None = None, **shown):
@@ -102,20 +102,20 @@ def test_a_later_setting_holds_over_an_earlier_and_unset_falls_through():
 
 
 def test_levels_offered_are_those_configured_that_the_model_has():
-    assert offered_levels("deep", ["off", "high"], CATALOGUE) == ("high",)
+    assert offered_levels("deep", ["off", "high"], CATALOG) == ("high",)
     # None of them is one of its own: every level it has, rather than none.
-    assert offered_levels("deep", ["off"], CATALOGUE) == ("low", "high")
-    assert offered_levels("plain", [], CATALOGUE) == ("off", "low", "medium", "high")
+    assert offered_levels("deep", ["off"], CATALOG) == ("low", "high")
+    assert offered_levels("plain", [], CATALOG) == ("off", "low", "medium", "high")
 
 
 def test_a_question_naming_no_level_gets_the_models_own_or_the_nearest_offered():
     def settings(*levels: str) -> TutorSettings:
         return TutorSettings(True, "offer", True, True, "plain", levels, None, None)
 
-    assert level_for(settings("off", "low", "medium", "high"), "plain", None, CATALOGUE) == "medium"
-    assert level_for(settings("off", "high"), "plain", None, CATALOGUE) == "high"
-    assert level_for(settings("off", "low"), "plain", None, CATALOGUE) == "low"
-    assert level_for(settings("off", "high"), "plain", "off", CATALOGUE) == "off"
+    assert level_for(settings("off", "low", "medium", "high"), "plain", None, CATALOG) == "medium"
+    assert level_for(settings("off", "high"), "plain", None, CATALOG) == "high"
+    assert level_for(settings("off", "low"), "plain", None, CATALOG) == "low"
+    assert level_for(settings("off", "high"), "plain", "off", CATALOG) == "off"
 
 
 async def test_unset_everywhere_is_the_default(test_session: TestSession):

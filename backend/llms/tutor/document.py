@@ -44,7 +44,7 @@ box, seen, missed, by}]}. `box` is the Leitner box, 1 (still learning) to 5 \
 (knows it); seen/missed count their self-graded study. Cards with a high \
 `missed` or a low box are what they find hard. A card you add needs a fresh \
 short `id` and "by": "tutor", box 1, seen 0, missed 0. Good cards ask one \
-thing, in the student's own terms, and make them recall rather than recognise.
+thing, in the student's own terms, and make them recall rather than recognize.
 - beat (a step sequencer): {title, tempo, length, scale, root, tracks: [{id, \
 name, sound, volume, mute, steps}]}. Drum sounds (kick, snare, hat, clap) \
 have steps of 1/0; melodic sounds (bass, lead, pluck) have a scale degree \

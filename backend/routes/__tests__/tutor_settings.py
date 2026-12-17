@@ -6,7 +6,7 @@
 - staff set a course's settings, and an activity's, and a model the server
   does not offer is refused.
 
-A stand-in catalogue of models keeps the names the test's own.
+A stand-in catalog of models keeps the names the test's own.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from routes.__tests__.filesystems import a_course, someone, tables, work_of
 from utils.base58 import encode_uuid
 
 
-class _Catalogue:
+class _Catalog:
     model = "plain"
     offered = ("plain", "deep")
 
@@ -41,9 +41,9 @@ class _Catalogue:
 
 
 @pytest.fixture
-def catalogue(monkeypatch: pytest.MonkeyPatch) -> _Catalogue:
+def catalog(monkeypatch: pytest.MonkeyPatch) -> _Catalog:
     """The server offering `plain` and `deep`, everywhere settings are read."""
-    one = _Catalogue()
+    one = _Catalog()
     monkeypatch.setattr(tutor_settings, "TUTOR", one)
     monkeypatch.setattr(admin_course, "TUTOR", one)
     monkeypatch.setattr(admin_course_event, "TUTOR", one)
@@ -60,7 +60,7 @@ async def _sitting(session: TestSession):
 
 
 async def test_a_workspace_load_says_how_the_tutor_is_set_up_now(
-    test_session: TestSession, test_client: TestClient, catalogue: _Catalogue
+    test_session: TestSession, test_client: TestClient, catalog: _Catalog
 ):
     course, event, _, students, _, _ = await _sitting(test_session)
     activity = encode_uuid(event.id)
@@ -86,7 +86,7 @@ async def test_a_workspace_load_says_how_the_tutor_is_set_up_now(
 
 
 async def test_a_student_may_not_name_another_model_and_staff_may(
-    test_session: TestSession, test_client: TestClient, catalogue: _Catalogue
+    test_session: TestSession, test_client: TestClient, catalog: _Catalog
 ):
     course, event, student, students, staff, instructors = await _sitting(test_session)
     activity = encode_uuid(event.id)
@@ -131,7 +131,7 @@ async def test_asking_with_another_model_is_refused_for_a_student_before_anythin
 
 
 async def test_staff_set_a_courses_tutor_settings_and_students_may_not(
-    test_session: TestSession, test_client: TestClient, catalogue: _Catalogue
+    test_session: TestSession, test_client: TestClient, catalog: _Catalog
 ):
     course, _, _, students, _, instructors = await _sitting(test_session)
     course_id = encode_uuid(course.id)
@@ -174,7 +174,7 @@ async def test_staff_set_a_courses_tutor_settings_and_students_may_not(
 
 
 async def test_an_activitys_tutor_settings_are_saved_with_its_others_and_checked(
-    test_session: TestSession, test_client: TestClient, catalogue: _Catalogue
+    test_session: TestSession, test_client: TestClient, catalog: _Catalog
 ):
     _, event, _, _, _, instructors = await _sitting(test_session)
     activity = encode_uuid(event.id)

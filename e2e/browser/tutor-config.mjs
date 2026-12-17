@@ -4,7 +4,7 @@
  * tutor up".
  *
  *   1. the platform admin makes a course of this run's own, with an activity
- *      whose starter main.py crashes, and enrols staff and a student
+ *      whose starter main.py crashes, and enrolls staff and a student
  *   2. staff write /course/TUTOR.md ("begin every answer with AHOY"): the
  *      student's tutor does
  *   3. staff write /activity/TUTOR.md ("begin with ONWARD instead"): the

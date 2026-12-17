@@ -40,7 +40,7 @@ from database.models.workspace import Workspace
 from llms.tutor.deployed import TUTOR
 from routes import filesystems, roles
 
-Catalogue = Any
+Catalog = Any
 """Which models there are and which levels each has: `llms/tutor/tutor.ITutor`'s
 `model`, `offered`, `thinking` and `level`. The deployed tutor (`TUTOR`)
 unless a caller -- the tutor's routes, answering with another -- names its
@@ -99,13 +99,13 @@ def merged(*configs: TutorConfig | None) -> TutorConfig:
 
 
 def offered_levels(
-    model: str, configured: Sequence[ThinkingLevel], catalogue: Catalogue = None
+    model: str, configured: Sequence[ThinkingLevel], catalog: Catalog = None
 ) -> tuple[str, ...]:
     """The levels a question may ask `model` for: those configured that it
     has, or every one it has when none is configured or none of those is
     one of its -- a course set to `off` and later pointed at a model with no
     `off` still gets a choice, not none."""
-    levels = tuple((catalogue or TUTOR).thinking(model))
+    levels = tuple((catalog or TUTOR).thinking(model))
     chosen = tuple(level for level in levels if level in configured)
     return chosen or levels
 
@@ -126,10 +126,10 @@ async def event_of(session: AsyncSession, workspace: Workspace) -> UUID | None:
 
 
 async def tutor_settings(
-    session: AsyncSession, workspace: Workspace, catalogue: Catalogue = None
+    session: AsyncSession, workspace: Workspace, catalog: Catalog = None
 ) -> TutorSettings:
     """How the tutor behaves in `workspace`, from the database now."""
-    catalogue = catalogue or TUTOR
+    catalog = catalog or TUTOR
     course_id = await filesystems.course_of(session, workspace)
     event_id = await event_of(session, workspace)
     course_config = None
@@ -139,7 +139,7 @@ async def tutor_settings(
         ).one_or_none()
     event_config = await CourseEvent.Get_Config(session, event_id) if event_id is not None else None
     resolved = merged(DEFAULTS, course_config, None if event_config is None else event_config.tutor)
-    model = resolved.model if resolved.model in catalogue.offered else catalogue.model
+    model = resolved.model if resolved.model in catalog.offered else catalog.model
     """A model the server no longer offers is the server's own, rather than
     every question refused over a setting nobody is looking at."""
     assert resolved.changes is not None and resolved.notes is not None and resolved.runs_code is not None
@@ -149,18 +149,18 @@ async def tutor_settings(
         notes=resolved.notes,
         runs_code=resolved.runs_code,
         model=model,
-        thinking=offered_levels(model, resolved.thinking, catalogue),
+        thinking=offered_levels(model, resolved.thinking, catalog),
         course_id=course_id,
         course_event_id=event_id,
     )
 
 
 async def tutor_settings_of(
-    session: AsyncSession, workspace_id: UUID, catalogue: Catalogue = None
+    session: AsyncSession, workspace_id: UUID, catalog: Catalog = None
 ) -> TutorSettings | None:
     """`tutor_settings` for a workspace by its id; None if there is none."""
     workspace = await session.get(Workspace, workspace_id)
-    return None if workspace is None else await tutor_settings(session, workspace, catalogue)
+    return None if workspace is None else await tutor_settings(session, workspace, catalog)
 
 
 async def may_choose_model(session: AsyncSession, user_id: UUID, settings: TutorSettings) -> bool:
@@ -180,7 +180,7 @@ async def require_model(
     user_id: UUID,
     settings: TutorSettings,
     model: str | None,
-    catalogue: Catalogue = None,
+    catalog: Catalog = None,
 ) -> str:
     """The model to answer with: the configured one, or `model` when it is
     offered and this person may choose it. Refused rather than swapped: 422
@@ -189,7 +189,7 @@ async def require_model(
     answer from something other than what they think."""
     if model is None or model == settings.model:
         return settings.model
-    offered = (catalogue or TUTOR).offered
+    offered = (catalog or TUTOR).offered
     if model not in offered:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -203,11 +203,11 @@ async def require_model(
     return model
 
 
-def thinking_for(settings: TutorSettings, model: str, catalogue: Catalogue = None) -> tuple[str, ...]:
+def thinking_for(settings: TutorSettings, model: str, catalog: Catalog = None) -> tuple[str, ...]:
     """The levels a question may ask `model` for here: the configured ones
     when it is the configured model, or every level it has when somebody
     allowed to chose another."""
-    return settings.thinking if model == settings.model else tuple((catalogue or TUTOR).thinking(model))
+    return settings.thinking if model == settings.model else tuple((catalog or TUTOR).thinking(model))
 
 
 LEVELS = ("off", "low", "medium", "high")
@@ -215,7 +215,7 @@ LEVELS = ("off", "low", "medium", "high")
 
 
 def level_for(
-    settings: TutorSettings, model: str, asked: str | None, catalogue: Catalogue = None
+    settings: TutorSettings, model: str, asked: str | None, catalog: Catalog = None
 ) -> str | None:
     """The level a question is answered at: the one it asked for -- already
     checked to be offered -- or, for one that asked none, the model's own
@@ -224,10 +224,10 @@ def level_for(
     default that is no level (`default`)."""
     if asked is not None:
         return asked
-    catalogue = catalogue or TUTOR
-    levels = thinking_for(settings, model, catalogue)
-    own = catalogue.level(model)
-    if not levels or tuple(levels) == tuple(catalogue.thinking(model)) or own in levels:
+    catalog = catalog or TUTOR
+    levels = thinking_for(settings, model, catalog)
+    own = catalog.level(model)
+    if not levels or tuple(levels) == tuple(catalog.thinking(model)) or own in levels:
         return own
     if own not in LEVELS:
         return levels[0]

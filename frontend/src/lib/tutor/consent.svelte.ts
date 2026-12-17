@@ -49,7 +49,7 @@ class Consent {
    * What the activity allows, as the server sent it with the workspace.
    *
    * `offer_or_apply` until told otherwise, which is the server's own default
-   * (`DEFAULTS`): a page that never says keeps the behaviour it always had.
+   * (`DEFAULTS`): a page that never says keeps the behavior it always had.
    */
   changes = $state<Changes>("offer_or_apply");
 
