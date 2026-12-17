@@ -10,8 +10,11 @@
  *      Asked "why does my program crash?", the tutor says why and changes
  *      nothing. (It may answer from the run's traceback alone, which shows
  *      the helper's failing line; Gemini reads the helper anyway, GPT and
- *      Kimi often don't.)
- *   2. asked "can you fix it?", it offers a change as a card -- and nothing
+ *      Kimi often don't.) Or, when the course carries the errors skill
+ *      `filesystems.mjs` writes ("ask what they expected first"), it asks
+ *      what they expected of the empty list, as the course told it to.
+ *   2. asked "can you fix it?" (once the student has said what they
+ *      expected, when it asked), it offers a change as a card -- and nothing
  *      in the workspace changes until the student clicks. (It may write the
  *      change from the traceback too: the edit tool checks its text is in
  *      the file, and the traceback shows the line.)
@@ -69,7 +72,13 @@ try {
   console.log("\nasked why it crashes, the tutor says why");
   const told = await ask(a, "Why does my program crash?");
   const read = a.locator('[data-region="tool-read"][data-tool="read_file"], [data-region="tool-read"][data-tool="search_files"]');
-  check(/zero|empty|len\(/i.test(told), "it says what is wrong: the list is empty, so it divides by zero", told.slice(0, 300));
+  const explains = /zero|empty|len\(/i.test(told);
+  const asksFirst = /expect/i.test(told) && /average|marks|empty|no numbers|nothing in/i.test(told);
+  check(
+    explains || asksFirst,
+    "it says what is wrong (the list is empty, so it divides by zero), or asks what they expected of it, as the course's errors skill says",
+    told.slice(0, 300),
+  );
   check(
     (await stored(MAIN)) === before[MAIN] && (await stored(LIB)) === before[LIB],
     "and changes nothing",
@@ -77,13 +86,13 @@ try {
 
   // ── 2 ───────────────────────────────────────────────────────────────────
   console.log("\nasked to fix it, the tutor offers a change as a card");
-  await ask(a, "Can you fix it?");
+  // A tutor that asked what they expected waits for the answer, as a teacher would.
+  if (!explains) await ask(a, "I expected it to say there are no marks yet, not crash.");
+  const fixing = await ask(a, "Can you fix it?");
   const card = a.locator('[data-region="tool-proposal"][data-state="offered"]').first();
-  check(
-    await until(a, async () => (await card.count()) > 0, 120_000),
-    "a card offers a change, with Apply and Dismiss",
-    JSON.stringify(await toolsShown()),
-  );
+  const offered = await until(a, async () => (await card.count()) > 0, 120_000);
+  check(offered, "a card offers a change, with Apply and Dismiss", `${JSON.stringify(await toolsShown())} ${fixing.slice(0, 300)}`);
+  if (!offered) throw new Error("no card to apply: the steps after this one need it");
   const path = (await card.getAttribute("data-path")) ?? "";
   const name = path.split("/").pop() ?? "";
   console.log(`  the card changes ${path}: ${(await card.locator('[data-region="proposal-diff"]').innerText()).trim()}`);

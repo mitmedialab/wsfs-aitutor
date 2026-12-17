@@ -374,8 +374,10 @@ node e2e/browser/tutor-documents.mjs
 `browser/tutor-code.mjs` is the tutor reading and fixing code, for real -- a
 real model through the real chat. `main.py` calls a helper in another file
 that divides by zero on an empty list, and has been run. Asked "why does my
-program crash?", it says why and changes nothing. Asked "can you fix it?", a
-card offers the change, and nothing changes until it is clicked. (Both may be
+program crash?", it says why and changes nothing -- or, when the course
+carries the errors skill `filesystems.mjs` writes, asks first what they
+expected, and the test student answers. Asked "can you fix it?", a card
+offers the change, and nothing changes until it is clicked. (Both may be
 answered from the traceback alone, which shows the failing line.) Apply
 changes the file on the server, and one Ctrl-Z in the editor puts it back.
 Last, asked what a third file defines -- one nothing opens, imports or
