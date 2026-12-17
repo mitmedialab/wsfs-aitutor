@@ -23,6 +23,7 @@ import secrets
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
+    Callable,
     Mapping,
     Sequence,
 )
@@ -58,7 +59,7 @@ from routes.dependencies import (
 
 from . import history as history_of
 from . import records
-from .minted import minted_at
+from .minted import mint, minted_at
 from . import clone as cloning
 from . import place as placing
 from . import reconstruct, refusals, service
@@ -69,6 +70,7 @@ from .contract import (
     Acknowledged,
     Clearing,
     Create,
+    Delete,
     Executed,
     Executions,
     History,
@@ -83,6 +85,7 @@ from .contract import (
     Rejection,
     RoomStanding,
     RoomStored,
+    Seen,
     SnapshotEntry,
     SnapshotTaken,
     StrandedDrafts,
@@ -800,6 +803,125 @@ async def place(
     if warm:
         await warmed(backend, placed.files)
     return placed
+
+
+async def revise(
+    *,
+    workspace: UUID,
+    path: str,
+    revised: Callable[[str | None], str],
+    user: UUID,
+    warm: bool = True,
+) -> Placed:
+    """Write a file with what `revised` makes of its current text: None when
+    nothing is there (or bytes, or a folder), which it may refuse by raising.
+
+    `place` with the read inside, and that is the point. Reading a file and
+    then placing its edited text is two steps another writer can come between,
+    and the second step would write over them; here the read and the write
+    are one unit of work in the workspace's controller, which serializes the
+    workspace's writes, so an edit always edits what it read. An exception
+    from `revised` writes nothing and is raised from here.
+
+    In-process only, like `place`'s overwrite: it presents no token a client
+    saw. `user` is who this is done on behalf of, and nothing checks them.
+    Raises `place.Unusable` for a path that is not one.
+    """
+    backend = get_backend()
+    wanted = placing.segments(path)
+    async with serving(backend, workspace) as controller:
+        placed = await controller.submit(
+            lambda: revise_within(backend, controller, user, wanted, revised)
+        )
+    if warm:
+        await warmed(backend, placed.files)
+    return placed
+
+
+async def revise_within(
+    backend: Backend,
+    controller: WorkspaceController,
+    user_id: UUID,
+    wanted: placing.Segments,
+    revised: Callable[[str | None], str],
+) -> tuple[Placed, list[Emitted]]:
+    async with submitting(backend, controller, user_id) as submission:
+        held = placing.held_paths(
+            await backend.schema.tree.nodes(submission.session, controller.workspace_id)
+        )
+        node = held.get(wanted)
+        now = (
+            None
+            if node is None or node.is_folder
+            else await placing.text_of(backend.schema, submission.session, node)
+        )
+        text = revised(now)
+        placed, events = await placing.placed_into(submission, {wanted: text})
+        await submission.session.commit()
+        return placed, events
+
+
+async def remove(*, workspace: UUID, path: str, user: UUID) -> str | None:
+    """Delete the file, or the folder and everything in it, at this path.
+
+    In-process only, like `place`'s `prune`, and for the same reason: it
+    presents the tokens it read rather than ones a client saw, so it is "delete
+    whatever is there now" -- a thing a host may mean on somebody's behalf
+    (the tutor tidying its own notes) and a browser may not.
+
+    Answers None once it is gone, or why not: nothing at that path, or the
+    workspace refusing a delete. Raises `place.Unusable` for a path that is
+    not one. `user` is who this is done on behalf of, and nothing checks them.
+    """
+    backend = get_backend()
+    wanted = placing.segments(path)
+    async with serving(backend, workspace) as controller:
+        return await controller.submit(
+            lambda: remove_within(backend, controller, user, wanted)
+        )
+
+
+async def remove_within(
+    backend: Backend,
+    controller: WorkspaceController,
+    user_id: UUID,
+    wanted: placing.Segments,
+) -> tuple[str | None, list[Emitted]]:
+    """ONE database transaction: the subtree deepest first, as `prune`
+    deletes, so no folder is tombstoned with its contents still live."""
+    async with submitting(backend, controller, user_id) as submission:
+        held = placing.held_paths(
+            await backend.schema.tree.nodes(submission.session, controller.workspace_id)
+        )
+        doomed = sorted(
+            (path for path in held if path[: len(wanted)] == wanted),
+            key=len,
+            reverse=True,
+        )
+        if not doomed:
+            return f"nothing is at {placing.joined(wanted)}", []
+        events: list[Emitted] = []
+        for path in doomed:
+            node = held[path]
+            outcome = await service.adjudicate(
+                submission,
+                Delete(
+                    transaction=mint(),
+                    id=node.id,
+                    seen=Seen(
+                        name_version=node.name_version,
+                        parent_version=node.parent_version,
+                        deleted_version=node.deleted_version,
+                        content_version=node.content_version,
+                    ),
+                ),
+            )
+            if isinstance(outcome.response, Rejected):
+                await submission.session.rollback()
+                return outcome.response.reason, []
+            events.extend(outcome.events)
+        await submission.session.commit()
+        return None, events
 
 
 @router.post(

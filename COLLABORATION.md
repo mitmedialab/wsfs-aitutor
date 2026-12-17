@@ -190,15 +190,18 @@ it. The browser connects to it directly on `http://localhost:8002`. Set
    (`ys://<key>@y-sweet:8080`), while browsers use the public one.
 
 Only the backend holds the server key. A browser gets a client token for one
-room, and only if it is subscribed to the workspace that file belongs to (see
-`backend/routes/collaboration.py`).
+room, and only if its person may open the workspace that file belongs to
+(see `backend/routes/collaboration.py` and [FILESYSTEMS.md](FILESYSTEMS.md)).
+Somebody who may only read it gets a `read-only` token. The backend also
+refuses them the room's stored text and updates.
 
 ## `liveblocks`: hosted
 
 [Liveblocks](https://liveblocks.io) hosts the rooms. Set
 `COLLABORATION=liveblocks` and `LIVEBLOCKS_SECRET_KEY` (a secret key, `sk_...`,
 from the Liveblocks dashboard). The backend issues each browser an access token for
-one room, with the same rule about who may have one.
+one room, with the same rule about who may have one. A reader's token has
+`room:read` and presence, and no write.
 
 ## In the browser, whatever the service
 

@@ -11,6 +11,8 @@ The rows these routes write (`chat_*`) are this package's own, in `models.py`.
 
 from __future__ import annotations
 
+from dataclasses import replace as dataclass_replace
+
 import base64
 import functools
 from collections.abc import AsyncIterator, Sequence
@@ -28,7 +30,7 @@ from routes.tutor_availability import unavailable_for
 from wsfs.backend import Backend, backend_dependency
 from wsfs.main import referenced_by, sent
 
-from . import board_tutor, code_tutor, document_tutor
+from . import board_tutor, code_tutor, document_tutor, mounts
 from . import tutor as tutoring
 from .contract import (
     Answering,
@@ -234,6 +236,8 @@ async def ask(
     person asking -- and check that person may still read it each time.
     ONE TOOL LIST PER KIND OF QUESTION, the same every time, so a provider
     can serve the prompt's start from its cache."""
+    async with backend.database.session() as session:
+        mounted = await mounts.mounts_for(session, user, workspace_id)
     looking = code_tutor.Looking(
         backend=backend,
         workspace_id=workspace_id,
@@ -241,8 +245,18 @@ async def ask(
         snapshot=request.snapshot,
         authorize=authorize_workspace_access,
         asked=now(),
+        mounted=mounted,
     )
-    reads = code_tutor.server_tools(looking)
+    """AND ITS OTHER FOLDERS (`mounts.py`): the course's and the activity's
+    own files, and the tutor's own `/tutor` and `/memory` for the person
+    asking, read with the same tools and written with `write_file` and
+    `edit_file`. Listed after the question, so everything before it stays the
+    same from one question to the next."""
+    desk = mounts.Desk(looking=looking, mounts=mounted, asker=user)
+    reads = {**code_tutor.server_tools(looking), **mounts.server_tools(desk)}
+    prepared = {"run_file": desk.prepare_run}
+    if mounted:
+        said = await _with_folders(said, looking, mounted)
 
     async def pictures(digests: Sequence[str]) -> list[dict[str, Any]]:
         return await _pictures(backend, workspace_id, digests)
@@ -254,18 +268,18 @@ async def ask(
         too. See `board_tutor.py`. Everything above -- the question row, the
         prompt, the recording -- is the same as for any question."""
         said = _with_workspace(await _with_board(backend, said, request.board, workspace_id))
-        tools = [*board_tutor.TOOLS, *code_tutor.TOOLS]
+        tools = [*board_tutor.TOOLS, *code_tutor.TOOLS, *mounts.TOOLS]
         server = {"show_graph": board_tutor.shown_graph, **reads}
     elif request.document is not None:
         """A STRUCTURED DOCUMENT IS OPEN: the tutor sees its text, its
         description and a picture, and may edit it. See `document_tutor.py`.
         Its tools are carried out in the browser."""
         said = _with_workspace(await _with_document(backend, said, request.document, workspace_id))
-        tools = [*document_tutor.TOOLS, *code_tutor.TOOLS]
+        tools = [*document_tutor.TOOLS, *code_tutor.TOOLS, *mounts.TOOLS]
         server = dict(reads)
     else:
         said = _with_workspace(said)
-        tools = list(code_tutor.TOOLS)
+        tools = [*code_tutor.TOOLS, *mounts.TOOLS]
         server = dict(reads)
 
     return Asked(
@@ -278,8 +292,33 @@ async def ask(
             tools,
             server,
             pictures,
+            prepared,
         ),
     )
+
+
+async def _with_folders(
+    said: list[tutoring.Said], looking: code_tutor.Looking, mounted: list[mounts.Mount]
+) -> list[tutoring.Said]:
+    """The prompt, with the tutor's other folders: what they are for
+    (`mounts.FOLDERS_SYSTEM`) after the system prompts, and what is in them
+    after the question.
+
+    THE LISTING GOES WITH THE QUESTION, not among the system prompts, so
+    everything before the question stays the same from one question to the
+    next and a provider can serve it from its cache. It is not stored with
+    the question: a later question carries its own, as it carries the files
+    on screen."""
+    systems = [one for one in said if one.role == "system"]
+    rest = [one for one in said if one.role != "system"]
+    asked = rest[-1]
+    listed = await mounts.listing(looking, mounted)
+    return [
+        *systems,
+        tutoring.Said(role="system", text=mounts.FOLDERS_SYSTEM),
+        *rest[:-1],
+        dataclass_replace(asked, text=f"{asked.text}\n\n{listed}"),
+    ]
 
 
 def _with_workspace(said: list[tutoring.Said]) -> list[tutoring.Said]:

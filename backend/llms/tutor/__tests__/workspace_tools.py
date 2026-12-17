@@ -24,8 +24,9 @@ from database.models.user import User
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
 from llms.providers.base import ToolCall
-from llms.tutor import code_tutor
+from llms.tutor import code_tutor, mounts
 from llms.tutor import models as tutor_models
+from routes.__tests__.filesystems import tables as filesystem_tables
 from routes.dependencies import authorize_workspace_access
 from wsfs import models as wsfs
 from wsfs.backend import get_backend
@@ -104,6 +105,7 @@ async def _student(
     session: TestSession, client: TestClient, student: TestStudent, header: tuple[str, str], workspace: TestWorkspace
 ) -> _Client:
     await create_tables_for_models(session, WorkspaceSubscription, *wsfs.TABLES, *tutor_models.TABLES)
+    await filesystem_tables(session)  # a question looks for the course's folders (`mounts.py`)
     await WorkspaceSubscription(user_id=student.id, workspace_id=workspace.id).create(session)
     return _Client(client, header, workspace.id)
 
@@ -476,7 +478,9 @@ async def test_a_plain_question_is_offered_the_workspace_tools_and_reads_the_sna
 
     assert "It divides by zero" in heard.text
     offered, first = tutor.rounds[0]
-    assert offered == [tool.name for tool in code_tutor.TOOLS]
+    # And the folders' tools, offered with every question so the list never
+    # changes (`mounts.py`).
+    assert offered == [tool.name for tool in [*code_tutor.TOOLS, *mounts.TOOLS]]
     assert {"role": "system", "content": code_tutor.WORKSPACE_SYSTEM} in first
     _, second = tutor.rounds[1]
     result = second[-1]

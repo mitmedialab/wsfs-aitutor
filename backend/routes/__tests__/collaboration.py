@@ -83,10 +83,15 @@ async def test_a_reset_forgets_every_room_and_starts_a_new_generation(
     await test_session.commit()
     asking = [test_student_header]
     before = (await test_client.get("/collaboration/token", headers=asking)).json()["generation"]
+    # Every room, this test's and any others a test before it settled in
+    # the database they all share.
+    rooms = len((await test_session.exec(select(wsfs.Room))).all())
+    locals_ = len((await test_session.exec(select(wsfs.LocalRoom))).all())
+    assert rooms >= 1 and locals_ >= 1
 
     fresh, forgotten, local = await generation.reset(test_session)
 
-    assert (forgotten, local) == (1, 1)
+    assert (forgotten, local) == (rooms, locals_)
     assert (await test_session.exec(select(wsfs.Room))).all() == []
     assert (await test_session.exec(select(wsfs.LocalRoom))).all() == []
     after = (await test_client.get("/collaboration/token", headers=asking)).json()["generation"]

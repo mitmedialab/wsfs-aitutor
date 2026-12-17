@@ -1124,6 +1124,7 @@ class Tutoring:
         tools: Sequence[Any],
         server: Mapping[str, ServerTool],
         pictures: Callable[[Sequence[str]], Awaitable[list[dict[str, Any]]]],
+        prepared: Mapping[str, Preparing] | None = None,
     ) -> str:
         """`start`, for a tutor that may use tools. See `board_tutor.py` and
         `code_tutor.py`.
@@ -1131,11 +1132,13 @@ class Tutoring:
         `server` does the tools that need nothing from the browser; every
         other call goes to the browser in the answer stream and waits for its
         result. `pictures` turns the sha256s a result names into image parts
-        the model can see.
+        the model can see. `prepared` fills in a browser call's input with
+        what only the server has, or answers it without the browser: see
+        `Preparing`.
         """
         return self._launch(
             lambda generation: self._converse(
-                generation, said, record, model, thinking, tools, server, pictures
+                generation, said, record, model, thinking, tools, server, pictures, prepared or {}
             )
         )
 
@@ -1149,6 +1152,7 @@ class Tutoring:
         tools: Sequence[Any],
         server: Mapping[str, ServerTool],
         pictures: Callable[[Sequence[str]], Awaitable[list[dict[str, Any]]]],
+        prepared: Mapping[str, Preparing],
     ) -> None:
         tutor = cast(Any, self._tutor)
         answered = model or tutor.model
@@ -1191,17 +1195,22 @@ class Tutoring:
                 messages.append(turn or {"role": "assistant", "content": text})
                 for call in calls:
                     on_server = call.name in server
+                    sent, answered_here = call.input, None
+                    if not on_server and call.name in prepared:
+                        sent, answered_here = await _prepared(prepared[call.name], call.input)
                     await generation.event(
                         {
                             "type": "tool",
                             "id": call.id,
                             "name": call.name,
-                            "input": call.input,
-                            "client": not on_server,
+                            "input": sent,
+                            "client": not on_server and answered_here is None,
                         }
                     )
                     if on_server:
                         result = await _carried_out(server[call.name], call.input)
+                    elif answered_here is not None:
+                        result = answered_here
                     else:
                         try:
                             result = await asyncio.wait_for(
@@ -1409,6 +1418,34 @@ generous for looking and still stops a tutor reading the same file in a loop.
 
 
 ServerTool = Callable[[dict[str, Any]], "dict[str, Any] | Awaitable[dict[str, Any]]"]
+
+Preparing = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
+"""What the server adds to a browser tool's call before the browser gets it.
+
+Given the model's input, it answers `{"input": ...}`, what the browser is
+sent instead -- the files a run needs, say, which the model never names and
+the browser may not be able to read -- or `{"result": ...}`, the tool's
+result without asking the browser at all (a run with nothing to run). The
+model's own input is what is recorded either way: what is sent is the
+server's business, and can be large."""
+
+
+async def _prepared(
+    preparing: Preparing, given: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """What to send the browser, and the result if there is no need to: a
+    preparation that raises answers the call as failed, as a server tool's
+    does."""
+    try:
+        done = await preparing(given)
+    except Exception as reason:  # noqa: BLE001 -- told to the model, which carries on
+        return given, {
+            "ok": False,
+            "text": f"That tool failed: {reason or reason.__class__.__name__}. Carry on without it.",
+        }
+    if "result" in done:
+        return given, done["result"]
+    return done.get("input", given), None
 """A tool carried out on the server: given the call's input, its result
 (`{ok, text, images, data}`), at once or awaited.
 
