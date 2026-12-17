@@ -381,9 +381,9 @@ async def set_workspace_config(
     """Replace an activity's settings, and answer them as stored. 404 if
     there is no such activity; 500 if what reads back is not what was sent.
 
-    Turning `guest_links` off revokes every guest link in the activity, so
-    turning it on again later brings none of them back
-    (`routes/workspace/guest_links.revoke_in_activity`)."""
+    Turning `guest_links` off revokes every guest link in the activity, in
+    the same transaction, so turning it on again later brings none of them
+    back (`routes/workspace/guest_links.revoke_in_activity`)."""
     course_event_id = decode_uuid(request.course_event_id)
     await roles.require_event(db_session, user_id, course_event_id)
     result = (
@@ -398,9 +398,9 @@ async def set_workspace_config(
         result.workspace_config is not None and result.workspace_config.guest_links
     )
     result.workspace_config = request.config
-    await db_session.commit()
     if guest_links_before and not request.config.guest_links:
         await guest_links.revoke_in_activity(db_session, course_event_id)
+    await db_session.commit()
 
     updated = (
         await db_session.exec(

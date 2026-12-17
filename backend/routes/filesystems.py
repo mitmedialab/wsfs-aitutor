@@ -13,7 +13,7 @@ WHO MAY DO WHAT, by kind (`access`):
 
 | kind | writes | reads |
 | --- | --- | --- |
-| `work` | its owner, and whoever joined it, while they may open its activity; a guest, while the activity allows guest links | joined, when the owner made it read-only for others |
+| `work` | its owner, and whoever joined it, while they may open its activity; a guest, while the activity allows guest links and the owner may open it | joined, when the owner made it read-only for others |
 | `course` | course staff | everyone enrolled in the course |
 | `activity` | course staff | everyone who may open the activity |
 | `tutor` | course staff; the tutor, for its person | the person it is for, while enrolled in the course |
@@ -32,8 +32,9 @@ has opened. So somebody taken out of the course, or blocked from the activity,
 loses the workspace from the next request, its owner included. The one
 exception is a subscription made by opening a GUEST LINK (`by_guest_link`):
 the link was the permission, so it needs no enrolment, only that the activity
-still allows guest links. Revoking the link deletes those subscriptions
-(`routes/workspace/guest_links.py`).
+still allows guest links and that the workspace's owner may still be in it
+-- a link lends its owner's standing, and ends with it. Revoking the link
+deletes those subscriptions (`routes/workspace/guest_links.py`).
 
 EVERYBODY READS WHAT THEIR TUTOR READS. A person can get their tutor to
 repeat anything it can read, so hiding a file from the person while showing
@@ -105,7 +106,11 @@ async def access_to(session: AsyncSession, user_id: ID, workspace: Workspace) ->
             return None
         _, by_guest_link = subscription
         if by_guest_link:
+            # The link lends the owner's standing: it ends with theirs.
+            assert workspace.user_id is not None
             if not await guest_links_allowed(session, workspace.course_event_id):
+                return None
+            if not await may_open_work(session, workspace.user_id, workspace.course_event_id):
                 return None
         elif not await may_open_work(session, user_id, workspace.course_event_id):
             return None

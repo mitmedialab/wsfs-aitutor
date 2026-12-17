@@ -123,10 +123,14 @@ class GuestLinkLanding(BaseModel):
     """Whether opening it made a new guest, now signed in on this browser."""
 
 
-async def _owned(session: AsyncSession, user_id: ID, workspace_id: str, *, lock: bool = False) -> Workspace:
-    """The caller's own `work` workspace, which they may still be in. 404 for
-    none; 400 for another kind; 403 for somebody else's, or one whose course
-    no longer lets its owner in."""
+async def _owned(
+    session: AsyncSession, user_id: ID, workspace_id: str, *, lock: bool = False, in_it: bool = True
+) -> Workspace:
+    """The caller's own `work` workspace, which (with `in_it`) they may still
+    be in. 404 for none; 400 for another kind; 403 for somebody else's, or
+    one whose course no longer lets its owner in. Without `in_it`, owning it
+    is enough: an owner taken out of the course may still turn off the link
+    they made."""
     query = select(Workspace).where(Workspace.id == decode_uuid(workspace_id))
     workspace = (await session.exec(query.with_for_update() if lock else query)).one_or_none()
     if workspace is None:
@@ -136,7 +140,9 @@ async def _owned(session: AsyncSession, user_id: ID, workspace_id: str, *, lock:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"A {workspace.kind} workspace is opened by course role, not shared or joined.",
         )
-    if workspace.user_id != user_id or await filesystems.access_to(session, user_id, workspace) is None:
+    if workspace.user_id != user_id or (
+        in_it and await filesystems.access_to(session, user_id, workspace) is None
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only this workspace's owner may manage its guest link.",
@@ -201,15 +207,17 @@ async def revoke_guest_link(
     workspace_id: str, db_session: DBSessionDependency, user_id: UserIDDependency
 ) -> None:
     """End this workspace's guest link, and the access of everybody who came
-    in by one. Harmless when there is none. Its owner only (403)."""
-    workspace = await _owned(db_session, user_id, workspace_id)
+    in by one. Harmless when there is none. Its owner only (403), whether or
+    not they may still be in it."""
+    workspace = await _owned(db_session, user_id, workspace_id, in_it=False)
     await revoke(db_session, [workspace.id])
+    await db_session.commit()
 
 
 async def revoke(session: AsyncSession, workspace_ids: list[ID]) -> None:
     """End these workspaces' guest links: forget the links, delete every
     subscription one made, and end the sessions of guests left in no
-    workspace at all. Commits."""
+    workspace at all. The caller commits, with whatever else goes with it."""
     if not workspace_ids:
         return
     # Taken in turn with a redemption, which holds the same rows.
@@ -240,12 +248,11 @@ async def revoke(session: AsyncSession, workspace_ids: list[ID]) -> None:
             .where(~remaining_subscription.exists())
             .values(refresh_token_version=User.refresh_token_version + 1)
         )
-    await session.commit()
 
 
 async def revoke_in_activity(session: AsyncSession, course_event_id: ID) -> None:
     """`revoke` every guest link in an activity: what turning its switch
-    off does. Commits."""
+    off does. The caller commits."""
     workspace_ids = (
         await session.exec(
             select(Workspace.id)

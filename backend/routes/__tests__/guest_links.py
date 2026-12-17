@@ -13,19 +13,29 @@
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import re
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi import status
+from jose import jwt
 from fastapi.routing import APIRoute, RouteContext, iter_route_contexts
 from sqlmodel import select
 
 from conftest import TestClient, TestSession
 from database.models.course import Course
 from database.models.course_enrollment import CourseEnrollment
-from database.models.course_event import CourseEvent, CourseEventSlug, WorkspaceConfig
+from database.models.course_event import (
+    CourseEvent,
+    CourseEventSlug,
+    CourseEventUserAccessBlock,
+    WorkspaceConfig,
+)
 from database.models.file_system import StarterFile, StarterFileMetaData
 from database.models.user import User
 from database.models.workspace import Workspace
@@ -38,6 +48,8 @@ from routes.__tests__.filesystems import created, someone, tables, work_of
 from routes.auth import create_access_token, get_refresh_token, refresh_token_cookie_key
 from routes.workspace import guest_links
 from utils.base58 import decode_uuid, encode_uuid
+from wsfs import backend as wsfs_backend
+from wsfs import main as wsfs_main
 
 ZOOM = {"ZOOM_VIDEO_SDK_KEY": "test-sdk-key", "ZOOM_VIDEO_SDK_SECRET": "test-sdk-secret-not-a-real-one"}
 """Made up: nothing is sent to Zoom."""
@@ -340,6 +352,208 @@ async def test_the_switch_holds_from_the_next_request(browser: TestClient, test_
     assert (await redeem(browser, secret)).status_code == status.HTTP_403_FORBIDDEN
 
 
+@pytest.mark.parametrize("lost_by", ["unenrolled", "blocked"])
+async def test_a_guest_link_ends_with_its_owners_standing(
+    browser: TestClient, test_session: TestSession, lost_by: str
+):
+    """The link lends the owner's place in the course: when the owner may no
+    longer be in their work, nobody who came by their link may either. The
+    owner may still turn the link off."""
+    sitting = await a_session(test_session)
+    secret = await made(browser, sitting.owners, sitting.work)
+    guest_id, _, guest = await a_guest(browser, secret)
+    visitor, visitors = await someone(test_session)
+    assert (await redeem(browser, secret, visitors)).status_code == status.HTTP_200_OK
+
+    if lost_by == "unenrolled":
+        enrolment = (
+            await test_session.exec(
+                select(CourseEnrollment).where(CourseEnrollment.user_id == sitting.owner.id)
+            )
+        ).one()
+        await test_session.delete(enrolment)
+        await test_session.commit()
+    else:
+        await CourseEventUserAccessBlock(course_event_id=sitting.event.id, user_id=sitting.owner.id).create(
+            test_session
+        )
+
+    assert await access(test_session, sitting.owner.id, sitting.work) is None
+    assert await access(test_session, guest_id, sitting.work) is None
+    assert await access(test_session, visitor.id, sitting.work) is None
+    at = f"/wsfs/workspaces/{sitting.work.id}"
+    assert (await browser.post(f"{at}/initialize", headers=guest, json={"outbox": []})).status_code == 403
+    assert (await redeem(browser, secret)).status_code == status.HTTP_403_FORBIDDEN
+
+    revoked = await browser.delete(
+        "/workspace/guest-link", headers=sitting.owners, params={"workspace_id": encode_uuid(sitting.work.id)}
+    )
+    assert revoked.status_code == status.HTTP_204_NO_CONTENT, revoked.text
+    assert set(await subscriptions(test_session, sitting.work)) == {sitting.owner.id}
+    assert (await redeem(browser, secret)).status_code == status.HTTP_404_NOT_FOUND
+
+
+async def test_ending_or_replacing_a_guest_link_moves_the_call(
+    browser: TestClient, test_session: TestSession, monkeypatch: pytest.MonkeyPatch
+):
+    """A signature names its session, so one kept after the link is gone
+    names a session nobody else is in; and a guest's lasts the least Zoom
+    allows."""
+    for name, value in ZOOM.items():
+        monkeypatch.setenv(name, value)
+    sitting = await a_session(test_session)
+    workspace = {"workspace": encode_uuid(sitting.work.id)}
+
+    async def call(header) -> dict[str, Any]:
+        response = await browser.get("/call/token", headers=header, params=workspace)
+        assert response.status_code == status.HTTP_200_OK, response.text
+        body = response.json()
+        claims = jwt.decode(body["signature"], ZOOM["ZOOM_VIDEO_SDK_SECRET"], algorithms=["HS256"])
+        assert claims["tpc"] == body["topic"]
+        return {"topic": body["topic"], "lifetime": claims["exp"] - claims["iat"]}
+
+    first = await made(browser, sitting.owners, sitting.work)
+    _, _, guest = await a_guest(browser, first)
+    _, classmates = await someone(test_session, (sitting.course, "assistant"))
+    joined = await browser.post(
+        "/workspace/subscribe", headers=classmates, json={"workspace_id": encode_uuid(sitting.work.id)}
+    )
+    assert joined.status_code == status.HTTP_200_OK, joined.text
+    guests_call, owners_call = await call(guest), await call(sitting.owners)
+    assert guests_call["topic"] == owners_call["topic"] == (await call(classmates))["topic"]
+    assert guests_call["topic"].startswith(encode_uuid(sitting.work.id) + "-")
+    assert guests_call["lifetime"] == 30 * 60
+    assert owners_call["lifetime"] == 2 * 60 * 60
+
+    # A new link: those still allowed, the guest among them, move together.
+    await made(browser, sitting.owners, sitting.work)
+    moved = await call(guest)
+    assert moved["topic"] != guests_call["topic"]
+    assert (await call(sitting.owners))["topic"] == moved["topic"]
+
+    # Turned off: the guest is refused, and everybody else moves on again.
+    revoked = await browser.delete(
+        "/workspace/guest-link", headers=sitting.owners, params={"workspace_id": encode_uuid(sitting.work.id)}
+    )
+    assert revoked.status_code == status.HTTP_204_NO_CONTENT
+    assert (await browser.get("/call/token", headers=guest, params=workspace)).status_code == 403
+    after = await call(sitting.owners)
+    assert after["topic"] == encode_uuid(sitting.work.id)
+    assert (await call(classmates))["topic"] == after["topic"]
+    assert after["topic"] not in {guests_call["topic"], moved["topic"]}
+
+
+class FakeStreams:
+    """Just enough of a wsfs backend for `follow`: nothing to replay, and a
+    heartbeat short enough for a test."""
+
+    heartbeat_seconds = 0.02
+
+    class database:
+        @staticmethod
+        @asynccontextmanager
+        async def session():
+            yield None
+
+    class schema:
+        class stream:
+            @staticmethod
+            async def since(session, workspace_id, after):
+                return []
+
+
+@pytest.mark.parametrize("busy", [False, True])
+async def test_a_stream_ends_at_the_heartbeat_after_access_is_lost(busy: bool):
+    """Idle or busy, the stream asks again once a heartbeat, and ends."""
+    answers = iter([True, True, False])
+    asked: list[bool] = []
+
+    async def allowed() -> bool:
+        asked.append(next(answers))
+        return asked[-1]
+
+    queue: asyncio.Queue = asyncio.Queue()
+
+    async def keep_busy():
+        position = 0
+        while True:
+            position += 1
+            event = SimpleNamespace(payload=lambda position=position: {"position": position})
+            await queue.put(SimpleNamespace(position=position, event=event))
+            await asyncio.sleep(0.001)
+
+    feeding = asyncio.create_task(keep_busy()) if busy else None
+    try:
+        chunks = await asyncio.wait_for(
+            collected(wsfs_main.follow(FakeStreams, uuid4(), 0, queue, allowed)), timeout=5
+        )
+    finally:
+        if feeding:
+            feeding.cancel()
+    assert asked == [True, True, False]
+    assert chunks, "it streamed before it ended"
+
+
+async def collected(stream) -> list[str]:
+    return [chunk async for chunk in stream]
+
+
+async def test_a_guests_stream_ends_when_their_link_is_turned_off(
+    browser: TestClient, test_session: TestSession
+):
+    sitting = await a_session(test_session)
+    _, _, guest = await a_guest(browser, await made(browser, sitting.owners, sitting.work))
+    at = f"/wsfs/workspaces/{sitting.work.id}"
+    initialized = await browser.post(f"{at}/initialize", headers=guest, json={"outbox": []})
+    assert initialized.status_code == status.HTTP_200_OK, initialized.text
+    token = initialized.json()["token"]
+
+    from main import app
+
+    quick = dataclasses.replace(wsfs_backend.get_backend(), heartbeat_seconds=0.05)
+    app.dependency_overrides[wsfs_backend.backend_dependency] = lambda: quick
+    streaming = asyncio.create_task(browser.get(f"{at}/stream", params={"token": token}))
+    try:
+        await asyncio.sleep(0.3)
+        assert not streaming.done(), "the stream runs while the guest may be there"
+        revoked = await browser.delete(
+            "/workspace/guest-link", headers=sitting.owners, params={"workspace_id": encode_uuid(sitting.work.id)}
+        )
+        assert revoked.status_code == status.HTTP_204_NO_CONTENT
+        ended = await asyncio.wait_for(streaming, timeout=5)
+        assert ended.status_code == status.HTTP_200_OK
+    finally:
+        streaming.cancel()
+        app.dependency_overrides.pop(wsfs_backend.backend_dependency, None)
+
+
+async def test_turning_guest_links_off_is_one_change(
+    browser: TestClient, test_session: TestSession, monkeypatch: pytest.MonkeyPatch
+):
+    """The switch and the links it ends go together, or not at all: a
+    failure part way leaves the switch on and the links as they were."""
+    sitting = await a_session(test_session)
+    secret = await made(browser, sitting.owners, sitting.work)
+    guest_id, _, _ = await a_guest(browser, secret)
+    event_id, work_id = sitting.event.id, sitting.work.id
+
+    async def broken(session, course_event_id):
+        await guest_links.revoke(session, [work_id])
+        raise RuntimeError("made up: the database went away part way")
+
+    monkeypatch.setattr(guest_links, "revoke_in_activity", broken)
+    with pytest.raises(RuntimeError):
+        await browser.post(
+            "/admin/workspace/config",
+            headers=sitting.owners,
+            json={"course_event_id": encode_uuid(sitting.event.id), "config": {"guest_links": False}},
+        )
+
+    assert await filesystems.guest_links_allowed(test_session, event_id)
+    assert await filesystems.access(test_session, guest_id, work_id) == "write"
+    assert (await redeem(browser, secret)).status_code == status.HTTP_200_OK
+
+
 async def test_only_the_owner_makes_a_guest_link_and_only_where_the_activity_allows(
     browser: TestClient, test_session: TestSession, monkeypatch: pytest.MonkeyPatch
 ):
@@ -388,21 +602,28 @@ async def test_a_guest_link_lets_in_so_many_and_no_more(
     assert len((await test_session.exec(select(User.id))).all()) == users_before
 
 
-async def test_a_guest_cannot_be_enrolled(browser: TestClient, test_session: TestSession):
+async def test_a_guest_cannot_be_enrolled_or_made_an_admin(browser: TestClient, test_session: TestSession):
     sitting = await a_session(test_session)
     guest_id, _, _ = await a_guest(browser, await made(browser, sitting.owners, sitting.work))
     _, admins = await someone(test_session, platform_admin=True)
 
-    response = await browser.post(
+    enrolment = await browser.post(
         "/admin/user/enroll",
         headers=admins,
         json={"user_id": encode_uuid(guest_id), "course_id": encode_uuid(sitting.course.id)},
     )
+    guest_email = (await test_session.exec(select(User.email).where(User.id == guest_id))).one()
+    promotion = await browser.post(
+        "/admin/user/create", headers=admins, json={"email": guest_email, "platform_admin": True}
+    )
 
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert enrolment.status_code == status.HTTP_400_BAD_REQUEST
     assert (
         await test_session.exec(select(CourseEnrollment.id).where(CourseEnrollment.user_id == guest_id))
     ).first() is None
+    assert promotion.status_code == status.HTTP_400_BAD_REQUEST
+    test_session.expire_all()
+    assert (await test_session.exec(select(User.platform_admin).where(User.id == guest_id))).one() is False
 
 
 # -- a guest reaches nothing else -------------------------------------------------------

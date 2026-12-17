@@ -9,8 +9,12 @@ THE SIGNATURE IS MADE HERE, never in the browser. The Video SDK joins a session
 with a JWT signed by the SDK secret, and a page that could sign one would have
 to hold the secret.
 
-THE SERVER DECIDES WHAT THE TOKEN SAYS. The session is the workspace's own (its
-encoded id), so one token cannot open another workspace's call. Only somebody
+THE SERVER DECIDES WHAT THE TOKEN SAYS. The session is the workspace's own
+(`topic`: its encoded id), so one token cannot open another workspace's call.
+While a guest link is live the topic also carries a digest of it, so
+turning the link off or making a new one moves everybody still allowed to a
+new session, and a signature handed out before names one nobody is in. A
+guest's signature is good for the shortest time Zoom allows. Only somebody
 who may be in the workspace (`routes/filesystems.access_to`: subscribed, and in
 its course or let in by its guest link) may have one, and only once it is
 shared, since a call in a workspace only its owner can open would have nobody
@@ -19,10 +23,15 @@ participant (0), which Zoom lets in before the host arrives.
 
 NOTHING ABOUT THE PERSON GOES TO ZOOM IN THE TOKEN: no email, no user id. The
 name shown in the call is the one they type when they join.
+
+A SIGNATURE IS CHECKED WHEN JOINING, NOT DURING THE CALL. Somebody already in
+the call when they lose the workspace stays in that session until they
+leave; what changes is that they cannot join again.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 import time
 
@@ -31,6 +40,7 @@ from jose import jwt
 from pydantic import BaseModel
 from sqlmodel import col, select
 
+from database.models.user import User
 from database.models.workspace import Workspace
 from routes import filesystems
 from routes.dependencies import DBSessionDependency, UserIDDependency
@@ -42,6 +52,10 @@ LIFETIME_SECONDS = 2 * 60 * 60
 """How long a signature lets somebody join for: two hours. Zoom accepts from
 30 minutes to 48 hours. It bounds when a session can be joined, not how long
 a joined call lasts."""
+
+GUEST_LIFETIME_SECONDS = 30 * 60
+"""How long a guest's signature lets them join for: the shortest Zoom
+accepts, so one kept after their link is turned off soon names nothing."""
 
 SKEW_SECONDS = 30
 """Issued this far in the past, so a Zoom clock a little behind ours does not
@@ -60,8 +74,10 @@ def _credentials() -> tuple[str, str] | None:
     return (key, secret) if key and secret else None
 
 
-def signature(key: str, secret: str, topic: str, role: int, issued: int) -> str:
-    """A Video SDK JWT for joining `topic` as `role`.
+def signature(
+    key: str, secret: str, topic: str, role: int, issued: int, lifetime: int = LIFETIME_SECONDS
+) -> str:
+    """A Video SDK JWT for joining `topic` as `role`, for `lifetime` seconds.
 
     Only the fields Zoom requires. The optional ones (recording, regions,
     `user_key`, `session_key`) are left to Zoom's defaults.
@@ -74,11 +90,23 @@ def signature(key: str, secret: str, topic: str, role: int, issued: int) -> str:
             "role_type": role,
             "version": 1,
             "iat": iat,
-            "exp": iat + LIFETIME_SECONDS,
+            "exp": iat + lifetime,
         },
         secret,
         algorithm="HS256",
     )
+
+
+def topic(workspace: Workspace) -> str:
+    """The workspace's call session: its encoded id, and while a guest link
+    is live a digest of that link, so ending or replacing the link starts a
+    session that signatures made before cannot name. The digest is of the
+    stored hash, and short: it tells nobody anything about the link."""
+    encoded = encode_uuid(workspace.id)
+    if workspace.guest_link_hash is None:
+        return encoded
+    digest = hashlib.sha256(f"call:{workspace.guest_link_hash}".encode()).hexdigest()[:16]
+    return f"{encoded}-{digest}"
 
 
 class CallAvailable(BaseModel):
@@ -140,12 +168,20 @@ async def call_token(
             detail="Only a shared workspace has a call. Share it first.",
         )
     host = owner == user_id
+    is_guest = bool((await db_session.exec(select(User.guest).where(User.id == user_id))).one_or_none())
     key, secret = credentials
     # Spelled the one way this server spells it, whatever spelling was asked
     # with, so everybody in the workspace lands in the same session.
-    topic = encode_uuid(workspace_id)
+    session_name = topic(found)
     return CallToken(
-        topic=topic,
-        signature=signature(key, secret, topic, HOST if host else PARTICIPANT, int(time.time())),
+        topic=session_name,
+        signature=signature(
+            key,
+            secret,
+            session_name,
+            HOST if host else PARTICIPANT,
+            int(time.time()),
+            GUEST_LIFETIME_SECONDS if is_guest else LIFETIME_SECONDS,
+        ),
         host=host,
     )
