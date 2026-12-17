@@ -289,6 +289,10 @@ export class DefaultService {
      * Their refresh tokens stop working at once; access tokens already handed
      * out last until they expire. An agent's session is refused: it is signed
      * in as somebody, and this would sign that person out everywhere.
+     *
+     * A GUEST also gives up the workspaces their guest links let them into:
+     * nothing can sign them back in, so the place each link gave them
+     * (`routes/workspace/guest_links.MOST_GUESTS`) is freed for somebody else.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -686,9 +690,9 @@ export class DefaultService {
      * Replace an activity's settings, and answer them as stored. 404 if
      * there is no such activity; 500 if what reads back is not what was sent.
      *
-     * Turning `guest_links` off revokes every guest link in the activity, so
-     * turning it on again later brings none of them back
-     * (`routes/workspace/guest_links.revoke_in_activity`).
+     * Turning `guest_links` off revokes every guest link in the activity, in
+     * the same transaction, so turning it on again later brings none of them
+     * back (`routes/workspace/guest_links.revoke_in_activity`).
      * @returns WorkspaceConfig Successful Response
      * @throws ApiError
      */
@@ -888,7 +892,8 @@ export class DefaultService {
      *
      * An agent signed in as an admin may make users, but not say who is a
      * platform admin: that would let it make an account that keeps an admin's
-     * reach after its own token is revoked.
+     * reach after its own token is revoked. A guest (`User.guest`) is never
+     * made one (400): their account is anybody's who holds a guest link.
      * @returns routes__admin__user__CreateUser__Response Successful Response
      * @throws ApiError
      */
@@ -1680,6 +1685,16 @@ export class DefaultService {
      * `model` forces which model answers, exactly as it does on the route above
      * -- and it is handed on to both of the calls below, so that looking at
      * somebody else's workspace with a model named shows that model.
+     *
+     * WHO IS CHECKED. The caller, by `/workspace/subscribe`: in the course
+     * (`roles.require_may_open`) or a platform admin, or let in by the
+     * workspace's guest link. The owner, by `/workspace/default`'s own
+     * `require_may_open`: a workspace whose owner may not open it opens for
+     * nobody.
+     *
+     * SOMEBODY LET IN BY A GUEST LINK is not told the owner's email, nor the
+     * activity's description (the tutor's instructions, which may say more
+     * than a visitor should read): both come back empty.
      * @returns routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response Successful Response
      * @throws ApiError
      */
@@ -1871,7 +1886,8 @@ export class DefaultService {
     /**
      * Revoke Guest Link
      * End this workspace's guest link, and the access of everybody who came
-     * in by one. Harmless when there is none. Its owner only (403).
+     * in by one. Harmless when there is none. Its owner only (403), whether or
+     * not they may still be in it.
      * @returns void
      * @throws ApiError
      */
@@ -2352,7 +2368,9 @@ export class DefaultService {
     /**
      * Events
      * The token is the credential here -- EventSource cannot carry a
-     * header, which is why it is single-use and position-bound.
+     * header, which is why it is single-use and position-bound. Whether its
+     * person may still be in the workspace is asked again every heartbeat,
+     * and the stream ends when they may not (`follow`).
      * @returns StreamEvent One `data:` line per event, in position order, and a `: hb` comment every heartbeat. Declared here because this payload is what a client's confirmed map is mutated by -- an undeclared one could not be generated.
      * @throws ApiError
      */

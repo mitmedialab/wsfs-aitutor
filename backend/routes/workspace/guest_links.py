@@ -29,11 +29,22 @@ else does. A guest is enrolled nowhere, so every other door refuses them: other
 workspaces, course lists, the admin pages, sharing, making a workspace of
 their own (`test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to`).
 
+A LINK LENDS ITS OWNER'S STANDING. `access_to` lets a guest-link subscriber
+in only while the owner may still be in the workspace, so taking the owner
+out of the course, or blocking them, ends their link's guests at once. The
+owner may still revoke it (`DELETE` asks only that they own the workspace).
+
 REVOKING (`DELETE`) deletes every subscription the link made, and ends the
 sessions of guests left with nowhere to be: their refresh tokens stop working
 (`users.refresh_token_version`). Turning the activity's switch off does the
-same to every link in it (`revoke_in_activity`), and `access_to` stops
-counting guest-link subscriptions there from the next request.
+same to every link in it (`revoke_in_activity`), in the same transaction,
+and `access_to` stops counting guest-link subscriptions there from the next
+request. A guest signing out gives up their guest-link subscriptions too
+(`routes/auth.logout`), since nothing can sign them in again.
+
+LIMITS. `MOST_GUESTS` is the only limit on how many accounts a link makes:
+there is no rate limit by address or time. Guest accounts are never deleted,
+nor what they wrote: the sessions they took part in are research data.
 """
 
 from __future__ import annotations
@@ -70,9 +81,10 @@ SECRET_BYTES = 32
 """How much randomness a guest link's secret carries."""
 
 MOST_GUESTS = 30
-"""How many people one workspace's guest links may let in before refusing:
-each opening without an account makes one, and a leaked link should not be
-a way to make accounts without end."""
+"""How many people may be in one workspace by guest link at once before
+opening it is refused: each opening without an account makes one, and a
+leaked link should not be a way to make accounts without end. Revoking the
+link, or a guest signing out, frees places."""
 
 GUEST_DOMAIN = "guest.invalid"
 """Guests' made-up addresses end `@guest.invalid`: `.invalid` is reserved,

@@ -285,11 +285,14 @@
       course = course_name;
 
       const ownerEmail = "email" in response ? response.email : undefined;
+      // Somebody else's, whose owner a guest isn't told.
       title = files
         ? (response as routes__workspace__files__OpenFiles__Response).title
         : ownerEmail
           ? `${ownerEmail}'s workspace`
-          : "Your workspace";
+          : user
+            ? "Shared workspace"
+            : "Your workspace";
 
       readonly =
         ("readonly" satisfies keyof routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response) in

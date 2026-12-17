@@ -80,7 +80,7 @@ async def a_session(session: TestSession, *, guest_links_allowed: bool = True) -
     event = await CourseEvent(
         name=f"Session {uuid4().hex[:8]}",
         course_id=course.id,
-        description="",
+        description="Made-up tutor instructions, for the course's eyes only.",
         chat_endpoint="",
         workspace_config=WorkspaceConfig(guest_links=guest_links_allowed),
     ).create(session)
@@ -210,9 +210,12 @@ async def test_a_guest_link_lets_somebody_in_without_an_account(
     assert call.status_code == status.HTTP_200_OK, call.text
     assert call.json()["host"] is False
 
-    # Signing out works as for anybody: the cookie is spent.
+    # Signing out works as for anybody: the cookie is spent. And since
+    # nothing signs a guest back in, their place in the workspace is freed.
     assert (await browser.post("/login/logout", headers=guest)).status_code == status.HTTP_200_OK
     assert (await browser.get("/login/access_token", headers=carrying(cookie))).status_code == 401
+    assert guest_id not in await subscriptions(test_session, sitting.work)
+    assert await access(test_session, guest_id, sitting.work) is None
 
 
 async def test_a_signed_in_person_opens_a_guest_link_as_themselves(
@@ -232,6 +235,13 @@ async def test_a_signed_in_person_opens_a_guest_link_as_themselves(
     assert refresh_cookie(by_token) is None
     assert (await subscriptions(test_session, sitting.work))[visitor.id] is True
     assert await access(test_session, visitor.id, sitting.work) == "write"
+    # Come by the guest link, they are told what a guest is told.
+    landed = await browser.get(
+        "/workspace/default/owner",
+        headers=visitors,
+        params={"owner": encode_uuid(sitting.owner.id), "slug_or_course_event_id": sitting.slug},
+    )
+    assert (landed.json()["email"], landed.json()["course_event_description"]) == (None, "")
 
     by_cookie = await redeem(browser, secret, carrying(get_refresh_token(other.id, other.refresh_token_version)))
     assert by_cookie.json()["guest"] is False and refresh_cookie(by_cookie) is None
@@ -592,14 +602,18 @@ async def test_a_guest_link_lets_in_so_many_and_no_more(
     monkeypatch.setattr(guest_links, "MOST_GUESTS", 2)
     sitting = await a_session(test_session)
     secret = await made(browser, sitting.owners, sitting.work)
-    for _ in range(2):
-        await a_guest(browser, secret)
+    guests = [await a_guest(browser, secret) for _ in range(2)]
     users_before = len((await test_session.exec(select(User.id))).all())
 
     refused = await redeem(browser, secret)
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN
     assert len((await test_session.exec(select(User.id))).all()) == users_before
+
+    # A guest who signs out frees their place.
+    _, _, leaving = guests[0]
+    assert (await browser.post("/login/logout", headers=leaving)).status_code == status.HTTP_200_OK
+    assert (await redeem(browser, secret)).status_code == status.HTTP_200_OK
 
 
 async def test_a_guest_cannot_be_enrolled_or_made_an_admin(browser: TestClient, test_session: TestSession):
@@ -728,6 +742,14 @@ async def test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to(
         ("GET", "/course-event/all"): await ask("GET", "/course-event/all"),
     }
     assert allowed == {key: 200 for key in allowed}
+    # Landing, a guest is not told who the owner is, nor the tutor's
+    # instructions; somebody in the course joining by the ordinary link is.
+    owners_workspace = {"owner": encode_uuid(sitting.owner.id), "slug_or_course_event_id": sitting.slug}
+    landed = (await browser.get("/workspace/default/owner", headers=guest, params=owners_workspace)).json()
+    assert (landed["email"], landed["course_event_description"]) == (None, "")
+    joined = (await browser.get("/workspace/default/owner", headers=classmates, params=owners_workspace)).json()
+    assert joined["email"] == sitting.owner.email
+    assert joined["course_event_description"] == "Made-up tutor instructions, for the course's eyes only."
     listed = (await browser.get("/workspace/subscribed", headers=guest)).json()["byCourse"]
     assert [[one["owner_encoded_id"] for one in workspaces] for workspaces in listed.values()] == [
         [encode_uuid(sitting.owner.id)]

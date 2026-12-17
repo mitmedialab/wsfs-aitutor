@@ -717,7 +717,8 @@ class DefaultWorkspaceForCourseEventOfUser:
         """`/workspace/default`'s answer, for somebody else's workspace."""
 
         email: str | None = None
-        """The owner's email; null when the caller is the owner."""
+        """The owner's email; null when the caller is the owner, or came in
+        by a guest link."""
 
         readonly: bool = False
         """Whether the owner has made the files read-only for others. Always
@@ -768,6 +769,16 @@ async def get_course_event_default_for_owner(
     `model` forces which model answers, exactly as it does on the route above
     -- and it is handed on to both of the calls below, so that looking at
     somebody else's workspace with a model named shows that model.
+
+    WHO IS CHECKED. The caller, by `/workspace/subscribe`: in the course
+    (`roles.require_may_open`) or a platform admin, or let in by the
+    workspace's guest link. The owner, by `/workspace/default`'s own
+    `require_may_open`: a workspace whose owner may not open it opens for
+    nobody.
+
+    SOMEBODY LET IN BY A GUEST LINK is not told the owner's email, nor the
+    activity's description (the tutor's instructions, which may say more
+    than a visitor should read): both come back empty.
     """
     owner_id = decode_uuid(owner)
     if owner_id == user_id:
@@ -811,9 +822,20 @@ async def get_course_event_default_for_owner(
         user_id,
     )
 
+    by_guest_link = (
+        await db_session.exec(
+            select(WorkspaceSubscription.by_guest_link)
+            .where(WorkspaceSubscription.workspace_id == workspace_id)
+            .where(WorkspaceSubscription.user_id == user_id)
+        )
+    ).one()
+
     default = await _default_workspace(
         slug_or_course_event_id, db_session, owner_id, model, give_starter_files=False
     )
+    if by_guest_link:
+        owner_email = None
+        default.course_event_description = ""
 
     return DefaultWorkspaceForCourseEventOfUser.Response.FromDefaultWorkspace(
         owner_email, response.readonly_filesystem, default

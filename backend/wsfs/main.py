@@ -1319,9 +1319,10 @@ async def events(
     backend: Backend = Depends(backend_dependency),
 ) -> StreamingResponse:
     """The token is the credential here -- EventSource cannot carry a
-    header, which is why it is single-use and position-bound. Whether its
-    person may still be in the workspace is asked again every heartbeat,
-    and the stream ends when they may not (`follow`)."""
+    header, which is why it is single-use and position-bound."""
+    # Whether its person may still be in the workspace is asked again every
+    # heartbeat, and the stream ends when they may not (`follow`). Said here
+    # rather than above, which the generated client carries.
     async with backend.database.session() as session:
         after, user_id = await claim_token(backend, session, workspace_id, token)
     queue: asyncio.Queue[Emitted] = asyncio.Queue()

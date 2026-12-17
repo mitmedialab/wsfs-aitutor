@@ -109,8 +109,10 @@ new one replaces the old, and the old URL stops working.
 
 Opening it (`POST /workspace/guest-link/redeem`) lets in:
 
-- somebody signed in, as themselves, whether or not they are in the course:
-  the link is the permission;
+- somebody signed in, as themselves, whether or not they are in the course,
+  blocked from the activity, or kept out by its peer-to-peer rule: the link
+  is the permission, and the admin form's description of the switch says
+  so;
 - anybody else, as a **guest**: an account (`users.guest`) with a made-up
   address that cannot receive mail (`guest-…@guest.invalid`), signed in by
   the same refresh cookie as any sign-in. Every write a guest makes carries
@@ -118,22 +120,44 @@ Opening it (`POST /workspace/guest-link/redeem`) lets in:
 
 Either way the subscription is marked `by_guest_link`. That mark is the only
 thing that lets somebody into work without being in the course, and it lets
-them into that one workspace and nothing else. A guest is enrolled nowhere
-and cannot be enrolled, so every other door refuses them: other workspaces,
-course and activity files, course lists, the admin pages, making or sharing
-a workspace. A test calls every route as a guest to keep it so
-(`backend/routes/__tests__/guest_links.py`). A guest has the tutor panel
-where the activity has the tutor, with no folders beside the workspace,
-because they may open none.
+them into that one workspace and nothing else, for as long as the activity
+allows guest links and the owner may still be in the workspace: a link
+lends its owner's standing, so taking the owner out of the course or
+blocking them ends it. A guest is enrolled nowhere and cannot be enrolled,
+made a platform admin, or signed in to from an LMS, so every other door
+refuses them: other workspaces, course and activity files, course lists,
+the admin pages, making or sharing a workspace. A test calls every route as
+a guest to keep it so (`backend/routes/__tests__/guest_links.py`). Opening
+the workspace, somebody who came by a guest link is not told the owner's
+email or the activity's description (the tutor's instructions). A guest has
+the tutor panel where the activity has the tutor, with no folders beside
+the workspace, because they may open none, and without the activity's
+instructions.
 
 **Turning it off.** The owner's "Turn off" (`DELETE /workspace/guest-link`)
 deletes every subscription the link made, and ends the session of every
-guest left with nowhere to be (their `refresh_token_version` moves on).
-Switching `guest_links` off for the activity does the same to every link in
-it, and `access` stops honouring guest-link subscriptions there from the next
-request. A live stream or room token already handed out lasts until it is
-closed or expires. At most 30 people may be in one workspace by guest
-link; turning the link off and making a new one starts the count again.
+guest left with nowhere to be (their `refresh_token_version` moves on). An
+owner who has lost the workspace may still turn their link off. Switching
+`guest_links` off for the activity does the same to every link in it, in
+the same transaction, and `access` stops honouring guest-link subscriptions
+there from the next request. Somebody who loses the workspace also loses:
+
+- its file stream, at the stream's next heartbeat (15 seconds);
+- its call: while a link is live the call's session name carries a digest
+  of it, so turning it off or making a new one moves everybody still
+  allowed to a new session. A guest's call signature lasts 30 minutes, the
+  least Zoom allows. Somebody already in the call stays in that session
+  until they leave;
+- its live rooms, when the room token already handed out expires
+  ([COLLABORATION.md](COLLABORATION.md)).
+
+**Limits, and what is kept.** At most 30 people may be in one workspace by
+guest link; a guest who signs out gives their place back (nothing can sign
+them in again), and turning the link off and making a new one starts the
+count again. There is no other rate limit: anybody holding a live link can
+make guests up to that cap. A guest's account is never deleted, nor what
+they wrote, because the sessions they took part in are research data; it is
+simply never signed in to again.
 
 ## Opening one
 

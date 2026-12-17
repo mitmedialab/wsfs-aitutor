@@ -199,7 +199,8 @@ The rule is checked when a token is issued, not while it is used. Somebody
 who loses the workspace (taken out of the course, or let in by a guest link
 that was then turned off) is refused the next token and every request to the
 backend, but keeps a room they are already connected to until the service
-expires its token.
+expires its token. The file stream is checked again every heartbeat, and
+ends when its person may no longer be in the workspace.
 
 ## `liveblocks`: hosted
 

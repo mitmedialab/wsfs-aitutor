@@ -424,10 +424,21 @@
               </p>
             {:else if guestLink.phase === "live"}
               <p class="text-muted-foreground text-xs">
-                A guest link is on. It can't be shown again: make a new one to
-                copy, and the old one stops working.
+                A guest link is on. It can't be shown again: make a new one to copy.
               </p>
             {/if}
+            <!-- What the button does beyond the obvious: making the first
+                 link shares the workspace, and a new one turns away nobody
+                 the old one let in. -->
+            <p class="text-muted-foreground text-xs" data-region="guest-link-note">
+              {#if guestLink.phase === "none"}
+                Making one also shares this workspace, so people in the course
+                can join by the link above.
+              {:else}
+                A new link stops the old one opening this workspace, but whoever
+                came in by it stays until you turn guest links off.
+              {/if}
+            </p>
             <div class="flex gap-1.5">
               <Button
                 variant="outline"
@@ -698,6 +709,7 @@
     const section = () => h.surface("guest-link");
     note(`said → ${h.textIn("guest-link")}`);
     expect(h.textIn("guest-link")).toContain("Guest link (no account needed)");
+    expect(h.textIn("guest-link-note")).toContain("also shares this workspace");
     expect(section()?.querySelector("input")).toBe(null);
 
     await user.click(h.clickable(section()!, "Make a guest link"));
@@ -706,6 +718,7 @@
     note(`link → ${field?.value}`);
     await capture();
     expect(field?.value).toContain("/app/guest/#SECRET-1");
+    expect(h.textIn("guest-link-note")).toContain("whoever came in by it stays until you turn guest links off");
 
     await user.click(h.clickable(section()!, "Turn off"));
     await h.sleep(150);
@@ -747,6 +760,7 @@
     const text = h.textIn("guest-link");
     note(`said → ${text}`);
     expect(text).toContain("A guest link is on");
+    expect(h.textIn("guest-link-note")).toContain("stops the old one opening this workspace");
     expect(h.surface("guest-link")?.querySelector("input")).toBe(null);
     expect(h.clickable(h.surface("guest-link")!, "Make a new link")).toBeTruthy();
     expect(h.clickable(h.surface("guest-link")!, "Turn off")).toBeTruthy();
