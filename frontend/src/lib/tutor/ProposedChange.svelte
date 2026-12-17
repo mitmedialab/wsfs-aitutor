@@ -48,40 +48,40 @@
       : lineDiff(String(part.input.find ?? ""), String(part.input.replace ?? "")),
   );
   let unfolded = $state(false);
-  const shown = $derived(creating && !unfolded ? lines.slice(0, PREVIEW_LINES) : lines);
+  const visibleLines = $derived(creating && !unfolded ? lines.slice(0, PREVIEW_LINES) : lines);
 
   type Stage = "waiting" | "refused" | "offered" | "applying" | "applied" | "dismissed" | "failed";
-  let chosen = $state<"applying" | "applied" | "dismissed" | "failed">();
+  let choice = $state<"applying" | "applied" | "dismissed" | "failed">();
   let failure = $state("");
   const stage: Stage = $derived(
-    chosen ??
+    choice ??
       (part.result === undefined ? "waiting" : !part.result.ok ? "refused" : madeAtOnce ? "applied" : "offered"),
   );
 
   const apply = async () => {
     const using = hands ?? code.current;
     if (!using) {
-      chosen = "failed";
+      choice = "failed";
       failure = "The workspace is not open here.";
       return;
     }
-    chosen = "applying";
-    let done: Applied;
+    choice = "applying";
+    let outcome: Applied;
     try {
-      done = creating
+      outcome = creating
         ? await using.create(path, String(part.input.content ?? ""))
         : await using.apply(path, String(part.input.find ?? ""), String(part.input.replace ?? ""));
     } catch (reason) {
-      done = { ok: false, why: reason instanceof Error ? reason.message : String(reason) };
+      outcome = { ok: false, why: reason instanceof Error ? reason.message : String(reason) };
     }
-    if (done.ok) chosen = "applied";
+    if (outcome.ok) choice = "applied";
     else {
-      chosen = "failed";
-      failure = done.why;
+      choice = "failed";
+      failure = outcome.why;
     }
   };
 
-  const said: Record<Stage, string> = {
+  const stageLabels: Record<Stage, string> = {
     waiting: "",
     refused: "",
     offered: "",
@@ -93,11 +93,11 @@
   const status = $derived(
     stage === "applied"
       ? creating
-        ? `Created ${path}${madeAtOnce && !chosen ? " without asking, as you allow" : ""}.`
-        : `Applied${madeAtOnce && !chosen ? " without asking, as you allow" : ""}. Ctrl+Z in the editor takes it back.`
+        ? `Created ${path}${madeAtOnce && !choice ? " without asking, as you allow" : ""}.`
+        : `Applied${madeAtOnce && !choice ? " without asking, as you allow" : ""}. Ctrl+Z in the editor takes it back.`
       : stage === "failed"
         ? `Not applied: ${failure}`
-        : said[stage],
+        : stageLabels[stage],
   );
 </script>
 
@@ -122,7 +122,7 @@
     <pre
       class="bg-muted/40 max-h-72 overflow-auto border-y py-1 text-[11px] leading-snug"
       data-region="proposal-diff"><code
-        >{#each shown as line, i (i)}<span
+        >{#each visibleLines as line, i (i)}<span
             class="block px-2 whitespace-pre {line.kind === '-'
               ? 'bg-red-500/15 text-red-900 dark:text-red-200'
               : line.kind === '+'
@@ -132,13 +132,13 @@
             >{line.kind} {line.text}</span
           >{/each}</code
       ></pre>
-    {#if lines.length > shown.length}
+    {#if lines.length > visibleLines.length}
       <button
         type="button"
         class="text-muted-foreground px-2 py-0.5 text-xs underline"
         onclick={() => (unfolded = true)}
       >
-        {lines.length - shown.length} more lines
+        {lines.length - visibleLines.length} more lines
       </button>
     {/if}
   {/if}
@@ -157,7 +157,7 @@
         type="button"
         class="hover:bg-muted rounded border px-2 py-0.5 text-xs disabled:opacity-50"
         disabled={stage === "applying"}
-        onclick={() => (chosen = "dismissed")}
+        onclick={() => (choice = "dismissed")}
         data-region="proposal-dismiss"
       >
         Dismiss

@@ -21,41 +21,41 @@ const FILES: Record<string, string> = {
 
 /** Hands over `FILES`, `given.py` read-only (or everything, when `readonly`), keeping every apply and create. */
 const hands = (readonly = false) => {
-  const applied: unknown[][] = [];
-  const held: CodeHands = {
+  const calls: unknown[][] = [];
+  const fakeHands: CodeHands = {
     files: () => Object.keys(FILES),
     refusal: (path) =>
       readonly ? "this workspace is read-only" : path === "given.py" ? "this file is read-only here" : undefined,
     text: async (path) => FILES[path],
     show: async () => true,
-    apply: async (...args) => (applied.push(args), { ok: true }),
-    create: async (...args) => (applied.push(args), { ok: true }),
+    apply: async (...args) => (calls.push(args), { ok: true }),
+    create: async (...args) => (calls.push(args), { ok: true }),
   };
-  onTestFinished(code.held(held));
-  return { applied };
+  onTestFinished(code.held(fakeHands));
+  return { applied: calls };
 };
 
 /** A tool call carried out: whether it was done, its first sentence, its data, and anything applied. */
 export const carriedOut = async (name: string, input: Record<string, unknown>, readonly = false) => {
-  const { applied } = hands(readonly);
+  const { applied: calls } = hands(readonly);
   const answer = await carryOut(name, input);
   return {
     ok: answer.ok,
     said: answer.text.split(/\.\s/)[0].replace(/\.$/, ""),
     data: answer.data ?? null,
-    applied,
+    applied: calls,
   };
 };
 
 /** A tool call carried out for a student who lets the tutor change their files without asking. */
 export const carriedOutWithConsent = async (name: string, input: Record<string, unknown>) => {
-  const { applied } = hands();
+  const { applied: calls } = hands();
   const answer = await carryOutOnCode(code.current, name, input, true);
   return {
     ok: answer.ok,
     said: answer.text.split(/:\s/)[0],
     data: answer.data ?? null,
-    applied,
+    applied: calls,
   };
 };
 

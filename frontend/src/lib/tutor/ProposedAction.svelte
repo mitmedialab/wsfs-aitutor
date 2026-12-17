@@ -12,11 +12,11 @@
 -->
 <script lang="ts" module>
   /** Up to this many characters of a value are shown in a line. */
-  const SHOWN = 80;
+  const PREVIEW_CHARS = 80;
 
   const brief = (value: unknown) => {
     const text = typeof value === "string" ? `“${value}”` : JSON.stringify(value) ?? "";
-    return text.length > SHOWN ? `${text.slice(0, SHOWN - 1)}…` : text;
+    return text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS - 1)}…` : text;
   };
 
   const place = (path: unknown) => (Array.isArray(path) ? path.join(".") : String(path ?? ""));
@@ -85,26 +85,26 @@
   const madeAtOnce = $derived(part.result?.ok === true && data.status === "applied");
 
   type Stage = "waiting" | "refused" | "offered" | "applying" | "applied" | "dismissed" | "failed";
-  let chosen = $state<"applying" | "applied" | "dismissed" | "failed">();
+  let choice = $state<"applying" | "applied" | "dismissed" | "failed">();
   let failure = $state("");
   const stage: Stage = $derived(
-    chosen ??
+    choice ??
       (part.result === undefined ? "waiting" : !part.result.ok ? "refused" : madeAtOnce ? "applied" : "offered"),
   );
 
   const apply = async () => {
-    chosen = "applying";
-    const done = await make(part.name, part.input ?? {}, path);
-    if (done.ok) chosen = "applied";
+    choice = "applying";
+    const result = await make(part.name, part.input ?? {}, path);
+    if (result.ok) choice = "applied";
     else {
-      chosen = "failed";
-      failure = done.text;
+      choice = "failed";
+      failure = result.text;
     }
   };
 
   const status = $derived(
     stage === "applied"
-      ? madeAtOnce && !chosen
+      ? madeAtOnce && !choice
         ? "Made without asking, as you allow."
         : "Applied."
       : stage === "failed"
@@ -160,7 +160,7 @@
         type="button"
         class="hover:bg-muted rounded border px-2 py-0.5 text-xs disabled:opacity-50"
         disabled={stage === "applying"}
-        onclick={() => (chosen = "dismissed")}
+        onclick={() => (choice = "dismissed")}
         data-region="proposal-dismiss"
       >
         Dismiss
@@ -187,16 +187,16 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const made = h.recording()}
+  {@const recorder = h.recording()}
   <div bind:this={pocket.card}>
-    <ProposedAction part={h.ADD} make={made.make} />
+    <ProposedAction part={h.ADD} make={recorder.make} />
   </div>
   {test(async ({ expect }) => {
-    expect(made.calls).toEqual([]);
+    expect(recorder.calls).toEqual([]);
     expect(h.linesOf(pocket.card)).toEqual(["add text “x = 3”", "add equation “y=2x”"]);
     h.press(pocket.card, "proposal-apply");
     await h.settled();
-    expect(made.calls).toEqual([["add_to_board", "lesson.board"]]);
+    expect(recorder.calls).toEqual([["add_to_board", "lesson.board"]]);
     expect(h.stateOf(pocket.card)).toBe("applied");
     expect(h.statusOf(pocket.card)).toBe("Applied.");
   })}
@@ -208,15 +208,15 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const made = h.recording()}
+  {@const recorder = h.recording()}
   <div bind:this={pocket.card}>
-    <ProposedAction part={h.EDIT} make={made.make} />
+    <ProposedAction part={h.EDIT} make={recorder.make} />
   </div>
   {test(async ({ expect }) => {
     expect(h.linesOf(pocket.card)).toEqual(["set cards[2].back to “Paris”", "remove cards.4"]);
     h.press(pocket.card, "proposal-dismiss");
     await h.settled();
-    expect(made.calls).toEqual([]);
+    expect(recorder.calls).toEqual([]);
     expect(h.stateOf(pocket.card)).toBe("dismissed");
   })}
 {/snippet}
@@ -227,9 +227,9 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const made = h.recording({ ok: false, text: "deck.cards is not open here." })}
+  {@const recorder = h.recording({ ok: false, text: "deck.cards is not open here." })}
   <div bind:this={pocket.card}>
-    <ProposedAction part={h.EDIT} make={made.make} />
+    <ProposedAction part={h.EDIT} make={recorder.make} />
   </div>
   {test(async ({ expect }) => {
     h.press(pocket.card, "proposal-apply");
@@ -245,9 +245,9 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const made = h.recording()}
+  {@const recorder = h.recording()}
   <div bind:this={pocket.card}>
-    <ProposedAction part={h.MADE} make={made.make} />
+    <ProposedAction part={h.MADE} make={recorder.make} />
   </div>
   {test(async ({ expect }) => {
     expect(h.stateOf(pocket.card)).toBe("applied");

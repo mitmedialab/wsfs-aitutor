@@ -4,7 +4,7 @@
 import type { Contents } from "../kernels/python";
 import { changesOf, filesForRun, linkFolders, scratch, tutorPaths, type RunFile } from "./scratch";
 
-const LAID: RunFile = {
+const RUN_FILE: RunFile = {
   path: "/tutor/check.py",
   workspace: { "main.py": "x = 1", "src/a.py": "" },
   folders: {
@@ -16,7 +16,7 @@ const LAID: RunFile = {
 
 /** Where a `run_file` call's files are laid out, and what two of them hold. */
 export const laidOut = () => {
-  const { files } = filesForRun(LAID);
+  const { files } = filesForRun(RUN_FILE);
   return {
     paths: [...files.keys()].sort(),
     main: files.get("main.py"),
@@ -30,7 +30,7 @@ export const linked = () => linkFolders(["/course", "/tutor"]).split("\n");
 /** What the kernel would see at `path`: what it lists there, and its stat. */
 export const looked = (path: string) => {
   const fs = scratch(
-    filesForRun({ ...LAID, folders: { "/tutor": { "é": "", "check.py": "é", "lib/util.py": "" } } }).files,
+    filesForRun({ ...RUN_FILE, folders: { "/tutor": { "é": "", "check.py": "é", "lib/util.py": "" } } }).files,
   );
   // `é` is two bytes: the check's size above.
   fs.delete(".folders/tutor/é");
@@ -62,7 +62,7 @@ export const mkdirThenListed = () => {
 /** A run's changes: some kept, most not. */
 export const changed = () => {
   const { files, before } = filesForRun({
-    ...LAID,
+    ...RUN_FILE,
     workspace: { "main.py": "x = 1", "data.csv": "1,2" },
     folders: { "/course": { "README.md": "# Course" }, "/tutor": { "check.py": "print(1)", "old.txt": "" } },
   });

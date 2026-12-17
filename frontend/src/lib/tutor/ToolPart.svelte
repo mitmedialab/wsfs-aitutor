@@ -36,7 +36,7 @@
 
   const PALETTE = ["#c74440", "#2d70b3", "#388c46", "#6042a6", "#fa7e19", "#000000"];
 
-  let added = $state<string>();
+  let boardPath = $state<string>();
   const canAdd = $derived(boards.current !== undefined);
 
   // -- show_graph --------------------------------------------------------------
@@ -99,7 +99,7 @@
       [{ kind: "desmos", state: calculator.getState(), title: part.input.title ?? "" }],
       "student",
     );
-    added = board.path;
+    boardPath = board.path;
   };
 
   // -- run_python ---------------------------------------------------------------
@@ -122,12 +122,12 @@
     const board = boards.current;
     if (!board) return;
     await board.add([{ kind: "image", image: digest, caption: part.input.caption ?? "" }], "student");
-    added = board.path;
+    boardPath = board.path;
   };
 
   // -- the board ------------------------------------------------------------------
 
-  const said: Record<string, string> = {
+  const toolLabels: Record<string, string> = {
     view_board: "Looked at the board",
     view_document: "Looked at your document",
   };
@@ -213,8 +213,8 @@
       >
         Add to board
       </button>
-      {#if added}
-        <span class="text-muted-foreground text-xs">Added to {added.split("/").at(-1)}</span>
+      {#if boardPath}
+        <span class="text-muted-foreground text-xs">Added to {boardPath.split("/").at(-1)}</span>
       {/if}
     </div>
   </figure>
@@ -250,8 +250,8 @@
     {#if part.result && !part.result.ok}
       <p class="text-destructive px-2 py-1 text-xs">The code did not run cleanly.</p>
     {/if}
-    {#if added}
-      <p class="text-muted-foreground px-2 pb-1 text-xs">Added to {added.split("/").at(-1)}</p>
+    {#if boardPath}
+      <p class="text-muted-foreground px-2 pb-1 text-xs">Added to {boardPath.split("/").at(-1)}</p>
     {/if}
     <details class="border-t px-2 py-1 text-xs">
       <summary class="text-muted-foreground cursor-pointer select-none">
@@ -299,9 +299,9 @@
     {#if !part.result}
       {doing[part.name] ?? `Using ${part.name}…`}
     {:else if part.result.ok}
-      {reading ?? writing ?? said[part.name] ?? part.name}
+      {reading ?? writing ?? toolLabels[part.name] ?? part.name}
     {:else}
-      <span class="text-destructive">{reading ?? writing ?? said[part.name] ?? part.name}: {part.result.text}</span>
+      <span class="text-destructive">{reading ?? writing ?? toolLabels[part.name] ?? part.name}: {part.result.text}</span>
     {/if}
   </p>
 {/if}

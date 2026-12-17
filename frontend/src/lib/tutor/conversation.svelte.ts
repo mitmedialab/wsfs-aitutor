@@ -46,9 +46,9 @@ export type Turn = {
   /** The question, or the answer so far: markdown. */
   text: string;
   /** The paths sent along with it. Only ever set on a question. */
-  sent: string[];
+  attachedPaths: string[];
   /** Set on an answer that never finished, so the panel can say so. */
-  failed?: string;
+  failure?: string;
   /** Present only for an answer that used tools. */
   parts?: Part[];
 };
@@ -70,19 +70,19 @@ const BACKOFF_MS = 400;
  * answer per question -- and two bubbles on screen. Splitting here rather than
  * in the panel keeps the panel a list.
  */
-const shown = (told: Told, paths: (entry: string) => string): Turn[] => {
-  const sent = (told.attached ?? []).map((one) => paths(one.entry));
+const turnsOf = (exchange: Told, paths: (entry: string) => string): Turn[] => {
+  const attachedPaths = (exchange.attached ?? []).map((one) => paths(one.entry));
   const turns: Turn[] = [
-    { id: `${told.message}:asked`, from: "user", text: told.text, sent },
+    { id: `${exchange.message}:asked`, from: "user", text: exchange.text, attachedPaths },
   ];
-  if (told.answer || told.failure)
+  if (exchange.answer || exchange.failure)
     turns.push({
-      id: `${told.message}:answered`,
+      id: `${exchange.message}:answered`,
       from: "assistant",
-      text: told.answer ?? "",
-      sent: [],
-      ...(told.failure ? { failed: told.failure } : {}),
-      ...(told.parts ? { parts: told.parts as Part[] } : {}),
+      text: exchange.answer ?? "",
+      attachedPaths: [],
+      ...(exchange.failure ? { failure: exchange.failure } : {}),
+      ...(exchange.parts ? { parts: exchange.parts as Part[] } : {}),
     });
   return turns;
 };
@@ -117,10 +117,10 @@ export class Conversation {
    * sees an empty panel and concludes it was lost. One failed read at load
    * used to mean empty for the life of the tab.
    */
-  failed = $state<string | undefined>(undefined);
+  failure = $state<string | undefined>(undefined);
 
   #workspace: Workspace | undefined;
-  #named: (entry: string) => string = (entry) => entry;
+  #pathOf: (entry: string) => string = (entry) => entry;
   #oldest: string | undefined;
   #gone = false;
 
@@ -131,9 +131,9 @@ export class Conversation {
    * is an ordinary state -- the shell builds this before it has connected --
    * and a transcript that cannot be asked for is still a transcript.
    */
-  attach(workspace: Workspace, named: (entry: string) => string) {
+  attach(workspace: Workspace, pathOf: (entry: string) => string) {
     this.#workspace = workspace;
-    this.#named = named;
+    this.#pathOf = pathOf;
     void this.reload();
   }
 
@@ -143,27 +143,27 @@ export class Conversation {
    * TRIED MORE THAN ONCE. This runs as the workspace is opening, alongside
    * everything else a page does on load, and one read losing that race left
    * the panel empty with nothing to say and nothing that would ask again.
-   * Whatever is still wrong after a few goes is reported, and `failed` is
+   * Whatever is still wrong after a few goes is reported, and `failure` is
    * what the panel offers a retry from.
    */
   async reload() {
     const workspace = this.#workspace;
     if (workspace === undefined || this.reading) return;
     this.reading = true;
-    this.failed = undefined;
+    this.failure = undefined;
     try {
       for (let attempt = 0; ; attempt += 1) {
         try {
-          const said = await workspace.tutor.said({ limit: PAGE });
+          const page = await workspace.tutor.said({ limit: PAGE });
           if (this.#gone) return;
-          this.turns = this.#drawn(said.turns);
-          this.more = said.more;
-          this.#oldest = said.turns.at(-1)?.at.accepted ?? undefined;
+          this.turns = this.#turnsFrom(page.turns);
+          this.more = page.more;
+          this.#oldest = page.turns.at(-1)?.at.accepted ?? undefined;
           return;
         } catch (reason) {
           if (this.#gone) return;
           if (attempt >= TRIES - 1) {
-            this.failed =
+            this.failure =
               reason instanceof Error ? reason.message : String(reason);
             return;
           }
@@ -184,17 +184,17 @@ export class Conversation {
     if (workspace === undefined || this.reading || !this.more) return;
     this.reading = true;
     try {
-      const said = await workspace.tutor.said({
+      const page = await workspace.tutor.said({
         before: this.#oldest,
         limit: PAGE,
       });
       if (this.#gone) return;
-      this.turns = [...this.#drawn(said.turns), ...this.turns];
-      this.more = said.more;
-      this.#oldest = said.turns.at(-1)?.at.accepted ?? this.#oldest;
+      this.turns = [...this.#turnsFrom(page.turns), ...this.turns];
+      this.more = page.more;
+      this.#oldest = page.turns.at(-1)?.at.accepted ?? this.#oldest;
     } catch (reason) {
       /** Leave what is already shown, and say why there is no more of it. */
-      this.failed = reason instanceof Error ? reason.message : String(reason);
+      this.failure = reason instanceof Error ? reason.message : String(reason);
     } finally {
       this.reading = false;
     }
@@ -209,7 +209,7 @@ export class Conversation {
    *
    * Does nothing for blank text, before {@link attach}, or while another
    * question is in flight. Never rejects: a failure is shown on the answer
-   * (`Turn.failed`). Tool calls the answer makes in the browser are carried
+   * (`Turn.failure`). Tool calls the answer makes in the browser are carried
    * out as they arrive (`tools.ts`); every question is offered tools.
    *
    * @param attached the files that go with the question, and their runs
@@ -228,7 +228,7 @@ export class Conversation {
     thinking?: string,
     context?: string,
     /** Minted by the caller when something else needs to name this question. */
-    named?: string,
+    messageId?: string,
     /** The whiteboard on screen, if any -- which offers the tutor the
      *  board's tools beside the workspace's. See `tools.ts`. */
     board?: BoardShown,
@@ -236,21 +236,21 @@ export class Conversation {
      *  beat, a notebook, a JSON file -- which offers the document tools. */
     document?: DocumentShown,
   ) {
-    const asked = text.trim();
+    const question = text.trim();
     const workspace = this.#workspace;
-    if (asked === "" || this.status !== "ready" || workspace === undefined)
+    if (question === "" || this.status !== "ready" || workspace === undefined)
       return;
 
-    const sent = attached.map((one) => one.path);
+    const attachedPaths = attached.map((one) => one.path);
     this.status = "submitted";
     const mine = `asking-${this.turns.length}`;
-    this.turns = [...this.turns, { id: mine, from: "user", text: asked, sent }];
+    this.turns = [...this.turns, { id: mine, from: "user", text: question, attachedPaths }];
 
     try {
       const { message, token } = await workspace.tutor.ask({
-        ...(named === undefined ? {} : { message: named }),
+        ...(messageId === undefined ? {} : { message: messageId }),
         system: standing(system),
-        text: asked,
+        text: question,
         /**
          * Which model answers this one, when the caller has an opinion.
          *
@@ -332,17 +332,17 @@ export class Conversation {
         parts = [...parts.slice(0, -1), { ...last, text: last.text + delta }];
       else parts = [...parts, { type: "text", text: delta }];
     };
-    for await (const said of workspace.tutor.hear(token)) {
+    for await (const event of workspace.tutor.hear(token)) {
       if (this.#gone) return;
-      if (said.type === "delta") {
+      if (event.type === "delta") {
         this.status = "streaming";
-        text += said.delta;
-        addText(said.delta);
+        text += event.delta;
+        addText(event.delta);
         this.#answered(id, text, undefined, parts);
         continue;
       }
-      if (said.type === "tool" && said.tool) {
-        const tool = said.tool as {
+      if (event.type === "tool" && event.tool) {
+        const tool = event.tool as {
           id: string;
           name: string;
           input: Record<string, any>;
@@ -364,8 +364,8 @@ export class Conversation {
           );
         continue;
       }
-      if (said.type === "tool_result" && said.tool && parts) {
-        const result = said.tool as ToolAnswer & { id: string };
+      if (event.type === "tool_result" && event.tool && parts) {
+        const result = event.tool as ToolAnswer & { id: string };
         parts = parts.map((part) =>
           part.type === "tool" && part.id === result.id
             ? { ...part, result }
@@ -374,15 +374,15 @@ export class Conversation {
         this.#answered(id, text, undefined, parts);
         continue;
       }
-      if (said.type === "ended")
-        this.#answered(id, said.text, said.failure ?? undefined, parts);
+      if (event.type === "ended")
+        this.#answered(id, event.text, event.failure ?? undefined, parts);
     }
   }
 
   #answered(
     id: string,
     text: string,
-    failed: string | undefined,
+    failure: string | undefined,
     parts?: Part[],
   ) {
     const at = this.turns.findIndex((turn) => turn.id === id);
@@ -390,14 +390,14 @@ export class Conversation {
       id,
       from: "assistant",
       text,
-      sent: [],
-      ...(failed ? { failed } : {}),
+      attachedPaths: [],
+      ...(failure ? { failure } : {}),
       ...(parts ? { parts } : {}),
     };
     this.turns =
       at === -1
         ? [...this.turns, turn]
-        : this.turns.map((held, i) => (i === at ? turn : held));
+        : this.turns.map((existing, i) => (i === at ? turn : existing));
   }
 
   #rename(from: string, to: string) {
@@ -406,8 +406,8 @@ export class Conversation {
     );
   }
 
-  #drawn(told: Told[]): Turn[] {
+  #turnsFrom(exchanges: Told[]): Turn[] {
     /** Newest first on the wire, oldest first on screen. */
-    return [...told].reverse().flatMap((one) => shown(one, this.#named));
+    return [...exchanges].reverse().flatMap((one) => turnsOf(one, this.#pathOf));
   }
 }

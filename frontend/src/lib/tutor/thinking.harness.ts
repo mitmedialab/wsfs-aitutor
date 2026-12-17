@@ -6,15 +6,15 @@ import type { Thinking as Level } from "../wsfs/contract";
 import { Thinking } from "./thinking.svelte";
 
 /** Told what a model offers, by name: what it then offers and has chosen. */
-export const offered = (named: string[]) => {
-  const thinking = new Thinking(named);
-  return { offered: thinking.offered, level: thinking.level ?? null, choosable: thinking.choosable };
+export const offered = (names: string[]) => {
+  const thinking = new Thinking(names);
+  return { offered: thinking.levels, level: thinking.level ?? null, choosable: thinking.choosable };
 };
 
 /** A level chosen, then the model's offer told again: the level after. */
-export const retold = (first: string[], chosen: Level, then: string[]): Level | null => {
+export const retold = (first: string[], choice: Level, then: string[]): Level | null => {
   const thinking = new Thinking(first);
-  thinking.level = chosen;
+  thinking.level = choice;
   thinking.told(then);
   return thinking.level ?? null;
 };

@@ -33,7 +33,7 @@ export type ToolAnswer = {
   data?: Record<string, unknown> | null;
 };
 
-const failed = (text: string): ToolAnswer => ({ ok: false, text, images: [] });
+const failure = (text: string): ToolAnswer => ({ ok: false, text, images: [] });
 
 /** Bytes of a data URL. */
 const bytesOf = (url: string) => {
@@ -108,8 +108,8 @@ export async function runPython(
   if (among)
     return runOnce(among.files, async (once) => {
       if (among.setup) {
-        const prepared = await ranIn(once, workspace, among.setup, "__setup__.py");
-        if (prepared.error) return { ...prepared, error: `The run could not be set up: ${prepared.error}` };
+        const setupRun = await ranIn(once, workspace, among.setup, "__setup__.py");
+        if (setupRun.error) return { ...setupRun, error: `The run could not be set up: ${setupRun.error}` };
       }
       return ranIn(once, workspace, code, among.path);
     });
@@ -125,14 +125,14 @@ async function ranIn(kernel: Kernel, workspace: Workspace, code: string, path: s
   } finally {
     clearTimeout(timer);
   }
-  let printed = "";
+  let printout = "";
   let error: string | undefined;
   const pictures: string[] = [];
   for (const output of outputs) {
     const o = output as any;
-    if (o.output_type === "stream") printed += [o.text].flat().join("");
+    if (o.output_type === "stream") printout += [o.text].flat().join("");
     else if (o.output_type === "execute_result")
-      printed += [o.data?.["text/plain"] ?? ""].flat().join("") + "\n";
+      printout += [o.data?.["text/plain"] ?? ""].flat().join("") + "\n";
     else if (o.output_type === "display_data") {
       const url = o.data?.["image/png"] ?? o.data?.["image/gif"];
       if (typeof url === "string") pictures.push(url);
@@ -145,7 +145,7 @@ async function ranIn(kernel: Kernel, workspace: Workspace, code: string, path: s
     const digest = await workspace.assets.put(bytes, mime, "figure");
     figures.push({ digest, url });
   }
-  return { printed, error, figures };
+  return { printed: printout, error, figures };
 }
 
 async function lookAt(workspace: Workspace, board: BoardHandle): Promise<ToolAnswer> {
@@ -180,56 +180,56 @@ export async function carryOut(
 
     if (name === "run_python" || name === "run_file") {
       const run = input as RunFile;
-      const laid = name === "run_file" ? filesForRun(run) : undefined;
+      const runFiles = name === "run_file" ? filesForRun(run) : undefined;
       const folder = name === "run_file" ? `/${String(run.path).split("/")[1] ?? ""}` : "";
-      const place = laid ? `${placeOf(folder)}/${String(run.path).slice(folder.length + 1)}` : "";
-      const source = laid?.files.get(place);
-      if (laid && typeof source !== "string")
-        return failed(`${run.path} was not sent with the call, so it could not run.`);
-      const ran = laid
+      const place = runFiles ? `${placeOf(folder)}/${String(run.path).slice(folder.length + 1)}` : "";
+      const source = runFiles?.files.get(place);
+      if (runFiles && typeof source !== "string")
+        return failure(`${run.path} was not sent with the call, so it could not run.`);
+      const outcome = runFiles
         ? await runPython(workspace, source as string, {
             path: place,
-            files: laid.files,
+            files: runFiles.files,
             setup: linkFolders(Object.keys(run.folders ?? {})),
           })
         : await runPython(workspace, String(input.code ?? ""));
-      const changes = laid ? changesOf(laid.before, laid.files, run.writable ?? []) : undefined;
-      const written = Object.keys(changes?.written ?? {});
+      const changes = runFiles ? changesOf(runFiles.before, runFiles.files, run.writable ?? []) : undefined;
+      const writtenPaths = Object.keys(changes?.written ?? {});
       const lines = [
-        ran.printed ? `Printed:\n${tutorPaths(ran.printed).slice(0, 8_000)}` : "Printed nothing.",
-        ran.error ? `Error: ${tutorPaths(ran.error)}` : "",
-        written.length ? `It wrote: ${written.join(", ")}` : "",
+        outcome.printed ? `Printed:\n${tutorPaths(outcome.printed).slice(0, 8_000)}` : "Printed nothing.",
+        outcome.error ? `Error: ${tutorPaths(outcome.error)}` : "",
+        writtenPaths.length ? `It wrote: ${writtenPaths.join(", ")}` : "",
         changes?.deleted.length ? `It deleted: ${changes.deleted.join(", ")}` : "",
         run.left_out?.length
           ? `Too large to send, so not there to import or open: ${run.left_out.join(", ")}`
           : "",
-        ran.figures.length
-          ? `Figures (shown to the student; add one to the board with add_to_board kind "image"): ${ran.figures
+        outcome.figures.length
+          ? `Figures (shown to the student; add one to the board with add_to_board kind "image"): ${outcome.figures
               .map((f, i) => `figure ${i + 1} id=${f.digest}`)
               .join(", ")}`
           : "No figures.",
       ];
       return {
-        ok: ran.error === undefined,
+        ok: outcome.error === undefined,
         text: lines.filter(Boolean).join("\n"),
-        images: ran.figures.map((f) => f.digest),
-        data: { figures: ran.figures.map((f) => f.digest), ...(changes ?? {}) },
+        images: outcome.figures.map((f) => f.digest),
+        data: { figures: outcome.figures.map((f) => f.digest), ...(changes ?? {}) },
       };
     }
 
     if (name === "view_document") {
       const handle = documents.current;
-      return handle ? lookAtDocument(workspace, handle) : failed("No document is open right now.");
+      return handle ? lookAtDocument(workspace, handle) : failure("No document is open right now.");
     }
     if (name === "view_board") {
       const board = boards.current;
-      return board ? lookAt(workspace, board) : failed("No whiteboard is open right now.");
+      return board ? lookAt(workspace, board) : failure("No whiteboard is open right now.");
     }
     if (CHANGE_TOOLS.has(name)) {
       const open = name === "edit_document" ? documents.current : boards.current;
-      if (!open) return failed(`No ${name === "edit_document" ? "document" : "whiteboard"} is open right now.`);
+      if (!open) return failure(`No ${name === "edit_document" ? "document" : "whiteboard"} is open right now.`);
       const wrong = malformed(name, input);
-      if (wrong) return failed(wrong);
+      if (wrong) return failure(wrong);
       if (!consent.changesWithoutAsking)
         return {
           ok: true,
@@ -239,19 +239,19 @@ export async function carryOut(
           images: [],
           data: { status: "proposed", path: open.path },
         };
-      const done = await change(name, input, open.path);
+      const result = await change(name, input, open.path);
       return {
-        ok: done.ok,
-        text: done.ok
-          ? `${done.text}\n(Made at once: the student lets you change their files without asking.)`
-          : done.text,
+        ok: result.ok,
+        text: result.ok
+          ? `${result.text}\n(Made at once: the student lets you change their files without asking.)`
+          : result.text,
         images: [],
-        data: { ...done.data, status: "applied", path: open.path },
+        data: { ...result.data, status: "applied", path: open.path },
       };
     }
-    return failed(`Unknown tool: ${name}`);
+    return failure(`Unknown tool: ${name}`);
   } catch (reason) {
-    return failed(reason instanceof Error ? reason.message : String(reason));
+    return failure(reason instanceof Error ? reason.message : String(reason));
   }
 }
 
@@ -270,10 +270,10 @@ export const CHANGE_TOOLS = new Set([
 
 /** Why a change tool's input cannot be carried out, before anyone is asked; `undefined` when it can. */
 function malformed(name: string, input: Record<string, any>): string | undefined {
-  const listed = { edit_document: "edits", add_to_board: "items", update_board_items: "changes", delete_board_items: "ids" }[
+  const listKey = { edit_document: "edits", add_to_board: "items", update_board_items: "changes", delete_board_items: "ids" }[
     name
   ];
-  if (listed && (!Array.isArray(input[listed]) || input[listed].length === 0)) return `No ${listed} were given.`;
+  if (listKey && (!Array.isArray(input[listKey]) || input[listKey].length === 0)) return `No ${listKey} were given.`;
   if (name === "update_desmos_graph" && !input.id) return "No graph id was given.";
   return undefined;
 }
@@ -291,19 +291,19 @@ export async function change(name: string, input: Record<string, any>, path: str
     if (name === "edit_document") {
       const handle = documents.current;
       if (!handle || handle.path !== path) return { ok: false, text: `${path} is not open here.` };
-      const done = await handle.edit(input.edits as DocEdit[]);
+      const outcome = await handle.edit(input.edits as DocEdit[]);
       return {
-        ok: done.ok,
-        text: `${done.said.join("\n")}\n\nThe document now:\n${documentNow(handle)}`,
-        data: { said: done.said },
+        ok: outcome.ok,
+        text: `${outcome.said.join("\n")}\n\nThe document now:\n${documentNow(handle)}`,
+        data: { said: outcome.said },
       };
     }
     const board = boards.current;
     if (!board || board.path !== path) return { ok: false, text: `${path} is not open here.` };
     switch (name) {
       case "add_to_board": {
-        const made = await board.add(input.items);
-        return { ok: true, text: `Added: ${JSON.stringify(made)}`, data: { made } };
+        const newItems = await board.add(input.items);
+        return { ok: true, text: `Added: ${JSON.stringify(newItems)}`, data: { made: newItems } };
       }
       case "update_board_items": {
         const missing = board.update(input.changes);
