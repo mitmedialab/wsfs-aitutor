@@ -15,9 +15,13 @@
   so when it mentions `/course/README.md` the student can see which entry
   that is. The work has no prefix: its files are `main.py` to both.
 
-  WHOSE CARRIES OVER where it means something. Looking at a student's work,
-  their tutor's notes are theirs, so `user` stays on those links; the
-  activity's and the course's files are nobody's, so it is dropped there.
+  WHOSE WORK CARRIES OVER where it means something. Looking at somebody
+  else's work, `user` stays on the links to the tutor's notes and memory,
+  naming the work they go with; the activity's and the course's files are
+  nobody's, so it is dropped there. WHOSE NOTES those are the server decides
+  as it does for the tutor (`filesystems.learner`): staff get the student's,
+  a classmate in a shared workspace their own beside it. So the labels say
+  neither, and the page that opens says which.
 -->
 <script lang="ts">
   import FolderIcon from "@lucide/svelte/icons/folder-open";
@@ -45,10 +49,10 @@
     { label: theirs ? "Their work" : "Your work", whose: true },
     { files: "activity", label: "Activity files", whose: false },
     { files: "course", label: "Course files", whose: false },
-    { files: "tutor", label: theirs ? "Tutor's notes on them" : "Your tutor's notes", whose: true },
+    { files: "tutor", label: theirs ? "Tutor's notes" : "Your tutor's notes", whose: true },
     {
       files: "memory",
-      label: theirs ? "What tutors remember about them" : "What your tutors remember",
+      label: theirs ? "What tutors remember" : "What your tutors remember",
       whose: true,
     },
   ]);
@@ -124,8 +128,9 @@
   })}
 {/snippet}
 
-<!-- Somebody else's: their work and notes keep `user`; the activity's and
-     the course's own files don't. -->
+<!-- Somebody else's: their work and the notes beside it keep `user`; the
+     activity's and the course's own files don't. Whose notes, the page that
+     opens says. -->
 {#snippet theirLinks(
   FilesMenu: typeof Self,
   pocket: { panel: HTMLElement },
@@ -145,8 +150,8 @@
       "Their work → /app/?activity=lab-2&user=ENCODED",
       "Activity files /activity → /app/?activity=lab-2&files=activity",
       "Course files /course → /app/?activity=lab-2&files=course",
-      "Tutor's notes on them /tutor → /app/?activity=lab-2&user=ENCODED&files=tutor",
-      "What tutors remember about them /memory → /app/?activity=lab-2&user=ENCODED&files=memory",
+      "Tutor's notes /tutor → /app/?activity=lab-2&user=ENCODED&files=tutor",
+      "What tutors remember /memory → /app/?activity=lab-2&user=ENCODED&files=memory",
     ]);
     expect(links.filter((link) => link.getAttribute("aria-current")).map(h.text)).toEqual([
       "Their work",
