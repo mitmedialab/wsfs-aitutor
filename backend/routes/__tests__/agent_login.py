@@ -196,14 +196,14 @@ async def test_every_refusal_is_the_same_401(
         "empty email": lambda: _headers(live, ""),
     }
     if case == "expired token":
-        made = _headers(await _token(test_session, test_admin, lasts=-timedelta(minutes=1)), email)
+        case_headers = _headers(await _token(test_session, test_admin, lasts=-timedelta(minutes=1)), email)
     elif case == "revoked token":
-        made = _headers(await _token(test_session, test_admin, revoked=True), email)
+        case_headers = _headers(await _token(test_session, test_admin, revoked=True), email)
     else:
-        made = headers[case]()
+        case_headers = headers[case]()
     before = await _people(test_session)
 
-    answer = await test_client.post(SIGN_IN, headers=made)
+    answer = await test_client.post(SIGN_IN, headers=case_headers)
 
     assert answer.status_code == status.HTTP_401_UNAUTHORIZED
     assert answer.json() == {"detail": "Agent sign-in refused."}
@@ -273,12 +273,12 @@ async def test_the_session_names_the_token_that_made_it(
     refuse it what an agent should never be handed (`/admin/agent/*`)."""
     _, email = await _person(test_session)
     token = await _token(test_session, test_admin)
-    held = (await _row(test_session, token)).id
+    token_id = (await _row(test_session, token)).id
 
     answer = await test_client.post(SIGN_IN, headers=_headers(token, email))
 
     claims = decode_token(answer.json()["access_token"])
-    assert claims is not None and claims["agent"] == str(held)
+    assert claims is not None and claims["agent"] == str(token_id)
 
 
 @pytest.mark.parametrize("ending", ["revoked", "expired", "deleted"])
@@ -292,13 +292,13 @@ async def test_an_agent_session_ends_the_moment_its_token_does(
     answer = await test_client.post(SIGN_IN, headers=_headers(token, email))
     assert (await test_client.get("/user/info", headers=_bearing(answer))).status_code == 200
 
-    held = await _row(test_session, token)
+    token_row = await _row(test_session, token)
     if ending == "deleted":
-        await test_session.delete(held)
+        await test_session.delete(token_row)
     elif ending == "revoked":
-        held.revoked_at = now()
+        token_row.revoked_at = now()
     else:
-        held.expires_at = now() - timedelta(seconds=1)
+        token_row.expires_at = now() - timedelta(seconds=1)
     await test_session.commit()
 
     assert (await test_client.get("/user/info", headers=_bearing(answer))).status_code == 401
@@ -310,7 +310,7 @@ async def test_only_an_agent_session_pays_a_query_for_that(
     """A person's request makes the queries it always made; an agent's, one more."""
     user_id, email = await _person(test_session)
     token = await _token(test_session, test_admin)
-    signed = await test_client.post(SIGN_IN, headers=_headers(token, email))
+    sign_in = await test_client.post(SIGN_IN, headers=_headers(token, email))
     ordinary = {"Authorization": f"Bearer {create_access_token(user_id)}"}
 
     statements: list[str] = []
@@ -328,7 +328,7 @@ async def test_only_an_agent_session_pays_a_query_for_that(
         return len(statements)
 
     person = await queries(ordinary)
-    agent = await queries(_bearing(signed))
+    agent = await queries(_bearing(sign_in))
 
     # `/user/info` makes one query of its own, and a person's request no more.
     assert person == 1, statements
@@ -431,12 +431,12 @@ async def test_an_agent_cannot_sign_out_the_person_it_signed_in_as(
     session is refused it. The agent's own session ends when its token does."""
     user_id, email = await _person(test_session)
     token = await _token(test_session, test_admin)
-    signed = await test_client.post(SIGN_IN, headers=_headers(token, email))
+    sign_in = await test_client.post(SIGN_IN, headers=_headers(token, email))
     before = (await test_session.get(User, user_id)).refresh_token_version
 
-    refused = await test_client.post("/login/logout", headers=_bearing(signed))
+    refusal = await test_client.post("/login/logout", headers=_bearing(sign_in))
 
-    assert refused.status_code == status.HTTP_403_FORBIDDEN
+    assert refusal.status_code == status.HTTP_403_FORBIDDEN
     test_session.expire_all()
     assert (await test_session.get(User, user_id)).refresh_token_version == before
     person = {"Authorization": f"Bearer {create_access_token(user_id)}"}
@@ -461,13 +461,13 @@ async def test_an_agent_signed_in_as_an_admin_makes_users_but_not_admins(
     assert (await test_client.post("/admin/user/create", headers=agent, json={"email": plain})).status_code == 200
 
     _, existing = await _person(test_session, admin=not platform_admin)
-    asked = {"email": existing, "platform_admin": platform_admin}
-    refused = await test_client.post("/admin/user/create", headers=agent, json=asked)
+    body = {"email": existing, "platform_admin": platform_admin}
+    refusal = await test_client.post("/admin/user/create", headers=agent, json=body)
 
-    assert refused.status_code == status.HTTP_403_FORBIDDEN
+    assert refusal.status_code == status.HTTP_403_FORBIDDEN
     test_session.expire_all()
-    held = (await test_session.exec(select(User).where(col(User.email) == existing))).one()
-    assert held.platform_admin is (not platform_admin)
+    user = (await test_session.exec(select(User).where(col(User.email) == existing))).one()
+    assert user.platform_admin is (not platform_admin)
 
 
 async def test_an_agent_may_share_a_workspace(
@@ -484,7 +484,7 @@ async def test_an_agent_may_share_a_workspace(
     token = await _token(test_session, test_admin)
     agent = _bearing(await test_client.post(SIGN_IN, headers=_headers(token, test_student.email)))
 
-    shared = await test_client.post("/workspace/share", headers=agent, json={"workspace_id": encode_uuid(test_workspace.id)})
+    share_response = await test_client.post("/workspace/share", headers=agent, json={"workspace_id": encode_uuid(test_workspace.id)})
 
-    assert shared.status_code == status.HTTP_204_NO_CONTENT
+    assert share_response.status_code == status.HTTP_204_NO_CONTENT
     assert await Workspace.Is_Shared(test_session, test_workspace.id)

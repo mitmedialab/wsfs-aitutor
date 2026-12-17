@@ -92,9 +92,9 @@ async def test_a_block_holds_for_a_workspace_made_before_it(test_client: TestCli
 
     await CourseEventUserAccessBlock(course_event_id=event.id, user_id=user.id).create(test_session)
 
-    refused = await _open(test_client, header, event)
-    assert refused.status_code == status.HTTP_403_FORBIDDEN
-    assert refused.json()["detail"] == roles.NOT_FOR_YOU
+    refusal = await _open(test_client, header, event)
+    assert refusal.status_code == status.HTTP_403_FORBIDDEN
+    assert refusal.json()["detail"] == roles.NOT_FOR_YOU
 
 
 @pytest.mark.parametrize(

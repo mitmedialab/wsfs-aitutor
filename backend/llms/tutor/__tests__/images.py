@@ -75,6 +75,6 @@ def test_images_become_parts_before_the_text() -> None:
     parts = message["content"]
     assert [part["type"] for part in parts] == ["text", "image_url", "text"]
     assert parts[0]["text"] == "Image 1: plot.png"
-    encoded = base64.b64encode(b"\x89PNG").decode()
-    assert parts[1]["image_url"]["url"] == f"data:image/png;base64,{encoded}"
+    base64_text = base64.b64encode(b"\x89PNG").decode()
+    assert parts[1]["image_url"]["url"] == f"data:image/png;base64,{base64_text}"
     assert parts[2]["text"] == "what is this?"

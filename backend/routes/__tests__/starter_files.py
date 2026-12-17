@@ -37,9 +37,9 @@ def warming(monkeypatch: pytest.MonkeyPatch) -> list[UUID]:
     Recorded rather than filled: a room filled in the background outlives the
     test that started it, and other tests count every room there is.
     """
-    asked: list[UUID] = []
-    monkeypatch.setattr(starter_files, "warm_later", lambda _backend, entries: asked.extend(entries))
-    return asked
+    warm_requests: list[UUID] = []
+    monkeypatch.setattr(starter_files, "warm_later", lambda _backend, entries: warm_requests.extend(entries))
+    return warm_requests
 
 
 async def _activity(session: TestSession, *, peer_to_peer: bool = False) -> tuple[Course, CourseEvent]:
@@ -83,11 +83,11 @@ async def _tree(workspace: UUID) -> dict[str, Node]:
 async def _files(workspace: UUID) -> dict[str, str | None]:
     """Every live path in the workspace, with its text; None for a folder."""
     backend = get_backend()
-    found: dict[str, str | None] = {}
+    files: dict[str, str | None] = {}
     async with backend.database.session() as session:
         for path, node in (await _tree(workspace)).items():
-            found[path] = None if node.is_folder else await placing.text_of(backend.schema, session, node)
-    return found
+            files[path] = None if node.is_folder else await placing.text_of(backend.schema, session, node)
+    return files
 
 
 async def _act(client: TestClient, header: dict[str, str], workspace: UUID, **request: object) -> None:
@@ -117,20 +117,20 @@ async def test_a_new_workspace_gets_every_starter_file_folders_included(
     _, student = await someone(test_session, (course, "student"))
     await _set(test_client, admin, event, {"notes.md": "# Notes\n", "week1/hello.py": "print('hi')\n"})
 
-    opened = await _open(test_client, student, event)
+    workspace = await _open(test_client, student, event)
 
-    assert opened["new"] is True
-    assert await _files(UUID(opened["raw_workspace_id"])) == {
+    assert workspace["new"] is True
+    assert await _files(UUID(workspace["raw_workspace_id"])) == {
         "notes.md": "# Notes\n",
         "week1": None,
         "week1/hello.py": "print('hi')\n",
     }
-    assert sorted(opened["starter_files"], key=lambda f: f["path"]) == [
+    assert sorted(workspace["starter_files"], key=lambda f: f["path"]) == [
         {"path": "notes.md", "metadata": None},
         {"path": "week1/hello.py", "metadata": None},
     ], "paths and headers only: the text is already in the workspace"
-    held = await _tree(UUID(opened["raw_workspace_id"]))
-    assert sorted(warming) == sorted([held["notes.md"].id, held["week1/hello.py"].id])
+    tree = await _tree(UUID(workspace["raw_workspace_id"]))
+    assert sorted(warming) == sorted([tree["notes.md"].id, tree["week1/hello.py"].id])
 
 
 async def test_a_starter_file_an_admin_adds_later_reaches_existing_workspaces_on_their_next_open(
@@ -162,17 +162,17 @@ async def test_a_starter_file_the_student_deleted_renamed_or_moved_does_not_come
     await _set(test_client, admin, event, {"a.py": "a\n", "b.py": "b\n", "c.py": "c\n"})
     workspace = UUID((await _open(test_client, student, event))["raw_workspace_id"])
 
-    held = await _tree(workspace)
-    await _act(test_client, student, workspace, op="delete", id=str(held["a.py"].id), seen=_seen(held["a.py"]))
+    tree = await _tree(workspace)
+    await _act(test_client, student, workspace, op="delete", id=str(tree["a.py"].id), seen=_seen(tree["a.py"]))
     await _act(
         test_client, student, workspace,
-        op="rename", id=str(held["b.py"].id), name="b2.py", name_version=str(held["b.py"].name_version),
+        op="rename", id=str(tree["b.py"].id), name="b2.py", name_version=str(tree["b.py"].name_version),
     )
     folder = mint()
     await _act(test_client, student, workspace, op="create", id=str(folder), type="folder", name="done", content=None)
     await _act(
         test_client, student, workspace,
-        op="reparent", id=str(held["c.py"].id), parent=str(folder), parent_version=str(held["c.py"].parent_version),
+        op="reparent", id=str(tree["c.py"].id), parent=str(folder), parent_version=str(tree["c.py"].parent_version),
     )
 
     await _open(test_client, student, event)
@@ -205,8 +205,8 @@ async def test_a_students_own_file_at_a_starter_files_path_is_never_overwritten(
     starter = (await test_session.exec(select(StarterFile).where(col(StarterFile.course_event_id) == event.id))).one()
     assert placement.starter_file_id == starter.id
 
-    held = await _tree(workspace)
-    await _act(test_client, student, workspace, op="delete", id=str(held["main.py"].id), seen=_seen(held["main.py"]))
+    tree = await _tree(workspace)
+    await _act(test_client, student, workspace, op="delete", id=str(tree["main.py"].id), seen=_seen(tree["main.py"]))
     await _open(test_client, student, event)
     assert await _files(workspace) == {}
 
@@ -219,19 +219,19 @@ async def test_a_visitor_opening_someone_elses_workspace_places_nothing(
     owner, owners = await someone(test_session, (course, "student"))
     _, visitor = await someone(test_session, (course, "student"))
     await _set(test_client, admin, event, {"first.py": "1\n"})
-    opened = await _open(test_client, owners, event)
-    workspace = UUID(opened["raw_workspace_id"])
-    shared = await test_client.post("/workspace/share", json={"workspace_id": opened["workspace_id"]}, headers=owners)
-    assert shared.status_code == status.HTTP_204_NO_CONTENT, shared.text
+    owners_workspace = await _open(test_client, owners, event)
+    workspace = UUID(owners_workspace["raw_workspace_id"])
+    share_response = await test_client.post("/workspace/share", json={"workspace_id": owners_workspace["workspace_id"]}, headers=owners)
+    assert share_response.status_code == status.HTTP_204_NO_CONTENT, share_response.text
 
     await _set(test_client, admin, event, {"first.py": "1\n", "second.py": "2\n"})
-    visited = await test_client.get(
+    visit = await test_client.get(
         "/workspace/default/owner",
         params={"owner": encode_uuid(owner.id), "slug_or_course_event_id": encode_uuid(event.id)},
         headers=visitor,
     )
-    assert visited.status_code == status.HTTP_200_OK, visited.text
-    assert {f["path"] for f in visited.json()["starter_files"]} == {"first.py", "second.py"}
+    assert visit.status_code == status.HTTP_200_OK, visit.text
+    assert {f["path"] for f in visit.json()["starter_files"]} == {"first.py", "second.py"}
     assert await _files(workspace) == {"first.py": "1\n"}
 
     await _open(test_client, owners, event)
@@ -247,13 +247,13 @@ async def test_editing_a_starter_files_text_changes_no_workspace_already_given_i
     _, early = await someone(test_session, (course, "student"))
     _, late = await someone(test_session, (course, "student"))
     await _set(test_client, admin, event, {"main.py": "print('first draft')\n"})
-    given = UUID((await _open(test_client, early, event))["raw_workspace_id"])
+    early_workspace = UUID((await _open(test_client, early, event))["raw_workspace_id"])
 
     actions = await _set(test_client, admin, event, {"main.py": "print('second draft')\n"})
     assert actions["actions"] == ["Updated main.py"]
     await _open(test_client, early, event)
 
-    assert await _files(given) == {"main.py": "print('first draft')\n"}
+    assert await _files(early_workspace) == {"main.py": "print('first draft')\n"}
     later = UUID((await _open(test_client, late, event))["raw_workspace_id"])
     assert await _files(later) == {"main.py": "print('second draft')\n"}
 

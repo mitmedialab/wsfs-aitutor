@@ -87,13 +87,13 @@ class MockPlatform:
         return PlatformKeys(fetch=self.fetch, clock=lambda: self.clock)
 
     def claims(self, login_nonce: str, **changes: Any) -> dict[str, Any]:
-        issued = int(time.time())
+        issued_at = int(time.time())
         claims: dict[str, Any] = {
             "iss": self.issuer,
             "aud": self.client_id,
             "sub": self.sub,
-            "iat": issued,
-            "exp": issued + 300,
+            "iat": issued_at,
+            "exp": issued_at + 300,
             "nonce": login_nonce,
             "email": self.email,
             "name": "Ada Example",

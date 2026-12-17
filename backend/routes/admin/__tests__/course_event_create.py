@@ -95,10 +95,10 @@ async def test_create_twice_in_one_course_returns_the_first(
     assert again.status_code == 200
     assert CreateCourseEvent.Response(**again.json()) == first
 
-    refused = await create(
+    refusal = await create(
         test_client, test_admin_header, test_course, name, error_on_duplicate=True
     )
-    assert refused.status_code == 409
+    assert refusal.status_code == 409
 
     events = (
         await test_session.exec(

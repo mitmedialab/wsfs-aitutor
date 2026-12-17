@@ -107,33 +107,33 @@ async def test_the_shared_texts_upgrade_and_its_downgrade_preserve_every_text():
 
         position = 0
 
-        async def create(text: str, cached: bool) -> uuid.UUID:
+        async def create(text: str, with_cache: bool) -> uuid.UUID:
             """A file created as the revision before stored one: its text in
             its delta, and (as it did then) a cache row at the create."""
             nonlocal position
-            entry, made = uuid.uuid4(), uuid.uuid4()
+            entry, deletion_id = uuid.uuid4(), uuid.uuid4()
             position += 1
             await db.execute("INSERT INTO wsfs_entries (id, workspace_id, type) VALUES ($1, $2, 'file')", entry, workspace)
             await db.execute(
                 "INSERT INTO wsfs_deletions (id, entry_id, user_id, deleted, position, timestamp) VALUES ($1, $2, $3, false, $4, now())",
-                made, entry, user, position,
+                deletion_id, entry, user, position,
             )
             await db.execute(
                 "INSERT INTO wsfs_text_content (id, entry_id, user_id, size, mime, delta, position, timestamp)"
                 " VALUES ($1, $2, $3, $4, 'text/plain', $5::jsonb, $6, now())",
-                made, entry, user, len(text.encode()),
+                deletion_id, entry, user, len(text.encode()),
                 json.dumps([{"insert": text}] if text else []), position,
             )
-            if cached:
+            if with_cache:
                 await db.execute(
                     "INSERT INTO wsfs_text_cache (id, entry_id, content_id, content) VALUES ($1, $2, $3, $4)",
-                    uuid.uuid4(), entry, made, text,
+                    uuid.uuid4(), entry, deletion_id, text,
                 )
-            return made
+            return deletion_id
 
-        untouched = await create(starter, cached=True)
-        edited = await create(starter, cached=False)
-        empty = await create("", cached=True)
+        untouched = await create(starter, with_cache=True)
+        edited = await create(starter, with_cache=False)
+        empty = await create("", with_cache=True)
         position += 1
         await db.execute(
             "INSERT INTO wsfs_text_content (id, entry_id, user_id, size, mime, delta, position, timestamp)"

@@ -178,15 +178,15 @@ async def test_a_question_to_a_tutor_with_no_key_is_told_why(
         # As the panel asks: naming a level, sometimes a model, neither of
         # which a tutor with no key has. Told why, not refused as malformed.
         for naming in ({}, {"thinking": "low"}, {"model": "claude-sonnet-5", "thinking": "default"}):
-            asked = await test_client.post(
+            response = await test_client.post(
                 f"{at}/chat",
                 headers=[test_student_header],
                 json={"message": str(uuid4()), "text": "hello?", **naming},
             )
-            assert asked.status_code == 200, (naming, asked.text)
+            assert response.status_code == 200, (naming, response.text)
             heard = await test_client.get(
                 f"{at}/chat/stream",
-                params={"token": asked.json()["token"]},
+                params={"token": response.json()["token"]},
                 headers=[test_student_header],
             )
             assert NOT_CONFIGURED in heard.text, naming

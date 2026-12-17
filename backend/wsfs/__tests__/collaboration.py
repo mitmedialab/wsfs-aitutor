@@ -102,14 +102,14 @@ async def test_a_client_is_sent_only_what_it_lacks(test_session: TestSession, te
     _, theirs = _typed("b", Doc())  # somebody else, from their own document
     await local.send(room, theirs)
 
-    missing, held = await local.since(room, mine.get_state())
+    missing, room_state = await local.since(room, mine.get_state())
     mine.apply_update(missing)
     assert str(mine["content"]) in ("ab", "ba")
     assert str(mine["content"]) == _text(await local.document(room))
     # The room's own state: measured against it, this client has nothing to
     # send. (Compared by what it means, not byte for byte: a state vector
     # lists its clients in no particular order.)
-    assert mine.get_update(held) == b"\x00\x00"
+    assert mine.get_update(room_state) == b"\x00\x00"
 
 
 async def test_updates_sent_at_once_all_land(test_session: TestSession, test_db: Database):
@@ -159,8 +159,8 @@ async def test_every_service_keeps_the_same_contract(service: Any):
 
     others = [_typed(f"{n}\n", Doc())[1] for n in range(5)]
     await asyncio.gather(*(service.send(room, one) for one in others))
-    held = _text(await service.document(room)).split()
-    assert sorted(held) == sorted(["print(1)"] + [str(n) for n in range(5)])
+    lines = _text(await service.document(room)).split()
+    assert sorted(lines) == sorted(["print(1)"] + [str(n) for n in range(5)])
 
     assert _text(await service.document(str(uuid4()))) == ""  # a room nobody made
 
@@ -177,10 +177,10 @@ def test_connection_strings_are_read_as_y_sweet_prints_them():
 
 
 async def test_y_sweet_is_asked_as_its_api_says():
-    seen: list[httpx.Request] = []
+    requests: list[httpx.Request] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
+        requests.append(request)
         if request.url.path.endswith("/as-update"):
             return httpx.Response(200, content=b"\x00\x00")
         if request.url.path.endswith("/auth"):
@@ -193,13 +193,13 @@ async def test_y_sweet_is_asked_as_its_api_says():
     await sweet.send("r1", b"\x01\x02")
     assert (await sweet.token("r1"))["docId"] == "r1"
 
-    create, read, send, auth = seen
+    create, read, send, auth = requests
     assert (create.method, str(create.url)) == ("POST", "http://localhost:8080/doc/new")
     assert json.loads(create.content) == {"docId": "r1"}
     assert (read.method, read.url.path) == ("GET", "/doc/r1/as-update")
     assert (send.method, send.url.path, send.content) == ("POST", "/doc/r1/update", b"\x01\x02")
     assert json.loads(auth.content) == {"authorization": "full"}
-    assert all(r.headers["authorization"] == "Bearer k3y" for r in seen)
+    assert all(r.headers["authorization"] == "Bearer k3y" for r in requests)
     await sweet.aclose()
 
 
@@ -222,9 +222,9 @@ def _services(status: int):
 
 @pytest.mark.parametrize("service", ["y-sweet", "liveblocks"])
 async def test_a_room_nobody_made_yet_reads_as_nothing(service: str):
-    held = _services(404)[service]
-    assert await held.document("r1") == b""
-    await held.aclose()
+    client = _services(404)[service]
+    assert await client.document("r1") == b""
+    await client.aclose()
 
 
 @pytest.mark.parametrize("status", [401, 403, 429, 500, 502, 503])
@@ -232,28 +232,28 @@ async def test_a_room_nobody_made_yet_reads_as_nothing(service: str):
 async def test_a_room_that_could_not_be_read_raises_rather_than_reading_as_empty(service: str, status: int):
     """An empty read would be taken for an empty room: a carry built on it is
     sent to a room that holds the file's text, and the text is then there twice."""
-    held = _services(status)[service]
+    client = _services(status)[service]
     with pytest.raises(RuntimeError, match=str(status)):
-        await held.document("r1")
-    await held.aclose()
+        await client.document("r1")
+    await client.aclose()
 
 
 # -- Liveblocks: what it sends -------------------------------------------------------------
 
 
 async def test_a_liveblocks_token_is_for_one_person_in_one_room():
-    seen: list[httpx.Request] = []
+    requests: list[httpx.Request] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
+        requests.append(request)
         return httpx.Response(200, json={"token": "t0k3n"})
 
     blocks = Liveblocks("sk_test", transport=httpx.MockTransport(answer))
     assert await blocks.token("someone", "r1") == "t0k3n"
 
-    [asked] = seen
-    assert (asked.method, asked.url.path) == ("POST", "/v2/authorize-user")
-    assert json.loads(asked.content) == {
+    [token_request] = requests
+    assert (token_request.method, token_request.url.path) == ("POST", "/v2/authorize-user")
+    assert json.loads(token_request.content) == {
         "userId": "someone",
         "userInfo": {},
         "permissions": {"r1": ["*:write"]},

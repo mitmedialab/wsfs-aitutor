@@ -124,7 +124,7 @@ ASKED = [
 
 async def test_a_call_is_a_function_call_item(monkeypatch):
     install(monkeypatch, openai, vendor := Vendor(ONE_CALL))
-    got = await events(
+    output = await events(
         OpenAIProvider(),
         messages=ASKED,
         model=MODEL,
@@ -132,14 +132,14 @@ async def test_a_call_is_a_function_call_item(monkeypatch):
         model_metadata=[OpenAIProvider.ModelMetadata(reasoning_effort="low", max_completion_tokens=500)],
     )
 
-    assert text_of(got) == "Let me check."  # text before the call still streams
-    assert of_type(got, "tool_call") == [
+    assert text_of(output) == "Let me check."  # text before the call still streams
+    assert of_type(output, "tool_call") == [
         ToolCall(id="call_3eec", name="weather", input={"city": "Paris"})
     ]
-    assert of_type(got, "usage")[0].input_tokens == 60
+    assert of_type(output, "usage")[0].input_tokens == 60
     assert vendor.endpoints == ["responses"]
-    sent = vendor.last
-    assert sent["tools"] == [
+    request = vendor.last
+    assert request["tools"] == [
         {
             "type": "function",
             "name": "weather",
@@ -148,16 +148,16 @@ async def test_a_call_is_a_function_call_item(monkeypatch):
             "strict": False,
         }
     ]
-    assert (sent["store"], sent["include"]) == (False, ["reasoning.encrypted_content"])
-    assert (sent["reasoning"], sent["max_output_tokens"]) == ({"effort": "low"}, 500)
-    assert sent["input"] == ASKED
+    assert (request["store"], request["include"]) == (False, ["reasoning.encrypted_content"])
+    assert (request["reasoning"], request["max_output_tokens"]) == ({"effort": "low"}, 500)
+    assert request["input"] == ASKED
 
 
 async def test_the_turn_carries_every_item_to_send_back(monkeypatch):
     install(monkeypatch, openai, Vendor(ONE_CALL))
-    got = await events(OpenAIProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
+    output = await events(OpenAIProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
 
-    [turn] = of_type(got, "turn")
+    [turn] = of_type(output, "turn")
     assert turn == {
         "role": "assistant",
         "content": "Let me check.",
@@ -246,7 +246,7 @@ async def test_pictures_go_inside_the_result_and_failures_say_so(monkeypatch):
 
 
 async def test_a_failed_response_ends_the_stream_in_an_error(monkeypatch):
-    failed = event(
+    failure_event = event(
         "response.failed",
         response={
             **completed(0, 0).response.model_dump(),
@@ -254,12 +254,12 @@ async def test_a_failed_response_ends_the_stream_in_an_error(monkeypatch):
             "error": {"code": "server_error", "message": "something broke"},
         },
     )
-    install(monkeypatch, openai, Vendor([says(0, "Hm"), failed]))
-    got = await events(OpenAIProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
+    install(monkeypatch, openai, Vendor([says(0, "Hm"), failure_event]))
+    output = await events(OpenAIProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,))
 
-    [error] = of_type(got, "error")
+    [error] = of_type(output, "error")
     assert "something broke" in str(error)
-    assert of_type(got, "turn") == []
+    assert of_type(output, "turn") == []
 
 
 async def test_without_tools_chat_completions_as_before(monkeypatch):
@@ -275,13 +275,13 @@ async def test_without_tools_chat_completions_as_before(monkeypatch):
         }
     )
     install(monkeypatch, openai, vendor := Vendor([answer]))
-    got = await events(OpenAIProvider(), messages=ASKED, model=MODEL)
+    output = await events(OpenAIProvider(), messages=ASKED, model=MODEL)
 
     assert vendor.endpoints == ["chat.completions"]
     assert vendor.last["messages"] is ASKED
     assert "tools" not in vendor.last
-    assert text_of(got) == "Sunny."
-    assert of_type(got, "turn") == []
+    assert text_of(output) == "Sunny."
+    assert of_type(output, "turn") == []
 
 
 async def test_the_last_round_may_offer_no_tools_after_using_some(monkeypatch):
@@ -292,7 +292,7 @@ async def test_the_last_round_may_offer_no_tools_after_using_some(monkeypatch):
     [turn] = of_type(
         await events(OpenAIProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,)), "turn"
     )
-    got = await events(
+    output = await events(
         OpenAIProvider(),
         model=MODEL,
         messages=[*ASKED, turn, {"role": "tool", "tool_call_id": "call_3eec", "content": "sunny"}],
@@ -300,5 +300,5 @@ async def test_the_last_round_may_offer_no_tools_after_using_some(monkeypatch):
     assert vendor.endpoints == ["responses", "responses"]
     assert "tools" not in vendor.last
     assert vendor.last["input"][-1] == {"type": "function_call_output", "call_id": "call_3eec", "output": "sunny"}
-    assert text_of(got) == "It is sunny in Paris."
-    assert of_type(got, "turn") == []
+    assert text_of(output) == "It is sunny in Paris."
+    assert of_type(output, "turn") == []

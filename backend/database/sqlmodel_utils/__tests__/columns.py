@@ -48,8 +48,8 @@ async def test_an_enum_is_stored_by_value_not_by_name(test_session: TestSession)
     test_session.add(Row(colour=Colour.RED))
     await test_session.commit()
 
-    stored = (await test_session.exec(text(f'SELECT colour FROM "{Row.Get_Tablename()}"'))).one()
-    assert stored == ("red-as-stored",)
+    raw_value = (await test_session.exec(text(f'SELECT colour FROM "{Row.Get_Tablename()}"'))).one()
+    assert raw_value == ("red-as-stored",)
 
 
 def test_a_field_declared_on_a_shared_base_serves_every_table():

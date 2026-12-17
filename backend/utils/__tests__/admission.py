@@ -132,11 +132,11 @@ async def test_health_is_answered_while_everything_else_is_refused():
         await asyncio.sleep(0.05)
 
         alive = await client.get("/health")
-        refused = await client.get("/slow")
+        refusal = await client.get("/slow")
         assert (await occupy).status_code == 200
 
     assert alive.status_code == 200, "a liveness probe must not queue"
-    assert refused.status_code == 503, "and the gate must still be shut"
+    assert refusal.status_code == 503, "and the gate must still be shut"
 
 
 async def test_a_stream_is_waved_through_rather_than_counted():
@@ -180,10 +180,10 @@ async def test_saves_are_admitted_while_every_model_slot_is_taken():
         ]
         await asyncio.sleep(0.05)
         saves = await asyncio.gather(*(client.get("/slow") for _ in range(2)))
-        judged = await asyncio.gather(*judging)
+        verdicts = await asyncio.gather(*judging)
 
     assert [s.status_code for s in saves] == [200, 200]
-    assert [j.status_code for j in judged] == [200] * 3
+    assert [j.status_code for j in verdicts] == [200] * 3
 
 
 async def test_model_bound_requests_have_a_limit_of_their_own():

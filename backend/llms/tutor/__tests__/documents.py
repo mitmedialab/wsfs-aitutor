@@ -14,18 +14,18 @@ DECK = json.dumps({"title": "Cells", "cards": [{"id": "a", "front": "What makes 
 
 
 def test_the_document_is_given_as_its_text_and_in_words():
-    said = document_tutor.describe_document("work/cells.cards", "cards", DECK, "Deck: Cells\n[0] front: What makes ATP?", False)
-    assert "`cells.cards` open (cards)" in said
-    assert "As the editor shows it:" in said and "[0] front: What makes ATP?" in said
-    assert DECK in said
-    assert "picture" not in said
+    description = document_tutor.describe_document("work/cells.cards", "cards", DECK, "Deck: Cells\n[0] front: What makes ATP?", False)
+    assert "`cells.cards` open (cards)" in description
+    assert "As the editor shows it:" in description and "[0] front: What makes ATP?" in description
+    assert DECK in description
+    assert "picture" not in description
 
 
 def test_a_long_document_is_cut_and_says_so():
-    said = document_tutor.describe_document("a.json", "json", "x" * (document_tutor.MOST_TEXT + 10), "", True)
-    assert "x" * document_tutor.MOST_TEXT in said
-    assert "x" * (document_tutor.MOST_TEXT + 1) not in said
-    assert "…(cut)" in said and "A picture of the editor" in said
+    description = document_tutor.describe_document("a.json", "json", "x" * (document_tutor.MOST_TEXT + 10), "", True)
+    assert "x" * document_tutor.MOST_TEXT in description
+    assert "x" * (document_tutor.MOST_TEXT + 1) not in description
+    assert "…(cut)" in description and "A picture of the editor" in description
 
 
 def test_the_tools_are_carried_out_in_the_browser():
@@ -36,14 +36,14 @@ def test_the_tools_are_carried_out_in_the_browser():
 
 
 async def test_the_prompt_says_the_document_after_the_system_prompts_and_with_the_question():
-    said = [
+    conversation = [
         tutoring.Said(role="system", text="You are a tutor."),
         tutoring.Said(role="user", text="earlier"),
         tutoring.Said(role="assistant", text="reply"),
         tutoring.Said(role="user", text="Make me two more cards"),
     ]
-    shown = DocumentShown(entry=uuid4(), path="cells.cards", format="cards", text=DECK, description="Deck: Cells")
-    out = await routes._with_document(None, said, shown, uuid4())  # type: ignore[arg-type]
+    document = DocumentShown(entry=uuid4(), path="cells.cards", format="cards", text=DECK, description="Deck: Cells")
+    out = await routes._with_document(None, conversation, document, uuid4())  # type: ignore[arg-type]
     assert [one.role for one in out] == ["system", "system", "user", "assistant", "user"]
     assert out[1].text == document_tutor.DOCUMENT_SYSTEM
     assert out[-1].text.startswith("Make me two more cards\n\n")

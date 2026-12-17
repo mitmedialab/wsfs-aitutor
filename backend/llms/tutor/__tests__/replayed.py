@@ -35,11 +35,11 @@ EDITED = [
 ]
 
 
-def lines(said: list[Said]) -> list[tuple]:
+def lines(messages: list[Said]) -> list[tuple]:
     """Each line as (role, text, calls, answers, failed), for comparing."""
     return [
         (one.role, one.text, [(c.id, c.name) for c in one.calls], one.answers, one.failed)
-        for one in said
+        for one in messages
     ]
 
 
@@ -120,7 +120,7 @@ def test_the_question_being_asked_keeps_its_pictures():
 
 
 def replayed_messages() -> list:
-    said = [
+    messages = [
         Said(role="system", text="You are a tutor."),
         *_replayed(
             [
@@ -130,7 +130,7 @@ def replayed_messages() -> list:
             Said(role="user", text="And the name?"),
         ),
     ]
-    return _messages(said)
+    return _messages(messages)
 
 
 def test_a_replayed_call_goes_to_the_library_as_its_own_turns_do():

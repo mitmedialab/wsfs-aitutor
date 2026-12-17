@@ -250,78 +250,78 @@ async def test_a_nearby_version_is_walked_to_without_asking_for_the_anchor():
 
 async def test_a_big_fold_is_handed_to_a_thread(monkeypatch: MonkeyPatch):
     """Big enough to stall everybody, so it goes where it can be interrupted."""
-    threaded: list[str] = []
+    thread_calls: list[str] = []
     handed_off = asyncio.to_thread
 
     async def spy(fn: Any, *args: Any, **kwargs: Any) -> Any:
-        threaded.append(fn.__name__)
+        thread_calls.append(fn.__name__)
         return await handed_off(fn, *args, **kwargs)
 
     monkeypatch.setattr(asyncio, "to_thread", spy)
 
     small = _History("hello", "hello there", "hello there, world")
     assert await _over(small).committed(NO_SESSION, ENTRY, 1) == small.at(1)
-    assert threaded == [], "a fold this small costs less than the handoff does"
+    assert thread_calls == [], "a fold this small costs less than the handoff does"
 
     big = _chain(40, columns=60)
     assert len(big.at(big.newest)) * big.newest > FOLD_IN_A_THREAD_ABOVE
     assert await _over(big).committed(NO_SESSION, ENTRY, 1) == big.at(1)
-    assert threaded == ["recover_base"]
+    assert thread_calls == ["recover_base"]
 
 
 # -- what it keeps ---------------------------------------------------------
 
 
 def test_reconstructed_forgets_the_least_recently_used():
-    held = _Reconstructed(budget=10)
-    held.put(ENTRY, 1, "aaaa")
-    held.put(ENTRY, 2, "bbbb")
-    assert held.get(ENTRY, 1) == "aaaa"  # touched, so 2 is now the oldest
+    cache = _Reconstructed(budget=10)
+    cache.put(ENTRY, 1, "aaaa")
+    cache.put(ENTRY, 2, "bbbb")
+    assert cache.get(ENTRY, 1) == "aaaa"  # touched, so 2 is now the oldest
 
-    held.put(ENTRY, 3, "cccc")
-    assert held.get(ENTRY, 2) is None
-    assert held.get(ENTRY, 1) == "aaaa"
-    assert held.get(ENTRY, 3) == "cccc"
+    cache.put(ENTRY, 3, "cccc")
+    assert cache.get(ENTRY, 2) is None
+    assert cache.get(ENTRY, 1) == "aaaa"
+    assert cache.get(ENTRY, 3) == "cccc"
 
 
 def test_reconstructed_counts_characters_rather_than_versions():
-    held = _Reconstructed(budget=10)
-    held.put(ENTRY, 1, "a" * 6)
-    held.put(ENTRY, 2, "b" * 6)
-    assert held.get(ENTRY, 1) is None, "two of these do not fit, however few they are"
+    cache = _Reconstructed(budget=10)
+    cache.put(ENTRY, 1, "a" * 6)
+    cache.put(ENTRY, 2, "b" * 6)
+    assert cache.get(ENTRY, 1) is None, "two of these do not fit, however few they are"
 
-    held.put(ENTRY, 3, "c" * 40)
-    assert held.get(ENTRY, 3) is None, "one that would evict everything keeps nothing"
-    assert held.get(ENTRY, 2) == "b" * 6
+    cache.put(ENTRY, 3, "c" * 40)
+    assert cache.get(ENTRY, 3) is None, "one that would evict everything keeps nothing"
+    assert cache.get(ENTRY, 2) == "b" * 6
 
 
 def test_reconstructed_replaces_rather_than_double_counting():
-    held = _Reconstructed(budget=10)
+    cache = _Reconstructed(budget=10)
     for _ in range(5):
-        held.put(ENTRY, 1, "aaaa")
-    held.put(ENTRY, 2, "bb")
-    assert held.get(ENTRY, 1) == "aaaa"
-    assert held.get(ENTRY, 2) == "bb"
+        cache.put(ENTRY, 1, "aaaa")
+    cache.put(ENTRY, 2, "bb")
+    assert cache.get(ENTRY, 1) == "aaaa"
+    assert cache.get(ENTRY, 2) == "bb"
 
 
 def test_reconstructed_finds_the_nearest_version_of_the_right_entry():
-    held = _Reconstructed(budget=1000)
-    held.put(ENTRY, 2, "two")
-    held.put(ENTRY, 9, "nine")
-    held.put(OTHER, 7, "another entry's seven")
+    cache = _Reconstructed(budget=1000)
+    cache.put(ENTRY, 2, "two")
+    cache.put(ENTRY, 9, "nine")
+    cache.put(OTHER, 7, "another entry's seven")
 
-    assert held.nearest(ENTRY, 8) == _Anchor(text="nine", position=9)
-    assert held.nearest(ENTRY, 4) == _Anchor(text="two", position=2)
-    assert held.nearest(uuid4(), 4) is None
+    assert cache.nearest(ENTRY, 8) == _Anchor(text="nine", position=9)
+    assert cache.nearest(ENTRY, 4) == _Anchor(text="two", position=2)
+    assert cache.nearest(uuid4(), 4) is None
 
 
 def test_reconstructed_stops_offering_what_it_has_evicted():
-    held = _Reconstructed(budget=8)
-    held.put(ENTRY, 1, "aaaa")
-    held.put(ENTRY, 2, "bbbb")
-    held.put(ENTRY, 3, "cccc")
+    cache = _Reconstructed(budget=8)
+    cache.put(ENTRY, 1, "aaaa")
+    cache.put(ENTRY, 2, "bbbb")
+    cache.put(ENTRY, 3, "cccc")
 
-    assert held.nearest(ENTRY, 1) == _Anchor(text="bbbb", position=2)
+    assert cache.nearest(ENTRY, 1) == _Anchor(text="bbbb", position=2)
 
 
 def test_pasting_one_file_over_another_is_diffed_in_bounded_time():
@@ -339,9 +339,9 @@ def test_pasting_one_file_over_another_is_diffed_in_bounded_time():
     before = "".join(f"line {i} alpha beta gamma {i * 7 % 13}\n" for i in range(800))
     after = "".join(f"row {i * 3} delta {i % 17} epsilon\n" for i in range(900))
 
-    started = time.perf_counter()
+    start_time = time.perf_counter()
     delta = diff_to_delta(before, after)
-    took = time.perf_counter() - started
+    took = time.perf_counter() - start_time
 
     assert took < DIFF_SECONDS * 6, f"{took:.2f}s: the time limit did not apply"
     assert apply_delta(before, delta) == after
