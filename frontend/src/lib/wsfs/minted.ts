@@ -145,14 +145,14 @@ export type Reading = {
 
 export const reading = (instant: Date, minutes?: number | null): Reading => {
   const zoned = minutes !== undefined && minutes !== null;
-  const held = zoned ? minutes : offset(instant);
-  const local = new Date(instant.getTime() + held * MINUTE);
+  const offsetMinutes = zoned ? minutes : offset(instant);
+  const local = new Date(instant.getTime() + offsetMinutes * MINUTE);
   return {
     instant,
     local,
-    offset: held,
+    offset: offsetMinutes,
     zoned,
-    stamp: `${local.toISOString().slice(0, -1)}${written(held)}`,
+    stamp: `${local.toISOString().slice(0, -1)}${written(offsetMinutes)}`,
   };
 };
 

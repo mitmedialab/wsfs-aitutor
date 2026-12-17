@@ -70,7 +70,7 @@ export type Mutations = Pick<
 > & {
   /** Queue a transaction, announce what it changes, and send it. Content writes go through `flight` instead. */
   submit: (
-    submitted: Submitted,
+    request: Submitted,
     payload?: string | Uint8Array,
     mime?: string,
   ) => Promise<Response>;
@@ -124,11 +124,11 @@ export const mutations = (wiring: Wiring): Mutations => {
    * become content, is the other.
    */
   const submit = async (
-    submitted: Submitted,
+    submission: Submitted,
     payload?: string | Uint8Array,
     mime = TEXT,
   ): Promise<Response> => {
-    const request = { ...submitted, offset: offset() };
+    const request = { ...submission, offset: offset() };
     /**
      * Hashed, queued, and only then stored. The row that NAMES the payload
      * goes down first, because the two orders fail differently: bytes with no
@@ -208,8 +208,8 @@ export const mutations = (wiring: Wiring): Mutations => {
     draft = false,
     shared = false,
   ): Submitting => {
-    const seen = entry.content_version;
-    if (seen == null) throw new Error(`Not a file: ${entry.name}`);
+    const version = entry.content_version;
+    if (version == null) throw new Error(`Not a file: ${entry.name}`);
     const transaction = mint();
     /**
      * The token here is the one the CACHE knows, and it is only a starting
@@ -217,14 +217,14 @@ export const mutations = (wiring: Wiring): Mutations => {
      * time this leaves there may be a write of this client's own in front of
      * it that the confirmed view has not heard about yet.
      */
-    const settled = (async () => {
+    const outcome = (async () => {
       const answer = await flight.write(
         entry.id,
         {
           op: "write",
           transaction,
           id: entry.id,
-          content_version: seen,
+          content_version: version,
           content: await staged(payload, mime),
           draft,
           shared,
@@ -235,7 +235,7 @@ export const mutations = (wiring: Wiring): Mutations => {
       answered(transaction);
       return answer;
     })();
-    return { transaction, settled };
+    return { transaction, settled: outcome };
   };
 
   return {
@@ -244,10 +244,10 @@ export const mutations = (wiring: Wiring): Mutations => {
     flight,
 
     restore: async (entry, version) => {
-      const held = await transport.content(workspace, entry, version);
-      if (held.kind !== "text")
+      const payload = await transport.content(workspace, entry, version);
+      if (payload.kind !== "text")
         throw new Error(
-          `Version ${version} of this file is ${held.mime}, and putting bytes ` +
+          `Version ${version} of this file is ${payload.mime}, and putting bytes ` +
             "back is a copy rather than a write. Not yet supported.",
         );
       /**
@@ -260,7 +260,7 @@ export const mutations = (wiring: Wiring): Mutations => {
        * write is -- and the room hears about it the same way, by the server
        * carrying it in.
        */
-      return written(heldEntry(entry), held.text, TEXT);
+      return written(heldEntry(entry), payload.text, TEXT);
     },
 
     write: (path, payload, mime = TEXT) => {
@@ -280,7 +280,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     folder: (path) => {
       const entry = mint();
       const transaction = mint();
-      const settled = submit({
+      const outcome = submit({
         op: "create",
         transaction,
         id: entry,
@@ -289,13 +289,13 @@ export const mutations = (wiring: Wiring): Mutations => {
         parent: parentOf(path),
         content: null,
       });
-      return { entry, transaction, settled };
+      return { entry, transaction, settled: outcome };
     },
 
     move: (from, to) => {
       const entry = entryAt(from);
       const transaction = mint();
-      const settled = submit({
+      const outcome = submit({
         op: "move",
         transaction,
         id: entry.id,
@@ -304,13 +304,13 @@ export const mutations = (wiring: Wiring): Mutations => {
         parent: parentOf(to),
         parent_version: entry.parent_version,
       });
-      return { transaction, settled };
+      return { transaction, settled: outcome };
     },
 
     remove: (path) => {
       const entry = entryAt(path);
       const transaction = mint();
-      const settled = submit({
+      const outcome = submit({
         op: "delete",
         transaction,
         id: entry.id,
@@ -321,14 +321,14 @@ export const mutations = (wiring: Wiring): Mutations => {
           content_version: entry.content_version ?? null,
         },
       });
-      return { transaction, settled };
+      return { transaction, settled: outcome };
     },
   };
 
   function heldEntry(entry: Id): Metadata {
-    const held = view().get(entry);
-    if (held === undefined) throw new Error(`No such entry: ${entry}`);
-    return held;
+    const metadata = view().get(entry);
+    if (metadata === undefined) throw new Error(`No such entry: ${entry}`);
+    return metadata;
   }
 
   /**
@@ -358,7 +358,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     const entry = mint();
     const transaction = mint();
     const parent = parentOf(path);
-    const settled = (async () =>
+    const outcome = (async () =>
       submit(
         {
           op: "create",
@@ -383,7 +383,7 @@ export const mutations = (wiring: Wiring): Mutations => {
      * an answer: whoever asked for the create is holding `settled` and hears
      * about a refusal there.
      */
-    const there = settled.then(
+    const there = outcome.then(
       () => undefined,
       () => undefined,
     );
@@ -392,7 +392,7 @@ export const mutations = (wiring: Wiring): Mutations => {
       if (creating.get(entry) === there) creating.delete(entry);
     });
 
-    return { entry, transaction, settled };
+    return { entry, transaction, settled: outcome };
   }
 };
 

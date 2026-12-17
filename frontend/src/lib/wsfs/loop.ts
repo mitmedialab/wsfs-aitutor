@@ -58,13 +58,13 @@ const sleep = (ms: number) => new Promise<void>((wake) => setTimeout(wake, ms));
 const watchdog = (after: number) => {
   let bark: () => void;
   let timer: ReturnType<typeof setTimeout>;
-  const expired = new Promise<void>((wake) => (bark = wake));
+  const expiry = new Promise<void>((wake) => (bark = wake));
   const reset = () => {
     clearTimeout(timer);
     timer = setTimeout(() => bark(), after);
   };
   reset();
-  return { expired, reset, stop: () => clearTimeout(timer) };
+  return { expired: expiry, reset, stop: () => clearTimeout(timer) };
 };
 
 export const run = (cycle: Cycle, timing: Timing = DEFAULTS): Loop => {
@@ -74,8 +74,8 @@ export const run = (cycle: Cycle, timing: Timing = DEFAULTS): Loop => {
   let reading: AbortController | undefined;
 
   const rest = async () => {
-    const waited = new Promise<void>((resume) => (wake = resume));
-    await Promise.race([sleep(jittered(backoff)), waited]);
+    const wakeup = new Promise<void>((resume) => (wake = resume));
+    await Promise.race([sleep(jittered(backoff)), wakeup]);
     wake = undefined;
     backoff = Math.min(backoff * 2, timing.maxBackoffMs);
   };

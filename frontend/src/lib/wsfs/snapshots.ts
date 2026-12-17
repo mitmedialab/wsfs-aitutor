@@ -55,7 +55,7 @@ export type Wiring = {
   recorded: Answers["recorded"];
   heard: Answers["heard"];
   /** Queue a transaction and send it: `submit` in `mutations.ts`. */
-  submit: (submitted: Submitted) => Promise<Response>;
+  submit: (request: Submitted) => Promise<Response>;
   /** What `connect` was given: `snapshotWaits` is read from it for each snapshot. */
   options: Options;
 };

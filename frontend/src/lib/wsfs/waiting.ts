@@ -56,15 +56,15 @@ export type Answers = {
  * those a previous page load wrote down (`Restored.recorded`), and anybody
  * waiting for one. Each answer is written down through `kept`.
  */
-export const answering = (kept: Kept, restored: Iterable<Transaction>): Answers => {
-  const recorded = new Set<Transaction>(restored);
+export const answering = (store: Kept, transactions: Iterable<Transaction>): Answers => {
+  const recordedTransactions = new Set<Transaction>(transactions);
 
   /** Everybody waiting for the server to answer one of this client's own. */
   const awaitingAnswer = new Map<Transaction, Set<() => void>>();
 
   const answered = (transaction: Transaction) => {
-    recorded.add(transaction);
-    kept.answered([transaction]);
+    recordedTransactions.add(transaction);
+    store.answered([transaction]);
     const waiting = awaitingAnswer.get(transaction);
     awaitingAnswer.delete(transaction);
     waiting?.forEach((heard) => heard());
@@ -72,7 +72,7 @@ export const answering = (kept: Kept, restored: Iterable<Transaction>): Answers 
 
   const heard = (transaction: Transaction, within: number): Promise<boolean> =>
     new Promise<boolean>((settled) => {
-      if (recorded.has(transaction)) return settled(true);
+      if (recordedTransactions.has(transaction)) return settled(true);
       const waiting = awaitingAnswer.get(transaction) ?? new Set<() => void>();
       const settle = (was: boolean) => () => {
         clearTimeout(timer);
@@ -86,7 +86,7 @@ export const answering = (kept: Kept, restored: Iterable<Transaction>): Answers 
       awaitingAnswer.set(transaction, waiting);
     });
 
-  return { recorded, answered, heard };
+  return { recorded: recordedTransactions, answered, heard };
 };
 
 /** What `arriving` hands back. */

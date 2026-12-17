@@ -108,7 +108,7 @@ const OVERLAYS: Record<string, Overlay> = {
 };
 
 /** A create contributes an entry, so it is responsible for all of it. */
-const CREATED: readonly Property[] = ["name", "parent", "deleted", "content"];
+const CREATE_PROPERTIES: readonly Property[] = ["name", "parent", "deleted", "content"];
 
 /**
  * A queued create has no confirmed entry to lay over, so it contributes one --
@@ -142,12 +142,12 @@ const credit = (
   overlaid.set(entry, already);
 };
 
-export const of = (confirmed: Confirmed, queued: Entry[]): Effective => {
+export const of = (confirmed: Confirmed, outboxEntries: Entry[]): Effective => {
   const view = new Map(confirmed);
   const overlaid = new Map<Id, Partial<Record<Property, Transaction>>>();
   const waiting = new Set<Transaction>();
 
-  for (const { request } of queued) {
+  for (const { request } of outboxEntries) {
     waiting.add(request.transaction);
     if (request.op === "create") {
       /**
@@ -165,7 +165,7 @@ export const of = (confirmed: Confirmed, queued: Entry[]): Effective => {
        */
       if (!view.has(request.id)) {
         view.set(request.id, proposed(request));
-        credit(overlaid, request.id, CREATED, request.transaction);
+        credit(overlaid, request.id, CREATE_PROPERTIES, request.transaction);
       }
       continue;
     }

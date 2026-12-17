@@ -37,11 +37,11 @@ export const rescueAndRecovery = (
 
   return {
     rescue: (entry, text) => {
-      const held = view().get(entry);
-      const seen = held?.content_version;
+      const metadata = view().get(entry);
+      const version = metadata?.content_version;
       // Nothing to follow means nothing the server would accept, and there is
       // no time here to go and find out what it should have been.
-      if (held === undefined || seen == null) return;
+      if (metadata === undefined || version == null) return;
       /**
        * THE NOTE FIRST, THE REQUEST SECOND, and the order is the point.
        *
@@ -51,7 +51,7 @@ export const rescueAndRecovery = (
        * the certain thing before the uncertain one is what makes the text
        * survive the cases `keepalive` cannot reach.
        */
-      stash(workspace, { entry, basis: seen, text, at: Date.now() });
+      stash(workspace, { entry, basis: version, text, at: Date.now() });
       void transport
         .submit(
           workspace,
@@ -59,7 +59,7 @@ export const rescueAndRecovery = (
             op: "write",
             transaction: mint(),
             id: entry,
-            content_version: seen,
+            content_version: version,
             content: { type: "text", content: text },
             draft: false,
             offset: offset(),
@@ -72,7 +72,7 @@ export const rescueAndRecovery = (
     recovered: async () => {
       const answer: Recovery = { replayed: [], landed: [], contested: [] };
       for (const note of stashed(workspace)) {
-        const held = view().get(note.entry);
+        const metadata = view().get(note.entry);
 
         /**
          * Gone, or too old to act on without being asked.
@@ -81,7 +81,7 @@ export const rescueAndRecovery = (
          * how long a note that nobody ever came back for should be allowed to
          * sit in a store this small before it is somebody else's problem.
          */
-        if (held === undefined || Date.now() - (note.at ?? 0) > STALE_MS) {
+        if (metadata === undefined || Date.now() - (note.at ?? 0) > STALE_MS) {
           forget(workspace, note.entry);
           continue;
         }
@@ -91,8 +91,8 @@ export const rescueAndRecovery = (
          * the file is this person's own last few seconds of typing, and
          * nothing else -- which is exactly what makes replaying it safe.
          */
-        if (held.content_version === note.basis) {
-          void written(held, note.text, TEXT).settled.catch(() => undefined);
+        if (metadata.content_version === note.basis) {
+          void written(metadata, note.text, TEXT).settled.catch(() => undefined);
           forget(workspace, note.entry);
           answer.replayed.push(note.entry);
           continue;
@@ -106,7 +106,7 @@ export const rescueAndRecovery = (
          * the version moving is what both cases look like.
          */
         try {
-          const now = await content.read(held);
+          const now = await content.read(metadata);
           if (now?.kind === "text" && now.text === note.text) {
             forget(workspace, note.entry);
             answer.landed.push(note.entry);

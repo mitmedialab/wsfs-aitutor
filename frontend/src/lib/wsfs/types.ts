@@ -168,7 +168,7 @@ export type Workspace = {
    * Be told when the view changes. Called with what changed, once per
    * recomputation that changed something visible. Returns the unsubscribe.
    */
-  watch: (changed: Changed) => () => void;
+  watch: (listener: Changed) => () => void;
 
   /**
    * What the file at `path` holds now, from the cache or the server.

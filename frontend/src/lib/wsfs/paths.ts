@@ -33,14 +33,14 @@ export const join = (...parts: Path[]) => normalize(parts.join(SEPARATOR));
  */
 const walked = (view: View, entry: Metadata): Path | undefined => {
   const names: string[] = [];
-  const seen = new Set<Id>();
+  const visitedIds = new Set<Id>();
   let at: Metadata | undefined = entry;
-  while (at !== undefined && !seen.has(at.id)) {
+  while (at !== undefined && !visitedIds.has(at.id)) {
     if (!isLive(at)) return undefined;
-    seen.add(at.id);
+    visitedIds.add(at.id);
     names.unshift(at.name);
     at = at.parent == null ? undefined : view.get(at.parent);
-    if (at === undefined && names.length < seen.size) return undefined;
+    if (at === undefined && names.length < visitedIds.size) return undefined;
   }
   return names.join(SEPARATOR);
 };

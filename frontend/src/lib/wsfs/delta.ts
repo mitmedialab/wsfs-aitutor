@@ -121,14 +121,14 @@ const lines = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+/g) ?? [];
 const refined = (runs: Run<string>[]): Run<string>[] => {
   const out: Run<string>[] = [];
   for (let at = 0; at < runs.length; at += 1) {
-    const removed = runs[at]!;
-    const added = runs[at + 1];
-    if (removed.kind !== "-" || added?.kind !== "+") {
-      out.push(removed);
+    const removal = runs[at]!;
+    const addition = runs[at + 1];
+    if (removal.kind !== "-" || addition?.kind !== "+") {
+      out.push(removal);
       continue;
     }
-    const was = removed.items.join("");
-    const now = added.items.join("");
+    const was = removal.items.join("");
+    const now = addition.items.join("");
     for (const run of script([...was], [...now]))
       out.push({ kind: run.kind, items: [run.items.join("")] });
     at += 1;
