@@ -24,6 +24,7 @@ from database.sqlmodel_utils.management import create_tables_for_models
 from llms.tutor import tutor
 from llms.tutor.contract import Asking, Attaching
 from wsfs import models as wsfs
+from wsfs import reconstruct
 from wsfs.backend import get_backend
 from wsfs.minted import mint
 
@@ -126,8 +127,8 @@ async def test_a_snapshot_may_name_what_the_server_kept_but_did_not_apply(
     assert answer.get("draft") is True, answer
 
     # Kept, and each reads back as the text that was on screen -- through
-    # the route, and through what the tutor is shown for a question asking
-    # with that snapshot.
+    # the route, and through what the tutor reads for a question asking with
+    # that snapshot, which names the file on screen.
     backend = get_backend()
     for named, text in [
         (saved, "two"),
@@ -137,15 +138,19 @@ async def test_a_snapshot_may_name_what_the_server_kept_but_did_not_apply(
         taken, answer = await me.snapshot(entry, created, named)
         assert answer["rejected"] is False, (text, answer)
         assert await me.text_of(entry, named) == text
+        asking = Asking(
+            message=mint(), text="why?", snapshot=taken, attached=[Attaching(entry=entry, path="main.py")]
+        )
         async with backend.database.session() as session:
             shown, _ = await tutor._shown(  # pyright: ignore[reportPrivateUsage]
-                session,
-                backend.schema.text,
-                backend.blobs,
-                test_workspace.id,
-                Asking(message=mint(), text="why?", snapshot=taken, attached=[Attaching(entry=entry)]),
+                session, backend.schema.text, backend.blobs, test_workspace.id, asking
             )
-        assert f"\n{text}\n" in shown, shown
+            versions = await tutor._versions_in(  # pyright: ignore[reportPrivateUsage]
+                session, test_workspace.id, asking, [entry]
+            )
+            rebuilt = await reconstruct.reconstructed(session, backend.schema.text, test_workspace.id, versions)
+        assert "\n- main.py, 1 line" in shown, shown
+        assert [one.content.content for one in rebuilt if one.content and one.content.type == "text"] == [text]
 
     # A version nobody sent is still a state that never existed.
     _, answer = await me.snapshot(entry, created, mint())
@@ -166,3 +171,44 @@ async def test_a_snapshot_may_name_what_the_server_kept_but_did_not_apply(
     assert answer.get("draft") is True, answer
     _, answer = await me.snapshot(entry, created, their_draft)
     assert answer["rejected"] is True
+
+
+async def test_a_question_names_the_files_on_screen_and_what_their_editor_shows(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    """Named, with what the editor shows, and not written out: the tutor
+    reads what it needs, as the files were when the question was asked."""
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(
+        test_session, test_client, test_student, test_student_header, test_workspace.id
+    )
+    entry, created = await me.create("main.py", "def f():\n    return 1 / 0\n\nf()\n")
+    other, other_created = await me.create("notes.md", "a secret only a read shows\n")
+    taken, answer = await me.snapshot(entry, created, created)
+    assert answer["rejected"] is False, answer
+
+    backend = get_backend()
+    asking = Asking(
+        message=mint(),
+        text="why?",
+        snapshot=taken,
+        attached=[
+            Attaching(entry=entry, path="src/main.py", seen="lines 1-4 in view; cursor on line 2"),
+            Attaching(entry=other, path="notes.md"),
+        ],
+    )
+    async with backend.database.session() as session:
+        shown, images = await tutor._shown(  # pyright: ignore[reportPrivateUsage]
+            session, backend.schema.text, backend.blobs, test_workspace.id, asking
+        )
+    # notes.md is not in the snapshot, so it is named without its size.
+    assert shown.splitlines()[1:] == [
+        "- src/main.py, 4 lines -- lines 1-4 in view; cursor on line 2",
+        "- notes.md",
+    ], shown
+    assert "return 1 / 0" not in shown and "secret" not in shown
+    assert images == []

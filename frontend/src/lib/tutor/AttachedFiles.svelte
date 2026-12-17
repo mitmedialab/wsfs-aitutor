@@ -1,13 +1,19 @@
 <!--
   @component
-  What goes with the next message.
+  Which files the tutor is told are on screen with the next message.
+
+  TOLD, NOT SENT. The tutor gets each file's name, its size and where the
+  person is in it (the lines in view, the cursor, a selection), and reads
+  what it needs with its tools, as the files were when the question was
+  asked (`llms/tutor/tutor.py`, `_shown`). So this shows what the tutor will
+  know the person is looking at, not a parcel of files.
 
   Named rather than counted, and shown against the input rather than in the
   transcript, because the question it answers is asked before sending: is
   the thing I am about to ask about actually in front of me?
 -->
 <script lang="ts">
-  import PaperclipIcon from "@lucide/svelte/icons/paperclip";
+  import EyeIcon from "@lucide/svelte/icons/eye";
   import { Badge } from "../components/ui/badge";
   import * as Tooltip from "../components/ui/tooltip";
   import { nameOf } from "../workspace/paths";
@@ -15,7 +21,7 @@
   let {
     attached,
   }: {
-    /** Each file that goes with the next message, and how many of its runs go too. */
+    /** Each file on screen as the next message goes, and how many of its runs the terminal shows. */
     attached: { path: string; executions: number }[];
   } = $props();
 </script>
@@ -24,7 +30,7 @@
   class="text-muted-foreground flex min-w-0 flex-wrap items-center gap-1 text-xs"
   data-region="attached-files"
 >
-  <PaperclipIcon class="size-3.5 shrink-0" />
+  <EyeIcon class="size-3.5 shrink-0" aria-label="On screen for the tutor" />
   {#each attached as { path, executions } (path)}
     <Tooltip.Provider delayDuration={200}>
       <Tooltip.Root>
@@ -37,10 +43,8 @@
               data-path={path}
             >
               <span class="truncate">{nameOf(path)}</span>
-              <!-- What goes with the file, not just the file. A question
-                   asked about a script that has been run three times carries
-                   three runs' output, and the person asking should be able to
-                   see that before they send it. -->
+              <!-- The runs the terminal shows go too: the tutor is told how
+                   the latest ended, and can read what they printed. -->
               {#if executions > 0}
                 <span class="opacity-70" data-region="attached-runs">
                   · {executions}

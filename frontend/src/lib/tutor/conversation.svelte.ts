@@ -54,7 +54,8 @@ export type Turn = {
 };
 
 /** What a question carries: the files on screen, and what has been run. */
-export type Attachment = { entry: Id; path: string; executions: string[] };
+/** A file on screen as a question goes: named, with where the person is in it, and its runs shown. */
+export type Attachment = { entry: Id; path: string; executions: string[]; seen?: string };
 
 const PAGE = 10;
 
@@ -281,7 +282,12 @@ export class Conversation {
         ...(board ? { board } : {}),
         ...(document && !board ? { document } : {}),
         attached: attached.map(
-          ({ entry, executions }): Attaching => ({ entry, executions }),
+          ({ entry, executions, path, seen }): Attaching => ({
+            entry,
+            executions,
+            path,
+            seen: seen?.slice(0, 500) ?? null,
+          }),
         ),
       });
       if (this.#gone) return;

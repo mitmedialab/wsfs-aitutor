@@ -174,8 +174,8 @@ to list (`/activities/lab-2/work`).
 
 **History.** Every folder is an ordinary workspace, so every file in it has
 versions.
-- `file_history(path, before_version?)` lists a file's versions, oldest
-  first, numbered from 1. Each line says:
+- `file_history(path, before_version?)` lists a file's versions, newest
+  first, numbered from 1 for the oldest. Each line says:
   - when it was written, relative to the question ("3 days before", with
     the date from 2 hours on);
   - who wrote it: "the student", "course staff", "someone else in the

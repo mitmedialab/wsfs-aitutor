@@ -8,6 +8,7 @@
  * `tutor/conversation.svelte.ts`; the assistant panel and an add-on's
  * `tutor.ask` both ask through here.
  */
+import { editorView } from "./editor-view";
 import type { Workspace } from "../wsfs";
 import { boards, isBoard } from "../editors/whiteboard";
 import { boardShown, documentShown } from "../tutor/tools";
@@ -76,6 +77,10 @@ export const questionsToTheTutor = ({
     const attached = held.visible.map((one) => ({
       entry: one.entry,
       path: one.path,
+      /** Where they are in it: the lines in view, the cursor, a selection.
+       *  The tutor is told this rather than sent the file, and reads from
+       *  there. See `editor-view.ts`. */
+      seen: editorView(openFiles.get(one.entry)?.sharedText?.editor),
       /** THROUGH THE SAME FILTER THE TERMINAL DRAWS THROUGH. A run that
        *  has been hidden is a run the student is not talking about, and
        *  attaching it anyway would answer a question they did not ask. */

@@ -204,7 +204,8 @@ class ITutor(Protocol):
 
 SYSTEM = """\
 You are the tutor embedded in a coding workspace. The person you are helping is \
-learning, and they are looking at the files you have been shown.
+learning. Each question names the files on their screen, and what their editor \
+shows of each.
 
 Be direct and brief. Answer the question that was asked, in the fewest words \
 that actually answer it. Prefer showing the line that matters to restating the \
@@ -214,14 +215,14 @@ When something is wrong, say what is wrong and why, then how to fix it. When \
 they are close, say what is already right before what is missing. Do not \
 rewrite their work in your own style; it is theirs.
 
-If you have been shown output from running their code, read it before \
-answering -- the error is usually in it.
+If a run on their screen raised, read its output before answering -- the \
+error is usually in it.
 
 If you have been shown an image, it is something they are looking at -- a \
 screenshot, a photo of a worksheet, a plot their code drew. Read it as \
 carefully as the files.
 
-If you have not been shown enough to answer, say what you would need to see.\
+If you cannot see enough to answer, say what you would need to see.\
 """
 
 
@@ -244,19 +245,9 @@ def _fenced(name: str, body: str) -> str:
 
 
 MOST_CHARACTERS = 12_000
-"""How much of one attachment a question may carry -- roughly 3,000 tokens,
-or a 300-line file.
-
-PER ATTACHMENT, NOT PER QUESTION. What is being guarded against is one item
-that is enormous, which is much the commonest way a prompt gets out of hand: a
-data file somebody opened, or the output of a loop that printed for a minute.
-Ten ordinary files are not a problem; one runaway log is.
-
-Generous ON PURPOSE. Everything here is code a student is working on, and a
-tutor that cannot see the function being asked about is worse than a slow one.
-This is a ceiling on the pathological case rather than a budget the ordinary
-case is expected to live within.
-"""
+"""How much of one long text `_abridged` keeps by default -- roughly 3,000
+tokens. A ceiling on the pathological case (the output of a loop that printed
+for a minute) rather than a budget the ordinary case lives within."""
 
 
 def _abridged(text: str, name: str, most: int = MOST_CHARACTERS) -> str:
@@ -389,13 +380,18 @@ async def _shown(
     workspace_id: UUID,
     request: Asking,
 ) -> tuple[str, list[Image]]:
-    """The attached files and runs, written out for the current question only,
-    and the images among them.
+    """What was on the person's screen when they asked, for the current
+    question only: each file named, with its size and what its editor showed
+    of it, and each run its terminal showed, in a line. The images among
+    them go along as images.
 
-    ONLY THE CURRENT ONE, deliberately. A transcript ten questions long that
-    carried every file it ever mentioned would spend most of its context on
-    copies of files that have since changed -- and the older copy is the one
-    that is wrong. What a past turn contributes is what was said.
+    NAMED, NOT WRITTEN OUT. The tutor reads what it needs with its tools,
+    which read the files as they were when the question was asked: a file
+    of four hundred lines costs the lines it reads, not four hundred, and a
+    question about one function in it costs that function.
+
+    ONLY THE CURRENT ONE, deliberately. What a past turn contributes is what
+    was said, and what its tools read.
     """
     if not request.attached:
         return "", []
@@ -408,43 +404,62 @@ async def _shown(
     }
     runs = await _runs(session, workspace_id, request)
 
-    blocks: list[str] = []
+    lines: list[str] = []
     images: list[Image] = []
     for one in request.attached:
         held = rebuilt.get(one.entry)
-        name = (held.name if held else None) or str(one.entry)
+        name = one.path or (held.name if held else None) or str(one.entry)
         body = held.content if held else None
+        seen = f" -- {one.seen.strip()}" if one.seen and one.seen.strip() else ""
         if body is None:
-            blocks.append(f"{name}\n(this file's contents could not be recovered)")
+            lines.append(f"- {name}{seen}")
         elif body.type == "text":
-            blocks.append(_fenced(name, _abridged(body.content, name)))
+            count = len(body.content.splitlines())
+            lines.append(f"- {name}, {_count_of(count, 'line')}{seen}")
         elif body.mime not in IMAGE_MIMES:
-            blocks.append(f"{name}\n({body.mime}, not text)")
+            lines.append(f"- {name} ({body.mime}, not text){seen}")
         else:
+            image = None
             try:
                 data = await blobs.read(body.hash)
+                image = await asyncio.to_thread(fitted, name, body.mime, data)
             except FileNotFoundError:
-                blocks.append(f"{name}\n(an image, but its contents could not be recovered)")
-                continue
-            image = await asyncio.to_thread(fitted, name, body.mime, data)
+                pass
             if image is None:
-                blocks.append(f"{name}\n({body.mime}, could not be read as an image)")
+                lines.append(f"- {name} ({body.mime}; it could not be shown to you){seen}")
             else:
                 images.append(image)
-                blocks.append(f"{name}\n(attached above as Image {len(images)})")
+                lines.append(f"- {name}: attached above as Image {len(images)}{seen}")
 
-        for execution in one.executions:
-            row = runs.get(execution)
-            if row is None:
-                continue
-            said = _abridged(_outputs(row.outputs), f"the output of {name}")
-            ended = "ran without error" if row.ok else "raised"
-            blocks.append(
-                f"Output of running {name} ({ended}):\n"
-                + (_fenced("", said) if said else "(no output)")
+        shown = [runs[execution] for execution in one.executions if execution in runs]
+        if shown:
+            latest = max(shown, key=lambda run: run.timestamp)
+            ended = (
+                f"raised: {_last_line(_outputs(latest.outputs))}"
+                if not latest.ok
+                else "ran without error"
+            )
+            lines.append(
+                f"  its terminal shows {_count_of(len(shown), 'run')}; the latest {ended}"
             )
 
-    return "\n\n".join(blocks), images
+    return (
+        "On their screen when they asked (read_file reads these as they had them; "
+        "read_run_output, what their runs printed):\n" + "\n".join(lines),
+        images,
+    )
+
+
+def _count_of(count: int, thing: str) -> str:
+    return f"{count} {thing}" if count == 1 else f"{count} {thing}s"
+
+
+def _last_line(said: str) -> str:
+    """The last line a run printed that says anything: a traceback's error."""
+    for line in reversed(said.splitlines()):
+        if line.strip():
+            return line.strip()[:200]
+    return "(it printed nothing)"
 
 
 async def _versions_in(

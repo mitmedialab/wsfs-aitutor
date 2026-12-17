@@ -1,9 +1,29 @@
 # The tutor
 
 The tutor answers in the chat panel beside the student's workspace. A
-question carries the files on the student's screen and the chat so far
-(`backend/llms/tutor/routes.py`). The model answers in up to twelve rounds
-of tool calls (`MOST_TOOL_ROUNDS` in `tutor.py`), then in words.
+question carries the chat so far, and names the files on the student's
+screen (`backend/llms/tutor/routes.py`). The model answers in up to twelve
+rounds of tool calls (`MOST_TOOL_ROUNDS` in `tutor.py`), then in words.
+
+## What a question carries
+
+The files on screen are named, not sent (`_shown` in `tutor.py`). Each one
+gets a line:
+- its path, as the student sees it;
+- its length in lines, or its type when it is not text;
+- what its editor shows of it: the lines in view, the cursor, a selection
+  (`frontend/src/lib/workspace/editor-view.ts`);
+- for each file whose terminal shows runs, how many, and how the latest
+  ended: "ran without error", or "raised" and its error line.
+
+The tutor reads what it needs with `read_file` and `read_run_output`, which
+read the files as they were when the question was asked. A 400-line file
+costs the lines the tutor reads, not 400, and nothing it does not need is
+sent. Images on screen still go along as images, since a read cannot show
+a picture. An open whiteboard or structured document still goes along whole
+(its description, its text, a picture), because that is how its tools are
+offered. The chip above the chat box (`AttachedFiles.svelte`) shows which
+files the tutor will be told are on screen.
 
 ## Tutor tools
 
@@ -19,7 +39,7 @@ cache.
 | --- | --- | --- |
 | `list_files(path?)` | server | every file in the workspace and its folders, with its size; or one folder's, such as another activity's (`/activities/lab-2/work`) |
 | `read_file(path, start_line?, end_line?, version?)` | server | a text file's lines, numbered; at most 400 lines a call, and it says where to read on. With `version`, the file as it was at that version |
-| `file_history(path, before_version?)` | server | a file's versions, oldest first and numbered from 1: when, by whom, and its size; the newest 20, and `before_version` pages back |
+| `file_history(path, before_version?)` | server | a file's versions, newest first and numbered from 1 for the oldest: when, by whom, and its size; the newest 20, and `before_version` pages back |
 | `search_files(pattern, regex?, ignore_case?, path_glob?)` | server | matching lines in every text file, as `path:line: text`; at most 50 |
 | `read_run_output(path?, runs?)` | server | what the latest runs printed (at most 5), whether they raised, and whether the file has changed since |
 | `show_lines(path, start_line, end_line)` | browser | opens the file and highlights the lines on the student's screen |
