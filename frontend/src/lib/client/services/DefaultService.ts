@@ -796,9 +796,9 @@ export class DefaultService {
     }
     /**
      * Set Course Event Release
-     * Set when an activity opens to students, and answer it as stored. A
-     * student who has it open already keeps it. 404 if there is no such
-     * activity; 422 for a release that can't be read.
+     * Set when an activity opens to students, and nothing else about it,
+     * and answer it as stored. 404 if there is no such activity; 422 for a
+     * release that can't be read.
      * @returns Release Successful Response
      * @throws ApiError
      */

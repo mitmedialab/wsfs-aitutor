@@ -91,8 +91,11 @@
   const time = $derived((local.split("T")[1] ?? "").slice(0, 5));
   const zones = $derived(zonesWith(zone));
 
-  /** The server's reading of `local` in `zone`, or why it refused. */
-  let shown = $state<{ release: Release } | { refusal: string } | undefined>();
+  /**
+   * The server's reading of a wall clock (`asked`) in a zone, or why it
+   * refused: the last one answered, which may trail the fields by a request.
+   */
+  let shown = $state<{ release: Release; asked: string } | { refusal: string } | undefined>();
 
   const detail = (e: any): string =>
     typeof e?.body?.detail === "string" ? e.body.detail : (e?.message ?? String(e));
@@ -103,7 +106,7 @@
     const [releaseLocal, timeZone] = [local, zone];
     const mine = ++asked;
     request("releasePreview", "query", { releaseLocal, timeZone }).then(
-      (release) => mine === asked && (shown = { release }),
+      (release) => mine === asked && (shown = { release, asked: releaseLocal }),
       (e) => mine === asked && (shown = { refusal: detail(e) }),
     );
   });
@@ -114,8 +117,8 @@
     const { released_at, time_zone, release_local } = shown.release;
     const there = shownAt(released_at, time_zone);
     const moved =
-      release_local.slice(0, 16) !== local.slice(0, 16)
-        ? ` (${time} doesn't happen that day there: the clocks go forward)`
+      release_local.slice(0, 16) !== shown.asked.slice(0, 16)
+        ? ` (${shown.asked.slice(11, 16)} doesn't happen that day there: the clocks go forward)`
         : "";
     const open = Date.parse(released_at) <= Date.now() ? " Students may open it now." : "";
     const yours = here === time_zone ? ", your time" : `, ${shownAt(released_at, here)} here`;
