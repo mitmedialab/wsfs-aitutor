@@ -143,6 +143,11 @@ class Submission:
     blobs: Blobs
     positions: stream.Positions
     deferrals: Deferrals = field(default_factory=Deferrals)
+    writable: bool = True
+    """Whether the host lets `user` change this workspace. False refuses
+    every change with `Refusal.READ_ONLY` and still records snapshots, runs
+    and drafts. True for everything in-process (`place`, `clone`): those
+    callers decided whose behalf they act on themselves."""
 
     looked_up: dict[UUID, Node | None] = field(default_factory=dict)
     """Entries this submission has already read, and the ones it found absent.
@@ -1040,6 +1045,8 @@ async def adjudicate(submission: Submission, request: Submitted) -> Outcome:
         if isinstance(applied.response, Rejected):
             return await declined(submission, request, applied.response.reason)
         return applied  # a replay after a dropped response: free, by design
+    if not submission.writable:
+        return await declined(submission, request, Refusal.READ_ONLY)
     if isinstance(request, Create) and await _minted_elsewhere(submission, request):
         return await declined(submission, request, Refusal.ID_TAKEN)
     refused = await refusal(submission, request)

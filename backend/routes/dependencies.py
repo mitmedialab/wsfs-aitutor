@@ -9,19 +9,18 @@ from utils.jwt import agent_key, decode_token, user_key
 from utils.time import now
 from database.models.agent_token import AgentToken
 from database.models.user import ID
-from database.models.workspace_subscription import WorkspaceSubscription
 from database.root import db
-from routes import roles
+from routes import filesystems, roles
 
 
 from fastapi import Depends, HTTPException, status, Request
 from fastapi import Path as APIPath
 from jose import ExpiredSignatureError, JWTError
-from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from dotenv import load_dotenv
 
 import logging
+from dataclasses import dataclass
 from typing import Annotated
 
 load_dotenv()
@@ -191,16 +190,17 @@ async def authorize_workspace_access(
     workspace_id: Annotated[ID, APIPath()],
     user_id: UserIDDependency,
 ) -> ID:
-    """Authorize the caller for the workspace named in the path.
+    """Authorize the caller to READ the workspace named in the path.
 
     This is the `authorize` dependency `wsfs`'s router asks the host for:
     every one of its routes carries a `{workspace_id}` path parameter, and the
     package never decides who anybody is -- raising here is how we refuse.
 
-    Access is a `WorkspaceSubscription` tying this user to this workspace, which
-    is the same gate the rest of `/workspace` uses. A workspace being `shared`
-    is not itself access: joining a shared workspace mints a subscription, and
-    that subscription is what we look for.
+    Who may read is `routes/filesystems.access`: for a person's work, a
+    `WorkspaceSubscription` (which joining a shared workspace mints; being
+    `shared` is not itself access); for course, activity and tutor files,
+    the caller's role in the course. Routes that change files ask
+    `authorize_workspace_write` or `authorize_workspace_reach` instead.
 
     OWNS ITS CONNECTION, and gives it back before the route body runs. Two
     things make that worth the extra `async with`, and neither is obvious:
@@ -221,22 +221,55 @@ async def authorize_workspace_access(
     here would break the route body. Taking our own removes the trap rather
     than documenting it.
     """
-    async with db.session() as session:
-        subscription = (
-            await session.exec(
-                select(WorkspaceSubscription.id)
-                .where(WorkspaceSubscription.workspace_id == workspace_id)
-                .where(WorkspaceSubscription.user_id == user_id)
-            )
-        ).first()
+    await _reach(workspace_id, user_id)
+    return user_id
 
-    if subscription is None:
+
+READ_ONLY = "You may read this workspace but not change it."
+"""The detail of a 403 from `authorize_workspace_write`."""
+
+
+@dataclass(frozen=True)
+class Reach:
+    """Who is asking, and whether they may change the workspace or only
+    read it."""
+
+    user_id: ID
+    writable: bool
+
+
+async def authorize_workspace_reach(
+    workspace_id: Annotated[ID, APIPath()],
+    user_id: UserIDDependency,
+) -> Reach:
+    """`authorize_workspace_access`, also saying whether the caller may write:
+    for a route that takes both kinds of request, like wsfs's transactions,
+    where a reader may still take a snapshot but not change a file."""
+    return Reach(user_id=user_id, writable=await _reach(workspace_id, user_id) == "write")
+
+
+async def authorize_workspace_write(
+    workspace_id: Annotated[ID, APIPath()],
+    user_id: UserIDDependency,
+) -> ID:
+    """Authorize the caller to CHANGE the workspace named in the path: 403
+    for no access at all, and 403 (`READ_ONLY`) for read access only."""
+    if await _reach(workspace_id, user_id) != "write":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=READ_ONLY)
+    return user_id
+
+
+async def _reach(workspace_id: ID, user_id: ID) -> filesystems.Access:
+    """What the caller may do here, or the 403 for nothing. Its own
+    connection, for the reasons `authorize_workspace_access` gives."""
+    async with db.session() as session:
+        level = await filesystems.access(session, user_id, workspace_id)
+    if level is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have permission to access this workspace, or it does not exist.",
         )
-
-    return user_id
+    return level
 
 
 WorkspaceUserIDDependency = Annotated[ID, Depends(authorize_workspace_access)]

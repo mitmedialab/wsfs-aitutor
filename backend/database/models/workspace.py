@@ -1,30 +1,125 @@
-from sqlalchemy import null
-from database.models.user import User, WithUserReference
-from database.models.course_event import WithCourseEventReference
+from database.models.course import Course
+from database.models.user import User
+from database.models.course_event import CourseEvent
 from database.sqlmodel_utils.associations import ID, ForeignKeyField
 from database.sqlmodel_utils.tablenames import tablename
 from database.sqlmodel_utils.factory import Factory
 
-from sqlmodel import Field, Relationship, SQLModel, and_, select
+from sqlalchemy import CheckConstraint, Index, text
+from sqlalchemy.schema import SchemaItem
+from sqlmodel import Field, SQLModel, and_, select
 from sqlmodel.ext.asyncio.session import AsyncSession
-from sqlmodel.sql.expression import SelectOfScalar
 
 from abc import ABC as IsAbstractClass
-from typing import Annotated, Dict, Literal
+from typing import ClassVar, Literal, get_args
+
+
+WorkspaceKind = Literal["work", "course", "activity", "tutor", "memory"]
+"""What a workspace's files are for, which is what it belongs to.
+
+- `work`: one person's work in one activity (`course_event_id`, `user_id`).
+  The only kind that existed before, and the only kind people share and join.
+- `course`: the course's own files, a syllabus or a guide (`course_id`).
+- `activity`: one activity's own files (`course_event_id`).
+- `tutor`: the tutor's own files beside one person's conversation in one
+  workspace (`for_workspace_id`, `user_id`): its notes and scratch work there.
+- `memory`: notes every tutor of one person keeps across a course
+  (`course_id`, `user_id`).
+
+Who may read or write each is `routes/filesystems.py`, and nowhere else."""
+
+WORKSPACE_KINDS: tuple[WorkspaceKind, ...] = get_args(WorkspaceKind)
+
+SCOPES: dict[WorkspaceKind, frozenset[str]] = {
+    "work": frozenset({"course_event_id", "user_id"}),
+    "course": frozenset({"course_id"}),
+    "activity": frozenset({"course_event_id"}),
+    "tutor": frozenset({"for_workspace_id", "user_id"}),
+    "memory": frozenset({"course_id", "user_id"}),
+}
+"""Which of the four scope columns each kind sets; the others are null. The
+database holds every row to this (`workspaces_scope_check`)."""
+
+SCOPE_COLUMNS = ("course_id", "course_event_id", "for_workspace_id", "user_id")
+
+
+def _scope_rule() -> str:
+    """`SCOPES` as SQL: one clause per kind, naming every column."""
+    clauses = []
+    for kind, set_columns in SCOPES.items():
+        held = " AND ".join(
+            f"{column} IS {'NOT NULL' if column in set_columns else 'NULL'}"
+            for column in SCOPE_COLUMNS
+        )
+        clauses.append(f"(kind = '{kind}' AND {held})")
+    return " OR ".join(clauses)
+
+
+def _one_per(kind: WorkspaceKind, *columns: str) -> Index:
+    """At most one workspace of this kind per scope, which is what lets two
+    requests that both find none both make it (`ON CONFLICT DO NOTHING`)."""
+    return Index(
+        f"ix_workspaces_one_{kind}",
+        *columns,
+        unique=True,
+        postgresql_where=text(f"kind = '{kind}'"),
+    )
 
 
 class Workspace(
-    WithCourseEventReference,
-    WithUserReference,
     Factory,
     tablename("plural"),
     table=True,
 ):
-    """One person's files and tutor conversation in one activity.
+    """A file system: wsfs keeps its files under its id.
 
-    `user_id` is its owner. Who else may open it is who holds a
-    `WorkspaceSubscription` to it, which joining a shared one makes.
+    `kind` says what it is for and the scope columns say whose it is (see
+    `WorkspaceKind`). A `work` workspace is one person's files and tutor
+    conversation in one activity: `user_id` is its owner, and who else may
+    open it is who holds a `WorkspaceSubscription` to it, which joining a
+    shared one makes. Every other kind is opened by course role alone
+    (`routes/filesystems.py`), so it has no subscriptions and is never shared.
     """
+
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
+        CheckConstraint(_scope_rule(), name="scope"),
+        _one_per("course", "course_id"),
+        _one_per("activity", "course_event_id"),
+        _one_per("tutor", "for_workspace_id", "user_id"),
+        _one_per("memory", "course_id", "user_id"),
+    )
+
+    kind: str = Field(
+        default="work",
+        nullable=False,
+        sa_column_kwargs={"server_default": "work"},
+        description="`work`, `course`, `activity`, `tutor` or `memory`: see `WorkspaceKind`.",
+    )
+
+    course_id: ID | None = ForeignKeyField(
+        Course,
+        nullable=True,
+        description="The course, for a `course` or `memory` workspace.",
+    )
+
+    course_event_id: ID | None = ForeignKeyField(
+        CourseEvent,
+        nullable=True,
+        description="The activity, for a `work` or `activity` workspace.",
+    )
+
+    for_workspace_id: ID | None = ForeignKeyField(
+        "workspaces",
+        nullable=True,
+        description="The workspace a `tutor` workspace sits beside.",
+    )
+
+    user_id: ID | None = ForeignKeyField(
+        User,
+        nullable=True,
+        description="Whose it is: the owner of a `work` workspace, the person "
+        "a `tutor` or `memory` workspace keeps notes for.",
+    )
 
     shared: bool = Field(
         default=False,
@@ -63,8 +158,18 @@ class Workspace(
 
     @property
     def owner_id(self):
-        """`user_id`, by what it means."""
+        """`user_id`, by what it means for a `work` workspace."""
         return self.user_id
+
+    @classmethod
+    def MatchToUser(cls):
+        """The join condition to `User`: `.join(User, Workspace.MatchToUser())`."""
+        return and_(cls.user_id == User.id)
+
+    @classmethod
+    def MatchToCourseEvent(cls):
+        """The join condition to `CourseEvent`."""
+        return and_(cls.course_event_id == CourseEvent.id)
 
 
 class WithWorkspaceReference(SQLModel, IsAbstractClass):

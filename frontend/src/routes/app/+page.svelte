@@ -45,6 +45,7 @@
     ApiError,
     type routes__workspace__endpoints__DefaultWorkspaceForCourseEvent__Response,
     type routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response,
+    type routes__workspace__files__OpenFiles__Response,
   } from "$lib/client";
   import { page } from "$app/state";
   import { beforeNavigate } from "$app/navigation";
@@ -56,6 +57,8 @@
   import ShareWorkspace from "./ShareWorkspace.svelte";
   import { setDesmosAvailable, setDesmosScript } from "$lib/editors/whiteboard/desmos";
   import SubscribedWorkspaces from "./SubscribedWorkspaces.svelte";
+  import FilesMenu from "./FilesMenu.svelte";
+  import { filesNamed, type Files } from "./sharing";
   import AccountMenu from "$lib/components/AccountMenu.svelte";
   import { signedIn, type Account } from "$lib/account";
   import Call from "$lib/call/Call.svelte";
@@ -84,6 +87,13 @@
 
   /** What this page is looking at. A real host reads it off the route. */
   let title = $state("");
+
+  /**
+   * Where this page is, for the Files menu: the activity and, when it is
+   * somebody else's, whose -- and which of the activity's file systems is
+   * open, if not the work itself (`&files=`).
+   */
+  let here = $state<{ activity: string; user?: string; files?: Files }>();
   let event = $state("");
   let course = $state("");
 
@@ -203,9 +213,17 @@
 
       const user = page.url.searchParams.get("user");
 
+      /**
+       * Which of the activity's OTHER file systems, if any: its own files,
+       * its course's, or the tutor's notes (`backend/routes/filesystems.py`).
+       * They open exactly as work does, from a different route.
+       */
+      const files = filesNamed(page.url.searchParams.get("files"));
+
       const url = new URL(page.url.href);
       if (activity) url.searchParams.set("activity", activity);
       if (user) url.searchParams.set("user", user);
+      if (files) url.searchParams.set("files", files);
 
       at("identity");
       await authorizeOrRedirect({
@@ -233,16 +251,25 @@
 
       type Response =
         | routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response
-        | routes__workspace__endpoints__DefaultWorkspaceForCourseEvent__Response;
+        | routes__workspace__endpoints__DefaultWorkspaceForCourseEvent__Response
+        | routes__workspace__files__OpenFiles__Response;
 
-      const response: Response = user
-        ? await request("courseEventDefaultGetOwner", "query", {
-            owner: user,
-            slugOrCourseEventId: activity,
+      here = { activity, user: user ?? undefined, files };
+
+      const response: Response = files
+        ? await request("workspaceFiles", "query", {
+            kind: files,
+            activity,
+            user: user ?? undefined,
           })
-        : await request("courseEventDefaultGet", "query", {
-            slugOrCourseEventId: activity,
-          });
+        : user
+          ? await request("courseEventDefaultGetOwner", "query", {
+              owner: user,
+              slugOrCourseEventId: activity,
+            })
+          : await request("courseEventDefaultGet", "query", {
+              slugOrCourseEventId: activity,
+            });
 
       const {
         raw_workspace_id: id,
@@ -256,7 +283,11 @@
       course = course_name;
 
       const ownerEmail = "email" in response ? response.email : undefined;
-      title = ownerEmail ? `${ownerEmail}'s workspace` : "Your workspace";
+      title = files
+        ? (response as routes__workspace__files__OpenFiles__Response).title
+        : ownerEmail
+          ? `${ownerEmail}'s workspace`
+          : "Your workspace";
 
       readonly =
         ("readonly" satisfies keyof routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response) in
@@ -277,9 +308,10 @@
       tutorModel = response.model ?? undefined;
       tutorThinking = response.thinking ?? undefined;
       encodedId = response.workspace_id;
-      shared = Boolean(user) || response.workspace.shared;
+      shared = files ? false : Boolean(user) || response.workspace.shared;
 
-      if (!user) {
+      // Only a person's own work is shared; other files open by course role.
+      if (!user && !files) {
         forOthers = response.workspace.readonly_filesystem;
         sharing = {
           workspaceId: response.workspace_id,
@@ -461,6 +493,7 @@
 -->
 {#snippet destinations()}
   <SubscribedWorkspaces />
+  {#if here}<FilesMenu {...here} />{/if}
 {/snippet}
 
 <!--

@@ -412,6 +412,15 @@ class Refusal:
     FOLDER_FULL = "that folder already holds too many entries"
     CREATE_REFUSED = "the create this depends on was refused"
 
+    READ_ONLY = "this workspace is read-only for you"
+    """The host lets this person read the workspace but not change it.
+
+    Final, like a name already taken: nothing the client could rebase onto
+    would change the answer. The refusal is stored like any other, so what
+    was typed is kept rather than lost. Snapshots and runs are not changes and
+    are never refused for it.
+    """
+
     PATH_OCCUPIED = "something already holds that path"
     """A placement that was told to add and found the path taken.
 

@@ -184,6 +184,7 @@ async def populate_for_development():
         # (workspace, user) unique, and a second row makes the workspace's
         # own lookup find two.
         for workspace in workspaces:
+            assert workspace.user_id is not None
             await WorkspaceSubscription(
                 workspace_id=workspace.id, user_id=workspace.user_id
             ).get_or_create(

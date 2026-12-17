@@ -105,13 +105,16 @@ class YSweet:
             headers={"content-type": "application/octet-stream"},
         )
 
-    async def token(self, room: str) -> dict[str, Any]:
+    async def token(self, room: str, *, writable: bool = True) -> dict[str, Any]:
         """A client token for this one room, for the browser's provider.
 
-        Full access to the room. Who may have one is the caller's decision
+        Full access, or with `writable=False` read-only: the server refuses
+        that browser's updates. Who may have which is the caller's decision
         (`routes/collaboration.py`)."""
         answer = await self._sent(
-            "POST", f"/doc/{room}/auth", json={"authorization": "full"}
+            "POST",
+            f"/doc/{room}/auth",
+            json={"authorization": "full" if writable else "read-only"},
         )
         return answer.json()
 

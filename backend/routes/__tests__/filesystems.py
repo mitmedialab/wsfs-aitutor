@@ -1,0 +1,432 @@
+"""Every kind of file system, and who may read or write each (`routes/filesystems.py`).
+
+- the database holds each kind to its own scope, and to one per scope, even
+  when two requests make the same one at once;
+- who may read and who may write each kind, by course role;
+- somebody who may only read is refused every change, through every door:
+  a transaction, an outbox, the files route, a room;
+- a room token is read-only for a reader;
+- only a person's work is shared, joined or made read-only.
+"""
+
+import asyncio
+from datetime import timedelta
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi import HTTPException, status
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import col, select
+
+from conftest import TestClient, TestSession
+from database.models.course import Course
+from database.models.course_enrollment import CourseEnrollment, CourseRole
+from database.models.course_event import (
+    CourseEvent,
+    CourseEventRoleAccessBlock,
+    CourseEventSlug,
+    CourseEventUserAccessBlock,
+)
+from database.models.user import User
+from database.models.workspace import Workspace
+from database.models.workspace_subscription import WorkspaceSubscription
+from database.root import Database
+from database.sqlmodel_utils.management import create_tables_for_models
+from routes import filesystems
+from routes.__tests__.fixture import add_user_and_get_auth_header
+from routes.collaboration import may_enter
+from utils.base58 import encode_uuid
+from utils.time import now
+from wsfs import models as wsfs
+from wsfs.contract import Refusal
+from wsfs.minted import mint
+
+
+async def tables(session: TestSession):
+    await create_tables_for_models(
+        session,
+        User,
+        Course,
+        CourseEvent,
+        CourseEnrollment,
+        CourseEventRoleAccessBlock,
+        CourseEventUserAccessBlock,
+        CourseEventSlug,
+        Workspace,
+        WorkspaceSubscription,
+        *wsfs.TABLES,
+    )
+
+
+async def someone(session: TestSession, *in_courses: tuple[Course, CourseRole], platform_admin=False):
+    """A new user, enrolled as given, and their auth header."""
+    user, header = await add_user_and_get_auth_header(
+        session, f"person-{uuid4().hex}", platform_admin=platform_admin
+    )
+    for course, role in in_courses:
+        await CourseEnrollment(user_id=user.id, course_id=course.id, role=role).create(session)
+    return user, header
+
+
+async def a_course(session: TestSession):
+    """A course with an open activity and one whose date hasn't come."""
+    course = await Course(name=f"Course {uuid4().hex}", description="").create(session)
+
+    async def event(days: int):
+        return await CourseEvent(
+            name=f"Event {uuid4().hex[:8]}",
+            course_id=course.id,
+            description="",
+            chat_endpoint="",
+            timestamp=now() + timedelta(days=days),
+        ).create(session)
+
+    return course, await event(-1), await event(7)
+
+
+async def work_of(session: TestSession, owner: User, event: CourseEvent) -> Workspace:
+    workspace = await Workspace(name="w", user_id=owner.id, course_event_id=event.id).create(session)
+    await WorkspaceSubscription(user_id=owner.id, workspace_id=workspace.id).create(session)
+    return workspace
+
+
+async def test_the_database_holds_each_kind_to_its_own_scope(test_session: TestSession):
+    await tables(test_session)
+    course, event, _ = await a_course(test_session)
+    student, _ = await someone(test_session, (course, "student"))
+    work = await work_of(test_session, student, event)
+    # Plain ids: a rollback expires every object the session holds.
+    course, event, student, work = course.id, event.id, student.id, work.id
+
+    async def refused(**columns) -> bool:
+        try:
+            await test_session.exec(  # type: ignore[call-overload]
+                Workspace.__table__.insert().values(id=uuid4(), name="x", **columns)  # type: ignore[attr-defined]
+            )
+            await test_session.commit()
+            return False
+        except IntegrityError:
+            await test_session.rollback()
+            return True
+
+    assert {
+        "work without an owner": await refused(kind="work", course_event_id=event),
+        "course with an owner": await refused(kind="course", course_id=course, user_id=student),
+        "activity with a course": await refused(
+            kind="activity", course_event_id=event, course_id=course
+        ),
+        "tutor without its person": await refused(kind="tutor", for_workspace_id=work),
+        "memory without its course": await refused(kind="memory", user_id=student),
+        "a kind there isn't": await refused(kind="notes", course_id=course),
+        "course": await refused(kind="course", course_id=course),
+        "activity": await refused(kind="activity", course_event_id=event),
+        "tutor": await refused(kind="tutor", for_workspace_id=work, user_id=student),
+        "memory": await refused(kind="memory", course_id=course, user_id=student),
+        "a second course": await refused(kind="course", course_id=course),
+        "a second memory": await refused(kind="memory", course_id=course, user_id=student),
+    } == {
+        "work without an owner": True,
+        "course with an owner": True,
+        "activity with a course": True,
+        "tutor without its person": True,
+        "memory without its course": True,
+        "a kind there isn't": True,
+        "course": False,
+        "activity": False,
+        "tutor": False,
+        "memory": False,
+        "a second course": True,
+        "a second memory": True,
+    }
+
+
+async def test_made_twice_at_once_is_made_once(test_session: TestSession, test_db: Database):
+    await tables(test_session)
+    course, _, _ = await a_course(test_session)
+    student, _ = await someone(test_session, (course, "student"))
+
+    async def make(kind, **scope) -> UUID:
+        async with test_db.session() as session:
+            return await filesystems.made(session, kind, **scope)
+
+    for kind, scope in [
+        ("course", {"course_id": course.id}),
+        ("memory", {"course_id": course.id, "user_id": student.id}),
+    ]:
+        ids = await asyncio.gather(*(make(kind, **scope) for _ in range(6)))
+        assert len(set(ids)) == 1
+        rows = (
+            await test_session.exec(select(Workspace.id).where(Workspace.kind == kind).where(Workspace.course_id == course.id))
+        ).all()
+        assert rows == [ids[0]]
+        assert await make(kind, **scope) == ids[0]
+
+    with pytest.raises(ValueError):
+        await filesystems.made(test_session, "memory", course_id=course.id)
+    with pytest.raises(ValueError):
+        await filesystems.find(test_session, "work", course_event_id=uuid4(), user_id=uuid4())
+
+
+async def test_who_may_read_and_write_each_kind(test_session: TestSession):
+    await tables(test_session)
+    course, open_event, later_event = await a_course(test_session)
+    elsewhere, _, _ = await a_course(test_session)
+
+    ana, _ = await someone(test_session, (course, "student"))
+    ben, _ = await someone(test_session, (course, "student"))
+    assistant, _ = await someone(test_session, (course, "assistant"))
+    instructor, _ = await someone(test_session, (course, "instructor"))
+    admin, _ = await someone(test_session, platform_admin=True)
+    staff_elsewhere, _ = await someone(test_session, (course, "student"), (elsewhere, "instructor"))
+    stranger, _ = await someone(test_session, (elsewhere, "student"))
+    blocked, _ = await someone(test_session, (course, "student"))
+    await CourseEventUserAccessBlock(course_event_id=open_event.id, user_id=blocked.id).create(test_session)
+
+    anas_work = await work_of(test_session, ana, open_event)
+    ids = {
+        "course": await filesystems.made(test_session, "course", course_id=course.id),
+        "open activity": await filesystems.made(test_session, "activity", course_event_id=open_event.id),
+        "later activity": await filesystems.made(test_session, "activity", course_event_id=later_event.id),
+        "ana's tutor": await filesystems.made(
+            test_session, "tutor", for_workspace_id=anas_work.id, user_id=ana.id
+        ),
+        "ana's memory": await filesystems.made(
+            test_session, "memory", course_id=course.id, user_id=ana.id
+        ),
+    }
+
+    async def table(person: User) -> dict[str, str | None]:
+        return {
+            name: await filesystems.access(test_session, person.id, workspace)
+            for name, workspace in ids.items()
+        }
+
+    assert await table(ana) == {
+        "course": "read",
+        "open activity": "read",
+        "later activity": None,
+        "ana's tutor": "read",
+        "ana's memory": "read",
+    }
+    assert await table(ben) == {
+        "course": "read",
+        "open activity": "read",
+        "later activity": None,
+        "ana's tutor": None,
+        "ana's memory": None,
+    }
+    staff = {name: "write" for name in ids}
+    assert await table(assistant) == staff
+    assert await table(instructor) == staff
+    assert await table(admin) == staff
+    assert await table(staff_elsewhere) == await table(ben)
+    assert await table(stranger) == {name: None for name in ids}
+    assert (await table(blocked))["open activity"] is None
+    assert await filesystems.access(test_session, ana.id, uuid4()) is None
+
+    # A person's work: whoever joined it writes it, unless its owner made it
+    # read-only for others; joining is what gives access, not the course.
+    assert await filesystems.access(test_session, ana.id, anas_work.id) == "write"
+    assert await filesystems.access(test_session, instructor.id, anas_work.id) is None
+    await WorkspaceSubscription(user_id=ben.id, workspace_id=anas_work.id).create(test_session)
+    assert await filesystems.access(test_session, ben.id, anas_work.id) == "write"
+    anas_work.force_readonly_for_others = True
+    await test_session.commit()
+    assert await filesystems.access(test_session, ben.id, anas_work.id) == "read"
+    assert await filesystems.access(test_session, ana.id, anas_work.id) == "write"
+
+    # Nothing is cached: a role changed holds at once.
+    enrolment = (
+        await test_session.exec(
+            select(CourseEnrollment).where(CourseEnrollment.user_id == ben.id)
+        )
+    ).one()
+    enrolment.role = "assistant"
+    await test_session.commit()
+    assert (await table(ben))["ana's memory"] == "write"
+
+
+def created(entry: UUID, name: str) -> dict:
+    return {
+        "op": "create",
+        "transaction": str(mint()),
+        "id": str(entry),
+        "type": "file",
+        "name": name,
+        "content": {"type": "text", "content": "hello"},
+    }
+
+
+async def test_a_reader_is_refused_every_change(
+    test_session: TestSession, test_client: TestClient
+):
+    await tables(test_session)
+    course, event, _ = await a_course(test_session)
+    student, students = await someone(test_session, (course, "student"))
+    _, instructors = await someone(test_session, (course, "instructor"))
+    files = await filesystems.made(test_session, "course", course_id=course.id)
+    at = f"/wsfs/workspaces/{files}"
+
+    # Staff write the course's files ...
+    written = await test_client.post(
+        f"{at}/transactions", headers=instructors, json=created(uuid4(), "syllabus.md")
+    )
+    assert written.status_code == 200, written.text
+
+    # ... and a student may read them,
+    opened = await test_client.post(f"{at}/initialize", headers=students, json={"outbox": []})
+    assert opened.status_code == 200, opened.text
+    assert [entry["name"] for entry in opened.json()["entries"]] == ["syllabus.md"]
+
+    # but changes nothing, by any door.
+    refused = await test_client.post(
+        f"{at}/transactions", headers=students, json=created(uuid4(), "mine.md")
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["reason"] == Refusal.READ_ONLY
+
+    queued = created(uuid4(), "queued.md")
+    replayed = await test_client.post(
+        f"{at}/initialize", headers=students, json={"outbox": [queued]}
+    )
+    assert replayed.status_code == 200, replayed.text
+    assert replayed.json()["rejected"] == [
+        {"transaction": queued["transaction"], "reason": Refusal.READ_ONLY}
+    ]
+    assert [entry["name"] for entry in replayed.json()["entries"]] == ["syllabus.md"]
+
+    placed = await test_client.post(
+        f"{at}/files", headers=students, json={"files": {"mine.md": "x"}}
+    )
+    assert placed.status_code == status.HTTP_403_FORBIDDEN
+
+    entry = opened.json()["entries"][0]["id"]
+    for room_write in ("stored", "updates"):
+        response = await test_client.post(
+            f"{at}/rooms/{entry}/{room_write}", headers=students, json={}
+        )
+        assert response.status_code == status.HTTP_403_FORBIDDEN, room_write
+
+    # A refused change is kept, as every refusal is: nothing typed is lost.
+    kept = (
+        await test_session.exec(
+            select(wsfs.RefusedText.reason)
+            .where(col(wsfs.RefusedText.workspace_id) == files)
+            .where(col(wsfs.RefusedText.user_id) == student.id)
+        )
+    ).all()
+    assert kept == [Refusal.READ_ONLY, Refusal.READ_ONLY]
+
+
+async def test_a_room_is_entered_read_only_by_a_reader(
+    test_session: TestSession, test_client: TestClient
+):
+    await tables(test_session)
+    course, event, _ = await a_course(test_session)
+    student, _ = await someone(test_session, (course, "student"))
+    instructor, instructors = await someone(test_session, (course, "instructor"))
+    stranger, _ = await someone(test_session)
+    files = await filesystems.made(test_session, "activity", course_event_id=event.id)
+    entry = uuid4()
+    written = await test_client.post(
+        f"/wsfs/workspaces/{files}/transactions",
+        headers=instructors,
+        json=created(entry, "guide.md"),
+    )
+    assert written.status_code == 200, written.text
+
+    assert await may_enter(instructor.id, str(entry)) is True
+    assert await may_enter(instructor.id, str(entry), to_write=True) is True
+    assert await may_enter(student.id, str(entry)) is False
+    with pytest.raises(HTTPException) as refused:
+        await may_enter(student.id, str(entry), to_write=True)
+    assert refused.value.status_code == status.HTTP_403_FORBIDDEN
+    with pytest.raises(HTTPException):
+        await may_enter(stranger.id, str(entry))
+
+
+async def test_only_a_persons_work_is_shared_joined_or_made_read_only(
+    test_session: TestSession, test_client: TestClient
+):
+    await tables(test_session)
+    course, _, _ = await a_course(test_session)
+    student, students = await someone(test_session, (course, "student"))
+    _, instructors = await someone(test_session, (course, "instructor"))
+    memory = await filesystems.made(test_session, "memory", course_id=course.id, user_id=student.id)
+    files = await filesystems.made(test_session, "course", course_id=course.id)
+
+    for header, route, workspace, extra in [
+        (students, "/workspace/share", memory, {}),
+        (students, "/workspace/set-readonly", memory, {"readonly": False}),
+        (instructors, "/workspace/subscribe", memory, {}),
+        (students, "/workspace/subscribe", files, {}),
+    ]:
+        response = await test_client.post(
+            route, headers=header, json={"workspace_id": encode_uuid(workspace), **extra}
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, (route, response.text)
+
+
+async def test_opening_each_kind_of_files(test_session: TestSession, test_client: TestClient):
+    await tables(test_session)
+    course, event, later = await a_course(test_session)
+    await CourseEventSlug(course_event_id=event.id, slug=f"lab-{uuid4().hex[:8]}").create(test_session)
+    student, students = await someone(test_session, (course, "student"))
+    other, others = await someone(test_session, (course, "student"))
+    _, instructors = await someone(test_session, (course, "instructor"))
+    _, strangers = await someone(test_session)
+    await work_of(test_session, student, event)
+    activity = encode_uuid(event.id)
+
+    async def opened(header, kind: str, **query) -> tuple[int, dict]:
+        response = await test_client.get(
+            "/workspace/files", headers=header, params={"kind": kind, **query}
+        )
+        return response.status_code, response.json()
+
+    async def made_here() -> int:
+        """Workspaces made for this course or these two activities."""
+        return len(
+            (
+                await test_session.exec(
+                    select(Workspace.id).where(
+                        (col(Workspace.course_id) == course.id)
+                        | col(Workspace.course_event_id).in_([event.id, later.id])
+                    ).where(Workspace.kind != "work")
+                )
+            ).all()
+        )
+
+    # Refused before anything is made.
+    assert (await opened(strangers, "course", activity=activity))[0] == 403
+    assert (await opened(students, "activity", activity=encode_uuid(later.id)))[0] == 403
+    assert await made_here() == 0
+
+    # The course's and the activity's: staff write, students read, one each.
+    code, staffs_view = await opened(instructors, "course", activity=activity)
+    assert code == 200, staffs_view
+    assert (staffs_view["kind"], staffs_view["title"], staffs_view["readonly"]) == (
+        "course", "Course files", False
+    )
+    code, students_view = await opened(students, "course", course=encode_uuid(course.id))
+    assert code == 200, students_view
+    assert students_view["readonly"] is True
+    assert students_view["workspace_id"] == staffs_view["workspace_id"]
+    assert students_view["new"] is False and staffs_view["new"] is True
+    assert (await opened(students, "activity", activity=activity))[1]["readonly"] is True
+
+    # The tutor's notes and the memory: the person reads their own, staff
+    # name whose, and another student is refused.
+    code, notes = await opened(students, "tutor", activity=activity)
+    assert code == 200, notes
+    assert (notes["title"], notes["readonly"]) == ("Your tutor's notes", True)
+    code, theirs = await opened(instructors, "tutor", activity=activity, user=encode_uuid(student.id))
+    assert code == 200, theirs
+    assert theirs["workspace_id"] == notes["workspace_id"]
+    assert theirs["title"] == f"Tutor's notes on {student.email}" and theirs["readonly"] is False
+    assert (await opened(others, "memory", activity=activity, user=encode_uuid(student.id)))[0] == 403
+    assert (await opened(others, "tutor", activity=activity))[0] == 404  # no work yet
+    assert (await opened(students, "memory", activity=activity))[1]["title"] == "What your tutors remember"
+
+    # Missing what to open by.
+    assert (await opened(students, "activity"))[0] == 400

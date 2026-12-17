@@ -73,6 +73,7 @@ import type { routes__workspace__endpoints__ShareWorkspace__Request } from '../m
 import type { routes__workspace__endpoints__Subscribed__Response } from '../models/routes__workspace__endpoints__Subscribed__Response';
 import type { routes__workspace__endpoints__SubscribeToWorkspace__Request } from '../models/routes__workspace__endpoints__SubscribeToWorkspace__Request';
 import type { routes__workspace__endpoints__SubscribeToWorkspace__Response } from '../models/routes__workspace__endpoints__SubscribeToWorkspace__Response';
+import type { routes__workspace__files__OpenFiles__Response } from '../models/routes__workspace__files__OpenFiles__Response';
 import type { SetConfigRequest } from '../models/SetConfigRequest';
 import type { Snapshot } from '../models/Snapshot';
 import type { SnapshotTaken } from '../models/SnapshotTaken';
@@ -1328,7 +1329,8 @@ export class DefaultService {
      * Collaboration Token
      * Which service this deployment uses and, with `room` (an entry's id),
      * what the browser needs to join that room. 403 unless the room is an
-     * entry in a workspace the caller is in.
+     * entry in a workspace the caller may read; somebody who may only read it
+     * gets a token that can't change the room.
      * @returns CollaborationToken Successful Response
      * @throws ApiError
      */
@@ -1743,7 +1745,59 @@ export class DefaultService {
         });
     }
     /**
+     * Open Files
+     * A course's or an activity's own files, or the tutor's notes on one
+     * person, made the first time anybody may open them.
+     *
+     * - `kind=course`: the course's, named by `course` (encoded) or by an
+     * `activity` in it;
+     * - `kind=activity`: the activity's, named by `activity` (slug or encoded id);
+     * - `kind=tutor`: the tutor's beside `user`'s work in `activity`;
+     * - `kind=memory`: the notes every tutor keeps on `user` across the course.
+     *
+     * `user` is an encoded id and defaults to the caller: staff look at a
+     * student's notes by naming them. 403 unless the caller may read it
+     * (`routes/filesystems.access`), checked before anything is made; 404 for
+     * a tutor's notes beside work that doesn't exist yet; 400 for a missing
+     * argument.
+     * @returns routes__workspace__files__OpenFiles__Response Successful Response
+     * @throws ApiError
+     */
+    public static workspaceFiles({
+        kind,
+        activity,
+        course,
+        user,
+        model,
+        autoconnect,
+    }: {
+        kind: 'course' | 'activity' | 'tutor' | 'memory',
+        activity?: (string | null),
+        course?: (string | null),
+        user?: (string | null),
+        model?: (string | null),
+        autoconnect?: any,
+    }): CancelablePromise<routes__workspace__files__OpenFiles__Response> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/workspace/files',
+            query: {
+                'kind': kind,
+                'activity': activity,
+                'course': course,
+                'user': user,
+                'model': model,
+                'autoconnect': autoconnect,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Initialize
+     * A reader is answered like anybody else: their queued changes come
+     * back refused (`Refusal.READ_ONLY`), their snapshots are recorded.
      * @returns InitializeResponse Successful Response
      * @throws ApiError
      */
@@ -1769,6 +1823,8 @@ export class DefaultService {
     }
     /**
      * Transact
+     * A change from somebody who may only read is refused, 409 with
+     * `Refusal.READ_ONLY`, as a change the workspace can't take is.
      * @returns any Successful Response
      * @throws ApiError
      */

@@ -49,7 +49,12 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from database.sqlmodel_utils.associations import now
-from routes.dependencies import authorize_workspace_access
+from routes.dependencies import (
+    Reach,
+    authorize_workspace_access,
+    authorize_workspace_reach,
+    authorize_workspace_write,
+)
 
 from . import history as history_of
 from . import records
@@ -265,7 +270,7 @@ async def claim_token(
 
 @asynccontextmanager
 async def submitting(
-    backend: Backend, controller: WorkspaceController, user_id: UUID
+    backend: Backend, controller: WorkspaceController, user_id: UUID, writable: bool = True
 ) -> AsyncGenerator[service.Submission]:
     """The workspace is not checked for existence here. The host's dependency
     already said this user may reach it; re-deciding that would be this
@@ -279,6 +284,7 @@ async def submitting(
             user=user_id,
             blobs=backend.blobs,
             positions=controller.positions,
+            writable=writable,
         )
 
 
@@ -287,11 +293,12 @@ async def initialize_within(
     controller: WorkspaceController,
     user_id: UUID,
     body: InitializeRequest,
+    writable: bool = True,
 ) -> tuple[InitializeResponse, list[Emitted]]:
     """ONE database transaction: adjudicate the outbox in order, settle names,
     snapshot, and mint the position-bound token together. Splitting it apart
     kills the no-flicker and no-gap guarantees silently."""
-    async with submitting(backend, controller, user_id) as submission:
+    async with submitting(backend, controller, user_id, writable) as submission:
         reconciliation = await reconcile(submission, body.outbox)
         # Before the snapshot, so it shows the names that settled.
         reconciliation.events.extend(await service.settle(submission))
@@ -314,9 +321,13 @@ async def _snapshot_and_token(
 
 
 async def apply_within(
-    backend: Backend, controller: WorkspaceController, user_id: UUID, request: Submitted
+    backend: Backend,
+    controller: WorkspaceController,
+    user_id: UUID,
+    request: Submitted,
+    writable: bool = True,
 ) -> tuple[service.Outcome, list[Emitted]]:
-    async with submitting(backend, controller, user_id) as submission:
+    async with submitting(backend, controller, user_id, writable) as submission:
         outcome = await service.adjudicate(submission, request)
         events = [*outcome.events, *await service.settle(submission)]
         await submission.session.commit()
@@ -797,12 +808,14 @@ async def place(
 async def initialize(
     workspace_id: Annotated[UUID, APIPath()],
     body: Annotated[InitializeRequest, Body()],
-    user: UUID = Depends(authorize_workspace_access),
+    reach: Reach = Depends(authorize_workspace_reach),
     backend: Backend = Depends(backend_dependency),
 ) -> InitializeResponse:
+    """A reader is answered like anybody else: their queued changes come
+    back refused (`Refusal.READ_ONLY`), their snapshots are recorded."""
     async with serving(backend, workspace_id) as controller:
         return await controller.submit(
-            lambda: initialize_within(backend, controller, user, body)
+            lambda: initialize_within(backend, controller, reach.user_id, body, reach.writable)
         )
 
 
@@ -810,12 +823,14 @@ async def initialize(
 async def transact(
     workspace_id: Annotated[UUID, APIPath()],
     body: Annotated[Submitted, Body()],
-    user: UUID = Depends(authorize_workspace_access),
+    reach: Reach = Depends(authorize_workspace_reach),
     backend: Backend = Depends(backend_dependency),
 ) -> Response:
+    """A change from somebody who may only read is refused, 409 with
+    `Refusal.READ_ONLY`, as a change the workspace can't take is."""
     async with serving(backend, workspace_id) as controller:
         outcome = await controller.submit(
-            lambda: apply_within(backend, controller, user, body)
+            lambda: apply_within(backend, controller, reach.user_id, body, reach.writable)
         )
     return JSONResponse(
         outcome.response.model_dump(mode="json", exclude_none=True),
@@ -827,7 +842,7 @@ async def transact(
 async def add_files(
     workspace_id: Annotated[UUID, APIPath()],
     body: Annotated[PlacementRequest, Body()],
-    user: UUID = Depends(authorize_workspace_access),
+    user: UUID = Depends(authorize_workspace_write),
     backend: Backend = Depends(backend_dependency),
 ) -> Placed:
     """Add these files, at these paths, with this text.
@@ -1263,7 +1278,7 @@ async def room_stored(
     workspace_id: Annotated[UUID, APIPath()],
     entry_id: Annotated[UUID, APIPath()],
     body: RoomStored,
-    _: UUID = Depends(authorize_workspace_access),
+    _: UUID = Depends(authorize_workspace_write),
     backend: Backend = Depends(backend_dependency),
 ) -> None:
     """A member of this room wrote the file.
@@ -1282,7 +1297,7 @@ async def hand_over(
     workspace_id: Annotated[UUID, APIPath()],
     entry_id: Annotated[UUID, APIPath()],
     request: Request,
-    _: UUID = Depends(authorize_workspace_access),
+    _: UUID = Depends(authorize_workspace_write),
     backend: Backend = Depends(backend_dependency),
 ) -> Response:
     """Put a client's own document update into the room for it.

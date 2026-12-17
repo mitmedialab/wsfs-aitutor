@@ -1,0 +1,144 @@
+<!--
+  @component
+  A button listing the file systems that go with the activity on screen:
+  the work itself, the activity's and the course's own files, the tutor's
+  notes beside the work, and what every tutor keeps across the course. See
+  `backend/routes/filesystems.py` for who may read and write each.
+
+  LINKS, AND FULL LOADS. Each is an ordinary link the person can open in a
+  new tab, and `data-sveltekit-reload` makes following one start the page
+  over: the workspace is booted once, in `onMount`, and nothing rebuilds it
+  when only the query string changes (see `SubscribedWorkspaces`).
+
+  WHOSE CARRIES OVER where it means something. Looking at a student's work,
+  their tutor's notes are theirs, so `user` stays on those links; the
+  activity's and the course's files are nobody's, so it is dropped there.
+-->
+<script lang="ts">
+  import FolderIcon from "@lucide/svelte/icons/folder-open";
+  import { Button } from "$lib/components/ui/button";
+  import * as Popover from "$lib/components/ui/popover";
+  import type Self from "./FilesMenu.svelte";
+  import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type * as harness from "./backend.harness";
+  import { workspaceUrl, type Files } from "./sharing";
+
+  type Props = {
+    /** The activity on screen, by slug or encoded id. */
+    activity: string;
+    /** Whose work, notes or memory, when not the viewer's own. */
+    user?: string;
+    /** Which of these is open; none for the work itself. */
+    files?: Files;
+  };
+
+  let { activity, user, files }: Props = $props();
+
+  const theirs = $derived(user !== undefined);
+
+  const entries = $derived<{ files?: Files; label: string; whose: boolean }[]>([
+    { label: theirs ? "Their work" : "Your work", whose: true },
+    { files: "activity", label: "Activity files", whose: false },
+    { files: "course", label: "Course files", whose: false },
+    { files: "tutor", label: theirs ? "Tutor's notes on them" : "Your tutor's notes", whose: true },
+    {
+      files: "memory",
+      label: theirs ? "What tutors remember about them" : "What your tutors remember",
+      whose: true,
+    },
+  ]);
+
+  const href = (entry: { files?: Files; whose: boolean }) =>
+    workspaceUrl({ activity, user: entry.whose ? user : undefined, files: entry.files });
+</script>
+
+<Popover.Root>
+  <Popover.Trigger>
+    {#snippet child({ props })}
+      <Button {...props} variant="ghost" size="default" aria-label="Files that go with this activity">
+        <FolderIcon class="size-4.5" />
+        Files
+      </Button>
+    {/snippet}
+  </Popover.Trigger>
+  <Popover.Content align="start" class="w-64 p-1" data-region="files-menu">
+    <nav class="flex flex-col">
+      {#each entries as entry (entry.files ?? "work")}
+        <a
+          href={href(entry)}
+          data-sveltekit-reload
+          aria-current={entry.files === files ? "page" : undefined}
+          class="hover:bg-muted focus-visible:bg-muted aria-[current=page]:bg-muted rounded-sm px-2 py-1.5 text-sm outline-none aria-[current=page]:font-medium"
+        >
+          {entry.label}
+        </a>
+      {/each}
+    </nav>
+  </Popover.Content>
+</Popover.Root>
+
+<!--
+  TESTS. The panel is portalled into the top layer, so it is looked for in
+  the document rather than under the snippet.
+-->
+
+<!-- One's own: every link is for the activity, none names anybody, and the
+     open one is marked. -->
+{#snippet ownLinks(
+  FilesMenu: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  <div bind:this={pocket.panel} class="p-2">
+    <FilesMenu activity="lab-2" files="course" />
+  </div>
+  {test(async ({ expect, note, user }) => {
+    await user.click(h.clickable(pocket.panel, "Files that go with this activity"));
+    await h.sleep(200);
+    const links = [...h.surface("files-menu")!.querySelectorAll("a")];
+    const said = links.map((link) => `${h.text(link)} → ${link.getAttribute("href")}`);
+    note(said.join("\n"));
+    expect(said).toEqual([
+      "Your work → /app/?activity=lab-2",
+      "Activity files → /app/?activity=lab-2&files=activity",
+      "Course files → /app/?activity=lab-2&files=course",
+      "Your tutor's notes → /app/?activity=lab-2&files=tutor",
+      "What your tutors remember → /app/?activity=lab-2&files=memory",
+    ]);
+    expect(links.filter((link) => link.getAttribute("aria-current")).map(h.text)).toEqual([
+      "Course files",
+    ]);
+    expect(links.every((link) => link.hasAttribute("data-sveltekit-reload"))).toBe(true);
+  })}
+{/snippet}
+
+<!-- Somebody else's: their work and notes keep `user`; the activity's and
+     the course's own files don't. -->
+{#snippet theirLinks(
+  FilesMenu: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  <div bind:this={pocket.panel} class="p-2">
+    <FilesMenu activity="lab-2" user="ENCODED" />
+  </div>
+  {test(async ({ expect, note, user }) => {
+    await user.click(h.clickable(pocket.panel, "Files that go with this activity"));
+    await h.sleep(200);
+    const links = [...h.surface("files-menu")!.querySelectorAll("a")];
+    const said = links.map((link) => `${h.text(link)} → ${link.getAttribute("href")}`);
+    note(said.join("\n"));
+    expect(said).toEqual([
+      "Their work → /app/?activity=lab-2&user=ENCODED",
+      "Activity files → /app/?activity=lab-2&files=activity",
+      "Course files → /app/?activity=lab-2&files=course",
+      "Tutor's notes on them → /app/?activity=lab-2&user=ENCODED&files=tutor",
+      "What tutors remember about them → /app/?activity=lab-2&user=ENCODED&files=memory",
+    ]);
+    expect(links.filter((link) => link.getAttribute("aria-current")).map(h.text)).toEqual([
+      "Their work",
+    ]);
+  })}
+{/snippet}

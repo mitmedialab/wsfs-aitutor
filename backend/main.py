@@ -43,6 +43,7 @@ import os
 
 
 from routes.workspace import endpoints as workspace
+from routes.workspace import files as workspace_files
 from starlette.middleware.base import BaseHTTPMiddleware
 
 
@@ -148,6 +149,7 @@ app.include_router(desmos.router)
 app.include_router(lti.router)
 app.include_router(user.router)
 app.include_router(workspace.router)
+app.include_router(workspace_files.router)
 
 app.include_router(wsfs_router)
 # The tutor, at the same prefix: asking, the transcript, progress.

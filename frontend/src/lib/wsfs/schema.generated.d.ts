@@ -13,7 +13,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Initialize */
+        /**
+         * Initialize
+         * @description A reader is answered like anybody else: their queued changes come
+         *     back refused (`Refusal.READ_ONLY`), their snapshots are recorded.
+         */
         post: operations["initialize_wsfs_workspaces__workspace_id__initialize_post"];
         delete?: never;
         options?: never;
@@ -30,7 +34,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Transact */
+        /**
+         * Transact
+         * @description A change from somebody who may only read is refused, 409 with
+         *     `Refusal.READ_ONLY`, as a change the workspace can't take is.
+         */
         post: operations["transact_wsfs_workspaces__workspace_id__transactions_post"];
         delete?: never;
         options?: never;
