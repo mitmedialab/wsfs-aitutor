@@ -397,7 +397,7 @@ async def test_another_activitys_folders_are_read_only_when_asked_for(test_sessi
 
     here = await _Here.made(test_session)
     earlier = await CourseEvent(
-        name="Week 0: setup", course_id=here.course.id, description="", chat_endpoint="", timestamp=now() - timedelta(days=9)
+        name="Week 0: setup", course_id=here.course.id, description="", chat_endpoint="", released_at=now() - timedelta(days=9)
     ).create(test_session)
     await CourseEventSlug(course_event_id=earlier.id, slug="week-0").create(test_session)
     work = await work_of(test_session, here.student, earlier)

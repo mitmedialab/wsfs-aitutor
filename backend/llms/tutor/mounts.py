@@ -50,6 +50,7 @@ from database.models.workspace import Workspace, WorkspaceKind
 from llms.providers.base import Tool
 from routes import filesystems, roles
 from utils.base58 import encode_uuid
+from utils.time import now
 from wsfs import main as wsfs
 from wsfs import place
 
@@ -136,15 +137,23 @@ async def _other_activities(
     session: AsyncSession, asker: UUID, course: UUID, current: UUID
 ) -> list[Mount]:
     """For each other activity in the course the asker may open, latest
-    first: their work there, its files from staff, and the tutor's files
-    beside that work -- all lazy and read only. A folder nobody has made reads
-    as empty."""
+    release first: their work there, its files from staff, and the tutor's
+    files beside that work -- all lazy and read only. A folder nobody has
+    made reads as empty.
+
+    Activities not released yet are left out in the query for anybody who
+    does not staff the course, so they cannot take the places of ones the
+    asker may open; each is still gated by `access_to` below."""
+    query = select(CourseEvent.id, CourseEvent.name).where(
+        CourseEvent.course_id == course, CourseEvent.id != current
+    )
+    if not await roles.may_administer_course(session, asker, course):
+        query = query.where(col(CourseEvent.released_at) <= now())
     events = (
         await session.exec(
-            select(CourseEvent.id, CourseEvent.name)
-            .where(CourseEvent.course_id == course, CourseEvent.id != current)
-            .order_by(col(CourseEvent.timestamp).desc(), col(CourseEvent.name))
-            .limit(MOST_OTHER_ACTIVITIES)
+            query.order_by(col(CourseEvent.released_at).desc(), col(CourseEvent.name)).limit(
+                MOST_OTHER_ACTIVITIES
+            )
         )
     ).all()
     if not events:
