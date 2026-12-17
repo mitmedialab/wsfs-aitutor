@@ -11,9 +11,6 @@ The rows these routes write (`chat_*`) are this package's own, in `models.py`.
 
 from __future__ import annotations
 
-from dataclasses import replace as dataclass_replace
-
-import base64
 import functools
 from collections.abc import AsyncIterator, Sequence
 from datetime import datetime
@@ -26,18 +23,16 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from database.sqlmodel_utils.associations import now
 from routes.dependencies import authorize_workspace_access
-from routes.tutor_availability import unavailable_for
+from routes.tutor_settings import UNAVAILABLE, level_for, require_model, thinking_for, tutor_settings_of
 from wsfs.backend import Backend, backend_dependency
-from wsfs.main import referenced_by, sent
+from wsfs.main import sent
 
-from . import board_tutor, code_tutor, document_tutor, mounts
+from . import briefing
 from . import tutor as tutoring
 from .contract import (
     Answering,
     Asked,
     Asking,
-    BoardShown,
-    DocumentShown,
     ToolAnswer,
     Transcript,
 )
@@ -116,23 +111,25 @@ async def ask(
     # A server with no model provider's key offers nothing, so every name and
     # level would be refused here; it answers instead, saying why (below).
     is_configured = getattr(answering.tutor, "configured", True)
-    if (
-        is_configured
-        and request.model is not None
-        and request.model not in answering.offered
-    ):
-        raise HTTPException(
-            422,
-            f"no such model: {request.model}."
-            f" Offered: {', '.join(answering.offered)}",
+    catalogue = answering.tutor
+    async with backend.database.session() as session:
+        settings = await tutor_settings_of(session, workspace_id, catalogue)
+        if settings is None:
+            raise HTTPException(404, "no such workspace")
+        """THE MODEL AND ITS LEVELS ARE THE COURSE'S (`routes/tutor_settings.py`).
+        A question may name another model only when the asker may choose one
+        -- staff trying models out -- and a level only of those offered."""
+        model = (
+            await require_model(session, user, settings, request.model, catalogue)
+            if is_configured
+            else request.model
         )
-
-    levels = answering.thinking(request.model)
+    levels = thinking_for(settings, model, catalogue) if model is not None else ()
     if is_configured and request.thinking is not None and request.thinking not in levels:
         raise HTTPException(
             422,
             f"no such thinking level for"
-            f" {request.model or answering.model}:"
+            f" {model}:"
             f" {request.thinking}."
             + (
                 f" Offered: {', '.join(levels)}"
@@ -140,6 +137,11 @@ async def ask(
                 else " It offers no choice of level."
             ),
         )
+    thinking = (
+        level_for(settings, model, request.thinking, catalogue)
+        if is_configured and model is not None
+        else request.thinking
+    )
 
     async with backend.database.session() as session:
         conversation = await tutoring.prompt(
@@ -208,7 +210,7 @@ async def ask(
     refusal = (
         NOT_CONFIGURED
         if not is_configured
-        else await unavailable_for(user, workspace_id)
+        else None if settings.enabled else UNAVAILABLE
     )
     if refusal:
         return Asked(
@@ -225,191 +227,31 @@ async def ask(
             token=answering.start(
                 conversation,
                 record,
-                request.model,
-                cast(Any, request.thinking),
+                model,
+                cast(Any, thinking),
             ),
         )
 
-    """EVERY QUESTION MAY LOOK AROUND THE WORKSPACE (`code_tutor.py`): read
-    files, search them, read run output, point at lines, offer changes. Its
-    reads are bound to this question -- its workspace, its snapshot, the
-    person asking -- and check that person may still read it each time.
-    ONE TOOL LIST PER KIND OF QUESTION, the same every time, so a provider
-    can serve the prompt's start from its cache."""
-    async with backend.database.session() as session:
-        folders = await mounts.mounts_for(session, user, workspace_id)
-    view = code_tutor.TutorView(
-        backend=backend,
-        workspace_id=workspace_id,
-        user_id=user,
-        snapshot=request.snapshot,
-        authorize=authorize_workspace_access,
-        asked_at=now(),
-        folders=folders,
-        author_label=mounts.author_label(backend.database.session, user, workspace_id, folders),
-    )
-    """AND ITS OTHER FOLDERS (`mounts.py`): the course's and the activity's
-    own files, the tutor's own `/tutor` and `/memory` for the person asking,
-    and the person's other activities, read with the same tools and written
-    with `write_file` and `edit_file`. Listed after the question, so
-    everything before it stays the same from one question to the next."""
-    writer = mounts.FolderWriter(view=view, mounts=folders, asker=user)
-    reads = {**code_tutor.server_tools(view), **mounts.server_tools(writer)}
-    preparers = {"run_file": writer.prepare_run}
-    if folders:
-        conversation = await _with_folders(conversation, view, folders)
+    """ONE TUTOR (`briefing.py`): the same for every question, given the kits
+    what is open calls for, and set up as the course and the activity say."""
+    briefed = await briefing.briefing_for(backend, conversation, request, user, workspace_id, settings)
 
     async def pictures(digests: Sequence[str]) -> list[dict[str, Any]]:
-        return await _pictures(backend, workspace_id, digests)
-
-    tools: list[Any]
-    server: dict[str, tutoring.ServerTool]
-    if request.board is not None:
-        """A BOARD IS OPEN: the tutor sees it, and has the board's tools
-        too. See `board_tutor.py`. Everything above -- the question row, the
-        prompt, the recording -- is the same as for any question."""
-        conversation = _with_workspace(await _with_board(backend, conversation, request.board, workspace_id))
-        tools = [*board_tutor.TOOLS, *code_tutor.TOOLS, *mounts.TOOLS]
-        server = {"show_graph": board_tutor.shown_graph, **reads}
-    elif request.document is not None:
-        """A STRUCTURED DOCUMENT IS OPEN: the tutor sees its text, its
-        description and a picture, and may edit it. See `document_tutor.py`.
-        Its tools are carried out in the browser."""
-        conversation = _with_workspace(await _with_document(backend, conversation, request.document, workspace_id))
-        tools = [*document_tutor.TOOLS, *code_tutor.TOOLS, *mounts.TOOLS]
-        server = dict(reads)
-    else:
-        conversation = _with_workspace(conversation)
-        tools = [*code_tutor.TOOLS, *mounts.TOOLS]
-        server = dict(reads)
+        return await briefing.pictures(backend, workspace_id, digests)
 
     return Asked(
         message=request.message,
         token=answering.start_with_tools(
-            conversation,
+            briefed.conversation,
             record,
-            request.model,
-            cast(Any, request.thinking),
-            tools,
-            server,
+            model,
+            cast(Any, thinking),
+            briefed.tools,
+            briefed.server,
             pictures,
-            preparers,
+            briefed.preparers,
         ),
     )
-
-
-async def _with_folders(
-    conversation: list[tutoring.Said], view: code_tutor.TutorView, folders: list[mounts.Mount]
-) -> list[tutoring.Said]:
-    """The prompt, with the tutor's other folders: what they are for
-    (`mounts.FOLDERS_SYSTEM`) after the system prompts, and what is in them
-    after the question.
-
-    THE LISTING GOES WITH THE QUESTION, not among the system prompts, so
-    everything before the question stays the same from one question to the
-    next and a provider can serve it from its cache. It is not stored with
-    the question: a later question carries its own, as it carries the files
-    on screen."""
-    systems = [one for one in conversation if one.role == "system"]
-    rest = [one for one in conversation if one.role != "system"]
-    question = rest[-1]
-    folder_listing = await mounts.listing(view, folders)
-    return [
-        *systems,
-        tutoring.Said(role="system", text=mounts.FOLDERS_SYSTEM),
-        *rest[:-1],
-        dataclass_replace(question, text=f"{question.text}\n\n{folder_listing}"),
-    ]
-
-
-def _with_workspace(conversation: list[tutoring.Said]) -> list[tutoring.Said]:
-    """The prompt, with what the workspace tools are for and how to use them
-    (`code_tutor.WORKSPACE_SYSTEM`), after every system prompt already there
-    and before the conversation."""
-    systems = [one for one in conversation if one.role == "system"]
-    rest = [one for one in conversation if one.role != "system"]
-    return [*systems, tutoring.Said(role="system", text=code_tutor.WORKSPACE_SYSTEM), *rest]
-
-
-async def _owned_picture(
-    backend: Backend, workspace_id: UUID, digest: str
-) -> tutoring.Image | None:
-    """A picture this workspace holds, fitted for a model -- or nothing."""
-    async with backend.database.session() as session:
-        if not await referenced_by(backend, session, workspace_id, digest):
-            return None
-    if not await backend.blobs.holds(digest):
-        return None
-    return tutoring.fitted(f"{digest[:12]}.png", "image/png", await backend.blobs.read(digest))
-
-
-async def _pictures(
-    backend: Backend, workspace_id: UUID, digests: Sequence[str]
-) -> list[dict[str, Any]]:
-    parts: list[dict[str, Any]] = []
-    for digest in digests:
-        image = await _owned_picture(backend, workspace_id, digest)
-        if image is None:
-            continue
-        base64_text = base64.b64encode(image.data).decode()
-        parts.append(
-            {"type": "image_url", "image_url": {"url": f"data:{image.mime};base64,{base64_text}"}}
-        )
-    return parts
-
-
-async def _with_board(
-    backend: Backend, conversation: list[tutoring.Said], board: BoardShown, workspace_id: UUID
-) -> list[tutoring.Said]:
-    """The prompt, with the board: its instructions after the system
-    prompts, and its description and picture with the question."""
-    picture = (
-        await _owned_picture(backend, workspace_id, board.picture)
-        if board.picture
-        else None
-    )
-    *before, asking = conversation
-    systems = [one for one in before if one.role == "system"]
-    turns = [one for one in before if one.role != "system"]
-    board_description = board_tutor.describe_board(board.path, board.summary, picture is not None)
-    return [
-        *systems,
-        tutoring.Said(role="system", text=board_tutor.BOARD_SYSTEM),
-        *turns,
-        tutoring.Said(
-            role="user",
-            text=f"{asking.text}\n\n{board_description}",
-            images=(*asking.images, *([picture] if picture else [])),
-        ),
-    ]
-
-
-async def _with_document(
-    backend: Backend, conversation: list[tutoring.Said], document: DocumentShown, workspace_id: UUID
-) -> list[tutoring.Said]:
-    """The prompt, with the document: its instructions after the system
-    prompts, and its text, description and picture with the question."""
-    picture = (
-        await _owned_picture(backend, workspace_id, document.picture)
-        if document.picture
-        else None
-    )
-    *before, asking = conversation
-    systems = [one for one in before if one.role == "system"]
-    turns = [one for one in before if one.role != "system"]
-    document_description = document_tutor.describe_document(
-        document.path, document.format, document.text, document.description, picture is not None
-    )
-    return [
-        *systems,
-        tutoring.Said(role="system", text=document_tutor.DOCUMENT_SYSTEM),
-        *turns,
-        tutoring.Said(
-            role="user",
-            text=f"{asking.text}\n\n{document_description}",
-            images=(*asking.images, *([picture] if picture else [])),
-        ),
-    ]
 
 
 @router.post("/workspaces/{workspace_id}/chat/tools")

@@ -81,6 +81,33 @@ NAMES: dict[WorkspaceKind, str] = {
 }
 """The name a workspace of each kind is made with, shown in its header."""
 
+ABOUT: dict[WorkspaceKind, str] = {
+    "work": "This is one person's work in an activity.",
+    "course": (
+        "These are the course's own files: its syllabus, guides and anything "
+        "else its staff keep for the whole course. Staff write them; everybody "
+        "in the course, and every tutor, reads them."
+    ),
+    "activity": (
+        "These are one activity's own files: guides and notes its staff keep "
+        "for it. Staff write them; everybody who may open the activity, and "
+        "every tutor in it, reads them."
+    ),
+    "tutor": (
+        "These are the tutor's own files beside one person's work in one "
+        "activity: its notes on how that work is going, and code it ran to "
+        "check something. The tutor writes them; the person and course staff "
+        "read them."
+    ),
+    "memory": (
+        "These are the notes every tutor keeps on one person across the whole "
+        "course. The tutors write them; the person and course staff read them."
+    ),
+}
+"""What a workspace of each kind is for: told to the tutor when a question is
+asked in one that isn't somebody's work (`llms/tutor/briefing.py`), and shown
+by the Files menu's pages."""
+
 
 async def access(session: AsyncSession, user_id: ID, workspace_id: ID) -> Access | None:
     """What `user_id` may do in this workspace: `write`, `read`, or None for

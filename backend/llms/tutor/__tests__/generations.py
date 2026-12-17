@@ -14,7 +14,7 @@ from typing import Any, AsyncIterator, Sequence
 
 import pytest
 
-from llms.providers.base import ToolCall
+from llms.providers.base import Tool, ToolCall
 from llms.tutor import tutor as tutoring
 from llms.tutor.tutor import KEPT_AFTER_FINISHING, Finished, Said, Tutoring, Usage
 
@@ -169,6 +169,8 @@ async def test_a_failed_answer_is_recorded_with_the_model_and_level_it_was_asked
 # -- an answer that uses tools ---------------------------------------------------------
 
 DRAW = ToolCall(id="c1", name="draw", input={"shape": "circle"})
+DRAWING = Tool(name="draw", description="Draw a shape.", input_schema={"type": "object", "properties": {}})
+"""The one tool offered: only an offered tool is carried out."""
 
 
 def _always_a_call(tools: Sequence[Any]) -> list[Any]:
@@ -181,7 +183,7 @@ async def _with_tools(tutor: _Scripted, server: dict[str, Any]) -> Finished:
         return []
 
     answering, recorder = Tutoring(tutor, now=_Wall()), _Recorded()
-    answering.start_with_tools(ASKED, recorder, None, None, ["draw"], server, pictures)
+    answering.start_with_tools(ASKED, recorder, None, None, [DRAWING], server, pictures)
     return await recorder.wait()
 
 
@@ -230,6 +232,38 @@ async def test_a_browser_that_never_answers_a_call_is_given_up_on(monkeypatch: p
     [part] = [part for part in result.parts or [] if part["type"] == "tool"]
     assert part["result"]["ok"] is False
     assert "did not answer" in part["result"]["text"]
+
+
+async def test_a_tool_that_was_not_offered_is_refused_and_never_reaches_the_browser():
+    """A model can name a tool it was not given -- one a course's settings
+    left out, such as `propose_edit` where the tutor may not change the
+    work. The call is refused here, never sent to the browser to carry out,
+    and the answer goes on."""
+    events: list[dict[str, Any]] = []
+    tutor = _Scripted(
+        rounds=lambda offered: [ToolCall(id="c1", name="propose_edit", input={"path": "main.py"})]
+        if len(tutor.conversed) == 1
+        else ["Without it."]
+    )
+
+    async def pictures(_: Any) -> list[dict[str, Any]]:
+        return []
+
+    answering, recorder = Tutoring(tutor, now=_Wall()), _Recorded()
+    token = answering.start_with_tools(ASKED, recorder, None, None, [DRAWING], {}, pictures)
+    generation = answering.claim(token)
+    assert generation is not None
+    async for delta in generation.follow():
+        if isinstance(delta, dict):
+            events.append(delta)
+    result = await recorder.wait()
+
+    assert (result.failure, result.text) == (None, "Without it.")
+    [call] = [event for event in events if event["type"] == "tool"]
+    assert call["name"] == "propose_edit" and call["client"] is False
+    [part] = [part for part in result.parts or [] if part["type"] == "tool"]
+    assert part["result"]["ok"] is False
+    assert "no tool named propose_edit" in part["result"]["text"]
 
 
 async def test_a_server_tool_that_fails_is_told_to_the_model_and_the_answer_goes_on():

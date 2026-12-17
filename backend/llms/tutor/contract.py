@@ -42,7 +42,7 @@ class BoardShown(BaseModel):
 
     PRESENT ONLY WHEN A BOARD IS OPEN, and its presence is what turns on the
     board's tools (graphs, figures, editing the board), beside the workspace
-    tools every question is offered (`code_tutor.py`).
+    tools every question is offered (`workspace.py`).
     """
 
     entry: UUID | None = None
@@ -65,7 +65,7 @@ class DocumentShown(BaseModel):
     write well, and looks at the picture to see what the person sees.
 
     PRESENT ONLY WHEN SUCH A DOCUMENT IS OPEN (and no board is), and its
-    presence is what turns on the document tools. See `document_tutor.py`.
+    presence is what brings the document kit. See `document.py`.
     """
 
     entry: UUID | None = None

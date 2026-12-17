@@ -26,7 +26,7 @@ the course's settings. One that belongs to no course has the defaults.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Any, Sequence
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -39,6 +39,12 @@ from database.models.course_event import CourseEvent
 from database.models.workspace import Workspace
 from llms.tutor.deployed import TUTOR
 from routes import filesystems, roles
+
+Catalogue = Any
+"""Which models there are and which levels each has: `llms/tutor/tutor.ITutor`'s
+`model`, `offered`, `thinking` and `level`. The deployed tutor (`TUTOR`)
+unless a caller -- the tutor's routes, answering with another -- names its
+own, so a question is checked against the tutor that will answer it."""
 
 UNAVAILABLE = "The tutor is currently unavailable"
 """What a question is answered with when the tutor is off for its activity."""
@@ -92,12 +98,14 @@ def merged(*configs: TutorConfig | None) -> TutorConfig:
     return result
 
 
-def offered_levels(model: str, configured: Sequence[ThinkingLevel]) -> tuple[str, ...]:
+def offered_levels(
+    model: str, configured: Sequence[ThinkingLevel], catalogue: Catalogue = None
+) -> tuple[str, ...]:
     """The levels a question may ask `model` for: those configured that it
     has, or every one it has when none is configured or none of those is
     one of its -- a course set to `off` and later pointed at a model with no
     `off` still gets a choice, not none."""
-    levels = tuple(TUTOR.thinking(model))
+    levels = tuple((catalogue or TUTOR).thinking(model))
     chosen = tuple(level for level in levels if level in configured)
     return chosen or levels
 
@@ -117,8 +125,11 @@ async def event_of(session: AsyncSession, workspace: Workspace) -> UUID | None:
     return None
 
 
-async def tutor_settings(session: AsyncSession, workspace: Workspace) -> TutorSettings:
+async def tutor_settings(
+    session: AsyncSession, workspace: Workspace, catalogue: Catalogue = None
+) -> TutorSettings:
     """How the tutor behaves in `workspace`, from the database now."""
+    catalogue = catalogue or TUTOR
     course_id = await filesystems.course_of(session, workspace)
     event_id = await event_of(session, workspace)
     course_config = None
@@ -128,7 +139,7 @@ async def tutor_settings(session: AsyncSession, workspace: Workspace) -> TutorSe
         ).one_or_none()
     event_config = await CourseEvent.Get_Config(session, event_id) if event_id is not None else None
     resolved = merged(DEFAULTS, course_config, None if event_config is None else event_config.tutor)
-    model = resolved.model if resolved.model in TUTOR.offered else TUTOR.model
+    model = resolved.model if resolved.model in catalogue.offered else catalogue.model
     """A model the server no longer offers is the server's own, rather than
     every question refused over a setting nobody is looking at."""
     assert resolved.changes is not None and resolved.notes is not None and resolved.runs_code is not None
@@ -138,16 +149,18 @@ async def tutor_settings(session: AsyncSession, workspace: Workspace) -> TutorSe
         notes=resolved.notes,
         runs_code=resolved.runs_code,
         model=model,
-        thinking=offered_levels(model, resolved.thinking),
+        thinking=offered_levels(model, resolved.thinking, catalogue),
         course_id=course_id,
         course_event_id=event_id,
     )
 
 
-async def tutor_settings_of(session: AsyncSession, workspace_id: UUID) -> TutorSettings | None:
+async def tutor_settings_of(
+    session: AsyncSession, workspace_id: UUID, catalogue: Catalogue = None
+) -> TutorSettings | None:
     """`tutor_settings` for a workspace by its id; None if there is none."""
     workspace = await session.get(Workspace, workspace_id)
-    return None if workspace is None else await tutor_settings(session, workspace)
+    return None if workspace is None else await tutor_settings(session, workspace, catalogue)
 
 
 async def may_choose_model(session: AsyncSession, user_id: UUID, settings: TutorSettings) -> bool:
@@ -163,7 +176,11 @@ async def may_choose_model(session: AsyncSession, user_id: UUID, settings: Tutor
 
 
 async def require_model(
-    session: AsyncSession, user_id: UUID, settings: TutorSettings, model: str | None
+    session: AsyncSession,
+    user_id: UUID,
+    settings: TutorSettings,
+    model: str | None,
+    catalogue: Catalogue = None,
 ) -> str:
     """The model to answer with: the configured one, or `model` when it is
     offered and this person may choose it. Refused rather than swapped: 422
@@ -172,10 +189,11 @@ async def require_model(
     answer from something other than what they think."""
     if model is None or model == settings.model:
         return settings.model
-    if model not in TUTOR.offered:
+    offered = (catalogue or TUTOR).offered
+    if model not in offered:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"no such model: {model}. Offered: {', '.join(TUTOR.offered)}",
+            detail=f"no such model: {model}. Offered: {', '.join(offered)}",
         )
     if not await may_choose_model(session, user_id, settings):
         raise HTTPException(
@@ -185,8 +203,44 @@ async def require_model(
     return model
 
 
-def thinking_for(settings: TutorSettings, model: str) -> tuple[str, ...]:
+def thinking_for(settings: TutorSettings, model: str, catalogue: Catalogue = None) -> tuple[str, ...]:
     """The levels a question may ask `model` for here: the configured ones
     when it is the configured model, or every level it has when somebody
     allowed to chose another."""
-    return settings.thinking if model == settings.model else tuple(TUTOR.thinking(model))
+    return settings.thinking if model == settings.model else tuple((catalogue or TUTOR).thinking(model))
+
+
+LEVELS = ("off", "low", "medium", "high")
+"""The levels a course may offer, least first."""
+
+
+def level_for(
+    settings: TutorSettings, model: str, asked: str | None, catalogue: Catalogue = None
+) -> str | None:
+    """The level a question is answered at: the one it asked for -- already
+    checked to be offered -- or, for one that asked none, the model's own
+    default; but where the course offers only some levels and that is not
+    one of them, the nearest that is, the lesser on a tie, or the least for a
+    default that is no level (`default`)."""
+    if asked is not None:
+        return asked
+    catalogue = catalogue or TUTOR
+    levels = thinking_for(settings, model, catalogue)
+    own = catalogue.level(model)
+    if not levels or tuple(levels) == tuple(catalogue.thinking(model)) or own in levels:
+        return own
+    if own not in LEVELS:
+        return levels[0]
+    rank = LEVELS.index(own)
+    return min(levels, key=lambda one: (abs(LEVELS.index(one) - rank), LEVELS.index(one)))
+
+
+def require_offered(config: TutorConfig) -> None:
+    """Refuse (422) settings that name a model the server does not offer, as
+    the admin routes store them: a typo would otherwise quietly answer with
+    the server's own model (`tutor_settings`)."""
+    if config.model is not None and config.model not in TUTOR.offered:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"no such model: {config.model}. Offered: {', '.join(TUTOR.offered)}",
+        )

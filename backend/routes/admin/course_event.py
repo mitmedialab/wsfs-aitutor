@@ -14,7 +14,7 @@ arithmetic. An unknown zone, or a time that isn't one, is a 422 that says
 what was wrong. Answers carry the stored release as `routes.course_event.Release`.
 """
 
-from database.models.course import Course
+from database.models.course import Course, with_models
 from database.models.course_enrollment import COURSE_ROLES
 from database.models.file_system import StarterFile, StarterFileMetaData
 from database.models.user import User
@@ -36,7 +36,9 @@ from routes.course_event import (
     release_fields,
     release_of,
 )
+from llms.tutor.deployed import TUTOR
 from routes import roles
+from routes.tutor_settings import require_offered
 from routes.dependencies import DBSessionDependency, CourseAdminIDDependency
 from routes.workspace import guest_links
 from utils.base58 import encode_uuid, decode_uuid
@@ -407,8 +409,9 @@ async def set_course_event_description(
 @router.get("/workspace/config/schema", operation_id="workspace.config.schema")
 async def get_workspace_config_schema() -> dict[str, Any]:
     """`WorkspaceConfig`'s JSON schema, which the admin page draws its form
-    from. Asks for no sign-in."""
-    return WorkspaceConfig.model_json_schema()
+    from, with the models this server offers as the tutor's model's choices.
+    Asks for no sign-in."""
+    return with_models(WorkspaceConfig.model_json_schema(), list(TUTOR.offered))
 
 
 @router.get("/workspace/config", operation_id="workspace.config.get")
@@ -448,6 +451,7 @@ async def set_workspace_config(
     back (`routes/workspace/guest_links.revoke_in_activity`)."""
     course_event_id = decode_uuid(request.course_event_id)
     await roles.require_event(db_session, user_id, course_event_id)
+    require_offered(request.config.tutor)
     result = (
         await db_session.exec(
             select(CourseEvent).where(CourseEvent.id == course_event_id)

@@ -1,4 +1,4 @@
-"""The tutor looking around a workspace: the read tools in `code_tutor.py`.
+"""The tutor looking around a workspace: the read tools in `workspace.py`.
 
 Files are made the way a client makes them, through the transactions route;
 each test then reads them as a question's tools would, through a `TutorView`
@@ -26,7 +26,8 @@ from database.models.user import User
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
 from llms.providers.base import ToolCall
-from llms.tutor import code_tutor, mounts
+from llms.tutor import mounts, scratch
+from llms.tutor import workspace as workspace_kit
 from llms.tutor import models as tutor_models
 from routes.__tests__.filesystems import tables as filesystem_tables
 from routes.dependencies import authorize_workspace_access
@@ -112,9 +113,9 @@ async def _student(
     return _Client(client, header, workspace.id)
 
 
-def _looking(workspace: TestWorkspace, user: UUID, snapshot: UUID | None) -> code_tutor.TutorView:
+def _looking(workspace: TestWorkspace, user: UUID, snapshot: UUID | None) -> workspace_kit.TutorView:
     """A question's view, as `routes.ask` builds one."""
-    return code_tutor.TutorView(
+    return workspace_kit.TutorView(
         backend=get_backend(),
         workspace_id=workspace.id,
         user_id=user,
@@ -271,7 +272,7 @@ async def test_a_file_too_large_to_read_is_refused_and_search_is_suggested(
     test_workspace: TestWorkspace,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    monkeypatch.setattr(code_tutor, "MOST_BYTES_READ", 100)
+    monkeypatch.setattr(workspace_kit, "MOST_BYTES_READ", 100)
     me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
     await me.create("data.csv", "a,b\n" * 50)
     looking = _looking(test_workspace, test_student.id, await me.snapshot())
@@ -292,7 +293,7 @@ async def test_a_long_file_is_read_a_part_at_a_time_and_says_where_to_read_on(
     test_workspace: TestWorkspace,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    monkeypatch.setattr(code_tutor, "MOST_LINES_SHOWN", 3)
+    monkeypatch.setattr(workspace_kit, "MOST_LINES_SHOWN", 3)
     me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
     await me.create("long.py", "".join(f"line_{n} = {n}\n" for n in range(1, 11)))
     looking = _looking(test_workspace, test_student.id, await me.snapshot())
@@ -418,7 +419,7 @@ async def test_a_person_who_may_not_read_the_workspace_reads_nothing_through_any
             (looking.read_run_output, {}),
         ):
             answer = await tool(tool_input)
-            assert answer == {"ok": False, "text": code_tutor.NOT_ALLOWED, "images": [], "data": None}, tool
+            assert answer == {"ok": False, "text": workspace_kit.NOT_ALLOWED, "images": [], "data": None}, tool
 
 
 # -- every question may look --------------------------------------------------------
@@ -482,10 +483,10 @@ async def test_a_plain_question_is_offered_the_workspace_tools_and_reads_the_sna
 
     assert "It divides by zero" in heard.text
     tools, first = tutor.rounds[0]
-    # And the folders' tools, offered with every question so the list never
-    # changes (`mounts.py`).
-    assert tools == [tool.name for tool in [*code_tutor.TOOLS, *mounts.TOOLS]]
-    assert {"role": "system", "content": code_tutor.WORKSPACE_SYSTEM} in first
+    # The one tutor's kits, by the defaults: the workspace's, its own Python,
+    # and the folders' (`briefing.py`).
+    assert tools == [tool.name for tool in [*workspace_kit.TOOLS, scratch.RUN_PYTHON, *mounts.TOOLS]]
+    assert {"role": "system", "content": workspace_kit.kit(True).system} in first
     _, second = tutor.rounds[1]
     result = second[-1]
     assert result["role"] == "tool" and result["tool_call_id"] == "c1"

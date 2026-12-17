@@ -887,6 +887,26 @@ async def _files_at_snapshot(
     return _FileSet(files=files, as_of="as it was when the student asked")
 
 
+async def text_at(backend: Backend, workspace_id: UUID, path: str) -> str | None:
+    """A text file's contents as they are now, by its path in a workspace
+    (`TUTOR.md`); None when there is no text file there. Read for the server
+    itself, whoever is asking: see `briefing.instructions`."""
+    async with backend.database.session() as session:
+        current = await _current_files(session, backend.schema, workspace_id, None)
+        file = current.files.get(path)
+        if file is None or file.content is None or file.content.kind != "text":
+            return None
+        if file.content_version is None:
+            return ""
+        [one] = await reconstruct.reconstructed(
+            session,
+            backend.schema.text,
+            workspace_id,
+            [Versions(id=file.entry, content_version=file.content_version)],
+        )
+    return one.content.content if isinstance(one.content, TextBody) else None
+
+
 async def _current_files(
     session: AsyncSession, schema: Workspaces, workspace_id: UUID, snapshot: UUID | None
 ) -> _FileSet:

@@ -33,7 +33,8 @@ from database.models.course_event import CourseEvent
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
-from llms.tutor import code_tutor, mounts
+from llms.tutor import mounts
+from llms.tutor import workspace as workspace_kit
 from llms.tutor import models as tutor_models
 from routes import filesystems
 from routes.__tests__.filesystems import a_course, someone, tables, work_of
@@ -90,7 +91,7 @@ class _Here:
         workspace = workspace or self.work.id
         folders = await mounts.mounts_for(session, asker.id, workspace)
         backend = get_backend()
-        view = code_tutor.TutorView(
+        view = workspace_kit.TutorView(
             backend=backend,
             workspace_id=workspace,
             user_id=asker.id,
@@ -102,7 +103,7 @@ class _Here:
         return view, mounts.FolderWriter(view=view, mounts=folders, asker=asker.id)
 
 
-async def _text(view: code_tutor.TutorView, path: str) -> str | None:
+async def _text(view: workspace_kit.TutorView, path: str) -> str | None:
     """What a file in one of the folders holds now, read afresh."""
     view.reload("/" + path.split("/")[1])
     file = (await view.folder_files()).get(path)
@@ -152,7 +153,7 @@ async def test_the_folders_a_question_has_follow_where_it_is_asked_and_who_asks(
 async def test_the_read_tools_read_the_folders_by_their_whole_path(test_session: TestSession):
     here = await _Here.made(test_session)
     view, _ = await here.asked(test_session)
-    tools = code_tutor.server_tools(view)
+    tools = workspace_kit.server_tools(view)
 
     listing = (await tools["list_files"]({}))["text"]
     assert "main.py" in listing
@@ -187,7 +188,7 @@ async def test_the_tutor_writes_its_own_folders_made_on_its_first_write(test_ses
     tutor_workspace = await filesystems.find(test_session, "tutor", for_workspace_id=here.work.id, user_id=here.student.id)
     assert tutor_workspace is not None and writer.mounts[2].workspace == tutor_workspace
     # The read tools see it at once.
-    assert "divides by len" in (await code_tutor.server_tools(view)["read_file"]({"path": "/tutor/progress.md"}))["text"]
+    assert "divides by len" in (await workspace_kit.server_tools(view)["read_file"]({"path": "/tutor/progress.md"}))["text"]
 
     edit_result = await writer.edit_file({"path": "/tutor/progress.md", "old_text": "divides", "new_text": "always divides"})
     assert edit_result["ok"], edit_result
@@ -355,7 +356,7 @@ async def test_what_a_run_writes_in_the_tutors_folders_is_kept_and_nothing_else(
 async def test_a_progress_file_changed_in_place_keeps_its_history_for_the_tutor_to_read(test_session: TestSession):
     here = await _Here.made(test_session)
     view, writer = await here.asked(test_session)
-    tools = code_tutor.server_tools(view)
+    tools = workspace_kit.server_tools(view)
     first = "2026-12-15\nStill shaky: empty lists (I saw)\n"
     await writer.write_file({"path": "/tutor/progress.md", "content": first})
     await writer.edit_file({"path": "/tutor/progress.md", "old_text": "2026-12-15", "new_text": "2026-12-17"})
@@ -383,7 +384,7 @@ async def test_a_progress_file_changed_in_place_keeps_its_history_for_the_tutor_
     # The student's own file: saved by the student, then by staff.
     await wsfs.place(workspace=here.work.id, files={"main.py": MAIN + "# reviewed\n"}, user=here.staff.id, warm=False)
     view, _ = await here.asked(test_session)
-    theirs = (await code_tutor.server_tools(view)["file_history"]({"path": "main.py"}))["text"]
+    theirs = (await workspace_kit.server_tools(view)["file_history"]({"path": "main.py"}))["text"]
     assert "version 2:" in theirs and "by course staff" in theirs.splitlines()[1]
     assert "by the student" in theirs.splitlines()[2]
 
@@ -419,7 +420,7 @@ async def test_another_activitys_folders_are_read_only_when_asked_for(test_sessi
     assert "  week-0 -- “Week 0: setup”: their work, your files" in listing
     assert "hello.py" not in listing
 
-    tools = code_tutor.server_tools(view)
+    tools = workspace_kit.server_tools(view)
     everything = (await tools["list_files"]({}))["text"]
     assert "/activities -- the student's other activities" in everything and "hello.py" not in everything
     folders = (await tools["list_files"]({"path": "/activities"}))["text"]
@@ -444,7 +445,7 @@ async def test_another_activitys_folders_are_read_only_when_asked_for(test_sessi
     assert "week-0" in staff_lazy and len(staff_lazy) == 2
     week_0 = [m for m in staff_view.folders if m.at.startswith("/activities/week-0/")]  # pyright: ignore[reportAttributeAccessIssue]
     assert [m.at for m in week_0] == ["/activities/week-0/activity", "/activities/week-0/tutor"]
-    staff_tools = code_tutor.server_tools(staff_view)
+    staff_tools = workspace_kit.server_tools(staff_view)
     staff_read = await staff_tools["read_file"]({"path": "/activities/week-0/tutor/progress.md"})
     assert staff_read["ok"] and "Can do: print" in staff_read["text"], staff_read
     assert not (await staff_tools["read_file"]({"path": "/activities/week-0/work/hello.py"}))["ok"]

@@ -1,18 +1,20 @@
-from database.models.course import Course
+from database.models.course import Course, TutorConfig, with_models
+from llms.tutor.deployed import TUTOR
 from routes import roles
+from routes.tutor_settings import require_offered
 from routes.admin.auth import admin_prefix
 from routes.dependencies import (
     DBSessionDependency,
     CourseAdminIDDependency,
     PlatformAdminIDDependency,
 )
-from utils.base58 import encode_uuid
+from utils.base58 import decode_uuid, encode_uuid
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlmodel import col, select
 
-from typing import List
+from typing import Any, List
 
 router = APIRouter(prefix=admin_prefix)
 
@@ -73,3 +75,59 @@ async def list_courses(
             for course in courses
         ]
     )
+
+
+@router.get("/course/tutor-config/schema", operation_id="course.tutor_config.schema")
+async def get_course_tutor_config_schema() -> dict[str, Any]:
+    """`TutorConfig`'s JSON schema, with the models this server offers as the
+    model's choices: what the admin page draws a course's tutor settings
+    form from. Asks for no sign-in."""
+    return with_models(TutorConfig.model_json_schema(), list(TUTOR.offered))
+
+
+@router.get("/course/tutor-config", operation_id="course.tutor_config.get")
+async def get_course_tutor_config(
+    course_id: str,
+    db: DBSessionDependency,
+    user_id: CourseAdminIDDependency,
+) -> TutorConfig:
+    """How the tutor behaves across a course (`TutorConfig`): nothing set,
+    when the course has set nothing. 403 unless the caller administers the
+    course; 404 if there is no such course."""
+    course_uuid = decode_uuid(course_id)
+    await roles.require_course(db, user_id, course_uuid)
+    course = await db.get(Course, course_uuid)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found")
+    return TutorConfig(**course.tutor_config.model_dump()) if course.tutor_config is not None else TutorConfig()
+
+
+class SetCourseTutorConfig:
+    class Request(BaseModel):
+        course_id: str
+        """The course's encoded id."""
+        config: TutorConfig
+        """The whole of the new settings: a field left out is not set."""
+
+
+@router.post("/course/tutor-config", operation_id="course.tutor_config.set")
+async def set_course_tutor_config(
+    request: SetCourseTutorConfig.Request,
+    db: DBSessionDependency,
+    user_id: CourseAdminIDDependency,
+) -> TutorConfig:
+    """Replace how the tutor behaves across a course, and answer it as
+    stored. Each activity's own settings hold over these
+    (`routes/tutor_settings.py`). 403 unless the caller administers the
+    course; 404 if there is none; 422 for a model the server does not offer."""
+    course_uuid = decode_uuid(request.course_id)
+    await roles.require_course(db, user_id, course_uuid)
+    require_offered(request.config)
+    course = await db.get(Course, course_uuid)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found")
+    course.tutor_config = request.config
+    await db.commit()
+    await db.refresh(course)
+    assert course.tutor_config is not None
+    return course.tutor_config

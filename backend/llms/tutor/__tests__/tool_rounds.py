@@ -101,7 +101,7 @@ async def test_a_call_is_run_and_its_result_answered(monkeypatch, name):
 @pytest.mark.parametrize("name", CASES)
 async def test_a_tool_that_has_to_wait_is_awaited_and_its_result_answered(monkeypatch, name):
     """A server tool may be a coroutine -- one bound to its question, like the
-    workspace reads in `code_tutor.py` -- and the loop waits for it."""
+    workspace reads in `workspace.py` -- and the loop waits for it."""
     module, Provider, script, calls, answered = CASES[name]
     install(monkeypatch, module, vendor := Vendor(calls, script.ANSWER))
     inputs: list[dict[str, Any]] = []
