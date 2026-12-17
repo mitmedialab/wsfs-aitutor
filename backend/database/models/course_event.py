@@ -7,6 +7,7 @@ from database.sqlmodel_utils.columns import PydanticAsJSONColumn
 
 from utils.time import now
 
+import pydantic
 from pydantic import BaseModel
 from sqlmodel import Field, SQLModel, TIMESTAMP, and_, select, Column
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -28,6 +29,25 @@ class WorkspaceConfig(BaseModel):
     """Whether the tutor answers in this activity's workspaces. Off, a question
     is answered with a short refusal instead (see `routes/tutor_availability.py`)
     -- for an exam, say."""
+
+    guest_links: bool = pydantic.Field(
+        default=False,
+        title="Guest links",
+        description=(
+            "Lets the owner of each workspace in this activity make a guest link. Anyone "
+            "holding the link gets into that one workspace with no account, and so does "
+            "anyone signed in who opens it, even if they are not in the course, are blocked "
+            "from this activity, or could not join because it isn't peer-to-peer. Turning "
+            "this off ends every guest link in the activity."
+        ),
+    )
+    """Whether the owner of a workspace in this activity may make a guest
+    link: one that lets somebody in without an account or an enrolment, to
+    that one workspace (see `routes/workspace/guest_links.py`). The link is
+    the permission, so it lets in whoever holds it, past every rule of the
+    course: enrolment, blocks, peer-to-peer. Turning it off ends every guest
+    link in the activity, and the access of everybody who came in by one.
+    The description is what the admin page's form shows."""
 
 
 class CourseEvent(

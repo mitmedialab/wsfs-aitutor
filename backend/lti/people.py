@@ -18,6 +18,10 @@ off until turned on):
 
 A platform that sends no email gets the made-up address too.
 
+NEVER A GUEST'S. An account a guest link made (`User.guest`) is not signed
+in to from a course, nor enrolled by a launch: it is anybody's who held
+the link, and is meant to reach that one workspace and nothing else.
+
 WHAT ROLE. None that the launch names. A new account is no platform admin,
 and an enrolment a launch makes is as a `student`, whatever roles the LMS
 sends: an LMS's Instructor is not trusted to be one here, and staff of a
@@ -86,6 +90,8 @@ ADMIN_REFUSED = (
     "course. Sign in to this site directly."
 )
 
+GUEST_REFUSED = "This is a guest's account here, which can't be signed in to from a course."
+
 
 async def person(session: AsyncSession, platform: LtiPlatform, launch: Launch) -> User:
     """The account this launch signs in, made or matched on a first launch."""
@@ -95,6 +101,8 @@ async def person(session: AsyncSession, platform: LtiPlatform, launch: Launch) -
     if found is not None:
         if found.platform_admin:
             raise Refused(ADMIN_REFUSED, 403)
+        if found.guest:
+            raise Refused(GUEST_REFUSED, 403)
         await session.commit()
         return found
 
@@ -112,6 +120,8 @@ async def person(session: AsyncSession, platform: LtiPlatform, launch: Launch) -
         )
     if any(match.platform_admin for match in matches):
         raise Refused(ADMIN_REFUSED, 403)
+    if any(match.guest for match in matches):
+        raise Refused(GUEST_REFUSED, 403)
     if len(matches) > 1:
         raise Refused(
             "More than one account here has your email. Ask an administrator to sort them out.",
@@ -161,7 +171,10 @@ async def context(session: AsyncSession, platform: LtiPlatform, launch: Launch) 
 
 async def enrol(session: AsyncSession, user: User, course_id: ID) -> None:
     """Enrol the user in the course as a `student`, unless they are enrolled
-    there already, in whatever role. Commits."""
+    there already, in whatever role. Commits. Refuses a guest, who is
+    enrolled nowhere (403)."""
+    if user.guest:
+        raise Refused(GUEST_REFUSED, 403)
     user_id = user.id
     await _one_at_a_time(session, "enrol", user_id, course_id)
     enrolled = (

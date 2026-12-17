@@ -195,6 +195,13 @@ room, and only if its person may open the workspace that file belongs to
 Somebody who may only read it gets a `read-only` token. The backend also
 refuses them the room's stored text and updates.
 
+The rule is checked when a token is issued, not while it is used. Somebody
+who loses the workspace (taken out of the course, or let in by a guest link
+that was then turned off) is refused the next token and every request to the
+backend, but keeps a room they are already connected to until the service
+expires its token. The file stream is checked again every heartbeat, and
+ends when its person may no longer be in the workspace.
+
 ## `liveblocks`: hosted
 
 [Liveblocks](https://liveblocks.io) hosts the rooms. Set

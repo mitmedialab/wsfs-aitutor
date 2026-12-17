@@ -1,8 +1,13 @@
 /**
  * Who can reach a workspace, and how you say so in a URL.
  *
- * The three calls behind the two buttons in the header, plus the one piece of
+ * The calls behind the two buttons in the header, plus the one piece of
  * knowledge they share: what a link to somebody's workspace looks like.
+ *
+ * TWO KINDS OF LINK. The ordinary one (`workspaceUrl`) opens a shared
+ * workspace to people in its course. A GUEST LINK (`guestUrl`) opens it to
+ * anybody holding it, account or none, where the activity allows guest
+ * links: see `backend/routes/workspace/guest_links.py`.
  */
 import { request } from "$lib/api";
 import type { Workspace } from "$lib/client";
@@ -51,6 +56,19 @@ export const workspaceUrl = ({
 };
 
 /**
+ * A guest link: the page that opens one, with its secret after the `#`.
+ *
+ * IN THE FRAGMENT, not the query, because a fragment never leaves the
+ * browser: no server's access log, and no `Referer` to another site, ever
+ * holds the secret. The page reads it and posts it.
+ */
+export const guestUrl = (secret: string): string => `/app/guest/#${secret}`;
+
+/** The secret in a guest link's fragment, if it has one. */
+export const guestSecret = (hash: string): string | undefined =>
+  hash.replace(/^#/, "") || undefined;
+
+/**
  * One workspace somebody has been shared.
  *
  * The generated name for this is `Workspace`, which in a file about
@@ -76,6 +94,31 @@ export const setWorkspaceReadonly = (workspaceId: string, readonly: boolean) =>
     workspace_id: workspaceId,
     readonly,
   });
+
+/** Whether the owner may make a guest link here, and whether one is live. */
+export const guestLinkStanding = (workspaceId: string) =>
+  request("workspaceGuestLinkGet", "query", { workspaceId });
+
+/**
+ * A new guest link, replacing any there was. The secret is shown this once:
+ * the server keeps only its hash.
+ */
+export const makeGuestLink = async (workspaceId: string): Promise<string> =>
+  guestUrl(
+    (await request("workspaceGuestLinkMake", "body", { workspace_id: workspaceId }))
+      .secret,
+  );
+
+/** Turns the guest link off, and puts out everybody who came in by one. */
+export const revokeGuestLink = (workspaceId: string) =>
+  request("workspaceGuestLinkRevoke", "query", { workspaceId });
+
+/**
+ * Opens a guest link: as whoever is signed in, else as a new guest, whom the
+ * answer's cookie signs in. Says where to land.
+ */
+export const redeemGuestLink = (secret: string) =>
+  request("workspaceGuestLinkRedeem", "body", { secret });
 
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
@@ -109,6 +152,27 @@ declare namespace workspaceUrl {
     Invoke<typeof workspaceUrl, [{ activity: "lab-2"; user: "ENCODED"; files: "tutor" }]>,
     "=",
     "/app/?activity=lab-2&user=ENCODED&files=tutor"
+  >;
+}
+
+declare namespace guestUrl {
+  /** the secret rides in the fragment, which the browser never sends */
+  export type Fragment = Expect<
+    Invoke<typeof guestUrl, ["s3cr3t-_x"]>,
+    "=",
+    "/app/guest/#s3cr3t-_x"
+  >;
+}
+
+declare namespace guestSecret {
+  export type Read = Table<
+    typeof guestSecret,
+    [
+      [["#s3cr3t-_x"], "s3cr3t-_x"],
+      [["s3cr3t-_x"], "s3cr3t-_x"],
+      [["#"], undefined],
+      [[""], undefined],
+    ]
   >;
 }
 

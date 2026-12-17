@@ -19,6 +19,10 @@ import type { Delete } from '../models/Delete';
 import type { DesmosAvailable } from '../models/DesmosAvailable';
 import type { Execute } from '../models/Execute';
 import type { Executions } from '../models/Executions';
+import type { GuestLinkLanding } from '../models/GuestLinkLanding';
+import type { GuestLinkSecret } from '../models/GuestLinkSecret';
+import type { GuestLinkStanding } from '../models/GuestLinkStanding';
+import type { GuestLinkWorkspace } from '../models/GuestLinkWorkspace';
 import type { History } from '../models/History';
 import type { InitializeRequest } from '../models/InitializeRequest';
 import type { InitializeResponse } from '../models/InitializeResponse';
@@ -288,6 +292,10 @@ export class DefaultService {
      * Their refresh tokens stop working at once; access tokens already handed
      * out last until they expire. An agent's session is refused: it is signed
      * in as somebody, and this would sign that person out everywhere.
+     *
+     * A GUEST also gives up the workspaces their guest links let them into:
+     * nothing can sign them back in, so the place each link gave them
+     * (`routes/workspace/guest_links.MOST_GUESTS`) is freed for somebody else.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -686,6 +694,10 @@ export class DefaultService {
      * Set Workspace Config
      * Replace an activity's settings, and answer them as stored. 404 if
      * there is no such activity; 500 if what reads back is not what was sent.
+     *
+     * Turning `guest_links` off revokes every guest link in the activity, in
+     * the same transaction, so turning it on again later brings none of them
+     * back (`routes/workspace/guest_links.revoke_in_activity`).
      * @returns WorkspaceConfig Successful Response
      * @throws ApiError
      */
@@ -945,7 +957,8 @@ export class DefaultService {
      *
      * An agent signed in as an admin may make users, but not say who is a
      * platform admin: that would let it make an account that keeps an admin's
-     * reach after its own token is revoked.
+     * reach after its own token is revoked. A guest (`User.guest`) is never
+     * made one (400): their account is anybody's who holds a guest link.
      * @returns routes__admin__user__CreateUser__Response Successful Response
      * @throws ApiError
      */
@@ -1311,9 +1324,9 @@ export class DefaultService {
      * Call Token
      * What the browser needs to join the call of `workspace` (its encoded id).
      *
-     * 404 when calls are not configured. 403 unless the caller is subscribed
-     * to the workspace (an id that does not decode counts as not), and 403 if
-     * it is not shared yet.
+     * 404 when calls are not configured. 403 unless the caller may be in the
+     * workspace (an id that does not decode counts as not), and 403 if it is
+     * not shared yet.
      * @returns CallToken Successful Response
      * @throws ApiError
      */
@@ -1547,7 +1560,8 @@ export class DefaultService {
     }
     /**
      * Get Workspace
-     * A workspace the caller is subscribed to.
+     * A workspace the caller is subscribed to, and may still be in
+     * (`routes/filesystems.access_to`).
      *
      * 403 if they are not, or if it does not exist: the two are not told apart.
      * @returns routes__workspace__endpoints__GetWorkspace__Response Successful Response
@@ -1607,14 +1621,19 @@ export class DefaultService {
      * Subscribe To Workspace
      * Join somebody else's shared workspace. Joining twice is harmless.
      *
-     * Refused with 400 when the workspace is the caller's own or is not shared,
-     * and when a student would join another student's workspace in an activity
-     * that is not peer-to-peer. "Student" is relative to the workspace's course
-     * (`routes.roles.is_student_in`): staff there, and platform admins, may
-     * join any shared workspace in it. 404 if there is no such workspace.
+     * COURSE SHARING: the joiner must be in the workspace's course. Refused
+     * with 400 when the workspace is the caller's own or is not shared; with
+     * 403 unless the caller may open its activity (`roles.require_may_open`:
+     * enrolled in any role, not blocked, and for a student, once it has
+     * opened) or is a platform admin; and with 400 when a student would join
+     * another student's workspace in an activity that is not peer-to-peer.
+     * "Student" is relative to the workspace's course (`roles.is_student_in`):
+     * staff there, and platform admins, may join any shared workspace in it.
+     * 404 if there is no such workspace. See `test_who_may_join_a_shared_workspace`.
      *
-     * Enrolment in the course is not checked: whoever has a shared link may
-     * join, within those rules. See `test_who_may_join_a_shared_workspace`.
+     * Somebody who came in by the workspace's GUEST LINK is already in it, and
+     * is answered as long as the link still lets them in, whether or not they
+     * are in the course (`routes/workspace/guest_links.py`).
      * @returns routes__workspace__endpoints__SubscribeToWorkspace__Response Successful Response
      * @throws ApiError
      */
@@ -1731,6 +1750,16 @@ export class DefaultService {
      * `model` forces which model answers, exactly as it does on the route above
      * -- and it is handed on to both of the calls below, so that looking at
      * somebody else's workspace with a model named shows that model.
+     *
+     * WHO IS CHECKED. The caller, by `/workspace/subscribe`: in the course
+     * (`roles.require_may_open`) or a platform admin, or let in by the
+     * workspace's guest link. The owner, by `/workspace/default`'s own
+     * `require_may_open`: a workspace whose owner may not open it opens for
+     * nobody.
+     *
+     * SOMEBODY LET IN BY A GUEST LINK is not told the owner's email, nor the
+     * activity's description (the tutor's instructions, which may say more
+     * than a visitor should read): both come back empty.
      * @returns routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response Successful Response
      * @throws ApiError
      */
@@ -1789,7 +1818,9 @@ export class DefaultService {
     /**
      * Get Subscribed Workspaces
      * Every workspace this user may move to from here: their own and those
-     * they have joined. A workspace whose activity has no slug is left out.
+     * they have joined, while they may still be in them
+     * (`routes/filesystems.access_to`). A workspace whose activity has no slug
+     * is left out.
      * @returns routes__workspace__endpoints__Subscribed__Response Successful Response
      * @throws ApiError
      */
@@ -1854,6 +1885,124 @@ export class DefaultService {
                 'model': model,
                 'autoconnect': autoconnect,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Guest Link Standing
+     * Whether the owner may make a guest link for this workspace, and
+     * whether one is live. Its owner only (403).
+     * @returns GuestLinkStanding Successful Response
+     * @throws ApiError
+     */
+    public static workspaceGuestLinkGet({
+        workspaceId,
+        autoconnect,
+    }: {
+        workspaceId: string,
+        autoconnect?: any,
+    }): CancelablePromise<GuestLinkStanding> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/workspace/guest-link',
+            query: {
+                'workspace_id': workspaceId,
+                'autoconnect': autoconnect,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Make Guest Link
+     * A new guest link for the caller's own workspace, replacing any it had:
+     * the old URL stops working, though whoever came in by it stays. Shares
+     * the workspace too.
+     *
+     * 403 unless the caller owns it and is no guest, and its activity allows
+     * guest links. Refused to an agent's session, since a link is a
+     * credential of its own (`refuse_agent_sessions`).
+     * @returns GuestLinkSecret Successful Response
+     * @throws ApiError
+     */
+    public static workspaceGuestLinkMake({
+        requestBody,
+        autoconnect,
+    }: {
+        requestBody: GuestLinkWorkspace,
+        autoconnect?: any,
+    }): CancelablePromise<GuestLinkSecret> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/workspace/guest-link',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Revoke Guest Link
+     * End this workspace's guest link, and the access of everybody who came
+     * in by one. Harmless when there is none. Its owner only (403), whether or
+     * not they may still be in it.
+     * @returns void
+     * @throws ApiError
+     */
+    public static workspaceGuestLinkRevoke({
+        workspaceId,
+        autoconnect,
+    }: {
+        workspaceId: string,
+        autoconnect?: any,
+    }): CancelablePromise<void> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/workspace/guest-link',
+            query: {
+                'workspace_id': workspaceId,
+                'autoconnect': autoconnect,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Redeem Guest Link
+     * Open a guest link: let the opener into its workspace, as themselves if
+     * signed in, else as a new guest signed in by the refresh cookie this
+     * sets. The answer says where to land. See the module's docstring.
+     *
+     * 404 for a link revoked, replaced or never made; 403 when its activity no
+     * longer allows guest links, its owner can no longer open the workspace,
+     * or it has let in `MOST_GUESTS` already. Nobody is made a guest before
+     * the link is known to be good.
+     * @returns GuestLinkLanding Successful Response
+     * @throws ApiError
+     */
+    public static workspaceGuestLinkRedeem({
+        requestBody,
+        autoconnect,
+    }: {
+        requestBody: GuestLinkSecret,
+        autoconnect?: any,
+    }): CancelablePromise<GuestLinkLanding> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/workspace/guest-link/redeem',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },
@@ -2284,7 +2433,9 @@ export class DefaultService {
     /**
      * Events
      * The token is the credential here -- EventSource cannot carry a
-     * header, which is why it is single-use and position-bound.
+     * header, which is why it is single-use and position-bound. Whether its
+     * person may still be in the workspace is asked again every heartbeat,
+     * and the stream ends when they may not (`follow`).
      * @returns StreamEvent One `data:` line per event, in position order, and a `: hb` comment every heartbeat. Declared here because this payload is what a client's confirmed map is mutated by -- an undeclared one could not be generated.
      * @throws ApiError
      */

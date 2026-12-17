@@ -17,6 +17,7 @@ from database.sqlmodel_utils.management import create_tables_for_models, ModelTr
 from database.models.user import User
 from database.models.course import Course
 from database.models.course_event import CourseEvent
+from database.models.course_enrollment import CourseEnrollment
 from database.models.relationships import CoursEventAssociation
 from database.models.workspace import Workspace
 from utils.environment_variable import set_test_override
@@ -170,11 +171,16 @@ async def test_workspace(
 ):
     """`test_student`'s workspace in `test_course_event`, not shared.
 
+    `test_student` is enrolled in the course, as a student, since a workspace
+    is reached only by somebody its course lets in (`routes/filesystems.py`).
     No `WorkspaceSubscription` is made, so routes that check one (most
     under `/workspace` and `/wsfs`) refuse even its owner until the test
-    makes it. `test_student` is not enrolled in the course either.
+    makes it.
     """
-    await create_tables_for_models(test_session, Workspace)
+    await create_tables_for_models(test_session, Workspace, CourseEnrollment)
+    await CourseEnrollment(
+        user_id=test_student.id, course_id=test_course_event.course_id
+    ).create(test_session)
     workspace = await Workspace(
         name=f"Test Workspace{encode_uuid(uuid.uuid4())}",
         user_id=test_student.id,

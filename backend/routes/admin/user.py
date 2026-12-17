@@ -11,6 +11,7 @@ from utils.base58 import encode_uuid, decode_uuid
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
+from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 router = APIRouter(prefix=admin_prefix)
@@ -43,7 +44,8 @@ async def create_user(
 
     An agent signed in as an admin may make users, but not say who is a
     platform admin: that would let it make an account that keeps an admin's
-    reach after its own token is revoked."""
+    reach after its own token is revoked. A guest (`User.guest`) is never
+    made one (400): their account is anybody's who holds a guest link."""
     if request.platform_admin is not None:
         await refuse_agent_sessions(http, claims)
     email = request.email.lower()
@@ -51,6 +53,8 @@ async def create_user(
         email=email, platform_admin=bool(request.platform_admin)
     ).get_or_create(db, lambda cls: cls.email == email)
     user_id = user.id
+    if request.platform_admin and user.guest:
+        raise HTTPException(status_code=400, detail="A guest can't be made a platform admin.")
     if request.platform_admin is not None and user.platform_admin != request.platform_admin:
         user.platform_admin = request.platform_admin
         await db.commit()
@@ -75,9 +79,15 @@ class EnrollUser:
 async def enrolled(
     db: AsyncSession, user_id: str, course_id: str, role: CourseRole
 ) -> CourseEnrollment:
-    """Enrol, or change the role of an enrolment there already is."""
+    """Enrol, or change the role of an enrolment there already is. 400 for
+    a guest (`User.guest`), who is enrolled nowhere."""
     user = decode_uuid(user_id)
     course = decode_uuid(course_id)
+    if (await db.exec(select(User.guest).where(User.id == user))).one_or_none():
+        raise HTTPException(
+            status_code=400,
+            detail="A guest can't be enrolled: they reach only the workspace a guest link let them into.",
+        )
     enrollment = await CourseEnrollment(
         user_id=user, course_id=course, role=role
     ).get_or_create(

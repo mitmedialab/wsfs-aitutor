@@ -14,9 +14,10 @@ A user is a platform admin or not (`users.platform_admin`); `student`,
   nobody more than a student in another;
 - a block on a role hides an activity from people with that role in its
   course;
-- a student can't join another student's shared workspace unless the
-  activity is peer-to-peer; a platform admin, or the course's assistant or
-  instructor, can;
+- joining a shared workspace needs the course: enrolled in it, not blocked
+  from the activity and, for a student, once it has opened -- or a platform
+  admin. A student can't join another student's unless the activity is
+  peer-to-peer; the course's assistant or instructor can;
 - an enrolment carries a course role, `student` unless one is given.
 """
 
@@ -272,6 +273,14 @@ async def test_who_may_join_a_shared_workspace(
         peer_to_peer=True,
         released_at=now() - timedelta(days=1),
     ).create(test_session)
+    later = await CourseEvent(
+        name=f"Later {uuid4().hex[:8]}",
+        course_id=course.id,
+        description="",
+        chat_endpoint="",
+        peer_to_peer=True,
+        timestamp=now() + timedelta(days=7),
+    ).create(test_session)
     elsewhere, _ = await course_with_events(test_session)
 
     async def workspace_of(event: CourseEvent, *in_courses, shared=True):
@@ -283,8 +292,12 @@ async def test_who_may_join_a_shared_workspace(
             await workspace.share(test_session)
         return workspace
 
-    async def join(workspace: Workspace, *in_courses, platform_admin=False) -> int:
-        _, header = await someone(test_session, *in_courses, platform_admin=platform_admin)
+    async def join(workspace: Workspace, *in_courses, platform_admin=False, blocked=False) -> int:
+        user, header = await someone(test_session, *in_courses, platform_admin=platform_admin)
+        if blocked:
+            await CourseEventUserAccessBlock(
+                course_event_id=workspace.course_event_id, user_id=user.id
+            ).create(test_session)
         response = await test_client.post(
             "/workspace/subscribe",
             headers=header,
@@ -293,6 +306,7 @@ async def test_who_may_join_a_shared_workspace(
         return response.status_code
 
     ok, refused = status.HTTP_200_OK, status.HTTP_400_BAD_REQUEST
+    not_in_course = status.HTTP_403_FORBIDDEN
 
     # a student's shared workspace in an activity that isn't peer-to-peer
     students_solo = await workspace_of(solo, (course, "student"))
@@ -310,13 +324,31 @@ async def test_who_may_join_a_shared_workspace(
         "assistant": ok,
         "instructor": ok,
         "platform admin": ok,
-        "instructor elsewhere": refused,
+        "instructor elsewhere": not_in_course,
         "instructor elsewhere, student here": refused,
     }
 
-    # in a peer-to-peer activity, students may join one another
+    # in a peer-to-peer activity, students may join one another -- if they
+    # are in the course and may open the activity
     students_pairs = await workspace_of(pairs, (course, "student"))
-    assert await join(students_pairs, (course, "student")) == ok
+    assert {
+        "student": await join(students_pairs, (course, "student")),
+        "somebody not enrolled": await join(students_pairs),
+        "a student elsewhere": await join(students_pairs, (elsewhere, "student")),
+        "a student blocked from it": await join(students_pairs, (course, "student"), blocked=True),
+    } == {
+        "student": ok,
+        "somebody not enrolled": not_in_course,
+        "a student elsewhere": not_in_course,
+        "a student blocked from it": not_in_course,
+    }
+
+    # before an activity opens, its staff may join; its students wait
+    instructors_later = await workspace_of(later, (course, "instructor"))
+    assert {
+        "student": await join(instructors_later, (course, "student")),
+        "assistant": await join(instructors_later, (course, "assistant")),
+    } == {"student": not_in_course, "assistant": ok}
 
     # the course's instructor's shared workspace: any student may join
     instructors_solo = await workspace_of(solo, (course, "instructor"))

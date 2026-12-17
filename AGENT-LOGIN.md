@@ -59,7 +59,10 @@ out (15 minutes), sign in again.
   either value) is refused: an admin it made would keep that reach after its
   token is revoked.
 - **Sharing is allowed.** An agent working beside a student may share their
-  workspace, as the student could.
+  workspace, as the student could, with the course.
+- **No guest links.** `POST /workspace/guest-link` refuses an agent's
+  session with a `403`: a link would go on letting people in after the
+  token is revoked ([FILESYSTEMS.md](FILESYSTEMS.md#sharing-a-persons-work)).
 - **No refresh cookie.** The other sign-ins leave one that lasts a week. A
   refresh cookie would outlive the token that got it: revoking the token
   would not end it, and ending it would log the person out on every device.

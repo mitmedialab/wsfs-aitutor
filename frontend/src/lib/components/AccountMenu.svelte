@@ -2,7 +2,9 @@
   @component
   Who is signed in, and the places only a signed-in person goes: a menu
   button showing the account's email, with "Your courses", "Course admin" (for
-  somebody `/admin` has something for) and "Sign out".
+  somebody `/admin` has something for) and "Sign out". A guest, let in by a
+  guest link, is shown as "Guest" and offered only "Sign out": they have no
+  courses to go to.
 
   ```svelte
   <AccountMenu account={{ email: "ada@example.edu", administers: false }} />
@@ -20,7 +22,7 @@
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import { Button } from "./ui/button";
   import * as DropdownMenu from "./ui/dropdown-menu";
-  import { signOut as endSessions, type Account } from "../account";
+  import { shownAs, signOut as endSessions, type Account } from "../account";
   import type Self from "./AccountMenu.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./AccountMenu.harness";
@@ -54,8 +56,13 @@
     <DropdownMenu.Label class="font-normal">
       Signed in as
       <span class="text-foreground block truncate font-medium" data-region="account-email">
-        {account.email}
+        {shownAs(account)}
       </span>
+      {#if account.guest}
+        <span class="text-muted-foreground block text-xs" data-region="account-guest">
+          No account: a guest link let you in here.
+        </span>
+      {/if}
     </DropdownMenu.Label>
     <DropdownMenu.Separator />
     <!--
@@ -63,13 +70,15 @@
       own start-up screen, and the admin pages with their own stylesheet,
       neither of which a client-side navigation would give them.
     -->
-    <DropdownMenu.Item>
-      {#snippet child({ props })}
-        <a {...props} href="/app/" data-sveltekit-reload>
-          <GraduationCapIcon /> Your courses
-        </a>
-      {/snippet}
-    </DropdownMenu.Item>
+    {#if !account.guest}
+      <DropdownMenu.Item>
+        {#snippet child({ props })}
+          <a {...props} href="/app/" data-sveltekit-reload>
+            <GraduationCapIcon /> Your courses
+          </a>
+        {/snippet}
+      </DropdownMenu.Item>
+    {/if}
     {#if account.administers}
       <DropdownMenu.Item>
         {#snippet child({ props })}
@@ -120,6 +129,32 @@
     expect(h.textIn("account-email")).toBe("ada@example.edu");
     expect(h.links("account-menu")).toEqual([["Your courses", "/app/"]]);
     // Closed again: an open menu holds the page's pointer events.
+    await user.keyboard("{Escape}");
+    await h.sleep(300);
+  })}
+{/snippet}
+
+<!--
+  A guest is shown as "Guest", never by their made-up email, and offered no
+  courses: they have none.
+-->
+{#snippet aGuestIsShownAsAGuest(
+  AccountMenu: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  <div bind:this={pocket.panel} class="flex gap-2 p-2">
+    <AccountMenu account={{ email: "made-up", administers: false, guest: true }} />
+  </div>
+  {test(async ({ expect, user, note }) => {
+    await user.click(h.clickable(pocket.panel, "Account"));
+    await h.sleep(100);
+    note(h.textIn("account-menu"));
+    expect(h.textIn("account-email")).toBe("Guest");
+    expect(h.textIn("account-menu")).not.toContain("made-up");
+    expect(h.links("account-menu")).toEqual([]);
+    expect(h.textIn("account-menu")).toContain("Sign out");
     await user.keyboard("{Escape}");
     await h.sleep(300);
   })}

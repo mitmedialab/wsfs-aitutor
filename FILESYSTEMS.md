@@ -47,14 +47,22 @@ rooms, the tutor.
 
 | kind | writes | reads |
 | --- | --- | --- |
-| `work` | its owner, and whoever joined it | whoever joined it, when the owner made it read-only for others |
+| `work` | its owner, and whoever joined it, while each may open its activity; whoever came by a guest link, while the activity allows them | whoever joined it, when the owner made it read-only for others |
 | `course` | course staff | everyone enrolled in the course |
 | `activity` | course staff | everyone who may open the activity (its release, blocks) |
-| `tutor` | course staff; the tutor, for the person asking | the person it is for |
-| `memory` | course staff; the tutor, for the person asking | the person it is for |
+| `tutor` | course staff; the tutor, for the person asking | the person it is for, while enrolled in the course |
+| `memory` | course staff; the tutor, for the person asking | the person it is for, while enrolled in the course |
 
 "Course staff" is `roles.may_administer_course`: the course's assistants and
 instructors, and platform admins.
+
+**Work needs the course, not just a subscription.** "Its owner, and whoever
+joined it" means somebody holding a `WorkspaceSubscription` who is also a
+platform admin or passes `roles.require_may_open` for the activity: enrolled
+in its course, not blocked from it, and, for a student, once it has opened.
+Somebody taken out of the course or blocked from the activity loses the
+workspace from their next request, its owner included. The one exception is
+a subscription made by a guest link (below).
 
 **Everybody reads what their tutor reads.** A person can get their tutor to
 repeat anything it can read. Hiding a file from the person while showing it
@@ -74,6 +82,82 @@ refused every change, at every door:
 
 This also closes the old gap: a joined workspace its owner made read-only
 for others used to be read-only only in the browser.
+
+## Sharing a person's work
+
+Only `work` is shared. There are two ways in, and both end in a
+`WorkspaceSubscription`, which is what `access` reads.
+
+**With the course (the ordinary link).** The Share button gives the owner a
+link to their workspace (`/app/?activity=…&user=…`). Opening it joins
+(`POST /workspace/subscribe`) only somebody who may open the activity
+(enrolled in its course in any role, not blocked, the activity open to
+them) or a platform admin. In an activity without peer-to-peer sharing a
+student may join only staff's workspaces, and staff may join anybody's. The
+link itself grants nothing: it reaches people in the course, and the panel
+says so.
+
+**Without an account (a guest link).** Where an activity's staff switch on
+`guest_links` in its workspace config (the admin panel's "Workspace
+settings"), the owner may also make a guest link (`POST
+/workspace/guest-link`). It is for a researcher who wants somebody in for a
+session, on the files, the whiteboard and a call, without asking for their
+email. The link is `/app/guest/#<secret>`: 32 random bytes in the fragment,
+which no server sees; only its SHA-256 is stored
+(`workspaces.guest_link_hash`). There is one link per workspace; making a
+new one replaces the old, and the old URL stops working.
+
+Opening it (`POST /workspace/guest-link/redeem`) lets in:
+
+- somebody signed in, as themselves, whether or not they are in the course,
+  blocked from the activity, or kept out by its peer-to-peer rule: the link
+  is the permission, and the admin form's description of the switch says
+  so;
+- anybody else, as a **guest**: an account (`users.guest`) with a made-up
+  address that cannot receive mail (`guest-…@guest.invalid`), signed in by
+  the same refresh cookie as any sign-in. Every write a guest makes carries
+  a real user id, as anybody's does.
+
+Either way the subscription is marked `by_guest_link`. That mark is the only
+thing that lets somebody into work without being in the course, and it lets
+them into that one workspace and nothing else, for as long as the activity
+allows guest links and the owner may still be in the workspace: a link
+lends its owner's standing, so taking the owner out of the course or
+blocking them ends it. A guest is enrolled nowhere and cannot be enrolled,
+made a platform admin, or signed in to from an LMS, so every other door
+refuses them: other workspaces, course and activity files, course lists,
+the admin pages, making or sharing a workspace. A test calls every route as
+a guest to keep it so (`backend/routes/__tests__/guest_links.py`). Opening
+the workspace, somebody who came by a guest link is not told the owner's
+email or the activity's description (the tutor's instructions). A guest has
+the tutor panel where the activity has the tutor, with no folders beside
+the workspace, because they may open none, and without the activity's
+instructions.
+
+**Turning it off.** The owner's "Turn off" (`DELETE /workspace/guest-link`)
+deletes every subscription the link made, and ends the session of every
+guest left with nowhere to be (their `refresh_token_version` moves on). An
+owner who has lost the workspace may still turn their link off. Switching
+`guest_links` off for the activity does the same to every link in it, in
+the same transaction, and `access` stops honouring guest-link subscriptions
+there from the next request. Somebody who loses the workspace also loses:
+
+- its file stream, at the stream's next heartbeat (15 seconds);
+- its call: while a link is live the call's session name carries a digest
+  of it, so turning it off or making a new one moves everybody still
+  allowed to a new session. A guest's call signature lasts 30 minutes, the
+  least Zoom allows. Somebody already in the call stays in that session
+  until they leave;
+- its live rooms, when the room token already handed out expires
+  ([COLLABORATION.md](COLLABORATION.md)).
+
+**Limits, and what is kept.** At most 30 people may be in one workspace by
+guest link; a guest who signs out gives their place back (nothing can sign
+them in again), and turning the link off and making a new one starts the
+count again. There is no other rate limit: anybody holding a live link can
+make guests up to that cap. A guest's account is never deleted, nor what
+they wrote, because the sessions they took part in are research data; it is
+simply never signed in to again.
 
 ## Opening one
 
@@ -267,7 +351,11 @@ writes are under staff's id.
   - who reads and writes, by role;
   - a reader refused at every door;
   - read-only room tokens;
-  - opening each kind.
+  - opening each kind;
+  - work lost by leaving the course, or before a student's activity opens.
+- `backend/routes/__tests__/roles.py`: who may join a shared workspace.
+- `backend/routes/__tests__/guest_links.py`: making, opening, replacing and
+  turning off guest links, and every route called as a guest.
 - `backend/llms/tutor/__tests__/folders.py`:
   - the folders by where a question is asked and who asks;
   - reads across folders;
@@ -289,4 +377,6 @@ writes are under staff's id.
   `tutor-documents.mjs`: the same in a real browser, the last three with a
   real model.
 - `frontend/src/routes/app/FilesMenu.svelte` and `sharing.ts`: the menu's
-  links.
+  links, and the guest link's URL.
+- `frontend/src/routes/app/ShareWorkspace.svelte`: what each link says it
+  reaches; making, copying and turning off a guest link.

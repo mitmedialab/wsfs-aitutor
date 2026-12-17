@@ -126,6 +126,49 @@
   })}
 {/snippet}
 
+<!--
+  A setting's description is shown beside it: the guest-link switch says who
+  a guest link lets in, which is the one thing an admin must know before
+  turning it on.
+-->
+{#snippet showsWhatASettingDoes(Panel: typeof Self, h: typeof harness, test: Test)}
+  {test(async ({ expect, user, note }) => {
+    const server = h.serve({
+      workspaceConfigSchema: () => ({
+        type: "object",
+        properties: {
+          guest_links: {
+            type: "boolean",
+            title: "Guest links",
+            default: false,
+            description: "Anyone holding the link gets in, even if they are blocked.",
+          },
+        },
+      }),
+      coursesList: () => h.COURSES,
+      courseEventsForCourse: () => [{ id: "E1", name: "Week 1" }],
+      workspaceConfigGet: () => ({ guest_links: false }),
+    });
+    const panel = h.mounted(Panel);
+    try {
+      await h.sleep(10);
+      await user.click(panel.combobox("Course"));
+      await user.click(panel.option("Intro to Programming"));
+      await h.sleep(10);
+      await user.click(panel.combobox("Course event"));
+      await user.click(panel.option("Week 1"));
+      await h.sleep(50);
+      const text = panel.root.textContent ?? "";
+      note(text.replace(/\s+/g, " ").trim());
+      expect(text).toContain("Guest links");
+      expect(text).toContain("Anyone holding the link gets in, even if they are blocked.");
+    } finally {
+      panel.done();
+      server.restore();
+    }
+  })}
+{/snippet}
+
 <!-- A refused save says so, with the server's reason, where the form is. -->
 {#snippet saysWhenItCouldNotSave(Panel: typeof Self, h: typeof harness, test: Test)}
   {test(async ({ expect, user }) => {

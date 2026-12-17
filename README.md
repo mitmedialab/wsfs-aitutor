@@ -111,6 +111,7 @@ containers. The database is kept for next time.
 | --------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `backend/wsfs/`             | the workspace filesystem: files, history, collaboration                                                 |
 | `backend/routes/filesystems.py` | every file system and who may read or write it: work, course, activity, the tutor's ([FILESYSTEMS.md](FILESYSTEMS.md)) |
+| `backend/routes/workspace/guest_links.py` | sharing one workspace with somebody who has no account, where an activity allows it ([FILESYSTEMS.md](FILESYSTEMS.md#sharing-a-persons-work)) |
 | `backend/llms/tutor/`       | the tutor: providers, prompts, tools ([TUTOR.md](TUTOR.md))                                             |
 | `backend/routes/`           | the HTTP API, sign-in included                                                                          |
 | `backend/routes/agent_login.py` | AI agents signing in to a running server, when it allows ([AGENT-LOGIN.md](AGENT-LOGIN.md))       |

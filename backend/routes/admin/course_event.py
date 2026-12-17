@@ -37,6 +37,7 @@ from routes.course_event import (
 )
 from routes import roles
 from routes.dependencies import DBSessionDependency, CourseAdminIDDependency
+from routes.workspace import guest_links
 from utils.base58 import encode_uuid, decode_uuid
 from utils.time import now, wall_clock_to_instant, zone_named
 
@@ -424,7 +425,11 @@ async def set_workspace_config(
     user_id: CourseAdminIDDependency,
 ) -> WorkspaceConfig:
     """Replace an activity's settings, and answer them as stored. 404 if
-    there is no such activity; 500 if what reads back is not what was sent."""
+    there is no such activity; 500 if what reads back is not what was sent.
+
+    Turning `guest_links` off revokes every guest link in the activity, in
+    the same transaction, so turning it on again later brings none of them
+    back (`routes/workspace/guest_links.revoke_in_activity`)."""
     course_event_id = decode_uuid(request.course_event_id)
     await roles.require_event(db_session, user_id, course_event_id)
     result = (
@@ -435,7 +440,12 @@ async def set_workspace_config(
     if not result:
         raise HTTPException(status_code=404, detail="Course event not found")
 
+    guest_links_before = (
+        result.workspace_config is not None and result.workspace_config.guest_links
+    )
     result.workspace_config = request.config
+    if guest_links_before and not request.config.guest_links:
+        await guest_links.revoke_in_activity(db_session, course_event_id)
     await db_session.commit()
 
     updated = (

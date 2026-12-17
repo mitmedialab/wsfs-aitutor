@@ -77,16 +77,36 @@ export const MANY: Record<string, Owned[]> = Object.fromEntries(
 );
 
 /**
- * Stubs the three calls and returns the list they record into.
+ * Stubs the calls and returns the list they record into.
  *
  * `subscribed` is what the subscription list answers; `refusing` makes the
- * share call fail, for the half of each feature that is the failure.
+ * share call fail, for the half of each feature that is the failure;
+ * `guestLink` is where the guest link stands. Each guest link made has the
+ * secret `SECRET-<n>`.
  */
 export const stub = ({
   subscribed = TWO_COURSES,
   refusing = false,
-}: { subscribed?: Record<string, Owned[]>; refusing?: boolean } = {}) => {
+  guestLink = { allowed: false, exists: false },
+}: {
+  subscribed?: Record<string, Owned[]>;
+  refusing?: boolean;
+  guestLink?: { allowed: boolean; exists: boolean };
+} = {}) => {
   const calls: Call[] = [];
+  let secrets = 0;
+  DefaultService.workspaceGuestLinkGet = (() => {
+    calls.push({ name: "guest-link" });
+    return Promise.resolve(guestLink);
+  }) as never;
+  DefaultService.workspaceGuestLinkMake = (({ requestBody }: { requestBody: unknown }) => {
+    calls.push({ name: "make-guest-link", body: requestBody });
+    return Promise.resolve({ secret: `SECRET-${++secrets}` });
+  }) as never;
+  DefaultService.workspaceGuestLinkRevoke = (() => {
+    calls.push({ name: "revoke-guest-link" });
+    return Promise.resolve(undefined);
+  }) as never;
   DefaultService.workspaceShare = (({ requestBody }: { requestBody: unknown }) => {
     calls.push({ name: "share", body: requestBody });
     return refusing ? Promise.reject(new Error("nope")) : Promise.resolve(undefined);

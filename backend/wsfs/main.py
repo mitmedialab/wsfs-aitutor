@@ -23,6 +23,7 @@ import secrets
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
+    Awaitable,
     Callable,
     Mapping,
     Sequence,
@@ -55,6 +56,7 @@ from routes.dependencies import (
     authorize_workspace_access,
     authorize_workspace_reach,
     authorize_workspace_write,
+    still_reaches,
 )
 
 from . import history as history_of
@@ -247,8 +249,10 @@ async def mint_token(
 
 async def claim_token(
     backend: Backend, session: AsyncSession, workspace_id: UUID, token: str
-) -> int:
-    """Single-use by construction: the claim and the lookup are one statement,
+) -> tuple[int, UUID]:
+    """The position the token was bound to, and whose it was.
+
+    Single-use by construction: the claim and the lookup are one statement,
     so two racing connects produce exactly one winner."""
     connection = await session.connection()
     claimed = (
@@ -259,13 +263,13 @@ async def claim_token(
                 col(StreamToken.workspace_id) == workspace_id,
                 col(StreamToken.expires) > func.now(),
             )
-            .returning(col(StreamToken.position))
+            .returning(col(StreamToken.position), col(StreamToken.user_id))
         )
     ).first()
     await session.commit()
     if claimed is None:
         raise HTTPException(401, "invalid or spent token")
-    return claimed[0]
+    return claimed[0], claimed[1]
 
 
 # -- the two units of work every write is one of ------------------------------------
@@ -626,12 +630,22 @@ HEARTBEAT = ": hb\n\n"
 
 
 async def follow(
-    backend: Backend, workspace_id: UUID, after: int, queue: asyncio.Queue[Emitted]
+    backend: Backend,
+    workspace_id: UUID,
+    after: int,
+    queue: asyncio.Queue[Emitted],
+    allowed: Callable[[], Awaitable[bool]],
 ) -> AsyncIterator[str]:
-    """Replay what the token's position missed, then follow live.
+    """Replay what the token's position missed, then follow live, for as
+    long as `allowed` says the person may still be in the workspace.
 
     Subscribing happens before the replay reads, so an event committed in
     between lands in both -- and the position cursor drops the duplicate.
+
+    ASKED ONCE A HEARTBEAT. The token was checked when the stream connected,
+    and a stream may stay open for hours; somebody who has since lost the
+    workspace (taken out of the course, a guest whose link was turned off)
+    has the stream ended at the next heartbeat, whether it was idle or busy.
     """
     cursor = after
     async with backend.database.session() as session:
@@ -639,7 +653,13 @@ async def follow(
     for emitted in replay:
         cursor = emitted.position
         yield sent(emitted.event.payload())
+    loop = asyncio.get_running_loop()
+    checked_at = loop.time()
     while True:
+        if loop.time() - checked_at >= backend.heartbeat_seconds:
+            if not await allowed():
+                return
+            checked_at = loop.time()
         try:
             emitted = await asyncio.wait_for(queue.get(), backend.heartbeat_seconds)
         except asyncio.TimeoutError:
@@ -1300,14 +1320,20 @@ async def events(
 ) -> StreamingResponse:
     """The token is the credential here -- EventSource cannot carry a
     header, which is why it is single-use and position-bound."""
+    # Whether its person may still be in the workspace is asked again every
+    # heartbeat, and the stream ends when they may not (`follow`). Said here
+    # rather than above, which the generated client carries.
     async with backend.database.session() as session:
-        after = await claim_token(backend, session, workspace_id, token)
+        after, user_id = await claim_token(backend, session, workspace_id, token)
     queue: asyncio.Queue[Emitted] = asyncio.Queue()
+
+    async def allowed() -> bool:
+        return await still_reaches(workspace_id, user_id)
 
     async def subscribed() -> AsyncIterator[str]:
         _ = await backend.registry.acquire_stream(workspace_id, queue)
         try:
-            async for chunk in follow(backend, workspace_id, after, queue):
+            async for chunk in follow(backend, workspace_id, after, queue, allowed):
                 yield chunk
         finally:
             await backend.registry.release_stream(workspace_id, queue)

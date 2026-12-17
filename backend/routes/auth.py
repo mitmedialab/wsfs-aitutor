@@ -17,6 +17,7 @@ from routes.dependencies import DBSessionDependency, UserIDDependency, refuse_ag
 import mode
 from database.root import db
 from database.models.user import User
+from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.associations import ID
 
 from fastapi import (
@@ -725,13 +726,23 @@ async def logout(
 
     Their refresh tokens stop working at once; access tokens already handed
     out last until they expire. An agent's session is refused: it is signed
-    in as somebody, and this would sign that person out everywhere."""
+    in as somebody, and this would sign that person out everywhere.
+
+    A GUEST also gives up the workspaces their guest links let them into:
+    nothing can sign them back in, so the place each link gave them
+    (`routes/workspace/guest_links.MOST_GUESTS`) is freed for somebody else."""
     response.delete_cookie(refresh_token_cookie_key)
     user = (await User.Get(db_session, lambda cls: cls.id == user_id)).one_or_none()
 
     if user is not None:
         # logs out all devices (once their access tokens expire)
         user.refresh_token_version += 1
+        if user.guest:
+            await db_session.execute(
+                delete(WorkspaceSubscription)
+                .where(col(WorkspaceSubscription.user_id) == user_id)
+                .where(col(WorkspaceSubscription.by_guest_link))
+            )
         await db_session.commit()
 
 

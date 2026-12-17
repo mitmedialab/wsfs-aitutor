@@ -5,6 +5,7 @@
 export type routes__user__UserInfo__Response = {
     platform_admin: boolean;
     email: string;
+    guest?: boolean;
     encoded_id: string;
 };
 

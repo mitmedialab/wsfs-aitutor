@@ -43,7 +43,10 @@ from lti.__tests__.mock_platform import (
     claim,
 )
 from lti.keys import new_private_pem, public_jwk
+from lti.launch import Refused
+from lti.people import enrol
 from lti.models import TABLES, LtiContext, LtiDeployment, LtiLaunch, LtiPerson, LtiPlatform
+from routes.workspace.guest_links import guest_email
 from utils.base58 import encode_uuid
 from utils.time import now
 
@@ -487,6 +490,45 @@ async def test_a_linked_account_made_admin_is_never_signed_in_from_a_course(
     response, _, _ = await _launch(test_client, lti)
     assert response.status_code == status.HTTP_403_FORBIDDEN
     assert not any(c.startswith("refresh_token=") for c in response.headers.get_list("set-cookie"))
+
+
+async def test_a_guests_account_is_never_signed_in_from_a_course(
+    lti: MockPlatform, test_session: TestSession, test_client: TestClient
+):
+    """A guest link's account is anybody's who held the link: an LMS that
+    claims its address gets nothing, even trusted, and a linked account
+    later made a guest is refused too."""
+    await _register(test_session, lti, trust_email=True)
+    guest = await User(email=guest_email(), guest=True).create(test_session)
+    response, _, _ = await _launch(test_client, lti, email=guest.email)
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert "guest" in response.text
+    assert (await test_session.exec(select(LtiPerson).where(col(LtiPerson.sub) == lti.sub))).first() is None
+
+    test_client.cookies.clear()
+    first, _, _ = await _launch(test_client, lti, email=DROP)
+    assert first.status_code == status.HTTP_200_OK
+    user = await _user(test_session, lti)
+    assert user is not None
+    user.guest = True
+    test_session.add(user)
+    await test_session.commit()
+    test_client.cookies.clear()
+    again, _, _ = await _launch(test_client, lti, email=DROP)
+    assert again.status_code == status.HTTP_403_FORBIDDEN
+    assert not any(c.startswith("refresh_token=") for c in again.headers.get_list("set-cookie"))
+
+
+async def test_a_launch_never_enrols_a_guest(test_session: TestSession, test_course: TestCourse):
+    await create_tables_for_models(test_session, User, Course, CourseEnrollment)
+    guest = await User(email=guest_email(), guest=True).create(test_session)
+    with pytest.raises(Refused) as refused:
+        await enrol(test_session, guest, test_course.id)
+    assert refused.value.status == 403
+    enrolments = (
+        await test_session.exec(select(CourseEnrollment).where(col(CourseEnrollment.user_id) == guest.id))
+    ).all()
+    assert enrolments == []
 
 
 async def test_an_existing_email_is_matched_only_when_the_platform_is_trusted(
