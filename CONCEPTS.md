@@ -23,7 +23,8 @@ person: a student's work, and the tutor's notes on them. Others belong to no
 person at all: a course's files and an activity's files.
 
 **Can a tutor have a workspace?** Yes, two kinds of them:
-- a `tutor` workspace for each person in each activity;
+- a `tutor` workspace for each person in each workspace they ask in: their
+  own work, or a classmate's they joined;
 - a `memory` workspace for each person in each course.
 
 The tutor writes in both, and in nothing else of its own accord.
@@ -117,7 +118,7 @@ the one rule that decides it).
 | `work` | person × activity | its owner; whoever **joined** it | joined people, when it is **read-only** for others |
 | `course` | course | course staff | everyone enrolled |
 | `activity` | activity | course staff | everyone who may open the activity |
-| `tutor` | person × activity | course staff; the tutor, for that person | that person |
+| `tutor` | person × workspace they ask in | course staff; the tutor, for that person | that person |
 | `memory` | person × course | course staff; the tutor, for that person | that person |
 
 The `tutor` and `memory` kinds are the **tutor's folders**.

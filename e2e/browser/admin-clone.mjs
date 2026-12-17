@@ -41,7 +41,9 @@ try {
     { waitUntil: "domcontentloaded", timeout: 90_000 },
   );
   const panel = page.getByRole("region", { name: "Panels" });
-  const boxes = panel.getByRole("combobox");
+  // The pickers' search boxes; the release's time zone is a native <select>,
+  // which is a combobox to the accessibility tree too.
+  const boxes = panel.locator('input[role="combobox"]');
   await boxes.nth(0).waitFor({ timeout: 60_000 });
   check(
     "the panel is listed and opens",
