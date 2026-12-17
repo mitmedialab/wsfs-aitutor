@@ -4,22 +4,34 @@
 
 > I.e., somewhere students can do their work (meaning pre-configured files with built-in editors for rendering structured data and general purpose computing tools like browser-side python execution), with their work saved and versioned in a distributed-like file system, and their whole system is visible to an AI tutor
 
-## ...
+## Concepts
 
-- Users
-  - Identified by email (should be hashed, so DB only stores hashed IDs)
-  - Email authentication happens via a third party OIDC provider (currently MIT touchstone, github, Microsoft)
-    - Need to add a way for coding agents to 'login' to a deployed version of the app, perhaps using an API secret key kind of setup
+Every term, its behaviour and how it relates to the rest is in
+[CONCEPTS.md](CONCEPTS.md). In short:
 
-- Courses 
-- Course Events
-  - Each opens to students at its release: a date, a time and a time zone, set by
-    the course's staff, who may open it at any time
-- Workspaces
-  - One per student per course event
-  - Can be shared collaboratively (i.e. collaborative file editing, and 
+- **Users** sign in through an outside provider (GitHub, Microsoft, any
+  OpenID Connect provider), an LTI launch from an LMS, or, for AI agents, a
+  token an admin issued ([AGENT-LOGIN.md](AGENT-LOGIN.md)).
+- **Courses** have people enrolled as students, assistants or instructors;
+  the last two, and platform admins, are the course's staff.
+- **Activities** (course events) are the pieces of work in a course. Each
+  opens to students at its release: a date, a time and a time zone, set by
+  the course's staff, who may open it at any time.
+- **Workspaces** are file systems with full history. Each is one of five
+  kinds, belonging to its scope:
+  - a student's work in an activity;
+  - a course's files;
+  - an activity's files;
+  - the tutor's notes on one student in one activity;
+  - what tutors remember about one student across a course.
 
-- 
+  A student's work can be shared: others join it and edit it together, or
+  read it when the owner makes it read-only for them.
+- **The tutor** sees what the student sees: their files, under the same
+  names, with the course's, the activity's and its own folders mounted
+  beside them (`/course`, `/activity`, `/tutor`, `/memory`). It writes
+  freely only in its own folders. A change to the student's files is a
+  suggestion they apply, unless they let it change them without asking.
 
 ## Quick start
 
