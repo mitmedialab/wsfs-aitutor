@@ -425,6 +425,20 @@ node e2e/browser/filesystems.mjs
 node e2e/browser/run-file.mjs
 ```
 
+`browser/guest-link.mjs` is a guest link for real (see `FILESYSTEMS.md`).
+Staff allow guest links in the activity; a student makes one in the Share
+panel; a browser with no session opens it, lands in the student's workspace
+with the secret gone from the address bar and "Guest" in the account menu,
+and types into the student's file, which the server then has. The guest
+reaches no course's activities, no admin route and no course files. Where
+calls are configured, the student and the guest join the call and each sees
+the other. Last, the student turns the link off and the guest's next request
+is refused. Staff's setting is put back at the end.
+
+```bash
+node e2e/browser/guest-link.mjs
+```
+
 `MODEL=` works for every script built on `collab.mjs`'s `session`: each
 workspace is asked for with `?model=`, which the backend honours for any
 model it offers (and refuses, rather than swaps, for one it doesn't).

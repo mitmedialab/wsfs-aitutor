@@ -15,7 +15,6 @@
 -->
 <script lang="ts">
   import { onMount } from "svelte";
-  import { replaceState } from "$app/navigation";
   import { authorize } from "$lib/api";
   import { ApiError } from "$lib/client";
   import { guestSecret, redeemGuestLink, workspaceUrl } from "../sharing";
@@ -30,8 +29,15 @@
   onMount(async () => {
     window.__starting?.at("identity");
     const secret = guestSecret(window.location.hash);
-    // Read, so out of the address bar and this tab's history.
-    replaceState(window.location.pathname, {});
+    /**
+     * Read, so out of the address bar and this tab's history -- with the
+     * browser's own `history.replaceState`, not SvelteKit's. This runs as
+     * the page first mounts, before SvelteKit's router is ready, and its
+     * `replaceState` throws then ("before router is initialized"), which
+     * left every guest link at the loading screen with its secret still in
+     * the address bar. The page leaves by a full load either way.
+     */
+    history.replaceState(history.state, "", window.location.pathname + window.location.search);
     if (!secret) {
       refuse("This link is missing its key. Ask whoever sent it for the whole link.");
       return;
