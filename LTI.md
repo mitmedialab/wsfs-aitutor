@@ -93,6 +93,9 @@ another, register it as a new platform.
   role, and never makes anybody a platform admin.
 - **Enrolment** only ever adds: a course connected here enrols whoever
   launches from it. Leaving the LMS course does not unenrol anybody here.
+  An enrolment is what lets a classmate join a shared workspace, so people
+  who launched from the course can share with each other as anybody in the
+  course can ([FILESYSTEMS.md](FILESYSTEMS.md#sharing-a-persons-work)).
 
 Removing an LMS in the panel stops its launches. The accounts its launches
 made stay, with their work; register it again and the people it links to
