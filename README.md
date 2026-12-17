@@ -13,6 +13,8 @@
 
 - Courses 
 - Course Events
+  - Each opens to students at its release: a date, a time and a time zone, set by
+    the course's staff, who may open it at any time
 - Workspaces
   - One per student per course event
   - Can be shared collaboratively (i.e. collaborative file editing, and 
