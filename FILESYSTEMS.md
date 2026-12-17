@@ -100,7 +100,15 @@ slash (`backend/llms/tutor/mounts.py`):
 | `/course` | the course's files | reads |
 | `/activity` | this activity's files | reads |
 | `/tutor` | its own files beside this person's work here | reads, writes, runs |
-| `/memory` | notes every tutor of this person keeps across the course | reads, writes |
+| `/memory` | notes every tutor of this person keeps across the course | reads, writes, runs |
+| `/activities/<slug>/work` | this person's work in another activity of the course | reads, when asked |
+| `/activities/<slug>/activity` | that activity's files | reads, when asked |
+| `/activities/<slug>/tutor` | the tutor's files beside that work | reads, when asked |
+
+**The same names on both sides.** The student's own files are bare paths
+(`main.py`), to them and to the tutor. Every other folder starts with a
+slash, and the Files menu shows each folder with the same name the tutor
+uses. When the tutor mentions `/course/README.md`, the student can find it.
 
 `/tutor` and `/memory` are the asker's, whoever owns the workspace. In a
 shared workspace each person's questions have their own, as each has their
@@ -111,27 +119,74 @@ Neither has anything to write.
 A folder is there only if the asker may open it, by the table above. One
 nobody has made yet reads as empty, and the tutor's first write makes it.
 
-**What the model is told.** Every question that has folders gets
-`FOLDERS_SYSTEM` after the other system prompts. It says what each folder is
-for, to follow a `SKILL.md` when doing what it describes, to keep notes in
-`/tutor/notes.md` and `/memory/README.md`, and how to write a note: short,
-dated, "(they said)", "(I saw)" or "(I think)", about learning only, an
-observation and never a rule, readable by the student. The question itself
-carries a listing of the folders, headed by the date, so notes are dated
-correctly:
+**Other activities, without filling the prompt.** `/activities` holds the
+asker's other activities in the course, newest release first, up to 40. Each
+is gated the same way as opening it, so an activity a student cannot open
+yet is not there. The listing that goes with the question gives one line
+per activity:
+- its folder name: the slug, or the encoded id when it has none;
+- its title;
+- which of its three folders have anything in them.
 
-- the READMEs and the tutor's own `.md` notes are written out whole, while
-  they fit in 8,000 characters;
+Nothing else from those activities is read. Their folders are **lazy**: one
+opens only when the tutor lists, reads or searches inside it. A glob that
+starts with `/activities/<slug>/` opens that activity alone. So a course of
+forty activities costs forty lines until the tutor wants one.
+
+**What the model is told.** Every question that has folders gets
+`FOLDERS_SYSTEM` after the other system prompts. It says:
+- what each folder is for;
+- to follow a `SKILL.md` when doing what it describes;
+- to keep **progress files**;
+- how to write about a student: short, "(they said)", "(I saw)" or "(I
+  think)", about learning only, an observation and never a rule, readable by
+  the student.
+
+The question itself carries a listing of the folders, headed by the date:
+- the READMEs and the progress files are written out whole, while they fit
+  in 8,000 characters;
 - every other file gets one line: its front matter's `description:`, as an
-  Agent Skill's `SKILL.md` gives one, or else its first line.
+  Agent Skill's `SKILL.md` gives one, or else its first line;
+- `/activities` gets its line per activity.
 
 The listing goes with the question, not the system prompt, so the start of
 the prompt stays the same and a provider can serve it from its cache.
 
+**Progress files.** The tutor keeps how the student is doing in two files:
+- `/tutor/progress.md`, for this activity;
+- `/memory/progress.md`, across the course.
+
+Each has the date on its first line, then four sections:
+- Working on;
+- Can do;
+- Still shaky;
+- What helps.
+
+The tutor edits these files in place, never by adding a new file per
+session. So a progress file's versions are the story of the student's
+progress, and `file_history` reads it back.
+
 **Reading.** `list_files`, `read_file` and `search_files` read the folders
 like the workspace, by the whole path (`/course/README.md`). A bare name is
 only ever the student's own file. `course/README.md` without its slash is
-the course's when the student has no such file.
+the course's when the student has no such file. `list_files` takes a folder
+to list (`/activities/lab-2/work`).
+
+**History.** Every folder is an ordinary workspace, so every file in it has
+versions.
+- `file_history(path, before_version?)` lists a file's versions, newest
+  first, numbered from 1 for the oldest. Each line says:
+  - when it was written, relative to the question ("3 days before", with
+    the date from 2 hours on);
+  - who wrote it: "the student", "course staff", "someone else in the
+    workspace", or, in the tutor's folders, "the tutor";
+  - its size.
+
+  It lists the newest 20, and `before_version` pages back.
+- `read_file(path, version=N)` reads version N.
+
+The student's own files have versions too, so the tutor can see how a
+piece of work came to be.
 
 **Writing.** These tools run on the server, on the asker's behalf:
 
@@ -153,27 +208,57 @@ edit always edits what it read. Limits:
 
 Each refusal tells the model why.
 
-**Running.** `run_file(path)` runs a Python file from `/tutor` in the
-tutor's own Pyodide kernel, in the student's browser. The server fills in
-the call (`Desk.prepare_run`, through the loop's `prepared` hook in
-`tutor.py`). The browser is sent the tutor's files and a copy of the
-student's text files as this question reads them, up to 1 MB with the
-tutor's first. It is told which files were left out. The file runs as if
-dropped into the student's workspace: the kernel holds a copy of their
-files where their own kernel has them, with the tutor's laid over them
-(`frontend/src/lib/tutor/scratch.ts`). So `from main import average`
-works, and so does importing another of the tutor's files. A tutor's file
-with the same path as one of theirs is used instead, and the result says
-so. Each run gets a kernel of its own, disposed afterwards, so nothing a
-run does is kept: not in the student's files, not in `/tutor`, not for
-the next run. A run is stopped after 90 seconds. What it printed, whether it
-raised, and its figures go back to the model, and the figures show in the
-chat with "Add to board". The model's call is recorded as it made it
-(`{path}`), not with the files it was sent.
+**The student's files are theirs to write.** The tutor never writes them
+itself. A change it wants is a card the student applies or dismisses:
+- `propose_edit` and `create_file` for code;
+- `edit_document` for a document;
+- the board tools for the whiteboard.
+
+A student who would rather it just did it switches on "let the tutor change
+my files without asking", in the chat's heading. The switch is kept in their
+browser (`frontend/src/lib/tutor/consent.svelte.ts`). With it on, the same
+changes are made at once, each one step to undo, and the tool's result tells
+the tutor which happened.
+
+**Code mode.** `run_file(path)` runs a Python file from `/tutor` or
+`/memory` in the student's browser, with every folder the tutor can read in
+place.
+
+1. The server fills in the call (`FolderWriter.prepare_run`, through the
+   loop's `preparers` hook in `tutor.py`). Each folder's text files are
+   sent, up to 1 MB in all, in this order: `/tutor`, the student's files,
+   `/memory`, `/activity`, `/course`. The call says which files were left
+   out.
+2. The browser lays them out in a fresh kernel of the run's own
+   (`frontend/src/lib/tutor/scratch.ts`). The student's files are at the
+   root, where their own kernel has them. Each folder is under
+   `.folders/<name>`, with a link at `/course`, `/tutor` and so on. So the
+   file runs at the same paths the tutor knows:
+   - `from main import average` imports the student's file;
+   - `open("/course/data.csv")` reads the course's.
+
+   The student's modules win an import over the tutor's. A run is stopped
+   after 90 seconds.
+3. The browser compares the files after the run with those before. What
+   changed in `/tutor` and `/memory` comes back with the result, and the
+   server's finisher (`FolderWriter.finish_run`) writes it there, under the
+   same limits as `write_file`. Changes anywhere else (the student's files,
+   `/course`) are reported as not kept and thrown away. The kernel is
+   disposed, so nothing else of a run is kept.
+4. What it printed, whether it raised (with paths as the tutor knows them),
+   what was kept, and its figures go back to the model. The figures show in
+   the chat with "Add to board". The model's call is recorded as it made it
+   (`{path}`), not with the files it was sent.
+
+A result is what the student's browser reports. A student who forged one
+could put text of their choosing into their own `/tutor` or `/memory`. That
+is no more than they could get by telling the tutor what to write, and it
+reaches nobody else's folders.
 
 **Who wrote what.** The tutor's writes are recorded under the asker's id. The
 person may only read their own `/tutor` and `/memory`, so a change there
-under their own id was made by their tutor. Staff writes are under staff's.
+under their own id was made by their tutor. `file_history` says so. Staff
+writes are under staff's id.
 
 ## Tests
 
@@ -191,7 +276,17 @@ under their own id was made by their tutor. Staff writes are under staff's.
   - what a run is sent;
   - the listing;
   - a question through the route with the vendor faked.
-- `backend/llms/tutor/__tests__/tool_rounds.py`: the `prepared` hook.
-- `frontend/src/lib/tutor/scratch.ts`: the run's filesystem.
+- `backend/llms/tutor/__tests__/folders.py` also: what a run writes kept
+  only in the tutor's folders, a progress file's history, and another
+  activity's folders opened only when asked for.
+- `backend/llms/tutor/__tests__/tool_rounds.py`: the `preparers` hook, and a
+  browser result finished on the server before the model hears it.
+- `frontend/src/lib/tutor/scratch.ts`: the run's filesystem, the folder
+  links, and what a run changed.
+- `frontend/src/lib/tutor/code.svelte.ts`, `ProposedChange.svelte`,
+  `ProposedAction.svelte`: changes offered, and made at once with consent.
+- `e2e/browser/run-file.mjs`, `filesystems.mjs`, `tutor-code.mjs`,
+  `tutor-documents.mjs`: the same in a real browser, the last three with a
+  real model.
 - `frontend/src/routes/app/FilesMenu.svelte` and `sharing.ts`: the menu's
   links.

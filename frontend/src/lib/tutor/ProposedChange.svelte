@@ -8,6 +8,10 @@
   An applied edit is one step in the editor's undo history, so one Ctrl-Z
   takes it back. The card checks the file again when Apply is pressed: if
   the student has changed those lines since, it says so and changes nothing.
+
+  When the student lets the tutor change their files without asking
+  (`consent.svelte.ts`), the change was made as the tutor asked: the card
+  says so, with no buttons.
 -->
 <script lang="ts">
   import { code, lineDiff, type Applied, type CodeHands } from "./code.svelte";
@@ -28,7 +32,9 @@
   const PREVIEW_LINES = 40;
 
   const creating = $derived(part.name === "create_file");
-  const data = $derived((part.result?.data ?? {}) as { path?: string; line?: number });
+  const data = $derived((part.result?.data ?? {}) as { path?: string; line?: number; status?: string });
+  /** Made when the tutor asked, because the student lets it change their files without asking. */
+  const madeAtOnce = $derived(part.result?.ok === true && data.status === "applied");
   /** The path as the browser resolved it when the tutor proposed; the tutor's own until then. */
   const path = $derived(String(data.path ?? part.input.path ?? ""));
   const why = $derived(String(part.input.why ?? "").trim());
@@ -48,7 +54,8 @@
   let chosen = $state<"applying" | "applied" | "dismissed" | "failed">();
   let failure = $state("");
   const stage: Stage = $derived(
-    chosen ?? (part.result === undefined ? "waiting" : part.result.ok ? "offered" : "refused"),
+    chosen ??
+      (part.result === undefined ? "waiting" : !part.result.ok ? "refused" : madeAtOnce ? "applied" : "offered"),
   );
 
   const apply = async () => {
@@ -86,8 +93,8 @@
   const status = $derived(
     stage === "applied"
       ? creating
-        ? `Created ${path}.`
-        : "Applied. Ctrl+Z in the editor takes it back."
+        ? `Created ${path}${madeAtOnce && !chosen ? " without asking, as you allow" : ""}.`
+        : `Applied${madeAtOnce && !chosen ? " without asking, as you allow" : ""}. Ctrl+Z in the editor takes it back.`
       : stage === "failed"
         ? `Not applied: ${failure}`
         : said[stage],
@@ -263,5 +270,23 @@
     await h.settled();
     expect(hands.calls).toEqual([["create", "tests/test_main.py", "import main\n\nassert main.average([2]) == 2\n"]]);
     expect(h.statusOf(pocket.card)).toBe("Created tests/test_main.py.");
+  })}
+{/snippet}
+
+{#snippet madeAtOnceOffersNothing(
+  ProposedChange: typeof Self,
+  pocket: { card: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const hands = h.recording()}
+  <div bind:this={pocket.card}>
+    <ProposedChange part={h.MADE} hands={hands.hands} />
+  </div>
+  {test(async ({ expect }) => {
+    expect(hands.calls).toEqual([]);
+    expect(h.stateOf(pocket.card)).toBe("applied");
+    expect(pocket.card.querySelector('[data-region="proposal-apply"]')).toBe(null);
+    expect(h.statusOf(pocket.card)).toBe("Applied without asking, as you allow. Ctrl+Z in the editor takes it back.");
   })}
 {/snippet}

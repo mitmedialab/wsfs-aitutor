@@ -1,0 +1,257 @@
+<!--
+  @component
+  A change to the open document or board the tutor offered, as a card in its
+  answer: `edit_document`, `add_to_board`, `update_board_items`,
+  `delete_board_items` or `update_desmos_graph`. It lists what would change, a
+  line each; Apply makes the change in that file, if it is still open here;
+  Dismiss puts the card away. Nothing changes until the student clicks.
+
+  When the student lets the tutor change their files without asking
+  (`consent.svelte.ts`), the change was made as the tutor asked: the card
+  says so, with no buttons.
+-->
+<script lang="ts" module>
+  /** Up to this many characters of a value are shown in a line. */
+  const SHOWN = 80;
+
+  const brief = (value: unknown) => {
+    const text = typeof value === "string" ? `“${value}”` : JSON.stringify(value) ?? "";
+    return text.length > SHOWN ? `${text.slice(0, SHOWN - 1)}…` : text;
+  };
+
+  const place = (path: unknown) => (Array.isArray(path) ? path.join(".") : String(path ?? ""));
+
+  /** What a change tool's call would do, a line each, as the card lists it. */
+  export function changeLines(name: string, input: Record<string, any>): string[] {
+    const list = (key: string): any[] => (Array.isArray(input[key]) ? input[key] : []);
+    switch (name) {
+      case "edit_document":
+        return list("edits").map((edit) => {
+          switch (edit?.op) {
+            case "set":
+              return `set ${place(edit.path)} to ${brief(edit.value)}`;
+            case "insert":
+              return `insert into ${place(edit.path)}${edit.index === undefined ? "" : ` at ${edit.index}`}: ${brief(edit.value)}`;
+            case "add":
+              return `add ${edit.key} to ${place(edit.path)}: ${brief(edit.value)}`;
+            case "remove":
+              return `remove ${place(edit.path)}`;
+            case "move":
+              return `move ${place(edit.path)} item ${edit.from} to ${edit.to}`;
+            default:
+              return brief(edit);
+          }
+        });
+      case "add_to_board":
+        return list("items").map(
+          (item) => `add ${item?.kind ?? "an item"}${item?.text ? ` ${brief(item.text)}` : item?.latex ? ` ${brief(item.latex)}` : ""}`,
+        );
+      case "update_board_items":
+        return list("changes").map((change) => {
+          const { id, ...rest } = change ?? {};
+          return `change ${id}: ${Object.keys(rest).join(", ") || "nothing"}`;
+        });
+      case "delete_board_items":
+        return list("ids").map((id) => `remove ${id}`);
+      case "update_desmos_graph": {
+        const { id, why: _, ...rest } = input;
+        return [`change graph ${id}: ${Object.keys(rest).join(", ") || "nothing"}`];
+      }
+    }
+    return [];
+  }
+</script>
+
+<script lang="ts">
+  import type { Part } from "./conversation.svelte";
+  import { change, type Changed } from "./tools";
+  import type Self from "./ProposedAction.svelte";
+  import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type * as harness from "./ProposedAction.harness";
+
+  type Props = {
+    /** The call, and its result once the tutor has it. */
+    part: Extract<Part, { type: "tool" }>;
+    /** What makes the change. The open document's or board's ({@link change}) when not given. */
+    make?: (name: string, input: Record<string, any>, path: string) => Promise<Changed>;
+  };
+  let { part, make = change }: Props = $props();
+
+  const data = $derived((part.result?.data ?? {}) as { path?: string; status?: string });
+  const path = $derived(String(data.path ?? ""));
+  const onBoard = $derived(part.name !== "edit_document");
+  const why = $derived(String(part.input.why ?? "").trim());
+  const lines = $derived(changeLines(part.name, part.input ?? {}));
+  const madeAtOnce = $derived(part.result?.ok === true && data.status === "applied");
+
+  type Stage = "waiting" | "refused" | "offered" | "applying" | "applied" | "dismissed" | "failed";
+  let chosen = $state<"applying" | "applied" | "dismissed" | "failed">();
+  let failure = $state("");
+  const stage: Stage = $derived(
+    chosen ??
+      (part.result === undefined ? "waiting" : !part.result.ok ? "refused" : madeAtOnce ? "applied" : "offered"),
+  );
+
+  const apply = async () => {
+    chosen = "applying";
+    const done = await make(part.name, part.input ?? {}, path);
+    if (done.ok) chosen = "applied";
+    else {
+      chosen = "failed";
+      failure = done.text;
+    }
+  };
+
+  const status = $derived(
+    stage === "applied"
+      ? madeAtOnce && !chosen
+        ? "Made without asking, as you allow."
+        : "Applied."
+      : stage === "failed"
+        ? `Not applied: ${failure}`
+        : stage === "applying"
+          ? "Applying…"
+          : stage === "dismissed"
+            ? "Dismissed."
+            : "",
+  );
+</script>
+
+<div
+  class="my-2 w-full shrink-0 overflow-hidden rounded-md border"
+  data-region="tool-proposal"
+  data-state={stage}
+  data-path={path}
+  data-tool={part.name}
+>
+  <div class="text-muted-foreground border-b px-2 py-1 text-xs">
+    {#if stage === "waiting"}
+      The tutor is suggesting a change…
+    {:else}
+      Suggested change to the {onBoard ? "board" : "document"} <code class="text-foreground">{path}</code>
+    {/if}
+  </div>
+  {#if why}
+    <p class="px-2 py-1 text-xs">{why}</p>
+  {/if}
+  {#if stage === "refused"}
+    <p class="text-destructive px-2 py-1 text-xs" data-region="proposal-refused">
+      The tutor's suggestion did not fit: {part.result?.text}
+    </p>
+  {:else if stage !== "dismissed" && lines.length}
+    <ul class="bg-muted/40 max-h-48 overflow-auto border-y px-2 py-1 text-[11px] leading-snug" data-region="proposal-lines">
+      {#each lines as line, i (i)}
+        <li class="break-words">{line}</li>
+      {/each}
+    </ul>
+  {/if}
+  {#if stage === "offered" || stage === "applying" || stage === "failed"}
+    <div class="flex items-center gap-2 px-2 py-1">
+      <button
+        type="button"
+        class="bg-primary text-primary-foreground rounded px-2 py-0.5 text-xs disabled:opacity-50"
+        disabled={stage === "applying"}
+        onclick={apply}
+        data-region="proposal-apply"
+      >
+        Apply
+      </button>
+      <button
+        type="button"
+        class="hover:bg-muted rounded border px-2 py-0.5 text-xs disabled:opacity-50"
+        disabled={stage === "applying"}
+        onclick={() => (chosen = "dismissed")}
+        data-region="proposal-dismiss"
+      >
+        Dismiss
+      </button>
+      {#if status}
+        <span
+          class="min-w-0 flex-1 text-xs {stage === 'failed' ? 'text-destructive' : 'text-muted-foreground'}"
+          data-region="proposal-status">{status}</span
+        >
+      {/if}
+    </div>
+  {:else if status}
+    <p class="text-muted-foreground px-2 py-1 text-xs" data-region="proposal-status">{status}</p>
+  {/if}
+</div>
+
+<!--
+  TESTS. Nothing changes until Apply; Dismiss changes nothing; a change made
+  at once offers no buttons; a file no longer open says so.
+-->
+{#snippet appliedOnlyWhenPressed(
+  ProposedAction: typeof Self,
+  pocket: { card: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const made = h.recording()}
+  <div bind:this={pocket.card}>
+    <ProposedAction part={h.ADD} make={made.make} />
+  </div>
+  {test(async ({ expect }) => {
+    expect(made.calls).toEqual([]);
+    expect(h.linesOf(pocket.card)).toEqual(["add text “x = 3”", "add equation “y=2x”"]);
+    h.press(pocket.card, "proposal-apply");
+    await h.settled();
+    expect(made.calls).toEqual([["add_to_board", "lesson.board"]]);
+    expect(h.stateOf(pocket.card)).toBe("applied");
+    expect(h.statusOf(pocket.card)).toBe("Applied.");
+  })}
+{/snippet}
+
+{#snippet dismissedChangesNothing(
+  ProposedAction: typeof Self,
+  pocket: { card: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const made = h.recording()}
+  <div bind:this={pocket.card}>
+    <ProposedAction part={h.EDIT} make={made.make} />
+  </div>
+  {test(async ({ expect }) => {
+    expect(h.linesOf(pocket.card)).toEqual(["set cards[2].back to “Paris”", "remove cards.4"]);
+    h.press(pocket.card, "proposal-dismiss");
+    await h.settled();
+    expect(made.calls).toEqual([]);
+    expect(h.stateOf(pocket.card)).toBe("dismissed");
+  })}
+{/snippet}
+
+{#snippet saysWhyItWasNotApplied(
+  ProposedAction: typeof Self,
+  pocket: { card: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const made = h.recording({ ok: false, text: "deck.cards is not open here." })}
+  <div bind:this={pocket.card}>
+    <ProposedAction part={h.EDIT} make={made.make} />
+  </div>
+  {test(async ({ expect }) => {
+    h.press(pocket.card, "proposal-apply");
+    await h.settled();
+    expect(h.stateOf(pocket.card)).toBe("failed");
+    expect(h.statusOf(pocket.card)).toBe("Not applied: deck.cards is not open here.");
+  })}
+{/snippet}
+
+{#snippet madeAtOnceOffersNothing(
+  ProposedAction: typeof Self,
+  pocket: { card: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const made = h.recording()}
+  <div bind:this={pocket.card}>
+    <ProposedAction part={h.MADE} make={made.make} />
+  </div>
+  {test(async ({ expect }) => {
+    expect(h.stateOf(pocket.card)).toBe("applied");
+    expect(pocket.card.querySelector('[data-region="proposal-apply"]')).toBe(null);
+    expect(h.statusOf(pocket.card)).toBe("Made without asking, as you allow.");
+  })}
+{/snippet}

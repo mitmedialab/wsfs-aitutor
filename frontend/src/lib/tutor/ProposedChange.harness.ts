@@ -30,6 +30,13 @@ export const REFUSED: ToolPart = {
   result: { ok: false, text: "The student cannot change main.py: this workspace is read-only.", images: [] },
 };
 
+/** The same fix, made when the tutor asked: the student lets it change their files without asking. */
+export const MADE: ToolPart = {
+  ...EDIT,
+  id: "c4",
+  result: { ok: true, text: "Changed main.py at line 2.", images: [], data: { status: "applied", path: "main.py", line: 2 } },
+};
+
 /** A new file, offered. */
 export const CREATE: ToolPart = {
   type: "tool",

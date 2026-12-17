@@ -237,26 +237,27 @@ async def ask(
     ONE TOOL LIST PER KIND OF QUESTION, the same every time, so a provider
     can serve the prompt's start from its cache."""
     async with backend.database.session() as session:
-        mounted = await mounts.mounts_for(session, user, workspace_id)
-    looking = code_tutor.Looking(
+        folders = await mounts.mounts_for(session, user, workspace_id)
+    view = code_tutor.TutorView(
         backend=backend,
         workspace_id=workspace_id,
         user_id=user,
         snapshot=request.snapshot,
         authorize=authorize_workspace_access,
-        asked=now(),
-        mounted=mounted,
+        asked_at=now(),
+        folders=folders,
+        author_label=mounts.author_label(backend.database.session, user, workspace_id, folders),
     )
     """AND ITS OTHER FOLDERS (`mounts.py`): the course's and the activity's
-    own files, and the tutor's own `/tutor` and `/memory` for the person
-    asking, read with the same tools and written with `write_file` and
-    `edit_file`. Listed after the question, so everything before it stays the
-    same from one question to the next."""
-    desk = mounts.Desk(looking=looking, mounts=mounted, asker=user)
-    reads = {**code_tutor.server_tools(looking), **mounts.server_tools(desk)}
-    prepared = {"run_file": desk.prepare_run}
-    if mounted:
-        said = await _with_folders(said, looking, mounted)
+    own files, the tutor's own `/tutor` and `/memory` for the person asking,
+    and the person's other activities, read with the same tools and written
+    with `write_file` and `edit_file`. Listed after the question, so
+    everything before it stays the same from one question to the next."""
+    writer = mounts.FolderWriter(view=view, mounts=folders, asker=user)
+    reads = {**code_tutor.server_tools(view), **mounts.server_tools(writer)}
+    preparers = {"run_file": writer.prepare_run}
+    if folders:
+        said = await _with_folders(said, view, folders)
 
     async def pictures(digests: Sequence[str]) -> list[dict[str, Any]]:
         return await _pictures(backend, workspace_id, digests)
@@ -292,13 +293,13 @@ async def ask(
             tools,
             server,
             pictures,
-            prepared,
+            preparers,
         ),
     )
 
 
 async def _with_folders(
-    said: list[tutoring.Said], looking: code_tutor.Looking, mounted: list[mounts.Mount]
+    said: list[tutoring.Said], view: code_tutor.TutorView, folders: list[mounts.Mount]
 ) -> list[tutoring.Said]:
     """The prompt, with the tutor's other folders: what they are for
     (`mounts.FOLDERS_SYSTEM`) after the system prompts, and what is in them
@@ -311,13 +312,13 @@ async def _with_folders(
     on screen."""
     systems = [one for one in said if one.role == "system"]
     rest = [one for one in said if one.role != "system"]
-    asked = rest[-1]
-    listed = await mounts.listing(looking, mounted)
+    question = rest[-1]
+    folder_listing = await mounts.listing(view, folders)
     return [
         *systems,
         tutoring.Said(role="system", text=mounts.FOLDERS_SYSTEM),
         *rest[:-1],
-        dataclass_replace(asked, text=f"{asked.text}\n\n{listed}"),
+        dataclass_replace(question, text=f"{question.text}\n\n{folder_listing}"),
     ]
 
 

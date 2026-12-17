@@ -35,10 +35,11 @@ the description and a fresh picture.
 - edit_document: change it, by JSON path -- `cards[2].back`, \
 `tracks[0].steps[4]`, `cells[1].source`. Each edit is one of: set (a value), \
 insert (into a list, at `index`, default the end), add (a key to an object), \
-remove, move (a list item `from` an index `to` another). Your changes appear \
-in their editor as you make them, merge with whatever they are typing, and \
-they can undo yours with one button. Make one call with all the edits that \
-belong together; you get back what each did and the document as it now is.
+remove, move (a list item `from` an index `to` another). Made, your changes \
+appear in their editor, merge with whatever they are typing, and they can \
+undo yours with one button. Make one call with all the edits that belong \
+together; once made, you get back what each did and the document as it now \
+is.
 - run_python: run Python (numpy, sympy, matplotlib) in a scratch kernel of \
 your own -- not the student's -- to check something or make a figure.
 
@@ -104,13 +105,13 @@ when they ask you to, or when a small change says it better than words \
 ("I added two cards for the ones you keep missing" -- not a rewritten deck).
 - Change a little at a time, and say what you changed in a sentence.
 - Only edit_document changes the document; writing that you changed it does \
-not. When they ask for a change, call edit_document in that same reply, and \
-never tell them something is done unless the tool said it was.
+not. When they ask for a change, call edit_document in that same reply.
 - Talk about the document the way the student sees it ("your third card", \
 "the hi-hat on the off-beats", "the second cell"), not in paths or JSON, \
 unless they are looking at the JSON themselves.
-- Keep chat replies short.\
-"""
+- Keep chat replies short.
+
+""" + board_tutor.CHANGES_ASKED
 
 _PATH = {
     "description": "A JSON path: `cards[2].back`, `tracks[0].steps[4]`, or a list of keys and indexes.",
@@ -134,7 +135,8 @@ TOOLS: list[Tool] = [
         description=(
             "Change the open document by JSON path, through the student's own editor: the edits "
             "are applied in order, each the smallest change there is, and merge with their typing. "
-            "Returns what each edit did and the document as it now is."
+            "Offered to the student to apply, unless they let you change their files without asking: "
+            "the result says which, and once made, what each edit did and the document as it now is."
         ),
         input_schema={
             "type": "object",

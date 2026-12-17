@@ -26,6 +26,15 @@ class Attaching(BaseModel):
     """Named individually rather than "the last few", because what matters is
     what the person was looking at, and only they know that."""
 
+    path: str | None = Field(default=None, max_length=1_000)
+    """The file's path as the person sees it, to name it by. A label only:
+    the tutor's reads find files by path themselves, at the snapshot."""
+
+    seen: str | None = Field(default=None, max_length=500)
+    """What the file's editor shows of it, in a few words: the lines in view,
+    where the cursor is, what is selected. Given by the editor, so the tutor
+    knows where the person is looking without a picture."""
+
 
 class BoardShown(BaseModel):
     """A whiteboard the person had open when they asked, as the tutor is to

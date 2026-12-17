@@ -35,6 +35,7 @@
   import PanelHeading from "../workspace/shell/PanelHeading.svelte";
   import TextSizeSlider from "../workspace/shell/TextSizeSlider.svelte";
   import AttachedFiles from "./AttachedFiles.svelte";
+  import ConsentToggle from "./ConsentToggle.svelte";
   import ToolPart from "./ToolPart.svelte";
   import ThinkingSlider from "./ThinkingSlider.svelte";
   import type { Conversation } from "./conversation.svelte";
@@ -117,6 +118,7 @@
 >
   <PanelHeading label="Assistant" icon={MessagesSquare}>
     {#snippet controls()}
+      <ConsentToggle />
       <TextSizeSlider size={textSize} label="Assistant text size" />
     {/snippet}
   </PanelHeading>

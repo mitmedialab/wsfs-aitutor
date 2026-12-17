@@ -7,15 +7,20 @@
  *      file of this run's own, which their tree shows
  *   2. a student opens the course's files: they read them, and the server
  *      refuses them a write
- *   3. the student opens their tutor's notes in a second tab, empty, then
- *      asks in their work a question only the course README answers, and
- *      asks the tutor to keep a note. The answer has it, the tutor writes in
- *      /tutor or /memory, and the notes tab shows the file appear without a
- *      reload. The server refuses the student a write there too.
+ *   3. the student opens their tutor's notes (/tutor) and what tutors
+ *      remember (/memory) in two more tabs, both empty, then asks in their
+ *      work a question only the course README answers, and asks the tutor to
+ *      keep track of their progress. The answer has it, the tutor writes a
+ *      progress.md in /tutor or /memory, and that tab shows it appear
+ *      without a reload. The server refuses the student a write there too.
  *   4. asked to check its claim, the tutor writes a Python file in /tutor
  *      that imports the student's file, and runs it with run_file. What it
  *      printed is right, and the student's file is unchanged.
- *   5. the Files menu leads from the work to the tutor's notes
+ *   5. asked to bring its progress file up to date and say how it has
+ *      changed, it edits the file in place and reads its history
+ *      (file_history): one file, more than one version.
+ *   6. the Files menu leads from the work to the tutor's notes, each entry
+ *      named by the folder the tutor knows it as
  *
  * Needs the stack up and a real model key in the backend. Answers vary, so
  * the checks are on what the answers show and the files hold, not wording.
@@ -167,19 +172,22 @@ try {
   await theirCourse.page.close();
 
   // ── 3 ───────────────────────────────────────────────────────────────────
-  console.log("\nthe tutor reads the course's files and keeps a note the student watches appear");
+  console.log("\nthe tutor reads the course's files and keeps progress notes the student watches appear");
   const work = await visit(students, STUDENT, `/app/?activity=${ACTIVITY}`);
   work.page.on("pageerror", (error) => errors.push(`work: ${error.message}`));
   check((await created(work.page, work.seen, `${MODULE}.py`, { content: GRADES })).status === 200, `${MODULE}.py made`);
   const notes = await visit(students, STUDENT, `/app/?activity=${ACTIVITY}&files=tutor`);
   notes.page.on("pageerror", (error) => errors.push(`notes: ${error.message}`));
   check((await files(notes.page)).length === 0, "the tutor's notes start empty");
+  const memory = await visit(students, STUDENT, `/app/?activity=${ACTIVITY}&files=memory`);
+  memory.page.on("pageerror", (error) => errors.push(`memory: ${error.message}`));
+  check((await files(memory.page)).length === 0, "and so does what tutors remember");
   await work.page.bringToFront();
 
   const told = await ask(
     work.page,
     `What is our course mascot called? And in ${MODULE}.py, why would average([]) crash? ` +
-      "Please keep a short note about this for next time.",
+      "Please keep track of my progress for next time.",
   );
   check(told.includes(MASCOT), `the answer names the mascot only the course README names (${MASCOT})`, told.slice(0, 200));
   check(/zero|empty|len/i.test(told), "and says why average([]) crashes");
@@ -188,20 +196,22 @@ try {
     .locator('[data-region="tool-write"]')
     .evaluateAll((all) => all.map((one) => `${one.getAttribute("data-tool")}: ${one.textContent?.trim()}`));
   check(wrote.length > 0, "the answer shows the tutor writing its notes", JSON.stringify(wrote));
+  const progressIn = async (tab) => (await files(tab.page)).includes("progress.md");
   check(
-    await until(notes.page, async () => (await files(notes.page)).length > 0, 30_000),
-    "the notes tab shows the note appear, without a reload",
-    JSON.stringify(await files(notes.page)),
+    await until(work.page, async () => (await progressIn(notes)) || (await progressIn(memory)), 30_000),
+    "a progress.md appears in /tutor or /memory, without a reload",
+    JSON.stringify({ tutor: await files(notes.page), memory: await files(memory.page) }),
   );
-  const noted = (await files(notes.page)).find((name) => name.endsWith(".md"));
-  if (noted) {
-    await openFile(notes.page, noted);
+  const kept = (await progressIn(notes)) ? notes : memory;
+  console.log(`  it is in ${kept === notes ? "/tutor" : "/memory"}`);
+  if (await progressIn(kept)) {
+    await openFile(kept.page, "progress.md");
     check(
-      await until(notes.page, async () => /average|empty|zero|len/i.test(await editorText(notes.page)), 20_000),
-      `${noted} says what the tutor saw`,
-      (await editorText(notes.page)).slice(0, 200),
+      await until(kept.page, async () => /average|empty|zero|len/i.test(await editorText(kept.page)), 20_000),
+      "progress.md says what the tutor saw",
+      (await editorText(kept.page)).slice(0, 200),
     );
-    check((await editorText(notes.page)).includes(today), `and is dated today (${today})`);
+    check((await editorText(kept.page)).includes(today), `and is dated today (${today})`);
   }
   const notMine = await created(notes.page, notes.seen, "mine.md", { content: "x" });
   check(notMine.status === 409, "the server refuses the student a write in their tutor's notes", String(notMine.status));
@@ -227,10 +237,31 @@ try {
   );
 
   // ── 5 ───────────────────────────────────────────────────────────────────
+  console.log("\nthe tutor brings its progress file up to date, and reads its history");
+  const progressPath = kept === notes ? "/tutor/progress.md" : "/memory/progress.md";
+  const history = await ask(
+    work.page,
+    `Please bring ${progressPath} up to date: add that I ran a check of average today. Edit it in place, ` +
+      "don't make a new file. Then look at its history and tell me how many versions it has now.",
+  );
+  const historyRead = work.page.locator('[data-tool="file_history"]');
+  check((await historyRead.count()) > 0, "the answer shows it reading the file's history", history.slice(0, 200));
+  check(
+    (await files(kept.page)).filter((name) => /progress/i.test(name)).length === 1,
+    "and there is still one progress file",
+    JSON.stringify(await files(kept.page)),
+  );
+  check(/\b(2|two|3|three)\b/i.test(history), "it counts more than one version", history.slice(0, 300));
+
+  // ── 6 ───────────────────────────────────────────────────────────────────
   console.log("\nthe Files menu leads to the tutor's notes");
   await work.page.getByRole("button", { name: "Files that go with this activity" }).click();
   const link = work.page.locator('[data-region="files-menu"] a', { hasText: "Your tutor's notes" });
   check((await link.getAttribute("href"))?.includes("files=tutor"), "it links to the tutor's notes");
+  check(
+    (await link.locator('[data-region="files-folder"]').textContent()) === "/tutor",
+    "named by the folder the tutor knows it as, /tutor",
+  );
   await Promise.all([work.page.waitForURL(/files=tutor/, { timeout: 30_000 }), link.click()]);
   check(
     await until(work.page, async () => (await files(work.page)).includes("check.py"), 60_000),

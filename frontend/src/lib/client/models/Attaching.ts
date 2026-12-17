@@ -8,5 +8,7 @@
 export type Attaching = {
     entry: string;
     executions?: Array<string>;
+    path?: (string | null);
+    seen?: (string | null);
 };
 

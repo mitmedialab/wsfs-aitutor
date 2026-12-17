@@ -8,6 +8,7 @@ request carried the result in that provider's own form.
 """
 
 import asyncio
+import json
 from datetime import datetime, timezone
 from types import ModuleType
 from typing import Any, Callable
@@ -228,3 +229,35 @@ async def test_a_preparation_that_fails_answers_the_call_as_failed(monkeypatch):
     assert answer["ok"] is False
     assert "no forecast" in answer["text"]
     assert finished.failure is None
+
+
+async def test_a_browser_result_is_finished_on_the_server_before_the_model_hears_it(monkeypatch):
+    async def finish(result: dict[str, Any]) -> dict[str, Any]:
+        return {**result, "text": result["text"] + " (kept)", "data": {"kept": ["a"]}}
+
+    async def preparing(given: dict[str, Any]) -> dict[str, Any]:
+        return {"input": given, "finish": finish}
+
+    finished, events, vendor = await _prepared_run(
+        monkeypatch, preparing, {"ok": True, "text": "sunny", "data": {"written": {"a": "big"}}}
+    )
+
+    [answer] = [event for event in events if event["type"] == "tool_result"]
+    assert (answer["text"], answer["data"]) == ("sunny (kept)", {"kept": ["a"]})
+    [tool] = [part for part in finished.parts or [] if part["type"] == "tool"]
+    assert tool["result"]["data"] == {"kept": ["a"]}
+    assert "sunny (kept)" in json.dumps(vendor.last)
+
+
+async def test_a_finish_that_fails_still_tells_the_model_what_the_browser_said(monkeypatch):
+    async def finish(result: dict[str, Any]) -> dict[str, Any]:
+        raise RuntimeError("disk full")
+
+    async def preparing(given: dict[str, Any]) -> dict[str, Any]:
+        return {"input": given, "finish": finish}
+
+    _, events, _ = await _prepared_run(monkeypatch, preparing, {"ok": True, "text": "sunny"})
+
+    [answer] = [event for event in events if event["type"] == "tool_result"]
+    assert answer["ok"] is True
+    assert answer["text"] == "sunny\n(Its results could not all be kept: disk full.)"

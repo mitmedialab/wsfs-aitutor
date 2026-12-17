@@ -661,6 +661,10 @@ export interface components {
             entry: string;
             /** Executions */
             executions?: string[];
+            /** Path */
+            path?: string | null;
+            /** Seen */
+            seen?: string | null;
         };
         /**
          * BinaryBody

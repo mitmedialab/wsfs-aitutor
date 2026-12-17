@@ -47,6 +47,18 @@ export const carriedOut = async (name: string, input: Record<string, unknown>, r
   };
 };
 
+/** A tool call carried out for a student who lets the tutor change their files without asking. */
+export const carriedOutWithConsent = async (name: string, input: Record<string, unknown>) => {
+  const { applied } = hands();
+  const answer = await carryOutOnCode(code.current, name, input, true);
+  return {
+    ok: answer.ok,
+    said: answer.text.split(/:\s/)[0],
+    data: answer.data ?? null,
+    applied,
+  };
+};
+
 /** A tool call with no workspace's hands registered. */
 export const carriedOutWithNothingOpen = () => carryOut("propose_edit", { path: "main.py", find: "a", replace: "b" });
 

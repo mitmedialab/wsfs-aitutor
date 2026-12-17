@@ -7,18 +7,20 @@ prompt's start from its cache.
 
 The tools are carried out in two places:
 
-  SERVER   list_files, read_file, search_files, read_run_output -- reads,
-           done here against the workspace as it stood when the question was
-           asked (`Looking`). Each one checks first that the asking person may
-           still read the workspace, by the same rule the routes use.
+  SERVER   list_files, read_file, search_files, file_history, read_run_output
+           -- reads, done here against the files as they stood when the
+           question was asked (`TutorView`). Each one checks first that the
+           asking person may still read the workspace, by the same rule the
+           routes use.
   BROWSER  show_lines, propose_edit, create_file -- the student's screen. The
            call goes to the browser in the answer stream, like the board's
            tools; see `frontend/src/lib/tutor/code.svelte.ts`.
 
-THE STUDENT STAYS IN CHARGE OF THEIR CODE. No tool here changes a file.
-`propose_edit` and `create_file` put a card in the chat, answer "proposed" at
-once, and only the student's click applies them -- as one step that Ctrl-Z
-takes back. A tool that edits without that click is deliberately absent.
+THE STUDENT'S FILES ARE THEIRS TO WRITE. No tool here changes one.
+`propose_edit` and `create_file` put a card in the chat, answer at once, and
+only the student's click applies them -- as one step that Ctrl-Z takes back
+-- unless the student has let the tutor apply its changes itself. The tutor
+writes only its own folders (`mounts.py`).
 """
 
 from __future__ import annotations
@@ -52,12 +54,17 @@ from wsfs.service import Workspaces
 from . import tutor as tutoring
 
 WORKSPACE_SYSTEM = """\
-YOU CAN LOOK AROUND THE STUDENT'S WORKSPACE, with tools. The files sent with \
-the question are the ones on their screen; everything else is a read away.
-- list_files: every file, with its size.
+YOU CAN LOOK AROUND THE STUDENT'S WORKSPACE, with tools. Each question names \
+the files on their screen and what their editor shows of each -- the lines in \
+view, the cursor, a selection -- but not what is in them: read what you need. \
+Their files are named as they see them: `main.py`, `src/util.py`.
+- list_files: every file, with its size; or the files in one folder.
 - read_file: a file's lines, numbered. The number and the tab after it are not \
-part of the file. Read part of a long file with start_line and end_line.
+part of the file. Read part of a long file with start_line and end_line, and \
+an earlier version with `version`.
 - search_files: find text, or a regular expression, in every text file.
+- file_history: a file's saved versions, newest first (numbered from 1, the \
+oldest): when, by whom, how big.
 - read_run_output: what their latest runs of a file printed, and whether they \
 raised.
 These see the files as they were when the student asked.
@@ -67,21 +74,23 @@ On their screen:
 of quoting it.
 - propose_edit: offer one small change -- the exact text to replace, copied \
 from the file with its indentation, and what to put there instead. The student \
-sees it as a card with the change and an Apply button. Nothing changes unless \
-they press it, and you are not told whether they did: read the file again if it \
-matters.
+sees it as a card with the change and an Apply button. Their files are theirs \
+to change: nothing changes unless they press it (or have let you apply your \
+changes yourself, and the result says so), and you are not told whether they \
+did -- read the file again if it matters.
 - create_file: offer a new file, the same way.
 
 How to use them:
-- Look before you guess. When the answer depends on a file you have not been \
-shown, or on what the program printed, read it.
+- Look before you guess. When the answer depends on what is in a file, or on \
+what the program printed, read it -- start where their editor is.
 - Point rather than paste: show_lines and a sentence beat copying their code \
 back to them.
 - Offer an edit only when they ask you for code, or are stuck after trying. \
 Keep it to the few lines that matter and say in a sentence what it changes and \
 why. Never rewrite a whole file or hand over a whole solution: the work is \
 theirs.
-- Never say you changed a file. You cannot; you can only offer.\
+- Never say you changed one of their files unless the result said it was \
+applied.\
 """
 """What a tutor with these tools is told about them. Said with every question
 that offers them, after the system prompts the question already carries."""
@@ -95,17 +104,24 @@ TOOLS: list[Tool] = [
     Tool(
         name="list_files",
         description=(
-            "List every file in the student's workspace, with its size and whether it is text, "
-            "as the workspace was when the student asked."
+            "List every file in the student's workspace and your other folders, with its size and "
+            "whether it is text, as they were when the student asked. With a path, only the files "
+            "in that folder: `src`, `/course/skills`, `/activities/week-2`."
         ),
-        input_schema={"type": "object", "properties": {}},
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "A folder to list. Default: everything."},
+            },
+        },
     ),
     Tool(
         name="read_file",
         description=(
-            "Read a text file in the student's workspace, as it was when they asked. Each line comes "
-            "numbered: the number and a tab, then the line. Long files come a part at a time; ask for "
-            "more with start_line and end_line."
+            "Read a text file in the student's workspace or your other folders, as it was when they "
+            "asked. Each line comes numbered: the number and a tab, then the line. Long files come "
+            "a part at a time; ask for more with start_line and end_line. With `version`, an earlier "
+            "version, numbered as file_history lists them."
         ),
         input_schema={
             "type": "object",
@@ -113,6 +129,10 @@ TOOLS: list[Tool] = [
                 "path": _PATH,
                 "start_line": {"type": "integer", "description": "The first line to read, from 1. Default 1."},
                 "end_line": {"type": "integer", "description": "The last line to read. Default: as many as fit."},
+                "version": {
+                    "type": "integer",
+                    "description": "A version number from file_history. Default: the version the question sees.",
+                },
             },
             "required": ["path"],
         },
@@ -120,8 +140,10 @@ TOOLS: list[Tool] = [
     Tool(
         name="search_files",
         description=(
-            "Search every text file in the student's workspace for a piece of text, or a regular "
-            "expression. Answers path:line: text for each line that matches."
+            "Search every text file in the student's workspace and your other folders for a piece "
+            "of text, or a regular expression. Answers path:line: text for each line that matches. "
+            "Another activity's files are searched only when path_glob names it "
+            "(`/activities/week-2/*`)."
         ),
         input_schema={
             "type": "object",
@@ -135,6 +157,26 @@ TOOLS: list[Tool] = [
                 },
             },
             "required": ["pattern"],
+        },
+    ),
+    Tool(
+        name="file_history",
+        description=(
+            "A file's saved versions, newest first: each one's number, when it was saved, who saved "
+            "it, and its size. Works for the student's files and your folders alike, so it shows how "
+            "their work -- or your own progress notes -- changed over time. Read one with "
+            "read_file(path, version=N)."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": _PATH,
+                "before_version": {
+                    "type": "integer",
+                    "description": "List only versions older than this one, to page back. Default: from the newest.",
+                },
+            },
+            "required": ["path"],
         },
     ),
     Tool(
@@ -171,10 +213,11 @@ TOOLS: list[Tool] = [
         name="propose_edit",
         description=(
             "Offer the student one small change to a text file. They see the change as a card with "
-            "Apply and Dismiss buttons, and nothing changes unless they press Apply. `find` is the "
-            "exact text to replace, copied from the file without line numbers and with its "
-            "indentation, and must be in the file exactly once: include a neighbouring line if it "
-            "is not unique. Answers at once, before they choose."
+            "Apply and Dismiss buttons, and nothing changes unless they press Apply (or have let "
+            "you apply changes yourself: the result says which). `find` is the exact text to "
+            "replace, copied from the file without line numbers and with its indentation, and must "
+            "be in the file exactly once: include a neighbouring line if it is not unique. Answers "
+            "at once, before they choose."
         ),
         input_schema={
             "type": "object",
@@ -191,7 +234,8 @@ TOOLS: list[Tool] = [
         name="create_file",
         description=(
             "Offer the student a new file. They see it as a card with Create and Dismiss buttons, "
-            "and nothing is made unless they press Create. Answers at once, before they choose."
+            "and nothing is made unless they press Create (or have let you apply changes yourself: "
+            "the result says which). Answers at once, before they choose."
         ),
         input_schema={
             "type": "object",
@@ -206,7 +250,7 @@ TOOLS: list[Tool] = [
 ]
 """Every workspace tool, in the order the model is given them."""
 
-SERVER_TOOLS = ("list_files", "read_file", "search_files", "read_run_output")
+SERVER_TOOLS = ("list_files", "read_file", "search_files", "file_history", "read_run_output")
 """The ones carried out here; the rest go to the browser."""
 
 
@@ -238,12 +282,16 @@ MOST_OUTPUT_SHOWN = 6_000
 MOST_LISTED = 300
 """How many paths one `list_files` answers with at most."""
 
+MOST_VERSIONS_LISTED = 20
+"""How many versions one `file_history` answers with at most."""
+
 
 ServerTool = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
-class Mounted(Protocol):
-    """One of the tutor's other folders, as `Looking` reads it (`mounts.Mount`)."""
+class Folder(Protocol):
+    """One of the tutor's other folders, as `TutorView` reads it
+    (`mounts.Mount`)."""
 
     @property
     def at(self) -> str: ...
@@ -251,6 +299,16 @@ class Mounted(Protocol):
     def workspace(self) -> UUID | None: ...
     @property
     def about(self) -> str: ...
+    @property
+    def lazy(self) -> bool:
+        """Read only when a tool asks for a path in it: another activity's
+        folders, which most questions never need."""
+        ...
+
+
+AuthorLabel = Callable[[UUID | None, UUID], Awaitable[str]]
+"""Who saved a version, in words for the model: given the workspace (None for
+the student's own) and the user id the version was saved under."""
 
 
 # -- what the tutor can see -------------------------------------------------------------
@@ -277,11 +335,23 @@ class _File:
 
 
 @dataclass(frozen=True)
-class _Seen:
+class _FileSet:
     files: dict[str, _File]
     as_of: str
     """How the reads describe what they read, e.g. "as it was when the student
     asked"."""
+
+
+@dataclass(frozen=True)
+class _Version:
+    """One saved version of a file, numbered from its first."""
+
+    number: int
+    content_version: UUID
+    saved_at: datetime
+    user_id: UUID
+    size: int
+    kind: Literal["text", "binary"]
 
 
 def _ok(text: str, **data: Any) -> dict[str, Any]:
@@ -292,9 +362,17 @@ def _refused(text: str) -> dict[str, Any]:
     return {"ok": False, "text": text, "images": [], "data": None}
 
 
+async def _default_author(workspace: UUID | None, user_id: UUID) -> str:
+    return "someone"
+
+
 @dataclass
-class Looking:
-    """One question's view of its workspace: what the read tools read.
+class TutorView:
+    """One question's view of the files: what the read tools read.
+
+    The student's workspace is at the top, named as they see their files
+    (`main.py`). Beside it are the tutor's other folders, at paths that start
+    with a slash (`/course/README.md`; see `mounts.py`).
 
     BUILT PER QUESTION, in `routes.py`, and handed to the tool loop as
     closures (`server_tools`), because a tool call carries only its input and
@@ -306,11 +384,13 @@ class Looking:
     Drafts are only ever the asker's own: content kept aside is looked up by
     the asking person's id as well as the workspace's. A question without
     such a snapshot reads the workspace as it is now, accepted versions only,
-    and every answer says which of the two it read.
+    and every answer says which of the two it read. The other folders are
+    always read as they are now.
 
-    WHAT IS READ IS KEPT for the rest of the answer: the tree once, each
+    WHAT IS READ IS KEPT for the rest of the answer: each tree once, each
     file's text the first time it is asked for. The snapshot does not
-    change, and an answer is a minute at most.
+    change, and an answer is a minute at most. A folder the tutor writes is
+    read afresh after (`reload`).
     """
 
     backend: Backend
@@ -321,15 +401,20 @@ class Looking:
     """The routes' own rule for who may read a workspace
     (`authorize_workspace_access`): raises when the person may not. Asked
     before every read, since an answer outlives the request that asked."""
-    asked: datetime | None = None
-    """When the question was asked, for saying how long before it a run was."""
-    mounted: Sequence[Mounted] = ()
+    asked_at: datetime | None = None
+    """When the question was asked, for saying how long before it a run or a
+    version was."""
+    folders: Sequence[Folder] = ()
     """The tutor's other folders, beside the student's workspace: each
     path they are at (`/course`), the workspace there (None for one nobody
     has made yet, which reads as empty), and what it is. See `mounts.py`."""
+    author_label: AuthorLabel = _default_author
+    """Who saved a version, for `file_history` (`mounts.author_label`)."""
 
-    _seen: _Seen | None = field(default=None, init=False, repr=False)
-    _elsewhere: dict[str, _File] | None = field(default=None, init=False, repr=False)
+    _student_files: _FileSet | None = field(default=None, init=False, repr=False)
+    _folder_files: dict[str, _File] | None = field(default=None, init=False, repr=False)
+    _opened: set[str] = field(default_factory=set, init=False, repr=False)
+    """The lazy folders a tool has asked into, by where they are."""
     _texts: dict[str, str | None] = field(default_factory=dict, init=False, repr=False)
 
     async def _allowed(self) -> bool:
@@ -339,50 +424,68 @@ class Looking:
             return False
         return True
 
-    async def own(self) -> _Seen:
+    async def student_files(self) -> _FileSet:
         """The student's workspace's files as this question sees them. See
         the class."""
-        if self._seen is None:
+        if self._student_files is None:
             async with self.backend.database.session() as session:
-                self._seen = await _from_snapshot(
+                self._student_files = await _files_at_snapshot(
                     session, self.backend.schema, self.workspace_id, self.user_id, self.snapshot
-                ) or await _live(session, self.backend.schema, self.workspace_id, self.snapshot)
-        return self._seen
+                ) or await _current_files(session, self.backend.schema, self.workspace_id, self.snapshot)
+        return self._student_files
 
-    async def elsewhere(self) -> dict[str, _File]:
+    async def folder_files(self) -> dict[str, _File]:
         """The files in the tutor's other folders, as they are now, by their
-        whole path (`/course/README.md`)."""
-        if self._elsewhere is None:
-            found: dict[str, _File] = {}
+        whole path (`/course/README.md`): every folder that isn't lazy, and
+        the lazy ones a tool has asked into (`open`)."""
+        if self._folder_files is None:
+            files: dict[str, _File] = {}
             async with self.backend.database.session() as session:
-                for mount in self.mounted:
-                    if mount.workspace is None:
+                for folder in self.folders:
+                    if folder.workspace is None or (folder.lazy and folder.at not in self._opened):
                         continue
-                    live = await _live(session, self.backend.schema, mount.workspace, None)
-                    for path, file in live.files.items():
-                        whole = f"{mount.at}/{path}"
-                        found[whole] = replace(file, path=whole, workspace=mount.workspace)
-            self._elsewhere = found
-        return self._elsewhere
+                    current = await _current_files(session, self.backend.schema, folder.workspace, None)
+                    for path, file in current.files.items():
+                        whole = f"{folder.at}/{path}"
+                        files[whole] = replace(file, path=whole, workspace=folder.workspace)
+            self._folder_files = files
+        return self._folder_files
+
+    def open(self, path: str) -> None:
+        """Read the lazy folders `path` is in, or holds, from now on:
+        `/activities/week-2/work/main.py` opens `/activities/week-2/work`, and
+        `/activities/week-2` opens all three of that activity's."""
+        wanted = "/" + path.strip().strip("/")
+        newly = {
+            folder.at
+            for folder in self.folders
+            if folder.lazy
+            and folder.at not in self._opened
+            and (wanted == folder.at or wanted.startswith(folder.at + "/") or folder.at.startswith(wanted + "/"))
+            and wanted != "/" + folder.at.strip("/").split("/")[0]
+        }
+        if newly:
+            self._opened |= newly
+            self._folder_files = None
 
     @property
-    def mounts(self) -> list[str]:
-        """Where the other folders are: `/course`, `/tutor`, ..."""
-        return [mount.at for mount in self.mounted]
+    def roots(self) -> list[str]:
+        """The top of each other folder: `/course`, `/tutor`, `/activities`."""
+        return sorted({"/" + folder.at.strip("/").split("/")[0] for folder in self.folders})
 
-    def forget(self, at: str) -> None:
+    def reload(self, at: str) -> None:
         """Read the folder at `at` afresh next time: the tutor just wrote it."""
-        self._elsewhere = None
+        self._folder_files = None
         for path in [path for path in self._texts if path.startswith(at + "/")]:
             del self._texts[path]
 
-    async def seen(self) -> _Seen:
+    async def all_files(self) -> _FileSet:
         """Every file this question can read: the student's, then the other
         folders'."""
-        own = await self.own()
-        if not self.mounted:
-            return own
-        return _Seen(files={**own.files, **await self.elsewhere()}, as_of=own.as_of)
+        student = await self.student_files()
+        if not self.folders:
+            return student
+        return _FileSet(files={**student.files, **await self.folder_files()}, as_of=student.as_of)
 
     async def text(self, file: _File) -> str | None:
         """A text file's contents, or None for anything else."""
@@ -390,101 +493,160 @@ class Looking:
             self._texts[file.path] = await self._read(file)
         return self._texts[file.path]
 
-    async def _read(self, file: _File) -> str | None:
+    async def _read(self, file: _File, content_version: UUID | None = None) -> str | None:
         if file.content is None or file.content.kind != "text":
             return None
-        if file.content_version is None:
+        version = content_version or file.content_version
+        if version is None:
             return ""
         async with self.backend.database.session() as session:
             [one] = await reconstruct.reconstructed(
                 session,
                 self.backend.schema.text,
                 file.workspace or self.workspace_id,
-                [Versions(id=file.entry, content_version=file.content_version)],
+                [Versions(id=file.entry, content_version=version)],
             )
         return one.content.content if isinstance(one.content, TextBody) else None
 
+    async def _resolved(self, path: Any) -> tuple[_FileSet, _File | str]:
+        """Every file, and the one a model's path names or why there is none
+        -- having opened the lazy folder it is in."""
+        self.open(str(path or ""))
+        files = await self.all_files()
+        return files, _resolve(files, path, self.roots)
+
     # -- the tools --------------------------------------------------------------------
 
-    async def list_files(self, _: dict[str, Any]) -> dict[str, Any]:
+    async def list_files(self, given: dict[str, Any]) -> dict[str, Any]:
         """`list_files`: every path, with its kind and size -- the student's
-        workspace, then each of the tutor's other folders."""
+        workspace, then each of the tutor's other folders. With a path, the
+        files in that folder only."""
         if not await self._allowed():
             return _refused(NOT_ALLOWED)
-        seen = await self.own()
-        paths = sorted(seen.files)
-        lines = [_described(seen.files[path]) for path in paths[:MOST_LISTED]]
+        folder = str(given.get("path") or "").strip()
+        if folder and folder.strip("/.") != "":
+            return await self._listed_folder(folder)
+        student = await self.student_files()
+        paths = sorted(student.files)
+        lines = [_listing_line(student.files[path]) for path in paths[:MOST_LISTED]]
         more = f"\n…and {len(paths) - MOST_LISTED} more." if len(paths) > MOST_LISTED else ""
-        said = (
-            f"The workspace has no files, {seen.as_of}."
+        answer = (
+            f"The workspace has no files, {student.as_of}."
             if not paths
-            else f"The workspace {seen.as_of}: {len(paths)} file{'s' if len(paths) != 1 else ''}.\n"
-            + "\n".join(lines)
-            + more
+            else f"The workspace {student.as_of}: {_count(len(paths), 'file')}.\n" + "\n".join(lines) + more
         )
-        if self.mounted:
-            elsewhere = await self.elsewhere()
-            for mount in self.mounted:
-                inside = sorted(path for path in elsewhere if path.startswith(mount.at + "/"))
-                said += f"\n\n{mount.at} -- {mount.about}: " + (
-                    f"{len(inside)} file{'s' if len(inside) != 1 else ''}.\n"
-                    + "\n".join(_described(elsewhere[path]) for path in inside[:MOST_LISTED])
+        if self.folders:
+            folder_files = await self.folder_files()
+            for one in self.folders:
+                if one.lazy:
+                    continue
+                inside = sorted(path for path in folder_files if path.startswith(one.at + "/"))
+                answer += f"\n\n{one.at} -- {one.about}: " + (
+                    f"{_count(len(inside), 'file')}.\n"
+                    + "\n".join(_listing_line(folder_files[path]) for path in inside[:MOST_LISTED])
                     if inside
                     else "empty."
                 )
-        return _ok(said)
+            lazy = [one for one in self.folders if one.lazy]
+            if lazy:
+                answer += (
+                    f"\n\n/activities -- the student's other activities in this course: "
+                    f"{_count(len(lazy), 'folder')}, read when you ask for one (list_files with its path)."
+                )
+        return _ok(answer)
+
+    async def _listed_folder(self, asked: str) -> dict[str, Any]:
+        """The files under one folder, or the folders under a lazy one's
+        parent (`/activities`)."""
+        wanted = unicodedata.normalize("NFC", asked).strip()
+        while wanted.startswith("./"):
+            wanted = wanted[2:]
+        top = "/" + wanted.strip("/").split("/")[0]
+        in_folder = wanted.startswith("/") and top in self.roots
+        wanted = ("/" if in_folder else "") + wanted.strip("/")
+        self.open(wanted)
+        files = await self.all_files()
+        inside = sorted(path for path in files.files if path.startswith(wanted + "/"))
+        lazy_here = [one for one in self.folders if one.lazy and one.at.startswith(wanted + "/")]
+        if not inside and not lazy_here:
+            if wanted in files.files:
+                return _refused(f"{wanted} is a file, not a folder. Read it with read_file.")
+            return _refused(f"There is no folder {wanted}.")
+        lines = [_listing_line(files.files[path]) for path in inside[:MOST_LISTED]]
+        if lazy_here and not inside:
+            lines = [f"{one.at}  -- {one.about}" for one in lazy_here]
+            return _ok(f"{wanted}: {_count(len(lazy_here), 'folder')}.\n" + "\n".join(lines))
+        more = f"\n…and {len(inside) - MOST_LISTED} more." if len(inside) > MOST_LISTED else ""
+        return _ok(f"{wanted}, {files.as_of}: {_count(len(inside), 'file')}.\n" + "\n".join(lines) + more)
 
     async def read_file(self, given: dict[str, Any]) -> dict[str, Any]:
         """`read_file`: numbered lines, a part at a time."""
         if not await self._allowed():
             return _refused(NOT_ALLOWED)
-        seen = await self.seen()
-        found = _find(seen, given.get("path"), self.mounts)
-        if isinstance(found, str):
-            return _refused(found)
-        if found.content is None:
-            return _refused(f"{found.path}'s contents could not be recovered.")
-        if found.content.kind != "text":
-            return _refused(
-                f"{found.path} is not text ({found.content.mime}, {found.content.size:,} bytes),"
-                " so it cannot be read as lines."
-            )
-        if found.content.size > MOST_BYTES_READ:
-            return _refused(
-                f"{found.path} is too large to read ({found.content.size:,} bytes). Use"
-                " search_files to find the lines you need in it."
-            )
-        body = await self.text(found)
+        files, file = await self._resolved(given.get("path"))
+        if isinstance(file, str):
+            return _refused(file)
+        if file.content is None:
+            return _refused(f"{file.path}'s contents could not be recovered.")
+        as_of = files.as_of
+        body: str | None
+        if given.get("version") is not None:
+            versions = await self._versions(file)
+            number = _as_int(given.get("version"), 0)
+            version = next((one for one in versions if one.number == number), None)
+            if version is None:
+                return _refused(
+                    f"{file.path} has no version {given.get('version')}; "
+                    + (f"its versions are 1 to {len(versions)}." if versions else "it has no saved versions.")
+                )
+            if version.kind != "text":
+                return _refused(f"Version {number} of {file.path} is not text, so it cannot be read as lines.")
+            if version.size > MOST_BYTES_READ:
+                return _refused(f"Version {number} of {file.path} is too large to read ({version.size:,} bytes).")
+            body = await self._read(file, version.content_version)
+            as_of = f"version {number} of {len(versions)}, saved {_time_before_question(version.saved_at, self.asked_at)}"
+        else:
+            if file.content.kind != "text":
+                return _refused(
+                    f"{file.path} is not text ({file.content.mime}, {file.content.size:,} bytes),"
+                    " so it cannot be read as lines."
+                )
+            if file.content.size > MOST_BYTES_READ:
+                return _refused(
+                    f"{file.path} is too large to read ({file.content.size:,} bytes). Use"
+                    " search_files to find the lines you need in it."
+                )
+            body = await self.text(file)
         if body is None:
-            return _refused(f"{found.path}'s contents could not be recovered.")
+            return _refused(f"{file.path}'s contents could not be recovered.")
         lines = body.split("\n")
         if lines and lines[-1] == "" and len(lines) > 1:
             lines.pop()
         total = len(lines)
-        start = max(1, _integer(given.get("start_line"), 1))
-        end = min(total, _integer(given.get("end_line"), total))
+        start = max(1, _as_int(given.get("start_line"), 1))
+        end = min(total, _as_int(given.get("end_line"), total))
         if total == 0 or body == "":
-            return _ok(f"{found.path} is empty, {seen.as_of}.", path=found.path, lines=0)
+            return _ok(f"{file.path} is empty, {as_of}.", path=file.path, lines=0)
         if start > total:
-            return _refused(f"{found.path} has only {total} line{'s' if total != 1 else ''}.")
+            return _refused(f"{file.path} has only {_count(total, 'line')}.")
         width = len(str(end))
         shown: list[str] = []
-        used = 0
-        last = start - 1
+        characters = 0
+        last_line = start - 1
         for number in range(start, max(start, end) + 1):
             line = f"{number:>{width}}\t{lines[number - 1]}"
-            if len(shown) >= MOST_LINES_SHOWN or used + len(line) + 1 > MOST_CHARACTERS_SHOWN:
+            if len(shown) >= MOST_LINES_SHOWN or characters + len(line) + 1 > MOST_CHARACTERS_SHOWN:
                 break
             shown.append(line)
-            used += len(line) + 1
-            last = number
-        head = f"{found.path}, lines {start}-{last} of {total}, {seen.as_of}:"
+            characters += len(line) + 1
+            last_line = number
+        head = f"{file.path}, lines {start}-{last_line} of {total}, {as_of}:"
         tail = (
-            f"\n(Stopped at line {last} to keep this short. Read on with start_line={last + 1}.)"
-            if last < end
+            f"\n(Stopped at line {last_line} to keep this short. Read on with start_line={last_line + 1}.)"
+            if last_line < end
             else ""
         )
-        return _ok(f"{head}\n" + "\n".join(shown) + tail, path=found.path, lines=total)
+        return _ok(f"{head}\n" + "\n".join(shown) + tail, path=file.path, lines=total)
 
     async def search_files(self, given: dict[str, Any]) -> dict[str, Any]:
         """`search_files`: path:line: text for each matching line."""
@@ -499,15 +661,18 @@ class Looking:
         except re.error as reason:
             return _refused(f"That is not a regular expression Python can read: {reason}.")
         glob = str(given.get("path_glob") or "").strip()
+        if glob.startswith("/"):
+            # Up to the first wildcard: `/activities/week-2/*` opens that activity.
+            self.open(re.split(r"[*?\[]", glob, maxsplit=1)[0].rstrip("/"))
 
-        seen = await self.seen()
-        found: list[str] = []
+        files = await self.all_files()
+        matches: list[str] = []
         files_matching = 0
         too_large: list[str] = []
-        for path in sorted(seen.files):
-            if glob and not _globbed(path, glob):
+        for path in sorted(files.files):
+            if glob and not _matches_glob(path, glob):
                 continue
-            file = seen.files[path]
+            file = files.files[path]
             if file.content is None or file.content.kind != "text":
                 continue
             if file.content.size > MOST_BYTES_READ:
@@ -516,45 +681,93 @@ class Looking:
             body = await self.text(file)
             if not body:
                 continue
-            here = 0
+            matches_here = 0
             for number, line in enumerate(body.split("\n"), start=1):
                 if matcher.search(line) is None:
                     continue
-                here += 1
-                if len(found) < MOST_MATCHES:
+                matches_here += 1
+                if len(matches) < MOST_MATCHES:
                     cut = line if len(line) <= LONGEST_MATCH_SHOWN else line[:LONGEST_MATCH_SHOWN] + "…"
-                    found.append(f"{path}:{number}: {cut}")
-            files_matching += 1 if here else 0
+                    matches.append(f"{path}:{number}: {cut}")
+            files_matching += 1 if matches_here else 0
         skipped = f"\nNot searched, too large: {', '.join(too_large)}." if too_large else ""
-        if not found:
-            return _ok(f"Nothing matches {pattern!r}, {seen.as_of}.{skipped}", matches=0)
-        more = "" if len(found) < MOST_MATCHES else f" (the first {MOST_MATCHES} shown)"
+        if not matches:
+            return _ok(f"Nothing matches {pattern!r}, {files.as_of}.{skipped}", matches=0)
+        more = "" if len(matches) < MOST_MATCHES else f" (the first {MOST_MATCHES} shown)"
         return _ok(
-            f"Lines matching {pattern!r} in {files_matching} file{'s' if files_matching != 1 else ''},"
-            f" {seen.as_of}{more}:\n" + "\n".join(found) + skipped,
-            matches=len(found),
+            f"Lines matching {pattern!r} in {_count(files_matching, 'file')},"
+            f" {files.as_of}{more}:\n" + "\n".join(matches) + skipped,
+            matches=len(matches),
         )
+
+    async def file_history(self, given: dict[str, Any]) -> dict[str, Any]:
+        """`file_history`: a file's saved versions, newest first."""
+        if not await self._allowed():
+            return _refused(NOT_ALLOWED)
+        _, file = await self._resolved(given.get("path"))
+        if isinstance(file, str):
+            return _refused(file)
+        versions = await self._versions(file)
+        if not versions:
+            return _ok(f"{file.path} has no saved versions yet: it has never been saved.", versions=0)
+        before = _as_int(given.get("before_version"), len(versions) + 1)
+        listed = [one for one in reversed(versions) if one.number < before][:MOST_VERSIONS_LISTED]
+        if not listed:
+            return _refused(f"{file.path} has no versions before version {before}.")
+        authors: dict[UUID, str] = {}
+        lines: list[str] = []
+        for version in listed:
+            if version.user_id not in authors:
+                authors[version.user_id] = await self.author_label(file.workspace, version.user_id)
+            seen = " -- the one this question sees" if version.content_version == file.content_version else ""
+            what = "" if version.kind == "text" else ", not text"
+            lines.append(
+                f"version {version.number}: saved {_time_before_question(version.saved_at, self.asked_at)} "
+                f"by {authors[version.user_id]}, {version.size:,} bytes{what}{seen}"
+            )
+        older = listed[-1].number - 1
+        tail = f"\n(Older versions: file_history with before_version={listed[-1].number}.)" if older > 0 else ""
+        return _ok(
+            f"{file.path}: {_count(len(versions), 'version')}, newest first.\n" + "\n".join(lines) + tail,
+            versions=len(versions),
+        )
+
+    async def _versions(self, file: _File) -> list[_Version]:
+        """Every version the workspace accepted for this file, oldest first
+        and numbered from 1. Drafts and refused writes are nobody's version."""
+        rows: list[tuple[UUID, datetime, UUID, int, Literal["text", "binary"]]] = []
+        async with self.backend.database.session() as session:
+            for log, kind in ((TextContent, "text"), (BlobContent, "binary")):
+                found = await session.exec(
+                    select(log.id, log.timestamp, log.user_id, log.size).where(col(log.entry_id) == file.entry)
+                )
+                rows.extend((row[0], row[1], row[2], row[3], kind) for row in found)  # pyright: ignore[reportArgumentType]
+        rows.sort(key=lambda row: (row[1], str(row[0])))
+        return [
+            _Version(number=index, content_version=row[0], saved_at=row[1], user_id=row[2], size=row[3], kind=row[4])
+            for index, row in enumerate(rows, start=1)
+        ]
 
     async def read_run_output(self, given: dict[str, Any]) -> dict[str, Any]:
         """`read_run_output`: the latest recorded runs, newest first."""
         if not await self._allowed():
             return _refused(NOT_ALLOWED)
-        seen = await self.own()
-        wanted = max(1, min(MOST_RUNS, _integer(given.get("runs"), 1)))
+        student = await self.student_files()
+        wanted = max(1, min(MOST_RUNS, _as_int(given.get("runs"), 1)))
         named = given.get("path")
-        by_entry = {file.entry: file for file in seen.files.values()}
+        by_entry = {file.entry: file for file in student.files.values()}
 
         query = select(Execution).where(col(Execution.workspace_id) == self.workspace_id)
         if named:
-            found = _find(seen, named, self.mounts)
-            if isinstance(found, str):
-                return _refused(found)
-            query = query.where(col(Execution.entry_id) == found.entry)
+            file = _resolve(student, named, ())
+            if isinstance(file, str):
+                return _refused(file)
+            query = query.where(col(Execution.entry_id) == file.entry)
         async with self.backend.database.session() as session:
             rows = (
                 await session.exec(query.order_by(col(Execution.timestamp).desc()).limit(wanted))
             ).all()
-            ran = await _ran_versions(session, self.workspace_id, rows)
+            versions_run = await _versions_run(session, self.workspace_id, rows)
 
         if not rows:
             where = f" of {named}" if named else ""
@@ -563,20 +776,20 @@ class Looking:
         for number, row in enumerate(rows, start=1):
             file = by_entry.get(row.entry_id)
             name = file.path if file else "a file no longer in the workspace"
-            when = _when(row.timestamp, self.asked)
-            ended = "ran without error" if row.ok else "raised an error"
-            version = ran.get((row.snapshot, row.entry_id), "unknown")
-            differs = (
+            when = _time_before_question(row.timestamp, self.asked_at)
+            outcome = "ran without error" if row.ok else "raised an error"
+            version = versions_run.get((row.snapshot, row.entry_id), "unknown")
+            difference = (
                 f" It ran a different version of {name} than the one the student asked about."
                 if file and version != "unknown" and version != file.content_version
                 else ""
             )
-            printed = tutoring._abridged(  # pyright: ignore[reportPrivateUsage]
-                _printed(row.outputs), f"the output of {name}", MOST_OUTPUT_SHOWN
+            output = tutoring._abridged(  # pyright: ignore[reportPrivateUsage]
+                _output_text(row.outputs), f"the output of {name}", MOST_OUTPUT_SHOWN
             )
             blocks.append(
-                f"Run {number}: {name}, {when}; it {ended}.{differs}\n"
-                + (tutoring._fenced("", printed) if printed else "(no output)")  # pyright: ignore[reportPrivateUsage]
+                f"Run {number}: {name}, {when}; it {outcome}.{difference}\n"
+                + (tutoring._fenced("", output) if output else "(no output)")  # pyright: ignore[reportPrivateUsage]
             )
         return _ok("Newest first.\n\n" + "\n\n".join(blocks), runs=len(rows))
 
@@ -584,27 +797,28 @@ class Looking:
 NOT_ALLOWED = "The student may no longer read this workspace, so nothing in it can be read."
 
 
-def server_tools(looking: Looking) -> Mapping[str, ServerTool]:
-    """The read tools, bound to one question's `Looking`, by name -- what
+def server_tools(view: TutorView) -> Mapping[str, ServerTool]:
+    """The read tools, bound to one question's `TutorView`, by name -- what
     `Tutoring.start_with_tools` takes as `server`."""
     return {
-        "list_files": looking.list_files,
-        "read_file": looking.read_file,
-        "search_files": looking.search_files,
-        "read_run_output": looking.read_run_output,
+        "list_files": view.list_files,
+        "read_file": view.read_file,
+        "search_files": view.search_files,
+        "file_history": view.file_history,
+        "read_run_output": view.read_run_output,
     }
 
 
 # -- reading the tree -------------------------------------------------------------------
 
 
-async def _from_snapshot(
+async def _files_at_snapshot(
     session: AsyncSession,
     schema: Workspaces,
     workspace_id: UUID,
     user_id: UUID,
     snapshot: UUID | None,
-) -> _Seen | None:
+) -> _FileSet | None:
     """The files a snapshot the asking person took names, or None if there is
     no such snapshot.
 
@@ -640,9 +854,9 @@ async def _from_snapshot(
             for row in rows
         ],
     )
-    content_of = {row.entry_id: row.content_version for row in rows}
-    contents = await _contents(
-        session, workspace_id, user_id, {one for one in content_of.values() if one is not None}
+    content_version_of = {row.entry_id: row.content_version for row in rows}
+    contents = await _content_infos(
+        session, workspace_id, user_id, {one for one in content_version_of.values() if one is not None}
     )
     folders = {
         node.id: (node.name, node.parent)
@@ -656,34 +870,34 @@ async def _from_snapshot(
         path = _path_of(one.name, one.parent, folders)
         if path is None:
             continue
-        version = content_of.get(one.id)
+        version = content_version_of.get(one.id)
         files[path] = _File(
             path=path,
             entry=one.id,
             content_version=version,
             content=_Content("text", 0, "text/plain") if version is None else contents.get(version),
         )
-    return _Seen(files=files, as_of="as it was when the student asked")
+    return _FileSet(files=files, as_of="as it was when the student asked")
 
 
-async def _live(
+async def _current_files(
     session: AsyncSession, schema: Workspaces, workspace_id: UUID, snapshot: UUID | None
-) -> _Seen:
+) -> _FileSet:
     """The files as they are now: what the workspace has accepted, no drafts."""
-    held = place.held_paths(await schema.tree.nodes(session, workspace_id))
-    files_held = {place.joined(path): node for path, node in held.items() if not node.is_folder}
-    contents = await _contents(
+    nodes_by_path = place.held_paths(await schema.tree.nodes(session, workspace_id))
+    file_nodes = {place.joined(path): node for path, node in nodes_by_path.items() if not node.is_folder}
+    contents = await _content_infos(
         session,
         workspace_id,
         None,
-        {node.content_version for node in files_held.values() if node.content_version is not None},
+        {node.content_version for node in file_nodes.values() if node.content_version is not None},
     )
-    why = (
+    reason = (
         "this question was asked without a snapshot of the files"
         if snapshot is None
         else "the snapshot this question was asked at could not be found"
     )
-    return _Seen(
+    return _FileSet(
         files={
             path: _File(
                 path=path,
@@ -695,13 +909,13 @@ async def _live(
                     else contents.get(node.content_version)
                 ),
             )
-            for path, node in files_held.items()
+            for path, node in file_nodes.items()
         },
-        as_of=f"as it is now ({why})",
+        as_of=f"as it is now ({reason})",
     )
 
 
-async def _contents(
+async def _content_infos(
     session: AsyncSession, workspace_id: UUID, user_id: UUID | None, tokens: set[UUID]
 ) -> dict[UUID, _Content]:
     """What each content version is -- text or bytes, and how big -- without
@@ -714,7 +928,7 @@ async def _contents(
     """
     if not tokens:
         return {}
-    found: dict[UUID, _Content] = {}
+    infos: dict[UUID, _Content] = {}
     for log, kind in ((TextContent, "text"), (BlobContent, "binary")):
         rows = await session.exec(
             select(log.id, log.size, log.mime)
@@ -722,22 +936,22 @@ async def _contents(
             .where(col(Entry.workspace_id) == workspace_id, col(log.id).in_(tokens))
         )
         for token, size, mime in rows:
-            found.setdefault(token, _Content(kind, size, mime))  # pyright: ignore[reportArgumentType]
+            infos.setdefault(token, _Content(kind, size, mime))  # pyright: ignore[reportArgumentType]
     if user_id is not None:
-        for refused, kind in ((RefusedText, "text"), (RefusedBlob, "binary")):
+        for kept, kind in ((RefusedText, "text"), (RefusedBlob, "binary")):
             rows = await session.exec(
-                select(refused.transaction, refused.size, refused.mime).where(
-                    col(refused.workspace_id) == workspace_id,
-                    col(refused.user_id) == user_id,
-                    col(refused.transaction).in_(tokens),
+                select(kept.transaction, kept.size, kept.mime).where(
+                    col(kept.workspace_id) == workspace_id,
+                    col(kept.user_id) == user_id,
+                    col(kept.transaction).in_(tokens),
                 )
             )
             for token, size, mime in rows:
-                found.setdefault(token, _Content(kind, size, mime))  # pyright: ignore[reportArgumentType]
-    return found
+                infos.setdefault(token, _Content(kind, size, mime))  # pyright: ignore[reportArgumentType]
+    return infos
 
 
-async def _ran_versions(
+async def _versions_run(
     session: AsyncSession, workspace_id: UUID, runs: Any
 ) -> dict[tuple[UUID, UUID], UUID | None]:
     """For each run, the content version of the file it ran, by (snapshot, entry)."""
@@ -759,12 +973,12 @@ def _path_of(
     """A file's path, walked up through the folders. None when a folder on the
     way is unknown, or the walk goes round in a circle."""
     parts = [name]
-    walked: set[UUID] = set()
+    visited: set[UUID] = set()
     at = parent
     while at is not None:
-        if at in walked or at not in folders:
+        if at in visited or at not in folders:
             return None
-        walked.add(at)
+        visited.add(at)
         folder, at = folders[at]
         parts.append(folder)
     return "/".join(reversed(parts))
@@ -773,54 +987,54 @@ def _path_of(
 # -- small things -----------------------------------------------------------------------
 
 
-def _find(seen: _Seen, asked: Any, mounts: Sequence[str] = ()) -> _File | str:
+def _resolve(files: _FileSet, asked: Any, roots: Sequence[str] = ()) -> _File | str:
     """The file a model's path names, or why there is none.
 
     Forgiving where it costs nothing: `./main.py` and `/main.py` are
     `main.py`, and a path that ends one file's path names that file
     (`util.py` for `src/util.py`) when exactly one does. A path starting with
-    one of `mounts` (`/course`) is in that folder, not the workspace, and
+    one of `roots` (`/course`) is in that folder, not the workspace, and
     must be whole; without its slash (`course/README.md`) it is the folder's
     only when the student has no such file.
     """
     wanted = unicodedata.normalize("NFC", str(asked or "")).strip()
     while wanted.startswith("./"):
         wanted = wanted[2:]
-    mounted = wanted.startswith("/") and "/" + wanted.strip("/").split("/")[0] in mounts
-    wanted = ("/" if mounted else "") + wanted.strip("/")
+    in_folder = wanted.startswith("/") and "/" + wanted.strip("/").split("/")[0] in roots
+    wanted = ("/" if in_folder else "") + wanted.strip("/")
     if wanted in ("", "/"):
         return "Give a file's path."
-    if wanted in seen.files:
-        return seen.files[wanted]
-    inside = [path for path in seen.files if path.startswith(wanted + "/")]
+    if wanted in files.files:
+        return files.files[wanted]
+    inside = [path for path in files.files if path.startswith(wanted + "/")]
     if inside:
         return f"{wanted} is a folder. It holds: {', '.join(sorted(inside)[:30])}."
-    if not mounted and "/" + wanted in seen.files and wanted.split("/")[0] in [at[1:] for at in mounts]:
-        return seen.files["/" + wanted]
+    if not in_folder and "/" + wanted in files.files and wanted.split("/")[0] in [root[1:] for root in roots]:
+        return files.files["/" + wanted]
     ending = [
-        path for path in seen.files if path.endswith("/" + wanted) and not (path.startswith("/") or mounted)
+        path for path in files.files if path.endswith("/" + wanted) and not (path.startswith("/") or in_folder)
     ]
     if len(ending) == 1:
-        return seen.files[ending[0]]
+        return files.files[ending[0]]
     if ending:
         return f"More than one file is called that: {', '.join(sorted(ending))}. Give the whole path."
-    if mounted:
-        at = "/" + wanted.strip("/").split("/")[0]
-        held = sorted(path for path in seen.files if path.startswith(at + "/"))
+    if in_folder:
+        root = "/" + wanted.strip("/").split("/")[0]
+        paths_in_root = sorted(path for path in files.files if path.startswith(root + "/"))
         return f"There is no file {wanted}." + (
-            f" {at} holds: {', '.join(held[:30])}{'…' if len(held) > 30 else ''}."
-            if held
-            else f" {at} is empty."
+            f" {root} holds: {', '.join(paths_in_root[:30])}{'…' if len(paths_in_root) > 30 else ''}."
+            if paths_in_root
+            else f" {root} is empty."
         )
-    own = sorted(path for path in seen.files if not path.startswith("/"))
-    some = own[:30]
+    student_paths = sorted(path for path in files.files if not path.startswith("/"))
+    some = student_paths[:30]
     return (
-        f"There is no file {wanted} in the workspace, {seen.as_of}."
-        + (f" Its files: {', '.join(some)}{'…' if len(own) > 30 else ''}." if some else "")
+        f"There is no file {wanted} in the workspace, {files.as_of}."
+        + (f" Its files: {', '.join(some)}{'…' if len(student_paths) > 30 else ''}." if some else "")
     )
 
 
-def _described(file: _File) -> str:
+def _listing_line(file: _File) -> str:
     if file.content is None:
         return f"{file.path}  (contents could not be recovered)"
     if file.content.kind == "text":
@@ -828,7 +1042,11 @@ def _described(file: _File) -> str:
     return f"{file.path}  ({file.content.mime}, {file.content.size:,} bytes, not text)"
 
 
-def _globbed(path: str, glob: str) -> bool:
+def _count(number: int, noun: str) -> str:
+    return f"{number} {noun}{'' if number == 1 else 's'}"
+
+
+def _matches_glob(path: str, glob: str) -> bool:
     """Whether a path matches: the whole path, or -- for a glob with no folder
     in it -- the file's name, so `*.py` finds `src/util.py` too."""
     if fnmatch.fnmatchcase(path, glob):
@@ -836,7 +1054,7 @@ def _globbed(path: str, glob: str) -> bool:
     return "/" not in glob and fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], glob)
 
 
-def _integer(value: Any, default: int) -> int:
+def _as_int(value: Any, default: int) -> int:
     try:
         return int(value)
     except (TypeError, ValueError):
@@ -846,7 +1064,7 @@ def _integer(value: Any, default: int) -> int:
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
-def _printed(outputs: Any) -> str:
+def _output_text(outputs: Any) -> str:
     """A run's outputs (the kernel's, Jupyter-shaped) as the text a person saw:
     what was printed, results as plain text, an error as its traceback."""
     lines: list[str] = []
@@ -880,13 +1098,16 @@ def _printed(outputs: Any) -> str:
     return _ANSI.sub("", "\n".join(line.rstrip("\n") for line in lines)).strip()
 
 
-def _when(at: datetime, asked: datetime | None) -> str:
-    """When a run was recorded, said against when the question was asked."""
-    if asked is None:
+def _time_before_question(at: datetime, asked_at: datetime | None) -> str:
+    """When something happened, said against when the question was asked."""
+    if asked_at is None:
         return f"at {at:%Y-%m-%d %H:%M} UTC"
-    seconds = (asked - at).total_seconds()
+    seconds = (asked_at - at).total_seconds()
     if abs(seconds) < 60:
         return "moments before the question was asked" if seconds >= 0 else "moments after the question was asked"
     minutes = round(abs(seconds) / 60)
-    span = f"{minutes} minute{'s' if minutes != 1 else ''}" if minutes < 120 else f"{round(minutes / 60)} hours"
-    return f"{span} {'before' if seconds >= 0 else 'after'} the question was asked"
+    side = "before" if seconds >= 0 else "after"
+    if minutes < 120:
+        return f"{minutes} minute{'s' if minutes != 1 else ''} {side} the question was asked"
+    span = f"{round(minutes / 60)} hours" if minutes < 48 * 60 else f"{round(minutes / (24 * 60))} days"
+    return f"{span} {side} the question was asked, on {at:%Y-%m-%d}"
