@@ -1124,7 +1124,7 @@ class Tutoring:
         tools: Sequence[Any],
         server: Mapping[str, ServerTool],
         pictures: Callable[[Sequence[str]], Awaitable[list[dict[str, Any]]]],
-        prepared: Mapping[str, Preparing] | None = None,
+        preparers: Mapping[str, Preparer] | None = None,
     ) -> str:
         """`start`, for a tutor that may use tools. See `board_tutor.py` and
         `code_tutor.py`.
@@ -1132,13 +1132,13 @@ class Tutoring:
         `server` does the tools that need nothing from the browser; every
         other call goes to the browser in the answer stream and waits for its
         result. `pictures` turns the sha256s a result names into image parts
-        the model can see. `prepared` fills in a browser call's input with
-        what only the server has, or answers it without the browser: see
-        `Preparing`.
+        the model can see. `preparers` fill in a browser call's input with
+        what only the server has, answer it without the browser, or finish
+        its result: see `Preparer`.
         """
         return self._launch(
             lambda generation: self._converse(
-                generation, said, record, model, thinking, tools, server, pictures, prepared or {}
+                generation, said, record, model, thinking, tools, server, pictures, preparers or {}
             )
         )
 
@@ -1152,7 +1152,7 @@ class Tutoring:
         tools: Sequence[Any],
         server: Mapping[str, ServerTool],
         pictures: Callable[[Sequence[str]], Awaitable[list[dict[str, Any]]]],
-        prepared: Mapping[str, Preparing],
+        preparers: Mapping[str, Preparer],
     ) -> None:
         tutor = cast(Any, self._tutor)
         answered = model or tutor.model
@@ -1195,9 +1195,9 @@ class Tutoring:
                 messages.append(turn or {"role": "assistant", "content": text})
                 for call in calls:
                     on_server = call.name in server
-                    sent, answered_here = call.input, None
-                    if not on_server and call.name in prepared:
-                        sent, answered_here = await _prepared(prepared[call.name], call.input)
+                    sent, answered_here, finish = call.input, None, None
+                    if not on_server and call.name in preparers:
+                        sent, answered_here, finish = await _prepared(preparers[call.name], call.input)
                     await generation.event(
                         {
                             "type": "tool",
@@ -1216,6 +1216,8 @@ class Tutoring:
                             result = await asyncio.wait_for(
                                 generation.expect(call.id), TOOL_WAIT_SECONDS
                             )
+                            if finish is not None:
+                                result = await _finished(finish, result)
                         except asyncio.TimeoutError:
                             generation.waiting.pop(call.id, None)
                             result = {
@@ -1418,40 +1420,59 @@ generous for looking and still stops a tutor reading the same file in a loop.
 
 
 ServerTool = Callable[[dict[str, Any]], "dict[str, Any] | Awaitable[dict[str, Any]]"]
-
-Preparing = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
-"""What the server adds to a browser tool's call before the browser gets it.
-
-Given the model's input, it answers `{"input": ...}`, what the browser is
-sent instead -- the files a run needs, say, which the model never names and
-the browser may not be able to read -- or `{"result": ...}`, the tool's
-result without asking the browser at all (a run with nothing to run). The
-model's own input is what is recorded either way: what is sent is the
-server's business, and can be large."""
-
-
-async def _prepared(
-    preparing: Preparing, given: dict[str, Any]
-) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """What to send the browser, and the result if there is no need to: a
-    preparation that raises answers the call as failed, as a server tool's
-    does."""
-    try:
-        done = await preparing(given)
-    except Exception as reason:  # noqa: BLE001 -- told to the model, which carries on
-        return given, {
-            "ok": False,
-            "text": f"That tool failed: {reason or reason.__class__.__name__}. Carry on without it.",
-        }
-    if "result" in done:
-        return given, done["result"]
-    return done.get("input", given), None
 """A tool carried out on the server: given the call's input, its result
 (`{ok, text, images, data}`), at once or awaited.
 
 EITHER, so that `board_tutor.shown_graph` -- which has nothing to wait for --
 stays a plain function, and a tool that reads the workspace can be a
-coroutine bound to its question (`code_tutor.Looking`)."""
+coroutine bound to its question (`code_tutor.TutorView`)."""
+
+Preparer = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
+"""What the server adds to a browser tool's call before the browser gets it,
+and to its result after.
+
+Given the model's input, it answers `{"input": ...}`, what the browser is
+sent instead -- the files a run needs, say, which the model never names and
+the browser may not be able to read -- or `{"result": ...}`, the tool's
+result without asking the browser at all (a run with nothing to run). Beside
+`input` it may name a `finish`: given the browser's result, the result the
+model is told (a run's writes kept on the server, say). The model's own input
+is what is recorded either way: what is sent is the server's business, and
+can be large."""
+
+Finisher = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
+
+
+async def _prepared(
+    preparer: Preparer, given: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any] | None, Finisher | None]:
+    """What to send the browser, the result if there is no need to, and what
+    finishes the browser's result: a preparation that raises answers the
+    call as failed, as a server tool's does."""
+    try:
+        preparation = await preparer(given)
+    except Exception as reason:  # noqa: BLE001 -- told to the model, which carries on
+        return given, {
+            "ok": False,
+            "text": f"That tool failed: {reason or reason.__class__.__name__}. Carry on without it.",
+        }, None
+    if "result" in preparation:
+        return given, preparation["result"], None
+    return preparation.get("input", given), None, preparation.get("finish")
+
+
+async def _finished(finish: Finisher, result: dict[str, Any]) -> dict[str, Any]:
+    """The browser's result as the model is told it; if finishing raises, the
+    browser's own, said to have been only partly carried out."""
+    try:
+        return await finish(result)
+    except Exception as reason:  # noqa: BLE001 -- told to the model, which carries on
+        return {
+            **result,
+            "text": f"{result.get('text', '')}\n(Its results could not all be kept: "
+            f"{reason or reason.__class__.__name__}.)".strip(),
+        }
+
 
 
 async def _carried_out(tool: ServerTool, given: dict[str, Any]) -> dict[str, Any]:

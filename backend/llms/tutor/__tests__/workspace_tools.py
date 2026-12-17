@@ -1,7 +1,7 @@
 """The tutor looking around a workspace: the read tools in `code_tutor.py`.
 
 Files are made the way a client makes them, through the transactions route;
-each test then reads them as a question's tools would, through a `Looking`
+each test then reads them as a question's tools would, through a `TutorView`
 bound to that question -- its workspace, its snapshot, the person asking --
 and the routes' own rule for who may read a workspace.
 """
@@ -110,9 +110,9 @@ async def _student(
     return _Client(client, header, workspace.id)
 
 
-def _looking(workspace: TestWorkspace, user: UUID, snapshot: UUID | None) -> code_tutor.Looking:
+def _looking(workspace: TestWorkspace, user: UUID, snapshot: UUID | None) -> code_tutor.TutorView:
     """A question's view, as `routes.ask` builds one."""
-    return code_tutor.Looking(
+    return code_tutor.TutorView(
         backend=get_backend(),
         workspace_id=workspace.id,
         user_id=user,
@@ -457,7 +457,7 @@ async def test_a_plain_question_is_offered_the_workspace_tools_and_reads_the_sna
 ):
     """No board, no document: a question about code. Its tutor is told what
     the tools are for, offered them, and its read goes through the route's
-    own `Looking` -- this question's snapshot, this student."""
+    own `TutorView` -- this question's snapshot, this student."""
     from llms.tutor.__tests__.routes import _answering
 
     me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)

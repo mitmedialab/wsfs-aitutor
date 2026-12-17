@@ -18,7 +18,7 @@ import type { DocEdit } from "../json/document";
 import { Kernel, type Contents } from "../kernels/python";
 import type { Workspace } from "../wsfs/";
 import { CODE_TOOLS, carryOutOnCode, code } from "./code.svelte";
-import { filesForRun, scratch, type RunFile } from "./scratch";
+import { changesOf, filesForRun, linkFolders, placeOf, scratch, tutorPaths, type RunFile } from "./scratch";
 
 /** What a tool did, as it goes back to the server and on to the model. */
 export type ToolAnswer = {
@@ -74,7 +74,6 @@ const runOnce = async <T>(files: Map<string, Contents>, work: (kernel: Kernel) =
   }
 };
 
-
 const RUN_LIMIT_MS = 90_000;
 
 /** What the tutor's Python did. */
@@ -99,11 +98,20 @@ export type Ran = {
 export async function runPython(
   workspace: Workspace,
   code: string,
-  /** For `run_file`: where `code` is, and every file to run it among. */
-  among?: { path: string; files: Map<string, Contents> },
+  /**
+   * For `run_file`: where `code` is, every file to run it among, and
+   * Python to run first in the same kernel (`linkFolders`).
+   */
+  among?: { path: string; files: Map<string, Contents>; setup?: string },
 ): Promise<Ran> {
   if (among)
-    return runOnce(among.files, (once) => ranIn(once, workspace, code, among.path));
+    return runOnce(among.files, async (once) => {
+      if (among.setup) {
+        const prepared = await ranIn(once, workspace, among.setup, "__setup__.py");
+        if (prepared.error) return { ...prepared, error: `The run could not be set up: ${prepared.error}` };
+      }
+      return ranIn(once, workspace, code, among.path);
+    });
   return ranIn(tutorKernel(), workspace, code, "tutor.py");
 }
 
@@ -171,18 +179,25 @@ export async function carryOut(
     if (name === "run_python" || name === "run_file") {
       const run = input as RunFile;
       const laid = name === "run_file" ? filesForRun(run) : undefined;
-      const source = laid?.files.get(String(run.file));
+      const folder = name === "run_file" ? `/${String(run.path).split("/")[1] ?? ""}` : "";
+      const place = laid ? `${placeOf(folder)}/${String(run.path).slice(folder.length + 1)}` : "";
+      const source = laid?.files.get(place);
       if (laid && typeof source !== "string")
         return failed(`${run.path} was not sent with the call, so it could not run.`);
       const ran = laid
-        ? await runPython(workspace, source as string, { path: String(run.file), files: laid.files })
+        ? await runPython(workspace, source as string, {
+            path: place,
+            files: laid.files,
+            setup: linkFolders(Object.keys(run.folders ?? {})),
+          })
         : await runPython(workspace, String(input.code ?? ""));
+      const changes = laid ? changesOf(laid.before, laid.files, run.writable ?? []) : undefined;
+      const written = Object.keys(changes?.written ?? {});
       const lines = [
-        ran.printed ? `Printed:\n${ran.printed.slice(0, 8_000)}` : "Printed nothing.",
-        ran.error ? `Error: ${ran.error}` : "",
-        laid?.shadowed.length
-          ? `Your own file took the place of the student's of the same name: ${laid.shadowed.join(", ")}`
-          : "",
+        ran.printed ? `Printed:\n${tutorPaths(ran.printed).slice(0, 8_000)}` : "Printed nothing.",
+        ran.error ? `Error: ${tutorPaths(ran.error)}` : "",
+        written.length ? `It wrote: ${written.join(", ")}` : "",
+        changes?.deleted.length ? `It deleted: ${changes.deleted.join(", ")}` : "",
         run.left_out?.length
           ? `Too large to send, so not there to import or open: ${run.left_out.join(", ")}`
           : "",
@@ -196,7 +211,7 @@ export async function carryOut(
         ok: ran.error === undefined,
         text: lines.filter(Boolean).join("\n"),
         images: ran.figures.map((f) => f.digest),
-        data: { figures: ran.figures.map((f) => f.digest) },
+        data: { figures: ran.figures.map((f) => f.digest), ...(changes ?? {}) },
       };
     }
 

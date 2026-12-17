@@ -144,6 +144,7 @@
     list_files: "Looking at your files…",
     read_file: "Reading a file…",
     search_files: "Searching your files…",
+    file_history: "Looking at a file's history…",
     read_run_output: "Reading what your program printed…",
     write_file: "Writing a file…",
     edit_file: "Changing a file…",
@@ -168,9 +169,15 @@
   const read = (name: string, input: Record<string, any>): string | undefined => {
     switch (name) {
       case "list_files":
-        return "Looked at your files";
+        return input.path ? `Looked in ${input.path}` : "Looked at your files";
       case "read_file":
-        return `Read ${input.path ?? "a file"}` + (input.start_line ? `, from line ${input.start_line}` : "");
+        return (
+          `Read ${input.path ?? "a file"}` +
+          (input.version ? ` as it was at version ${input.version}` : "") +
+          (input.start_line ? `, from line ${input.start_line}` : "")
+        );
+      case "file_history":
+        return `Looked at the history of ${input.path ?? "a file"}`;
       case "search_files":
         return `Searched your files for “${input.pattern ?? ""}”`;
       case "read_run_output":
