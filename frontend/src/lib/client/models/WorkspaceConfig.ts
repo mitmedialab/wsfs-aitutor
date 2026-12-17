@@ -11,5 +11,6 @@
  */
 export type WorkspaceConfig = {
     tutor_enabled?: boolean;
+    guest_links?: boolean;
 };
 

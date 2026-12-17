@@ -3,7 +3,13 @@ somebody else's.
 
 Ids travel base58-encoded (`utils.base58`). A user reaches a workspace
 through a `WorkspaceSubscription`: its owner holds one from the start, and
-joining a shared workspace makes another.
+joining a shared workspace makes another. Holding one is not the whole rule:
+`routes/filesystems.access_to` also asks the course, on every request.
+
+TWO WAYS IN for somebody else. A SHARED workspace opens, by its ordinary link,
+to people in its course (`/workspace/subscribe`). A GUEST LINK opens it to
+anybody holding the link, with or without an account, where the activity
+allows it (`routes/workspace/guest_links.py`).
 """
 
 from database.models.course import Course
@@ -16,7 +22,7 @@ from database.models.user import User
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
 from routes.dependencies import DBSessionDependency, UserIDDependency
-from routes import roles
+from routes import filesystems, roles
 from routes.workspace import starter_files
 from llms.tutor.deployed import TUTOR
 from utils.base58 import encode_uuid, decode_uuid
@@ -136,7 +142,8 @@ async def get_workspace(
     db_session: DBSessionDependency,
     user_id: UserIDDependency,
 ) -> GetWorkspace.Response:
-    """A workspace the caller is subscribed to.
+    """A workspace the caller is subscribed to, and may still be in
+    (`routes/filesystems.access_to`).
 
     403 if they are not, or if it does not exist: the two are not told apart.
     """
@@ -162,6 +169,11 @@ async def get_workspace(
 
     workspace, subscription_id = tuple
     assert workspace.course_event_id is not None and workspace.user_id is not None
+    if await filesystems.access_to(db_session, user_id, workspace) is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access this resource, or it does not exist.",
+        )
 
     peer_to_peer = await CourseEvent.Supports_Peer_to_Peer(
         db_session, workspace.course_event_id
@@ -285,17 +297,20 @@ async def subscribe_to_workspace(
 ) -> SubscribeToWorkspace.Response:
     """Join somebody else's shared workspace. Joining twice is harmless.
 
-    Refused with 400 when the workspace is the caller's own or is not shared,
-    and when a student would join another student's workspace in an activity
-    that is not peer-to-peer. "Student" is relative to the workspace's course
-    (`routes.roles.is_student_in`): staff there, and platform admins, may
-    join any shared workspace in it. 404 if there is no such workspace.
+    COURSE SHARING: the joiner must be in the workspace's course. Refused
+    with 400 when the workspace is the caller's own or is not shared; with
+    403 unless the caller may open its activity (`roles.require_may_open`:
+    enrolled in any role, not blocked, and for a student, once it has
+    opened) or is a platform admin; and with 400 when a student would join
+    another student's workspace in an activity that is not peer-to-peer.
+    "Student" is relative to the workspace's course (`roles.is_student_in`):
+    staff there, and platform admins, may join any shared workspace in it.
+    404 if there is no such workspace. See `test_who_may_join_a_shared_workspace`.
 
-    Enrolment in the course is not checked: whoever has a shared link may
-    join, within those rules. See `test_who_may_join_a_shared_workspace`.
+    Somebody who came in by the workspace's GUEST LINK is already in it, and
+    is answered as long as the link still lets them in, whether or not they
+    are in the course (`routes/workspace/guest_links.py`).
     """
-    # TODO: For extra security
-    # - Check if the workspace belongs to a course event in the future (which would not be allowed unless the user has elevated permissions)
     workspace_id = decode_uuid(request.workspace_id)
 
     result = (
@@ -321,34 +336,30 @@ async def subscribe_to_workspace(
         db_session, result.course_event_id
     )
     config = await CourseEvent.Get_Config(db_session, result.course_event_id)
-    is_shared = await Workspace.Is_Shared(db_session, workspace_id)
-    # Students relative to THIS course: staffing another one changes nothing.
-    course_id = await roles.course_of_event(db_session, result.course_event_id)
-    subscriber_is_student = course_id is None or await roles.is_student_in(
-        db_session, user_id, course_id
-    )
-    owner_is_student = course_id is None or await roles.is_student_in(
-        db_session, result.user_id, course_id
-    )
 
-    if not is_shared:
+    subscription = (
+        await db_session.exec(
+            select(WorkspaceSubscription)
+            .where(WorkspaceSubscription.workspace_id == workspace_id)
+            .where(WorkspaceSubscription.user_id == user_id)
+        )
+    ).first()
+
+    if subscription is None or not subscription.by_guest_link:
+        await _require_may_join(db_session, user_id, result, supports_peer_to_peer)
+    elif await filesystems.access_to(db_session, user_id, result) is None:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot subscribe to a non-shared workspace.",
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="The guest link you came in by no longer lets anybody in.",
         )
 
-    if subscriber_is_student and not supports_peer_to_peer and owner_is_student:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot subscribe to another student's non-peer-to-peer workspace as a student.",
+    if subscription is None:
+        subscription = await WorkspaceSubscription.Get_Or_Create(
+            db_session,
+            WorkspaceSubscription(user_id=user_id, workspace_id=workspace_id),
+            lambda cls: cls.user_id == user_id,
+            lambda cls: cls.workspace_id == workspace_id,
         )
-
-    subscription = await WorkspaceSubscription.Get_Or_Create(
-        db_session,
-        WorkspaceSubscription(user_id=user_id, workspace_id=workspace_id),
-        lambda cls: cls.user_id == user_id,
-        lambda cls: cls.workspace_id == workspace_id,
-    )
 
     if subscription is None:
         raise HTTPException(
@@ -370,6 +381,38 @@ async def subscribe_to_workspace(
         user_id=encode_uuid(user_id),
         readonly_filesystem=not writable,
     )
+
+
+async def _require_may_join(
+    db_session: AsyncSession, user_id: UUID, workspace: Workspace, peer_to_peer: bool
+) -> None:
+    """Refuse unless the caller may join this workspace by its ordinary
+    link: it is shared (400), they may open its activity or are a platform
+    admin (403), and the peer-to-peer rule lets them (400)."""
+    assert workspace.course_event_id is not None and workspace.user_id is not None
+    if not await Workspace.Is_Shared(db_session, workspace.id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot subscribe to a non-shared workspace.",
+        )
+
+    if not await roles.is_platform_admin(db_session, user_id):
+        # Refuses with why: not enrolled, blocked, or not open yet.
+        await roles.require_may_open(db_session, user_id, workspace.course_event_id)
+
+    # Students relative to THIS course: staffing another one changes nothing.
+    course_id = await roles.course_of_event(db_session, workspace.course_event_id)
+    subscriber_is_student = course_id is None or await roles.is_student_in(
+        db_session, user_id, course_id
+    )
+    owner_is_student = course_id is None or await roles.is_student_in(
+        db_session, workspace.user_id, course_id
+    )
+    if subscriber_is_student and not peer_to_peer and owner_is_student:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot subscribe to another student's non-peer-to-peer workspace as a student.",
+        )
 
 
 class ShareWorkspace:
@@ -835,13 +878,16 @@ async def get_subscribed_workspaces(
     db_session: DBSessionDependency,
 ) -> Subscribed.Response:
     """Every workspace this user may move to from here: their own and those
-    they have joined. A workspace whose activity has no slug is left out."""
+    they have joined, while they may still be in them
+    (`routes/filesystems.access_to`). A workspace whose activity has no slug
+    is left out."""
     rows = (
         await db_session.exec(
             select(
                 Course.name,
                 CourseEventSlug.slug,
                 User,
+                Workspace,
             )
             .join(CourseEvent, CourseEvent.MatchToCourse())
             .join(CourseEventSlug, CourseEventSlug.MatchToCourseEvent())
@@ -856,7 +902,9 @@ async def get_subscribed_workspaces(
     ).all()
 
     byCourse: dict[str, list[Subscribed.Workspace]] = {}
-    for course_name, slug, owner in rows:
+    for course_name, slug, owner, workspace in rows:
+        if await filesystems.access_to(db_session, user_id, workspace) is None:
+            continue
         byCourse.setdefault(course_name, []).append(
             Subscribed.Workspace(
                 owner_email=owner.email,

@@ -6,7 +6,13 @@
 - somebody who may only read is refused every change, through every door:
   a transaction, an outbox, the files route, a room;
 - a room token is read-only for a reader;
-- only a person's work is shared, joined or made read-only.
+- only a person's work is shared, joined or made read-only;
+- a person's work is reached only while the course lets its holder in:
+  somebody unenrolled, or blocked, loses it from the next request, its owner
+  included, and the tutor's folders go with the course too.
+
+Who may get in by a guest link, with no course at all, is in
+`routes/__tests__/guest_links.py`.
 """
 
 import asyncio
@@ -225,7 +231,8 @@ async def test_who_may_read_and_write_each_kind(test_session: TestSession):
     assert await filesystems.access(test_session, ana.id, uuid4()) is None
 
     # A person's work: whoever joined it writes it, unless its owner made it
-    # read-only for others; joining is what gives access, not the course.
+    # read-only for others; being in the course gives nobody access without
+    # joining.
     assert await filesystems.access(test_session, ana.id, anas_work.id) == "write"
     assert await filesystems.access(test_session, instructor.id, anas_work.id) is None
     await WorkspaceSubscription(user_id=ben.id, workspace_id=anas_work.id).create(test_session)
@@ -430,3 +437,119 @@ async def test_opening_each_kind_of_files(test_session: TestSession, test_client
 
     # Missing what to open by.
     assert (await opened(students, "activity"))[0] == 400
+
+
+async def drop(session: TestSession, user: User, course: Course) -> None:
+    """Take somebody out of a course, as `/admin/user/enroll/drop` does."""
+    enrolment = (
+        await session.exec(
+            select(CourseEnrollment)
+            .where(CourseEnrollment.user_id == user.id)
+            .where(CourseEnrollment.course_id == course.id)
+        )
+    ).one()
+    await session.delete(enrolment)
+    await session.commit()
+
+
+async def test_a_joiner_unenrolled_later_loses_the_workspace(
+    test_session: TestSession, test_client: TestClient
+):
+    """Joining needs the course, and so does staying: the subscription stays,
+    but every door refuses it from the next request."""
+    await tables(test_session)
+    course, event, _ = await a_course(test_session)
+    await CourseEventSlug(course_event_id=event.id, slug=f"lab-{uuid4().hex[:8]}").create(test_session)
+    owner, _ = await someone(test_session, (course, "student"))
+    assistant, assistants = await someone(test_session, (course, "assistant"))
+    work = await work_of(test_session, owner, event)
+    await work.share(test_session)
+    joined = await test_client.post(
+        "/workspace/subscribe", headers=assistants, json={"workspace_id": encode_uuid(work.id)}
+    )
+    assert joined.status_code == status.HTTP_200_OK, joined.text
+    assert await filesystems.access(test_session, assistant.id, work.id) == "write"
+
+    async def doors() -> dict[str, int]:
+        """What each way into the workspace answers the assistant."""
+        listed = await test_client.get("/workspace/subscribed", headers=assistants)
+        return {
+            "files": (
+                await test_client.post(
+                    f"/wsfs/workspaces/{work.id}/initialize", headers=assistants, json={"outbox": []}
+                )
+            ).status_code,
+            "workspace": (
+                await test_client.get(
+                    "/workspace/", headers=assistants, params={"workspace_id": encode_uuid(work.id)}
+                )
+            ).status_code,
+            "listed": len(listed.json()["byCourse"]),
+        }
+
+    assert await doors() == {"files": 200, "workspace": 200, "listed": 1}
+
+    await drop(test_session, assistant, course)
+
+    assert await filesystems.access(test_session, assistant.id, work.id) is None
+    assert await doors() == {"files": 403, "workspace": 403, "listed": 0}
+    # The subscription is still there: enrolled again, they are back.
+    assert (
+        await test_session.exec(
+            select(WorkspaceSubscription.id).where(WorkspaceSubscription.user_id == assistant.id)
+        )
+    ).first() is not None
+
+
+async def test_the_owner_unenrolled_or_blocked_loses_their_own_work(test_session: TestSession):
+    await tables(test_session)
+    course, event, _ = await a_course(test_session)
+    owner, _ = await someone(test_session, (course, "student"))
+    blocked, _ = await someone(test_session, (course, "student"))
+    admin, _ = await someone(test_session, platform_admin=True)
+    owners_work = await work_of(test_session, owner, event)
+    blockeds_work = await work_of(test_session, blocked, event)
+    admins_work = await work_of(test_session, admin, event)
+
+    assert await filesystems.access(test_session, owner.id, owners_work.id) == "write"
+    await drop(test_session, owner, course)
+    assert await filesystems.access(test_session, owner.id, owners_work.id) is None
+
+    assert await filesystems.access(test_session, blocked.id, blockeds_work.id) == "write"
+    await CourseEventUserAccessBlock(course_event_id=event.id, user_id=blocked.id).create(test_session)
+    assert await filesystems.access(test_session, blocked.id, blockeds_work.id) is None
+
+    # A platform admin administers every course, enrolled or not.
+    assert await filesystems.access(test_session, admin.id, admins_work.id) == "write"
+
+
+async def test_a_students_work_waits_for_its_activity_to_open(test_session: TestSession):
+    """Work in an activity not open yet (one moved later, say) is closed to
+    its students until it opens; its staff's is open."""
+    await tables(test_session)
+    course, _, later = await a_course(test_session)
+    student, _ = await someone(test_session, (course, "student"))
+    instructor, _ = await someone(test_session, (course, "instructor"))
+    students_work = await work_of(test_session, student, later)
+    instructors_work = await work_of(test_session, instructor, later)
+
+    assert await filesystems.access(test_session, student.id, students_work.id) is None
+    assert await filesystems.access(test_session, instructor.id, instructors_work.id) == "write"
+
+
+async def test_the_tutors_folders_are_for_people_in_the_course(test_session: TestSession):
+    """Somebody's own `/tutor` and `/memory` are theirs to read while they
+    are enrolled; out of the course, nobody but its staff reads them."""
+    await tables(test_session)
+    course, event, _ = await a_course(test_session)
+    student, _ = await someone(test_session, (course, "student"))
+    work = await work_of(test_session, student, event)
+    notes = await filesystems.made(test_session, "tutor", for_workspace_id=work.id, user_id=student.id)
+    memory = await filesystems.made(test_session, "memory", course_id=course.id, user_id=student.id)
+    assert await filesystems.access(test_session, student.id, notes) == "read"
+    assert await filesystems.access(test_session, student.id, memory) == "read"
+
+    await drop(test_session, student, course)
+
+    assert await filesystems.access(test_session, student.id, notes) is None
+    assert await filesystems.access(test_session, student.id, memory) is None

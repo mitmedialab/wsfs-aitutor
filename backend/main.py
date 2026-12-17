@@ -44,6 +44,7 @@ import os
 
 from routes.workspace import endpoints as workspace
 from routes.workspace import files as workspace_files
+from routes.workspace import guest_links as workspace_guest_links
 from starlette.middleware.base import BaseHTTPMiddleware
 
 
@@ -150,6 +151,7 @@ app.include_router(lti.router)
 app.include_router(user.router)
 app.include_router(workspace.router)
 app.include_router(workspace_files.router)
+app.include_router(workspace_guest_links.router)
 
 app.include_router(wsfs_router)
 # The tutor, at the same prefix: asking, the transcript, progress.

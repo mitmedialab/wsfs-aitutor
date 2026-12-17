@@ -11,10 +11,11 @@ to hold the secret.
 
 THE SERVER DECIDES WHAT THE TOKEN SAYS. The session is the workspace's own (its
 encoded id), so one token cannot open another workspace's call. Only somebody
-subscribed to the workspace may have one, and only once it is shared, since a
-call in a workspace only its owner can open would have nobody to talk to. Its
-owner joins as host (`role_type` 1). Everyone else joins as a participant (0),
-which Zoom lets in before the host arrives.
+who may be in the workspace (`routes/filesystems.access_to`: subscribed, and in
+its course or let in by its guest link) may have one, and only once it is
+shared, since a call in a workspace only its owner can open would have nobody
+to talk to. Its owner joins as host (`role_type` 1). Everyone else joins as a
+participant (0), which Zoom lets in before the host arrives.
 
 NOTHING ABOUT THE PERSON GOES TO ZOOM IN THE TOKEN: no email, no user id. The
 name shown in the call is the one they type when they join.
@@ -31,7 +32,7 @@ from pydantic import BaseModel
 from sqlmodel import col, select
 
 from database.models.workspace import Workspace
-from database.models.workspace_subscription import WorkspaceSubscription
+from routes import filesystems
 from routes.dependencies import DBSessionDependency, UserIDDependency
 from utils.base58 import decode_uuid, encode_uuid
 
@@ -104,9 +105,9 @@ async def call_token(
 ) -> CallToken:
     """What the browser needs to join the call of `workspace` (its encoded id).
 
-    404 when calls are not configured. 403 unless the caller is subscribed
-    to the workspace (an id that does not decode counts as not), and 403 if
-    it is not shared yet.
+    404 when calls are not configured. 403 unless the caller may be in the
+    workspace (an id that does not decode counts as not), and 403 if it is
+    not shared yet.
     """
     credentials = _credentials()
     if credentials is None:
@@ -121,22 +122,18 @@ async def call_token(
     found = None
     if workspace_id is not None:
         found = (
-            await db_session.exec(
-                select(Workspace.user_id, Workspace.shared)
-                .join(
-                    WorkspaceSubscription,
-                    col(WorkspaceSubscription.workspace_id) == col(Workspace.id),
-                )
-                .where(col(Workspace.id) == workspace_id)
-                .where(col(WorkspaceSubscription.user_id) == user_id)
-            )
-        ).first()
-    if found is None:
+            await db_session.exec(select(Workspace).where(col(Workspace.id) == workspace_id))
+        ).one_or_none()
+    if (
+        found is None
+        or found.kind != "work"
+        or await filesystems.access_to(db_session, user_id, found) is None
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You are not in this workspace, or it does not exist.",
         )
-    owner, shared = found
+    owner, shared = found.user_id, found.shared
     if not shared:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

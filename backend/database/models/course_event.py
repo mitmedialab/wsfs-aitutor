@@ -26,6 +26,13 @@ class WorkspaceConfig(BaseModel):
     is answered with a short refusal instead (see `routes/tutor_availability.py`)
     -- for an exam, say."""
 
+    guest_links: bool = False
+    """Whether the owner of a workspace in this activity may make a guest
+    link: one that lets somebody in without an account or an enrolment, to
+    that one workspace (see `routes/workspace/guest_links.py`). Turning it
+    off ends every guest link in the activity, and the access of everybody
+    who came in by one."""
+
 
 class CourseEvent(
     WithCourseReference,

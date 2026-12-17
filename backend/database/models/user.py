@@ -10,8 +10,8 @@ from abc import ABC as IsAbstractClass
 
 class User(Factory, tablename("plural"), table=True):
     """An account. Sign-ins find one (by email; an LTI launch by the
-    platform's user) and, apart from development's and an LTI launch's,
-    never make one."""
+    platform's user) and, apart from development's, an LTI launch's and a
+    guest link's, never make one."""
 
     email: str = Field(index=True, unique=True, nullable=False)
     """Unique, and matched exactly: sign-ins lowercase what they are given,
@@ -26,6 +26,18 @@ class User(Factory, tablename("plural"), table=True):
             " a user has outside a course; course roles are on enrolments."
         ),
     )
+    guest: bool = Field(
+        nullable=False,
+        default=False,
+        sa_column_kwargs={"server_default": "false"},
+        description=(
+            "Made by opening a guest link, with a made-up email"
+            " (`guest-…@guest.invalid`). Enrolled nowhere, and reaches only"
+            " the workspaces guest links let them into."
+        ),
+    )
+    """An account nobody signed up for: see `routes/workspace/guest_links.py`.
+    Every write a guest makes still carries their id, as anybody's does."""
     refresh_token_version: int = Field(
         nullable=False, default=0, description="The version of the refresh token."
     )

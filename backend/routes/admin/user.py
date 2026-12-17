@@ -11,6 +11,7 @@ from utils.base58 import encode_uuid, decode_uuid
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
+from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 router = APIRouter(prefix=admin_prefix)
@@ -75,9 +76,15 @@ class EnrollUser:
 async def enrolled(
     db: AsyncSession, user_id: str, course_id: str, role: CourseRole
 ) -> CourseEnrollment:
-    """Enrol, or change the role of an enrolment there already is."""
+    """Enrol, or change the role of an enrolment there already is. 400 for
+    a guest (`User.guest`), who is enrolled nowhere."""
     user = decode_uuid(user_id)
     course = decode_uuid(course_id)
+    if (await db.exec(select(User.guest).where(User.id == user))).one_or_none():
+        raise HTTPException(
+            status_code=400,
+            detail="A guest can't be enrolled: they reach only the workspace a guest link let them into.",
+        )
     enrollment = await CourseEnrollment(
         user_id=user, course_id=course, role=role
     ).get_or_create(

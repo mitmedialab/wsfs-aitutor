@@ -134,6 +134,16 @@ class Workspace(
 
     name: str = Field(nullable=False, description="The name of the workspace.")
 
+    guest_link_hash: str | None = Field(
+        default=None,
+        nullable=True,
+        unique=True,
+        description="The SHA-256 (hex) of this workspace's live guest link's "
+        "secret; null for none. The secret itself is never stored.",
+    )
+    """One live guest link at most: making another replaces it. See
+    `routes/workspace/guest_links.py`."""
+
     async def share(self, session: AsyncSession, commit=True):
         """Share it, so others may join it. Nothing unshares a workspace."""
         self.shared = True

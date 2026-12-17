@@ -15,11 +15,13 @@ import pytest
 
 from conftest import (
     TestClient,
+    TestCourse,
     TestSession,
     TestStudent,
     TestStudentHeader,
     TestWorkspace,
 )
+from database.models.course_enrollment import CourseEnrollment
 from database.models.user import User
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
@@ -199,6 +201,7 @@ async def test_another_person_s_snapshot_is_not_read_and_neither_are_their_draft
     test_student: TestStudent,
     test_student_header: TestStudentHeader,
     test_workspace: TestWorkspace,
+    test_course: TestCourse,
 ):
     """A question naming somebody else's snapshot reads the workspace as it is
     now -- accepted versions only -- and says so."""
@@ -207,6 +210,7 @@ async def test_another_person_s_snapshot_is_not_read_and_neither_are_their_draft
     await me.write(main, "my unsent typing\n", draft=True)
     mine = await me.snapshot()
     colleague = await User(email=f"colleague-{uuid4()}@example.edu").create(test_session)
+    await CourseEnrollment(user_id=colleague.id, course_id=test_course.id, role="assistant").create(test_session)
     await WorkspaceSubscription(user_id=colleague.id, workspace_id=test_workspace.id).create(test_session)
 
     read = await _looking(test_workspace, colleague.id, mine).read_file({"path": "main.py"})

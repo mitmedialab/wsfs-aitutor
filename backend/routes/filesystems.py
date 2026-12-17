@@ -13,16 +13,27 @@ WHO MAY DO WHAT, by kind (`access`):
 
 | kind | writes | reads |
 | --- | --- | --- |
-| `work` | its owner, and whoever joined it | joined, when the owner made it read-only for others |
+| `work` | its owner, and whoever joined it, while they may open its activity; a guest, while the activity allows guest links | joined, when the owner made it read-only for others |
 | `course` | course staff | everyone enrolled in the course |
 | `activity` | course staff | everyone who may open the activity |
-| `tutor` | course staff; the tutor, for its person | the person it is for |
-| `memory` | course staff; the tutor, for its person | the person it is for |
+| `tutor` | course staff; the tutor, for its person | the person it is for, while enrolled in the course |
+| `memory` | course staff; the tutor, for its person | the person it is for, while enrolled in the course |
 
 "Course staff" is `roles.may_administer_course`: the course's assistants and
 instructors, and platform admins. The tutor is not a caller here: it writes
 in-process on behalf of the person asking, and only ever into that person's
 own `tutor` and `memory` workspaces (`llms/tutor/mounts.py`).
+
+WORK NEEDS A SUBSCRIPTION AND THE COURSE. Holding a `WorkspaceSubscription`
+(the owner's, or one joining made) is not enough by itself: its holder must
+also be a platform admin or pass `roles.require_may_open` for the workspace's
+activity -- enrolled in its course, not blocked, and for a student, once it
+has opened. So somebody taken out of the course, or blocked from the activity,
+loses the workspace from the next request, its owner included. The one
+exception is a subscription made by opening a GUEST LINK (`by_guest_link`):
+the link was the permission, so it needs no enrolment, only that the activity
+still allows guest links. Revoking the link deletes those subscriptions
+(`routes/workspace/guest_links.py`).
 
 EVERYBODY READS WHAT THEIR TUTOR READS. A person can get their tutor to
 repeat anything it can read, so hiding a file from the person while showing
@@ -82,14 +93,21 @@ async def access_to(session: AsyncSession, user_id: ID, workspace: Workspace) ->
     """`access`, for a workspace already read."""
     kind = workspace.kind
     if kind == "work":
-        joined = (
+        assert workspace.course_event_id is not None
+        subscription = (
             await session.exec(
-                select(WorkspaceSubscription.id)
+                select(WorkspaceSubscription.id, WorkspaceSubscription.by_guest_link)
                 .where(WorkspaceSubscription.workspace_id == workspace.id)
                 .where(WorkspaceSubscription.user_id == user_id)
             )
         ).first()
-        if joined is None:
+        if subscription is None:
+            return None
+        _, by_guest_link = subscription
+        if by_guest_link:
+            if not await guest_links_allowed(session, workspace.course_event_id):
+                return None
+        elif not await may_open_work(session, user_id, workspace.course_event_id):
             return None
         if workspace.user_id != user_id and workspace.force_readonly_for_others:
             return "read"
@@ -106,13 +124,38 @@ async def access_to(session: AsyncSession, user_id: ID, workspace: Workspace) ->
         return "read" if enrolled is not None else None
     if kind == "activity":
         assert workspace.course_event_id is not None
-        try:
-            await roles.require_may_open(session, user_id, workspace.course_event_id)
-        except HTTPException:
-            return None
-        return "read"
-    # `tutor` and `memory`: the person they are for, and nobody else.
-    return "read" if workspace.user_id == user_id else None
+        return "read" if await may_open(session, user_id, workspace.course_event_id) else None
+    # `tutor` and `memory`: the person they are for, while in the course.
+    if workspace.user_id != user_id:
+        return None
+    is_enrolled = await roles.role_in_course(session, user_id, course_id) is not None
+    return "read" if is_enrolled else None
+
+
+async def may_open(session: AsyncSession, user_id: ID, course_event_id: ID) -> bool:
+    """`roles.require_may_open`, as a yes or no."""
+    try:
+        await roles.require_may_open(session, user_id, course_event_id)
+    except HTTPException:
+        return False
+    return True
+
+
+async def may_open_work(session: AsyncSession, user_id: ID, course_event_id: ID) -> bool:
+    """Whether somebody may be in a person's work in this activity, by the
+    course: they may open the activity, or they are a platform admin (who
+    administers every course, enrolled or not)."""
+    if await may_open(session, user_id, course_event_id):
+        return True
+    return await roles.is_platform_admin(session, user_id)
+
+
+async def guest_links_allowed(session: AsyncSession, course_event_id: ID) -> bool:
+    """The activity's `WorkspaceConfig.guest_links`; False for no such activity."""
+    config = (
+        await session.exec(select(CourseEvent.workspace_config).where(CourseEvent.id == course_event_id))
+    ).one_or_none()
+    return config is not None and config.guest_links
 
 
 async def course_of(session: AsyncSession, workspace: Workspace) -> ID | None:
