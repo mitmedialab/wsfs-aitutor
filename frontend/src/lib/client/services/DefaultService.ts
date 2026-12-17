@@ -2433,9 +2433,7 @@ export class DefaultService {
     /**
      * Events
      * The token is the credential here -- EventSource cannot carry a
-     * header, which is why it is single-use and position-bound. Whether its
-     * person may still be in the workspace is asked again every heartbeat,
-     * and the stream ends when they may not (`follow`).
+     * header, which is why it is single-use and position-bound.
      * @returns StreamEvent One `data:` line per event, in position order, and a `: hb` comment every heartbeat. Declared here because this payload is what a client's confirmed map is mutated by -- an undeclared one could not be generated.
      * @throws ApiError
      */
