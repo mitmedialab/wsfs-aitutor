@@ -261,7 +261,7 @@ export const recoveringAlone = async () => {
   failingOnce(new Error("the disk is on fire"));
   outbox.kept.moved({ written: [held("TX-1")] });
   await outbox.flushed();
-  const before = outbox.faltering()?.says;
+  const before = outbox.faltering()?.message;
   await new Promise((wake) => setTimeout(wake, 80));
   await outbox.flushed();
   return {
@@ -294,7 +294,7 @@ export const payloadRefused = async () => {
     () => "stored",
     (reason: Error) => `refused: ${reason.message}`,
   );
-  return { stored: storeResult, says: outbox.faltering()?.says };
+  return { stored: storeResult, message: outbox.faltering()?.message };
 };
 
 const prefixed = (reason: unknown) =>

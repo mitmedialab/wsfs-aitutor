@@ -285,7 +285,7 @@ export type Workspace = {
     /** Report on a tool the tutor asked this page to use. */
     toolAnswered: (token: string, call: string, answer: ToolAnswer) => Promise<void>;
     /** This person's conversation in this workspace, newest first, a page at a time. */
-    said: (asking: { before?: string; limit?: number }) => Promise<Transcript>;
+    transcript: (asking: { before?: string; limit?: number }) => Promise<Transcript>;
   };
   /**
    * Record that the workspace looked like this.

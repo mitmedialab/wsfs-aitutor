@@ -94,7 +94,7 @@ class Stdout extends Fd {
 
 /** Blocks the worker until the page has an answer; `Atomics.wait` is why this is a worker. */
 class Stdin extends Fd {
-  private held = new Uint8Array(0);
+  private buffer = new Uint8Array(0);
   private eof = false;
   constructor(
     private control: Int32Array,
@@ -110,9 +110,9 @@ class Stdin extends Fd {
     return { ret: 0, fdstat };
   }
   fd_read(size: number) {
-    if (this.held.length === 0 && !this.eof) this.fill();
-    const data = this.held.slice(0, size);
-    this.held = this.held.slice(size);
+    if (this.buffer.length === 0 && !this.eof) this.fill();
+    const data = this.buffer.slice(0, size);
+    this.buffer = this.buffer.slice(size);
     return { ret: 0, data };
   }
   private fill() {
@@ -128,7 +128,7 @@ class Stdin extends Fd {
       this.eof = true;
       return;
     }
-    this.held = this.data.slice(0, length);
+    this.buffer = this.data.slice(0, length);
   }
 }
 

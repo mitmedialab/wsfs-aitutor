@@ -98,7 +98,7 @@ export const disposedWithOneBrokenFlush = async () => {
     () => "resolved",
     () => "rejected",
   );
-  return { settled, flushed, held: rooms.held.size, gone: rooms.gone };
+  return { settled, flushed, held: rooms.byEntry.size, gone: rooms.gone };
 };
 
 /** Two callers attach one room at once: how many times it joined the service. */

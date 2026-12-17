@@ -69,7 +69,7 @@ export type EntrySnapshot = {
 };
 
 export type Snapshot = {
-  taken: Date;
+  takenAt: Date;
   entries: EntrySnapshot[];
   /** The subset the user can actually see, which is the useful default. */
   visible: EntrySnapshot[];
@@ -185,7 +185,7 @@ export const snapshotTaker = ({
       });
     }
     return {
-      taken: new Date(),
+      takenAt: new Date(),
       entries,
       visible: entries.filter((entry) => entry.visible),
     };

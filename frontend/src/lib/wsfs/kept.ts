@@ -35,7 +35,7 @@ import type { Entry } from "./outbox";
  * a person can do something about.
  */
 export type Faltering = {
-  says: string;
+  message: string;
   /** Whether the store is simply full, which a person can act on. */
   full: boolean;
 };

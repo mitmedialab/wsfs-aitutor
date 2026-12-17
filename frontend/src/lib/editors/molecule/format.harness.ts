@@ -445,7 +445,7 @@ export const firstLoss = (
       Y.applyUpdate(doc, Y.encodeStateAsUpdate(one.doc));
       const mol = new JsonDocument(doc.getText("content"), MOLECULE, { schedule: () => {} });
       const tidier = new Tidier(mol, { after: false });
-      for (const id of one.tidier.known) tidier.known.add(id);
+      for (const id of one.tidier.knownIds) tidier.knownIds.add(id);
       return { doc, text: doc.getText("content"), mol, tidier };
     });
     settleAll(clones, lastResorts);

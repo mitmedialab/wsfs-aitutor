@@ -491,7 +491,7 @@
                 : 'bg-destructive/10 text-destructive border-destructive/30'}"
               data-region="trouble"
             >
-              {trouble.says} — what you type is kept, and goes when it can.
+              {trouble.message} — what you type is kept, and goes when it can.
             </p>
           {/if}
           <SplitView

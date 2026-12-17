@@ -315,7 +315,7 @@ export const connect = (options: Options): Workspace => {
       hear: (token) => transport.hear(workspace, token),
       toolAnswered: (token, call, answer) =>
         transport.toolAnswered(workspace, token, call, answer),
-      said: (asking) => transport.conversation(workspace, asking),
+      transcript: (asking) => transport.conversation(workspace, asking),
     },
 
     assets: {

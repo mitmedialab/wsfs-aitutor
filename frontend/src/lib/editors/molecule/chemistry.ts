@@ -135,7 +135,7 @@ export const electrons = (element: string, bonds: number, charge: number): Elect
 };
 
 /** An atom whose bonds do not add up: its id, its element, which way it is wrong, and that in words. */
-export type Problem = { atom: string; element: string; state: "too-many" | "too-few"; says: string };
+export type Problem = { atom: string; element: string; state: "too-many" | "too-few"; message: string };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -157,7 +157,7 @@ export const problems = (structure: Structure): Problem[] => {
       count.state === "too-many"
         ? `This ${elementInfo.name} ${has}; ${elementInfo.name}${chargeNote} makes ${count.wants}.`
         : `This ${elementInfo.name} ${has}; ${elementInfo.name}${chargeNote} makes ${count.wants} -- it needs ${plural(count.wants - count.bonds, "more bond")}${elementInfo.symbol !== "H" ? " (or hydrogens)" : ""}.`;
-    out.push({ atom: atom.id, element: atom.element, state: count.state, says: description });
+    out.push({ atom: atom.id, element: atom.element, state: count.state, message: description });
   }
   return out;
 };

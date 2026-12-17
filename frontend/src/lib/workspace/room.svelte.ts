@@ -153,13 +153,13 @@ export class Room {
   get #withheld(): (Trouble & { sayable: boolean }) | undefined {
     if (this.replaced !== undefined)
       return {
-        says: "this file is not text any more",
+        message: "this file is not text any more",
         passing: false,
         sayable: true,
       };
     if (this.#ahead)
       return {
-        says: "still handing over what you typed",
+        message: "still handing over what you typed",
         passing: true,
         /**
          * NOT SAID. This is the healthy path: it is true for a fraction of a
@@ -173,7 +173,7 @@ export class Room {
     if (rooms.speaking({ attached: this.attached, behind: this.#missed }))
       return undefined;
     return {
-      says: this.attached ? "catching up" : "not reaching anybody",
+      message: this.attached ? "catching up" : "not reaching anybody",
       passing: true,
       sayable: true,
     };
@@ -191,7 +191,7 @@ export class Room {
   get trouble(): Trouble | undefined {
     const pending = this.#withheld;
     if (pending === undefined || !pending.sayable) return undefined;
-    return { says: pending.says, passing: pending.passing };
+    return { message: pending.message, passing: pending.passing };
   }
 
   /**

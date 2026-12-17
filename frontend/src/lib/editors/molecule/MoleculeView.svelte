@@ -382,7 +382,7 @@
             data-problem={problem?.state ?? ""}
             onpointerdown={(event) => downOnAtom(event, atom)}
           >
-            <title>{problem ? problem.says : `${elementInfo.name}${atom.charge ? `, charge ${signed(atom.charge)}` : ""}`}</title>
+            <title>{problem ? problem.message : `${elementInfo.name}${atom.charge ? `, charge ${signed(atom.charge)}` : ""}`}</title>
             {#if problem}<circle cx={at.x} cy={at.y} r={radius(atom.element) + 5} class="wrong" />{/if}
             {#if atom.by === "tutor"}<circle cx={at.x} cy={at.y} r={radius(atom.element) + 3} class="tutor-ring" data-region="tutor-badge" />{/if}
             <circle cx={at.x} cy={at.y} r={radius(atom.element)} fill={elementInfo.color} class="ball" />
@@ -416,7 +416,7 @@
             <li>
               <button type="button" onclick={() => (selected = one.atom)} data-region="valence-problem" data-atom={one.atom}>
                 <span class="tag" style={`--fill: ${ELEMENTS[one.element].color}; --ink: ${ELEMENTS[one.element].ink}`}>{one.element}</span>
-                {one.says}
+                {one.message}
               </button>
             </li>
           {/each}

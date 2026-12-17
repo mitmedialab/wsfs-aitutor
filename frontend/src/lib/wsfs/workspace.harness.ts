@@ -695,7 +695,7 @@ export const tutoring = async () => {
   await workspace.tutor.ask({ text: "again", message: "M-1", offset: 61 } as never);
   workspace.tutor.hear("K");
   await workspace.tutor.toolAnswered("K", "C-1", { ok: true } as never);
-  await workspace.tutor.said({ limit: 5 });
+  await workspace.tutor.transcript({ limit: 5 });
   const [first, second, third] = calls.filter(([method]) => method === "ask").map(([, , asking]) => asking as { message: string });
   return {
     minted: [typeof first?.message, first?.message !== second?.message],

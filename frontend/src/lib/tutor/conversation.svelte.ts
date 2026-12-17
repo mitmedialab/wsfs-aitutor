@@ -154,7 +154,7 @@ export class Conversation {
     try {
       for (let attempt = 0; ; attempt += 1) {
         try {
-          const page = await workspace.tutor.said({ limit: PAGE });
+          const page = await workspace.tutor.transcript({ limit: PAGE });
           if (this.#gone) return;
           this.turns = this.#turnsFrom(page.turns);
           this.more = page.more;
@@ -184,7 +184,7 @@ export class Conversation {
     if (workspace === undefined || this.reading || !this.more) return;
     this.reading = true;
     try {
-      const page = await workspace.tutor.said({
+      const page = await workspace.tutor.transcript({
         before: this.#oldest,
         limit: PAGE,
       });

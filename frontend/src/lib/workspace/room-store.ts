@@ -37,7 +37,7 @@ export class Storing {
   /** What `Room.send` does. */
   send(): Sending {
     const trouble = this.room.trouble;
-    if (trouble !== undefined) return this.#kept(trouble.says);
+    if (trouble !== undefined) return this.#kept(trouble.message);
 
     /**
      * Marked as the room's own. The host moves the room's standing in the

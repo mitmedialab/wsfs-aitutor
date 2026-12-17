@@ -110,7 +110,7 @@ export class Tidier {
   readonly #text: Y.Text;
   readonly #options: TidyOptions;
   /** Atom ids this client has seen in the molecule: a bond to one of these that is gone is a removal's debris. */
-  readonly known = new Set<string>();
+  readonly knownIds = new Set<string>();
   /** Its own writes: nobody's to undo. */
   readonly origin = { tidying: true };
   #quiet: ReturnType<typeof setTimeout> | undefined;
@@ -128,7 +128,7 @@ export class Tidier {
 
   /** Note the atoms the document reads as having now. */
   look() {
-    for (const atom of this.#doc.value.atoms) this.known.add(atom.id);
+    for (const atom of this.#doc.value.atoms) this.knownIds.add(atom.id);
   }
 
   #schedule() {
@@ -149,7 +149,7 @@ export class Tidier {
     // One at a time, each compiled against the text as the last left it: the same steps on every client from the same text.
     for (let guard = 0; guard < 200; guard++) {
       const text = this.#text.toString();
-      const [first] = untidy(text, this.known);
+      const [first] = untidy(text, this.knownIds);
       if (!first) break;
       const compiled = compile(text, { op: "remove", target: targetOf(first) }, "json");
       if (!compiled.ok || compiled.edits.some((edit) => edit.content !== "")) break;

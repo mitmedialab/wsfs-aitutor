@@ -60,7 +60,7 @@
    * once and leave the reader to work out which one to believe, so they are
    * resolved here, worst first.
    */
-  const state = $derived.by((): { look: Look; says: string; why: string } => {
+  const state = $derived.by((): { look: Look; label: string; why: string } => {
     /**
      * NO ROOM YET AND A ROOM NOT READY ARE THE SAME ANSWER, and saying them
      * as two states would be a distinction drawn for the code's benefit.
@@ -76,14 +76,14 @@
     if (room === undefined || !room.ready)
       return {
         look: "working",
-        says: "Syncing",
+        label: "Syncing",
         why: "Still catching up with the server. What is on screen is the last copy this browser had, so it may change in a moment when the newer one arrives — that is this file's own history catching up, not somebody else's edit.",
       };
 
     if (room.replaced !== undefined)
       return {
         look: "stuck",
-        says: "Not syncing",
+        label: "Not syncing",
         why: `Somebody wrote ${room.replaced.mime} over this file. What is on screen is a picture of a file that is no longer there, and it is no longer being synced.`,
       };
 
@@ -107,20 +107,20 @@
     if (!room.attached)
       return {
         look: "stuck",
-        says: "Offline",
+        label: "Offline",
         why: "Not reaching the server. Keep typing — your work is kept here and goes out when the connection comes back.",
       };
 
     if (!room.speaks)
       return {
         look: "working",
-        says: "Catching up",
+        label: "Catching up",
         why: "Sending your recent typing. It is kept until it lands.",
       };
 
     return {
       look: "settled",
-      says: "Synced",
+      label: "Synced",
       why: "What is on screen is what the server has.",
     };
   });
@@ -141,14 +141,14 @@
       ? 'text-amber-700 dark:text-amber-400'
       : 'text-destructive'}"
   data-region="sync-state"
-  data-sync={state.says.toLowerCase().replace(/ /g, "-")}
-  title="{state.says} — {state.why}"
+  data-sync={state.label.toLowerCase().replace(/ /g, "-")}
+  title="{state.label} — {state.why}"
   aria-live="polite"
 >
   {#if state.look === "settled"}
     <CheckIcon class="size-3.5 shrink-0" />
   {:else if state.look === "stuck"}
-    {#if state.says === "Offline"}
+    {#if state.label === "Offline"}
       <OfflineIcon class="size-3.5 shrink-0" />
     {:else}
       <ReplacedIcon class="size-3.5 shrink-0" />
@@ -159,5 +159,5 @@
          thing a person who turned animation off turned it off for. -->
     <SyncingIcon class="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
   {/if}
-  <span>{state.says}</span>
+  <span>{state.label}</span>
 </span>

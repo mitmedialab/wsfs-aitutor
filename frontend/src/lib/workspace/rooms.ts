@@ -15,7 +15,7 @@ import type { Enter, Host, Persist } from "./room-types";
  * open before it could hear anything.
  */
 export class Rooms {
-  readonly held = new Map<string, Room>();
+  readonly byEntry = new Map<string, Room>();
 
   /**
    * Whether this registry has been put away.
@@ -38,7 +38,7 @@ export class Rooms {
    * A room that is detached or replaced still counts. Its text is in a CRDT
    * either way, and that is the whole reason the second route is closed.
    */
-  speaksFor = (entry: string): boolean => this.held.has(entry);
+  speaksFor = (entry: string): boolean => this.byEntry.has(entry);
 
   #watching: () => void;
 
@@ -62,7 +62,7 @@ export class Rooms {
    * room from a file it does not have yet.
    */
   #tell(change: Change) {
-    const room = this.held.get(change.entry);
+    const room = this.byEntry.get(change.entry);
     if (room === undefined) return;
     if (change.kind === "appeared") return void room.catchUp();
     if (change.kind === "removed") return void room.standDown(change.by, null);
@@ -82,7 +82,7 @@ export class Rooms {
 
   /** The room open for this entry, if one is -- including one being put down. */
   get(entry: string): Room | undefined {
-    return this.held.get(entry);
+    return this.byEntry.get(entry);
   }
 
   /**
@@ -104,11 +104,11 @@ export class Rooms {
    * theirs to write, and the file ends up saying everything twice.
    */
   async open(entry: string): Promise<Room> {
-    const already = this.held.get(entry);
+    const already = this.byEntry.get(entry);
     /** Never one that is being put down -- see `Room.going`. */
     const room =
       already !== undefined && !already.going ? already : new Room(entry, this);
-    this.held.set(entry, room);
+    this.byEntry.set(entry, room);
     room.opening = "recalling";
     await room.recall();
     room.opening = "settling";
@@ -144,7 +144,7 @@ export class Rooms {
    * `Rooms.ReopenedWhileClosing`.
    */
   async close(entry: string): Promise<void> {
-    const room = this.held.get(entry);
+    const room = this.byEntry.get(entry);
     if (room === undefined) return;
     await room.dispose();
     /**
@@ -164,7 +164,7 @@ export class Rooms {
      * as long as anything here is holding this file, text must not go round
      * it.
      */
-    if (this.held.get(entry) === room) this.held.delete(entry);
+    if (this.byEntry.get(entry) === room) this.byEntry.delete(entry);
   }
 
   /**
@@ -184,9 +184,9 @@ export class Rooms {
      * it. Settled rather than all: put every one down, then carry on.
      */
     await Promise.allSettled(
-      [...this.held.values()].map((room) => room.dispose()),
+      [...this.byEntry.values()].map((room) => room.dispose()),
     );
-    this.held.clear();
+    this.byEntry.clear();
   }
 }
 

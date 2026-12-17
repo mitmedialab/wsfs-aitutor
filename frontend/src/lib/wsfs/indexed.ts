@@ -147,11 +147,11 @@ const isFull = (reason: unknown) =>
 const troubleFrom = (reason: unknown): Faltering =>
   isFull(reason)
     ? {
-        says: "there is no room left to write down work that has not been sent",
+        message: "there is no room left to write down work that has not been sent",
         full: true,
       }
     : {
-        says:
+        message:
           "work that has not been sent is not being written down: " +
           (reason instanceof Error ? reason.message : String(reason)),
         full: false,
@@ -277,9 +277,9 @@ export const persistenceMechanism = async (
   const watchers = new Set<() => void>();
 
   const nowSaying = (trouble: Faltering | undefined) => {
-    const before = faltering?.says;
+    const before = faltering?.message;
     faltering = trouble;
-    if (before !== trouble?.says)
+    if (before !== trouble?.message)
       for (const changed of [...watchers]) changed();
     /**
      * A store that has just said it is FULL is the one moment worth sweeping
@@ -809,7 +809,7 @@ declare namespace persistenceMechanism {
       [
         args: [refused: "quota by name"],
         expected: {
-          says: "there is no room left to write down work that has not been sent";
+          message: "there is no room left to write down work that has not been sent";
           full: true;
           swept: true;
         },
@@ -817,7 +817,7 @@ declare namespace persistenceMechanism {
       [
         args: [refused: "quota by message"],
         expected: {
-          says: "there is no room left to write down work that has not been sent";
+          message: "there is no room left to write down work that has not been sent";
           full: true;
           swept: true;
         },
@@ -825,7 +825,7 @@ declare namespace persistenceMechanism {
       [
         args: [refused: "other"],
         expected: {
-          says: "work that has not been sent is not being written down: the disk is on fire";
+          message: "work that has not been sent is not being written down: the disk is on fire";
           full: false;
           swept: false;
         },
@@ -833,7 +833,7 @@ declare namespace persistenceMechanism {
       [
         args: [refused: "not an error"],
         expected: {
-          says: "work that has not been sent is not being written down: gone";
+          message: "work that has not been sent is not being written down: gone";
           full: false;
           swept: false;
         },
@@ -890,7 +890,7 @@ declare namespace persistenceMechanism {
     "=",
     {
       stored: "refused: the disk is on fire";
-      says: "work that has not been sent is not being written down: the disk is on fire";
+      message: "work that has not been sent is not being written down: the disk is on fire";
     }
   >;
 

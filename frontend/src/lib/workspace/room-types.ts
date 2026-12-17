@@ -92,7 +92,7 @@ export type Persist = (
  */
 export type Trouble = {
   /** What to tell the person at the keyboard. */
-  says: string;
+  message: string;
   /**
    * Whether this passes on its own.
    *

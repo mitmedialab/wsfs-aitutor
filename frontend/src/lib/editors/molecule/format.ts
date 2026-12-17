@@ -249,7 +249,7 @@ export const describe = (molecule: Molecule) => {
     }
     lines.push(`bonds: ${molecule.bonds.map((bond) => `[${bond.at}] ${bond.a}${["", "-", "=", "#"][bond.order]}${bond.b}`).join(", ") || "none"}`);
   }
-  lines.push(wrong.length === 0 ? "every atom's bonds add up." : `problems:\n${wrong.map((one) => `- ${one.element} ${one.atom}: ${one.says}`).join("\n")}`);
+  lines.push(wrong.length === 0 ? "every atom's bonds add up." : `problems:\n${wrong.map((one) => `- ${one.element} ${one.atom}: ${one.message}`).join("\n")}`);
   return lines.join("\n");
 };
 
