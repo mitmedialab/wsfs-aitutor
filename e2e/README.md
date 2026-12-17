@@ -358,11 +358,14 @@ All three files' settling rules are `frontend/src/lib/json/settle.ts`.
 
 `browser/tutor-documents.mjs` is the tutor working on structured documents,
 for real -- a real model through the real chat: it reads a flashcard deck
-(which card the study counts say is missed most, changing nothing), adds
-cards marked as its own that "undo the tutor's change" takes back, rewrites
-a card while the person types into it in another tab (both kept), puts a
-snare on a beat's 2 and 4, fixes a notebook cell, and sets a value in a JSON
-file. Checks are on what the files hold. See `frontend/src/lib/documents`.
+(which card the study counts say is missed most, changing nothing), offers
+new cards as a card in the chat that changes nothing until the person presses
+Apply, and then marks the applied cards as its own, which "undo the tutor's
+change" takes back. Then the person switches on "let the tutor change my
+files without asking", and the tutor rewrites a card while the person types
+into it in another tab (both kept), puts a snare on a beat's 2 and 4, fixes a
+notebook cell, and sets a value in a JSON file. Checks are on what the files
+hold. See `frontend/src/lib/documents`.
 
 ```bash
 node e2e/browser/tutor-documents.mjs
@@ -377,8 +380,9 @@ answered from the traceback alone, which shows the failing line.) Apply
 changes the file on the server, and one Ctrl-Z in the editor puts it back.
 Last, asked what a third file defines -- one nothing opens, imports or
 attaches -- the answer names its function, and the answers show the
-`read_file` or `search_files` call it came from. Checks are on the tool calls
-shown and on what the files hold. See `frontend/src/lib/tutor/code.svelte.ts`
+`read_file` or `search_files` call it came from. With "let the tutor change
+my files without asking" switched on, a change is made with no click and its
+card says so. Checks are on the tool calls shown and on what the files hold. See `frontend/src/lib/tutor/code.svelte.ts`
 and `TUTOR.md`.
 
 ```bash
@@ -389,19 +393,32 @@ MODEL=gpt-5.6-terra node e2e/browser/tutor-code.mjs   # any offered model, witho
 `browser/filesystems.mjs` is the file systems beside a person's work, for
 real (see `FILESYSTEMS.md`). Staff write the course's files; a student reads
 them and the server refuses them a write. The student opens their tutor's
-notes in a second tab, then asks in their work a question only the course
-README answers and asks for a note: the answer has it, the tutor writes
-`/tutor/notes.md` (dated today), and the notes tab shows it appear without a
+notes and what tutors remember in two more tabs, then asks in their work a
+question only the course README answers and asks the tutor to keep track of
+their progress: the answer has it, the tutor writes a `progress.md` (dated
+today) in `/tutor` or `/memory`, and that tab shows it appear without a
 reload. Asked to check a claim, the tutor writes `/tutor/check.py`, which
 imports the student's file, and runs it with `run_file`; it printed the
-right thing and the student's file is unchanged. Last, the Files menu leads
-from the work to the notes. Safe to run again: the course's README is
-written once.
+right thing and the student's file is unchanged. Asked to bring its progress
+file up to date and say how it has changed, it edits the one file and reads
+its `file_history`. Last, the Files menu leads from the work to the notes,
+each entry named by the folder the tutor knows it as. Safe to run again: the
+course's README is written once. On a stack started with `stack.sh` or
+`./dev.sh --id <id>`, give the same `DEV_ID=<id>` so `enroll.sh` finds its
+database.
 
-`browser/run-file.mjs` checks `run_file`'s kernel with no model: imports of
-the student's files and the tutor's own, a second run in the same page, a
-file one run writes gone in the next, a shadowed file, an error, and
-`__main__`. It imports the app's source through the vite dev server.
+`browser/run-file.mjs` checks `run_file`'s kernel with no model, calling the
+browser tool as the chat would:
+- imports of the student's files and the tutor's own;
+- a second run in the same page;
+- every folder at its own path (`/course`, `/memory`, …);
+- what a run writes and deletes in `/tutor` and `/memory` coming back to be
+  kept, an empty folder included;
+- changes elsewhere reported as not kept;
+- an error naming files as the tutor knows them;
+- `__main__`.
+
+It imports the app's source through the vite dev server.
 
 ```bash
 node e2e/browser/filesystems.mjs

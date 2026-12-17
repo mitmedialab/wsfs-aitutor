@@ -2,7 +2,8 @@
  * The tutor and the student's code, for real: a real model, the real chat,
  * the student's own editor. The tutor reads the workspace through its server
  * tools (`list_files`, `read_file`, `search_files`, `read_run_output`) and
- * changes nothing itself: an edit is a card the student applies or dismisses.
+ * changes nothing itself: an edit is a card the student applies or dismisses,
+ * unless they have switched on letting it change their files without asking.
  *
  *   1. main.py calls a helper in another file that divides by zero on an
  *      empty list, and has been run, so the crash is in the run output.
@@ -19,6 +20,9 @@
  *      attaches -- it names the function there, and the answers show the
  *      server read (`read_file` or `search_files`) it came from, in this
  *      answer or an earlier one (whose result its history carries)
+ *   5. with "let the tutor change my files without asking" switched on in
+ *      the chat's heading, a change is made with no click, and its card says
+ *      it was made without asking
  *
  * Needs the stack up and a real model key in the backend. Answers vary, so
  * the checks are on the tool calls the answer shows and on what the files
@@ -121,6 +125,22 @@ try {
   const listed = await ask(a, `What functions are defined in ${UNOPENED}?`);
   check(listed.includes(HIDDEN), "it names the function only the file shows", listed.slice(0, 300));
   check((await read.count()) >= 1, "and the answers show the read_file or search_files call it came from", JSON.stringify(await toolsShown()));
+
+  // ── 5 ───────────────────────────────────────────────────────────────────
+  console.log("\nwith the switch on, the tutor changes the file without asking");
+  await a.locator('[data-region="changes-without-asking"]').first().click();
+  await ask(a, `Please add the comment "# checked by the tutor" as the first line of ${MAIN}.`);
+  check(
+    await until(a, async () => ((await stored(MAIN)) ?? "").includes("# checked by the tutor"), 60_000),
+    "the file changed with no click",
+    (await stored(MAIN))?.slice(0, 200),
+  );
+  check(
+    (await a.locator('[data-region="proposal-status"]').allInnerTexts()).some((one) => /without asking/.test(one)),
+    "and its card says it was made without asking",
+    await a.locator('[data-region="proposal-status"]').allInnerTexts().then((all) => all.join(" | ")),
+  );
+  await a.locator('[data-region="changes-without-asking"]').first().click();
 
   check(errors.length === 0, "no page errors", errors.slice(0, 3).join(" | "));
 } finally {

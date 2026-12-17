@@ -17,22 +17,25 @@ cache.
 
 | Tool | Runs | What it sees or does |
 | --- | --- | --- |
-| `list_files` | server | every file in the workspace, with its size |
-| `read_file(path, start_line?, end_line?)` | server | a text file's lines, numbered; at most 400 lines a call, and it says where to read on |
+| `list_files(path?)` | server | every file in the workspace and its folders, with its size; or one folder's, such as another activity's (`/activities/lab-2/work`) |
+| `read_file(path, start_line?, end_line?, version?)` | server | a text file's lines, numbered; at most 400 lines a call, and it says where to read on. With `version`, the file as it was at that version |
+| `file_history(path, before_version?)` | server | a file's versions, oldest first and numbered from 1: when, by whom, and its size; the newest 20, and `before_version` pages back |
 | `search_files(pattern, regex?, ignore_case?, path_glob?)` | server | matching lines in every text file, as `path:line: text`; at most 50 |
 | `read_run_output(path?, runs?)` | server | what the latest runs printed (at most 5), whether they raised, and whether the file has changed since |
 | `show_lines(path, start_line, end_line)` | browser | opens the file and highlights the lines on the student's screen |
-| `propose_edit(path, find, replace, why)` | browser | a card with the change and Apply and Dismiss buttons |
-| `create_file(path, content, why)` | browser | a card with the new file and Create and Dismiss buttons |
+| `propose_edit(path, find, replace, why)` | browser | a card with the change and Apply and Dismiss buttons; made at once if the student allows |
+| `create_file(path, content, why)` | browser | a card with the new file and Create and Dismiss buttons; made at once if the student allows |
 | `write_file(path, content)` | server | writes a file in `/tutor` or `/memory` |
 | `edit_file(path, old_text, new_text)` | server | changes text that is in a `/tutor` or `/memory` file exactly once |
 | `delete_file(path)` | server | deletes a file or folder from `/tutor` or `/memory` |
-| `run_file(path)` | browser | runs a Python file from `/tutor` in the tutor's own kernel, among a copy of the student's files |
+| `run_file(path)` | browser | runs a Python file from `/tutor` or `/memory` in a kernel of its own, with every folder at its own path; what it writes in `/tutor` and `/memory` is kept |
 
 The reads are in `backend/llms/tutor/code_tutor.py`. The browser tools are in
 `frontend/src/lib/tutor/code.svelte.ts`. The card is
 `ProposedChange.svelte`, and the workspace does the changing
-(`codeHands`, in `frontend/src/lib/workspace/handles.ts`).
+(`codeHands`, in `frontend/src/lib/workspace/handles.ts`). The document's
+and the board's changes are offered on a card too (`ProposedAction.svelte`,
+`change` in `tools.ts`).
 
 **The server reads what the student had when they asked.** A question carries
 a snapshot of the workspace. The reads see the files at that snapshot,
@@ -43,9 +46,15 @@ asker may still read the workspace, by the rule the routes use
 (`authorize_workspace_access`). Files over 1 MB are not read; the tool says to
 search them instead.
 
-**The student stays in charge of their code.** No tool changes a file.
-`propose_edit` and `create_file` answer "proposed" at once, and the change
-happens only when the student presses Apply or Create. An applied edit is one
+**The student stays in charge of their files.** By default no tool changes
+one. `propose_edit` and `create_file`, `edit_document` and the board's
+changes answer "proposed" at once, and the change happens only when the
+student presses Apply or Create. A student can switch on "let the tutor
+change my files without asking" in the chat's heading. The switch is kept in
+their browser (`consent.svelte.ts`). With it on, the same calls make the
+change at once and answer "applied". The card says it was made without
+asking, and the board and document prompts tell the model not to build on an
+offered change before it is applied (`CHANGES_ASKED`). An applied edit is one
 step in the editor's undo history, so one Ctrl-Z takes it back. `find` must be
 in the file exactly once, character for character; otherwise the tool refuses
 and tells the model why. Apply checks again, so lines the student has changed
@@ -61,12 +70,30 @@ refuses every write to a workspace the person may only read
 side panel's files, are enforced in the browser only, as they are for the
 student's own typing.
 
-**The tutor's own folders.** Beside the workspace, a question may have
-`/course`, `/activity`, `/tutor` and `/memory`: the course's and the
-activity's files from staff, and the tutor's own files and notes about the
-asker. The reads read them by their whole path. The tutor writes only
-`/tutor` and `/memory`, and runs its own Python files from `/tutor`. The
-student can read all of it. See [FILESYSTEMS.md](FILESYSTEMS.md).
+**The tutor's own folders.** Beside the workspace, a question may have:
+- `/course` and `/activity`: the course's and the activity's files from
+  staff;
+- `/tutor` and `/memory`: the tutor's own files and notes about the asker,
+  with its **progress files**;
+- `/activities/<slug>/…`: the asker's other activities, opened only when
+  asked for.
+
+The reads read them by their whole path. The tutor writes only `/tutor` and
+`/memory`. It keeps the student's progress in `/tutor/progress.md` and
+`/memory/progress.md`, edited in place, so `file_history` shows how the
+progress changed. It runs its Python files with every folder at its own path
+(code mode). The student can read all of it. See
+[FILESYSTEMS.md](FILESYSTEMS.md).
+
+**Preparers and finishers.** A browser tool may have a server step on each
+side (`preparers` in `tutor.py`). A preparer fills in the call before it
+goes to the browser, and may return a `finish` that sees the browser's
+result before the model does. `run_file` uses both:
+- `FolderWriter.prepare_run` sends the folders' files;
+- `finish_run` keeps what the run wrote in `/tutor` and `/memory`.
+
+A finish that fails still lets the model hear what the browser said, with
+the reason added.
 
 **A tool that fails** on the server is told to the model as a failure, and the
 answer goes on without it (`_carried_out` in `tutor.py`).

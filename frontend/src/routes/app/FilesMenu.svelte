@@ -10,6 +10,11 @@
   over: the workspace is booted once, in `onMount`, and nothing rebuilds it
   when only the query string changes (see `SubscribedWorkspaces`).
 
+  EACH FOLDER NAMED AS THE TUTOR NAMES IT. `/course`, `/tutor` and the rest
+  are where the tutor finds these beside the work (`llms/tutor/mounts.py`),
+  so when it mentions `/course/README.md` the student can see which entry
+  that is. The work has no prefix: its files are `main.py` to both.
+
   WHOSE CARRIES OVER where it means something. Looking at a student's work,
   their tutor's notes are theirs, so `user` stays on those links; the
   activity's and the course's files are nobody's, so it is dropped there.
@@ -48,6 +53,9 @@
     },
   ]);
 
+  /** Where the tutor finds each beside the work: the same name, so the two agree. */
+  const folderOf = (files?: Files) => (files ? `/${files}` : "");
+
   const href = (entry: { files?: Files; whose: boolean }) =>
     workspaceUrl({ activity, user: entry.whose ? user : undefined, files: entry.files });
 </script>
@@ -68,9 +76,12 @@
           href={href(entry)}
           data-sveltekit-reload
           aria-current={entry.files === files ? "page" : undefined}
-          class="hover:bg-muted focus-visible:bg-muted aria-[current=page]:bg-muted rounded-sm px-2 py-1.5 text-sm outline-none aria-[current=page]:font-medium"
+          class="hover:bg-muted focus-visible:bg-muted aria-[current=page]:bg-muted flex items-baseline justify-between gap-2 rounded-sm px-2 py-1.5 text-sm outline-none aria-[current=page]:font-medium"
         >
-          {entry.label}
+          <span>{entry.label}</span>
+          {#if entry.files}
+            <code class="text-muted-foreground text-xs font-normal" data-region="files-folder">{folderOf(entry.files)}</code>
+          {/if}
         </a>
       {/each}
     </nav>
@@ -101,13 +112,13 @@
     note(said.join("\n"));
     expect(said).toEqual([
       "Your work → /app/?activity=lab-2",
-      "Activity files → /app/?activity=lab-2&files=activity",
-      "Course files → /app/?activity=lab-2&files=course",
-      "Your tutor's notes → /app/?activity=lab-2&files=tutor",
-      "What your tutors remember → /app/?activity=lab-2&files=memory",
+      "Activity files /activity → /app/?activity=lab-2&files=activity",
+      "Course files /course → /app/?activity=lab-2&files=course",
+      "Your tutor's notes /tutor → /app/?activity=lab-2&files=tutor",
+      "What your tutors remember /memory → /app/?activity=lab-2&files=memory",
     ]);
     expect(links.filter((link) => link.getAttribute("aria-current")).map(h.text)).toEqual([
-      "Course files",
+      "Course files /course",
     ]);
     expect(links.every((link) => link.hasAttribute("data-sveltekit-reload"))).toBe(true);
   })}
@@ -132,10 +143,10 @@
     note(said.join("\n"));
     expect(said).toEqual([
       "Their work → /app/?activity=lab-2&user=ENCODED",
-      "Activity files → /app/?activity=lab-2&files=activity",
-      "Course files → /app/?activity=lab-2&files=course",
-      "Tutor's notes on them → /app/?activity=lab-2&user=ENCODED&files=tutor",
-      "What tutors remember about them → /app/?activity=lab-2&user=ENCODED&files=memory",
+      "Activity files /activity → /app/?activity=lab-2&files=activity",
+      "Course files /course → /app/?activity=lab-2&files=course",
+      "Tutor's notes on them /tutor → /app/?activity=lab-2&user=ENCODED&files=tutor",
+      "What tutors remember about them /memory → /app/?activity=lab-2&user=ENCODED&files=memory",
     ]);
     expect(links.filter((link) => link.getAttribute("aria-current")).map(h.text)).toEqual([
       "Their work",
