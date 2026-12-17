@@ -16,7 +16,10 @@
  * THE STUDENT IS IN CHARGE. A proposal answers the tutor at once ("proposed")
  * and changes nothing. Only the card's Apply (or Create) changes a file, and
  * an applied edit is one step in the editor's own undo history, so one
- * Ctrl-Z takes it back. No tool here edits without that click.
+ * Ctrl-Z takes it back. No tool here edits without that click -- unless the
+ * student has said the tutor may change their files without asking
+ * (`consent.svelte.ts`), when the same change is made at once, as one step
+ * to undo, and the tutor is told it was.
  *
  * Free of any editor at runtime, so the chat can import it cheaply: the
  * workspace registers what it can do as {@link CodeHands} on {@link code}.
@@ -134,6 +137,8 @@ export async function carryOutOnCode(
   hands: CodeHands | undefined,
   name: string,
   input: Record<string, any>,
+  /** The student lets the tutor change their files without a card to apply (`consent`). */
+  changesWithoutAsking = false,
 ): Promise<ToolAnswer> {
   if (!hands) return failed("The student's workspace is not open in their browser right now.");
 
@@ -147,6 +152,16 @@ export async function carryOutOnCode(
       return failed(`${path} already exists. Offer a change to it with propose_edit instead.`);
     const refused = hands.refusal(path);
     if (refused) return failed(`The student cannot make files here: ${refused}. Describe the file in words instead.`);
+    if (changesWithoutAsking) {
+      const made = await hands.create(path, String(input.content ?? ""));
+      if (!made.ok) return failed(`${path} could not be made: ${made.why}`);
+      return {
+        ok: true,
+        text: `Made ${path}: the student lets you change their files without asking. They can delete it.`,
+        images: [],
+        data: { status: "applied", path },
+      };
+    }
     return {
       ok: true,
       text: `Offered to the student as a card with Create and Dismiss. Nothing has been made yet, and you will not be told whether they make it.`,
@@ -184,6 +199,16 @@ export async function carryOutOnCode(
     if (find === replace) return failed("That change would leave the file as it is.");
     const at = placeOf(text, find);
     if (typeof at === "string") return failed(`${at} Read ${path} again and copy the lines from it.`);
+    if (changesWithoutAsking) {
+      const applied = await hands.apply(path, find, replace);
+      if (!applied.ok) return failed(`${path} could not be changed: ${applied.why}`);
+      return {
+        ok: true,
+        text: `Changed ${path} at line ${lineAt(text, at)}: the student lets you change their files without asking. One Ctrl-Z takes it back.`,
+        images: [],
+        data: { status: "applied", path, line: lineAt(text, at) },
+      };
+    }
     return {
       ok: true,
       text: `Offered to the student as a card with Apply and Dismiss (at line ${lineAt(text, at)} of ${path}). Nothing has changed yet, and you will not be told whether they apply it.`,
@@ -233,7 +258,7 @@ export function lineDiff(before: string, after: string): DiffLine[] {
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { applied, carriedOut, carriedOutWithNothingOpen, diffed, offeredOnce } from "./code.harness";
+import type { applied, carriedOut, carriedOutWithConsent, carriedOutWithNothingOpen, diffed, offeredOnce } from "./code.harness";
 
 declare namespace placeOf {
   /** the offset of the one place the text is; why not when it is nowhere, or more than once */
@@ -251,6 +276,26 @@ declare namespace placeOf {
 }
 
 declare namespace carryOutOnCode {
+  /** with the student's consent the change is made at once, and the tutor is told it was */
+  export type WithConsent = Table<
+    typeof carriedOutWithConsent,
+    [
+      [
+        args: ["propose_edit", { path: "main.py"; find: "len(xs)"; replace: "max(len(xs), 1)"; why: "" }],
+        expected: { ok: true; said: "Changed main.py at line 2"; data: { status: "applied"; path: "main.py"; line: 2 }; applied: [["main.py", "len(xs)", "max(len(xs), 1)"]] },
+      ],
+      [
+        args: ["create_file", { path: "notes.txt"; content: "hi\n"; why: "" }],
+        expected: { ok: true; said: "Made notes.txt"; data: { status: "applied"; path: "notes.txt" }; applied: [["notes.txt", "hi\n"]] },
+      ],
+      /** and what may not be changed is refused all the same */
+      [
+        args: ["propose_edit", { path: "given.py"; find: "pass"; replace: "return 1"; why: "" }],
+        expected: { ok: false; said: "The student cannot change given.py"; data: null; applied: [] },
+      ],
+    ]
+  >;
+
   /** a proposal is checked against the file as the student has it, and answers at once; nothing is applied */
   export type Proposals = Table<
     typeof carriedOut,

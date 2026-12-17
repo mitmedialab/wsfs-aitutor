@@ -18,6 +18,7 @@ import type { DocEdit } from "../json/document";
 import { Kernel, type Contents } from "../kernels/python";
 import type { Workspace } from "../wsfs/";
 import { CODE_TOOLS, carryOutOnCode, code } from "./code.svelte";
+import { consent } from "./consent.svelte";
 import { changesOf, filesForRun, linkFolders, placeOf, scratch, tutorPaths, type RunFile } from "./scratch";
 
 /** What a tool did, as it goes back to the server and on to the model. */
@@ -174,7 +175,8 @@ export async function carryOut(
   input: Record<string, any>,
 ): Promise<ToolAnswer> {
   try {
-    if (CODE_TOOLS.has(name)) return await carryOutOnCode(code.current, name, input);
+    if (CODE_TOOLS.has(name))
+      return await carryOutOnCode(code.current, name, input, consent.changesWithoutAsking);
 
     if (name === "run_python" || name === "run_file") {
       const run = input as RunFile;
@@ -215,59 +217,114 @@ export async function carryOut(
       };
     }
 
-    if (name === "view_document" || name === "edit_document") {
+    if (name === "view_document") {
       const handle = documents.current;
-      if (!handle) return failed("No document is open right now.");
-      if (name === "view_document") return lookAtDocument(workspace, handle);
-      const edits = Array.isArray(input.edits) ? (input.edits as DocEdit[]) : [];
-      if (edits.length === 0) return failed("No edits were given.");
-      const done = await handle.edit(edits);
+      return handle ? lookAtDocument(workspace, handle) : failed("No document is open right now.");
+    }
+    if (name === "view_board") {
+      const board = boards.current;
+      return board ? lookAt(workspace, board) : failed("No whiteboard is open right now.");
+    }
+    if (CHANGE_TOOLS.has(name)) {
+      const open = name === "edit_document" ? documents.current : boards.current;
+      if (!open) return failed(`No ${name === "edit_document" ? "document" : "whiteboard"} is open right now.`);
+      const wrong = malformed(name, input);
+      if (wrong) return failed(wrong);
+      if (!consent.changesWithoutAsking)
+        return {
+          ok: true,
+          text:
+            `Offered to the student as a card with Apply and Dismiss: nothing in ${open.path} has changed yet. ` +
+            "If they apply it, you will see it in what is open with their next message; until then, do not build on it.",
+          images: [],
+          data: { status: "proposed", path: open.path },
+        };
+      const done = await change(name, input, open.path);
       return {
         ok: done.ok,
-        text: `${done.said.join("\n")}\n\nThe document now:\n${documentNow(handle)}`,
+        text: done.ok
+          ? `${done.text}\n(Made at once: the student lets you change their files without asking.)`
+          : done.text,
         images: [],
-        data: { said: done.said },
+        data: { ...done.data, status: "applied", path: open.path },
       };
-    }
-
-    const board = boards.current;
-    if (!board) return failed("No whiteboard is open right now.");
-
-    switch (name) {
-      case "view_board":
-        return lookAt(workspace, board);
-      case "add_to_board": {
-        const made = await board.add(input.items ?? []);
-        return {
-          ok: true,
-          text: `Added: ${JSON.stringify(made)}`,
-          images: [],
-          data: { made },
-        };
-      }
-      case "update_board_items": {
-        const missing = board.update(input.changes ?? []);
-        return missing.length
-          ? failed(`No such items: ${missing.join(", ")}`)
-          : { ok: true, text: "Changed.", images: [] };
-      }
-      case "delete_board_items": {
-        const missing = board.remove(input.ids ?? []);
-        return {
-          ok: true,
-          text: missing.length ? `Removed; these were already gone: ${missing.join(", ")}` : "Removed.",
-          images: [],
-        };
-      }
-      case "update_desmos_graph": {
-        const { id, ...change } = input;
-        const now = await board.editGraph(String(id), change);
-        return { ok: true, text: `The graph now: ${JSON.stringify(now)}`, images: [] };
-      }
     }
     return failed(`Unknown tool: ${name}`);
   } catch (reason) {
     return failed(reason instanceof Error ? reason.message : String(reason));
+  }
+}
+
+/**
+ * The tools that change the open document or board. Like the code tools,
+ * each is offered to the student as a card (`ProposedAction.svelte`) unless
+ * they let the tutor change their files without asking (`consent.svelte.ts`).
+ */
+export const CHANGE_TOOLS = new Set([
+  "edit_document",
+  "add_to_board",
+  "update_board_items",
+  "delete_board_items",
+  "update_desmos_graph",
+]);
+
+/** Why a change tool's input cannot be carried out, before anyone is asked; `undefined` when it can. */
+function malformed(name: string, input: Record<string, any>): string | undefined {
+  const listed = { edit_document: "edits", add_to_board: "items", update_board_items: "changes", delete_board_items: "ids" }[
+    name
+  ];
+  if (listed && (!Array.isArray(input[listed]) || input[listed].length === 0)) return `No ${listed} were given.`;
+  if (name === "update_desmos_graph" && !input.id) return "No graph id was given.";
+  return undefined;
+}
+
+/** What a change did: what the tutor is told, and what its card shows. */
+export type Changed = { ok: boolean; text: string; data?: Record<string, unknown> };
+
+/**
+ * Make a change one of the {@link CHANGE_TOOLS} asks for, in the document or
+ * board open here at `path`: at once when the student lets the tutor, or when
+ * they press Apply on its card. Never rejects.
+ */
+export async function change(name: string, input: Record<string, any>, path: string): Promise<Changed> {
+  try {
+    if (name === "edit_document") {
+      const handle = documents.current;
+      if (!handle || handle.path !== path) return { ok: false, text: `${path} is not open here.` };
+      const done = await handle.edit(input.edits as DocEdit[]);
+      return {
+        ok: done.ok,
+        text: `${done.said.join("\n")}\n\nThe document now:\n${documentNow(handle)}`,
+        data: { said: done.said },
+      };
+    }
+    const board = boards.current;
+    if (!board || board.path !== path) return { ok: false, text: `${path} is not open here.` };
+    switch (name) {
+      case "add_to_board": {
+        const made = await board.add(input.items);
+        return { ok: true, text: `Added: ${JSON.stringify(made)}`, data: { made } };
+      }
+      case "update_board_items": {
+        const missing = board.update(input.changes);
+        return missing.length ? { ok: false, text: `No such items: ${missing.join(", ")}` } : { ok: true, text: "Changed." };
+      }
+      case "delete_board_items": {
+        const missing = board.remove(input.ids);
+        return {
+          ok: true,
+          text: missing.length ? `Removed; these were already gone: ${missing.join(", ")}` : "Removed.",
+        };
+      }
+      case "update_desmos_graph": {
+        const { id, ...graph } = input;
+        const now = await board.editGraph(String(id), graph);
+        return { ok: true, text: `The graph now: ${JSON.stringify(now)}` };
+      }
+    }
+    return { ok: false, text: `Not a change: ${name}` };
+  } catch (reason) {
+    return { ok: false, text: reason instanceof Error ? reason.message : String(reason) };
   }
 }
 

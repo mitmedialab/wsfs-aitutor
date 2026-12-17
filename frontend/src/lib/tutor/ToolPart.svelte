@@ -8,6 +8,8 @@
     underneath.
   - `propose_edit`, `create_file`: a card with the change, and Apply (or
     Create) and Dismiss. See `ProposedChange.svelte`.
+  - `edit_document` and the board's changes: a card listing what would
+    change, and Apply and Dismiss. See `ProposedAction.svelte`.
   - `show_lines`: which lines it pointed at; clicking shows them again.
   - any other tool -- the board's, the document's, the workspace's reads,
     its writes in its own folders: a short line saying what it did.
@@ -20,7 +22,9 @@
   import type { Workspace } from "../wsfs/";
   import type { Part } from "./conversation.svelte";
   import { code } from "./code.svelte";
+  import ProposedAction from "./ProposedAction.svelte";
   import ProposedChange from "./ProposedChange.svelte";
+  import { CHANGE_TOOLS } from "./tools";
 
   type Props = {
     /** The tool call, and its result once the tutor has it. */
@@ -125,22 +129,12 @@
 
   const said: Record<string, string> = {
     view_board: "Looked at the board",
-    add_to_board: "Added to the board",
-    update_board_items: "Changed the board",
-    delete_board_items: "Removed from the board",
-    update_desmos_graph: "Changed a graph on the board",
     view_document: "Looked at your document",
-    edit_document: "Changed your document",
   };
   const doing: Record<string, string> = {
     view_board: "Looking at the board…",
-    add_to_board: "Adding to the board…",
-    update_board_items: "Changing the board…",
-    delete_board_items: "Removing from the board…",
-    update_desmos_graph: "Changing a graph…",
     run_python: "Running Python…",
     view_document: "Looking at your document…",
-    edit_document: "Changing your document…",
     list_files: "Looking at your files…",
     read_file: "Reading a file…",
     search_files: "Searching your files…",
@@ -273,6 +267,8 @@
   </div>
 {:else if part.name === "propose_edit" || part.name === "create_file"}
   <ProposedChange {part} />
+{:else if CHANGE_TOOLS.has(part.name)}
+  <ProposedAction {part} />
 {:else if part.name === "show_lines"}
   <p class="text-muted-foreground my-1 flex items-center gap-1.5 text-xs" data-region="tool-lines">
     <span aria-hidden="true">☞</span>
@@ -303,7 +299,7 @@
     {#if !part.result}
       {doing[part.name] ?? `Using ${part.name}…`}
     {:else if part.result.ok}
-      {reading ?? writing ?? said[part.name] ?? part.name}{#if part.name === "edit_document" && part.input?.why}: {part.input.why}{/if}
+      {reading ?? writing ?? said[part.name] ?? part.name}
     {:else}
       <span class="text-destructive">{reading ?? writing ?? said[part.name] ?? part.name}: {part.result.text}</span>
     {/if}

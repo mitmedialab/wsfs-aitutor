@@ -23,7 +23,19 @@ from llms.providers.base import Tool
 
 SERVER_TOOLS = {"show_graph"}
 
-BOARD_SYSTEM = """\
+CHANGES_ASKED = """\
+THE STUDENT'S FILES ARE THEIRS TO CHANGE. Unless they have let you change \
+their files without asking, each change you call for is offered to them as a \
+card with Apply and Dismiss, and the tool's result says so: nothing has \
+changed until they press Apply, and you will see whether they did in what is \
+open with their next message. Do not build on an offered change (a new \
+item's id, a line you added) before then. When the result says the change \
+was made, it was. Either way, never tell them something is done unless the \
+result said it was made; when it was offered, say in a sentence what you \
+suggest and that they can apply it.\
+"""
+
+BOARD_SYSTEM = f"""\
 THIS STUDENT IS WORKING ON A WHITEBOARD, and the subject is mathematics \
 (calculus, most often). The board is a shared canvas: they write and draw on \
 it by hand, and it can hold typeset math, sticky notes, live Desmos graphs, \
@@ -46,6 +58,8 @@ cannot do). Figures are shown with plt.show().
 - view_board: look at the board again (after you or they changed it).
 - add_to_board, update_board_items, delete_board_items, update_desmos_graph: \
 change the board. What you add is marked as yours, and the student can undo it.
+
+{CHANGES_ASKED}
 
 How to teach here:
 - Help with what is on the board, whatever the course is otherwise about. \
@@ -209,7 +223,8 @@ TOOLS: list[Tool] = [
             "text, rect/ellipse (with optional text), arrow (from/to item ids), desmos (expressions, "
             "viewport, title -- a live graph), image (a figure id from run_python), steps (worked steps: "
             "lines of LaTeX with reasons, each checked against the one before), numberline (min, max, "
-            "step, variable, points, intervals). Returns the new ids."
+            "step, variable, points, intervals). Offered to the student to apply, unless they let you "
+            "change their files without asking: the result says which, and has the new ids once made."
         ),
         input_schema={
             "type": "object",
@@ -258,7 +273,8 @@ TOOLS: list[Tool] = [
         name="update_board_items",
         description=(
             "Change items on the board: their text or LaTeX, colour, position or size; a steps item's "
-            "lines (steps); a numberline's points, intervals and range."
+            "lines (steps); a numberline's points, intervals and range. Offered to the student to apply, "
+            "unless they let you change their files without asking: the result says which."
         ),
         input_schema={
             "type": "object",
@@ -294,7 +310,10 @@ TOOLS: list[Tool] = [
     ),
     Tool(
         name="delete_board_items",
-        description="Remove items from the board. Only remove the student's own work if they asked you to.",
+        description=(
+            "Remove items from the board. Only remove the student's own work if they asked you to. "
+            "Offered to the student to apply, unless they let you change their files without asking."
+        ),
         input_schema={
             "type": "object",
             "properties": {"ids": {"type": "array", "items": {"type": "string"}}},
@@ -305,7 +324,8 @@ TOOLS: list[Tool] = [
         name="update_desmos_graph",
         description=(
             "Change a Desmos graph that is on the board: expressions with an existing id are replaced, "
-            "new ones added, `remove` deletes by id, `viewport` moves the view, `replace` starts from empty."
+            "new ones added, `remove` deletes by id, `viewport` moves the view, `replace` starts from empty. "
+            "Offered to the student to apply, unless they let you change their files without asking."
         ),
         input_schema={
             "type": "object",
