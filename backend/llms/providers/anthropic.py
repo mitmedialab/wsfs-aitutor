@@ -156,13 +156,13 @@ def _to_tool_messages(request: "Provider.TextStream.Request") -> list[MessagePar
 
 
 def _to_messages(request: "Provider.TextStream.Request", cache_prefix: bool = False):
-    system_prompt, normalized = normalize_messages(request.messages)
+    system_prompt, plain_messages = normalize_messages(request.messages)
     messages: list[MessageParam] = []
     if _uses_tools(request.messages):
         messages = _to_tool_messages(request)
-        normalized = []
+        plain_messages = []
 
-    for message in normalized:
+    for message in plain_messages:
         blocks: list[Any] = []
         for part in message.parts:
             if isinstance(part, Part.Text):
@@ -369,16 +369,16 @@ def usage_from_chunk(chunk: RawMessageStreamEvent) -> Usage | None:
     models, the input side again; later values take precedence when merged.
     """
     if isinstance(chunk, RawMessageStartEvent):
-        counted = chunk.message.usage
+        usage = chunk.message.usage
     elif isinstance(chunk, RawMessageDeltaEvent):
-        counted = chunk.usage
+        usage = chunk.usage
     else:
         return None
     return Usage(
-        input_tokens=getattr(counted, "input_tokens", None),
-        output_tokens=getattr(counted, "output_tokens", None),
-        cache_read_tokens=getattr(counted, "cache_read_input_tokens", None),
-        cache_write_tokens=getattr(counted, "cache_creation_input_tokens", None),
+        input_tokens=getattr(usage, "input_tokens", None),
+        output_tokens=getattr(usage, "output_tokens", None),
+        cache_read_tokens=getattr(usage, "cache_read_input_tokens", None),
+        cache_write_tokens=getattr(usage, "cache_creation_input_tokens", None),
     )
 
 

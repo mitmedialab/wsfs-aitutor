@@ -65,18 +65,18 @@ def compute_tablename(name: str, parts: list[str | None]) -> str:
     name = snake_and_sanitize(name)
     if len(parts) >= 2 and parts[0] is None and parts[1] == "s" and name[-1] == "y":
         name = name[:-1] + "ie"
-    joined = "".join(
+    tablename = "".join(
         (
             [part if part is not None else name for part in parts]
             if len(parts) > 0
             else [name]
         )
     )
-    if len(joined) > 63:
+    if len(tablename) > 63:
         raise ValueError(
-            f"Computed table name '{joined}' is too long. The maximum length is 63 characters. Consider shortening your branch name."
+            f"Computed table name '{tablename}' is too long. The maximum length is 63 characters. Consider shortening your branch name."
         )
-    return joined
+    return tablename
 
 
 class WithTableName(  # pyright: ignore[reportUnsafeMultipleInheritance]

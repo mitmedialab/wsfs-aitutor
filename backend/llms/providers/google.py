@@ -149,7 +149,7 @@ def _contents(messages: Sequence[Msg]) -> tuple[str, list[genai_types.Content]]:
     """
     system: list[str] = []
     contents: list[genai_types.Content] = []
-    called: dict[str, tuple[str | None, str | None]] = {}
+    calls_by_id: dict[str, tuple[str | None, str | None]] = {}
     """Our id of each call so far -> its function's name, and Gemini's id."""
 
     for message in messages:
@@ -162,7 +162,7 @@ def _contents(messages: Sequence[Msg]) -> tuple[str, list[genai_types.Content]]:
             continue
 
         if role == "tool":
-            answer = _function_response(message, called)
+            answer = _function_response(message, calls_by_id)
             last = contents[-1] if contents else None
             if (
                 last is not None
@@ -176,7 +176,7 @@ def _contents(messages: Sequence[Msg]) -> tuple[str, list[genai_types.Content]]:
             continue
 
         if role == "assistant":
-            parts = _model_parts(message, called)
+            parts = _model_parts(message, calls_by_id)
             if parts:
                 contents.append(genai_types.Content(role="model", parts=parts))
             continue
@@ -216,18 +216,18 @@ def _parts(parts: Sequence[PartUnion]) -> list[genai_types.Part]:
 
 
 def _model_parts(
-    message: Msg, called: dict[str, tuple[str | None, str | None]]
+    message: Msg, calls_by_id: dict[str, tuple[str | None, str | None]]
 ) -> list[genai_types.Part]:
     """An assistant message as the model's parts, noting every call it made."""
     calls = cast(list[dict[str, Any]], message.get("tool_calls") or [])
     native = cast(list[dict[str, Any]], message.get("gemini_parts") or [])
     if native:
         parts = [genai_types.Part.model_validate(part) for part in native]
-        made = [part.function_call for part in parts if part.function_call]
+        function_calls = [part.function_call for part in parts if part.function_call]
         # The calls are in `tool_calls` in the order of their parts, which is
         # how a call made without an id of Gemini's is found again.
-        for call, function_call in zip(calls, made):
-            called[call["id"]] = (function_call.name, function_call.id)
+        for call, function_call in zip(calls, function_calls):
+            calls_by_id[call["id"]] = (function_call.name, function_call.id)
         return parts
 
     parts = _parts(normalize_parts(message.get("content")))
@@ -235,7 +235,7 @@ def _model_parts(
         function = call.get("function", {})
         arguments = function.get("arguments") or "{}"
         name = function.get("name")
-        called[call["id"]] = (name, None)
+        calls_by_id[call["id"]] = (name, None)
         parts.append(
             genai_types.Part(
                 function_call=genai_types.FunctionCall(
@@ -248,7 +248,7 @@ def _model_parts(
 
 
 def _function_response(
-    message: Msg, called: dict[str, tuple[str | None, str | None]]
+    message: Msg, calls_by_id: dict[str, tuple[str | None, str | None]]
 ) -> genai_types.Part:
     """A result, as a `function_response` part.
 
@@ -258,9 +258,9 @@ def _function_response(
     response, which is how Gemini 3 is shown what a tool saw.
     """
     call = cast(str, message.get("tool_call_id"))
-    if call not in called:
+    if call not in calls_by_id:
         raise ValueError(f"a tool result for {call!r}, which no assistant message called")
-    name, gemini_id = called[call]
+    name, gemini_id = calls_by_id[call]
     content = message.get("content")
 
     response: dict[str, Any] = {
@@ -269,21 +269,21 @@ def _function_response(
     pictures: list[genai_types.FunctionResponsePart] = []
     for part in normalize_parts(content):
         if isinstance(part, Part.DataImage):
-            shown = _picture_name(call, len(pictures) + 1, part.media_type)
+            picture_name = _picture_name(call, len(pictures) + 1, part.media_type)
             pictures.append(
                 genai_types.FunctionResponsePart(
                     inline_data=genai_types.FunctionResponseBlob(
-                        mime_type=part.media_type, data=part.data_bytes, display_name=shown
+                        mime_type=part.media_type, data=part.data_bytes, display_name=picture_name
                     )
                 )
             )
         elif isinstance(part, Part.UrlImage):
             mime, _ = mimetypes.guess_type(part.url)
-            shown = _picture_name(call, len(pictures) + 1, mime)
+            picture_name = _picture_name(call, len(pictures) + 1, mime)
             pictures.append(
                 genai_types.FunctionResponsePart(
                     file_data=genai_types.FunctionResponseFileData(
-                        file_uri=part.url, mime_type=mime, display_name=shown
+                        file_uri=part.url, mime_type=mime, display_name=picture_name
                     )
                 )
             )
@@ -339,11 +339,11 @@ class _TurnCollector:
         events: list[Any] = []
         for part in _parts_of(chunk):
             if part.function_call is not None:
-                made = part.function_call
+                function_call = part.function_call
                 call = ToolCall(
-                    id=made.id or f"call_{uuid.uuid4().hex}",
-                    name=made.name or "",
-                    input=dict(made.args or {}),
+                    id=function_call.id or f"call_{uuid.uuid4().hex}",
+                    name=function_call.name or "",
+                    input=dict(function_call.args or {}),
                 )
                 self.calls.append(call)
                 events.append(Event.ToolCall(type="tool_call", payload=call))
@@ -381,18 +381,18 @@ def delta_content_from_chunk(chunk: genai_types.GenerateContentResponse) -> str 
 
 def usage_from_chunk(chunk: genai_types.GenerateContentResponse) -> Usage | None:
     """The counts each chunk carries; the last chunk's are the totals."""
-    counted = getattr(chunk, "usage_metadata", None)
-    if counted is None:
+    metadata = getattr(chunk, "usage_metadata", None)
+    if metadata is None:
         return None
-    produced = [
+    output_counts = [
         count
-        for count in (counted.candidates_token_count, counted.thoughts_token_count)
+        for count in (metadata.candidates_token_count, metadata.thoughts_token_count)
         if count is not None
     ]
     return Usage(
-        input_tokens=counted.prompt_token_count,
-        output_tokens=sum(produced) if produced else None,
-        cache_read_tokens=counted.cached_content_token_count,
+        input_tokens=metadata.prompt_token_count,
+        output_tokens=sum(output_counts) if output_counts else None,
+        cache_read_tokens=metadata.cached_content_token_count,
         cache_write_tokens=None,
     )
 

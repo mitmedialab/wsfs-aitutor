@@ -109,8 +109,8 @@ class Database:
             )
         url = config_to_url(config, addon=addon)
         # Without the password: this lands in the server's log.
-        shown = make_url(url).render_as_string(hide_password=True)
-        print(f"Connecting to database at {shown}", null_pool)
+        safe_url = make_url(url).render_as_string(hide_password=True)
+        print(f"Connecting to database at {safe_url}", null_pool)
         self.engine = (
             create_async_engine(url, echo=echo, poolclass=NullPool)
             if null_pool
