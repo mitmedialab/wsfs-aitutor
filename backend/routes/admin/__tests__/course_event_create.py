@@ -33,7 +33,8 @@ async def create(
         name=name,
         description="A description",
         chat_endpoint="",
-        iso_date="2026-01-05T09:00:00Z",
+        release_local="2026-01-05T09:00",
+        time_zone="UTC",
         error_on_duplicate=error_on_duplicate,
     )
     return await client.post(

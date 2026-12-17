@@ -104,7 +104,7 @@ async def test_clone_copies_settings_and_starter_files(
         test_client,
         test_admin_header,
         CloneCourseEvent.Request(
-            course_event_id=source_id, name=name, iso_date="2027-01-11T09:00:00Z"
+            course_event_id=source_id, name=name, release_local="2027-01-11T09:00", time_zone="UTC"
         ),
     )
     assert response.status_code == 200, response.text
@@ -123,7 +123,7 @@ async def test_clone_copies_settings_and_starter_files(
     assert copy.chat_endpoint == "tutor"
     assert copy.peer_to_peer is True
     assert copy.workspace_config == WorkspaceConfig(tutor_enabled=False)
-    assert copy.timestamp == datetime(2027, 1, 11, 9, tzinfo=timezone.utc)
+    assert copy.released_at == datetime(2027, 1, 11, 9, tzinfo=timezone.utc)
 
     expected = {
         "main.py": ('print("hello")\n', '{"pinned": true}'),

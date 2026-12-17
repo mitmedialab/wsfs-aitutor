@@ -17,6 +17,8 @@ async def update(
         name=event.name,
         description=event.description,
         peer2peer=peer2peer,
+        release_local="2027-01-05T09:00",
+        time_zone="UTC",
     )
     response = await client.post(
         "/admin/course_event/update", headers=[header], json=request.model_dump()
