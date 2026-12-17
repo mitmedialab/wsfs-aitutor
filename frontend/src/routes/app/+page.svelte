@@ -173,6 +173,8 @@
     user: string;
     /** Whether a link to this reaches classmates, or only instructors. */
     peerToPeer: boolean;
+    /** Whether the activity lets its owner make a guest link as well. */
+    guestLinks: boolean;
   }>();
   /**
    * Whether this workspace is currently closed to everyone but its owner.
@@ -276,7 +278,7 @@
         starter_files,
         course_name,
         course_event_name,
-        workspace: { peer_to_peer },
+        workspace: { peer_to_peer, config },
       } = response;
 
       event = course_event_name;
@@ -318,6 +320,7 @@
           activity,
           user: response.encoded_user_id,
           peerToPeer: peer_to_peer,
+          guestLinks: config.guest_links ?? false,
         };
       }
 
@@ -480,6 +483,10 @@
   is always there, since a list of what has been shared with you is worth
   reaching from any workspace, including one that turns out to be empty.
 
+  A GUEST GOES NOWHERE ELSE. Somebody let in by a guest link reaches this
+  workspace and nothing more, so neither list is offered them: both would
+  only come back empty.
+
   SHARE GOES RIGHT, beside the mode toggle, because it acts on the workspace
   in front of you rather than taking you off it. Unlike its neighbour it is
   conditional: it appears only once the route has confirmed this workspace is
@@ -492,8 +499,10 @@
   for an owner the moment sharing succeeds.
 -->
 {#snippet destinations()}
-  <SubscribedWorkspaces />
-  {#if here}<FilesMenu {...here} />{/if}
+  {#if !account?.guest}
+    <SubscribedWorkspaces />
+    {#if here}<FilesMenu {...here} />{/if}
+  {/if}
 {/snippet}
 
 <!--
@@ -515,6 +524,7 @@
       activity={sharing.activity}
       user={sharing.user}
       peerToPeer={sharing.peerToPeer}
+      guestLinks={sharing.guestLinks}
       readonly={forOthers}
       onshared={() => (shared = true)}
     />

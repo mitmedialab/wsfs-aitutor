@@ -48,7 +48,7 @@
   import * as Dialog from "$lib/components/ui/dialog";
   import { Badge } from "$lib/components/ui/badge";
   import { request } from "$lib/api";
-  import { signOut as endSessions, type Account } from "$lib/account";
+  import { shownAs, signOut as endSessions, type Account } from "$lib/account";
   import { NAME } from "$lib/name";
   import type Self from "./OpenFromCoursePage.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
@@ -172,7 +172,7 @@
         class="text-muted-foreground flex flex-wrap items-center gap-x-1 border-t pt-3 text-xs"
         data-region="picker-account"
       >
-        Signed in as <span class="text-foreground font-medium">{account.email}</span>
+        Signed in as <span class="text-foreground font-medium">{shownAs(account)}</span>
         <button
           type="button"
           class="hover:text-foreground ml-auto underline-offset-2 hover:underline"

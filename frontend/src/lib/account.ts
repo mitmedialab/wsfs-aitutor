@@ -16,7 +16,16 @@ export type Account = {
    * assistant or instructor in some course (`GET /admin/check` answers).
    */
   administers: boolean;
+  /**
+   * Signed in by opening a guest link, with no account of their own: their
+   * email is made up, and they have no courses to go to.
+   */
+  guest?: boolean;
 };
+
+/** Who the chrome says is signed in: a guest's made-up email is no name. */
+export const shownAs = (account: Account): string =>
+  account.guest ? "Guest" : account.email;
 
 /**
  * Who is signed in, or null when nobody is.
@@ -35,7 +44,7 @@ export const signedIn = async (): Promise<Account | null> => {
         () => false,
       ),
     ]);
-    return { email: info.email, administers };
+    return { email: info.email, administers, guest: info.guest ?? false };
   } catch {
     return null;
   }
@@ -58,3 +67,24 @@ export const signOut = async (then = "/"): Promise<boolean> => {
   window.location.assign(then);
   return true;
 };
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build.
+import type { Expect, Invoke } from "../../suede.nests/dsl.import.meta.vitest.ts";
+
+declare namespace shownAs {
+  /** a person is shown by their email */
+  export type Person = Expect<
+    Invoke<typeof shownAs, [{ email: "ada@example.edu"; administers: false }]>,
+    "=",
+    "ada@example.edu"
+  >;
+
+  /** a guest is shown as a guest, never by their made-up email */
+  export type AGuest = Expect<
+    Invoke<typeof shownAs, [{ email: "made-up"; administers: false; guest: true }]>,
+    "=",
+    "Guest"
+  >;
+}

@@ -1,7 +1,7 @@
 <script lang="ts">
   import "../app.css";
   import { NAME } from "$lib/name";
-  import { signedIn, signOut } from "$lib/account";
+  import { shownAs, signedIn, signOut } from "$lib/account";
 
   const who = signedIn();
   let refused = $state(false);
@@ -30,7 +30,7 @@
   {:then account}
     {#if account}
       <p class="text-muted-foreground text-sm" data-region="signed-in-as">
-        Signed in as <span class="text-foreground font-medium">{account.email}</span>
+        Signed in as <span class="text-foreground font-medium">{shownAs(account)}</span>
       </p>
       <nav class="flex flex-wrap justify-center gap-3" aria-label="Where to go">
         <a
