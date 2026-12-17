@@ -7,7 +7,9 @@ person keeps across a course. This module answers two questions about them,
 and nothing else answers either:
 
 - `access`: may this person read this file system, write it, or neither?
-- `find` and `made`: which workspace is the one of this kind for this scope?
+- `find`, `made` and `work_of`: which workspace is the one of this kind for
+  this scope? `learner` says whose `tutor` and `memory` go with a person's
+  work, for whoever is looking at it.
 
 WHO MAY DO WHAT, by kind (`access`):
 
@@ -55,7 +57,7 @@ from typing import Literal
 from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from database.models.course import Course
@@ -190,14 +192,64 @@ def _scope(kind: WorkspaceKind, given: dict[str, ID]) -> dict[str, ID]:
 async def find(session: AsyncSession, kind: WorkspaceKind, **scope: ID) -> ID | None:
     """The workspace of this kind for this scope, if it has been made.
 
-    Not for `work`, which has no rule of one per scope: a person's workspace
-    in an activity is found by `/workspace/default`."""
+    Not for `work`, which has no rule of one per scope: a person's work in
+    an activity is `work_of`."""
     if kind == "work":
-        raise ValueError("a work workspace is found by /workspace/default")
+        raise ValueError("a person's work in an activity is found by work_of")
     query = select(Workspace.id).where(Workspace.kind == kind)
     for column, value in _scope(kind, scope).items():
         query = query.where(getattr(Workspace, column) == value)
     return (await session.exec(query)).one_or_none()
+
+
+async def work_of(session: AsyncSession, user_id: ID, course_event_id: ID) -> ID | None:
+    """A person's work in an activity, if they have any: the one
+    `/workspace/default` opens, staff are shown, and the tutor reads from
+    another activity. Every one of those finds it here, so they agree.
+
+    THE SAME ONE EVERY TIME, even where there are two. The app makes one per
+    person per activity (`/workspace/default`, one open at a time), but the
+    database does not hold anybody to one: `/workspace/create` makes another,
+    and so did two first opens at once before `/workspace/default` took a
+    lock. Unordered, which of two came back would be whichever Postgres read
+    first -- a row moves when it is updated, so sharing one could swap them.
+    Ordered by id, it is always the same one: not the oldest (an id says
+    nothing of when), but never a different one from one request to the
+    next."""
+    return (
+        await session.exec(
+            select(Workspace.id)
+            .where(Workspace.kind == "work")
+            .where(Workspace.course_event_id == course_event_id)
+            .where(Workspace.user_id == user_id)
+            .order_by(col(Workspace.id))
+            .limit(1)
+        )
+    ).first()
+
+
+async def learner(session: AsyncSession, viewer: ID, owner: ID, course_id: ID | None) -> ID:
+    """Whose `tutor` and `memory` go with `owner`'s work when `viewer` looks
+    at it: the person whose learning the tutor's notes are about.
+
+    - the owner, looking at their own work: theirs;
+    - course staff (and platform admins), looking at a student's: THE
+      STUDENT'S. Staff are there about the student, and the notes they want
+      are the student's; their own beside somebody else's work would be
+      notes on the instructor, kept as if they were a student. The tutor
+      reads the student's then, and writes none of them
+      (`llms/tutor/mounts.py`);
+    - anybody else in it (a classmate who joined, a guest): their own. Each
+      person in a shared workspace has their own conversation, and their
+      tutor keeps its own notes on them.
+
+    The tutor's folders and the Files menu both ask this, so the `/tutor`
+    the tutor reads is the `/tutor` the person can open."""
+    if viewer == owner or course_id is None:
+        return viewer
+    if await roles.may_administer_course(session, viewer, course_id):
+        return owner
+    return viewer
 
 
 async def made(session: AsyncSession, kind: WorkspaceKind, **scope: ID) -> ID:

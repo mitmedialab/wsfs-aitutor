@@ -14,6 +14,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, status
 from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 from database.models.course_event import CourseEvent, WorkspaceConfig
 from database.models.user import User
@@ -89,15 +90,20 @@ async def open_files(
       `activity` in it;
     - `kind=activity`: the activity's, named by `activity` (slug or encoded id);
     - `kind=tutor`: the tutor's beside `user`'s work in `activity`;
-    - `kind=memory`: the notes every tutor keeps on `user` across the course.
+    - `kind=memory`: what every tutor keeps across the course.
 
-    `user` is an encoded id and defaults to the caller: staff look at a
-    student's notes by naming them. 403 unless the caller may read it
-    (`routes/filesystems.access`), checked before anything is made; 404 for
-    a tutor's notes beside work that doesn't exist yet; 400 for a missing
-    argument.
+    `user` is an encoded id, the owner of the work these go with, and
+    defaults to the caller. WHOSE NOTES they are is `filesystems.learner`,
+    as for the tutor's own folders, so this opens the `/tutor` and `/memory`
+    the tutor reads beside that work for the caller: staff naming a student
+    get the student's; a classmate in the student's shared work gets their
+    own, beside it. 403 unless the caller may read them
+    (`routes/filesystems.access`), checked before anything is made, and for
+    notes beside somebody else's work, unless the caller is in that work;
+    404 for a tutor's notes beside work that doesn't exist yet; 400 for a
+    missing argument.
     """
-    person = decode_uuid(user) if user else user_id
+    owner = decode_uuid(user) if user else user_id
     event_id = (
         await DefaultWorkspaceForCourseEvent.ExtractCourseEventIDorThrow(activity, db_session)
         if activity
@@ -106,6 +112,18 @@ async def open_files(
     course_id = decode_uuid(course) if course else None
     if course_id is None and event_id is not None:
         course_id = await roles.course_of_event(db_session, event_id)
+    if kind in ("course", "activity"):
+        # Nobody's: whoever is named, these are the same files, and the
+        # answer names nobody (it would tell the caller anybody's email).
+        owner = user_id
+    person = await filesystems.learner(db_session, user_id, owner, course_id)
+    if person != owner and not await _in_work_of(db_session, user_id, owner, event_id):
+        # Somebody else's work named by somebody who isn't staff: only for
+        # somebody in it, whose own notes beside it these are.
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You may not open these files.",
+        )
 
     scope: dict[str, ID]
     if kind == "course":
@@ -123,14 +141,7 @@ async def open_files(
     else:
         if event_id is None:
             raise _needs("an activity")
-        work = (
-            await db_session.exec(
-                select(Workspace.id)
-                .where(Workspace.kind == "work")
-                .where(Workspace.course_event_id == event_id)
-                .where(Workspace.user_id == person)
-            )
-        ).first()
+        work = await filesystems.work_of(db_session, owner, event_id)
         if work is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -188,6 +199,17 @@ async def open_files(
         model=None if tutor is None else tutor.model,
         thinking=None if tutor is None else tutor.thinking,
     )
+
+
+async def _in_work_of(
+    db_session: AsyncSession, user_id: ID, owner: ID, event_id: ID | None
+) -> bool:
+    """Whether `user_id` is in `owner`'s work in this activity: joined it,
+    and still let in (`filesystems.access`)."""
+    if event_id is None:
+        return False
+    work = await filesystems.work_of(db_session, owner, event_id)
+    return work is not None and await filesystems.access(db_session, user_id, work) is not None
 
 
 def _title(kind: Opened, email: str | None) -> str:

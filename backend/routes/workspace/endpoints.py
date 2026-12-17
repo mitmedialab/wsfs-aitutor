@@ -21,6 +21,7 @@ from database.models.file_system import (
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
+from database.sqlmodel_utils.locks import one_at_a_time
 from routes.dependencies import DBSessionDependency, UserIDDependency
 from routes import filesystems, roles
 from routes.workspace import starter_files
@@ -35,7 +36,6 @@ from pydantic import BaseModel
 from sqlmodel import col, select, and_
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from asyncio import gather
 
 router = APIRouter(prefix="/workspace")
 logger = logging.getLogger(__name__)
@@ -224,7 +224,7 @@ async def create_workspace(
     403 unless they may open the activity (`roles.require_may_open`: enrolled,
     not blocked, and for a student, once its date has passed). Nothing stops
     a second workspace in the same activity; `/workspace/default` opens the
-    first it finds.
+    one `filesystems.work_of` finds, the same one every time.
     """
     course_event_id = decode_uuid(request.course_event_id)
     await roles.require_may_open(db_session, user_id, course_event_id)
@@ -613,23 +613,13 @@ async def _default_workspace(
     )
     await roles.require_may_open(db_session, user_id, course_event_id)
 
-    workspace_result, course_result = await gather(
-        db_session.exec(
-            select(Workspace.id)
-            .join(User, onclause=Workspace.MatchToUser())
-            .where(Workspace.kind == "work")
-            .where(Workspace.course_event_id == course_event_id)
-            .where(User.id == user_id)
-        ),
-        db_session.exec(
+    [course_name, course_event_name, course_event_description] = (
+        await db_session.exec(
             select(Course.name, CourseEvent.name, CourseEvent.description)
             .join(CourseEvent, CourseEvent.MatchToCourse())
             .where(CourseEvent.id == course_event_id)
-        ),
-    )
-
-    workspace_id = workspace_result.first()
-    [course_name, course_event_name, course_event_description] = course_result.one()
+        )
+    ).one()
     starter_files = await DefaultWorkspaceForCourseEvent.Response.StarterFile.FromQuery(
         course_event_id, db_session
     )
@@ -643,52 +633,59 @@ async def _default_workspace(
     round trip to find out. See `tutor_settings_for`.
     """
 
-    if workspace_id is None:
-        created = await create_workspace(
-            CreateWorkspace.Request(
-                course_event_id=encode_uuid(course_event_id), name="default"
-            ),
-            db_session,
-            user_id,
-        )
-        if give_starter_files:
-            await _give(db_session, decode_uuid(created.public), course_event_id, user_id)
+    workspace_id, new = await _work_for(db_session, user_id, course_event_id)
+    if give_starter_files:
+        await _give(db_session, workspace_id, course_event_id, user_id)
+    workspace_id_str = encode_uuid(workspace_id)
+    workspace = await get_workspace(
+        GetWorkspace.Request(workspace_id=workspace_id_str),
+        db_session=db_session,
+        user_id=user_id,
+    )
+    return DefaultWorkspaceForCourseEvent.Response(
+        workspace_id=workspace_id_str,
+        workspace=workspace,
+        course_name=course_name,
+        course_event_name=course_event_name,
+        raw_workspace_id=workspace_id,
+        new=new,
+        starter_files=starter_files,
+        course_event_description=course_event_description,
+        encoded_user_id=encode_uuid(user_id),
+        model=None if tutor is None else tutor.model,
+        thinking=None if tutor is None else tutor.thinking,
+    )
 
-        return DefaultWorkspaceForCourseEvent.Response(
-            workspace_id=created.public,
-            workspace=created,
-            course_name=course_name,
-            course_event_name=course_event_name,
-            raw_workspace_id=decode_uuid(created.public),
-            new=True,
-            starter_files=starter_files,
-            course_event_description=course_event_description,
-            encoded_user_id=encode_uuid(user_id),
-            model=None if tutor is None else tutor.model,
-            thinking=None if tutor is None else tutor.thinking,
-        )
-    else:
-        if give_starter_files:
-            await _give(db_session, workspace_id, course_event_id, user_id)
-        workspace_id_str = encode_uuid(workspace_id)
-        workspace = await get_workspace(
-            GetWorkspace.Request(workspace_id=workspace_id_str),
-            db_session=db_session,
-            user_id=user_id,
-        )
-        return DefaultWorkspaceForCourseEvent.Response(
-            workspace_id=workspace_id_str,
-            workspace=workspace,
-            course_name=course_name,
-            course_event_name=course_event_name,
-            raw_workspace_id=workspace_id,
-            new=False,
-            starter_files=starter_files,
-            course_event_description=course_event_description,
-            encoded_user_id=encode_uuid(user_id),
-            model=None if tutor is None else tutor.model,
-            thinking=None if tutor is None else tutor.thinking,
-        )
+
+async def _work_for(
+    db_session: AsyncSession, user_id: UUID, course_event_id: UUID
+) -> tuple[UUID, bool]:
+    """The person's work in the activity (`filesystems.work_of`), made with
+    their subscription to it if they have none; and whether this made it.
+
+    ONE AT A TIME PER PERSON AND ACTIVITY. A first open in two tabs at once
+    would otherwise have both find none and both make one, and the person
+    would have two workspaces, opened by turns. So a request that finds none
+    takes a lock (`one_at_a_time`) and looks again; the workspace and its
+    owner's subscription are made in the one commit that ends the lock, so
+    the second request, let through, finds both. An open that finds its
+    workspace, which is every open but the first, takes no lock.
+    """
+    found = await filesystems.work_of(db_session, user_id, course_event_id)
+    if found is not None:
+        return found, False
+    await one_at_a_time(db_session, "work", user_id, course_event_id)
+    found = await filesystems.work_of(db_session, user_id, course_event_id)
+    if found is not None:
+        await db_session.commit()
+        return found, False
+    made = Workspace(user_id=user_id, course_event_id=course_event_id, name="default")
+    made_id = made.id
+    db_session.add(made)
+    await db_session.flush()
+    db_session.add(WorkspaceSubscription(user_id=user_id, workspace_id=made_id))
+    await db_session.commit()
+    return made_id, True
 
 
 async def _give(
@@ -797,24 +794,15 @@ async def get_course_event_default_for_owner(
         slug_or_course_event_id, db_session
     )
 
-    result = (
-        await db_session.exec(
-            select(Workspace.id, User.email)
-            .join(User, Workspace.MatchToUser())
-            .join(CourseEvent, Workspace.MatchToCourseEvent())
-            .where(Workspace.kind == "work")
-            .where(User.id == owner_id)
-            .where(CourseEvent.id == course_event_id)
-        )
-    ).one_or_none()
-
-    if result is None:
+    workspace_id = await filesystems.work_of(db_session, owner_id, course_event_id)
+    if workspace_id is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User doesn't have a workspace.",
         )
-
-    [workspace_id, owner_email] = result
+    owner_email: str | None = (
+        await db_session.exec(select(User.email).where(User.id == owner_id))
+    ).one()
 
     response = await subscribe_to_workspace(
         SubscribeToWorkspace.Request(workspace_id=encode_uuid(workspace_id)),

@@ -57,6 +57,7 @@ from database.models.course_enrollment import CourseEnrollment
 from database.models.course_event import CourseEvent, CourseEventSlug
 from database.models.user import User
 from database.sqlmodel_utils.associations import ID
+from database.sqlmodel_utils.locks import one_at_a_time
 from lti.launch import Launch, Refused
 from lti.models import LtiContext, LtiPerson, LtiPlatform
 from utils.time import now
@@ -66,12 +67,6 @@ def made_up_email(platform_id: ID, sub: str) -> str:
     trusted: the same for the same person, and unable to receive mail."""
     digest = hashlib.sha256(f"{platform_id}:{sub}".encode()).hexdigest()[:24]
     return f"lti-{digest}@lti.invalid"
-
-
-async def _one_at_a_time(session: AsyncSession, *named: object) -> None:
-    """Wait for, and hold until this transaction ends, the lock on `named`."""
-    key = ":".join(str(part) for part in named)
-    await session.exec(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
 
 
 async def _linked(session: AsyncSession, platform_id: ID, sub: str) -> User | None:
@@ -96,7 +91,7 @@ GUEST_REFUSED = "This is a guest's account here, which can't be signed in to fro
 async def person(session: AsyncSession, platform: LtiPlatform, launch: Launch) -> User:
     """The account this launch signs in, made or matched on a first launch."""
     platform_id, platform_name, trusted = platform.id, platform.name, platform.trust_email
-    await _one_at_a_time(session, "lti-person", platform_id, launch.sub)
+    await one_at_a_time(session, "lti-person", platform_id, launch.sub)
     found = await _linked(session, platform_id, launch.sub)
     if found is not None:
         if found.platform_admin:
@@ -149,7 +144,7 @@ async def context(session: AsyncSession, platform: LtiPlatform, launch: Launch) 
     if launch.context_id is None:
         return None
     platform_id, deployment = platform.id, launch.deployment_id
-    await _one_at_a_time(session, "lti-context", platform_id, deployment, launch.context_id)
+    await one_at_a_time(session, "lti-context", platform_id, deployment, launch.context_id)
     found = (
         await session.exec(
             select(LtiContext)
@@ -176,7 +171,7 @@ async def enrol(session: AsyncSession, user: User, course_id: ID) -> None:
     if user.guest:
         raise Refused(GUEST_REFUSED, 403)
     user_id = user.id
-    await _one_at_a_time(session, "enrol", user_id, course_id)
+    await one_at_a_time(session, "enrol", user_id, course_id)
     enrolled = (
         await session.exec(
             select(CourseEnrollment.id)
