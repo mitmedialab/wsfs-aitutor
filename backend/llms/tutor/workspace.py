@@ -52,8 +52,9 @@ from wsfs.models import (
 from wsfs.service import Workspaces
 
 from . import tutor as tutoring
+from .kit import Kit
 
-WORKSPACE_SYSTEM = """\
+SYSTEM = """\
 YOU CAN LOOK AROUND THE STUDENT'S WORKSPACE, with tools. Each question names \
 the files on their screen and what their editor shows of each -- the lines in \
 view, the cursor, a selection -- but not what is in them: read what you need. \
@@ -68,32 +69,25 @@ oldest): when, by whom, how big.
 - read_run_output: what their latest runs of a file printed, and whether they \
 raised.
 These see the files as they were when the student asked.
+- show_lines: open a file on their screen and highlight lines in it, to point \
+at code instead of quoting it.
 
-On their screen:
-- show_lines: open a file and highlight lines in it, to point at code instead \
-of quoting it.
-- propose_edit: offer one small change -- the exact text to replace, copied \
-from the file with its indentation, and what to put there instead. The student \
-sees it as a card with the change and an Apply button. Their files are theirs \
-to change: nothing changes unless they press it (or have let you apply your \
-changes yourself, and the result says so), and you are not told whether they \
-did -- read the file again if it matters.
-- create_file: offer a new file, the same way.
-
-How to use them:
-- Look before you guess. When the answer depends on what is in a file, or on \
-what the program printed, read it -- start where their editor is.
-- Point rather than paste: show_lines and a sentence beat copying their code \
-back to them.
-- Offer an edit only when they ask you for code, or are stuck after trying. \
-Keep it to the few lines that matter and say in a sentence what it changes and \
-why. Never rewrite a whole file or hand over a whole solution: the work is \
-theirs.
-- Never say you changed one of their files unless the result said it was \
-applied.\
+Look before you guess: when the answer depends on what is in a file, or on \
+what the program printed, read it -- start where their editor is. Point rather \
+than paste: show_lines and a sentence beat copying their code back to them.\
 """
-"""What a tutor with these tools is told about them. Said with every question
-that offers them, after the system prompts the question already carries."""
+"""What a tutor is told about looking around the workspace. Said with every
+question."""
+
+CHANGES_SYSTEM = """\
+To change their files:
+- propose_edit: one small change to a text file -- the exact text to replace, \
+copied from the file with its indentation, and what to put there instead. Keep \
+it to the lines that matter, and say in a sentence what it changes and why.
+- create_file: a new file.\
+"""
+"""What a tutor is told about changing the student's files, when it may
+(`TutorSettings.changes`)."""
 
 _PATH = {
     "type": "string",
@@ -248,7 +242,20 @@ TOOLS: list[Tool] = [
         },
     ),
 ]
-"""Every workspace tool, in the order the model is given them."""
+"""Every workspace tool, in the order the model is given them: the ones that
+look first, then the two that change the student's files (`CHANGE_TOOLS`)."""
+
+CHANGE_TOOLS = ("propose_edit", "create_file")
+"""The tools that change the student's files: offered only when the tutor may
+(`TutorSettings.changes`)."""
+
+
+def kit(changes: bool) -> Kit:
+    """The workspace's tools, and what the tutor is told about them: with the
+    ones that change the student's files, or without."""
+    if changes:
+        return Kit(system=f"{SYSTEM}\n\n{CHANGES_SYSTEM}", tools=tuple(TOOLS))
+    return Kit(system=SYSTEM, tools=tuple(tool for tool in TOOLS if tool.name not in CHANGE_TOOLS))
 
 SERVER_TOOLS = ("list_files", "read_file", "search_files", "file_history", "read_run_output")
 """The ones carried out here; the rest go to the browser."""

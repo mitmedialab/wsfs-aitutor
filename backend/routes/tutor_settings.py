@@ -1,0 +1,192 @@
+"""How the tutor behaves in a workspace: its activity's settings, over its
+course's, over the defaults.
+
+ONE TUTOR, CONFIGURED. There is one tutor (`llms/tutor/briefing.py`); what
+differs from one course or activity to the next is set here, as switches
+(`TutorConfig`), and in the course's and the activity's `TUTOR.md`, as prose.
+What is on the student's screen -- code, a board, a document -- decides only
+which editor's tools come with a question, never how the tutor behaves.
+
+| setting | default | set in |
+| --- | --- | --- |
+| `enabled` | on | the activity (`WorkspaceConfig.tutor_enabled`) |
+| `changes` | `offer_or_apply` | the course, then the activity |
+| `notes` | on | the course, then the activity |
+| `runs_code` | on | the course, then the activity |
+| `model`, `thinking` | the server's model, every level it has | the course, then the activity |
+
+A setting left unset in the activity is the course's, and one left unset in
+the course is the default. Read from the database for every question and
+every workspace load, so a change holds from the next one.
+
+A workspace that belongs to no activity -- the course's own files -- has only
+the course's settings. One that belongs to no course has the defaults.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Sequence
+from uuid import UUID
+
+from fastapi import HTTPException, status
+from sqlmodel import col, select
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+import mode
+from database.models.course import Changes, Course, ThinkingLevel, TutorConfig
+from database.models.course_event import CourseEvent
+from database.models.workspace import Workspace
+from llms.tutor.deployed import TUTOR
+from routes import filesystems, roles
+
+UNAVAILABLE = "The tutor is currently unavailable"
+"""What a question is answered with when the tutor is off for its activity."""
+
+DEFAULTS = TutorConfig(changes="offer_or_apply", notes=True, runs_code=True)
+"""Every setting as it is when nobody has set it. `model` and `thinking` are
+left unset: the server's model, with every level it has."""
+
+
+@dataclass(frozen=True)
+class TutorSettings:
+    """How the tutor behaves in one workspace, every setting resolved."""
+
+    enabled: bool
+    """Whether it answers at all. Off, every question gets `UNAVAILABLE`."""
+
+    changes: Changes
+    """What it may do to the student's work. See `Changes`."""
+
+    notes: bool
+    """Whether it keeps `/tutor` and `/memory`."""
+
+    runs_code: bool
+    """Whether it may run Python of its own (`run_python`, `run_file`)."""
+
+    model: str
+    """Which model answers, unless somebody allowed to (`may_choose_model`)
+    names another."""
+
+    thinking: tuple[str, ...]
+    """The levels a question may ask that model for, least first. Empty: the
+    model has no say, and no control is drawn."""
+
+    course_id: UUID | None
+    course_event_id: UUID | None
+
+
+def merged(*configs: TutorConfig | None) -> TutorConfig:
+    """The settings of each, the later over the earlier: a field one leaves
+    unset (None, or no levels) is the one before's."""
+    result = TutorConfig()
+    for config in configs:
+        if config is None:
+            continue
+        for name in ("changes", "notes", "runs_code", "model"):
+            value = getattr(config, name)
+            if value is not None:
+                setattr(result, name, value)
+        if config.thinking:
+            result.thinking = list(config.thinking)
+    return result
+
+
+def offered_levels(model: str, configured: Sequence[ThinkingLevel]) -> tuple[str, ...]:
+    """The levels a question may ask `model` for: those configured that it
+    has, or every one it has when none is configured or none of those is
+    one of its -- a course set to `off` and later pointed at a model with no
+    `off` still gets a choice, not none."""
+    levels = tuple(TUTOR.thinking(model))
+    chosen = tuple(level for level in levels if level in configured)
+    return chosen or levels
+
+
+async def event_of(session: AsyncSession, workspace: Workspace) -> UUID | None:
+    """The activity a workspace belongs to: its own, or the one of the work a
+    `tutor` workspace is beside. None for a course's or a person's course-wide
+    (`memory`) files."""
+    if workspace.course_event_id is not None:
+        return workspace.course_event_id
+    if workspace.for_workspace_id is not None:
+        return (
+            await session.exec(
+                select(Workspace.course_event_id).where(col(Workspace.id) == workspace.for_workspace_id)
+            )
+        ).one_or_none()
+    return None
+
+
+async def tutor_settings(session: AsyncSession, workspace: Workspace) -> TutorSettings:
+    """How the tutor behaves in `workspace`, from the database now."""
+    course_id = await filesystems.course_of(session, workspace)
+    event_id = await event_of(session, workspace)
+    course_config = None
+    if course_id is not None:
+        course_config = (
+            await session.exec(select(Course.tutor_config).where(col(Course.id) == course_id))
+        ).one_or_none()
+    event_config = await CourseEvent.Get_Config(session, event_id) if event_id is not None else None
+    resolved = merged(DEFAULTS, course_config, None if event_config is None else event_config.tutor)
+    model = resolved.model if resolved.model in TUTOR.offered else TUTOR.model
+    """A model the server no longer offers is the server's own, rather than
+    every question refused over a setting nobody is looking at."""
+    assert resolved.changes is not None and resolved.notes is not None and resolved.runs_code is not None
+    return TutorSettings(
+        enabled=event_config is None or event_config.tutor_enabled,
+        changes=resolved.changes,
+        notes=resolved.notes,
+        runs_code=resolved.runs_code,
+        model=model,
+        thinking=offered_levels(model, resolved.thinking),
+        course_id=course_id,
+        course_event_id=event_id,
+    )
+
+
+async def tutor_settings_of(session: AsyncSession, workspace_id: UUID) -> TutorSettings | None:
+    """`tutor_settings` for a workspace by its id; None if there is none."""
+    workspace = await session.get(Workspace, workspace_id)
+    return None if workspace is None else await tutor_settings(session, workspace)
+
+
+async def may_choose_model(session: AsyncSession, user_id: UUID, settings: TutorSettings) -> bool:
+    """Whether this person may ask another model than the one configured:
+    course staff and platform admins, who try models out, and anybody on a
+    development server. A student may not -- a course comparing two models
+    has to know which one each student talked to."""
+    if mode.dev_mode:
+        return True
+    if settings.course_id is None:
+        return await roles.is_platform_admin(session, user_id)
+    return await roles.may_administer_course(session, user_id, settings.course_id)
+
+
+async def require_model(
+    session: AsyncSession, user_id: UUID, settings: TutorSettings, model: str | None
+) -> str:
+    """The model to answer with: the configured one, or `model` when it is
+    offered and this person may choose it. Refused rather than swapped: 422
+    for a model the server does not offer, 403 for one this person may not
+    choose -- somebody who names a model and gets another would read an
+    answer from something other than what they think."""
+    if model is None or model == settings.model:
+        return settings.model
+    if model not in TUTOR.offered:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"no such model: {model}. Offered: {', '.join(TUTOR.offered)}",
+        )
+    if not await may_choose_model(session, user_id, settings):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"This activity's tutor answers with {settings.model}.",
+        )
+    return model
+
+
+def thinking_for(settings: TutorSettings, model: str) -> tuple[str, ...]:
+    """The levels a question may ask `model` for here: the configured ones
+    when it is the configured model, or every level it has when somebody
+    allowed to chose another."""
+    return settings.thinking if model == settings.model else tuple(TUTOR.thinking(model))

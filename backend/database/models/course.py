@@ -1,11 +1,160 @@
 from database.sqlmodel_utils.associations import ID, ForeignKeyField
 from database.sqlmodel_utils.tablenames import tablename
 from database.sqlmodel_utils.factory import Factory
+from database.sqlmodel_utils.columns import PydanticAsJSONColumn
 
-from sqlmodel import Field, SQLModel, and_
+from pydantic import BaseModel, WithJsonSchema, field_validator
+from sqlmodel import Column, Field, SQLModel, and_
 
 from abc import ABC as IsAbstractClass
-from typing import Optional
+from typing import Annotated, Literal, Optional
+
+
+Changes = Literal["never", "offer", "offer_or_apply"]
+"""What the tutor may do to the student's work: nothing (it may only say
+what it would change), offer each change as a card the student applies, or
+also make it at once for a student who has switched on letting it."""
+
+ThinkingLevel = Literal["off", "low", "medium", "high"]
+"""A thinking level a course may offer: `Thinking` in `llms/tutor/tutor.py`,
+without `default`, which is nobody's choice."""
+
+NOT_SET = "Not set here (the course's setting, or the default)"
+"""What an unset setting says in the admin form, for a course and an activity
+alike: an activity's falls to its course's, and a course's to the default."""
+
+
+class TutorConfig(BaseModel):
+    """How the tutor behaves, set for a course and for each activity. An
+    activity's setting holds over its course's, and a course's over the
+    default; a setting left unset (None, or no levels) is not set there.
+    Resolved for a workspace by `routes/tutor_settings.py`.
+
+    How the tutor TEACHES is not here: that is prose, in the course's and the
+    activity's `TUTOR.md` files (`llms/tutor/briefing.py`). These are the
+    switches.
+
+    Each field's JSON schema is written out (`WithJsonSchema`) so the admin
+    form draws a choice for it, "not set" included, rather than a nullable
+    field it cannot draw."""
+
+    changes: Annotated[
+        Optional[Changes],
+        WithJsonSchema(
+            {
+                "title": "Changes to the student's work",
+                "description": (
+                    "Whether the tutor may change what the student is working on. Never: it "
+                    "can only say what it would change. Offer: each change is a card the "
+                    "student applies or dismisses. Offer, or apply when allowed: a student "
+                    "may also let it change their work without asking. The default is the last."
+                ),
+                "oneOf": [
+                    {"const": None, "title": NOT_SET},
+                    {"const": "never", "title": "Never"},
+                    {"const": "offer", "title": "Offer each change"},
+                    {"const": "offer_or_apply", "title": "Offer, or apply when the student allows it"},
+                ],
+                "default": None,
+            }
+        ),
+    ] = None
+
+    notes: Annotated[
+        Optional[bool],
+        WithJsonSchema(
+            {
+                "title": "The tutor keeps notes",
+                "description": (
+                    "Whether the tutor keeps its own files on each student: /tutor beside "
+                    "their work in an activity and /memory across the course, which the student "
+                    "can read. Off, it has neither, and cannot run files of its own. On by default."
+                ),
+                "oneOf": [
+                    {"const": None, "title": NOT_SET},
+                    {"const": True, "title": "On"},
+                    {"const": False, "title": "Off"},
+                ],
+                "default": None,
+            }
+        ),
+    ] = None
+
+    runs_code: Annotated[
+        Optional[bool],
+        WithJsonSchema(
+            {
+                "title": "The tutor runs code",
+                "description": (
+                    "Whether the tutor may run Python of its own, in the student's browser, to "
+                    "check something or draw a figure. It never runs or changes the student's "
+                    "own code either way. On by default."
+                ),
+                "oneOf": [
+                    {"const": None, "title": NOT_SET},
+                    {"const": True, "title": "On"},
+                    {"const": False, "title": "Off"},
+                ],
+                "default": None,
+            }
+        ),
+    ] = None
+
+    model: Annotated[
+        Optional[str],
+        WithJsonSchema(
+            {
+                "title": "Model",
+                "description": "Which model answers. The default is the server's.",
+                "type": ["string", "null"],
+                "default": None,
+            }
+        ),
+    ] = None
+    """A model the server offers, by its provider's id. The admin routes
+    refuse any other and fill the form's choices in (`with_models`)."""
+
+    thinking: Annotated[
+        list[ThinkingLevel],
+        WithJsonSchema(
+            {
+                "title": "Thinking levels offered",
+                "description": (
+                    "Which thinking levels students may choose between, of those the model has. "
+                    "None ticked: not set here (every level the model has, by default)."
+                ),
+                "type": "array",
+                "items": {"enum": ["off", "low", "medium", "high"]},
+                "uniqueItems": True,
+                "default": [],
+            }
+        ),
+    ] = []
+    """The levels offered, of those the model has; empty is not set. A level
+    the model lacks is left out when the settings are resolved, and if none
+    is left, every level it has is offered."""
+
+    @field_validator("thinking")
+    @classmethod
+    def _least_first(cls, levels: list[ThinkingLevel]) -> list[ThinkingLevel]:
+        """Each once, least first, however they were ticked."""
+        order: list[ThinkingLevel] = ["off", "low", "medium", "high"]
+        return [level for level in order if level in levels]
+
+
+def with_models(schema: dict, offered: list[str]) -> dict:
+    """`TutorConfig`'s JSON schema, or one holding it, with the models the
+    server offers as the model field's choices: they are known only when the
+    server runs, not when the class is written."""
+    choices = {
+        "title": "Model",
+        "description": "Which model answers. The default is the server's.",
+        "oneOf": [{"const": None, "title": NOT_SET}, *({"const": name, "title": name} for name in offered)],
+        "default": None,
+    }
+    tutor_schema = schema.get("$defs", {}).get("TutorConfig", schema)
+    tutor_schema["properties"]["model"] = choices
+    return schema
 
 
 class Course(Factory, tablename("plural"), table=True):
@@ -20,6 +169,13 @@ class Course(Factory, tablename("plural"), table=True):
     )
 
     description: Optional[str] = Field(description="A description of the course.")
+
+    tutor_config: Optional[TutorConfig] = Field(
+        default=None,
+        sa_column=Column(PydanticAsJSONColumn(TutorConfig, none_as_null=False), nullable=True),
+    )
+    """How the tutor behaves across the course (`TutorConfig`); None for the
+    defaults. Each activity's `WorkspaceConfig.tutor` holds over it."""
 
     def description_or_default(self) -> str:
         """The description, or a stock sentence naming the course."""
