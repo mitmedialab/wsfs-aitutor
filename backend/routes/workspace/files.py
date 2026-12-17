@@ -146,8 +146,8 @@ async def open_files(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You may not open these files.",
         )
-    existed = await filesystems.find(db_session, kind, **scope)
-    workspace_id = existed or await filesystems.made(db_session, kind, **scope)
+    existing_id = await filesystems.find(db_session, kind, **scope)
+    workspace_id = existing_id or await filesystems.made(db_session, kind, **scope)
 
     course_name = (
         await filesystems.course_named(db_session, course_id) if course_id else None
@@ -157,7 +157,7 @@ async def open_files(
     email = None
     if person != user_id:
         email = (await db_session.exec(select(User.email).where(User.id == person))).one_or_none()
-    tutor = tutor_settings_for(forced=model)
+    tutor = tutor_settings_for(model=model)
     readonly = level != "write"
     public = encode_uuid(workspace_id)
 
@@ -182,7 +182,7 @@ async def open_files(
         course_name=course_name,
         course_event_name=event_name,
         course_event_description=ABOUT[kind],
-        new=existed is None,
+        new=existing_id is None,
         starter_files=[],
         encoded_user_id=encode_uuid(user_id),
         model=None if tutor is None else tutor.model,

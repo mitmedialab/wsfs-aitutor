@@ -88,7 +88,7 @@ def provider(monkeypatch: pytest.MonkeyPatch):
     real = httpx.AsyncClient
     monkeypatch.setattr(auth, "AsyncClient", lambda: real(transport=httpx.MockTransport(made)))
     monkeypatch.setattr(auth, "oidc_issuer", ISSUER)
-    monkeypatch.setattr(auth, "_oidc_discovered", None)
+    monkeypatch.setattr(auth, "_oidc_discovery_document", None)
     monkeypatch.setattr(auth.oidc_config, "client_id", CLIENT)
     monkeypatch.setattr(auth.oidc_config, "client_secret", "not-a-real-secret")
     return made

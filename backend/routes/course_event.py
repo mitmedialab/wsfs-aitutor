@@ -114,7 +114,7 @@ async def get_course_events_for_user(
     their role in that course hides one, and they wait for its release
     unless they administer that course (`routes/roles.py`). What the
     workspace page lists for somebody who arrives without an activity."""
-    enrolled = (
+    memberships = (
         await db_session.exec(
             select(Course, CourseEnrollment.role)
             .join(CourseEnrollment, CourseEnrollment.MatchToCourse())
@@ -122,7 +122,7 @@ async def get_course_events_for_user(
             .order_by(col(Course.name), col(Course.id))
         )
     ).all()
-    role_in = {course.id: role for course, role in enrolled}
+    role_in = {course.id: role for course, role in memberships}
 
     events = (
         await db_session.exec(
@@ -165,7 +165,7 @@ async def get_course_events_for_user(
     platform_admin = await roles.is_platform_admin(db_session, user_id)
 
     current = now()
-    activities: dict = {course.id: [] for course, _ in enrolled}
+    activities: dict = {course.id: [] for course, _ in memberships}
     for event in events:
         role = role_in[event.course_id]
         if event.id in blocked_for_me or (event.id, role) in blocked_for_roles:
@@ -188,7 +188,7 @@ async def get_course_events_for_user(
                 administers=roles.administers(platform_admin, role),
                 activities=activities[course.id],
             )
-            for course, role in enrolled
+            for course, role in memberships
         ]
     )
 

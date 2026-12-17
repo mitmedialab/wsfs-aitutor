@@ -69,10 +69,10 @@ class LtiPlatformEntry(BaseModel):
     @field_validator("deployments")
     @classmethod
     def _deployments(cls, value: list[str]) -> list[str]:
-        kept = sorted({deployment.strip() for deployment in value if deployment.strip()})
-        if not kept:
+        deployments = sorted({deployment.strip() for deployment in value if deployment.strip()})
+        if not deployments:
             raise ValueError("at least one deployment id is needed")
-        return kept
+        return deployments
 
 
 class LtiContextEntry(BaseModel):
@@ -114,7 +114,7 @@ async def overview(db_session: DBSessionDependency, user_id: PlatformAdminIDDepe
     deployments: dict = {}
     for row in (await db_session.exec(select(LtiDeployment))).all():
         deployments.setdefault(row.platform_id, []).append(row.deployment_id)
-    names = {platform.id: platform.name for platform in platforms}
+    platform_names = {platform.id: platform.name for platform in platforms}
     contexts = (
         await db_session.exec(select(LtiContext).order_by(col(LtiContext.last_launch_at).desc()))
     ).all()
@@ -137,24 +137,24 @@ async def overview(db_session: DBSessionDependency, user_id: PlatformAdminIDDepe
         ],
         contexts=[
             LtiContextEntry(
-                id=encode_uuid(found.id),
-                platform_id=encode_uuid(found.platform_id),
-                platform=names.get(found.platform_id, "?"),
-                deployment_id=found.deployment_id,
-                context_id=found.context_id,
-                title=found.title,
-                label=found.label,
-                course_id=encode_uuid(found.course_id) if found.course_id else None,
-                last_launch_at=found.last_launch_at,
+                id=encode_uuid(context.id),
+                platform_id=encode_uuid(context.platform_id),
+                platform=platform_names.get(context.platform_id, "?"),
+                deployment_id=context.deployment_id,
+                context_id=context.context_id,
+                title=context.title,
+                label=context.label,
+                course_id=encode_uuid(context.course_id) if context.course_id else None,
+                last_launch_at=context.last_launch_at,
             )
-            for found in contexts
+            for context in contexts
         ],
     )
 
 
-def _id(encoded: str, what: str):
+def _id(public_id: str, what: str):
     try:
-        return decode_uuid(encoded)
+        return decode_uuid(public_id)
     except Exception:  # noqa: BLE001 -- not an id is the same as not found
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No such {what}.")
 
@@ -245,15 +245,15 @@ async def connect_context(
     body: ConnectContext, db_session: DBSessionDependency, user_id: PlatformAdminIDDependency
 ):
     """Connect a platform's course to a course here, or disconnect it."""
-    found = await db_session.get(LtiContext, _id(body.id, "course in a platform"))
-    if found is None:
+    lti_context = await db_session.get(LtiContext, _id(body.id, "course in a platform"))
+    if lti_context is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such course in a platform.")
     if body.course_id is None:
-        found.course_id = None
+        lti_context.course_id = None
     else:
         course = await db_session.get(Course, _id(body.course_id, "course"))
         if course is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such course.")
-        found.course_id = course.id
-    db_session.add(found)
+        lti_context.course_id = course.id
+    db_session.add(lti_context)
     await db_session.commit()
