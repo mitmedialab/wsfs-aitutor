@@ -24,6 +24,7 @@
   import { onDestroy, onMount } from "svelte";
   import WorkspaceFrame from "$lib/workspace/shell/WorkspaceFrame.svelte";
   import WorkspacePane from "$lib/workspace/shell/WorkspacePane.svelte";
+  import type { Layout } from "$lib/workspace/Workspace.svelte";
   import {
     connect,
     http,
@@ -159,6 +160,8 @@
   let tutorModel = $state<string | undefined>(undefined);
   let tutorThinking = $state<string[] | undefined>(undefined);
   let tutorChanges = $state<Changes | undefined>(undefined);
+  /** What the activity's settings show of the workspace. See `Workspace.svelte`'s `layout`. */
+  let layout = $state<Layout>({ kind: "full" });
 
   /**
    * What the header needs to offer sharing, and the rule for whether it may.
@@ -320,6 +323,7 @@
        * them to look at.
        */
       tutorChanges = response.tutor_changes ?? undefined;
+      layout = { kind: response.layout ?? "full", file: response.layout_file };
       here = { ...here!, notes: response.tutor_notes ?? true };
       encodedId = response.workspace_id;
       shared = files ? false : Boolean(user) || response.workspace.shared;
@@ -571,6 +575,7 @@
         {tutorModel}
         {tutorThinking}
         {tutorChanges}
+        {layout}
         {readonly}
         {addons}
       />

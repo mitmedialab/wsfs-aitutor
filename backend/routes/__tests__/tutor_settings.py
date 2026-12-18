@@ -161,7 +161,7 @@ async def test_staff_set_a_courses_tutor_settings_and_students_may_not(
         "/admin/course/tutor-config", headers=instructors, json={"course_id": course_id, "config": config}
     )
     assert saved.status_code == status.HTTP_200_OK, saved.text
-    assert saved.json() == {**config, "thinking": ["low", "high"]}
+    assert saved.json() == {**config, "thinking": ["low", "high"], "instructions": None}
     read = await test_client.get("/admin/course/tutor-config", headers=instructors, params={"course_id": course_id})
     assert read.json() == saved.json()
 

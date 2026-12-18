@@ -11,6 +11,6 @@
  */
 export type StarterFile = {
     path: string;
-    metadata: (string | null);
+    metadata?: (string | null);
 };
 

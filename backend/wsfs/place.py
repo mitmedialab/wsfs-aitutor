@@ -51,6 +51,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from . import service
 from .contract import (
+    BinaryBody,
     Create,
     Delete,
     Kind,
@@ -62,12 +63,16 @@ from .contract import (
     to_nfc,
 )
 from .minted import mint
-from .models import Type
+from .models import BlobContent, Type
 from .service import Submission, Workspaces
 from .stream import Emitted
 from .tree import Node
 
 SEPARATOR = "/"
+
+Content = str | BinaryBody
+"""What a placed file holds: text, or bytes already in the blob store, named
+by their hash (a copy of another file's, say). Bytes are never sent here."""
 
 Segments = tuple[str, ...]
 """One path, taken apart. The tuple is the key everything here is indexed by:
@@ -120,7 +125,7 @@ def segments(path: str) -> Segments:
     return parts
 
 
-def parsed(files: Mapping[str, str]) -> dict[Segments, str]:
+def parsed(files: Mapping[str, Content]) -> dict[Segments, Content]:
     """Every path the caller gave, taken apart, with what it should hold.
 
     Two checks that a single path cannot fail on its own. Two spellings of one
@@ -129,7 +134,7 @@ def parsed(files: Mapping[str, str]) -> dict[Segments, str]:
     that is also a PREFIX of another is a caller asking for one entry to be
     both a file and the folder above one, which no filesystem can do.
     """
-    targets: dict[Segments, str] = {}
+    targets: dict[Segments, Content] = {}
     for path, content in files.items():
         key = segments(path)
         if key in targets:
@@ -202,6 +207,24 @@ async def text_of(
     if content is None or content.kind is not Kind.TEXT:
         return None
     return await schema.text.at(session, node.id, content.position)
+
+
+def _body(content: Content) -> TextBody | BinaryBody:
+    return TextBody(content=content) if isinstance(content, str) else content
+
+
+async def _holds(
+    schema: Workspaces, session: AsyncSession, node: Node, content: Content
+) -> bool:
+    """Whether the file already holds exactly this: the same text, or the
+    same bytes by hash."""
+    if isinstance(content, str):
+        return await text_of(schema, session, node) == content
+    held = node.content
+    if held is None or held.kind is not Kind.BINARY:
+        return False
+    row = await session.get(BlobContent, held.version)
+    return row is not None and row.hash == content.hash
 
 
 # -- what came of it -------------------------------------------------------------------
@@ -306,7 +329,7 @@ class Placed:
 
 async def placed_into(
     submission: Submission,
-    targets: Mapping[Segments, str],
+    targets: Mapping[Segments, Content],
     *,
     prune: bool = False,
     overwrite: bool = True,
@@ -414,7 +437,7 @@ async def placed_into(
                     type=Type.FILE,
                     name=path[-1],
                     parent=holders.get(path[:-1]),
-                    content=TextBody(content=content),
+                    content=_body(content),
                 )
             )) is not None:
                 placement.refused.append(NotPlaced(pretty, why))
@@ -427,7 +450,7 @@ async def placed_into(
         if existing.is_folder:
             placement.refused.append(NotPlaced(pretty, Refusal.NOT_A_FILE))
             continue
-        if await text_of(schema, session, existing) == content:
+        if await _holds(schema, session, existing, content):
             """The point of the whole exercise. Nothing is written, so nothing
             takes a position, nothing is announced, and a client with the file
             open does not see it flicker."""
@@ -448,7 +471,7 @@ async def placed_into(
                 transaction=mint(),
                 id=existing.id,
                 content_version=existing.content_version,
-                content=TextBody(content=content),
+                content=_body(content),
             )
         )) is not None:
             placement.refused.append(NotPlaced(pretty, why))

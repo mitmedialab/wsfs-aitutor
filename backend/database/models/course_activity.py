@@ -14,7 +14,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from abc import ABC as IsAbstractClass
 from datetime import datetime
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
 
 class WorkspaceConfig(BaseModel):
@@ -63,6 +63,19 @@ class WorkspaceConfig(BaseModel):
     )
     """How the tutor behaves in this activity, over its course's
     (`Course.tutor_config`). See `routes/tutor_settings.py`."""
+
+    starter_files: list[str] = pydantic.Field(default_factory=list)
+    """Paths in the activity's files (`/activity`) that each student's work
+    is given once, at the same path: a file, or a folder and everything in
+    it (`routes/workspace/starter_files.py`)."""
+
+    layout: Literal["full", "file_and_chat", "chat"] = "full"
+    """What a student's workspace shows: the files and editors with the
+    tutor beside them; one file with the tutor beside it; or the tutor
+    alone."""
+
+    layout_file: str | None = None
+    """The one file `file_and_chat` shows: a starter file's path."""
 
 
 class CourseActivity(

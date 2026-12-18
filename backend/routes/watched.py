@@ -1,7 +1,8 @@
 """The files the app acts on when they are written (`wsfs/watch.py`).
 
 `WATCHES` names them: which file, at the root of which kind of workspace, and
-what its text is made into. `KINDS` is how the watcher learns a workspace's
+what its text is made into. Today they are the course's and each activity's
+settings (`routes/settings_files.py`). `KINDS` is how the watcher learns a workspace's
 kind. Both are read once, when the file system's backend is built
 (`wsfs/backend.py`).
 """
@@ -14,6 +15,7 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from database.models.workspace import Workspace
+from routes import settings_files
 from wsfs.watch import Watch
 
 
@@ -33,4 +35,5 @@ class _Kinds:
 
 KINDS = _Kinds()
 
-WATCHES: tuple[Watch, ...] = ()
+WATCHES: tuple[Watch, ...] = settings_files.WATCHES
+"""`/course/settings.json` and `/activity/settings.json`."""

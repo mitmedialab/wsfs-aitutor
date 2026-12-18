@@ -1,6 +1,6 @@
 from database.models.course import Course, TutorConfig, with_models
 from llms.tutor.deployed import TUTOR
-from routes import roles
+from routes import roles, settings_files
 from routes.tutor_settings import require_offered
 from routes.admin.auth import admin_prefix
 from routes.dependencies import (
@@ -46,6 +46,7 @@ async def create_course(
             return CreateCourse.Response(id=encode_uuid(existing.id))
         raise HTTPException(status_code=409, detail="Course already exists")
     course = await Course(name=request.name, description=None).create(db)
+    await settings_files.ensure("course", course.id, user_id)
     return CreateCourse.Response(id=encode_uuid(course.id))
 
 
@@ -127,18 +128,23 @@ async def set_course_tutor_config(
     db: DBSessionDependency,
     user_id: CourseAdminIDDependency,
 ) -> TutorConfig:
-    """Replace how the tutor behaves across a course, and answer it as
+    """Replace how the tutor behaves across a course, by writing it into the
+    course's settings file (`routes.settings_files.edit`), and answer it as
     stored. Each activity's own settings hold over these
     (`routes/tutor_settings.py`). 403 unless the caller administers the
     course; 404 if there is none; 422 for a model the server does not offer."""
     course_uuid = decode_uuid(request.course_id)
     await roles.require_course(db, user_id, course_uuid)
     require_offered(request.config)
-    course = await db.get(Course, course_uuid)
-    if course is None:
+    if await db.get(Course, course_uuid) is None:
         raise HTTPException(status_code=404, detail="Course not found")
-    course.tutor_config = request.config
-    await db.commit()
-    await db.refresh(course)
-    assert course.tutor_config is not None
+    config = request.config
+
+    def change(data: dict[str, Any]) -> None:
+        data["tutor"] = config.model_dump(mode="json", exclude_defaults=True)
+
+    await settings_files.edit("course", course_uuid, user_id, change)
+    db.expire_all()
+    course = await db.get(Course, course_uuid)
+    assert course is not None and course.tutor_config is not None
     return course.tutor_config

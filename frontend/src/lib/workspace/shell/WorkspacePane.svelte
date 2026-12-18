@@ -22,7 +22,7 @@
    * it both ways and measure.
    */
   import type { Faltering, Reclamation, Workspace as WSFS } from "../../wsfs/";
-  import Workspace, { Model } from "../Workspace.svelte";
+  import Workspace, { Model, type Layout } from "../Workspace.svelte";
   import type { WorkspaceAddOn } from "../../addons";
   import type { Enter } from "../room.svelte";
   import type { Changes } from "../../tutor/consent.svelte";
@@ -35,6 +35,7 @@
     tutorModel,
     tutorThinking,
     tutorChanges,
+    layout = { kind: "full" },
     readonly = false,
     addons = [],
   }: {
@@ -64,6 +65,8 @@
     tutorThinking?: string[];
     /** What the tutor may do with the work. See `Workspace.svelte`. */
     tutorChanges?: Changes;
+    /** What is shown of the workspace. See `Workspace.svelte`. */
+    layout?: Layout;
     /**
      * Whether or not the workspace is opened in readonly mode.
      *
@@ -136,6 +139,7 @@
       {tutorModel}
       {tutorThinking}
       {tutorChanges}
+      {layout}
       {readonly}
       {addons}
     />

@@ -98,8 +98,7 @@ link itself grants nothing: it reaches people in the course, and the panel
 says so.
 
 **Without an account (a guest link).** Where an activity's staff switch on
-`guest_links` in its workspace config (the admin panel's "Workspace
-settings"), the owner may also make a guest link (`POST
+`guest_links` in its settings (`/activity/settings.json`), the owner may also make a guest link (`POST
 /workspace/guest-link`). It is for a researcher who wants somebody in for a
 session, on the files, the whiteboard and a call, without asking for their
 email. The link is `/app/guest/#<secret>`: 32 random bytes in the fragment,
@@ -209,6 +208,49 @@ Schema when an editor can draw it as a form.
   (`Refusal.PINNED`), because its name at the root is how it is found. Its
   text can still be written.
 
+### settings.json
+
+A course's and an activity's settings are files the app acts on:
+`/course/settings.json` and `/activity/settings.json`
+(`backend/routes/settings_files.py`). Staff edit them like any other file,
+and the editor draws them as a form from their schema.
+
+- **What is in them.** For a course: its name and its tutor settings. For an
+  activity: its name, its link name (slug), when it opens (a wall-clock time
+  and an IANA time zone), peer-to-peer, guest links, its starter files, its
+  layout, and its tutor settings, with whether the tutor answers there.
+- **What isn't.** Who is in the course, blocks, LTI and platform admins are
+  about people, and stay in the admin page's panels.
+- **One direction.** The file is projected into the course's or the
+  activity's row, and nothing writes the row any other way. The admin routes
+  that set one of these write the file (`settings_files.edit`): they check
+  the change first, refuse it with the problems (422) if it would be refused,
+  and otherwise write it and apply it before they answer.
+- **What only the database can say** is checked at projection, with the
+  schema: a name another activity in the course has, a link name any
+  activity has, a model the server doesn't offer, a release that isn't a
+  time. Any of them, and nothing of that version takes effect. The
+  database's unique index on slugs is the last word.
+- **Paths** in the settings name files in `/course/` or `/activity/`. A
+  path to a file that isn't there yet is a note, and skipped until it is
+  there; the rest of the version takes effect.
+- **The first file.** An activity or course made before settings were files
+  gets its file from its row the first time anything sets it
+  (`settings_files.ensure`). At start, every activity that still has old
+  starter files gets its file then, written as its course's first
+  instructor, and the files move into `/activity`.
+- **Copying an activity** copies its `/activity` files, settings and all,
+  and writes the copy's own name, release and link name into the copy's
+  file.
+
+**Starter files** are files in `/activity` that the activity's settings
+name: `/activity/main.py`, or a folder and all of it, `/activity/data/`.
+Each lands in a student's work at the same path, once
+(`backend/routes/workspace/starter_files.py`). Which ones a workspace was
+given is recorded by the file's entry in `/activity` (`GivenStarterFile`),
+so a file staff rename there is not given again, and one deleted and made
+again is.
+
 ## The tutor's folders
 
 A question to the tutor reads the workspace it was asked in. Beside it are
@@ -280,12 +322,13 @@ notes, `NOTES_SYSTEM` adds:
   think)", about learning only, an observation and never a rule, readable by
   the student.
 
-**How to teach: `TUTOR.md`.** `/course/TUTOR.md` and `/activity/TUTOR.md`
-are the course's and the activity's instructions to the tutor, written by
-staff like any other file there. They are not listed with the folders: the
-tutor is told them whole, among the system prompts, the course's then the
-activity's (see [TUTOR.md](TUTOR.md#how-a-course-sets-its-tutor-up)).
-Students may open both folders, and so read them.
+**How to teach: the instruction files.** The course's and the activity's
+settings list the files that say how the tutor teaches, by default
+`/course/TUTOR.md` then `/activity/TUTOR.md`, written by staff like any other
+file there. They are not listed with the folders: the tutor is told them
+whole, among the system prompts, in the order listed (see
+[TUTOR.md](TUTOR.md#how-a-course-sets-its-tutor-up)). Students may open both
+folders, and so read them.
 
 **Notes off.** A course or activity whose tutor settings turn notes off
 (`notes`) has no `/tutor` or `/memory` beside the work, and so no progress

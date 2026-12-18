@@ -14,10 +14,6 @@ allows it (`routes/workspace/guest_links.py`).
 
 from database.models.course import Course
 from database.models.course_activity import CourseActivity, ActivitySlug, WorkspaceConfig
-from database.models.file_system import (
-    StarterFile,
-    StarterFileMetaData,
-)
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
@@ -27,6 +23,8 @@ from routes import filesystems, roles
 from routes.workspace import starter_files
 from routes.tutor_settings import require_model, thinking_for, tutor_settings
 from utils.base58 import encode_uuid, decode_uuid
+from wsfs import place as placing
+from wsfs.backend import get_backend
 from typing import Any, Literal
 from uuid import UUID
 
@@ -48,7 +46,8 @@ async def tutor_shown(
     """The tutor's settings a workspace load tells the page
     (`routes/tutor_settings.py`): which model answers -- the configured one,
     or `model` when the viewer may choose it -- its levels, and what the
-    tutor may change and whether it keeps notes. Refuses (422, 403) a model
+    tutor may change and whether it keeps notes, and the layout the page
+    draws. Refuses (422, 403) a model
     the viewer may not have, as a question naming it would be."""
     settings = await tutor_settings(db_session, workspace)
     chosen = await require_model(db_session, viewer, settings, model)
@@ -57,6 +56,8 @@ async def tutor_shown(
         "thinking": list(thinking_for(settings, chosen)),
         "tutor_changes": settings.changes,
         "tutor_notes": settings.notes,
+        "layout": settings.layout,
+        "layout_file": settings.layout_file,
     }
 
 
@@ -444,9 +445,10 @@ class DefaultWorkspaceForActivity:
             """
 
             path: str
-            metadata: str | None
-            """Whatever the instructor attached to the file, as text; null for
-            nothing. The client shows it above files of the same name."""
+            """Its path in the activity's files, and in the workspace."""
+            metadata: str | None = None
+            """Always null: starter files are files in the activity's own
+            files now, with nothing attached. Kept for older pages."""
 
             @classmethod
             async def FromQuery(
@@ -454,22 +456,19 @@ class DefaultWorkspaceForActivity:
                 activity_id: UUID,
                 db_session: AsyncSession,
             ):
-                """The activity's starter files' paths, each with its metadata."""
-                starter_files = (
-                    await db_session.exec(
-                        select(StarterFile.path, StarterFileMetaData.content)
-                        .join(
-                            StarterFileMetaData,
-                            StarterFileMetaData.MatchToStarterFile(),
-                            isouter=True,
-                        )
-                        .where(col(StarterFile.activity_id) == activity_id)
-                    )
-                ).all()
-
+                """The files the activity's settings name as starter files,
+                as they are in its files now: folders opened out, and a path
+                that names nothing there yet left out."""
+                config = await CourseActivity.Get_Config(db_session, activity_id)
+                if config is None or not config.starter_files:
+                    return []
+                files = await filesystems.find(db_session, "activity", activity_id=activity_id)
+                if files is None:
+                    return []
+                held = placing.held_paths(await get_backend().schema.tree.nodes(db_session, files))
                 return [
-                    cls(path=path, metadata=metadata)
-                    for path, metadata in starter_files
+                    cls(path=placing.joined(path))
+                    for path in sorted(starter_files.chosen(config.starter_files, held))
                 ]
 
         workspace_id: str
@@ -521,6 +520,16 @@ class DefaultWorkspaceForActivity:
         tutor_notes: bool | None = None
         """Whether the tutor keeps notes here (`TutorConfig.notes`), and so
         whether the Files menu offers them. Null from an older server: on."""
+
+        layout: Literal["full", "file_and_chat", "chat"] = "full"
+        """What the page shows (`WorkspaceConfig.layout`): the files and
+        editors with the tutor beside them; one file with the tutor beside
+        it (`layout_file`); or the tutor alone."""
+
+        layout_file: str | None = None
+        """For `file_and_chat`, the one file shown, as a path in the
+        workspace: `main.py`. A starter file, so it is there unless the
+        student deleted it before the layout was set."""
 
 
 @router.get("/default", operation_id="activity.default.get")

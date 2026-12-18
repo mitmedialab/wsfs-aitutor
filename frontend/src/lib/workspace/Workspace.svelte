@@ -40,6 +40,14 @@
    * without loading everything this component does.
    */
   export { Maximized } from "./maximized.svelte";
+
+  /**
+   * What a person is shown of a workspace: everything (`full`), one file
+   * beside the tutor (`file_and_chat`, the file at `file`), or the tutor
+   * alone (`chat`). An activity's settings choose it; the workspace's load
+   * says which (`layout`, `layout_file`).
+   */
+  export type Layout = { kind: "full" | "file_and_chat" | "chat"; file?: string | null };
 </script>
 
 <script lang="ts">
@@ -95,6 +103,7 @@
     onEditor,
     onSnapshot,
     oneFileAtATime = false,
+    layout = { kind: "full" },
     tutorModel,
     tutorChanges,
     tutorThinking,
@@ -132,6 +141,20 @@
      * the student was working on, rather than a coin toss between two panels.
      */
     oneFileAtATime?: boolean;
+    /**
+     * What the person is shown, as the activity's settings say
+     * (`layout` in `/activity/settings.json`): `full`, the file list, the
+     * open files and the tutor; `file_and_chat`, the one file `file` (a
+     * path in the workspace) beside the tutor, with no file list; `chat`,
+     * the tutor alone.
+     *
+     * HIDDEN, NOT LEFT OUT. The panels are made as always and the ones this
+     * layout does not show are hidden, so everything that reaches files
+     * through them (the tutor's tools, the add-ons) works the same in each.
+     * What the tutor may change is the server's to limit, and it does
+     * (`backend/llms/tutor/workspace.py`, `only_edits`).
+     */
+    layout?: Layout;
     /**
      * Which model answers questions here, by the name its provider gives it.
      *
@@ -399,7 +422,10 @@
     const tabsAPI: TabsAPI = _tabsAPI!;
 
     /** Maximizing hides the tree and the tutor. See `Maximized.over`. */
-    cleanup.add(maximized.over([explorer.panel.api, assistant.panel.api], tabsAPI));
+    const shown = layout.kind === "full" ? [explorer.panel.api, assistant.panel.api] : [assistant.panel.api];
+    cleanup.add(maximized.over(shown, tabsAPI));
+    if (layout.kind !== "full") explorer.panel.api.setVisible(false);
+    if (layout.kind === "chat") dock.panel.api.setVisible(false);
 
     /** Reads and writes of a file somebody has open go through its room. See `override.ts`. */
     const override = openFilesOverride({ workspace, mapping: tree.mapping, openFiles });
@@ -544,6 +570,12 @@
     cleanup.add(keepingOnLeaving(openFiles));
 
     cleanup.add(...dockTabs.following());
+
+    /** The one file this layout shows, open from the start. */
+    if (layout.kind === "file_and_chat" && layout.file) {
+      const shownFile = snapshot().entries.find((one) => one.path === layout.file);
+      if (shownFile) void openEntry({ id: shownFile.entry, path: shownFile.path });
+    }
 
     /**
      * THE ADD-ONS, LAST: everything their handle reaches is in place by now.

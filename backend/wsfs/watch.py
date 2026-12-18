@@ -98,9 +98,13 @@ class Watch:
     name: str
     """The file: this name at their root."""
     apply: Apply
-    schema: dict[str, Any] | None = None
+    schema: dict[str, Any] | Callable[[], dict[str, Any]] | None = None
     """The JSON Schema its text follows, if it is JSON an editor can draw as a
-    form. Served with its status, so the editor needs nothing else."""
+    form, or what makes it when it is served (for choices only known then).
+    Served with its status, so the editor needs nothing else."""
+
+    def schema_now(self) -> dict[str, Any] | None:
+        return self.schema() if callable(self.schema) else self.schema
 
 
 class Kinds(Protocol):
@@ -161,6 +165,12 @@ class Watcher:
     _kind_of: OrderedDict[UUID, str | None] = field(default_factory=OrderedDict)
     _dirty: set[UUID] = field(default_factory=set)
     _running: dict[UUID, asyncio.Task[None]] = field(default_factory=dict)
+    _checking_now: dict[UUID, tuple[asyncio.Lock, list[int]]] = field(default_factory=dict)
+    """One check at a time per workspace, whoever asks: the task a commit
+    sets off, `reconcile`, or a route that writes a file and checks it at
+    once (`routes/settings_files.edit`). Each lock with how many hold it or
+    wait for it, so the last to leave removes it and this holds only the
+    workspaces being checked now."""
 
     # -- what the host and the routes ask ----------------------------------
 
@@ -189,7 +199,7 @@ class Watcher:
                     in_effect=None if row is None else row.in_effect,
                     in_effect_since=None if row is None else row.in_effect_since,
                     problems=[] if row is None else [Problem(**p) for p in row.problems],
-                    schema=watch.schema,
+                    schema=watch.schema_now(),
                 )
             )
         return states
@@ -205,10 +215,12 @@ class Watcher:
         if known is not _UNKNOWN and not self.of(known):  # type: ignore[arg-type]
             return
         self._dirty.add(workspace_id)
-        if workspace_id not in self._running:
-            self._running[workspace_id] = asyncio.get_running_loop().create_task(
-                self._checking(workspace_id)
-            )
+        loop = asyncio.get_running_loop()
+        task = self._running.get(workspace_id)
+        # One loop in a server; a task of another (a test's, ended) will
+        # never run again, and stands for nothing.
+        if task is None or task.done() or task.get_loop() is not loop:
+            self._running[workspace_id] = loop.create_task(self._checking(workspace_id))
 
     async def _checking(self, workspace_id: UUID) -> None:
         try:
@@ -222,12 +234,24 @@ class Watcher:
         finally:
             # No await between the last look at `_dirty` and this, so a commit
             # can't land in between and find a task that is about to end.
-            _ = self._running.pop(workspace_id, None)
+            try:
+                this = asyncio.current_task()
+            except RuntimeError:  # closed with its loop, which a server's never is
+                this = None
+            if this is not None and self._running.get(workspace_id) is this:
+                del self._running[workspace_id]
 
     async def settled(self) -> None:
         """Wait until no check is running or due: for tests, and shutdown."""
-        while self._running:
-            await asyncio.gather(*list(self._running.values()), return_exceptions=True)
+        loop = asyncio.get_running_loop()
+        while True:
+            for workspace_id, task in list(self._running.items()):
+                if task.get_loop() is not loop and task.get_loop().is_closed():
+                    del self._running[workspace_id]
+            waiting = [task for task in self._running.values() if task.get_loop() is loop and not task.done()]
+            if not waiting:
+                return
+            await asyncio.gather(*waiting, return_exceptions=True)
 
     async def reconcile(self) -> None:
         """Check every workspace of each watched kind. At start."""
@@ -248,9 +272,17 @@ class Watcher:
     async def check(self, workspace_id: UUID) -> None:
         """Look at each of this workspace's watched files, and apply the ones
         whose version is not the one last looked at."""
-        async with self.database.session() as session:
-            for watch in self.of(await self._kind(session, workspace_id)):
-                await self._check(session, workspace_id, watch)
+        lock, users = self._checking_now.setdefault(workspace_id, (asyncio.Lock(), [0]))
+        users[0] += 1
+        try:
+            async with lock:
+                async with self.database.session() as session:
+                    for watch in self.of(await self._kind(session, workspace_id)):
+                        await self._check(session, workspace_id, watch)
+        finally:
+            users[0] -= 1
+            if users[0] == 0:
+                del self._checking_now[workspace_id]
 
     async def _check(self, session: AsyncSession, workspace_id: UUID, watch: Watch) -> None:
         node = await self.schema.tree.at_root(session, workspace_id, watch.name)

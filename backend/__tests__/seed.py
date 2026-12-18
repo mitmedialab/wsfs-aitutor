@@ -6,14 +6,16 @@ leave exactly what running it once did.
 
 from uuid import UUID
 
-from pytest import MonkeyPatch
+from collections.abc import Iterator
+
+from pytest import MonkeyPatch, fixture
 from sqlmodel import col, func, select
 
 from conftest import TestClient, TestSession
 from database.models.course import Course
 from database.models.course_enrollment import CourseEnrollment
 from database.models.course_activity import CourseActivity, ActivitySlug
-from database.models.file_system import StarterFile, StarterFilePlacement, StarterFileMetaData
+from database.models.file_system import GivenStarterFile, StarterFile, StarterFilePlacement, StarterFileMetaData
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
@@ -26,7 +28,31 @@ from wsfs import models as wsfs
 from wsfs import place as placing
 from wsfs.backend import get_backend
 
-SEEDED = (User, Course, CourseActivity, ActivitySlug, CourseEnrollment, StarterFile, Workspace, WorkspaceSubscription)
+SEEDED = (User, Course, CourseActivity, ActivitySlug, CourseEnrollment, Workspace, WorkspaceSubscription, wsfs.Entry)
+"""What the seed makes, counted: `wsfs.Entry` for the activities' own files,
+their settings and starter files."""
+
+FILES = (
+    StarterFile,
+    StarterFileMetaData,
+    StarterFilePlacement,
+    GivenStarterFile,
+    *(table for table in wsfs.TABLES if table not in SEEDED),
+)
+"""What the seed writes through, beside what it makes."""
+
+
+@fixture(autouse=True)
+def forgotten_controllers() -> Iterator[None]:
+    """The seed writes the same workspaces in every test (its activities'
+    own files), and each test runs on an event loop of its own, while the
+    process's backend keeps, per workspace, a controller and the task that
+    retires it, both of the loop that made them. Forgotten after each test,
+    as a fresh process would have none."""
+    yield
+    registry = get_backend().registry
+    for held in (registry._controllers, registry._pending, registry._counts, registry._seeding):
+        held.clear()
 
 
 async def _counts(session: TestSession) -> dict[str, int]:
@@ -37,7 +63,7 @@ async def _counts(session: TestSession) -> dict[str, int]:
 
 
 async def test_seeding_twice_is_seeding_once(test_session: TestSession):
-    await create_tables_for_models(test_session, *SEEDED)
+    await create_tables_for_models(test_session, *SEEDED, *FILES)
 
     await populate_for_development()
     once = await _counts(test_session)
@@ -66,7 +92,7 @@ async def test_seeding_twice_is_seeding_once(test_session: TestSession):
 async def test_seeded_activities_can_be_shared_between_students(test_session: TestSession):
     """Sharing a workspace with another student needs a peer-to-peer
     activity, and the seed is where collaboration is first tried out."""
-    await create_tables_for_models(test_session, *SEEDED)
+    await create_tables_for_models(test_session, *SEEDED, *FILES)
     await populate_for_development()
 
     course = (await test_session.exec(select(Course).where(col(Course.name) == "Intro to Programming"))).one()
@@ -83,7 +109,7 @@ async def test_a_seeded_workspace_gets_its_starter_file_on_its_owners_first_open
     the quick start's `main.py` is there."""
     # No room filled in the background, to outlive this test.
     monkeypatch.setattr(starter_files, "warm_later", lambda *_: None)
-    await create_tables_for_models(test_session, *SEEDED, StarterFileMetaData, StarterFilePlacement, *wsfs.TABLES)
+    await create_tables_for_models(test_session, *SEEDED, *FILES)
     await role_tables(test_session)
     await populate_for_development()
     admin = (await test_session.exec(select(User).where(col(User.email) == "admin@example.edu"))).one()

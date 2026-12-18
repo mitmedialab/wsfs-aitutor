@@ -23,5 +23,8 @@ export type WorkspaceConfig = {
      * How the tutor behaves in this activity. A setting left unset here is the course's. How it teaches is in the activity's TUTOR.md file, and the course's.
      */
     tutor?: TutorConfig;
+    starter_files?: Array<string>;
+    layout?: 'full' | 'file_and_chat' | 'chat';
+    layout_file?: (string | null);
 };
 

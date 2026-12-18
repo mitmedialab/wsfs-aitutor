@@ -202,6 +202,34 @@ async def test_offer_only_keeps_the_change_tools_and_says_every_change_is_a_card
     assert briefing.CHANGES["offer"] in _systems(briefed)
 
 
+async def test_the_layout_says_which_files_the_tutor_may_change(test_session: TestSession):
+    """One file beside the chat: only that file, and no new one, even when
+    the model asks for another. The chat alone: none."""
+    here = await _Here.made(test_session)
+    event = await test_session.get(CourseActivity, here.event.id)
+    assert event is not None
+    event.workspace_config = WorkspaceConfig(
+        starter_files=["/activity/main.py"], layout="file_and_chat", layout_file="/activity/main.py"
+    )
+    await test_session.commit()
+
+    briefed = await _briefed(test_session, here)
+    assert "propose_edit" in _names(briefed) and "create_file" not in _names(briefed)
+    assert any("it is the only file you may change" in text and "main.py" in text for text in _systems(briefed))
+    edit = {"path": "main.py", "find": "a", "replace": "b", "why": "c"}
+    assert await briefed.preparers["propose_edit"](edit) == {"input": edit}
+    refused = await briefed.preparers["propose_edit"]({**edit, "path": "other.py"})
+    assert refused["result"]["ok"] is False and "main.py" in refused["result"]["text"]
+
+    event = await test_session.get(CourseActivity, here.event.id)
+    assert event is not None
+    event.workspace_config = WorkspaceConfig(layout="chat")
+    await test_session.commit()
+    briefed = await _briefed(test_session, here)
+    assert not {"propose_edit", "create_file"} & set(_names(briefed))
+    assert "propose_edit" not in briefed.preparers
+
+
 async def test_what_is_open_brings_its_kit_first_and_the_settings_still_hold(test_session: TestSession):
     here = await _Here.made(test_session)
     on_board = await _briefed(test_session, here, board=BoardShown(path="sketch.tldr", summary={"items": []}))
@@ -254,6 +282,40 @@ async def test_the_courses_then_the_activitys_instructions_are_said_last(test_se
     assert course_said.startswith("THE COURSE'S INSTRUCTIONS") and "Answer in haiku." in course_said
     assert activity_said.startswith("THIS ACTIVITY'S INSTRUCTIONS, from its staff (/activity/TUTOR.md)")
     assert "Ask about loops first." in activity_said
+
+
+async def test_the_instructions_are_the_files_the_settings_list_in_order(test_session: TestSession):
+    """The course's list, or the activity's over it: each file there that
+    says anything, in the order listed; one that isn't there is skipped."""
+    here = await _Here.made(test_session)
+    await wsfs.place(
+        workspace=here.course_files,
+        files={"TUTOR.md": "Course tutor.\n", "STYLE.md": "Course style.\n"},
+        user=here.staff.id,
+        warm=False,
+    )
+    activity_files = await filesystems.made(test_session, "activity", activity_id=here.event.id)
+    await wsfs.place(workspace=activity_files, files={"DETAILS.md": "Week details.\n"}, user=here.staff.id, warm=False)
+
+    listed = ["/course/STYLE.md", "/activity/DETAILS.md", "/course/MISSING.md", "/course/TUTOR.md"]
+    await _set(test_session, here, course=TutorConfig(instructions=listed))
+    systems = _systems(await _briefed(test_session, here))
+    said = [text for text in systems if "INSTRUCTIONS, from its staff" in text]
+    assert [text.split("(")[1].split(")")[0] for text in said] == [
+        "/course/STYLE.md",
+        "/activity/DETAILS.md",
+        "/course/TUTOR.md",
+    ]
+    assert "follow them" in said[0] and all("Where they differ" in text for text in said[1:])
+    assert briefing.DEFAULT_TEACHING not in systems
+
+    # The activity's list holds over the course's; with nothing from the
+    # course's files in it, the default says how to teach, first.
+    await _set(test_session, here, activity=TutorConfig(instructions=["/activity/DETAILS.md"]))
+    systems = _systems(await _briefed(test_session, here))
+    said = [text for text in systems if "INSTRUCTIONS, from its staff" in text]
+    assert len(said) == 1 and "Week details." in said[0]
+    assert systems.index(briefing.DEFAULT_TEACHING) < systems.index(said[0])
 
 
 async def test_someone_who_may_not_open_the_courses_files_is_not_taught_by_them(test_session: TestSession):

@@ -382,7 +382,7 @@ async def place_within(
     backend: Backend,
     controller: WorkspaceController,
     user_id: UUID,
-    targets: Mapping[placing.Segments, str],
+    targets: Mapping[placing.Segments, placing.Content],
     prune: bool,
     overwrite: bool,
 ) -> tuple[Placed, list[Emitted]]:
@@ -464,14 +464,18 @@ source files are a few kilobytes, two orders of magnitude under this.
 """
 
 
-def worth_warming_ahead(placement: Placed, files: Mapping[str, str]) -> list[UUID]:
-    """`placement.files`, less those too large to fill rooms for speculatively.
+def worth_warming_ahead(placement: Placed, files: Mapping[str, placing.Content]) -> list[UUID]:
+    """`placement.files`, less those too large to fill rooms for speculatively,
+    and bytes, which have no room.
 
     Sized from the request rather than read back: the caller already said what
     each path holds, and `PlacedEntry.path` is the same normalized spelling
     `place.parsed` keys by, so the two meet exactly.
     """
-    sizes = {placing.joined(path): len(text) for path, text in placing.parsed(files).items()}
+    sizes = {
+        placing.joined(path): len(text) if isinstance(text, str) else WARM_AHEAD_MOST_CHARS + 1
+        for path, text in placing.parsed(files).items()
+    }
     changed_files = set(placement.files)
     return [
         entry.entry
@@ -763,7 +767,7 @@ async def clone(
 async def place(
     *,
     workspace: UUID,
-    files: Mapping[str, str],
+    files: Mapping[str, placing.Content],
     user: UUID,
     prune: bool = False,
     overwrite: bool = True,
@@ -786,9 +790,10 @@ async def place(
     a thing a host may mean and a browser may not -- so they are reachable
     only by calling this, and never by asking for them in a body.
 
-    `files` maps a `/`-separated path to the text it should hold.
-    Folders along the way are created as needed and reused when they are
-    already there.
+    `files` maps a `/`-separated path to the text it should hold, or to
+    bytes already in the blob store (`BinaryBody`, by hash: a copy of
+    another file's). Folders along the way are created as needed and reused
+    when they are already there.
 
     DECLARATIVE, and therefore worth calling twice: a path already holding
     exactly that text is left completely alone -- no transaction, no

@@ -66,13 +66,21 @@ async def lifespan(app: FastAPI):
         from dev import populate_for_development
 
         await populate_for_development()
-    # Catch up on any write to a file the app acts on that committed while
-    # nothing was watching (wsfs/watch.py). In the background: a check of a
-    # file that hasn't moved on is two reads, but there is one per course
-    # and activity.
-    reconciling = asyncio.create_task(get_backend().watcher.reconcile())
+    # Move any activity's old starter files into its files
+    # (routes/settings_files.py), then catch up on any write to a file the
+    # app acts on that committed while nothing was watching (wsfs/watch.py).
+    # In the background: a check of a file that hasn't moved on is two
+    # reads, but there is one per course and activity.
+    reconciling = asyncio.create_task(_at_start())
     yield
     _ = reconciling.cancel()
+
+
+async def _at_start() -> None:
+    from routes import settings_files
+
+    await settings_files.moved_at_start()
+    await get_backend().watcher.reconcile()
 
 
 app = FastAPI(lifespan=lifespan)

@@ -1,6 +1,8 @@
 """Copying an activity: what the copy takes with it, where it may go, and
 what is refused."""
 
+import json
+
 from conftest import TestSession, TestClient, TestAdminHeader, TestCourse
 from database.models.course import Course
 from database.models.course_activity import (
@@ -9,12 +11,16 @@ from database.models.course_activity import (
     ActivitySlug,
     WorkspaceConfig,
 )
-from database.models.file_system import StarterFile, StarterFileMetaData
+from database.models.file_system import GivenStarterFile, StarterFile, StarterFileMetaData, StarterFilePlacement
+from database.models.workspace import Workspace
 from database.models.relationships import ActivityAssociation
 from database.sqlmodel_utils.management import create_tables_for_models
+from routes import filesystems
 from routes.admin.activity import CloneActivity
-from routes.admin.file_system import get_existing
 from utils.base58 import encode_uuid, decode_uuid
+from wsfs import models as wsfs
+from wsfs import place as placing
+from wsfs.backend import get_backend
 
 from sqlmodel import select
 
@@ -36,12 +42,17 @@ async def tables(session: TestSession):
         ActivityAssociation,
         StarterFile,
         StarterFileMetaData,
+        StarterFilePlacement,
+        GivenStarterFile,
+        Workspace,
+        *wsfs.TABLES,
     )
 
 
 async def source_event(session: TestSession, course: Course) -> CourseActivity:
     """An activity with everything a clone could carry: settings, starter
-    files (one with metadata), a slug, an access block and an association."""
+    files from before they were files (one with metadata, which is not
+    carried), a slug, an access block and an association."""
     event = await CourseActivity(
         name=unique_name("Week 3"),
         course_id=course.id,
@@ -81,11 +92,24 @@ async def clone(
     )
 
 
-async def starter_files(session: TestSession, activity_id: str):
-    return {
-        file.path: (file.content, metadata.content if metadata else None)
-        for file, metadata in await get_existing(activity_id, session)
-    }
+async def files_of(session: TestSession, activity_id: str) -> dict[str, str | None]:
+    """Every live path in the activity's own files, with its text; None
+    for a folder."""
+    workspace = await filesystems.find(session, "activity", activity_id=decode_uuid(activity_id))
+    assert workspace is not None
+    backend = get_backend()
+    files: dict[str, str | None] = {}
+    async with backend.database.session() as reading:
+        nodes = await backend.schema.tree.nodes(reading, workspace)
+        for path, node in placing.held_paths(nodes).items():
+            files[placing.joined(path)] = (
+                None if node.is_folder else await placing.text_of(backend.schema, reading, node)
+            )
+    return files
+
+
+def starter_files(files: dict[str, str | None]) -> dict[str, str | None]:
+    return {path: text for path, text in files.items() if path != "settings.json"}
 
 
 async def test_clone_copies_settings_and_starter_files(
@@ -120,15 +144,22 @@ async def test_clone_copies_settings_and_starter_files(
     assert copy.course_id == test_course.id
     assert copy.chat_endpoint == "tutor"
     assert copy.peer_to_peer is True
-    assert copy.workspace_config == WorkspaceConfig(tutor_enabled=False)
+    assert copy.workspace_config is not None
+    assert sorted(copy.workspace_config.starter_files) == ["/activity/main.py", "/activity/notes/readme.md"]
+    assert copy.workspace_config.model_copy(update={"starter_files": []}) == WorkspaceConfig(tutor_enabled=False)
     assert copy.released_at == datetime(2027, 1, 11, 9, tzinfo=timezone.utc)
 
     expected = {
-        "main.py": ('print("hello")\n', '{"pinned": true}'),
-        "notes/readme.md": ("# Week 3\n", None),
+        "main.py": 'print("hello")\n',
+        "notes": None,
+        "notes/readme.md": "# Week 3\n",
     }
-    assert await starter_files(test_session, data.id) == expected
-    assert await starter_files(test_session, source_id) == expected
+    copied = await files_of(test_session, data.id)
+    assert starter_files(copied) == expected
+    assert starter_files(await files_of(test_session, source_id)) == expected
+    settings = json.loads(copied["settings.json"] or "")
+    assert (settings["name"], settings["slug"], settings["release"]) == (name, data.slug, "2027-01-11T09:00")
+    assert settings["tutor"]["answers"] is False
 
     slug = (
         await test_session.exec(
@@ -183,7 +214,7 @@ async def test_clone_into_another_course(
     ).one()
     assert copy.course_id == other.id
     assert copy.name == source.name
-    assert len(await starter_files(test_session, data.id)) == 2
+    assert set(starter_files(await files_of(test_session, data.id))) == {"main.py", "notes", "notes/readme.md"}
 
 
 async def test_clone_refuses_what_it_cannot_do(

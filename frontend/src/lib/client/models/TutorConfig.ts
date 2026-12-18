@@ -39,5 +39,9 @@ export type TutorConfig = {
      * Which thinking levels students may choose between, of those the model has. None ticked: not set here (every level the model has, by default).
      */
     thinking?: Array<'off' | 'low' | 'medium' | 'high'>;
+    /**
+     * The files that say how the tutor teaches, read in this order: paths in the course's files (/course/...) or the activity's (/activity/...). A file that isn't there yet is skipped. Not set: the course's list, or else /course/TUTOR.md then /activity/TUTOR.md.
+     */
+    instructions?: (Array<string> | null);
 };
 

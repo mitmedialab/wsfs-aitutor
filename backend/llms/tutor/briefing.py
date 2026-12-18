@@ -8,18 +8,18 @@ answered by the same tutor, briefed here in the same order:
   2. its KITS (`kit.py`): the open board's or document's, the workspace's,
      its own Python's when it runs code, and the folders';
   3. what it may do to the student's work (`CHANGES`);
-  4. HOW TO TEACH: the course's instructions (`/course/TUTOR.md`), or
-     `DEFAULT_TEACHING` where the course has written none, then the
-     activity's (`/activity/TUTOR.md`), if it has one -- the narrower read
-     last;
+  4. HOW TO TEACH: the files the settings list, in order (by default
+     `/course/TUTOR.md` then `/activity/TUTOR.md`), with `DEFAULT_TEACHING`
+     standing in for the course's part where nothing from `/course/` says
+     anything;
   5. where the question is asked, when that is not somebody's work, and who
      is asking, when that is course staff.
 
 WHAT IS ON THE SCREEN DECIDES ONLY WHICH KITS. How the tutor behaves -- how
 it teaches, what it may change, whether it keeps notes or runs code, which
 model answers -- is the course's and the activity's to set
-(`routes/tutor_settings.py` for the switches, `TUTOR.md` for the prose), and
-never the editor's.
+(`routes/tutor_settings.py` for the switches, the instruction files for the
+prose), and never the editor's.
 
 THE SAME FOR EVERY QUESTION IN AN ACTIVITY: everything said before the
 conversation depends only on the activity, its settings, what kind of thing
@@ -27,11 +27,12 @@ is open and who is asking, so a provider can serve it from its cache. What
 changes from one question to the next -- the board, the document, the
 listing of the folders -- goes with the question.
 
-`TUTOR.md` IS READ AS THE ASKER COULD READ IT. The instructions are files
-in the course's and the activity's folders, which every student in the
-course may open -- so staff should write nothing there they would not have a
+THE INSTRUCTIONS ARE READ AS THE ASKER COULD READ THEM. They are files in
+the course's and the activity's folders, which every student in the course
+may open -- so staff should write nothing there they would not have a
 student read -- and which a guest, come by a guest link, may not. A guest's
-tutor is taught by neither; it teaches by `DEFAULT_TEACHING`.
+tutor would be taught by none of them, and by `DEFAULT_TEACHING`; it doesn't
+answer a guest at all (`tutor_settings.answers`).
 """
 
 from __future__ import annotations
@@ -99,12 +100,8 @@ they can apply it.\
 """What the tutor is told it may do to the student's work, by
 `TutorSettings.changes`."""
 
-INSTRUCTIONS_FILE = "TUTOR.md"
-"""The file in the course's and the activity's own files that says how the
-tutor teaches there."""
-
 MOST_INSTRUCTIONS = 20_000
-"""The most of one `TUTOR.md` the tutor is told: a few pages. Past it, the
+"""The most of one instruction file the tutor is told: a few pages. Past it, the
 rest is cut, and the tutor is told so."""
 
 STAFF_ASKING = """\
@@ -124,20 +121,28 @@ def _framed(heading: str, text: str) -> str:
     return f"{heading}\n\n{body}"
 
 
-async def instructions(
-    backend: Backend, here: Workspace, settings: TutorSettings, staff_asking: bool, asker: UUID
-) -> list[str]:
-    """How to teach, for a question asked in `here`: the course's
-    instructions or the default, the activity's, where the question is
-    asked, and who is asking, in that order. See the module's docstring.
+@dataclass(frozen=True)
+class Taught:
+    """One part of how the tutor is told to teach."""
 
-    ONLY WHAT THE ASKER COULD READ. The course's and the activity's
-    instructions are files in their folders: an asker who may not open those
-    (a guest, by a guest link) is not taught by them either, and gets the default -- the same answer
-    their tutor gave before the server read any of this, and the same line
-    the folders draw (`mounts.mounts_for`). A tutor told something can be
-    talked into repeating it."""
-    said: list[str] = []
+    path: str | None
+    """The file it is, as the settings name it; None for `DEFAULT_TEACHING`."""
+    text: str
+    """What the tutor is told, heading and all."""
+
+
+async def teaching(
+    backend: Backend,
+    paths: Sequence[str],
+    course_id: UUID | None,
+    activity_id: UUID | None,
+    asker: UUID,
+) -> list[Taught]:
+    """How to teach, as the tutor is told it: each of `paths` (in the
+    course's files, `/course/...`, or the activity's, `/activity/...`) that
+    is there, says anything, and that `asker` may read, in order; first,
+    `DEFAULT_TEACHING`, when nothing from `/course/` is among them. What the
+    admin page previews, too (`routes/admin/activity.preview_instructions`)."""
     async with backend.database.session() as session:
 
         async def readable(kind: WorkspaceKind, **scope: UUID) -> bool:
@@ -145,38 +150,61 @@ async def instructions(
             return await filesystems.access_to(session, asker, probe) is not None
 
         course_files = (
-            await filesystems.find(session, "course", course_id=settings.course_id)
-            if settings.course_id is not None and await readable("course", course_id=settings.course_id)
+            await filesystems.find(session, "course", course_id=course_id)
+            if course_id is not None and await readable("course", course_id=course_id)
             else None
         )
         activity_files = (
-            await filesystems.find(session, "activity", activity_id=settings.activity_id)
-            if settings.activity_id is not None
-            and await readable("activity", activity_id=settings.activity_id)
+            await filesystems.find(session, "activity", activity_id=activity_id)
+            if activity_id is not None and await readable("activity", activity_id=activity_id)
             else None
         )
-    course_text = await workspace.text_at(backend, course_files, INSTRUCTIONS_FILE) if course_files else None
-    if course_text and course_text.strip():
-        said.append(
-            _framed(
-                f"THE COURSE'S INSTRUCTIONS, from its staff (/course/{INSTRUCTIONS_FILE}). They say how "
-                "to teach here: follow them.",
-                course_text,
-            )
+    roots = {"/course/": course_files, "/activity/": activity_files}
+    read: list[tuple[str, str]] = []
+    for path in paths:
+        root = next((root for root in roots if path.startswith(root)), None)
+        files = None if root is None else roots[root]
+        if root is None or files is None:
+            continue
+        text = await workspace.text_at(backend, files, path[len(root) :])
+        if text and text.strip():
+            read.append((path, text))
+    taught: list[Taught] = []
+    # The course's part says how to teach; with none of it, the default does.
+    if not any(path.startswith("/course/") for path, _ in read):
+        taught.append(Taught(path=None, text=DEFAULT_TEACHING))
+    for index, (path, text) in enumerate(read):
+        whose = "THE COURSE'S INSTRUCTIONS" if path.startswith("/course/") else "THIS ACTIVITY'S INSTRUCTIONS"
+        heading = f"{whose}, from its staff ({path}). " + (
+            "They say how to teach here: follow them."
+            if index == 0
+            else "Where they differ from what is above, follow these."
         )
-    else:
-        said.append(DEFAULT_TEACHING)
-    activity_text = (
-        await workspace.text_at(backend, activity_files, INSTRUCTIONS_FILE) if activity_files else None
-    )
-    if activity_text and activity_text.strip():
-        said.append(
-            _framed(
-                f"THIS ACTIVITY'S INSTRUCTIONS, from its staff (/activity/{INSTRUCTIONS_FILE}). Where "
-                "they differ from what is above, follow these.",
-                activity_text,
-            )
-        )
+        taught.append(Taught(path=path, text=_framed(heading, text)))
+    return taught
+
+
+async def instructions(
+    backend: Backend, here: Workspace, settings: TutorSettings, staff_asking: bool, asker: UUID
+) -> list[str]:
+    """How to teach, for a question asked in `here`: each file the
+    settings list (`TutorSettings.instructions`: the activity's list, the
+    course's, or `/course/TUTOR.md` then `/activity/TUTOR.md`) that says
+    anything, in order, then where the question is asked and who is asking.
+    A file that isn't there, or says nothing, is skipped. When nothing from
+    `/course/` says anything, `DEFAULT_TEACHING` comes first, in its place.
+    See the module's docstring.
+
+    ONLY WHAT THE ASKER COULD READ. The course's and the activity's
+    instructions are files in their folders: an asker who may not open those
+    (a guest, by a guest link) is not taught by them either, and gets the default -- the same answer
+    their tutor gave before the server read any of this, and the same line
+    the folders draw (`mounts.mounts_for`). A tutor told something can be
+    talked into repeating it."""
+    said = [
+        part.text
+        for part in await teaching(backend, settings.instructions, settings.course_id, settings.activity_id, asker)
+    ]
     if here.kind != "work":
         said.append(f"WHERE THIS QUESTION IS ASKED: {filesystems.ABOUT[here.kind]}")
     if staff_asking:
@@ -232,13 +260,17 @@ async def briefing_for(
     )
     writer = mounts.FolderWriter(view=view, mounts=folders, asker=asker)
 
-    may_change = settings.changes != "never"
+    # The layout says what the student sees: in `chat`, none of their files,
+    # so nothing the tutor proposes there could be seen to be applied; in
+    # `file_and_chat`, one, and only it may change.
+    may_change = settings.changes != "never" and settings.layout != "chat"
+    only = settings.layout_file if settings.layout == "file_and_chat" else None
     kits: list[Kit] = []
     if request.board is not None:
         kits.append(board.kit(may_change))
     elif request.document is not None:
         kits.append(document.kit(may_change))
-    kits.append(workspace.kit(may_change))
+    kits.append(workspace.kit(may_change, only))
     if settings.runs_code:
         kits.append(scratch.KIT)
     if folders:
@@ -251,6 +283,8 @@ async def briefing_for(
         available["show_graph"] = board.shown_graph
     server = {name: carried for name, carried in available.items() if name in offered}
     preparers: dict[str, tutoring.Preparer] = {"run_file": writer.prepare_run} if "run_file" in offered else {}
+    if only is not None and "propose_edit" in offered:
+        preparers["propose_edit"] = workspace.only_edits(only)
 
     systems = [
         *(one.system for one in kits),

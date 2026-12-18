@@ -145,6 +145,29 @@ class TutorConfig(BaseModel):
     the model lacks is left out when the settings are resolved, and if none
     is left, every level it has is offered."""
 
+    instructions: Annotated[
+        Optional[list[str]],
+        WithJsonSchema(
+            {
+                "title": "Instructions",
+                "description": (
+                    "The files that say how the tutor teaches, read in this order: paths in the "
+                    "course's files (/course/...) or the activity's (/activity/...). A file that "
+                    "isn't there yet is skipped. Not set: the course's list, or else "
+                    "/course/TUTOR.md then /activity/TUTOR.md."
+                ),
+                "anyOf": [
+                    {"type": "array", "items": {"type": "string"}},
+                    {"type": "null"},
+                ],
+                "default": None,
+            }
+        ),
+    ] = None
+    """The paths of the files the tutor is taught by, in order (`briefing.
+    instructions`); None is not set. Checked when a settings file is saved
+    (`routes/settings_files.py`)."""
+
     @field_validator("thinking")
     @classmethod
     def _least_first(cls, levels: list[ThinkingLevel]) -> list[ThinkingLevel]:

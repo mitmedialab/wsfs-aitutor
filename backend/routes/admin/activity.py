@@ -12,11 +12,18 @@ instant (`utils.time.wall_clock_to_instant`, which also says what happens
 to a time the clocks skip or repeat). The browser does no time-zone
 arithmetic. An unknown zone, or a time that isn't one, is a 422 that says
 what was wrong. Answers carry the stored release as `routes.activity.Release`.
+
+SETTINGS ARE A FILE. What these routes set of an activity's settings (its
+name, release, slug, peer-to-peer, guest links, starter files, layout,
+tutor) they set by writing its `/activity/settings.json`
+(`routes.settings_files.edit`), which takes effect before they answer. A
+change the file would refuse (a name another activity in the course has, a
+link name another activity has) is a 422 whose detail is the problems,
+each at its JSON pointer in the file.
 """
 
 from database.models.course import Course, with_models
 from database.models.course_enrollment import COURSE_ROLES
-from database.models.file_system import StarterFile, StarterFileMetaData
 from database.models.user import User
 from database.models.course_activity import (
     CourseActivity,
@@ -28,7 +35,6 @@ from database.models.course_activity import (
 from database.models.relationships import ActivityAssociation
 from database.sqlmodel_utils.locks import one_at_a_time
 from routes.admin.auth import admin_prefix
-from routes.admin.file_system import get_existing
 from routes.activity import (
     ActivityEntry,
     Release,
@@ -37,12 +43,16 @@ from routes.activity import (
     release_of,
 )
 from llms.tutor.deployed import TUTOR
-from routes import roles
-from routes.tutor_settings import require_offered
+from routes import filesystems, roles, settings_files
+from routes.tutor_settings import require_offered, tutor_settings
+from llms.tutor.briefing import teaching
+from database.models.workspace import Workspace
+from uuid import UUID
 from routes.dependencies import DBSessionDependency, CourseAdminIDDependency
-from routes.workspace import guest_links
 from utils.base58 import encode_uuid, decode_uuid
 from utils.time import now, wall_clock_to_instant, zone_named
+from wsfs.backend import get_backend
+from wsfs.main import clone, place
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -51,7 +61,7 @@ from slugify import slugify
 
 
 from datetime import datetime
-from typing import Any, Dict, Literal, List
+from typing import Any, Literal, List
 
 router = APIRouter(prefix=admin_prefix)
 
@@ -197,6 +207,7 @@ async def create_activity(
     ).create(db)
 
     slug = await assign_slug(db, activity)
+    await settings_files.ensure("activity", activity.id, user_id)
 
     return CreateActivity.Response(
         id=encode_uuid(activity.id), slug=slug, **release_of(activity)
@@ -222,6 +233,7 @@ class CloneActivity:
         id: str
         slug: str
         starter_files: int
+        """How many starter files (or folders) the copy's settings name."""
 
 
 @router.post("/activity/clone", operation_id="activity.clone")
@@ -230,10 +242,11 @@ async def clone_activity(
     db: DBSessionDependency,
     user_id: CourseAdminIDDependency,
 ) -> CloneActivity.Response:
-    """A new activity with the original's settings and starter files (with
-    their metadata), a release of its own, and a slug of its own. Workspaces,
-    access blocks and associations stay with the original: they belong to
-    the people and the activities of its own run.
+    """A new activity with a copy of the original's files (`/activity`,
+    starter files and instructions included), the original's settings as
+    they are in effect, and a name, release and slug of its own. Students'
+    work, access blocks and associations stay with the original: they belong
+    to the people and the activities of its own run.
 
     Course staff may copy an activity of a course they staff into a course
     they staff (the same one, or another); a platform admin, any into any."""
@@ -242,6 +255,10 @@ async def clone_activity(
         raise HTTPException(status_code=422, detail="The copy needs a name")
 
     await roles.require_activity(db, user_id, decode_uuid(request.activity_id))
+    # Its files hold its settings, and any old starter files, before they
+    # are copied.
+    source_files = await settings_files.ensure("activity", decode_uuid(request.activity_id), user_id)
+    db.expire_all()
     source = (
         await CourseActivity.Get(
             db, lambda cls: cls.id == decode_uuid(request.activity_id)
@@ -276,7 +293,6 @@ async def clone_activity(
             status_code=409, detail="That course already has an activity of that name"
         )
 
-    files = await get_existing(request.activity_id, db)
     config = (
         None
         if source.workspace_config is None
@@ -293,19 +309,25 @@ async def clone_activity(
         time_zone=time_zone,
     ).create(db)
 
-    for file, metadata in files:
-        new_file = await StarterFile(
-            activity_id=copy.id, path=file.path, content=file.content
-        ).create(db)
-        if metadata is not None:
-            await StarterFileMetaData(
-                starter_file_id=new_file.id, content=metadata.content
-            ).create(db)
-
     slug = await assign_slug(db, copy)
+    copy_files = await filesystems.made(db, "activity", activity_id=copy.id)
+    await clone(source=source_files, target=copy_files, user=user_id, warm=False)
+    # The copied settings file names the original; the copy's says what its
+    # row holds now: the original's settings in effect, its own name,
+    # release and slug.
+    await place(
+        workspace=copy_files,
+        files={settings_files.SETTINGS: settings_files.text_of(await settings_files.activity_settings_now(db, copy))},
+        user=user_id,
+        warm=False,
+    )
+    await get_backend().watcher.check(copy_files)
 
     return CloneActivity.Response(
-        id=encode_uuid(copy.id), slug=slug, starter_files=len(files), **release_of(copy)
+        id=encode_uuid(copy.id),
+        slug=slug,
+        starter_files=len(config.starter_files) if config is not None else 0,
+        **release_of(copy),
     )
 
 
@@ -421,48 +443,98 @@ async def set_workspace_config(
     db_session: DBSessionDependency,
     user_id: CourseAdminIDDependency,
 ) -> WorkspaceConfig:
-    """Replace an activity's settings, and answer them as stored. 404 if
-    there is no such activity; 500 if what reads back is not what was sent.
+    """Replace an activity's workspace settings, by writing them into its
+    settings file, and answer them as stored. 404 if there is no such
+    activity; 422 for a model the server doesn't offer, or a change the
+    file refuses (see the top of this module).
 
     Turning `guest_links` off revokes every guest link in the activity, in
-    the same transaction, so turning it on again later brings none of them
-    back (`routes/workspace/guest_links.revoke_in_activity`)."""
+    the same transaction as the rest, so turning it on again later brings
+    none of them back (`routes/workspace/guest_links.revoke_in_activity`)."""
     activity_id = decode_uuid(request.activity_id)
     await roles.require_activity(db_session, user_id, activity_id)
     require_offered(request.config.tutor)
-    result = (
-        await db_session.exec(
-            select(CourseActivity).where(CourseActivity.id == activity_id)
-        )
-    ).one_or_none()
-    if not result:
-        raise HTTPException(status_code=404, detail="Activity not found")
+    config = request.config
 
-    guest_links_before = (
-        result.workspace_config is not None and result.workspace_config.guest_links
+    def change(data: dict[str, Any]) -> None:
+        data["guest_links"] = config.guest_links
+        data["starter_files"] = list(config.starter_files)
+        data["layout"] = config.layout
+        data["layout_file"] = config.layout_file
+        data["tutor"] = {
+            "answers": config.tutor_enabled,
+            **config.tutor.model_dump(mode="json", exclude_defaults=True),
+        }
+
+    await settings_files.edit("activity", activity_id, user_id, change)
+    db_session.expire_all()
+    stored = await CourseActivity.Get_Config(db_session, activity_id)
+    return WorkspaceConfig(**stored.model_dump()) if stored is not None else WorkspaceConfig()
+
+
+class PreviewInstructions:
+    class Request(BaseModel):
+        activity_id: str | None = None
+        """An activity's encoded id: its course's files and its own are read."""
+        course_id: str | None = None
+        """Or a course's: its own files only."""
+        instructions: list[str] | None = None
+        """The list to preview, as a settings file would say it (the editor's
+        draft, say); left out, the list in effect."""
+
+    class Response(BaseModel):
+        class Taught(BaseModel):
+            path: str | None
+            """The file, as the list names it; null for the default the
+            tutor is taught by when nothing from the course's files is."""
+            text: str
+            """What the tutor is told, heading and all."""
+
+        parts: list[Taught]
+        characters: int
+        """How long it all is, as the tutor is told it."""
+        skipped: list[str]
+        """What the list names that the tutor is not told: a file that isn't
+        there or says nothing, or a path outside /course/ and /activity/."""
+
+
+@router.post("/tutor/instructions/preview", operation_id="tutor.instructions.preview")
+async def preview_instructions(
+    request: PreviewInstructions.Request,
+    db: DBSessionDependency,
+    user_id: CourseAdminIDDependency,
+) -> PreviewInstructions.Response:
+    """How the tutor is told to teach in an activity (or across a course,
+    where no activity says otherwise): what `llms/tutor/briefing.teaching`
+    makes of the list, for the settings editor to show beside it. 422 unless
+    exactly one of `activity_id` and `course_id` is given; 404 for an
+    activity there isn't."""
+    if (request.activity_id is None) == (request.course_id is None):
+        raise HTTPException(status_code=422, detail="An activity or a course, one of the two.")
+    activity_id: UUID | None = None
+    if request.activity_id is not None:
+        activity_id = decode_uuid(request.activity_id)
+        await roles.require_activity(db, user_id, activity_id)
+        activity = await db.get(CourseActivity, activity_id)
+        if activity is None:
+            raise HTTPException(status_code=404, detail="Activity not found")
+        course_id = activity.course_id
+        probe = Workspace(kind="activity", name="", activity_id=activity_id)
+    else:
+        assert request.course_id is not None
+        course_id = decode_uuid(request.course_id)
+        await roles.require_course(db, user_id, course_id)
+        probe = Workspace(kind="course", name="", course_id=course_id)
+    paths = request.instructions
+    if paths is None:
+        paths = list((await tutor_settings(db, probe)).instructions)
+    taught = await teaching(get_backend(), paths, course_id, activity_id, user_id)
+    told = {part.path for part in taught}
+    return PreviewInstructions.Response(
+        parts=[PreviewInstructions.Response.Taught(path=part.path, text=part.text) for part in taught],
+        characters=sum(len(part.text) for part in taught),
+        skipped=[path for path in paths if path not in told],
     )
-    result.workspace_config = request.config
-    if guest_links_before and not request.config.guest_links:
-        await guest_links.revoke_in_activity(db_session, activity_id)
-    await db_session.commit()
-
-    event_row = (
-        await db_session.exec(
-            select(CourseActivity).where(CourseActivity.id == activity_id)
-        )
-    ).one()
-
-    if event_row.workspace_config is None:
-        raise HTTPException(
-            status_code=500, detail="Failed to update workspace config (None)"
-        )
-
-    if event_row.workspace_config != request.config:
-        raise HTTPException(
-            status_code=500, detail="Failed to update workspace config (mismatch)"
-        )
-
-    return event_row.workspace_config
 
 
 class ActivityBlock:
@@ -594,26 +666,25 @@ async def update_activity(
     db_session: DBSessionDependency,
     user_id: CourseAdminIDDependency,
 ) -> ActivityDetails:
-    """Replace an activity's name, peer-to-peer setting and release, and
-    answer them as stored. Its slug stays. 404 if there is no such activity;
-    422 for a release that can't be read."""
+    """Replace an activity's name, peer-to-peer setting and release, by
+    writing them into its settings file, and answer them as stored. Its slug
+    stays. 404 if there is no such activity; 422 for a release that can't be
+    read, or a name another activity in the course has."""
     activity_id = decode_uuid(request.activity_id)
     await roles.require_activity(db_session, user_id, activity_id)
-    released_at, time_zone = release_from(request.release_local, request.time_zone)
+    _, time_zone = release_from(request.release_local, request.time_zone)
 
-    activity = (
-        await CourseActivity.Get(db_session, lambda cls: cls.id == activity_id)
-    ).one_or_none()
+    def change(data: dict[str, Any]) -> None:
+        data["name"] = request.name
+        data["peer_to_peer"] = request.peer2peer
+        data["release"] = request.release_local
+        data["time_zone"] = time_zone
 
+    await settings_files.edit("activity", activity_id, user_id, change)
+    db_session.expire_all()
+    activity = await db_session.get(CourseActivity, activity_id)
     if not activity:
         raise HTTPException(status_code=404, detail="Activity not found")
-
-    activity.name = request.name
-    activity.peer_to_peer = request.peer2peer
-    activity.released_at = released_at
-    activity.time_zone = time_zone
-    await db_session.commit()
-    await db_session.refresh(activity)
     return details_of(activity)
 
 
@@ -635,20 +706,21 @@ async def set_activity_release(
     user_id: CourseAdminIDDependency,
 ) -> Release:
     """Set when an activity opens to students, and nothing else about it,
-    and answer it as stored. 404 if there is no such activity; 422 for a
-    release that can't be read."""
+    by writing it into its settings file, and answer it as stored. 404 if
+    there is no such activity; 422 for a release that can't be read."""
     activity_id = decode_uuid(request.activity_id)
     await roles.require_activity(db_session, user_id, activity_id)
-    released_at, time_zone = release_from(request.release_local, request.time_zone)
-    activity = (
-        await CourseActivity.Get(db_session, lambda cls: cls.id == activity_id)
-    ).one_or_none()
+    _, time_zone = release_from(request.release_local, request.time_zone)
+
+    def change(data: dict[str, Any]) -> None:
+        data["release"] = request.release_local
+        data["time_zone"] = time_zone
+
+    await settings_files.edit("activity", activity_id, user_id, change)
+    db_session.expire_all()
+    activity = await db_session.get(CourseActivity, activity_id)
     if not activity:
         raise HTTPException(status_code=404, detail="Activity not found")
-    activity.released_at = released_at
-    activity.time_zone = time_zone
-    await db_session.commit()
-    await db_session.refresh(activity)
     return Release(**release_of(activity))
 
 
@@ -744,10 +816,12 @@ async def set_activity_slug(
     db_session: DBSessionDependency,
     user_id: CourseAdminIDDependency,
 ):
-    """Give an activity this slug, replacing any it had. Links made with the
-    old slug stop working. 400 if any activity already has it, this one
-    included. Answers `{"status": "ok"}`."""
-    await roles.require_activity(db_session, user_id, decode_uuid(activity_id))
+    """Give an activity this slug, replacing any it had, by writing it into
+    its settings file. Links made with the old slug stop working. 400 if any
+    activity already has it, this one included; 422 for one that isn't
+    lowercase letters, digits and dashes. Answers `{"status": "ok"}`."""
+    event_id = decode_uuid(activity_id)
+    await roles.require_activity(db_session, user_id, event_id)
     same_slug = (
         await ActivitySlug.Get(db_session, lambda cls: cls.slug == slug)
     ).one_or_none()
@@ -755,18 +829,8 @@ async def set_activity_slug(
     if same_slug is not None:
         raise HTTPException(status_code=400, detail="Slug is already taken")
 
-    event_id = decode_uuid(activity_id)
+    def change(data: dict[str, Any]) -> None:
+        data["slug"] = slug
 
-    existing = (
-        await ActivitySlug.Get(
-            db_session, lambda cls: cls.activity_id == event_id
-        )
-    ).one_or_none()
-
-    if existing is None:
-        await ActivitySlug(activity_id=event_id, slug=slug).create(db_session)
-    else:
-        existing.slug = slug
-        await db_session.commit()
-
+    await settings_files.edit("activity", event_id, user_id, change)
     return {"status": "ok"}

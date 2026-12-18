@@ -83,6 +83,8 @@ export type { routes__admin__activity__CloneActivity__Request } from './models/r
 export type { routes__admin__activity__CloneActivity__Response } from './models/routes__admin__activity__CloneActivity__Response';
 export type { routes__admin__activity__CreateActivity__Request } from './models/routes__admin__activity__CreateActivity__Request';
 export type { routes__admin__activity__CreateActivity__Response } from './models/routes__admin__activity__CreateActivity__Response';
+export type { routes__admin__activity__PreviewInstructions__Request } from './models/routes__admin__activity__PreviewInstructions__Request';
+export type { routes__admin__activity__PreviewInstructions__Response } from './models/routes__admin__activity__PreviewInstructions__Response';
 export type { routes__admin__activity__SetRelease__Request } from './models/routes__admin__activity__SetRelease__Request';
 export type { routes__admin__activity__UpdateActivity__Request } from './models/routes__admin__activity__UpdateActivity__Request';
 export type { routes__admin__auth__AdminCheck__Response } from './models/routes__admin__auth__AdminCheck__Response';
@@ -124,6 +126,7 @@ export type { StarterFile } from './models/StarterFile';
 export type { Stranded } from './models/Stranded';
 export type { StrandedDrafts } from './models/StrandedDrafts';
 export type { StreamEvent } from './models/StreamEvent';
+export type { Taught } from './models/Taught';
 export type { TextBody } from './models/TextBody';
 export type { ToolAnswer } from './models/ToolAnswer';
 export type { Transcript } from './models/Transcript';

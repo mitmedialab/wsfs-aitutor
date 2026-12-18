@@ -39,14 +39,19 @@ reaches the browser (`_converse` in `tutor.py`).
 
 ## How a course sets its tutor up
 
-**How it teaches is prose, in files.** Staff write `/course/TUTOR.md` in the
-course's files and `/activity/TUTOR.md` in an activity's, in the app like any
-other file (the Files menu, "Course files" and "Activity files"). The tutor
-reads the course's, then the activity's, and follows the activity's where
-they differ. A course with no `TUTOR.md` gets `DEFAULT_TEACHING`: hint first,
-point at what is off, do not hand over the solution, be brief. An activity
-with no `TUTOR.md` adds nothing to the course's. Each file is cut at 20,000
-characters (`MOST_INSTRUCTIONS`), and the tutor is told so.
+**How it teaches is prose, in files.** Staff write it in the course's files
+and the activity's, in the app like any other file, and the settings list
+which files, in order (`instructions` in `/course/settings.json`, and in
+`/activity/settings.json`, whose list replaces the course's). With no list,
+it is `/course/TUTOR.md` then `/activity/TUTOR.md`. The tutor is told each
+file there is, in the order listed, and follows the later where they differ
+(`teaching` in `llms/tutor/briefing.py`). A path that isn't there yet is
+skipped, and the settings editor notes it. When nothing from `/course/` is
+told, `DEFAULT_TEACHING` comes first: hint first, point at what is off, do
+not hand over the solution, be brief. Each file is cut at 20,000 characters
+(`MOST_INSTRUCTIONS`), and the tutor is told so. The admin page previews
+what the tutor is told, and how long it is (`POST
+/admin/tutor/instructions/preview`), for the list in effect or a draft.
 
 Students may open both folders, so staff should write nothing in them they
 would not have a student read.
@@ -62,8 +67,9 @@ default: it reads `TUTOR.md` only as the asker could, and a guest cannot open
 either folder.)
 
 **What it may do is a handful of switches** (`TutorConfig`,
-`backend/database/models/course.py`), set for a course in the admin page's
-"Course tutor settings" and for an activity in its "Workspace settings". An
+`backend/database/models/course.py`), set for a course under `tutor` in
+`/course/settings.json` and for an activity under `tutor` in
+`/activity/settings.json` (see [FILESYSTEMS.md](FILESYSTEMS.md#settingsjson)). An
 activity's setting holds over its course's, and a course's over the default.
 "Not set" falls through (`routes/tutor_settings.py`):
 
@@ -75,9 +81,17 @@ activity's setting holds over its course's, and a course's over the default.
 | Model | the server's | which model answers. A student cannot name another (`?model=` is refused, 403); staff and platform admins may, to try one |
 | Thinking levels offered | every level the model has | which levels the student's slider offers, of those the model has |
 
-`enabled` (whether the tutor answers at all) stays the activity's
-`tutor_enabled`. The workspace's load answers with what was resolved
-(`model`, `thinking`, `tutor_changes`, `tutor_notes`), and the browser draws
+`enabled` (whether the tutor answers at all) is the activity's
+`tutor.answers`, stored as `tutor_enabled`.
+
+**The layout limits what it may change.** An activity's `layout` says what
+the student sees. In `file_and_chat`, one starter file beside the chat
+(`layout_file`), the tutor is offered `propose_edit` for that file only, and
+no `create_file`; a call for any other file is answered "not changed" by the
+server, before the browser sees it (`workspace.only_edits`). In `chat`, the
+chat alone, it is offered nothing that changes the work. The workspace's load answers with what was resolved
+(`model`, `thinking`, `tutor_changes`, `tutor_notes`, `layout`,
+`layout_file`), and the browser draws
 from that.
 
 ## What a question carries

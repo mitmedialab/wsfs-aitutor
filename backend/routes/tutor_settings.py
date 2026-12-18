@@ -63,6 +63,10 @@ DEFAULTS = TutorConfig(changes="offer_or_apply", notes=True, runs_code=True)
 """Every setting as it is when nobody has set it. `model` and `thinking` are
 left unset: the server's model, with every level it has."""
 
+DEFAULT_INSTRUCTIONS = ("/course/TUTOR.md", "/activity/TUTOR.md")
+"""The files the tutor is taught by when neither the activity nor the course
+lists any."""
+
 
 @dataclass(frozen=True)
 class TutorSettings:
@@ -91,6 +95,17 @@ class TutorSettings:
     course_id: UUID | None
     activity_id: UUID | None
 
+    instructions: tuple[str, ...] = DEFAULT_INSTRUCTIONS
+    """The files it is taught by, in order: the activity's list, else the
+    course's, else `DEFAULT_INSTRUCTIONS` (`llms/tutor/briefing.instructions`)."""
+
+    layout: str = "full"
+    """What the student sees (`WorkspaceConfig.layout`)."""
+
+    layout_file: str | None = None
+    """The one file `file_and_chat` shows, as a path in the student's work
+    (`main.py`, not `/activity/main.py`): the only file the tutor may change."""
+
 
 def merged(*configs: TutorConfig | None) -> TutorConfig:
     """The settings of each, the later over the earlier: a field one leaves
@@ -105,6 +120,8 @@ def merged(*configs: TutorConfig | None) -> TutorConfig:
                 setattr(result, name, value)
         if config.thinking:
             result.thinking = list(config.thinking)
+        if config.instructions is not None:
+            result.instructions = list(config.instructions)
     return result
 
 
@@ -162,7 +179,20 @@ async def tutor_settings(
         thinking=offered_levels(model, resolved.thinking, catalog),
         course_id=course_id,
         activity_id=event_id,
+        instructions=tuple(
+            resolved.instructions if resolved.instructions is not None else DEFAULT_INSTRUCTIONS
+        ),
+        layout=event_config.layout if event_config is not None else "full",
+        layout_file=_in_work(event_config.layout_file) if event_config is not None else None,
     )
+
+
+def _in_work(path: str | None) -> str | None:
+    """A starter file's path in the activity's files (`/activity/main.py`)
+    as it is in a student's work (`main.py`)."""
+    if path is None or not path.startswith("/activity/"):
+        return None
+    return path[len("/activity/") :]
 
 
 async def tutor_settings_of(

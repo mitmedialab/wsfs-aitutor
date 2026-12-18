@@ -8,8 +8,9 @@ from database.models.course_activity import CourseActivity, ActivitySlug
 from database.models.course_enrollment import CourseEnrollment, CourseRole
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
-from database.models.file_system import StarterFile
 from database.root import db
+from routes import settings_files
+from wsfs.main import place
 
 
 from pydantic import BaseModel
@@ -154,15 +155,6 @@ async def populate_for_development():
             await ActivitySlug(
                 activity_id=event.id, slug=activity.slug
             ).get_or_create(session, lambda cls: cls.slug == activity.slug)
-            await StarterFile(
-                activity_id=event.id,
-                path=activity.starter_path,
-                content=activity.starter,
-            ).get_or_create(
-                session,
-                lambda cls: cls.activity_id == event.id,
-                lambda cls: cls.path == activity.starter_path,
-            )
 
         workspaces = [
             await Workspace(
@@ -204,3 +196,26 @@ async def populate_for_development():
                 lambda cls: cls.course_id == existing_course.id,
                 lambda cls: cls.user_id == admin_user.id,
             )
+
+    # Each activity's starter file, in its own files and named in its
+    # settings, written as the admin, as staff would (`routes/settings_files.py`).
+    # Placed only where the path is free, and named once: a second run
+    # changes nothing, and nor does a change staff made since.
+    for event, activity in zip(activities, data.activities):
+        files = await settings_files.ensure("activity", event.id, admin_user.id)
+        await place(
+            workspace=files,
+            files={activity.starter_path: activity.starter},
+            user=admin_user.id,
+            overwrite=False,
+            warm=False,
+        )
+        named = f"/activity/{activity.starter_path}"
+        await settings_files.edit(
+            "activity",
+            event.id,
+            admin_user.id,
+            lambda settings: settings.update(
+                starter_files=list(dict.fromkeys([*settings.get("starter_files", []), named]))
+            ),
+        )

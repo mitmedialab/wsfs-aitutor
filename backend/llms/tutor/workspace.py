@@ -252,12 +252,45 @@ CHANGE_TOOLS = ("propose_edit", "create_file")
 (`TutorSettings.changes`)."""
 
 
-def kit(changes: bool) -> Kit:
+ONLY_SYSTEM = """\
+To change their file:
+- propose_edit: one small change to {path} -- the exact text to replace, \
+copied from the file with its indentation, and what to put there instead. Keep \
+it to the lines that matter, and say in a sentence what it changes and why.
+THE STUDENT SEES ONE FILE HERE, {path}, beside you, and it is the only file \
+you may change: no other, and no new one.\
+"""
+"""What a tutor is told about changing the student's files when the activity
+shows them one file beside the chat (`TutorSettings.layout`)."""
+
+
+def kit(changes: bool, only: str | None = None) -> Kit:
     """The workspace's tools, and what the tutor is told about them: with the
-    ones that change the student's files, or without."""
+    ones that change the student's files, or without. With `only`, the
+    one file the student sees (the `file_and_chat` layout): `propose_edit`,
+    for that file alone (`only_edits`), and no `create_file`."""
+    if changes and only is not None:
+        return Kit(
+            system=f"{SYSTEM}\n\n{ONLY_SYSTEM.format(path=only)}",
+            tools=tuple(tool for tool in TOOLS if tool.name != "create_file"),
+        )
     if changes:
         return Kit(system=f"{SYSTEM}\n\n{CHANGES_SYSTEM}", tools=tuple(TOOLS))
     return Kit(system=SYSTEM, tools=tuple(tool for tool in TOOLS if tool.name not in CHANGE_TOOLS))
+
+
+def only_edits(path: str) -> Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]:
+    """A `propose_edit` preparer (`tutor.Preparer`) that answers a change to
+    any file but `path` itself, without the browser: the server's half of
+    the `file_and_chat` layout's rule, which the prompt alone can't keep."""
+
+    async def prepared(tool_input: dict[str, Any]) -> dict[str, Any]:
+        asked = str(tool_input.get("path", "")).strip().lstrip("/")
+        if asked != path:
+            return {"result": {"ok": False, "text": f"Not changed: the only file you may change here is {path}."}}
+        return {"input": tool_input}
+
+    return prepared
 
 SERVER_TOOLS = ("list_files", "read_file", "search_files", "file_history", "read_run_output")
 """The ones carried out here; the rest go to the browser."""

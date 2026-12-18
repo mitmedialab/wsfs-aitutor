@@ -33,9 +33,13 @@ Every term, its behavior and how it relates to the rest is in
   freely only in its own folders. A change to the student's files is a
   suggestion they apply, unless they let it change them without asking.
   There is one tutor, whatever is open. How it teaches is the course's and
-  the activity's to say, in a `TUTOR.md` in their files. What it may do
-  (change the work, keep notes, run code, which model answers) is a set of
-  switches per course and per activity ([TUTOR.md](TUTOR.md)).
+  the activity's to say, in files of theirs (`TUTOR.md`, by default). What it
+  may do (change the work, keep notes, run code, which model answers) is a
+  set of switches per course and per activity ([TUTOR.md](TUTOR.md)).
+- **Settings are files.** A course's and an activity's settings are a
+  `settings.json` in their files, edited as a form, versioned like any
+  file, and applied by the app when a version is valid
+  ([FILESYSTEMS.md](FILESYSTEMS.md#settingsjson)).
 
 ## Quick start
 

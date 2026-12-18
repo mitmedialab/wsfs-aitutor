@@ -54,6 +54,8 @@ import type { routes__admin__activity__CloneActivity__Request } from '../models/
 import type { routes__admin__activity__CloneActivity__Response } from '../models/routes__admin__activity__CloneActivity__Response';
 import type { routes__admin__activity__CreateActivity__Request } from '../models/routes__admin__activity__CreateActivity__Request';
 import type { routes__admin__activity__CreateActivity__Response } from '../models/routes__admin__activity__CreateActivity__Response';
+import type { routes__admin__activity__PreviewInstructions__Request } from '../models/routes__admin__activity__PreviewInstructions__Request';
+import type { routes__admin__activity__PreviewInstructions__Response } from '../models/routes__admin__activity__PreviewInstructions__Response';
 import type { routes__admin__activity__SetRelease__Request } from '../models/routes__admin__activity__SetRelease__Request';
 import type { routes__admin__activity__UpdateActivity__Request } from '../models/routes__admin__activity__UpdateActivity__Request';
 import type { routes__admin__auth__AdminCheck__Response } from '../models/routes__admin__auth__AdminCheck__Response';
@@ -534,7 +536,8 @@ export class DefaultService {
     }
     /**
      * Set Course Tutor Config
-     * Replace how the tutor behaves across a course, and answer it as
+     * Replace how the tutor behaves across a course, by writing it into the
+     * course's settings file (`routes.settings_files.edit`), and answer it as
      * stored. Each activity's own settings hold over these
      * (`routes/tutor_settings.py`). 403 unless the caller administers the
      * course; 404 if there is none; 422 for a model the server does not offer.
@@ -617,10 +620,11 @@ export class DefaultService {
     }
     /**
      * Clone Activity
-     * A new activity with the original's settings and starter files (with
-     * their metadata), a release of its own, and a slug of its own. Workspaces,
-     * access blocks and associations stay with the original: they belong to
-     * the people and the activities of its own run.
+     * A new activity with a copy of the original's files (`/activity`,
+     * starter files and instructions included), the original's settings as
+     * they are in effect, and a name, release and slug of its own. Students'
+     * work, access blocks and associations stay with the original: they belong
+     * to the people and the activities of its own run.
      *
      * Course staff may copy an activity of a course they staff into a course
      * they staff (the same one, or another); a platform admin, any into any.
@@ -745,12 +749,14 @@ export class DefaultService {
     }
     /**
      * Set Workspace Config
-     * Replace an activity's settings, and answer them as stored. 404 if
-     * there is no such activity; 500 if what reads back is not what was sent.
+     * Replace an activity's workspace settings, by writing them into its
+     * settings file, and answer them as stored. 404 if there is no such
+     * activity; 422 for a model the server doesn't offer, or a change the
+     * file refuses (see the top of this module).
      *
      * Turning `guest_links` off revokes every guest link in the activity, in
-     * the same transaction, so turning it on again later brings none of them
-     * back (`routes/workspace/guest_links.revoke_in_activity`).
+     * the same transaction as the rest, so turning it on again later brings
+     * none of them back (`routes/workspace/guest_links.revoke_in_activity`).
      * @returns WorkspaceConfig Successful Response
      * @throws ApiError
      */
@@ -764,6 +770,36 @@ export class DefaultService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/admin/workspace/config',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Preview Instructions
+     * How the tutor is told to teach in an activity (or across a course,
+     * where no activity says otherwise): what `llms/tutor/briefing.teaching`
+     * makes of the list, for the settings editor to show beside it. 422 unless
+     * exactly one of `activity_id` and `course_id` is given; 404 for an
+     * activity there isn't.
+     * @returns routes__admin__activity__PreviewInstructions__Response Successful Response
+     * @throws ApiError
+     */
+    public static tutorInstructionsPreview({
+        requestBody,
+        autoconnect,
+    }: {
+        requestBody: routes__admin__activity__PreviewInstructions__Request,
+        autoconnect?: any,
+    }): CancelablePromise<routes__admin__activity__PreviewInstructions__Response> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/admin/tutor/instructions/preview',
             query: {
                 'autoconnect': autoconnect,
             },
@@ -833,9 +869,10 @@ export class DefaultService {
     }
     /**
      * Update Activity
-     * Replace an activity's name, peer-to-peer setting and release, and
-     * answer them as stored. Its slug stays. 404 if there is no such activity;
-     * 422 for a release that can't be read.
+     * Replace an activity's name, peer-to-peer setting and release, by
+     * writing them into its settings file, and answer them as stored. Its slug
+     * stays. 404 if there is no such activity; 422 for a release that can't be
+     * read, or a name another activity in the course has.
      * @returns ActivityDetails Successful Response
      * @throws ApiError
      */
@@ -862,8 +899,8 @@ export class DefaultService {
     /**
      * Set Activity Release
      * Set when an activity opens to students, and nothing else about it,
-     * and answer it as stored. 404 if there is no such activity; 422 for a
-     * release that can't be read.
+     * by writing it into its settings file, and answer it as stored. 404 if
+     * there is no such activity; 422 for a release that can't be read.
      * @returns Release Successful Response
      * @throws ApiError
      */
@@ -975,9 +1012,10 @@ export class DefaultService {
     }
     /**
      * Set Activity Slug
-     * Give an activity this slug, replacing any it had. Links made with the
-     * old slug stop working. 400 if any activity already has it, this one
-     * included. Answers `{"status": "ok"}`.
+     * Give an activity this slug, replacing any it had, by writing it into
+     * its settings file. Links made with the old slug stop working. 400 if any
+     * activity already has it, this one included; 422 for one that isn't
+     * lowercase letters, digits and dashes. Answers `{"status": "ok"}`.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -1118,17 +1156,19 @@ export class DefaultService {
     }
     /**
      * Populate Starter Files
-     * Make an activity's starter files exactly these: create, update and
-     * delete to match. 403 unless the caller administers the activity's course.
+     * Make an activity's starter files exactly these: each is written into
+     * the activity's files (`/activity`) at its path, and the activity's
+     * settings name exactly these as its starter files (`settings_files.edit`).
+     * A file it named before and not now stays in `/activity`, no longer a
+     * starter file. Metadata is no longer kept. 403 unless the caller
+     * administers the activity's course.
      *
      * WHAT REACHES A WORKSPACE. The server gives each workspace every starter
      * file it has not been given yet, when its owner next opens it
-     * (`routes/workspace/starter_files.py`). So a file created here reaches
-     * every workspace, old ones included, on its owner's next open. A file
-     * updated here changes no workspace that already has it, and only
-     * workspaces given it from now on get the new text. A file deleted here
-     * stays in the workspaces that have it. A file a student deleted is not
-     * given back.
+     * (`routes/workspace/starter_files.py`). So a new file reaches every
+     * workspace, old ones included, on its owner's next open. A file changed
+     * here changes no workspace that already has it. A file a student deleted
+     * is not given back.
      *
      * 400, before anything changes, for paths no workspace could hold: an
      * empty one, one spelled two ways, or a file at a path another file needs
@@ -1158,8 +1198,9 @@ export class DefaultService {
     }
     /**
      * Get Starter Files
-     * An activity's starter files, by path. 403 unless the caller
-     * administers the activity's course.
+     * An activity's starter files that hold text, by their path in a
+     * student's work: what its settings name in its files, folders opened out.
+     * 403 unless the caller administers the activity's course.
      * @returns routes__admin__file_system__SetStarterFiles__Entry Successful Response
      * @throws ApiError
      */

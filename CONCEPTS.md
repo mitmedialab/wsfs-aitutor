@@ -52,8 +52,9 @@ and under what names, is decided each time somebody looks (`mounts_for`).
 staff every course. It is set in the database, not through the app.
 
 **Course.** A class: its people (**enrollments**), its **activities**, its
-own **course workspace**, and its **tutor settings** (`tutor_config`), which
-its activities' hold over.
+own **course workspace**, and its **settings** (`/course/settings.json`):
+its name and its **tutor settings** (`tutor_config`), which its activities'
+hold over.
 
 **Enrollment** (`CourseUser`). One user in one course, with a **role**:
 
@@ -75,13 +76,12 @@ instructors, and platform admins. Staff:
 **Activity** (`CourseActivity`). One piece of work in a course: a lab, a
 reading, a problem set.
 
-- It has a name and a **slug**. These are unique within the course by the
-  admin routes' choice, not by the database.
-- It has an optional **workspace config**: whether the tutor answers,
-  whether guest links may be made, and its **tutor settings**, which hold
-  over its course's.
-- It has **starter files**.
-- It has a **release**.
+- Its **settings** are a file, `/activity/settings.json`: its name (unique
+  in the course), its **slug** (unique everywhere), its **release**,
+  peer-to-peer, guest links, its **starter files**, its **layout**, and its
+  **tutor settings**, which hold over its course's. The file is applied to
+  the activity's row (`workspace_config` and the rest) when a version of it
+  is valid ([FILESYSTEMS.md](FILESYSTEMS.md#settingsjson)).
 - Each student gets their own **work** workspace in it.
 
 **Slug.** The short name in an activity's link (`?activity=week-1-python`),
@@ -99,13 +99,20 @@ in place of its encoded id.
 **Block** (`ActivityRoleAccessBlock`, `ActivityUserAccessBlock`).
 Keeps one role, or one user, out of one activity, whatever its release.
 
-**Starter files** (`StarterFile`). Files that every workspace in an activity
-is given once, on its owner's next open.
+**Starter files.** Files in the activity's own files (`/activity`) that its
+settings name, a file or a folder, which every workspace in the activity is
+given once, at the same path, on its owner's next open.
 
-- Each placement is recorded, so a file added later still reaches existing
-  workspaces.
+- Each one given is recorded (`GivenStarterFile`), so a file added later
+  still reaches existing workspaces.
 - A file the student deleted or renamed is not given again.
 - Changing a starter file changes no workspace that already has it.
+- Other files in `/activity` (instructions, say) are given to nobody.
+
+**Layout** (`layout`). What a student sees in an activity: `full`, their
+files and editors with the tutor beside them; `file_and_chat`, one starter
+file (`layout_file`) with the tutor beside it, and the tutor may change only
+that file; or `chat`, the tutor alone.
 
 ## Workspaces
 
@@ -293,10 +300,11 @@ them, given to a question because of what is open or what the tutor may do:
 
 A kit says what its tools do, and never how to teach.
 
-**Instructions** (`TUTOR.md`). How the tutor teaches, written by staff as a
-file: `/course/TUTOR.md` for the course, then `/activity/TUTOR.md` for an
-activity, which holds where they differ. A course with none gets the default
-(hint first); an activity with none adds nothing. They are read as the asker
+**Instructions.** How the tutor teaches, written by staff as files, which
+the settings list in order (`instructions`): an activity's list replaces its
+course's, and with neither it is `/course/TUTOR.md` then
+`/activity/TUTOR.md`. Later files hold where they differ. With nothing from
+the course's files, the default (hint first) comes first. They are read as the asker
 could read them: students can open both, and a guest cannot.
 
 **Who the tutor answers** (`answers`, `routes/tutor_settings.py`). The
@@ -402,7 +410,7 @@ researcher who wants a participant in a session, sharing the student's
 files, whiteboard and call, without their email.
 
 - **Allowing it.** Staff switch on `guest_links` in the activity's
-  workspace config. It is off by default.
+  settings. It is off by default.
 - **Making it.** The owner makes the link in the Share panel. It is
   `/app/guest/#<secret>`, with the secret in the part of the address a
   browser never sends. Only a hash of the secret is stored, and there is one
