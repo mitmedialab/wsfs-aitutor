@@ -280,7 +280,7 @@ use:
   `ysweet.py` is about a hundred lines.
 - **Browser:** an `Enter`: a function that joins one room with a Yjs provider
   and reports four things: synced, still holding changes the server has not
-  confirmed (`ahead`), a promise for when it no longer is (`handedOver`), and
+  confirmed (`ahead`), a promise for when it no longer is (`waitForHandOver`), and
   a way to hear when that changes (`watch`). `ysweet.ts` is the shortest.
 
 For [Hocuspocus](https://tiptap.dev/docs/hocuspocus), the browser's provider

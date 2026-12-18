@@ -19,8 +19,8 @@ import {
   become,
   carryIn,
   type Room,
-  type Sending,
-  type Written,
+  type OutgoingWrite,
+  type WriteResult,
 } from "./room.svelte";
 import type { Rooms } from "./rooms";
 import type { editor } from "monaco-editor";
@@ -153,10 +153,10 @@ export class SharedTextFile {
    * Undefined until the room has synced AND reconciled, which is also how
    * anything rendering this knows not to show an editor yet.
    */
-  shared = $state<Room>();
+  room = $state<Room>();
 
-  /** The room being opened, before `shared` is answered for. */
-  opening = $state<Room>();
+  /** The room being opened, before `room` is answered for. */
+  openingRoom = $state<Room>();
 
   readonly cleanup = cleaner();
 
@@ -228,13 +228,13 @@ export class SharedTextFile {
      * moment than the Yjs provider having the document.
      */
     this.rooms = rooms;
-    this.opening = rooms.get(id);
+    this.openingRoom = rooms.get(id);
     void rooms
       .open(id)
       .then((room) => {
         if (this.#disposed) return;
         this.#carryInWhatWasTypedWhileOpening(room);
-        this.shared = room;
+        this.room = room;
         this.file.sourceSync = room.text;
         // Getters, so the editor follows a reconnect's new awareness, and a name given later.
         this.file.presence = {
@@ -285,7 +285,7 @@ export class SharedTextFile {
       onEditor: (editor) => {
         this.editor = editor;
         const disposable = editorProps.onEditor?.(editor);
-        const userEdits = this.#watching(editor, onUserEdit);
+        const userEdits = this.#watchEdits(editor, onUserEdit);
         return {
           dispose: () => {
             disposable?.dispose();
@@ -321,7 +321,7 @@ export class SharedTextFile {
     if (!this.dirty) return;
     const editorText = this.editor?.getModel()?.getValue();
     if (editorText === undefined) return;
-    carryIn(room.text, this.#openedOn ?? this.initialContent, editorText);
+    carryIn(room.text, this.#typingBase ?? this.initialContent, editorText);
   }
 
   /**
@@ -333,21 +333,21 @@ export class SharedTextFile {
    * both the model and the room. Counted as the person's typing too, it
    * would be carried in a second time.
    */
-  #openedOn: string | undefined;
+  #typingBase: string | undefined;
 
   /**
    * What the person at this keyboard did, and what it costs.
    */
-  #watching(
+  #watchEdits(
     editor: editor.IStandaloneCodeEditor,
     announce?: (edit: UserEdit) => void,
   ): UserEdits {
     this.userEdits?.dispose();
-    if (this.file.sourceSync === undefined) this.#openedOn = editor.getModel()?.getValue();
+    if (this.file.sourceSync === undefined) this.#typingBase = editor.getModel()?.getValue();
     const userEdits = new UserEdits(editor, this.file.sourceSync);
     this.userEdits = userEdits;
     userEdits.subscribe({
-      edited: (edit) => {
+      edit: (edit) => {
         this.dirty = true;
         typingDebouncer.enqueue(this.id, () => void this.store().catch(() => undefined));
         announce?.(edit);
@@ -366,7 +366,7 @@ export class SharedTextFile {
    * -- so whatever makes one has to say so here. Otherwise it reaches
    * everybody's screen through the room and is never stored as a version.
    */
-  wrote() {
+  reportWrite() {
     this.dirty = true;
     typingDebouncer.enqueue(this.id, () => void this.store().catch(() => undefined));
   }
@@ -374,12 +374,12 @@ export class SharedTextFile {
   /**
    * Stores a version now, and stops being dirty.
    */
-  store(): Promise<Written> {
-    const sending = this.send();
-    if (sending.held) return Promise.resolve(sending);
-    return sending.settled.then((answer) => ({
+  store(): Promise<WriteResult> {
+    const outgoing = this.send();
+    if (outgoing.held) return Promise.resolve(outgoing);
+    return outgoing.settled.then((answer) => ({
       held: false as const,
-      transaction: sending.transaction,
+      transaction: outgoing.transaction,
       rejected: answer.rejected,
     }));
   }
@@ -390,10 +390,10 @@ export class SharedTextFile {
    * What a snapshot uses: it describes the moment it was asked for, and
    * waiting on the server would describe a later one.
    */
-  send(): Sending {
+  send(): OutgoingWrite {
     const { id, file } = this;
-    const room = this.shared;
-    const sending: Sending =
+    const room = this.room;
+    const outgoing: OutgoingWrite =
       room === undefined
         ? {
             held: true,
@@ -405,11 +405,11 @@ export class SharedTextFile {
     /**
      * Cleared once the text has left this machine, whichever way it left.
      */
-    if (!sending.held || sending.draft !== null) {
+    if (!outgoing.held || outgoing.draft !== null) {
       typingDebouncer.clear(id);
       this.dirty = false;
     }
-    return sending;
+    return outgoing;
   }
 
   /** The transaction a snapshot can name for this file, if there is one. */
@@ -418,9 +418,9 @@ export class SharedTextFile {
    *
    * Undefined only when there was no text to put anywhere.
    */
-  storing(): string | undefined {
-    const sending = this.send();
-    return sending.held ? (sending.draft ?? undefined) : sending.transaction;
+  sendTransaction(): string | undefined {
+    const outgoing = this.send();
+    return outgoing.held ? (outgoing.draft ?? undefined) : outgoing.transaction;
   }
 
   /**
@@ -480,7 +480,7 @@ export class SharedTextFile {
    */
   keepWhatWasTyped() {
     if (!this.dirty) return;
-    if (this.shared !== undefined) return void this.store();
+    if (this.room !== undefined) return void this.store();
     const editorText = this.editor?.getModel()?.getValue();
     if (editorText === undefined || editorText === this.initialContent) return;
     void this.workspace.shares(this.id, editorText).settled.catch(() => undefined);

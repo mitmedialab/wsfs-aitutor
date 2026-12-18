@@ -8,7 +8,7 @@
  * workspace spells it (`main.py`, `week1/hello.py`): a file of the same name
  * in another folder has nothing above it, and a starter file moved or
  * renamed leaves its text behind -- which is why the tree keeps such a file
- * where it is (`spokenFor` in `tree-paths.ts`).
+ * where it is (`isSpokenFor` in `tree-paths.ts`).
  *
  * The text is markdown, rendered by the same renderer the tutor's answers
  * go through, so lists, emphasis and code blocks draw the way they do in the
@@ -49,11 +49,11 @@ declare namespace headerFor {
   export type ByPath = Table<
     typeof headerAt,
     [
-      [args: [written: "main.py", asked: "main.py"], expected: "## Count to ten"],
-      [args: [written: "week1/hello.py", asked: "week1/hello.py"], expected: "## Count to ten"],
-      [args: [written: "week1/hello.py", asked: "hello.py"], expected: undefined],
-      [args: [written: "main.py", asked: "drafts/main.py"], expected: undefined],
-      [args: [written: "Main.py", asked: "main.py"], expected: undefined],
+      [args: [headerPath: "main.py", requestPath: "main.py"], expected: "## Count to ten"],
+      [args: [headerPath: "week1/hello.py", requestPath: "week1/hello.py"], expected: "## Count to ten"],
+      [args: [headerPath: "week1/hello.py", requestPath: "hello.py"], expected: undefined],
+      [args: [headerPath: "main.py", requestPath: "drafts/main.py"], expected: undefined],
+      [args: [headerPath: "Main.py", requestPath: "main.py"], expected: undefined],
     ]
   >;
 

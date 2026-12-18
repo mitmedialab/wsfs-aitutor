@@ -391,8 +391,8 @@
 
     expect(opened.happened).toEqual(["watched", "bound"]);
     expect(opened.text.toString()).toBe("xprint('hi')\n");
-    expect(opened.edits.map(({ did, inserted, shared }) => ({ did, inserted, shared }))).toEqual([
-      { did: "typed", inserted: "x", shared: true },
+    expect(opened.edits.map(({ did, insertedText, shared }) => ({ did, insertedText, shared }))).toEqual([
+      { did: "typed", insertedText: "x", shared: true },
     ]);
   })}
 {/snippet}

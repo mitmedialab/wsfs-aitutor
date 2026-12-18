@@ -18,7 +18,7 @@ type Dock = Pick<DockviewApi, "hasMaximizedGroup" | "exitMaximizedGroup" | "acti
  * before there is one should do nothing rather than throw. `over` is what
  * fills it in.
  */
-export class Maximized {
+export class Maximization {
   on = $state(false);
   apply: (to: boolean) => void = () => {};
 

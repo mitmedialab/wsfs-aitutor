@@ -7,10 +7,10 @@ import * as Y from "yjs";
 import { carryIn } from "./room-text";
 
 /**
- * What a room that says `holds` says once typing done in an editor that
- * opened on `opened`, before it was bound, is carried into it.
+ * What a room that says `theirs` says once typing done in an editor that
+ * opened on `base`, before it was bound, is carried into it.
  */
-export const carriedIn = (base: string, ours: string, theirs: string) => {
+export const carryIntoRoom = (base: string, ours: string, theirs: string) => {
   const doc = new Y.Doc();
   const text = doc.getText("content");
   text.insert(0, theirs);

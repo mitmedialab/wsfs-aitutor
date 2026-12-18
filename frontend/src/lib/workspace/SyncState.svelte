@@ -54,7 +54,7 @@
 
   /**
    * ONE STATE, IN THE ROOM'S OWN ORDER OF SEVERITY. The room exposes four
-   * facts -- `replaced`, `ready`, `attached`, `speaks` -- and they are not
+   * facts -- `replacement`, `ready`, `attached`, `speaks` -- and they are not
    * independent: a detached room is also not ready, and a replaced one is
    * neither. Showing them as four chips would put three of them on screen at
    * once and leave the reader to work out which one to believe, so they are
@@ -65,8 +65,8 @@
      * NO ROOM YET AND A ROOM NOT READY ARE THE SAME ANSWER, and saying them
      * as two states would be a distinction drawn for the code's benefit.
      *
-     * `SharedTextFile.shared` is only assigned once `rooms.open` resolves --
-     * synced AND reconciled -- and `SharedTextFile.opening` is read out of the
+     * `SharedTextFile.room` is only assigned once `rooms.open` resolves --
+     * synced AND reconciled -- and `SharedTextFile.openingRoom` is read out of the
      * pool BEFORE `open` puts the room in it, so on a file's first open it is
      * undefined too. So for the entire window this indicator exists to
      * describe, there is no room object to ask. What matters to the person
@@ -80,11 +80,11 @@
         why: "Still catching up with the server. What is on screen is the last copy this browser had, so it may change in a moment when the newer one arrives — that is this file's own history catching up, not somebody else's edit.",
       };
 
-    if (room.replaced !== undefined)
+    if (room.replacement !== undefined)
       return {
         look: "stuck",
         label: "Not syncing",
-        why: `Somebody wrote ${room.replaced.mime} over this file. What is on screen is a picture of a file that is no longer there, and it is no longer being synced.`,
+        why: `Somebody wrote ${room.replacement.mime} over this file. What is on screen is a picture of a file that is no longer there, and it is no longer being synced.`,
       };
 
     /**
@@ -94,7 +94,7 @@
      * `Room.attached` is set true when the provider first syncs and set false
      * only by `detach()`, which nothing calls except `dispose()`. The
      * `Provider` contract in `room-types.ts` has no connection-status signal
-     * at all -- `synced`, `ahead`, `handedOver`, `destroy` -- so a room CANNOT
+     * at all -- `synced`, `ahead`, `waitForHandOver`, `destroy` -- so a room CANNOT
      * be told the socket died. Pull the network and this stays "Synced", which
      * is a lie the old `trouble` banner tells too.
      *

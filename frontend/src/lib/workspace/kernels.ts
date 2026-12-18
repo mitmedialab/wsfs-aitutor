@@ -13,7 +13,7 @@ import type { FileOverride } from "../wsfs/adapters";
 import { Kernel, Output } from "../kernels/python";
 import { CppKernel } from "../kernels/cpp";
 import fs from "../kernels/python/fs";
-import { asking } from "./asking";
+import { questions } from "./asking";
 import { WarmPool } from "./pool";
 
 const ROOT = "/home/pyodide";
@@ -55,7 +55,7 @@ export const kernelPoolFor = (
       const slot: { kernel?: Kernel } = {};
       slot.kernel = new Kernel({
         fs: fs.readWrite({ ...filesystem(workspace, override), root: ROOT }),
-        input: (prompt) => asking.ask(slot.kernel, prompt),
+        input: (prompt) => questions.ask(slot.kernel, prompt),
       });
       return slot.kernel;
     },
@@ -70,7 +70,7 @@ export const cppRunnerFor = (
     const slot: { kernel?: CppKernel } = {};
     slot.kernel = new CppKernel({
       fs: filesystem(workspace, override),
-      input: (prompt) => asking.ask(slot.kernel, prompt),
+      input: (prompt) => questions.ask(slot.kernel, prompt),
     });
     try {
       return await use(slot.kernel);
@@ -97,7 +97,7 @@ export const runOutOfSight = async (
   const answers = [...inputs];
   let finished = true;
   const lease = pool.use(async (kernel) => {
-    asking.by(kernel, async (prompt) => {
+    questions.by(kernel, async (prompt) => {
       const answer = answers.shift() ?? "";
       outputs.push({ output_type: "stream", name: "stdout", text: prompt + answer } as Output.Specific);
       return answer;
@@ -127,14 +127,14 @@ export const runOutOfSight = async (
       } as unknown as Output.Specific);
     } finally {
       clearTimeout(timer);
-      asking.by(kernel, undefined);
+      questions.by(kernel, undefined);
     }
   });
   // A kernel that cannot even be had (the runtime still downloading
   // on a slow line) is not waited on for ever either.
   await Promise.race([
     lease,
-    new Promise((done) => setTimeout(() => ((finished = false), done(undefined)), ms * 3)),
+    new Promise((resolve) => setTimeout(() => ((finished = false), resolve(undefined)), ms * 3)),
   ]);
   return { outputs: [...outputs], finished };
 };

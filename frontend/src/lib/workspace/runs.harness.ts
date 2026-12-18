@@ -12,11 +12,11 @@ import { RunHistory } from "./runs.svelte";
 export const acrossAReload = () => {
   onTestFinished(() => localStorage.clear());
   const before = new RunHistory();
-  const all = before.shown(["run 1", "run 2", "run 3"]);
+  const all = before.selectShown(["run 1", "run 2", "run 3"]);
   before.onlyLatest = true;
   return {
     before: all,
-    after: new RunHistory().shown(["run 1", "run 2", "run 3"]),
-    unremembered: new RunHistory({ remember: false }).shown(["run 1", "run 2", "run 3"]),
+    after: new RunHistory().selectShown(["run 1", "run 2", "run 3"]),
+    withoutMemory: new RunHistory({ remember: false }).selectShown(["run 1", "run 2", "run 3"]),
   };
 };

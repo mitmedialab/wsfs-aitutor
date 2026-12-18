@@ -3,8 +3,8 @@
  * the provider it joins the collaboration service through (`Enter`,
  * `Provider`), the host that keeps rooms (`Host`), this machine's copy
  * (`Persist`) -- and why it is not writing its file back (`Trouble`), what
- * ended it (`Replacement`), and what a store came to (`Held`, `Sending`,
- * `Written`). Types only; `room.svelte.ts` re-exports all of them.
+ * ended it (`Replacement`), and what a store came to (`HeldWrite`, `OutgoingWrite`,
+ * `WriteResult`). Types only; `room.svelte.ts` re-exports all of them.
  */
 import type * as Y from "yjs";
 
@@ -15,7 +15,7 @@ export type Provider = {
   readonly synced: boolean;
   once: (event: "synced", handler: () => void) => void;
   /** Calls back whenever `ahead` may have changed. Returns an unsubscribe. */
-  watch: (changed: () => void) => () => void;
+  watch: (onChange: () => void) => () => void;
   /**
    * Whether this client is holding changes the server has not confirmed.
    *
@@ -24,7 +24,7 @@ export type Provider = {
    */
   ahead: () => boolean;
   /** Settles once nothing this client holds is still on its way. */
-  handedOver: () => Promise<void>;
+  waitForHandOver: () => Promise<void>;
   destroy: () => void;
   /**
    * Who else is here and where they are pointing, when the provider carries
@@ -60,7 +60,7 @@ export type Host = {
   settle: (entry: string) => Promise<string | null>;
 
   /** A member of this room wrote the file, so the room already holds the text. */
-  stored: (entry: string, version: string) => Promise<void>;
+  markStored: (entry: string, version: string) => Promise<void>;
 
   /**
    * Put this client's own update into the room for it.
@@ -82,7 +82,7 @@ export type Host = {
 export type Persist = (
   entry: string,
   doc: Y.Doc,
-) => { loaded: Promise<void>; stop: () => Promise<void> };
+) => { whenLoaded: Promise<void>; stop: () => Promise<void> };
 
 /**
  * Why a room is not writing its file back, when it is not.
@@ -111,7 +111,7 @@ export type Replacement = {
   /** The mime the file became, or `null` when it was deleted instead. */
   mime: string | null;
   /** Where the text it was showing went, so that it is not lost with the room. */
-  kept: contract.Transaction | null;
+  keptTransaction: contract.Transaction | null;
 };
 
 /**
@@ -121,7 +121,7 @@ export type Replacement = {
  * it is durable and recoverable the moment it is typed. Nothing is waiting to
  * be retried.
  */
-export type Held = {
+export type HeldWrite = {
   held: true;
   why: string;
   /** The draft the text went into, or `null` when there was no text to keep. */
@@ -143,8 +143,8 @@ export type Held = {
  * user is looking at needs it at the moment it asks -- waiting on the answer
  * would describe a later moment than the one it was asked about.
  */
-export type Sending =
-  | Held
+export type OutgoingWrite =
+  | HeldWrite
   | {
       held: false;
       transaction: contract.Transaction;
@@ -152,6 +152,6 @@ export type Sending =
     };
 
 /** The same write, once the server has ruled on it. */
-export type Written =
-  | Held
+export type WriteResult =
+  | HeldWrite
   | { held: false; transaction: contract.Transaction; rejected: boolean };

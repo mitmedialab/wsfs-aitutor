@@ -64,7 +64,7 @@ const clamp = (scale: number) =>
  * rendered on a server and a browser that has been told to keep nothing.
  * Neither is a reason to fail to draw a panel.
  */
-const stored = (panel: string): number | undefined => {
+const readStored = (panel: string): number | undefined => {
   try {
     const storedValue = globalThis.localStorage?.getItem(`${KEY}${panel}`);
     if (storedValue === null || storedValue === undefined) return undefined;
@@ -98,10 +98,10 @@ export class TextSize {
   constructor(panel: string, { remember = true }: { remember?: boolean } = {}) {
     this.panel = panel;
     this.#remember = remember;
-    if (remember) this.#scale = stored(panel) ?? USUAL;
+    if (remember) this.#scale = readStored(panel) ?? USUAL;
   }
 
-  /** The multiple: `1` is the panel's usual size. Setting it clamps; see `TextSize.Clamped`. */
+  /** The multiple: `1` is the panel's usual size. Setting it clamps; see `TextSize.ClampedSize`. */
   get scale(): number {
     return this.#scale;
   }
@@ -124,7 +124,7 @@ export class TextSize {
   }
 
   /** Whether anybody has moved this, which is when it is worth saying so. */
-  get changed(): boolean {
+  get hasChanged(): boolean {
     return this.#scale !== USUAL;
   }
 
@@ -171,14 +171,14 @@ export class TextSizes {
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `textsize.harness.ts`.
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { reloaded, setTo, storageRefused } from "./textsize.harness";
+import type { reloadSizes, setTo, refuseStorage } from "./textsize.harness";
 
 declare namespace TextSize {
   /**
    * Clamped rather than refused, and a size that is not a number is the
    * usual one: a panel drawn at eight times its size has no way back.
    */
-  export type Clamped = Table<
+  export type ClampedSize = Table<
     typeof setTo,
     [
       [args: [to: 1.5], expected: 1.5],
@@ -193,16 +193,16 @@ declare namespace TextSize {
    * wider range opens clamped, and one that is not a number opens at the
    * usual size.
    */
-  export type Remembered = Expect<
-    Invoke<typeof reloaded, []>,
+  export type RememberedSize = Expect<
+    Invoke<typeof reloadSizes, []>,
     "=",
     { documents: 1.5; assistant: 2.5; explorer: 1 }
   >;
 
   /** a browser that refuses to store the size still shows it */
   export type StorageRefused = Expect<
-    Invoke<typeof storageRefused, []>,
+    Invoke<typeof refuseStorage, []>,
     "=",
-    { scale: 2; percent: 200; changed: true }
+    { scale: 2; percent: 200; hasChanged: true }
   >;
 }

@@ -7,39 +7,39 @@ import { onTestFinished, vi } from "vitest";
 import { WarmPool, type WarmPoolOptions } from "./pool";
 
 /** Lets every promise already settled run its callbacks, and theirs. */
-const drained = async () => {
+const drain = async () => {
   for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
 };
 
 /** One pooled stand-in, numbered in the order it was made. */
-type Made_ = { n: number; dispose: () => Promise<void> };
+type StandIn = { n: number; dispose: () => Promise<void> };
 
-type Made = {
-  pool: WarmPool<Made_>;
+type TestPool = {
+  pool: WarmPool<StandIn>;
   /** Everything that happened, in order: `create 1`, `dispose 1`, … */
   log: string[];
 };
 
 /**
- * A pool of `max`. `disposing` is what each dispose waits on, so a test can
- * hold one open; `failing` lists the creations (counting from 1) that throw.
+ * A pool of `max`. `waitToDispose` is what each dispose waits on, so a test can
+ * hold one open; `failingCreations` lists the creations (counting from 1) that throw.
  */
-const made = ({
+const createPool = ({
   max = 2,
-  disposing = async () => {},
-  failing = [],
+  waitToDispose = async () => {},
+  failingCreations = [],
   retryDelayMs = 1_000,
 }: {
   max?: number;
-  disposing?: (n: number) => Promise<void>;
-  failing?: number[];
+  waitToDispose?: (n: number) => Promise<void>;
+  failingCreations?: number[];
   retryDelayMs?: number;
-} = {}): Made => {
+} = {}): TestPool => {
   const log: string[] = [];
-  let created = 0;
-  const create: WarmPoolOptions<Made_>["create"] = async () => {
-    const n = (created += 1);
-    if (failing.includes(n)) {
+  let createCount = 0;
+  const create: WarmPoolOptions<StandIn>["create"] = async () => {
+    const n = (createCount += 1);
+    if (failingCreations.includes(n)) {
       log.push(`create ${n} failed`);
       throw new Error(`create ${n} failed`);
     }
@@ -47,7 +47,7 @@ const made = ({
     return {
       n,
       dispose: async () => {
-        await disposing(n);
+        await waitToDispose(n);
         log.push(`dispose ${n}`);
       },
     };
@@ -58,16 +58,16 @@ const made = ({
 };
 
 /** A pool of two, warmed, then one resource leased, used and released. */
-export const leasedAndReleased = async () => {
-  const { pool, log } = made();
-  await drained();
-  const warmed = pool.stats;
+export const leaseAndRelease = async () => {
+  const { pool, log } = createPool();
+  await drain();
+  const warmStats = pool.stats;
   const lease = await pool.acquire();
-  const leased = lease.value.n;
+  const leasedResource = lease.value.n;
   lease.release();
   lease.release();
-  await drained();
-  return { warmed, leased, released: lease.released, log, after: pool.stats };
+  await drain();
+  return { warmStats, leasedResource, released: lease.released, log, after: pool.stats };
 };
 
 /**
@@ -75,33 +75,33 @@ export const leasedAndReleased = async () => {
  * in the order they asked.
  */
 export const waitersInOrder = async () => {
-  const { pool } = made({ max: 1 });
-  const handed: string[] = [];
-  const asking = ["first", "second", "third"].map((who) =>
+  const { pool } = createPool({ max: 1 });
+  const handouts: string[] = [];
+  const requests = ["first", "second", "third"].map((who) =>
     pool.acquire().then((lease) => {
-      handed.push(`${who} got ${lease.value.n}`);
+      handouts.push(`${who} got ${lease.value.n}`);
       return lease;
     }),
   );
-  for (const lease of asking) (await lease).release();
-  return handed;
+  for (const lease of requests) (await lease).release();
+  return handouts;
 };
 
 /**
  * A pool of one whose one resource is released while its disposal is held
  * open: whether a replacement is made before the disposal finishes.
  */
-export const replacedOnlyOnceDisposed = async () => {
+export const replaceOnlyOnceDisposed = async () => {
   let finish!: () => void;
-  const gate = new Promise<void>((done) => (finish = done));
-  const { pool, log } = made({ max: 1, disposing: (n) => (n === 1 ? gate : Promise.resolve()) });
+  const gate = new Promise<void>((resolve) => (finish = resolve));
+  const { pool, log } = createPool({ max: 1, waitToDispose: (n) => (n === 1 ? gate : Promise.resolve()) });
   const lease = await pool.acquire();
   lease.release();
-  await drained();
-  const whileDisposing = { log: [...log], stats: pool.stats };
+  await drain();
+  const duringDisposal = { log: [...log], stats: pool.stats };
   finish();
-  await drained();
-  return { whileDisposing, after: log };
+  await drain();
+  return { duringDisposal, after: log };
 };
 
 /**
@@ -111,35 +111,35 @@ export const replacedOnlyOnceDisposed = async () => {
 export const factoryFails = async () => {
   vi.useFakeTimers();
   onTestFinished(() => void vi.useRealTimers());
-  const { pool, log } = made({ max: 1, failing: [1] });
+  const { pool, log } = createPool({ max: 1, failingCreations: [1] });
   const outcome = await Promise.race([
     pool.acquire().then(
       () => "leased",
       (reason: Error) => reason.message,
     ),
-    drained().then(() => "still waiting"),
+    drain().then(() => "still waiting"),
   ]);
   const beforeRetry = [...log];
   await vi.advanceTimersByTimeAsync(1_000);
-  await drained();
-  return { told: outcome, beforeRetry, log, after: pool.stats };
+  await drain();
+  return { outcome, beforeRetry, log, after: pool.stats };
 };
 
 /** A pool closed with one lease out and one caller waiting. */
-export const closedWithALeaseOut = async () => {
-  const { pool, log } = made({ max: 1 });
+export const closeWithALeaseOut = async () => {
+  const { pool, log } = createPool({ max: 1 });
   const lease = await pool.acquire();
-  const waiting = pool.acquire().then(
+  const pendingAcquire = pool.acquire().then(
     () => "leased",
     (reason: Error) => reason.message,
   );
   await pool.close();
-  const waiter = await Promise.race([waiting, drained().then(() => "still waiting")]);
+  const waiter = await Promise.race([pendingAcquire, drain().then(() => "still waiting")]);
   const afterClose = await pool.acquire().then(
     () => "leased",
     (reason: Error) => reason.message,
   );
   lease.release();
-  await drained();
+  await drain();
   return { waiter, afterClose, log, after: pool.stats };
 };

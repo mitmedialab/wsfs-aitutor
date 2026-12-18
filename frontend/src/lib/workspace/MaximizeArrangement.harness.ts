@@ -2,33 +2,33 @@
  * What `MaximizeArrangement.svelte`'s test snippets are handed, as `h`.
  * Imported by the component as a type only, so it never reaches a build.
  */
-import { Maximized } from "./maximized.svelte";
+import { Maximization } from "./maximized.svelte";
 
 export { needsRealLayout, sleep } from "$lib/harness";
 
-export const maximized = () => new Maximized();
+export const createMaximization = () => new Maximization();
 
 /**
  * Every value `apply` is called with, whatever `apply` is by then -- the
  * arrangement sets it once the grid has built itself, after this is made.
  */
-export const recording = (held: Maximized) => {
-  const told: boolean[] = [];
-  let inner = held.apply;
-  Object.defineProperty(held, "apply", {
+export const recordApplies = (maximization: Maximization) => {
+  const calls: boolean[] = [];
+  let inner = maximization.apply;
+  Object.defineProperty(maximization, "apply", {
     configurable: true,
     get: () => (to: boolean) => {
-      told.push(to);
+      calls.push(to);
       inner(to);
     },
     set: (to: (to: boolean) => void) => (inner = to),
   });
-  return told;
+  return calls;
 };
 
 const widthOf = (shell: HTMLElement, region: string) => {
-  const found = shell.querySelector<HTMLElement>(`[data-region="${region}"]`);
-  return found ? Math.round(found.getBoundingClientRect().width) : 0;
+  const element = shell.querySelector<HTMLElement>(`[data-region="${region}"]`);
+  return element ? Math.round(element.getBoundingClientRect().width) : 0;
 };
 
 export const widths = (shell: HTMLElement) => ({

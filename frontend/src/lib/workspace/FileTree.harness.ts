@@ -37,16 +37,16 @@ const entryAt = (
 
 const workspaceWith = (view: ReadonlyMap<string, Metadata>) => {
   const pending = () => new Promise<never>(() => {});
-  const submitting = () => ({ transaction: "test", settled: pending() });
+  const createSubmission = () => ({ transaction: "test", settled: pending() });
   return {
     entries: () => view,
     index: () => indexOf(view),
     watch: () => () => {},
     read: () => pending(),
-    create: () => ({ ...submitting(), entry: "new" }) as never,
-    folder: () => ({ ...submitting(), entry: "new" }) as never,
-    move: submitting,
-    remove: submitting,
+    create: () => ({ ...createSubmission(), entry: "new" }) as never,
+    folder: () => ({ ...createSubmission(), entry: "new" }) as never,
+    move: createSubmission,
+    remove: createSubmission,
     room: {
       settle: () => pending(),
       warm: () => pending(),
@@ -66,14 +66,14 @@ const workspace = (file = "main.py") =>
     ]),
   );
 
-export const writable = () => new Model(workspace());
+export const createWritableModel = () => new Model(workspace());
 
 /**
  * Told at BOTH levels, which is how a consumer is meant to say it: the model
  * so the tree is built without the gestures, the prop so the panel offers
  * nothing that uses them. See `Model.readonly`.
  */
-export const sealed = () => new Model(workspace(), { readonly: true });
+export const createSealedModel = () => new Model(workspace(), { readonly: true });
 
 /**
  * A tree whose file has text shown above it, as a starter file does.
@@ -83,7 +83,7 @@ export const sealed = () => new Model(workspace(), { readonly: true });
  * and every other test keeps an unclaimed file.
  */
 export const SPOKEN_FOR = "greet.py";
-export const spokenFor = () => {
+export const createSpokenForModel = () => {
   setHeaders([{ path: SPOKEN_FOR, metadata_text: "## Write a program that greets somebody" }]);
   return new Model(workspace(SPOKEN_FOR));
 };
@@ -94,10 +94,10 @@ export const spokenFor = () => {
  * before making what goes inside it, which the workspace above never lets
  * happen.
  */
-export const recorded = () => {
-  const created: { path: string; content: string | Uint8Array; kind: "file" | "folder" }[] = [];
+export const createRecordingModel = () => {
+  const creations: { path: string; content: string | Uint8Array; kind: "file" | "folder" }[] = [];
   let next = 0;
-  const answered = () => ({
+  const createAnswer = () => ({
     transaction: `test-${++next}`,
     settled: Promise.resolve({ rejected: false }),
     entry: `made-${next}`,
@@ -106,27 +106,27 @@ export const recorded = () => {
   const model = new Model({
     ...base,
     create: (path: string, content: string | Uint8Array) => {
-      created.push({ path, content, kind: "file" });
-      return answered();
+      creations.push({ path, content, kind: "file" });
+      return createAnswer();
     },
     folder: (path: string) => {
-      created.push({ path, content: "", kind: "folder" });
-      return answered();
+      creations.push({ path, content: "", kind: "folder" });
+      return createAnswer();
     },
   } as never);
-  return { model, created };
+  return { model, creations };
 };
 
 /**
- * What a drop from a file manager carries: an entry for each of `dropped`
+ * What a drop from a file manager carries: an entry for each of `spec`
  * (see `tree-drops.harness.ts`), or -- `as: "text"` -- what dragging a row
  * of the tree carries, which is no file at all.
  */
-export const transferOf = (dropped: Spec, as: "files" | "text" = "files") => ({
+export const transferOf = (spec: Spec, as: "files" | "text" = "files") => ({
   types: as === "files" ? ["Files"] : ["text/plain"],
   items:
     as === "files"
-      ? entriesFor(dropped).map((entry) => ({
+      ? entriesFor(spec).map((entry) => ({
           kind: "file",
           type: "",
           webkitGetAsEntry: () => entry,
@@ -163,7 +163,7 @@ export const hostIn = (panel: HTMLElement): HTMLElement => {
 };
 
 /** What is marked as where a drop would land: the root, and the paths of any rows. */
-export const markedIn = (panel: HTMLElement) => ({
+export const readDropMarks = (panel: HTMLElement) => ({
   root: hostIn(panel).hasAttribute("data-root-drop-target"),
   rows: rows(panel)
     .filter((row) => row.getAttribute("data-item-drag-target") === "true")
@@ -171,7 +171,7 @@ export const markedIn = (panel: HTMLElement) => ({
 });
 
 /** Long enough for the tree to have drawn its rows. */
-export const drawn = () => new Promise<void>((done) => setTimeout(done, 250));
+export const waitForRows = () => new Promise<void>((resolve) => setTimeout(resolve, 250));
 
 /** The tree draws its rows in a shadow root, so nothing finds them by luck. */
 export const rows = (panel: HTMLElement): HTMLElement[] => {
@@ -185,16 +185,16 @@ export const pathsIn = (panel: HTMLElement) =>
   rows(panel).map((row) => row.dataset.itemPath);
 
 export const rowFor = (panel: HTMLElement, path: string): HTMLElement => {
-  const found = rows(panel).find((row) => row.dataset.itemPath === path);
-  if (!found)
+  const row = rows(panel).find((row) => row.dataset.itemPath === path);
+  if (!row)
     throw new Error(
       `no row for ${path}; the tree drew ${pathsIn(panel).join(", ")}`,
     );
-  return found;
+  return row;
 };
 
 /** The rename input a new entry is named in, while it is being named. */
-export const naming = (panel: HTMLElement) =>
+export const findRenameInput = (panel: HTMLElement) =>
   panel
     .querySelector("file-tree-container")
     ?.shadowRoot?.querySelector("[data-item-rename-input]") ?? null;
@@ -241,9 +241,9 @@ export const chromeLabels = (panel: HTMLElement): string[] =>
     .map((button) => (button.textContent ?? "").trim());
 
 export const buttonNamed = (panel: HTMLElement, label: string): HTMLElement => {
-  const found = [...panel.querySelectorAll<HTMLElement>("button")].find(
+  const button = [...panel.querySelectorAll<HTMLElement>("button")].find(
     (button) => (button.textContent ?? "").trim() === label,
   );
-  if (!found) throw new Error(`no button reading "${label}"`);
-  return found;
+  if (!button) throw new Error(`no button reading "${label}"`);
+  return button;
 };

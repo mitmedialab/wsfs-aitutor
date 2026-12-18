@@ -84,7 +84,7 @@ export const createReach = ({
       snapshot().entries.find((one) => one.path === path || nameOf(one.path) === nameOf(path));
     let entry = find();
     for (let tries = 0; !entry && tries < 100; tries += 1) {
-      await new Promise((done) => setTimeout(done, 100));
+      await new Promise((resolve) => setTimeout(resolve, 100));
       entry = find();
     }
     if (entry) await openEntry({ id: entry.entry, path: entry.path });
@@ -95,8 +95,8 @@ export const createReach = ({
     const entry = await openPath(path);
     if (!entry) return undefined;
     let open = openFiles.get(entry.entry)?.sharedText;
-    for (let tries = 0; !(open?.shared && open.editor) && tries < 50; tries += 1) {
-      await new Promise((done) => setTimeout(done, 100));
+    for (let tries = 0; !(open?.room && open.editor) && tries < 50; tries += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
       open = openFiles.get(entry.entry)?.sharedText;
     }
     return open && { open, editor: open.editor };
@@ -162,12 +162,12 @@ export const addonHandle = ({
      * has already left needs nothing, and storing it again anyway would
      * be a second write of identical text that nothing else here makes.
      */
-    const storing = [...openFiles.values()].map((open) =>
+    const stores = [...openFiles.values()].map((open) =>
       open.sharedText?.dirty ? open.sharedText.store().catch(() => undefined) : undefined,
     );
     await Promise.race([
-      Promise.all(storing),
-      new Promise((done) => setTimeout(done, ms)),
+      Promise.all(stores),
+      new Promise((resolve) => setTimeout(resolve, ms)),
     ]);
   },
   open: async (path) => void (await openPath(path)),
@@ -176,7 +176,7 @@ export const addonHandle = ({
     if (!entry) return undefined;
     let code = openFiles.get(entry.entry)?.sharedText?.source;
     for (let tries = 0; code === undefined && tries < 50; tries += 1) {
-      await new Promise((done) => setTimeout(done, 100));
+      await new Promise((resolve) => setTimeout(resolve, 100));
       code = openFiles.get(entry.entry)?.sharedText?.source;
     }
     if (code === undefined) {
@@ -260,7 +260,7 @@ export const codeHands = ({
       const refusal = hands.refusal(path);
       if (refusal) return { ok: false, why: refusal };
       const target = await openEditor(path);
-      const room = target?.open.shared;
+      const room = target?.open.room;
       if (!target || !room) return { ok: false, why: `${path} could not be opened` };
       const { open, editor } = target;
       const model = editor?.getModel();
@@ -272,7 +272,7 @@ export const codeHands = ({
         const end = model.getPositionAt(at + find.length);
         open.file.syncUndo?.stopCapturing();
         editor.pushUndoStop();
-        const done = editor.executeEdits("tutor", [
+        const isApplied = editor.executeEdits("tutor", [
           {
             range: {
               startLineNumber: start.lineNumber,
@@ -286,7 +286,7 @@ export const codeHands = ({
         ]);
         editor.pushUndoStop();
         open.file.syncUndo?.stopCapturing();
-        if (!done) return { ok: false, why: "the editor is read-only" };
+        if (!isApplied) return { ok: false, why: "the editor is read-only" };
         const after = model.getPositionAt(at + replace.length);
         editor.setPosition(after);
         editor.revealLinesInCenterIfOutsideViewport(start.lineNumber, after.lineNumber);
@@ -299,7 +299,7 @@ export const codeHands = ({
         }, TUTOR_ORIGIN);
       }
       /** A programmatic change, which `UserEdits` rightly does not count as typing: stored by saying so. */
-      open.wrote();
+      open.reportWrite();
       reportAction("tutor change applied", { path });
       return { ok: true };
     },

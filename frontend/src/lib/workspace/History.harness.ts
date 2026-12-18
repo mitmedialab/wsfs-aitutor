@@ -45,7 +45,7 @@ export const workspace = (versions: Told[] = VERSIONS) =>
   }) as unknown as Workspace;
 
 /** Each version listed, as `[transaction, who saved it]`: null where it names nobody. */
-export const listed = (): [string | undefined, string | null][] =>
+export const listVersions = (): [string | undefined, string | null][] =>
   [...document.querySelectorAll<HTMLElement>('[data-region="version"]')].map((row) => [
     row.dataset.transaction,
     row.querySelector('[data-region="saved-by"]')?.textContent?.replace(/\s+/g, " ").trim() ?? null,

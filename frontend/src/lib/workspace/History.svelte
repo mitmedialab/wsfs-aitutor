@@ -44,7 +44,7 @@
     entry,
     path,
     open = $bindable(false),
-    onRestored,
+    onRestore,
   }: {
     /** The open workspace. */
     workspace: Workspace;
@@ -55,7 +55,7 @@
     /** Whether the dialog is showing. Bindable; the list loads each time it opens. */
     open?: boolean;
     /** Told what was put back, so a caller can say so where the file is. */
-    onRestored?: (version: string) => void;
+    onRestore?: (version: string) => void;
   } = $props();
 
   const PAGE = 10;
@@ -63,10 +63,10 @@
   let versions = $state<Told[]>([]);
   let more = $state(false);
   /** Whether the server answered. False means this list is the outbox alone. */
-  let told = $state(true);
-  let reading = $state(false);
+  let serverAnswered = $state(true);
+  let isReading = $state(false);
   let failure = $state<string | undefined>(undefined);
-  let restoring = $state<string | undefined>(undefined);
+  let restoringTransaction = $state<string | undefined>(undefined);
 
   /**
    * The version being looked at, and what it says.
@@ -75,20 +75,20 @@
    * timestamp and a character count is asking them to guess. Reading is how
    * you find out whether this is the version you meant.
    */
-  let showing = $state<string | undefined>(undefined);
+  let shownTransaction = $state<string | undefined>(undefined);
   let versionText = $state<string | undefined>(undefined);
-  let reading_version = $state(false);
+  let isReadingVersion = $state(false);
 
   const look = async (version: Told) => {
-    if (showing === version.transaction) {
+    if (shownTransaction === version.transaction) {
       /** Clicking the open one closes it: the list is the thing being used. */
-      showing = undefined;
+      shownTransaction = undefined;
       versionText = undefined;
       return;
     }
-    showing = version.transaction;
+    shownTransaction = version.transaction;
     versionText = undefined;
-    reading_version = true;
+    isReadingVersion = true;
     try {
       const payload = await workspace.at(entry, version.transaction);
       versionText =
@@ -98,7 +98,7 @@
     } catch (reason) {
       versionText = reason instanceof Error ? reason.message : String(reason);
     } finally {
-      reading_version = false;
+      isReadingVersion = false;
     }
   };
 
@@ -112,19 +112,19 @@
       .accepted;
 
   const read = async (again: boolean) => {
-    if (reading) return;
-    reading = true;
+    if (isReading) return;
+    isReading = true;
     failure = undefined;
     try {
       const before = again ? (oldest() ?? undefined) : undefined;
       const page = await workspace.history(entry, { before, limit: PAGE });
       versions = again ? [...versions, ...page.versions] : page.versions;
       more = page.more;
-      told = page.told;
+      serverAnswered = page.told;
     } catch (reason) {
       failure = reason instanceof Error ? reason.message : String(reason);
     } finally {
-      reading = false;
+      isReading = false;
     }
   };
 
@@ -143,7 +143,7 @@
   });
 
   const restore = async (version: Told) => {
-    restoring = version.transaction;
+    restoringTransaction = version.transaction;
     failure = undefined;
     try {
       const { settled } = await workspace.restore(entry, version.transaction);
@@ -152,12 +152,12 @@
         failure = `That version was not put back: ${answer.reason}`;
         return;
       }
-      onRestored?.(version.transaction);
+      onRestore?.(version.transaction);
       open = false;
     } catch (reason) {
       failure = reason instanceof Error ? reason.message : String(reason);
     } finally {
-      restoring = undefined;
+      restoringTransaction = undefined;
     }
   };
 
@@ -169,8 +169,8 @@
    * back to the server's only when the client said nothing.
    */
   const when = (one: Told) => {
-    const reading = localized(one.at);
-    if (reading !== undefined) return reading.local.toUTCString().slice(0, 22);
+    const stamp = localized(one.at);
+    if (stamp !== undefined) return stamp.local.toUTCString().slice(0, 22);
     return one.at.accepted === null
       ? "just now"
       : new Date(one.at.accepted).toUTCString().slice(0, 22);
@@ -195,11 +195,11 @@
   $effect(() => {
     const element = sentinel;
     if (element === undefined || element === null || !more) return;
-    const watching = new IntersectionObserver((entries) => {
+    const observer = new IntersectionObserver((entries) => {
       if (entries.some((one) => one.isIntersecting)) void read(true);
     });
-    watching.observe(element);
-    return () => watching.disconnect();
+    observer.observe(element);
+    return () => observer.disconnect();
   });
 </script>
 
@@ -228,7 +228,7 @@
     </Dialog.Header>
 
     <div class="min-h-0 flex-1 overflow-auto px-2 py-2" data-region="history">
-      {#if !told}
+      {#if !serverAnswered}
         <p
           class="text-muted-foreground px-3 py-2 text-xs"
           data-region="history-partial"
@@ -295,23 +295,23 @@
               onclick={() => look(version)}
             >
               <Eye />
-              {showing === version.transaction ? "Hide" : "View"}
+              {shownTransaction === version.transaction ? "Hide" : "View"}
             </Button>
             <Button
               size="xs"
               variant="ghost"
               data-region="restore"
-              disabled={restoring !== undefined || version.kind !== "text"}
+              disabled={restoringTransaction !== undefined || version.kind !== "text"}
               onclick={() => restore(version)}
             >
               <RotateCcw />
-              {restoring === version.transaction ? "Putting back…" : "Restore"}
+              {restoringTransaction === version.transaction ? "Putting back…" : "Restore"}
             </Button>
           </div>
 
-          {#if showing === version.transaction}
+          {#if shownTransaction === version.transaction}
             <div class="px-3 pb-3" data-region="preview">
-              {#if reading_version}
+              {#if isReadingVersion}
                 <p class="text-muted-foreground text-xs">Reading…</p>
               {:else}
                 <pre
@@ -321,7 +321,7 @@
           {/if}
         </div>
       {:else}
-        {#if !reading}
+        {#if !isReading}
           <p class="text-muted-foreground px-3 py-6 text-center text-sm">
             Nothing has been written to this file yet.
           </p>
@@ -339,10 +339,10 @@
             size="sm"
             class="w-full"
             data-region="load-more"
-            disabled={reading}
+            disabled={isReading}
             onclick={() => read(true)}
           >
-            {reading ? "Loading…" : "Load more"}
+            {isReading ? "Loading…" : "Load more"}
           </Button>
         </div>
       {/if}
@@ -365,7 +365,7 @@
   </div>
   {test(async ({ expect, user }) => {
     await h.sleep(100);
-    expect(h.listed()).toEqual([
+    expect(h.listVersions()).toEqual([
       ["Q-1", null],
       ["R-1", null],
       ["V-2", "by bob@example.edu"],

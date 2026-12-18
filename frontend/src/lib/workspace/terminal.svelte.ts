@@ -93,13 +93,13 @@ export class TerminalSplit {
      */
     $effect(() => {
       const api = this.view;
-      const wanted = this.#runnable();
+      const isRunnable = this.#runnable();
       if (api === undefined) return;
       /** Read without subscribing: this effect is what SETS it, and a read that
        *  subscribed would schedule itself again on its own answer. */
       const existing = untrack(() => this.terminal);
 
-      if (!wanted) {
+      if (!isRunnable) {
         if (existing !== undefined) {
           api.removePanel(existing);
           this.terminal = undefined;
@@ -208,20 +208,20 @@ export const runOnKeys = (
 ) => {
   $effect(() => {
     const editor = editorOf();
-    const mounted = runnerOf();
-    if (editor === undefined || mounted === undefined) return;
+    const runner = runnerOf();
+    if (editor === undefined || runner === undefined) return;
     const subscription = editor.onKeyDown((event) => {
       const key = event.browserEvent.key;
-      const saving =
+      const isSaveKey =
         (event.ctrlKey || event.metaKey) && key.toLowerCase() === "s";
       /** Plain shift: ctrl+shift+enter is the editor's own, and stays it. */
-      const asked =
+      const isRunKey =
         event.shiftKey && key === "Enter" && !event.ctrlKey && !event.metaKey;
-      if (!saving && !asked) return;
+      if (!isSaveKey && !isRunKey) return;
       event.preventDefault();
       event.stopPropagation();
       /** Refused while a run is going -- see `run` in `Runner.svelte`. */
-      void mounted.run();
+      void runner.run();
     });
     return () => subscription.dispose();
   });

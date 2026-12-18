@@ -142,7 +142,7 @@ export const dataUrl = async () => {
 
 /** A notebook leaving the workspace -- a download, a zip -- has its bytes put back, and other files are as they are. */
 export const downloaded = async () => {
-  const { gathered } = await import("../../workspace/transfer");
+  const { gatherArchive } = await import("../../workspace/transfer");
   const store = memoryStore();
   const original = JSON.parse(START);
   original.cells[1].outputs = coalesced(RUN);
@@ -158,7 +158,7 @@ export const downloaded = async () => {
     read: async (path: string) => ({ kind: "text", text: files[path] }),
     assets: { put: store.put, get: store.get },
   };
-  const out = await gathered(workspace as never, "work");
+  const out = await gatherArchive(workspace as never, "work");
   const decoded = Object.fromEntries(out.map((one) => [one.name, one.bytes && new TextDecoder().decode(one.bytes)]));
   return {
     names: out.map((one) => one.name),

@@ -8,7 +8,7 @@ import * as Y from "yjs";
 import { SharedUndo } from "../editors/code/undo";
 import { UserEdits } from "./edits";
 
-type Watched = ConstructorParameters<typeof UserEdits>[0];
+type WatchedEditor = ConstructorParameters<typeof UserEdits>[0];
 
 /**
  * An editor and its binding, as `UserEdits` sees them. The binding does what
@@ -17,7 +17,7 @@ type Watched = ConstructorParameters<typeof UserEdits>[0];
  * the transaction's cleanup -- reading the event's `delta` first, which is a
  * transaction of its own.
  */
-const bound = () => {
+const createBoundEditor = () => {
   const doc = new Y.Doc();
   const text = doc.getText("content");
   text.insert(0, "print('hi')\n");
@@ -28,11 +28,11 @@ const bound = () => {
     hasTextFocus: () => true,
     onDidPaste: () => ({ dispose() {} }),
     onDidChangeModelContent: (listener: (event: unknown) => void) => (listeners.push(listener), { dispose() {} }),
-  } as unknown as Watched;
+  } as unknown as WatchedEditor;
   const binding = { ytext: text, monacoModel: model };
   let version = 1;
   /** The model reporting one change, and what VS Code says caused it. */
-  const reported = (source: string, kind?: string) =>
+  const reportChange = (source: string, kind?: string) =>
     listeners.forEach((listener) =>
       listener({
         changes: [{ text: "x", rangeLength: 0, rangeOffset: 0 }],
@@ -46,12 +46,12 @@ const bound = () => {
   text.observe((event, transaction) => {
     if (transaction.origin === binding) return;
     void event.delta;
-    reported("applyEdits");
+    reportChange("applyEdits");
   });
   /** A keystroke: the model changes, then the binding writes it into the text. */
-  const type = (inserted: string) => {
-    reported("cursor", "type");
-    doc.transact(() => text.insert(text.length, inserted), binding);
+  const type = (characters: string) => {
+    reportChange("cursor", "type");
+    doc.transact(() => text.insert(text.length, characters), binding);
   };
   return { doc, text, editor, binding, type };
 };
@@ -61,11 +61,11 @@ const bound = () => {
  * text, and the person presses Ctrl+Z and Ctrl+Y (their editor's
  * `SharedUndo`): what `UserEdits` made of each, in order.
  */
-export const namedInTurn = () => {
-  const { doc, text, editor, binding, type } = bound();
+export const nameEachInTurn = () => {
+  const { doc, text, editor, binding, type } = createBoundEditor();
   const edits = new UserEdits(editor, text);
-  const heard: string[] = [];
-  edits.subscribe({ edited: (edit) => heard.push(edit.did), ignored: (why) => heard.push(why) });
+  const outcomes: string[] = [];
+  edits.subscribe({ edit: (edit) => outcomes.push(edit.did), ignoredChange: (why) => outcomes.push(why) });
   const history = new SharedUndo(text, binding);
 
   type("x");
@@ -79,5 +79,5 @@ export const namedInTurn = () => {
 
   history.undo();
   history.redo();
-  return heard;
+  return outcomes;
 };

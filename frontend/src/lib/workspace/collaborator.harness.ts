@@ -8,10 +8,10 @@
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { onTestFinished } from "vitest";
 import * as Y from "yjs";
-import { copyName, keepCopiesOf, persisting } from "./collaborator";
+import { copyName, keepCopiesOf, persist } from "./collaborator";
 
 /** Put `value` where `name` was on `on`, and put the original back after the test. */
-const replacing = (on: object, name: string, value: unknown) => {
+const replaceProperty = (on: object, name: string, value: unknown) => {
   const real = Object.getOwnPropertyDescriptor(on, name);
   Object.defineProperty(on, name, { configurable: true, writable: true, value });
   onTestFinished(() => {
@@ -24,22 +24,22 @@ const tick = (ms = 20) => new Promise((wake) => setTimeout(wake, ms));
 
 /** An empty IndexedDB of this test's own, and the first generation after it. */
 const disk = () => {
-  replacing(globalThis, "indexedDB", new IDBFactory());
-  replacing(globalThis, "IDBKeyRange", IDBKeyRange);
+  replaceProperty(globalThis, "indexedDB", new IDBFactory());
+  replaceProperty(globalThis, "IDBKeyRange", IDBKeyRange);
   onTestFinished(() => keepCopiesOf(""));
 };
 
 /**
- * Open this machine's copy of `entry` in a new document, add `typing` to its
+ * Open this machine's copy of `entry` in a new document, add `addedText` to its
  * text, close it, and say what the text was on opening.
  */
-const visit = async (entry: string, typing = "") => {
+const visit = async (entry: string, addedText = "") => {
   const doc = new Y.Doc();
-  const kept = persisting(entry, doc);
-  await kept.loaded;
-  const found = doc.getText("t").toString();
-  if (typing) doc.getText("t").insert(found.length, typing);
-  await kept.stop();
+  const copy = persist(entry, doc);
+  await copy.whenLoaded;
+  const textOnOpen = doc.getText("t").toString();
+  if (addedText) doc.getText("t").insert(textOnOpen.length, addedText);
+  await copy.stop();
   doc.destroy();
   /**
    * `y-indexeddb` goes on tidying the copy (dropping the updates the flush
@@ -47,7 +47,7 @@ const visit = async (entry: string, typing = "") => {
    * person between two tabs would.
    */
   await tick();
-  return found;
+  return textOnOpen;
 };
 
 /**
@@ -80,20 +80,20 @@ export const namesOf = (generation: string | null) => {
  * a second teardown, or a browser tearing the page down around the first,
  * would. What each `stop` did, and what the copy holds after.
  */
-export const stoppedTwice = async () => {
+export const stopTwice = async () => {
   disk();
   const doc = new Y.Doc();
-  const kept = persisting("E-1", doc);
-  await kept.loaded;
+  const copy = persist("E-1", doc);
+  await copy.whenLoaded;
   doc.getText("t").insert(0, "typed");
-  const outcome = (stopping: Promise<void>) =>
-    stopping.then(
+  const outcome = (pendingStop: Promise<void>) =>
+    pendingStop.then(
       () => "resolved",
       (reason: Error) => `rejected: ${reason.name}`,
     );
-  const once = await outcome(kept.stop());
-  const twice = await outcome(kept.stop());
+  const once = await outcome(copy.stop());
+  const twice = await outcome(copy.stop());
   doc.destroy();
   await tick();
-  return { once, twice, kept: await visit("E-1") };
+  return { once, twice, keptText: await visit("E-1") };
 };

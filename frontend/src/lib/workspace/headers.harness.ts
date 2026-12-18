@@ -4,10 +4,10 @@
  */
 import { headerFor, setHeaders } from "./headers";
 
-/** The text above `written`, asked for at `asked`. */
-export const headerAt = (written: string, asked: string) => {
-  setHeaders([{ path: written, metadata_text: "## Count to ten" }]);
-  return headerFor(asked);
+/** The text above `headerPath`, asked for at `requestPath`. */
+export const headerAt = (headerPath: string, requestPath: string) => {
+  setHeaders([{ path: headerPath, metadata_text: "## Count to ten" }]);
+  return headerFor(requestPath);
 };
 
 /** The header of a starter file whose metadata read as `text`. */

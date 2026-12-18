@@ -43,13 +43,13 @@ export type EntrySnapshot = {
    * What the user is looking at is not any of the versions above yet.
    *
    * True in a snapshot taken with `resolveDirty` only for a file whose room
-   * is not open yet, and then `stored` names the draft its text was kept as.
+   * is not open yet, and then `storedTransaction` names the draft its text was kept as.
    */
   dirty: boolean;
   /** How far opening this file's room has got. Diagnostic. */
   stage: string;
   /** Whether this file's editor is being watched for the user's own edits. */
-  watching: boolean;
+  editsWatched: boolean;
   /** Whether this file's room may write it back right now. Diagnostic. */
   speaks: boolean;
   /**
@@ -148,7 +148,7 @@ export const createSnapshotTaker = ({
          * too; the entry stays dirty, because that text still has to reach
          * the file once the room opens.
          */
-        const transaction = sharedText.storing() ?? keepAsDraft(entry, sharedText.source);
+        const transaction = sharedText.sendTransaction() ?? keepAsDraft(entry, sharedText.source);
         if (transaction !== undefined) storedTransactions.set(entry, transaction);
       }
 
@@ -156,7 +156,7 @@ export const createSnapshotTaker = ({
     // Copied up front: reading the set is what makes a live view of this
     // re-render, and reading it per entry would not happen at all in a
     // workspace that is still empty.
-    const showing = new Set(inView.showing);
+    const visibleIds = new Set(inView.visibleIds);
     const entries: EntrySnapshot[] = [];
     for (const entry of workspace.entries().values()) {
       const path = index.of(entry.id);
@@ -173,16 +173,16 @@ export const createSnapshotTaker = ({
           content: entry.content_version ?? null,
         },
         open: open !== undefined,
-        visible: showing.has(entry.id),
+        visible: visibleIds.has(entry.id),
         dirty: open?.sharedText?.dirty === true,
-        stage: open?.sharedText?.rooms?.get(entry.id)?.opening ?? "no room",
-        watching: open?.sharedText?.userEdits !== undefined,
+        stage: open?.sharedText?.rooms?.get(entry.id)?.openStage ?? "no room",
+        editsWatched: open?.sharedText?.userEdits !== undefined,
         speaks: open?.sharedText?.rooms?.get(entry.id)?.speaks === true,
         /** What the panel is SHOWING, not what the file has run. A student
          *  who has asked for the latest run only is telling the tutor which
          *  runs they mean, and the count beside the attachment has to be the
          *  same number the terminal is drawing. See `runs.svelte.ts`. */
-        executions: runs.shown(open?.sharedText?.executions ?? []).length,
+        executions: runs.selectShown(open?.sharedText?.executions ?? []).length,
         ...(storedTransactions.has(entry.id) ? { storedTransaction: storedTransactions.get(entry.id) } : {}),
       });
     }

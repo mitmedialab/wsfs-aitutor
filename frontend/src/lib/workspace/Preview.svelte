@@ -66,8 +66,8 @@
    */
   const source = $derived.by(() => {
     if (!binary || binary.missing) return undefined;
-    const copied = new Uint8Array(binary.bytes);
-    const url = URL.createObjectURL(new Blob([copied], { type: image ?? binary.mime }));
+    const bytesCopy = new Uint8Array(binary.bytes);
+    const url = URL.createObjectURL(new Blob([bytesCopy], { type: image ?? binary.mime }));
     return url;
   });
 

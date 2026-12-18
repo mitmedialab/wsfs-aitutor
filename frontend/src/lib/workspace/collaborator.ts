@@ -59,16 +59,16 @@ export const copyName = (entry: string) =>
  * file finds it -- which is the whole point: work reaches here the moment it
  * is typed, and outlives the tab that typed it.
  */
-export const persisting: Persist = (entry, doc) => {
+export const persist: Persist = (entry, doc) => {
   const persistence = new IndexeddbPersistence(copyName(entry), doc);
   return {
-    loaded: persistence.whenSynced.then(() => undefined),
+    whenLoaded: persistence.whenSynced.then(() => undefined),
     stop: async () => {
       /**
        * The flush is best effort, and it has to be: a store that is already
        * closing throws from `storeState`, and that throw used to abandon the
        * flush of every other room beside this one. See
-       * `persisting.StoppedTwice`, and `Rooms.OneBrokenFlush`.
+       * `persist.DoubleStop`, and `Rooms.OneBrokenFlush`.
        */
       try {
         await storeState(persistence, true);
@@ -92,9 +92,9 @@ export const persisting: Persist = (entry, doc) => {
  * and a hand-built path had nowhere to keep either -- which is how they went
  * on calling routes that had moved, and then calling them unauthenticated.
  */
-export const hostedIn = (workspace: Pick<Workspace, "room">): Host => ({
+export const createHost = (workspace: Pick<Workspace, "room">): Host => ({
   settle: (entry) => workspace.room.settle(entry),
-  stored: (entry, version) => workspace.room.stored(entry, version),
+  markStored: (entry, version) => workspace.room.stored(entry, version),
   handOver: (entry, update) => workspace.room.handOver(entry, update),
 });
 
@@ -102,7 +102,7 @@ export const hostedIn = (workspace: Pick<Workspace, "room">): Host => ({
 // Types, run by Vitest through suede.nests (see `vite.config.ts`). Erased like
 // every other type: nothing here reaches a build.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { acrossGenerations, namesOf, stoppedTwice } from "./collaborator.harness";
+import type { acrossGenerations, namesOf, stopTwice } from "./collaborator.harness";
 
 declare namespace keepCopiesOf {
   /**
@@ -131,9 +131,9 @@ declare namespace persisting {
    * Putting a copy down twice -- a second teardown, or a browser tearing the
    * page down around the first -- never throws, and what was typed is kept.
    */
-  export type StoppedTwice = Expect<
-    Invoke<typeof stoppedTwice, []>,
+  export type DoubleStop = Expect<
+    Invoke<typeof stopTwice, []>,
     "=",
-    { once: "resolved"; twice: "resolved"; kept: "typed" }
+    { once: "resolved"; twice: "resolved"; keptText: "typed" }
   >;
 }

@@ -173,7 +173,7 @@ export class WarmPool<T extends DisposableResource> {
    * afterwards still disposes them correctly.
    */
   async close(reason?: unknown): Promise<void> {
-    // See `WarmPool.Closed`.
+    // See `WarmPool.ClosedPool`.
     if (this.#closed) return;
     this.#closed = true;
 
@@ -295,10 +295,10 @@ function abortError(signal: AbortSignal): unknown {
 // see `pool.harness.ts`.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
-  closedWithALeaseOut,
+  closeWithALeaseOut,
   factoryFails,
-  leasedAndReleased,
-  replacedOnlyOnceDisposed,
+  leaseAndRelease,
+  replaceOnlyOnceDisposed,
   waitersInOrder,
 } from "./pool.harness";
 
@@ -307,12 +307,12 @@ declare namespace WarmPool {
    * Warmed up front to `max`. A lease is never reused: releasing it (twice
    * is the same as once) disposes it, and a fresh one is made in its place.
    */
-  export type NeverReused = Expect<
-    Invoke<typeof leasedAndReleased, []>,
+  export type NoReuse = Expect<
+    Invoke<typeof leaseAndRelease, []>,
     "=",
     {
-      warmed: { ready: 2; creating: 0; inUse: 0; disposing: 0; waiting: 0; alive: 2 };
-      leased: 1;
+      warmStats: { ready: 2; creating: 0; inUse: 0; disposing: 0; waiting: 0; alive: 2 };
+      leasedResource: 1;
       released: true;
       log: ["create 1", "create 2", "dispose 1", "create 3"];
       after: { ready: 2; creating: 0; inUse: 0; disposing: 0; waiting: 0; alive: 2 };
@@ -331,11 +331,11 @@ declare namespace WarmPool {
    * made only once disposal has finished, so there are never more than `max`
    * alive at once.
    */
-  export type ReplacedOnceDisposed = Expect<
-    Invoke<typeof replacedOnlyOnceDisposed, []>,
+  export type ReplacementAfterDisposal = Expect<
+    Invoke<typeof replaceOnlyOnceDisposed, []>,
     "=",
     {
-      whileDisposing: {
+      duringDisposal: {
         log: ["create 1"];
         stats: { ready: 0; creating: 0; inUse: 0; disposing: 1; waiting: 0; alive: 1 };
       };
@@ -352,7 +352,7 @@ declare namespace WarmPool {
     Invoke<typeof factoryFails, []>,
     "=",
     {
-      told: "create 1 failed";
+      outcome: "create 1 failed";
       beforeRetry: ["create 1 failed"];
       log: ["create 1 failed", "create 2"];
       after: { ready: 1; creating: 0; inUse: 0; disposing: 0; waiting: 0; alive: 1 };
@@ -363,8 +363,8 @@ declare namespace WarmPool {
    * Closing refuses everybody waiting and everybody after. A lease already
    * out is still disposed when released, and nothing is made to replace it.
    */
-  export type Closed = Expect<
-    Invoke<typeof closedWithALeaseOut, []>,
+  export type ClosedPool = Expect<
+    Invoke<typeof closeWithALeaseOut, []>,
     "=",
     {
       waiter: "WarmPool is closed";

@@ -22,7 +22,7 @@ export type ClientToken = Parameters<typeof createYjsProvider>[2] extends infer 
 const LOCAL_CHANGES = "local-changes";
 const CONNECTION_STATUS = "connection-status";
 
-const wrapped = (sweet: YSweetProvider): Provider => ({
+const wrapProvider = (sweet: YSweetProvider): Provider => ({
   get synced() {
     return sweet.status === "connected";
   },
@@ -36,22 +36,22 @@ const wrapped = (sweet: YSweetProvider): Provider => ({
     };
     sweet.on("synced", listener);
   },
-  watch: (changed) => {
-    sweet.on(LOCAL_CHANGES, changed);
-    sweet.on(CONNECTION_STATUS, changed);
+  watch: (onChange) => {
+    sweet.on(LOCAL_CHANGES, onChange);
+    sweet.on(CONNECTION_STATUS, onChange);
     return () => {
-      sweet.off(LOCAL_CHANGES, changed);
-      sweet.off(CONNECTION_STATUS, changed);
+      sweet.off(LOCAL_CHANGES, onChange);
+      sweet.off(CONNECTION_STATUS, onChange);
     };
   },
   ahead: () => sweet.hasLocalChanges,
-  handedOver: () =>
-    new Promise<void>((done) => {
-      if (!sweet.hasLocalChanges) return done();
+  waitForHandOver: () =>
+    new Promise<void>((resolve) => {
+      if (!sweet.hasLocalChanges) return resolve();
       const listener = (has: boolean) => {
         if (has) return;
         sweet.off(LOCAL_CHANGES, listener);
-        done();
+        resolve();
       };
       sweet.on(LOCAL_CHANGES, listener);
     }),
@@ -72,5 +72,5 @@ export const ysweet =
     const sweet = createYjsProvider(doc, entry, () => token(entry), {
       showDebuggerLink: false,
     });
-    return { provider: wrapped(sweet), leave: () => {} };
+    return { provider: wrapProvider(sweet), leave: () => {} };
   };

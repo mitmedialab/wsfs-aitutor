@@ -3,7 +3,7 @@
  *
  * `open` puts a file in a tab of its own, or brings its tab forward, and
  * makes the `OpenFile` (`open-file.svelte.ts`) that everything else in the
- * workspace reads; `following` keeps the tabs, the tree and the open files
+ * workspace reads; `keepInStep` keeps the tabs, the tree and the open files
  * in step after that -- a tab activated, opened or closed, a file renamed or
  * removed -- and tells the add-ons each. What a tab draws is
  * `FileView.svelte`.
@@ -16,7 +16,7 @@ import type { Events, WorkspaceEvents } from "../addons";
 import type FileView from "./FileView.svelte";
 import type { Id, Model as FileTreeModel } from "./tree-model";
 import type { InView } from "./inview.svelte";
-import type { Maximized } from "./maximized.svelte";
+import type { Maximization } from "./maximized.svelte";
 import { OpenFile, type EditorHooks } from "./open-file.svelte";
 import { nameOf } from "./paths";
 import type { Rooms } from "./rooms";
@@ -26,9 +26,9 @@ import type { Snapshot, SnapshotOptions } from "./snapshot";
 export type TabsAPI = ViewAPI<"dock", { file: typeof FileView }>;
 
 /** What a file's panel is handed besides the file itself. */
-export type FileParams = Omit<ComponentProps<typeof FileView>["params"], "opened">;
+export type FileParams = Omit<ComponentProps<typeof FileView>["params"], "openFile">;
 
-/** The tabs of one workspace's dock: `open` puts a file in one, `following` keeps them in step. */
+/** The tabs of one workspace's dock: `open` puts a file in one, `keepInStep` keeps them in step. */
 export const fileTabs = ({
   tabsAPI,
   tree,
@@ -36,7 +36,7 @@ export const fileTabs = ({
   rooms,
   openFiles,
   inView,
-  maximized,
+  maximization,
   snapshot,
   events,
   reportAction,
@@ -56,8 +56,8 @@ export const fileTabs = ({
   openFiles: Map<Id, OpenFile>;
   /** Which tabs are on screen, told of each as it opens and closes. */
   inView: InView;
-  /** Undone when the last tab closes. See `Maximized`. */
-  maximized: Maximized;
+  /** Undone when the last tab closes. See `Maximization`. */
+  maximization: Maximization;
   snapshot: (options?: SnapshotOptions) => Snapshot;
   /** What the add-ons hear: `fileOpen`, from here. */
   events: Events<WorkspaceEvents>;
@@ -105,17 +105,17 @@ export const fileTabs = ({
     openInProgress.add(id);
     try {
       const title = nameOf(path);
-      const opened = new OpenFile(
+      const openFile = new OpenFile(
         entry,
         rooms,
         editorProps,
         workspace,
         readOnly(path),
       );
-      openFiles.set(id, opened);
+      openFiles.set(id, openFile);
       await tabsAPI.addComponentPanel(
         "file",
-        { opened, ...params(id) },
+        { openFile, ...params(id) },
         { id, title },
       );
       /**
@@ -141,7 +141,7 @@ export const fileTabs = ({
    * Keep the tabs, the tree and the open files in step from now on; returns
    * what stops it, and what puts every open file away.
    */
-  const following = (): ({ dispose(): void } | (() => void))[] => {
+  const keepInStep = (): ({ dispose(): void } | (() => void))[] => {
     /**
      * Which files the person can actually see, as a list of paths.
      *
@@ -184,18 +184,18 @@ export const fileTabs = ({
          * control anywhere that would bring it back. Closing the last file is
          * the one case where this undoes itself.
          */
-        if (maximized.on && tabsAPI.panels.length === 0) maximized.toggle();
+        if (maximization.on && tabsAPI.panels.length === 0) maximization.toggle();
       }),
       tree.subscribe({
         open,
-        renamed: ({ id, path }) => {
+        rename: ({ id, path }) => {
           openFiles.get(id)?.move(path);
           const panel = tab(id);
           if (panel === undefined) return;
           panel.api.updateParameters({ workspace, path });
           panel.api.setTitle(nameOf(path));
         },
-        removed: ({ id }) => {
+        removal: ({ id }) => {
           tab(id)?.api.close();
           openFiles.get(id)?.sharedText?.dispose();
           openFiles.delete(id);
@@ -204,5 +204,5 @@ export const fileTabs = ({
     ];
   };
 
-  return { open, following };
+  return { open, keepInStep };
 };

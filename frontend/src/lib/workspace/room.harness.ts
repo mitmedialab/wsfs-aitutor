@@ -15,14 +15,14 @@ const provider = (synced: boolean): Provider => ({
   once: () => {},
   watch: () => () => {},
   ahead: () => false,
-  handedOver: async () => {},
+  waitForHandOver: async () => {},
   destroy: () => {},
 });
 
-type Made = {
+type TestRooms = {
   rooms: Rooms;
   /** How many times a room joined the collaboration service. */
-  entered: () => number;
+  enters: () => number;
   /** How many times a room read the file at a version. */
   reads: () => number;
 };
@@ -31,14 +31,14 @@ type Made = {
  * A register of rooms. `stop` is what putting a room's copy down does;
  * `synced` says whether each provider handed out, in turn, has the document.
  */
-const made = ({
+const createRooms = ({
   stop = async () => {},
   synced = [true],
 }: {
   stop?: (entry: string) => Promise<void>;
   synced?: boolean[];
-} = {}): Made => {
-  let entered = 0;
+} = {}): TestRooms => {
+  let enterCount = 0;
   let reads = 0;
   const workspace = {
     watch: () => () => {},
@@ -50,32 +50,32 @@ const made = ({
     },
   } as unknown as Workspace;
   const enter: Enter = () => {
-    entered += 1;
-    return { provider: provider(synced[entered - 1] ?? true), leave: () => {} };
+    enterCount += 1;
+    return { provider: provider(synced[enterCount - 1] ?? true), leave: () => {} };
   };
   const host: Host = {
     settle: async () => "V-1",
-    stored: async () => {},
+    markStored: async () => {},
     handOver: async () => {},
   };
-  const persist: Persist = (entry) => ({ loaded: Promise.resolve(), stop: () => stop(entry) });
+  const persist: Persist = (entry) => ({ whenLoaded: Promise.resolve(), stop: () => stop(entry) });
   const rooms = new Rooms(workspace, enter, host, persist);
-  return { rooms, entered: () => entered, reads: () => reads };
+  return { rooms, enters: () => enterCount, reads: () => reads };
 };
 
 /**
  * A file's tab is shut and the same file opened again while the first room
  * is still flushing to disk -- then the flush finishes.
  */
-export const reopenedWhileClosing = async () => {
-  let flushed!: () => void;
-  const flushing = new Promise<void>((done) => (flushed = done));
-  const { rooms } = made({ stop: () => flushing });
+export const reopenWhileClosing = async () => {
+  let finishFlush!: () => void;
+  const pendingFlush = new Promise<void>((resolve) => (finishFlush = resolve));
+  const { rooms } = createRooms({ stop: () => pendingFlush });
   const first = await rooms.open("E-1");
-  const closing = rooms.close("E-1");
+  const pendingClose = rooms.close("E-1");
   const second = await rooms.open("E-1");
-  flushed();
-  await closing;
+  finishFlush();
+  await pendingClose;
   return {
     fresh: second !== first,
     registered: rooms.get("E-1") === second,
@@ -84,39 +84,39 @@ export const reopenedWhileClosing = async () => {
 };
 
 /** Two rooms put away together, one of whose copies cannot be flushed. */
-export const disposedWithOneBrokenFlush = async () => {
-  const flushed: string[] = [];
-  const { rooms } = made({
+export const disposeWithOneBrokenFlush = async () => {
+  const flushedEntries: string[] = [];
+  const { rooms } = createRooms({
     stop: async (entry) => {
       if (entry === "E-1") throw new Error("store already closing");
-      flushed.push(entry);
+      flushedEntries.push(entry);
     },
   });
   await rooms.open("E-1");
   await rooms.open("E-2");
-  const settled = await rooms.dispose().then(
+  const outcome = await rooms.dispose().then(
     () => "resolved",
     () => "rejected",
   );
-  return { settled, flushed, held: rooms.byEntry.size, gone: rooms.gone };
+  return { outcome, flushedEntries, roomCount: rooms.byEntry.size, gone: rooms.gone };
 };
 
 /** Two callers attach one room at once: how many times it joined the service. */
-export const attachedTwiceAtOnce = async () => {
-  const { rooms, entered } = made();
+export const attachTwiceAtOnce = async () => {
+  const { rooms, enters } = createRooms();
   const room = new Room("E-1", rooms);
   await Promise.all([room.attach(), room.attach()]);
-  return { entered: entered(), attached: room.attached };
+  return { enterCount: enters(), attached: room.attached };
 };
 
 /**
  * The first provider never receives the document, so the first attach gives
  * up after 30s; then somebody attaches again.
  */
-export const attachedAgainAfterGivingUp = async () => {
+export const attachAgainAfterGivingUp = async () => {
   vi.useFakeTimers();
   onTestFinished(() => void vi.useRealTimers());
-  const { rooms, entered } = made({ synced: [false, true] });
+  const { rooms, enters } = createRooms({ synced: [false, true] });
   const room = new Room("E-1", rooms);
   const first = room.attach().then(
     () => "attached",
@@ -127,7 +127,7 @@ export const attachedAgainAfterGivingUp = async () => {
     () => "attached",
     (reason: Error) => reason.message,
   );
-  return { first: await first, second, entered: entered(), attached: room.attached };
+  return { first: await first, second, enterCount: enters(), attached: room.attached };
 };
 
 /**
@@ -135,10 +135,10 @@ export const attachedAgainAfterGivingUp = async () => {
  * and whether it may write the file back, before and after it attaches and
  * catches up.
  */
-export const heardWhileDetached = async () => {
-  const { rooms, reads } = made();
+export const hearWhileDetached = async () => {
+  const { rooms, reads } = createRooms();
   const room = new Room("E-1", rooms);
-  room.heard("T-2");
+  room.hear("T-2");
   await Promise.resolve();
   const readThen = reads();
   await room.attach();

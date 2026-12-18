@@ -16,7 +16,7 @@ export type FileEntry = {
   isFile: true;
   isDirectory: false;
   name: string;
-  file(found: (file: File) => void, failed?: (error: unknown) => void): void;
+  file(onFile: (file: File) => void, onError?: (error: unknown) => void): void;
 };
 
 /** What this reads of a `FileSystemDirectoryEntry`. */
@@ -25,19 +25,19 @@ export type FolderEntry = {
   isDirectory: true;
   name: string;
   createReader(): {
-    readEntries(found: (entries: Entry[]) => void, failed?: (error: unknown) => void): void;
+    readEntries(onEntries: (entries: Entry[]) => void, onError?: (error: unknown) => void): void;
   };
 };
 
 export type Entry = FileEntry | FolderEntry;
 
 /** What a drop brought: each file with its path, and every folder (ending in `/`). */
-export type Walked = { files: { path: Path; file: File }[]; folders: Path[] };
+export type DroppedFiles = { files: { path: Path; file: File }[]; folders: Path[] };
 
 const isEntry = (one: Entry | File): one is Entry => "isFile" in one && "isDirectory" in one;
 
 const fileOf = (entry: FileEntry) =>
-  new Promise<File>((found, failed) => entry.file(found, failed));
+  new Promise<File>((resolve, reject) => entry.file(resolve, reject));
 
 /**
  * Everything in a folder. A reader hands its entries over in batches --
@@ -48,24 +48,24 @@ const childrenOf = async (folder: FolderEntry): Promise<Entry[]> => {
   const reader = folder.createReader();
   const children: Entry[] = [];
   for (;;) {
-    const batch = await new Promise<Entry[]>((found, failed) =>
-      reader.readEntries(found, failed),
+    const batch = await new Promise<Entry[]>((resolve, reject) =>
+      reader.readEntries(resolve, reject),
     );
     if (batch.length === 0) return children;
     children.push(...batch);
   }
 };
 
-const joined = (parts: readonly Walked[]): Walked => ({
+const joinParts = (parts: readonly DroppedFiles[]): DroppedFiles => ({
   files: parts.flatMap((part) => part.files),
   folders: parts.flatMap((part) => part.folders),
 });
 
-const walk = async (entry: Entry, within: Path): Promise<Walked> => {
+const walk = async (entry: Entry, within: Path): Promise<DroppedFiles> => {
   if (entry.isFile)
     return { files: [{ path: `${within}${entry.name}`, file: await fileOf(entry) }], folders: [] };
   const folder = `${within}${entry.name}/`;
-  const below = joined(
+  const below = joinParts(
     await Promise.all((await childrenOf(entry)).map((child) => walk(child, folder))),
   );
   return { files: below.files, folders: [folder, ...below.folders] };
@@ -76,10 +76,10 @@ const walk = async (entry: Entry, within: Path): Promise<Walked> => {
  * was dropped, in the order it was found. A plain `File` is one the browser
  * gave no entry for, and lands under its own name.
  */
-export const walked = async (dropped: readonly (Entry | File)[]): Promise<Walked> =>
-  joined(
+export const walkDrop = async (droppedItems: readonly (Entry | File)[]): Promise<DroppedFiles> =>
+  joinParts(
     await Promise.all(
-      dropped.map((one) =>
+      droppedItems.map((one) =>
         isEntry(one) ? walk(one, "") : { files: [{ path: one.name, file: one }], folders: [] },
       ),
     ),
@@ -94,7 +94,7 @@ export const walked = async (dropped: readonly (Entry | File)[]): Promise<Walked
  * `DataTransfer` made by a script has files and no entries -- and the plain
  * list of files from a browser that offers no items at all.
  */
-export const droppedIn = (
+export const readDropItems = (
   transfer: Pick<DataTransfer, "items" | "files">,
 ): (Entry | File)[] => {
   const items = Array.from(transfer.items ?? []).filter((item) => item.kind === "file");
@@ -111,12 +111,12 @@ export const droppedIn = (
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `tree-drops.harness.ts`.
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { carriedBy, walkedFrom } from "./tree-drops.harness";
+import type { readTransferOfShape, walkDropOf } from "./tree-drops.harness";
 
 declare namespace walked {
   /** A file dropped on its own is its own name. */
   export type OneFile = Expect<
-    Invoke<typeof walkedFrom, [dropped: { "main.py": "print(1)\n" }]>,
+    Invoke<typeof walkDropOf, [droppedSpec: { "main.py": "print(1)\n" }]>,
     "=",
     { files: [["main.py", "print(1)\n"]]; folders: [] }
   >;
@@ -127,8 +127,8 @@ declare namespace walked {
    */
   export type AFolder = Expect<
     Invoke<
-      typeof walkedFrom,
-      [dropped: { proj: { "a.py": "A"; sub: { "b.txt": "B" }; empty: {} }; "top.md": "T" }]
+      typeof walkDropOf,
+      [droppedSpec: { proj: { "a.py": "A"; sub: { "b.txt": "B" }; empty: {} }; "top.md": "T" }]
     >,
     "=",
     {
@@ -140,8 +140,8 @@ declare namespace walked {
   /** A folder read in batches is read until the reader runs dry. */
   export type EveryBatch = Expect<
     Invoke<
-      typeof walkedFrom,
-      [dropped: { big: { "1.py": "1"; "2.py": "2"; "3.py": "3"; "4.py": "4"; "5.py": "5" } }, batch: 2]
+      typeof walkDropOf,
+      [droppedSpec: { big: { "1.py": "1"; "2.py": "2"; "3.py": "3"; "4.py": "4"; "5.py": "5" } }, batch: 2]
     >,
     "=",
     {
@@ -154,7 +154,7 @@ declare namespace walked {
 declare namespace droppedIn {
   /** An entry where there is one, the file where there is not, and the plain list without items. */
   export type Fallbacks = Table<
-    typeof carriedBy,
+    typeof readTransferOfShape,
     [
       [args: [shape: "entries"], expected: ["entry:a.py", "entry:lib"]],
       [args: [shape: "files without entries"], expected: ["file:a.py"]],

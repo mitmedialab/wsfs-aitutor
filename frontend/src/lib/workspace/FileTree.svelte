@@ -3,8 +3,8 @@
   The workspace's files as a tree: open, create, rename, move, delete,
   upload (with the button, or by dropping files and folders from outside the
   page onto it) and download, each sent to the workspace as a transaction. Drawn
-  from `model`, which also announces what happened (`added`, `removed`,
-  `renamed`, `open`) for the dock to follow.
+  from `model`, which also announces what happened (`addition`, `removal`,
+  `rename`, `open`) for the dock to follow.
 
   ```svelte
   <FileTree model={new Model(workspace)} />
@@ -52,10 +52,10 @@
   import FilePlusIcon from "@lucide/svelte/icons/file-plus";
   import FolderPlusIcon from "@lucide/svelte/icons/folder-plus";
   import LockIcon from "@lucide/svelte/icons/lock";
-  import { chosen, download, foldersFor, type FromDisk } from "./transfer";
-  import { placing, renames, type Path } from "./tree-paths";
-  import { droppedIn, walked } from "./tree-drops";
-  import { syncingTree } from "./tree-sync.svelte";
+  import { prepareUploads, download, foldersFor, type FromDisk } from "./transfer";
+  import { createPlacer, renames, type Path } from "./tree-paths";
+  import { readDropItems, walkDrop } from "./tree-drops";
+  import { syncTree } from "./tree-sync.svelte";
   import { READ_ONLY, root, treeMenu } from "./tree-menu.svelte";
   import type Self from "./FileTree.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
@@ -88,7 +88,7 @@
    * drawn, gestures in the tree sent to it (or put back). See
    * `tree-sync.svelte.ts`.
    */
-  const sync = syncingTree({
+  const sync = syncTree({
     model: () => model,
     readonly: () => readonly,
     renames,
@@ -113,7 +113,7 @@
    * Files from a disk, added exactly as a person adds them, inside `into`
    * (`""` is the root) -- and `folders` as well, which a drop names so that
    * an empty one arrives too. Where each lands, and what a name already
-   * taken becomes, is `placing` (`tree-paths.ts`).
+   * taken becomes, is `createPlacer` (`tree-paths.ts`).
    *
    * Folders first and shallowest first, because a create names its parent by
    * id and the parent has to exist before the child asks for it. Everything
@@ -127,29 +127,29 @@
     folders: readonly Path[] = [],
   ) => {
     if (files.length === 0 && folders.length === 0) return;
-    const place = placing((path) => tree.item(path) !== null, into);
-    const landing = (await chosen(files)).map((one) => ({
+    const place = createPlacer((path) => tree.item(path) !== null, into);
+    const uploads = (await prepareUploads(files)).map((one) => ({
       ...one,
       path: place(one.path),
     }));
 
-    // One at a time, and waiting: see `lastSubmitted` in `tree-sync`. The
+    // One at a time, and waiting: see `lastSubmission` in `tree-sync`. The
     // ROW appears at once either way -- what is being waited for is the
     // server's answer, and only so that what goes inside has somewhere to go.
-    const needed = [...landing.map((one) => one.path), ...folders.map(place)];
-    for (const folder of foldersFor(needed)) {
+    const neededPaths = [...uploads.map((one) => one.path), ...folders.map(place)];
+    for (const folder of foldersFor(neededPaths)) {
       if (tree.item(folder) !== null) continue;
       await sync.addFolderAndWait(folder);
     }
 
-    for (const one of landing) sync.addRow(one.path, one);
+    for (const one of uploads) sync.addRow(one.path, one);
   };
 
   let picker = $state<HTMLInputElement>();
 
   const askForFiles = () => picker?.click();
 
-  const picked = (event: Event) => {
+  const uploadPickedFiles = (event: Event) => {
     const input = event.currentTarget as HTMLInputElement;
     const files = [...(input.files ?? [])];
     // Cleared before the work starts, so choosing the same file twice in a
@@ -184,10 +184,10 @@
     return fileDropsIn(host, {
       accepting: () => !readonly,
       dropped: (transfer, folder) => {
-        const carried = droppedIn(transfer);
-        const landing = tree.item(folder);
-        if (Tree.isDirectory(landing)) landing.expand();
-        void walked(carried)
+        const droppedItems = readDropItems(transfer);
+        const targetFolder = tree.item(folder);
+        if (Tree.isDirectory(targetFolder)) targetFolder.expand();
+        void walkDrop(droppedItems)
           .then(({ files, folders }) => receive(files, folder, folders))
           .catch((trouble) => console.error("could not upload", trouble));
       },
@@ -248,7 +248,7 @@
     class="tree"
     data-region="tree"
     bind:this={menu.surface}
-    oncontextmenu={menu.asked}
+    oncontextmenu={menu.openMenu}
     role="presentation"
   >
     <!--
@@ -357,7 +357,7 @@
   type="file"
   multiple
   bind:this={picker}
-  onchange={picked}
+  onchange={uploadPickedFiles}
   tabindex="-1"
   aria-hidden="true"
 />
@@ -378,12 +378,12 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const model = h.writable()}
+  {@const model = h.createWritableModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
     <FileTree {model} />
   </div>
   {test(async ({ expect, note, capture }) => {
-    await h.drawn();
+    await h.waitForRows();
     h.rightClick(h.rowFor(pocket.panel, "lib/"));
     await h.frames(2);
 
@@ -405,12 +405,12 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const model = h.writable()}
+  {@const model = h.createWritableModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
     <FileTree {model} />
   </div>
   {test(async ({ expect, note, capture }) => {
-    await h.drawn();
+    await h.waitForRows();
     h.rightClick(h.rowFor(pocket.panel, "main.py"));
     await h.frames(2);
 
@@ -438,13 +438,13 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const model = h.writable()}
+  {@const model = h.createWritableModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
     <FileTree {model} />
   </div>
   {test(async ({ expect, note, capture, context }) => {
     h.needsRealLayout(context, "it reads the menu's computed background");
-    await h.drawn();
+    await h.waitForRows();
     h.rightClick(h.rowFor(pocket.panel, "main.py"));
     await h.frames(2);
 
@@ -465,25 +465,25 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const model = h.writable()}
+  {@const model = h.createWritableModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
     <FileTree {model} />
   </div>
   {test(async ({ expect, note, capture, user }) => {
-    await h.drawn();
+    await h.waitForRows();
     const before = h.rows(pocket.panel).length;
 
     // The top strip names a new file at the root.
     await user.click(h.buttonNamed(pocket.panel, "New file"));
     await h.sleep(150);
 
-    const naming = h.naming(pocket.panel);
-    note(`rows ${before} → ${h.rows(pocket.panel).length}, naming: ${!!naming}`);
+    const renameInput = h.findRenameInput(pocket.panel);
+    note(`rows ${before} → ${h.rows(pocket.panel).length}, naming: ${!!renameInput}`);
     await capture(pocket.panel);
 
     // A draft: one more row than there was, waiting to be typed into.
     expect(h.rows(pocket.panel).length).toBe(before + 1);
-    expect(naming).not.toBe(null);
+    expect(renameInput).not.toBe(null);
   })}
 {/snippet}
 
@@ -493,12 +493,12 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const model = h.writable()}
+  {@const model = h.createWritableModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
     <FileTree {model} />
   </div>
   {test(async ({ expect, capture, user }) => {
-    await h.drawn();
+    await h.waitForRows();
     const before = h.rows(pocket.panel).length;
 
     // And a new folder beside it.
@@ -507,7 +507,7 @@
     await capture(pocket.panel);
 
     expect(h.rows(pocket.panel).length).toBe(before + 1);
-    expect(h.naming(pocket.panel)).not.toBe(null);
+    expect(h.findRenameInput(pocket.panel)).not.toBe(null);
   })}
 {/snippet}
 
@@ -517,12 +517,12 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const model = h.sealed()}
+  {@const model = h.createSealedModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
     <FileTree {model} />
   </div>
   {test(async ({ expect, note, capture }) => {
-    await h.drawn();
+    await h.waitForRows();
     h.rightClick(h.rowFor(pocket.panel, "main.py"));
     await h.frames(2);
 
@@ -545,12 +545,12 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const model = h.sealed()}
+  {@const model = h.createSealedModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
     <FileTree {model} />
   </div>
   {test(async ({ expect, note, capture }) => {
-    await h.drawn();
+    await h.waitForRows();
     h.rightClick(h.rowFor(pocket.panel, "lib/"));
     await h.frames(2);
 
@@ -570,12 +570,12 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const model = h.sealed()}
+  {@const model = h.createSealedModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
     <FileTree {model} />
   </div>
   {test(async ({ expect, note, capture }) => {
-    await h.drawn();
+    await h.waitForRows();
     const labels = h.chromeLabels(pocket.panel);
     const readonlyNote = pocket.panel.querySelector('[data-region="tree-readonly"]');
     note(`chrome → ${labels.join(" · ")}`);
@@ -596,12 +596,12 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const model = h.writable()}
+  {@const model = h.createWritableModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
     <FileTree {model} />
   </div>
   {test(async ({ expect }) => {
-    await h.drawn();
+    await h.waitForRows();
     // A writable panel still draws all four of its chrome buttons.
     expect(h.chromeLabels(pocket.panel)).toEqual([
       "New file",
@@ -625,12 +625,12 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const model = h.writable()}
+  {@const model = h.createWritableModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
     <FileTree {model} readonly />
   </div>
   {test(async ({ expect, note, capture }) => {
-    await h.drawn();
+    await h.waitForRows();
     model.tree.move("main.py", "lib/main.py");
     await h.sleep(150);
 
@@ -657,13 +657,13 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const model = h.writable()}
+  {@const model = h.createWritableModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
     <FileTree {model} />
   </div>
   {test(async ({ expect, note, capture, context }) => {
     h.needsRealLayout(context, "it reads the items' computed backgrounds");
-    await h.drawn();
+    await h.waitForRows();
     h.rightClick(h.rowFor(pocket.panel, "main.py"));
     await h.frames(2);
 
@@ -707,12 +707,12 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const model = h.spokenFor()}
+  {@const model = h.createSpokenForModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
     <FileTree {model} />
   </div>
   {test(async ({ expect, note, capture }) => {
-    await h.drawn();
+    await h.waitForRows();
     h.rightClick(h.rowFor(pocket.panel, h.SPOKEN_FOR));
     await h.frames(2);
 
@@ -742,12 +742,12 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const model = h.spokenFor()}
+  {@const model = h.createSpokenForModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
     <FileTree {model} />
   </div>
   {test(async ({ expect, note, capture }) => {
-    await h.drawn();
+    await h.waitForRows();
     model.tree.move(h.SPOKEN_FOR, "answer.py");
     await h.sleep(150);
 
@@ -771,31 +771,31 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const model = h.writable()}
+  {@const model = h.createWritableModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
     <FileTree {model} />
   </div>
   {test(async ({ expect, note, capture }) => {
-    await h.drawn();
+    await h.waitForRows();
     const transfer = h.transferOf({ "notes.txt": "hello\n" });
 
     const between = h.dragFiles(h.hostIn(pocket.panel), "dragover", transfer);
-    note(`between rows → ${JSON.stringify(h.markedIn(pocket.panel))}`);
+    note(`between rows → ${JSON.stringify(h.readDropMarks(pocket.panel))}`);
     expect(between.defaultPrevented).toBe(true);
     expect(transfer.dropEffect).toBe("copy");
-    expect(h.markedIn(pocket.panel)).toEqual({ root: true, rows: [] });
+    expect(h.readDropMarks(pocket.panel)).toEqual({ root: true, rows: [] });
 
     h.dragFiles(h.rowFor(pocket.panel, "lib/"), "dragover", transfer);
-    note(`on lib/ → ${JSON.stringify(h.markedIn(pocket.panel))}`);
+    note(`on lib/ → ${JSON.stringify(h.readDropMarks(pocket.panel))}`);
     await capture(pocket.panel);
-    expect(h.markedIn(pocket.panel)).toEqual({ root: false, rows: ["lib/"] });
+    expect(h.readDropMarks(pocket.panel)).toEqual({ root: false, rows: ["lib/"] });
 
     h.dragFiles(h.rowFor(pocket.panel, "main.py"), "dragover", transfer);
-    expect(h.markedIn(pocket.panel)).toEqual({ root: true, rows: [] });
+    expect(h.readDropMarks(pocket.panel)).toEqual({ root: true, rows: [] });
 
     // Gone once the drag leaves, wherever it goes.
     h.dragFiles(h.hostIn(pocket.panel), "dragleave", transfer);
-    expect(h.markedIn(pocket.panel)).toEqual({ root: false, rows: [] });
+    expect(h.readDropMarks(pocket.panel)).toEqual({ root: false, rows: [] });
   })}
 {/snippet}
 
@@ -809,27 +809,27 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const made = h.recorded()}
+  {@const fixture = h.createRecordingModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
-    <FileTree model={made.model} />
+    <FileTree model={fixture.model} />
   </div>
   {test(async ({ expect, note }) => {
-    await h.drawn();
+    await h.waitForRows();
     note(`before → ${h.pathsIn(pocket.panel).join(", ")}`);
     const transfer = h.transferOf({ "notes.txt": "hello\n" });
     const drop = h.dragFiles(h.rowFor(pocket.panel, "lib/"), "drop", transfer);
     await h.sleep(150);
 
-    note(`created → ${JSON.stringify(made.created)}`);
+    note(`created → ${JSON.stringify(fixture.creations)}`);
     expect(drop.defaultPrevented).toBe(true);
-    expect(made.created).toEqual([
+    expect(fixture.creations).toEqual([
       { path: "lib/notes.txt", content: "hello\n", kind: "file" },
     ]);
-    expect(made.model.tree.item("lib/notes.txt")).not.toBe(null);
-    expect(made.model.tree.item("notes.txt")).toBe(null);
+    expect(fixture.model.tree.item("lib/notes.txt")).not.toBe(null);
+    expect(fixture.model.tree.item("notes.txt")).toBe(null);
     // Opened, so what arrived is in sight.
     expect(h.pathsIn(pocket.panel)).toContain("lib/notes.txt");
-    expect(h.markedIn(pocket.panel)).toEqual({ root: false, rows: [] });
+    expect(h.readDropMarks(pocket.panel)).toEqual({ root: false, rows: [] });
   })}
 {/snippet}
 
@@ -844,20 +844,20 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const made = h.recorded()}
+  {@const fixture = h.createRecordingModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
-    <FileTree model={made.model} />
+    <FileTree model={fixture.model} />
   </div>
   {test(async ({ expect, note }) => {
-    await h.drawn();
+    await h.waitForRows();
     h.dragFiles(h.hostIn(pocket.panel), "drop", h.transferOf({ "main.py": "print(2)\n" }));
     await h.sleep(150);
 
-    note(`created → ${JSON.stringify(made.created)}`);
-    expect(made.created).toEqual([
+    note(`created → ${JSON.stringify(fixture.creations)}`);
+    expect(fixture.creations).toEqual([
       { path: "main-1.py", content: "print(2)\n", kind: "file" },
     ]);
-    expect(made.model.tree.item("main-1.py")).not.toBe(null);
+    expect(fixture.model.tree.item("main-1.py")).not.toBe(null);
   })}
 {/snippet}
 
@@ -872,12 +872,12 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const made = h.recorded()}
+  {@const fixture = h.createRecordingModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
-    <FileTree model={made.model} />
+    <FileTree model={fixture.model} />
   </div>
   {test(async ({ expect, note }) => {
-    await h.drawn();
+    await h.waitForRows();
     h.dragFiles(
       h.hostIn(pocket.panel),
       "drop",
@@ -888,8 +888,8 @@
     );
     await h.sleep(300);
 
-    note(`created → ${made.created.map((one) => one.path).join(", ")}`);
-    expect(made.created).toEqual([
+    note(`created → ${fixture.creations.map((one) => one.path).join(", ")}`);
+    expect(fixture.creations).toEqual([
       { path: "proj/", content: "", kind: "folder" },
       { path: "lib-1/", content: "", kind: "folder" },
       { path: "proj/sub/", content: "", kind: "folder" },
@@ -899,7 +899,7 @@
       { path: "lib-1/c.py", content: "C", kind: "file" },
     ]);
     for (const path of ["proj/sub/b.py", "proj/empty/", "lib-1/c.py"])
-      expect(made.model.tree.item(path)).not.toBe(null);
+      expect(fixture.model.tree.item(path)).not.toBe(null);
   })}
 {/snippet}
 
@@ -914,26 +914,26 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const made = h.recorded()}
+  {@const fixture = h.createRecordingModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
-    <FileTree model={made.model} readonly />
+    <FileTree model={fixture.model} readonly />
   </div>
   {test(async ({ expect, note }) => {
-    await h.drawn();
+    await h.waitForRows();
     const transfer = h.transferOf({ "notes.txt": "hello\n" });
 
     h.dragFiles(h.hostIn(pocket.panel), "dragover", transfer);
-    note(`between rows → ${transfer.dropEffect}, ${JSON.stringify(h.markedIn(pocket.panel))}`);
+    note(`between rows → ${transfer.dropEffect}, ${JSON.stringify(h.readDropMarks(pocket.panel))}`);
     expect(transfer.dropEffect).toBe("none");
-    expect(h.markedIn(pocket.panel)).toEqual({ root: false, rows: [] });
+    expect(h.readDropMarks(pocket.panel)).toEqual({ root: false, rows: [] });
 
     h.dragFiles(h.rowFor(pocket.panel, "lib/"), "dragover", transfer);
-    expect(h.markedIn(pocket.panel)).toEqual({ root: false, rows: [] });
+    expect(h.readDropMarks(pocket.panel)).toEqual({ root: false, rows: [] });
 
     h.dragFiles(h.rowFor(pocket.panel, "lib/"), "drop", transfer);
     await h.sleep(150);
-    expect(made.created).toEqual([]);
-    expect(made.model.tree.item("lib/notes.txt")).toBe(null);
+    expect(fixture.creations).toEqual([]);
+    expect(fixture.model.tree.item("lib/notes.txt")).toBe(null);
   })}
 {/snippet}
 
@@ -943,16 +943,16 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const model = h.sealed()}
+  {@const model = h.createSealedModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
     <FileTree {model} />
   </div>
   {test(async ({ expect }) => {
-    await h.drawn();
+    await h.waitForRows();
     const transfer = h.transferOf({ "notes.txt": "hello\n" });
     h.dragFiles(h.hostIn(pocket.panel), "dragover", transfer);
     expect(transfer.dropEffect).toBe("none");
-    expect(h.markedIn(pocket.panel)).toEqual({ root: false, rows: [] });
+    expect(h.readDropMarks(pocket.panel)).toEqual({ root: false, rows: [] });
 
     h.dragFiles(h.hostIn(pocket.panel), "drop", transfer);
     await h.sleep(150);
@@ -970,20 +970,20 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const made = h.recorded()}
+  {@const fixture = h.createRecordingModel()}
   <div bind:this={pocket.panel} style="height: 320px; width: 260px">
-    <FileTree model={made.model} />
+    <FileTree model={fixture.model} />
   </div>
   {test(async ({ expect }) => {
-    await h.drawn();
+    await h.waitForRows();
     const transfer = h.transferOf({}, "text");
     const over = h.dragFiles(h.rowFor(pocket.panel, "lib/"), "dragover", transfer);
     expect(over.defaultPrevented).toBe(false);
-    expect(h.markedIn(pocket.panel)).toEqual({ root: false, rows: [] });
+    expect(h.readDropMarks(pocket.panel)).toEqual({ root: false, rows: [] });
 
     h.dragFiles(h.rowFor(pocket.panel, "lib/"), "drop", transfer);
     await h.sleep(150);
-    expect(made.created).toEqual([]);
+    expect(fixture.creations).toEqual([]);
   })}
 {/snippet}
 

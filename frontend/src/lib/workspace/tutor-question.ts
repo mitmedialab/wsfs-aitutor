@@ -108,7 +108,7 @@ export const createTutorAsker = ({
        *  naming it anyway would answer a question they did not ask. */
       executionIdsOf: (entry) =>
         runs
-          .shown(openFiles.get(entry)?.sharedText?.executions ?? [])
+          .selectShown(openFiles.get(entry)?.sharedText?.executions ?? [])
           .map((run) => run.transaction)
           .filter((transaction): transaction is string => transaction !== undefined),
       storePicture: async (picture, purpose) =>
