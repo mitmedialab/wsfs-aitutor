@@ -110,7 +110,7 @@ class Stream:
 
     def _born(self, rows: list[TransactionRow], entry: Entry) -> Metadata:
         """A create writes every log at once, which is exactly what makes it
-        recognisable: no other transaction touches more than one."""
+        recognizable: no other transaction touches more than one."""
         naming = _one(rows, Name)
         parentage = _one(rows, Parent)
         deletion = _one(rows, Deletion)

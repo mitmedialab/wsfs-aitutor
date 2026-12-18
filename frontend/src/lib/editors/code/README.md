@@ -75,7 +75,7 @@ custom server build.
 
 ## Chained documents
 
-A notebook cell is analysed as its own document with every earlier cell in
+A notebook cell is analyzed as its own document with every earlier cell in
 front of it — the same chaining VSCode uses to make a name bound in one cell
 visible in the next. Nothing here is specific to notebooks: hand over an
 ordered list of files and they share one namespace.
@@ -95,7 +95,7 @@ const unregister = Chained.register(chain);
 
 `files` is read on every query rather than copied, so the list may be reordered,
 added to and removed from in place. When one file's text changes, tell the
-server that the files after it need analysing again:
+server that the files after it need analyzing again:
 
 ```ts
 await Chained.resyncAfter(chain, edited);

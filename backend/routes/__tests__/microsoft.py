@@ -1,8 +1,8 @@
-"""Signing in with Microsoft: one organisation's people, by RS256 tokens only.
+"""Signing in with Microsoft: one organization's people, by RS256 tokens only.
 
 Microsoft is made up here: a token endpoint and a key set for one tenant,
 served through httpx's mock transport, signing ID tokens with an RSA key made
-for the test. Every Entra organisation decides what its own tokens say as
+for the test. Every Entra organization decides what its own tokens say as
 `email`, so a token counts only when the configured tenant issued it; and
 the algorithm is RS256 whatever the token's header claims.
 """
@@ -99,7 +99,7 @@ async def _account(session: TestSession) -> User:
     return await User(email=f"{uuid4().hex}@example.edu").create(session)
 
 
-async def test_somebody_in_the_organisation_is_signed_in(
+async def test_somebody_in_the_organization_is_signed_in(
     test_client: TestClient, test_session: TestSession, microsoft: _Microsoft
 ):
     microsoft.email = (await _account(test_session)).email
@@ -110,10 +110,10 @@ async def test_somebody_in_the_organisation_is_signed_in(
     assert auth.refresh_token_cookie_key in answer.cookies
 
 
-async def test_a_token_from_another_organisation_is_refused(
+async def test_a_token_from_another_organization_is_refused(
     test_client: TestClient, test_session: TestSession, microsoft: _Microsoft
 ):
-    """Another organisation's admin may give any of its accounts any email."""
+    """Another organization's admin may give any of its accounts any email."""
     microsoft.email = (await _account(test_session)).email
 
     microsoft.claims = {"iss": f"{AUTHORITY}/{ELSEWHERE}/v2.0", "tid": ELSEWHERE}

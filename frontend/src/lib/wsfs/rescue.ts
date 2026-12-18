@@ -77,7 +77,7 @@ export const rescueAndRecovery = (
         /**
          * Gone, or too old to act on without being asked.
          *
-         * A fortnight is not a judgement about how long work matters; it is
+         * Two weeks is not a judgment about how long work matters; it is
          * how long a note that nobody ever came back for should be allowed to
          * sit in a store this small before it is somebody else's problem.
          */
@@ -189,7 +189,7 @@ declare namespace connect.recovered {
    * landed after all and the note was only a spare. Where it moved on to
    * something else, or the server cannot say what it holds, the note is
    * CONTESTED and kept to be offered: writing it would take away work this
-   * session never saw. An entry that is gone, and a note a fortnight old
+   * session never saw. An entry that is gone, and a note two weeks old
    * (even one nobody has written over), are dropped.
    */
   export type EveryKind = Expect<

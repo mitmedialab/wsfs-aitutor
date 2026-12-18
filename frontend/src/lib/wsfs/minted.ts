@@ -14,7 +14,7 @@
  * Monday and in London on Tuesday mints ids that say nothing about which was
  * which, and rendering both in the reader's current zone moves Monday's work by
  * eight hours. So the offset travels beside the id, on the transaction, and
- * `localised` is what puts the two back together.
+ * `localized` is what puts the two back together.
  */
 import type { Occurrence, Transaction } from "./contract";
 
@@ -166,7 +166,7 @@ export const reading = (instant: Date, minutes?: number | null): Reading => {
  * `stamp` that throws on the way out, and silence is only the right answer
  * for something that arrived from somewhere else.
  */
-export const localised = (at: Occurrence): Reading | undefined => {
+export const localized = (at: Occurrence): Reading | undefined => {
   if (at.minted == null) return undefined;
   const instant = new Date(at.minted);
   return Number.isNaN(instant.getTime()) ? undefined : reading(instant, at.offset);
@@ -192,7 +192,7 @@ import type {
 } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
   acceptedIso,
-  localisedStamp,
+  localizedStamp,
   mintedIso,
   offsetFor,
   readingOf,
@@ -271,9 +271,9 @@ declare namespace reading {
   >;
 }
 
-declare namespace localised {
+declare namespace localized {
   export type Cases = Table<
-    typeof localisedStamp,
+    typeof localizedStamp,
     [
       [args: [minted: "2026-08-20T02:30:00.000Z", offset: 60], expected: "2026-08-20T03:30:00.000+01:00"],
       /** nothing minted, nothing to say */

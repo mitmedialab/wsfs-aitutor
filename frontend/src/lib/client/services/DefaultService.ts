@@ -1063,7 +1063,7 @@ export class DefaultService {
     }
     /**
      * Enroll User
-     * Enrol a user in a course with a role, or change the role they have
+     * Enroll a user in a course with a role, or change the role they have
      * there. Platform admins only.
      * @returns routes__admin__user__EnrollUser__Response Successful Response
      * @throws ApiError
@@ -1090,7 +1090,7 @@ export class DefaultService {
     }
     /**
      * Drop User
-     * Take a user out of a course; the answer names the enrolment that went.
+     * Take a user out of a course; the answer names the enrollment that went.
      * Their workspaces stay. 404 if they were not enrolled. Platform admins
      * only.
      * @returns routes__admin__user__EnrollUser__Response Successful Response

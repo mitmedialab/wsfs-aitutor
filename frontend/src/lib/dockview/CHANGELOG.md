@@ -20,7 +20,7 @@ Most of this is dockview's, not ours.
   names are kept as deprecated aliases.
 - Panels are told the size of their **content area**, not the group box:
   `onDidDimensionsChange` no longer includes the tab header along the header's axis.
-  Only matters to panels that size themselves from those numbers (canvas, virtualised
+  Only matters to panels that size themselves from those numbers (canvas, virtualized
   lists).
 - `rootOverlayModel` is gone; use `dropOverlayModel` / `dndEdges`.
 - Custom tab components now also receive `tabLocation` (`"header" | "headerOverflow"`),

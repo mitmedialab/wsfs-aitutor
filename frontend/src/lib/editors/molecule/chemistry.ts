@@ -269,7 +269,7 @@ const KNOWN: [formula: string, name: string, fits?: (structure: Structure) => bo
  * one piece, every atom's bonds adding up, no charge. Undefined otherwise --
  * a structure that is not finished is not yet water.
  */
-export const recognise = (structure: Structure): string | undefined => {
+export const recognize = (structure: Structure): string | undefined => {
   if (structure.atoms.length === 0 || pieces(structure).length !== 1 || charge(structure) !== 0 || problems(structure).length > 0) return undefined;
   const formulaText = formula(structure);
   return KNOWN.find(([one, , fits]) => one === formulaText && (fits?.(structure) ?? true))?.[1];

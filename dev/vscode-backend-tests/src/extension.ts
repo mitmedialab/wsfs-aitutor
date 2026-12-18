@@ -36,7 +36,7 @@ type Event =
       duration: number;
       message?: string;
       longrepr?: string;
-      /** What the test printed and logged, in labelled sections. */
+      /** What the test printed and logged, in labeled sections. */
       output?: string;
       location?: { path: string; line: number; message: string } | null;
     }

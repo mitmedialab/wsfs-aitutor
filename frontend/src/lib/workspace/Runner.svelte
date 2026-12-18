@@ -465,7 +465,7 @@
     <!--
       SAYS WHAT IS ON SCREEN, not what pressing it does.
 
-      A control labelled "Latest only" that is showing every run is a control
+      A control labeled "Latest only" that is showing every run is a control
       nobody can read the state of without pressing it, and pressing it is the
       thing they were trying to decide about. `aria-pressed` carries the same
       fact to a reader who is not looking at the label.

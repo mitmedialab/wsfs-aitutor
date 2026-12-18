@@ -1,13 +1,13 @@
-"""course roles: a role per enrolment, and a platform-admin flag per user
+"""course roles: a role per enrollment, and a platform-admin flag per user
 
 Revision ID: course_roles
 Revises: baseline
 Create Date: 2026-12-15 15:00:00.000000
 
 `users.role` held one role for the whole platform. Now `student`,
-`assistant` and `instructor` belong to an enrolment, and the only thing a
+`assistant` and `instructor` belong to an enrollment, and the only thing a
 user is everywhere is a platform admin, or not. An `admin` keeps that as
-`platform_admin`; every enrolment starts as `student`.
+`platform_admin`; every enrollment starts as `student`.
 """
 from typing import Sequence, Union
 

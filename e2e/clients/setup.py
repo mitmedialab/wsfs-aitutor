@@ -3,7 +3,7 @@
 Everything that can go over HTTP does: `/dev/login` mints the user and a
 refresh token, `/login/access_token` exchanges it the way the app does, and
 `/workspace/create` makes the workspace through the route the UI calls. The
-database is touched for exactly one thing -- course enrolment -- because
+database is touched for exactly one thing -- course enrollment -- because
 nothing exposes it and `create` refuses without it.
 
 Every row this makes is named with the run id, so cleanup is exact.
@@ -73,7 +73,7 @@ async def main() -> None:
                 select(Course).where(col(Course.name).contains("Intro to Programming"))
             )
         ).first()
-        assert course is not None, "no course to enrol into"
+        assert course is not None, "no course to enroll into"
         event = (
             await session.exec(
                 select(CourseEvent)
@@ -90,7 +90,7 @@ async def main() -> None:
             token = await session_for(client, email)
             people.append({"email": email, "token": token})
 
-        # Enrolment is the one thing with no route. Done in one transaction
+        # Enrollment is the one thing with no route. Done in one transaction
         # after the users exist, rather than per user.
         async with db.session(force_no_expire_on_commit=True) as session:
             for person in people:

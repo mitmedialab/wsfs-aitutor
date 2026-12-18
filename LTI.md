@@ -85,15 +85,15 @@ another, register it as a new platform.
   it on later doesn't rename accounts already made.
 - **An admin's account is never signed in to from a course**, whatever the
   setting, and whenever it became an admin's. Admins sign in directly.
-- **A launch enrols a student,** whatever roles it names. The LMS's roles
-  are not read. Course staff here (an enrolment's `assistant` or
+- **A launch enrolls a student,** whatever roles it names. The LMS's roles
+  are not read. Course staff here (an enrollment's `assistant` or
   `instructor` role) open activities before they are released and join
   students' shared workspaces, so an admin says who they are: the
   `EnrollUser` panel, with the account and the course. A launch never changes
-  an enrolment's role, and never makes anybody a platform admin.
-- **Enrolment** only ever adds: a course connected here enrols whoever
-  launches from it. Leaving the LMS course does not unenrol anybody here.
-  An enrolment is what lets a classmate join a shared workspace, so people
+  an enrollment's role, and never makes anybody a platform admin.
+- **Enrollment** only ever adds: a course connected here enrolls whoever
+  launches from it. Leaving the LMS course does not unenroll anybody here.
+  An enrollment is what lets a classmate join a shared workspace, so people
   who launched from the course can share with each other as anybody in the
   course can ([FILESYSTEMS.md](FILESYSTEMS.md#sharing-a-persons-work)).
 
@@ -169,7 +169,7 @@ test platform works the same way.
 | ---------------------------------------------------- | ------------------------------------------------------- |
 | `backend/lti/launch.py`                              | the token's checks                                      |
 | `backend/lti/keys.py`                                | the tool's key, and LMSs' keys fetched and kept         |
-| `backend/lti/people.py`                              | who is signed in, their role, enrolment, where they land |
+| `backend/lti/people.py`                              | who is signed in, their role, enrollment, where they land |
 | `backend/lti/models.py`                              | the tables, all named `lti_*`                           |
 | `backend/routes/lti.py`                              | the login, launch and keyset routes                     |
 | `backend/routes/admin/lti.py`                        | the admin routes                                        |

@@ -110,7 +110,7 @@ export type Arrivals = {
    * create was refused is never confirmed, and a promise that never settles
    * would swap a visible failure for a room that hangs in "opening" with
    * nothing in the console. Going ahead after the wait means the worst case is
-   * exactly the behaviour this replaced: one 404, logged, once.
+   * exactly the behavior this replaced: one 404, logged, once.
    */
   knownToTheServer: (entry: Id, within?: number) => Promise<void>;
 };

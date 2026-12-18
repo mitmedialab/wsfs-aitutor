@@ -6,7 +6,7 @@
 
 ## Concepts
 
-Every term, its behaviour and how it relates to the rest is in
+Every term, its behavior and how it relates to the rest is in
 [CONCEPTS.md](CONCEPTS.md). In short:
 
 - **Users** sign in through an outside provider (GitHub, Microsoft, any

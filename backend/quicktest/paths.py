@@ -27,7 +27,7 @@ def runtime_dir(backend: pathlib.Path, dev_id: str | None) -> pathlib.Path:
     way `cli/instance.sh` does. So a worktree, the main checkout, and a run
     with `DEV_ID=other` each get a server of their own, each against its own
     database. Unset and empty are different stacks there, so they are here;
-    the id is normalised as instance.sh normalises it.
+    the id is normalized as instance.sh normalizes it.
     """
     stack = "\0unset" if dev_id is None else re.sub(r"[^a-z0-9_-]", "-", dev_id.lower())
     key = hashlib.sha1(f"{backend}\0{stack}".encode()).hexdigest()[:12]

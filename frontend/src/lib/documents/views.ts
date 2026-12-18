@@ -39,7 +39,7 @@ export type EditorProps = {
   reveal?: (offset: number) => void;
 };
 
-/** One row of {@link VIEWS}: a format, how its files are recognised, and its editor. */
+/** One row of {@link VIEWS}: a format, how its files are recognized, and its editor. */
 export type DocumentView = {
   /** Also the noun in the editor's toolbar: "Show this deck's text". */
   name: ViewName;

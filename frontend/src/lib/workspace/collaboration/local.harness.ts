@@ -235,7 +235,7 @@ const watched = (options: { failing?: () => boolean } = {}) => {
           waiting.delete(check);
           clearTimeout(timeout);
           if (changed) done(changed);
-          else fail(new Error("cancelled"));
+          else fail(new Error("canceled"));
         };
         const check = () => {
           const changed = Object.fromEntries(

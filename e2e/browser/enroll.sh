@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Enrol a user in a course, so their workspace opens instead of saying "Forbidden".
+# Enroll a user in a course, so their workspace opens instead of saying "Forbidden".
 #
 #   ./e2e/browser/enroll.sh <email> [course-name-substring] [role]
 #
@@ -8,7 +8,7 @@
 # assistant or instructor. Re-running with another role changes it.
 #
 # WHY THIS IS A SCRIPT AND NOT A REQUEST. Everything else an agent needs is a
-# route -- `/dev/session` even creates the user -- but enrolment is exposed only
+# route -- `/dev/session` even creates the user -- but enrollment is exposed only
 # behind an admin session, and an admin session is itself a database flag. One
 # INSERT is less machinery than bootstrapping an admin to make the same row.
 #

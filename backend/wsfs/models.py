@@ -86,7 +86,7 @@ class Minted(  # pyright: ignore[reportUnsafeMultipleInheritance]
     controller mints one for the work it issues itself.
 
     Deliberately no default. An id nobody chose on purpose is one no client
-    will recognise, so a call site that forgets to pass one has to fail at
+    will recognize, so a call site that forgets to pass one has to fail at
     construction rather than quietly diverge.
     """
 

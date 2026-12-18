@@ -141,7 +141,7 @@ deletes every subscription the link made, and ends the session of every
 guest left with nowhere to be (their `refresh_token_version` moves on). An
 owner who has lost the workspace may still turn their link off. Switching
 `guest_links` off for the activity does the same to every link in it, in
-the same transaction, and `access` stops honouring guest-link subscriptions
+the same transaction, and `access` stops honoring guest-link subscriptions
 there from the next request. Somebody who loses the workspace also loses:
 
 - its file stream, at the stream's next heartbeat (15 seconds);

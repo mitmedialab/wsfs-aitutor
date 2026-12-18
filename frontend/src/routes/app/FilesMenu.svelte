@@ -105,7 +105,7 @@
 </Popover.Root>
 
 <!--
-  TESTS. The panel is portalled into the top layer, so it is looked for in
+  TESTS. The panel is portaled into the top layer, so it is looked for in
   the document rather than under the snippet.
 -->
 

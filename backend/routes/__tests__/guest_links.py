@@ -376,12 +376,12 @@ async def test_a_guest_link_ends_with_its_owners_standing(
     assert (await redeem(browser, secret, visitors)).status_code == status.HTTP_200_OK
 
     if lost_by == "unenrolled":
-        enrolment = (
+        enrollment = (
             await test_session.exec(
                 select(CourseEnrollment).where(CourseEnrollment.user_id == sitting.owner.id)
             )
         ).one()
-        await test_session.delete(enrolment)
+        await test_session.delete(enrollment)
         await test_session.commit()
     else:
         await CourseEventUserAccessBlock(course_event_id=sitting.event.id, user_id=sitting.owner.id).create(
@@ -621,7 +621,7 @@ async def test_a_guest_cannot_be_enrolled_or_made_an_admin(browser: TestClient, 
     guest_id, _, _ = await a_guest(browser, await made(browser, sitting.owners, sitting.work))
     _, admins = await someone(test_session, platform_admin=True)
 
-    enrolment = await browser.post(
+    enrollment = await browser.post(
         "/admin/user/enroll",
         headers=admins,
         json={"user_id": encode_uuid(guest_id), "course_id": encode_uuid(sitting.course.id)},
@@ -631,7 +631,7 @@ async def test_a_guest_cannot_be_enrolled_or_made_an_admin(browser: TestClient, 
         "/admin/user/create", headers=admins, json={"email": guest_email, "platform_admin": True}
     )
 
-    assert enrolment.status_code == status.HTTP_400_BAD_REQUEST
+    assert enrollment.status_code == status.HTTP_400_BAD_REQUEST
     assert (
         await test_session.exec(select(CourseEnrollment.id).where(CourseEnrollment.user_id == guest_id))
     ).first() is None

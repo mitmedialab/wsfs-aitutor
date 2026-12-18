@@ -21,7 +21,7 @@
  *
  *   HOLD=3000 node e2e/browser/snapshot-on-screen.mjs
  *
- * Expects the dev app on :5173 (`./dev.sh`) and enrols a fresh user.
+ * Expects the dev app on :5173 (`./dev.sh`) and enrolls a fresh user.
  */
 import { launch, newContext, enroll, enter, openFile, write, APP } from "./agent.mjs";
 

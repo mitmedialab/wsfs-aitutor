@@ -13,7 +13,7 @@ export const START = `${layout({
   about: "Biology, unit 2",
   cards: [
     { id: "a", front: "What makes energy?", back: "Mitochondria", hint: "", box: 1, seen: 0, missed: 0, by: "" },
-    { id: "b", front: "Holds DNA?", back: "The nucleus", hint: "control centre", box: 2, seen: 1, missed: 0, by: "" },
+    { id: "b", front: "Holds DNA?", back: "The nucleus", hint: "control center", box: 2, seen: 1, missed: 0, by: "" },
     { id: "c", front: "Makes proteins?", back: "Ribosomes", hint: "", box: 1, seen: 0, missed: 0, by: "" },
   ],
 } as Json)}\n`;

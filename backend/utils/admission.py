@@ -4,7 +4,7 @@ The pool is already admission control -- `pool.connect()` is the gate,
 `CAPACITY` the limit, and SQLAlchemy's 30-second `pool_timeout` the policy.
 It is just the worst shape of it: the queue behind it is unbounded, the wait
 is longer than any client still cares about, and the refusal arrives from
-inside a handler that has already parsed a body, authorised a user and done
+inside a handler that has already parsed a body, authorized a user and done
 its first query. Full price, paid for a request that is not served.
 
 This is the same decision made earlier and cheaper. A request that cannot be
@@ -24,7 +24,7 @@ THE HALF THAT IS NOT HERE. Shedding works only if what is shed comes back
 later and spread out. A client that retries a 503 immediately has turned a
 latency problem into an amplification problem, and is worse off than if it
 had waited. `Retry-After` is on every refusal for that reason -- but the
-client has to honour it, and this cannot make it. See the note in `main` on
+client has to honor it, and this cannot make it. See the note in `main` on
 which callers currently do.
 """
 

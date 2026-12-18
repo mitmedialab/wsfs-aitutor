@@ -13,7 +13,7 @@
  *
  * WHAT IT COLLECTS. Payloads that no queued row names. They are pure garbage:
  * a payload is stored before the row that names it, and a tab that dies in
- * between leaves one behind -- as does `materialised`, which stores whole text
+ * between leaves one behind -- as does `materialized`, which stores whole text
  * before it re-points a row at it, deliberately (see TODO.md). Nothing has
  * ever collected them.
  *

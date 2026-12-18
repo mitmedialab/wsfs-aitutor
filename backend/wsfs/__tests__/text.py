@@ -114,7 +114,7 @@ def _chain(versions: int, *, columns: int = 22) -> _History:
 
 
 async def test_committed_answers_what_at_answers():
-    """The cache is an optimisation or it is a bug. There is no third option."""
+    """The cache is an optimization or it is a bug. There is no third option."""
     history = _chain(9)
     text = _over(history)
     for position in range(BEFORE_ANY_WRITE, history.newest + 1):

@@ -207,7 +207,7 @@ export const treeMenu = ({
    * for why a file is not offered them at all.
    *
    * Matched by label because that is all an `Action` carries. A rename
-   * upstream turns this back into today's behaviour rather than into an
+   * upstream turns this back into today's behavior rather than into an
    * error, which is the right way for it to fail: visible, and not a crash.
    */
   const containing = new Set(["New file", "New folder"]);

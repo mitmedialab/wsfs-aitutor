@@ -19,7 +19,7 @@
   import { MonacoBinding } from "y-monaco";
   import { untrack } from "svelte";
   import type { EditableFile } from "./models.svelte";
-  import { analyse, prepare, servicesStarted, workspace } from "./workspace";
+  import { analyze, prepare, servicesStarted, workspace } from "./workspace";
   import { relative } from "./utils";
   import { languageFeatures, languageFeatureOptions } from "./features.svelte";
   import { SharedUndo } from "./undo";
@@ -35,7 +35,7 @@
    * Y.Text and the monaco model must agree on every offset, and they only do
    * when a line break is the same width in both.
    *
-   * Monaco normalises line breaks to ONE sequence per model, so a Y.Text that
+   * Monaco normalizes line breaks to ONE sequence per model, so a Y.Text that
    * mixes "\r\n" and "\n" (or that is "\r\n" in a model that has been told
    * otherwise) is one character longer per odd line break than the model
    * showing it. y-monaco translates between the two with `getOffsetAt` /
@@ -112,10 +112,10 @@
   };
 
   /**
-   * The grammar that colours Python arrives with an extension the editor
+   * The grammar that colors Python arrives with an extension the editor
    * itself brings up. A model created before it registers is never tokenized
    * again on its own — left alone, the first keystroke in a cell is what
-   * colours that cell and no other.
+   * colors that cell and no other.
    *
    * Setting a model's language resets its tokenization, and setting it to the
    * language it already has does nothing at all, hence the round trip.
@@ -151,7 +151,7 @@
           /**
            * READ-ONLY FROM THE START, not only once this resolves. The effect
            * that follows `file.readonly` waits on this whole function, and
-           * `analyse` below can take seconds on a busy machine -- for all of
+           * `analyze` below can take seconds on a busy machine -- for all of
            * which the editor is on screen and taking keystrokes into a file
            * that was never meant to be written.
            */
@@ -184,7 +184,7 @@
     created?.(editor);
 
     servicesStarted();
-    await analyse(file.path);
+    await analyze(file.path);
 
     const model = editor.getModel();
     if (!model) throw new Error("Model not found");
@@ -194,18 +194,18 @@
 
     // An import typed into the file has to be delivered like the ones it was
     // opened with; a short wait keeps this off every keystroke.
-    let reanalyse: ReturnType<typeof setTimeout> | undefined;
+    let reanalyze: ReturnType<typeof setTimeout> | undefined;
     const disposables = [
       watching,
       model.onDidChangeContent(() => {
         file.source = model.getValue();
-        clearTimeout(reanalyse);
-        reanalyse = setTimeout(() => void analyse(file.path, model.getValue()), 500);
+        clearTimeout(reanalyze);
+        reanalyze = setTimeout(() => void analyze(file.path, model.getValue()), 500);
       }),
     ];
 
     const dispose = () => {
-      clearTimeout(reanalyse);
+      clearTimeout(reanalyze);
       disposables.forEach((disposable) => disposable?.dispose());
       wrapper.dispose();
     };
@@ -299,7 +299,7 @@
   /**
    * BOUND AS SOON AS THE EDITOR EXISTS, not once it is fully set up.
    *
-   * Setting up waits on the language server (`analyse`), which on a page
+   * Setting up waits on the language server (`analyze`), which on a page
    * where this is the first editor is seconds -- and for all of them the
    * editor was on screen and editable, and not bound. Whatever was typed then
    * was shown, never reached the document, and was overwritten the moment

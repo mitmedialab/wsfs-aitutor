@@ -500,7 +500,7 @@
   only come back empty.
 
   SHARE GOES RIGHT, beside the mode toggle, because it acts on the workspace
-  in front of you rather than taking you off it. Unlike its neighbour it is
+  in front of you rather than taking you off it. Unlike its neighbor it is
   conditional: it appears only once the route has confirmed this workspace is
   the one it hands an owner -- see `sharing` above -- so it never flickers
   into existence beside somebody else's files.

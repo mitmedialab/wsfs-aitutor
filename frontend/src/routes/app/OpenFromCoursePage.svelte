@@ -109,7 +109,7 @@
         <p class="text-sm" data-region="no-courses">
           You aren't in any course yet. Follow the link your course gives you:
           one from your course's learning platform signs you up as you arrive.
-          Otherwise, ask your instructor to enrol you.
+          Otherwise, ask your instructor to enroll you.
         </p>
       {/if}
 
@@ -202,7 +202,7 @@
 
 <!--
   TESTS, against the backend stubbed where the generated client sits (see
-  `backend.harness.ts`). The dialog is portalled out of the snippet, so it is
+  `backend.harness.ts`). The dialog is portaled out of the snippet, so it is
   looked for in the document.
 -->
 

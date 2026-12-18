@@ -16,7 +16,7 @@
  *   REMOVED BY A FLAG. A removed step is `"gone": true` and stays in the
  *     text (`removed`, below, says why).
  *   ORDER IS A VALUE. Each step's `index` is a fractional index (a string
- *     that sorts between its neighbours'; see ORDER KEYS below): moving a step changes that one token, so two people moving it
+ *     that sorts between its neighbors'; see ORDER KEYS below): moving a step changes that one token, so two people moving it
  *     at once leave one place for it -- one side wins -- where moving an item
  *     in an array, as a removal and an insertion, could leave it twice.
  *     Two steps added at one place at once get the same index, and are told
@@ -162,7 +162,7 @@ export const removed = (raw: unknown, id: string): StepsJson => {
   return { ...all, [id]: { ...one, gone: true } };
 };
 
-/** One step up or down: its index changed to between its new neighbours. */
+/** One step up or down: its index changed to between its new neighbors. */
 export const moved = (raw: unknown, id: string, by: -1 | 1): StepsJson => {
   const all = (isObject(raw) ? raw : {}) as StepsJson;
   const order = readSteps(all);

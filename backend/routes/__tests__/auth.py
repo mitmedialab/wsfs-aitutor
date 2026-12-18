@@ -82,7 +82,7 @@ async def test_logging_out_stops_every_device_renewing(
     per-device -- so a tab that was not the one that logged out keeps an
     access token that still looks fine to it, and finds every renewal refused
     from then on. A client that treats that as a temporary failure retries
-    for ever; this is the refusal it has to recognise as final.
+    for ever; this is the refusal it has to recognize as final.
     """
     await create_tables_for_models(test_session, User)
 

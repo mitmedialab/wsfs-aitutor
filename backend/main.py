@@ -98,7 +98,7 @@ further out, and a 503 that reaches a browser without the CORS headers cannot
 be read by the page that asked for it. It arrives as an opaque network error
 instead of the one status a client is supposed to know how to wait out.
 
-THE CLIENT HONOURS THIS. `transport.send` resends a 503 with jittered
+THE CLIENT HONORS THIS. `transport.send` resends a 503 with jittered
 exponential backoff, waiting at least as long as `Retry-After` asks, and
 `content.ts` forgets a failed read so a later one reaches the network again.
 Above that, `loop.ts` re-enters Initialize on its own 500ms-to-30s ladder --

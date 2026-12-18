@@ -28,8 +28,8 @@ Programming", with a Python and a C++ activity, an admin and two students at
 | The whiteboard, which uses tldraw 3.x (watermark in production without a tldraw license key) | Ships enabled |
 | The vendored test libraries `suede.sweater-vest` and `suede.nests` | Vendored as they are, with their `.gitrepo` files |
 | The owner's `.devcontainer/devcontainer.json`, already on `main` | Clean the current file; its history stays |
-| Where a role lives (after the extraction) | On the course enrolment: student, assistant or instructor. Platform admin is the only thing that's global. See "Roles belong to a course" |
-| Roles from an LTI launch | None: a launch enrols a student, and staff are enrolled in the admin panels |
+| Where a role lives (after the extraction) | On the course enrollment: student, assistant or instructor. Platform admin is the only thing that's global. See "Roles belong to a course" |
+| Roles from an LTI launch | None: a launch enrolls a student, and staff are enrolled in the admin panels |
 | What an agent's session may not do | Sign the person out, or say who is a platform admin; it may share a workspace |
 | Small caches of database values | Removed: each request reads the database (see "No caches of database rows") |
 | Room names | No generation in them; rooms of files saved under another service needn't follow (nothing is in production yet) |
@@ -50,7 +50,7 @@ Each was read before it was added. All come from the same pinned commit.
 | `backend/routes/tutor_availability.py` | answers "the tutor is unavailable" when an activity has `tutor_enabled` off (since folded into `routes/tutor_settings.py`) |
 | `backend/scripts/__init__.py`, `generate_openapi.py` | how `npm run api` writes `openapi.json` |
 | `e2e/README.md`, `e2e/DRIVING-THE-APP.md` | how to run the e2e scripts, and how an agent drives the app |
-| `e2e/browser/drive.mjs`, `e2e/browser/enroll.sh` | used by the other browser scripts to sign in and enrol |
+| `e2e/browser/drive.mjs`, `e2e/browser/enroll.sh` | used by the other browser scripts to sign in and enroll |
 | `backend/quicktest/`, `backend/cli/quicktest.sh`, `dev/vscode-backend-tests/` | asked for by the owner afterwards, to make running one backend test cheap (the brief left `quicktest/` out). See `backend/README.md` |
 
 `README.md` and `.devcontainer/devcontainer.json` also exist in the source under the
@@ -461,7 +461,7 @@ here too.
   now say who is signed in and sign out (everywhere, as `POST /login/logout`
   always did). A sign-in that names nowhere lands on the courses.
 - **The admin page lists its panels by what they do,** under headings
-  (`admin/catalogue.ts`), where the source showed a search box of component
+  (`admin/catalog.ts`), where the source showed a search box of component
   names. `?panel=` still takes the component name. Somebody it has nothing for
   is told who it is for (`(admin)/+error.svelte`). Each panel's button says
   what it does ("Copy", "Save details") where every one said "Execute", and
@@ -473,7 +473,7 @@ here too.
   `format-judge`, `list-repairs` and `plain`; `whiteboard/text-records.ts` into
   `board-file`, `edits` and `settling`; `notebook/model.ts` into `nbformat`,
   `judge`, `repairs` and `damage`. Each old path re-exports what it exported,
-  and behaviour is unchanged; the whiteboard's copy of json's `splice` is gone.
+  and behavior is unchanged; the whiteboard's copy of json's `splice` is gone.
   A third split took `wsfs/workspace.ts` (`connect`) into `types`, `mutations`,
   `snapshots`, `rescue` and `waiting`, and `workspace/room.svelte.ts` into
   `rooms`, `room-types`, `room-text`, `room-store` (a room's storing, now a
@@ -502,14 +502,14 @@ Decided by the owner after the extraction, and made on its own branch. The sourc
 kept one role per user, in `users.role`, and that one value answered every
 question about a person in every course. Now:
 
-- **A course role is kept on the enrolment.** `course_enrollments.role` is
+- **A course role is kept on the enrollment.** `course_enrollments.role` is
   `student`, `assistant` or `instructor`. The default is `student`, and a check
   constraint holds the column to those three. Enrolling, one person or a batch,
   sets it.
 - **Being a platform admin is a boolean, `users.platform_admin`, and
   `users.role` is gone.** A flag can't hold a value from the old vocabulary for
   some code to read as a course role, so every question about a course has to
-  go through the enrolment. Old SQL that still sets `users.role` fails loudly
+  go through the enrollment. Old SQL that still sets `users.role` fails loudly
   rather than writing a value that nothing reads.
 - **"Not a student" in a course** means a platform admin, or an assistant or
   instructor of that course. It decides who opens an activity before its release,
@@ -529,7 +529,7 @@ question about a person in every course. Now:
   course?". It caches nothing, so a changed role counts from the next request.
 - **The migration** is a new revision, `course_roles`, after `baseline`, with a
   downgrade. Existing admins stay platform admins. Nobody's course role can be
-  worked out from the old column, so every existing enrolment becomes `student`.
+  worked out from the old column, so every existing enrollment becomes `student`.
   No data had to move, because the owner's stack is set up new.
 - **The table-equivalence check changes.** Run again, it gives: 40 tables here,
   37 identical to the source, 2 different (`users` and `course_enrollments`), 1
@@ -541,7 +541,7 @@ question about a person in every course. Now:
   - Creating a user takes `platform_admin`, and leaves it as it is when the
     request doesn't give one.
   - Enrolling takes `role`.
-  - Dropping an enrolment has its own request schema.
+  - Dropping an enrollment has its own request schema.
 - **The seed.** `admin@example.edu` is a platform admin and the instructor of
   Intro to Programming. The two students are students.
   `e2e/browser/enroll.sh <email> [course] [role]` sets a role, and
@@ -564,7 +564,7 @@ Checked on that branch, under `none`:
 
 The source had no LTI code; the owner asked for it after the extraction, on by
 default. It is written here from the LTI 1.3 and OpenID Connect specifications and
-does the least that is useful: a resource link launch signs a person in, enrols them
+does the least that is useful: a resource link launch signs a person in, enrolls them
 in the course the LMS's course is connected to, and opens the activity the link
 names. No deep linking, grades (AGS), rosters (NRPS) or launches in a frame.
 [LTI.md](LTI.md) is the documentation. The choices, each the cautious one:
@@ -580,16 +580,16 @@ names. No deep linking, grades (AGS), rosters (NRPS) or launches in a frame.
 - **A course launched from is kept per deployment,** as LTI only promises its id
   unique within one; and once anybody has launched from an LMS, its issuer and
   client id can't be changed.
-- **A launch enrols only students,** and never changes a role. Merged after course
+- **A launch enrolls only students,** and never changes a role. Merged after course
   roles, it reads no LMS role: the owner chose that admins say who staffs a course
-  (the enrolment's role), rather than mapping an LMS's Instructor onto one.
-- **Enrolment happens only in a course an admin has connected,** and only adds.
+  (the enrollment's role), rather than mapping an LMS's Instructor onto one.
+- **Enrollment happens only in a course an admin has connected,** and only adds.
 - **The tool's key comes from `LTI_PRIVATE_KEY`,** or is made and kept in the
   database. Nothing signs with it yet.
 - **A review of the launch code, by a second agent given the code and not my
   conclusions, found eight problems,** each fixed with a test that fails without
   the fix: the email rule above; the admin rule checked only on a first launch;
-  two first launches or enrolments at once (a 500, and a duplicate enrolment that
+  two first launches or enrollments at once (a 500, and a duplicate enrollment that
   breaks the course for that person); key fetches that answered 500 on failure,
   followed redirects and weren't shared; a cookie per login, which a page
   elsewhere could pile up; the platform's error text repeated on this site's
@@ -707,7 +707,7 @@ and type as a person would.
 | `npm run check` (`svelte-check`) | 0 errors, 21 warnings, once the dev server has run. On a clone where it never has, 4 errors in `src/routes/vests/[...path]` (see "Noticed and left alone"); the same in the source |
 | `./backend/cli/test.sh` (pytest) | 146 passed |
 | The editor-choice test (`chosenView` in `frontend/src/lib/documents/views.ts`, part of `npm test`) | passes: 61 names, each opening in the same view as before the table |
-| The table-equivalence check (section 4) | 40 tables here, 39 identical to the source's, 0 different, 1 new (`wsfs_local_rooms`). Since roles moved onto the enrolment: 37 identical, and `users` and `course_enrollments` differ on purpose ("Roles belong to a course") |
+| The table-equivalence check (section 4) | 40 tables here, 39 identical to the source's, 0 different, 1 new (`wsfs_local_rooms`). Since roles moved onto the enrollment: 37 identical, and `users` and `course_enrollments` differ on purpose ("Roles belong to a course") |
 
 ### The quick start
 
@@ -755,7 +755,7 @@ collab-host scripts are built on.
 
 `collab-host` was also driven by hand under `none`, with two sessions. One typed into a
 notebook cell and the other ran it (`42`); a shape was drawn on the board; circuit
-parts were moved, relabelled and given new values, and a resistor was placed. Its stop
+parts were moved, relabeled and given new values, and a resistor was placed. Its stop
 report found every file the same in every tab and on the server.
 
 ### The by-hand list (section 12)

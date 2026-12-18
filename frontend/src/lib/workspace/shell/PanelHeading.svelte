@@ -28,7 +28,7 @@
 </script>
 
 <!-- `chrome`, so the strip is the same height in a panel turned up for a
-     lecture theatre as in one nobody has touched. See `app.css`. -->
+     lecture theater as in one nobody has touched. See `app.css`. -->
 <div
   class="flex h-9 shrink-0 items-center gap-2 border-b px-3"
   data-text-scale="chrome"

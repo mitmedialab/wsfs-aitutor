@@ -13,7 +13,7 @@ export const clickable = (panel: HTMLElement, label: string): HTMLElement => {
   return match;
 };
 
-/** The menu, wherever it was portalled to. */
+/** The menu, wherever it was portaled to. */
 export const surface = (region: string): HTMLElement | null =>
   document.querySelector(`[data-region="${region}"]`);
 

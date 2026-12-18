@@ -513,9 +513,9 @@ microsoft_redirect_path = "/microsoft/callback"
 microsoft_tenant = os.getenv("MICROSOFT_TENANT_ID", "")
 """The one Entra tenant (directory id) whose people may sign in with Microsoft.
 
-Required: a token from any other tenant is refused. An organisation's own
+Required: a token from any other tenant is refused. An organization's own
 admin decides what its tokens say as `email`, so without a tenant, anybody
-able to make an organisation could name somebody's email here."""
+able to make an organization could name somebody's email here."""
 microsoft_authority = "https://login.microsoftonline.com"
 microsoft_config = OIDCConfig(
     client_id=os.getenv("MICROSOFT_CLIENT_ID", ""),
@@ -592,7 +592,7 @@ async def microsoft_callback(
             issuer=f"{microsoft_authority}/{microsoft_tenant}/v2.0",
         )
         if decoded_token.get("tid") != microsoft_tenant:
-            raise HTTPException(status_code=400, detail="Signed in to another organisation.")
+            raise HTTPException(status_code=400, detail="Signed in to another organization.")
 
         email = decoded_token.get("email") or decoded_token.get("preferred_username")
         if not email:

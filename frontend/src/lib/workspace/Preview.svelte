@@ -26,7 +26,7 @@
    * WHAT THE BYTES ARE, NOT WHAT THEY WERE STORED AS. A file a student's
    * program writes (`plt.savefig("chart.png")`) is often stored as
    * `text/plain` or `application/octet-stream`, so the stored mime type alone
-   * would never show it. Recognisable image bytes win; failing that, an image
+   * would never show it. Recognizable image bytes win; failing that, an image
    * extension is worth a try. Either way the browser has the last word: bytes
    * that do not decode fall back to the download below (see `failedSource`).
    */

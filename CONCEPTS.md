@@ -48,14 +48,14 @@ and under what names, is decided each time somebody looks (`mounts_for`).
 - The email is stored as given.
 - `User.is_admin` makes a **platform admin**.
 
-**Platform admin.** A user who may make courses and users, enrol people, and
+**Platform admin.** A user who may make courses and users, enroll people, and
 staff every course. It is set in the database, not through the app.
 
 **Course.** A class: its people (**enrollments**), its **activities**, its
 own **course workspace**, and its **tutor settings** (`tutor_config`), which
 its activities' hold over.
 
-**Enrolment** (`CourseUser`). One user in one course, with a **role**:
+**Enrollment** (`CourseUser`). One user in one course, with a **role**:
 
 - `student`;
 - `assistant` or `instructor`: **course staff**.
@@ -385,7 +385,7 @@ settings**.
 
 **LTI launch** ([LTI.md](LTI.md)). Opening an activity from a course in an
 LMS (Canvas, Moodle, …) by LTI 1.3. The LMS vouches for the person, and the
-launch signs them in and enrols them.
+launch signs them in and enrolls them.
 
 **Agent login** ([AGENT-LOGIN.md](AGENT-LOGIN.md)). An AI agent signing in to
 a running server with a token an admin issued, as a user the token names.

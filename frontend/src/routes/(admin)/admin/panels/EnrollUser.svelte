@@ -1,6 +1,6 @@
 <!--
   @component
-  Enrols one user (by encoded id) in a course with a role. Enrolling somebody
+  Enrolls one user (by encoded id) in a course with a role. Enrolling somebody
   already enrolled changes their role there.
 
   **Calls** `POST /admin/user/enroll`.
@@ -29,7 +29,7 @@
   };
 </script>
 
-<Executor {execute} action="Enrol">
+<Executor {execute} action="Enroll">
   <div>
     <CourseSelect bind:courseID={course_id} />
     <RoleSelect bind:role />

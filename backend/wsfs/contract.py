@@ -63,7 +63,7 @@ class Event(str, enum.Enum):
 
 
 def to_nfc(name: str) -> str:
-    """Unicode normalisation belongs at the door, and only here.
+    """Unicode normalization belongs at the door, and only here.
 
     A macOS client's NFD `café` and a Linux client's NFC `café` must
     not become two siblings a user cannot tell apart, and the controller is the
@@ -346,7 +346,7 @@ class Acknowledged(BaseModel):
 
     Set only in answer to a request that asked for it. It is not a refusal --
     nothing was declined and nothing was lost -- and it is not an ordinary
-    acknowledgement either, because NO STREAM EVENT WILL EVER FOLLOW IT. A
+    acknowledgment either, because NO STREAM EVENT WILL EVER FOLLOW IT. A
     client holding this in its outbox must let it go on this answer, the way
     it does for a rejection.
     """

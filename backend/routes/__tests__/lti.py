@@ -44,7 +44,7 @@ from lti.__tests__.mock_platform import (
 )
 from lti.keys import new_private_pem, public_jwk
 from lti.launch import Refused
-from lti.people import enrol
+from lti.people import enroll
 from lti.models import TABLES, LtiContext, LtiDeployment, LtiLaunch, LtiPerson, LtiPlatform
 from routes.workspace.guest_links import guest_email
 from utils.base58 import encode_uuid
@@ -196,7 +196,7 @@ async def test_login_refuses_what_is_not_registered(
 # -- launch ----------------------------------------------------------------------
 
 
-async def test_a_first_launch_makes_a_student_enrols_them_and_opens_the_activity(
+async def test_a_first_launch_makes_a_student_enrolls_them_and_opens_the_activity(
     lti: MockPlatform,
     test_session: TestSession,
     test_client: TestClient,
@@ -226,7 +226,7 @@ async def test_a_first_launch_makes_a_student_enrols_them_and_opens_the_activity
     ).all()
     assert [(e.course_id, e.role) for e in enrollment] == [(course_id, "student")]
 
-    # Again: the same account, still one enrolment.
+    # Again: the same account, still one enrollment.
     again, _, _ = await _launch(test_client, lti, **{claim("custom"): {"activity": activity}})
     assert again.status_code == status.HTTP_303_SEE_OTHER
     links = (await test_session.exec(select(LtiPerson).where(col(LtiPerson.sub) == lti.sub))).all()
@@ -519,16 +519,16 @@ async def test_a_guests_account_is_never_signed_in_from_a_course(
     assert not any(c.startswith("refresh_token=") for c in again.headers.get_list("set-cookie"))
 
 
-async def test_a_launch_never_enrols_a_guest(test_session: TestSession, test_course: TestCourse):
+async def test_a_launch_never_enrolls_a_guest(test_session: TestSession, test_course: TestCourse):
     await create_tables_for_models(test_session, User, Course, CourseEnrollment)
     guest = await User(email=guest_email(), guest=True).create(test_session)
     with pytest.raises(Refused) as refusal:
-        await enrol(test_session, guest, test_course.id)
+        await enroll(test_session, guest, test_course.id)
     assert refusal.value.status == 403
-    enrolments = (
+    enrollments = (
         await test_session.exec(select(CourseEnrollment).where(col(CourseEnrollment.user_id) == guest.id))
     ).all()
-    assert enrolments == []
+    assert enrollments == []
 
 
 async def test_an_existing_email_is_matched_only_when_the_platform_is_trusted(
@@ -572,7 +572,7 @@ async def test_no_email_is_a_made_up_one(lti: MockPlatform, test_session: TestSe
     assert user is not None and user.email.startswith("lti-") and user.email.endswith("@lti.invalid")
 
 
-async def _enrolment(session: TestSession, user_id: uuid.UUID, course_id: uuid.UUID) -> CourseEnrollment:
+async def _enrollment(session: TestSession, user_id: uuid.UUID, course_id: uuid.UUID) -> CourseEnrollment:
     session.expire_all()
     return (
         await session.exec(
@@ -593,11 +593,11 @@ async def _enrolment(session: TestSession, user_id: uuid.UUID, course_id: uuid.U
         ["http://purl.imsglobal.org/vocab/lis/v2/membership#Administrator"],
     ],
 )
-async def test_a_launch_enrols_a_student_whatever_its_roles(
+async def test_a_launch_enrolls_a_student_whatever_its_roles(
     lti: MockPlatform, test_session: TestSession, test_client: TestClient, test_course: TestCourse, roles: list[str]
 ):
     """The LMS's roles are not read. Who staffs a course here, an admin says
-    (the enrolment's role, in the `EnrollUser` panel); and nobody is made a
+    (the enrollment's role, in the `EnrollUser` panel); and nobody is made a
     platform admin from a course."""
     course_id = test_course.id
     row = await _register(test_session, lti)
@@ -606,7 +606,7 @@ async def test_a_launch_enrols_a_student_whatever_its_roles(
     assert response.status_code == status.HTTP_200_OK
     user = await _user(test_session, lti)
     assert user is not None and not user.platform_admin
-    assert (await _enrolment(test_session, user.id, course_id)).role == "student"
+    assert (await _enrollment(test_session, user.id, course_id)).role == "student"
 
 
 async def test_a_launch_never_changes_a_role(
@@ -619,12 +619,12 @@ async def test_a_launch_never_changes_a_role(
     user = await _user(test_session, lti)
     assert user is not None
     user_id = user.id
-    enrolment = await _enrolment(test_session, user_id, course_id)
-    enrolment.role = "instructor"  # set by an administrator
-    test_session.add(enrolment)
+    enrollment = await _enrollment(test_session, user_id, course_id)
+    enrollment.role = "instructor"  # set by an administrator
+    test_session.add(enrollment)
     await test_session.commit()
     await _launch(test_client, lti, **{claim("roles"): [LEARNER]})
-    assert (await _enrolment(test_session, user_id, course_id)).role == "instructor"
+    assert (await _enrollment(test_session, user_id, course_id)).role == "instructor"
 
 
 # -- the tool's key ----------------------------------------------------------------

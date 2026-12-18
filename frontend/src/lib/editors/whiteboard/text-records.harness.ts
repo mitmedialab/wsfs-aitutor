@@ -238,7 +238,7 @@ const random = (seed: number) => () => {
 };
 
 /**
- * Many rounds of several people doing anything at once -- move, recolour,
+ * Many rounds of several people doing anything at once -- move, recolor,
  * add, remove, draw -- then hearing each other. Every replica must end on
  * the same text, the text must be a clean board, and each replica's records
  * must be exactly what the text says.
@@ -316,15 +316,15 @@ export const convergesUnderLoad = (
 
 /**
  * Every pair of things two people can do to a board at the same moment --
- * remove, move, recolour, annotate, add -- aimed at the same record and at
- * its neighbours. Answers the pairs that did not end on one clean board.
+ * remove, move, recolor, annotate, add -- aimed at the same record and at
+ * its neighbors. Answers the pairs that did not end on one clean board.
  */
 export const everyPair = () => {
   type Act = (records: TextRecords<Shape>, id: string) => void;
   const acts: [string, Act][] = [
     ["remove", (records, id) => records.write((writer) => writer.delete(id))],
     ["move", (records, id) => records.write((writer) => writer.put({ ...records.get(id)!, x: 777, y: 888 }))],
-    ["recolour", (records, id) => records.write((writer) => writer.put({ ...records.get(id)!, props: { ...records.get(id)!.props, color: "red" } }))],
+    ["recolor", (records, id) => records.write((writer) => writer.put({ ...records.get(id)!, props: { ...records.get(id)!.props, color: "red" } }))],
     ["annotate", (records, id) => records.write((writer) => writer.put({ ...records.get(id)!, meta: { note: "n1" } }))],
     ["add", (records, id) => records.write((writer) => writer.put(geo(`${id.slice(6)}2`)))],
   ];
@@ -392,7 +392,7 @@ export const soak = (seeds: number, rounds: number) => {
 };
 
 /** A shape with a label, as tldraw keeps one: rich text whose leaves are `{"type": "text", "text": ...}`. */
-const labelled = (id: string, label: string): Shape => ({
+const labeled = (id: string, label: string): Shape => ({
   ...geo(id),
   props: {
     w: 100,
@@ -413,12 +413,12 @@ const withLabel = (shape: Shape, label: string): Shape => ({
 
 /**
  * Two people typing into one label at once, a keystroke at a time as tldraw
- * writes it, while a third recolours the shape twice over with a fourth:
- * the label keeps both people's typing (text, merged), and the colour is
+ * writes it, while a third recolors the shape twice over with a fourth:
+ * the label keeps both people's typing (text, merged), and the color is
  * one of the two (atomic, one wins).
  */
 export const labelsMerge = () => {
-  const [a, b, c, d] = boards(4, [labelled("t", "hello")]);
+  const [a, b, c, d] = boards(4, [labeled("t", "hello")]);
   const typeInto = (one: Replica, at: number, typed: string) => {
     for (const char of typed) {
       const now = labelOf(one.records.get("shape:t"));
@@ -431,13 +431,13 @@ export const labelsMerge = () => {
   typeInto(a, 5, " world");
   const typed = delta(before, a.text.toString());
   typeInto(b, 0, "oh ");
-  const recolour = (one: Replica, color: string) =>
+  const recolor = (one: Replica, color: string) =>
     one.records.write((writer) => {
       const shape = one.records.get("shape:t")!;
       writer.put({ ...shape, props: { ...shape.props, color } });
     });
-  recolour(c, "red");
-  recolour(d, "blue");
+  recolor(c, "red");
+  recolor(d, "blue");
   settle([a, b, c, d]);
   const texts = [a, b, c, d].map((one) => one.text.toString());
   const shape = recordsIn(texts[0])["shape:t"];
@@ -782,7 +782,7 @@ export const writtenBeforeRead = () =>
 
 /**
  * Two people at once on one number line, each doing one thing to the point
- * at 3 (open, labelled "edge"): the line every client agrees on.
+ * at 3 (open, labeled "edge"): the line every client agrees on.
  */
 export const lineTogether = (first: string, second: string) =>
   seeded(17, () => {

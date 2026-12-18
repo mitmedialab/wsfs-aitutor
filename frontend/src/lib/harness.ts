@@ -29,7 +29,7 @@ export const jsdom = () =>
  *
  * Under Vitest the DOM is jsdom: every `getBoundingClientRect()` is zeros and
  * no stylesheet applies, so an assertion that two positions are equal passes
- * for the wrong reason and one about a colour asks the wrong page. Such a test
+ * for the wrong reason and one about a color asks the wrong page. Such a test
  * is skipped there, SAYING SO, and runs where it means something: on its page
  * in a real browser, which is what `npm run report` opens (see the frontend's
  * README, "Testing").

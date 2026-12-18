@@ -8,7 +8,7 @@
  *
  * A change names one entry, one thing about it, and the transaction
  * responsible for what it says now. That last part is what lets a consumer
- * recognise its own work: it minted the transaction, so a change carrying it
+ * recognize its own work: it minted the transaction, so a change carrying it
  * is one it has already made and need not make again.
  *
  * Changes are DERIVED, by comparing the effective view before and after --
@@ -63,7 +63,7 @@ export type Change = Attributed &
      *
      * Nothing else says so. Confirming your own work changes no value a
      * reader can see -- that is the whole point of the overlay and the
-     * confirmation cancelling -- but `modified.accepted` stops being null at
+     * confirmation canceling -- but `modified.accepted` stops being null at
      * exactly this moment, and anything marking work as pending has to hear
      * about it to stop.
      */

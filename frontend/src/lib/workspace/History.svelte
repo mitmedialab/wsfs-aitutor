@@ -32,7 +32,7 @@
   import { Badge } from "../components/ui/badge";
   import { Button } from "../components/ui/button";
   import * as Dialog from "../components/ui/dialog";
-  import { localised } from "../wsfs/minted";
+  import { localized } from "../wsfs/minted";
   import { untrack } from "svelte";
 
   let {
@@ -161,11 +161,11 @@
    * When the USER acted, shown on the clock they were looking at.
    *
    * `minted` rather than `accepted`: after a week offline the two are days
-   * apart, and the one a person recognises is the moment they typed it. Falls
+   * apart, and the one a person recognizes is the moment they typed it. Falls
    * back to the server's only when the client said nothing.
    */
   const when = (one: Told) => {
-    const reading = localised(one.at);
+    const reading = localized(one.at);
     if (reading !== undefined) return reading.local.toUTCString().slice(0, 22);
     return one.at.accepted === null
       ? "just now"

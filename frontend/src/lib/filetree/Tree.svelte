@@ -92,10 +92,10 @@
   /*
    * The model marks the host while a drop on it would land at the root -- the
    * empty space below the last row, and the header. The tree declares its
-   * palette on `:host`, which IS this element, so the ring can be the colour
+   * palette on `:host`, which IS this element, so the ring can be the color
    * the focus ring already is without anyone wiring a theme through.
    *
-   * The tint is an image rather than a background colour because the tree
+   * The tint is an image rather than a background color because the tree
    * paints the host's background itself: this lies over that, instead of
    * taking it away for as long as the drag lasts.
    */

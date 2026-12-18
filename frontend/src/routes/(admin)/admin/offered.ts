@@ -10,7 +10,7 @@
  * platform admins alone, so those panels
  * are not offered to staff: each would only ever answer 403.
  */
-import type { PanelName } from "./catalogue";
+import type { PanelName } from "./catalog";
 
 export const PLATFORM_ONLY = [
   "AgentTokens",

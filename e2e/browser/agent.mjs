@@ -137,11 +137,11 @@ export const newContext = async (browser) => {
  * only one of those that cannot break when the login page is restyled.
  *
  * The user must be ENROLLED in the course or the workspace renders the word
- * "Forbidden" and nothing else; enrolment has no route. See the SQL in
+ * "Forbidden" and nothing else; enrollment has no route. See the SQL in
  * DRIVING-THE-APP.md.
  */
 /**
- * Enrol `email` in the seeded course, so `enter` finds a workspace rather than
+ * Enroll `email` in the seeded course, so `enter` finds a workspace rather than
  * "Forbidden". Harmless when already enrolled. See `enroll.sh`, which this
  * finds beside itself, whatever folder the script runs from.
  */

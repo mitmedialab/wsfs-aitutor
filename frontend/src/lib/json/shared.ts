@@ -87,7 +87,7 @@ export type Run = {
  * records the character it went after (`origin`) and the one it went before
  * (`rightOrigin`), as they stood when it was typed. Two insertions with the
  * same pair, from different clients, went into the same gap -- and if either
- * had seen the other, it would name the other's characters as a neighbour
+ * had seen the other, it would name the other's characters as a neighbor
  * instead. So the pair is a precise test for "concurrent, same place", and
  * every client holding the merged document computes the same answer, which
  * means nothing has to be sent to anybody to agree on it.
@@ -167,7 +167,7 @@ const lastOf = (item: Item) =>
  * Not simply `origin`. When later edits split one insertion into pieces,
  * Yjs gives every piece after the first the character before it as its
  * origin -- a character of the same insertion, and often one somebody has
- * since replaced -- and the original's right neighbour as its own. Read
+ * since replaced -- and the original's right neighbor as its own. Read
  * naively, a piece of a record typed in one go looks stranded the moment
  * the token before it is changed and the text after it is removed: it is
  * neither. Walking back through the same client's consecutive characters
@@ -190,7 +190,7 @@ export const typedAfter = (text: Y.Text, item: Item): ID | null => {
 };
 
 /**
- * What the start of an insertion was typed BEFORE: the right neighbour of
+ * What the start of an insertion was typed BEFORE: the right neighbor of
  * the first character of the burst `item` belongs to -- the same person's
  * characters, each typed straight after the last (`typedAfter`).
  */
@@ -281,7 +281,7 @@ export const builtOn = (text: Y.Text, runs: Run[]): Edit[] => {
  *
  * What each side contributed is then the colliding character and the
  * characters its author typed straight on after it: same client, each going
- * after the last, with the same neighbour on the right. That is the RUN a
+ * after the last, with the same neighbor on the right. That is the RUN a
  * resolution keeps or drops -- starting at the collision, so that keeping one
  * side can never take the text that was there before either of them.
  */
@@ -314,7 +314,7 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
   /**
    * Members grouped by gap. An item's first character is in the gap it
    * records; every later character of an item is in the gap after its
-   * predecessor, with the item's right neighbour -- which is how a person
+   * predecessor, with the item's right neighbor -- which is how a person
    * typing on from their own last character is stored, since Yjs merges
    * that into the same item and keeps no origin for it.
    */
@@ -404,13 +404,13 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
  * Insertions typed after the SAME character by different people, neither
  * having seen the other -- the concurrency `conflictsIn` cannot see.
  *
- * `conflictsIn` asks for the same neighbour on both sides, and that is exact
+ * `conflictsIn` asks for the same neighbor on both sides, and that is exact
  * for one edit against one edit. It misses a person who had already put
  * something of their own to the right of that character: their next edit
- * there names it as its right neighbour, somebody else's names whatever
+ * there names it as its right neighbor, somebody else's names whatever
  * they saw, and the two land side by side as `"b""a"` or `28441` with no
  * gap in common. Same character on the left is the test here, and "saw the
- * other" is answered by the right neighbours: an insertion made after seeing
+ * other" is answered by the right neighbors: an insertion made after seeing
  * another one at that place has it -- or something typed at the same place
  * since, which has it in turn -- on its right.
  *
@@ -558,10 +558,10 @@ const NUMBER = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/;
  * `"count": 17`, valid and wrong, with no two insertions in the same gap for
  * `conflictsIn` to find.
  *
- * What it looks like in the structure: inside one token, two neighbouring
+ * What it looks like in the structure: inside one token, two neighboring
  * characters from different clients, deleted text between them, and one of
  * them typed against text that is now gone -- its origin, or the other's
- * right neighbour, is deleted. The deleted text itself is not kept (Yjs
+ * right neighbor, is deleted. The deleted text itself is not kept (Yjs
  * collects it), but its ids and the fact of its deletion are, and that is
  * enough.
  *
@@ -641,7 +641,7 @@ export const seamsIn = (
        * value -- one of them replacing a version the other never saw -- and
        * neither typed knowing the other's: `173` changed to `137` by somebody
        * who had not seen `86` typed over it, and `13786` is the merge.
-       * Typing INTO a number knows its neighbour: it begins after a
+       * Typing INTO a number knows its neighbor: it begins after a
        * character of it, or with one of them as the next character. These
        * know neither.
        */
@@ -653,9 +653,9 @@ export const seamsIn = (
         blind = true;
       } else if (oneStretch([left.item, ...right.between, right.item])) continue;
       /**
-       * The RIGHT neighbour, not the left. Yjs puts every insertion after any
+       * The RIGHT neighbor, not the left. Yjs puts every insertion after any
        * deleted text before it, so a deleted origin is ordinary; a deleted
-       * right neighbour means something was live after the cursor when it
+       * right neighbor means something was live after the cursor when it
        * was typed and has been removed since -- underneath the typist.
        */
       const leftStale = isDeleted(left.item.rightOrigin);
@@ -697,7 +697,7 @@ export const seamsIn = (
  *
  * Somebody adds a key to an object while somebody else removes the object:
  * the new key survives the removal and lands one level up, valid and in the
- * wrong place. In the structure, it is an insertion whose neighbours on BOTH
+ * wrong place. In the structure, it is an insertion whose neighbors on BOTH
  * sides, as they stood when it was typed, are now deleted -- whoever typed
  * it was typing into a place that no longer exists. Offered as one run, to
  * be dropped or kept.
@@ -710,7 +710,7 @@ export const orphansIn = (text: Y.Text): Conflict[] =>
   strandedIn(text).filter((orphan) => looksLikeEntry(orphan.runs[0].text));
 
 /**
- * Every insertion whose neighbours on both sides are now deleted, whatever it
+ * Every insertion whose neighbors on both sides are now deleted, whatever it
  * looks like -- `orphansIn` before it narrows to whole properties.
  *
  * For a reader that can say more than the text can about what belongs where:
@@ -734,7 +734,7 @@ export const strandedIn = (text: Y.Text): Conflict[] => {
   for (const item of items) {
     if (item.deleted) continue;
     /**
-     * Its neighbours on both sides, as they stood when typed, are gone --
+     * Its neighbors on both sides, as they stood when typed, are gone --
      * or it goes on a burst of typing that began between two that are: a
      * person still typing into a value somebody replaced, their caret now
      * against the new value, is still changing the old one.
@@ -774,7 +774,7 @@ export const strandedIn = (text: Y.Text): Conflict[] => {
 };
 
 /**
- * Separators left at the edge of a list by an insertion whose neighbour was
+ * Separators left at the edge of a list by an insertion whose neighbor was
  * removed at the same time: `{, "b": 2}` when one person added `"b"` after
  * the only entry and another removed that entry, or `[0, ]` when one added
  * an item before the first and another removed it. Deletions of that one
@@ -782,7 +782,7 @@ export const strandedIn = (text: Y.Text): Conflict[] => {
  *
  * Only an insertion's OWN first or last comma, and only when what it was
  * typed against is gone: a person who typed a comma at the edge of a list
- * has a neighbour there that is not deleted, so this never takes theirs.
+ * has a neighbor there that is not deleted, so this never takes theirs.
  */
 export const edgeSeparatorsIn = (text: Y.Text): Edit[] => {
   const items: { item: Item; offset: number }[] = [];
@@ -806,7 +806,7 @@ export const edgeSeparatorsIn = (text: Y.Text): Edit[] => {
     /**
      * The character it was typed after is gone. Not only an insertion's
      * first character: Yjs splits an insertion where part of it is deleted,
-     * and the piece after names the deleted part as its left neighbour.
+     * and the piece after names the deleted part as its left neighbor.
      */
     const lead = str.search(/\S/);
     if (

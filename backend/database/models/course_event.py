@@ -46,10 +46,10 @@ class WorkspaceConfig(BaseModel):
         ),
     )
     """Whether the owner of a workspace in this activity may make a guest
-    link: one that lets somebody in without an account or an enrolment, to
+    link: one that lets somebody in without an account or an enrollment, to
     that one workspace (see `routes/workspace/guest_links.py`). The link is
     the permission, so it lets in whoever holds it, past every rule of the
-    course: enrolment, blocks, peer-to-peer. Turning it off ends every guest
+    course: enrollment, blocks, peer-to-peer. Turning it off ends every guest
     link in the activity, and the access of everybody who came in by one.
     The description is what the admin page's form shows."""
 

@@ -33,7 +33,7 @@ type Identifier<Recipe extends IdentifierRecipe> =
   `${Recipe["viewIndex"]}${Recipe["id"]}${Recipe["name"]}`;
 
 export class MountMechanism {
-  private defferedMountMap = new Map<
+  private deferredMountMap = new Map<
     ReturnType<typeof this.id>,
     ReturnType<typeof deferred<Record<string, any>>>
   >();
@@ -51,20 +51,20 @@ export class MountMechanism {
     reset = false
   ): Promise<Exports> {
     const mountID = this.id(identifier);
-    if (this.defferedMountMap.has(mountID) && !reset)
-      return this.defferedMountMap.get(mountID)!.promise as Promise<Exports>;
-    const _deffered = deferred<Record<string, any>>();
-    this.defferedMountMap.set(mountID, _deffered);
-    return _deffered.promise as Promise<Exports>;
+    if (this.deferredMountMap.has(mountID) && !reset)
+      return this.deferredMountMap.get(mountID)!.promise as Promise<Exports>;
+    const _deferred = deferred<Record<string, any>>();
+    this.deferredMountMap.set(mountID, _deferred);
+    return _deferred.promise as Promise<Exports>;
   }
 
   get<Exports extends Record<string, any>>(id: ReturnType<typeof this.id>) {
-    const stored = this.defferedMountMap.get(id);
+    const stored = this.deferredMountMap.get(id);
     return stored as ReturnType<typeof deferred<Exports>> | undefined;
   }
 
   drop(id: ReturnType<typeof this.id>) {
-    this.defferedMountMap.delete(id);
+    this.deferredMountMap.delete(id);
   }
 
   tryResolveAndDrop<Exports extends Record<string, any>>(

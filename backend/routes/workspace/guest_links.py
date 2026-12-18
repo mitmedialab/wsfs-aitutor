@@ -24,7 +24,7 @@ OPENING ONE (`POST /workspace/guest-link/redeem`) lets the opener in:
 
 Either way the subscription remembers it came by a guest link
 (`WorkspaceSubscription.by_guest_link`), which is what lets
-`routes/filesystems.access_to` let them in without an enrolment, and nothing
+`routes/filesystems.access_to` let them in without an enrollment, and nothing
 else does. A guest is enrolled nowhere, so every other door refuses them: other
 workspaces, course lists, the admin pages, sharing, making a workspace of
 their own (`test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to`).

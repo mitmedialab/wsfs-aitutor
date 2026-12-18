@@ -160,7 +160,7 @@ type Events = Gestures & {
  * What a single edit source means, or why it is not this person's doing.
  *
  * The source strings are VS Code's own (`EditSources` in
- * `textModelEditSource.js`) and the set is closed, so an unrecognised one is
+ * `textModelEditSource.js`) and the set is closed, so an unrecognized one is
  * treated as programmatic: better to drop an edit that was the user's than to
  * attribute one that was not.
  */

@@ -2,13 +2,13 @@
 
 TWO KINDS OF ROLE, AND ONLY ONE IS GLOBAL. A user is a platform admin or not
 (`users.platform_admin`). Everything else belongs to a course: `student`,
-`assistant` or `instructor` is on the user's enrolment there
+`assistant` or `instructor` is on the user's enrollment there
 (`course_enrollments.role`), and says nothing about any other course.
 
 Three questions, answered here and nowhere else:
 
 - `is_platform_admin`: may do anything, in any course, and run the platform
-  (make courses and users, enrol people, the encode/decode panel);
+  (make courses and users, enroll people, the encode/decode panel);
 - `role_in_course`: what this user is in this course, if enrolled;
 - `may_administer_course`: a platform admin, or this course's assistant or
   instructor. They get the course's admin panels, open its activities before
@@ -80,7 +80,7 @@ async def staffed_courses(session: AsyncSession, user_id: ID) -> list[ID]:
 
 def administers(platform_admin: bool, role: str | None) -> bool:
     """The rule itself, for a caller that already holds both facts (a list of
-    enrolments, say): a platform admin, or an assistant or instructor there."""
+    enrollments, say): a platform admin, or an assistant or instructor there."""
     return platform_admin or role in STAFF
 
 

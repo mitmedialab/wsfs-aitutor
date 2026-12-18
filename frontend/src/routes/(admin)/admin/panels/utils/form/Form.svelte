@@ -1,7 +1,7 @@
 <!--
   @component
   A form drawn from a JSON schema (`@sjsf/form`, daisyUI theme), validated
-  with ajv. Its own submit button (labelled `submit`) hands the value to
+  with ajv. Its own submit button (labeled `submit`) hands the value to
   `onSubmit` once it is valid; nothing is sent anywhere from here.
 
   THE COMPAT RESOLVER, so a field that is a choice reads as one: a `oneOf`
@@ -34,7 +34,7 @@
   let { schema, initialValue, onSubmit, submit = "Submit" }: Props = $props();
 
   /** The library's English, with our submit label. */
-  const labelled = ((label, params) =>
+  const labeled = ((label, params) =>
     label === "submit" ? submit : translation(label, params)) as typeof translation;
 
   const validator = createFormValidator();
@@ -45,7 +45,7 @@
     resolver,
     initialValue,
     validator,
-    translation: labelled,
+    translation: labeled,
     onSubmit,
   });
 </script>

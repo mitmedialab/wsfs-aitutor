@@ -3,7 +3,7 @@
   A shared workspace's call: a button on the header strip, and a panel in
   the corner of the page.
 
-  THE PANEL STAYS while the person works. It is portalled to the page
+  THE PANEL STAYS while the person works. It is portaled to the page
   rather than drawn under the button, because a call is something you keep
   going beside the files, not a menu you dismiss. Closing it hides it and
   leaves the call up; only Leave, or leaving the page, ends it.
@@ -196,7 +196,7 @@
 {/if}
 
 <!--
-  TESTS, against a fake Zoom (see `zoom.harness.ts`). The panel is portalled,
+  TESTS, against a fake Zoom (see `zoom.harness.ts`). The panel is portaled,
   so it is looked for in the document rather than under the snippet.
 -->
 

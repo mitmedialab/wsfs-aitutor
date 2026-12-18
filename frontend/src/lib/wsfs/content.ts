@@ -180,7 +180,7 @@ declare namespace cache {
   /** forgetting an entry drops what it held, so the next read asks again */
   export type Forgetting = Expect<Invoke<typeof forgetting, []>, "=", { asked: 2 }>;
 
-  /** a prefetch is an optimisation: a failure is swallowed, and a second one still asks */
+  /** a prefetch is an optimization: a failure is swallowed, and a second one still asks */
   export type Prefetch = Expect<
     Invoke<typeof prefetchSwallows, []>,
     "=",

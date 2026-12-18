@@ -339,7 +339,7 @@
         <!--
           Only once the room is open: the board reads and writes the room's
           text, and before that there is no shared text for it to be a view of
-          -- drawing on an unsynchronised document would write a new, empty
+          -- drawing on an unsynchronized document would write a new, empty
           board over the real one.
         -->
         {#if room?.ready && params.opened.sharedText}
@@ -792,7 +792,7 @@
     await user.click(button);
     await h.frames(2);
 
-    note(`asked to hide the neighbours: ${pocket.hidden}`);
+    note(`asked to hide the neighbors: ${pocket.hidden}`);
     await capture(pocket.panel);
 
     expect(mounted.maximized.on).toBe(true);

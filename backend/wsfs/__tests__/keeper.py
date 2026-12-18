@@ -310,7 +310,7 @@ async def test_an_insertion_in_the_middle_is_carried_once() -> None:
 
 
 async def test_an_item_put_before_one_that_begins_the_same_is_carried_whole() -> None:
-    """A restore putting a list item back in front of a neighbour that starts
+    """A restore putting a list item back in front of a neighbor that starts
     with the same characters: the shared start is not the room's copy of it."""
     keeper, room, file = _keeper()
     first = '[\n  {\n    "id": "a2gdfe"\n  }\n]'

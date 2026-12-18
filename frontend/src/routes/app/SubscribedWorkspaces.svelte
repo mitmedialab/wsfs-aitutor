@@ -102,7 +102,7 @@
         {#snippet child({ props })}
           <Popover.Trigger>
             {#snippet child({ props: trigger })}
-              <!-- Labelled and sized to match Share on the other end of the
+              <!-- Labeled and sized to match Share on the other end of the
                    strip. See the note there. -->
               <Button
                 {...props}
@@ -207,7 +207,7 @@
 
 <!--
   TESTS, against the backend stubbed where the generated client sits (see
-  `backend.harness.ts`). The list is portalled into the top layer, so it is
+  `backend.harness.ts`). The list is portaled into the top layer, so it is
   looked for in the document rather than under the snippet.
 -->
 

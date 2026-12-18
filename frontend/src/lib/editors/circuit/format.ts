@@ -95,7 +95,7 @@ export const NAMES: Record<Kind, string> = {
   voltmeter: "Voltmeter",
 };
 
-/** A new part from `from` to `to`: closed, unlabelled, its value its kind's starting one unless given. */
+/** A new part from `from` to `to`: closed, unlabeled, its value its kind's starting one unless given. */
 export const newPart = (kind: Kind, from: Point, to: Point, value?: number): Omit<Part, "at"> => ({
   id: newId(),
   kind,
@@ -310,7 +310,7 @@ declare namespace CircuitFile {
         args: [{ flip: "s" }, { flip: "s" }],
         expected: { same: true; valid: true; order: "b,w,L,s"; b: "battery 1,6-1,2 9"; w: "wire 1,2-6,2"; L: 'bulb 6,2-6,6 10 "Lamp"'; s: "switch 6,6-1,6 open" },
       ],
-      /** the tutor relabelling a part while a person types in its label: both */
+      /** the tutor relabeling a part while a person types in its label: both */
       [
         args: [{ tutor: [{ op: "set"; path: "parts[2].label"; value: "Lamp (tutor)" }] }, { label: "L"; type: "!"; at: 4 }],
         expected: { same: true; valid: true; order: "b,w,L,s"; b: "battery 1,6-1,2 9"; w: "wire 1,2-6,2"; L: 'bulb 6,2-6,6 10 "Lamp (tutor)!"'; s: "switch 6,6-1,6" },

@@ -85,7 +85,7 @@ export const Editor = {
     return unmount;
   },
 
-  /** Change how Python is analysed, for every editor at once. */
+  /** Change how Python is analyzed, for every editor at once. */
   configure: (analysis: PythonAnalysis) => workspace.settings.update(analysis),
 
   /** Completions, hover and parameter hints, for every editor at once. Remembered per browser. */
@@ -122,19 +122,19 @@ export namespace Editor {
 }
 
 /**
- * Files analysed as one shared namespace: each is its own document, but the
+ * Files analyzed as one shared namespace: each is its own document, but the
  * language server sees it prefixed with every earlier file in its chain — the
  * same trick VSCode uses to make a name bound in one notebook cell visible in
  * the next. Positions are translated back on the way out, so hover, completion
  * and go-to-definition land where the reader is looking.
  */
 export const Chained = {
-  /** Analyse these files as one chain from now on. Returns the undo. */
+  /** Analyze these files as one chain from now on. Returns the undo. */
   register: (chain: Chain) => workspace.chains.add(chain),
 
   /**
    * A file's document contains every earlier file in its chain, so editing one
-   * leaves every file after it analysed against text the server no longer has.
+   * leaves every file after it analyzed against text the server no longer has.
    */
   resyncAfter: async (chain: Chain, file: ChainedFile) =>
     workspace.chains.resyncAfter(chain, file, await workspace.client),

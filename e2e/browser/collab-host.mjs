@@ -28,7 +28,7 @@ const NAMES = (process.env.SESSIONS ?? "A,B,C").split(",");
 const SCRATCH = process.env.SHOTS ?? "/tmp";
 
 const browser = await launch();
-// The first session signs the user in and enrols them; every other is a new browser context of its own.
+// The first session signs the user in and enrolls them; every other is a new browser context of its own.
 const first = await session("collab", { tabs: 1, browser });
 const stamp = first.stamp;
 const FILES = {
@@ -139,7 +139,7 @@ const circuitView = async (page) => {
     })),
   );
 };
-/** A grid point's centre on screen, in this tab. */
+/** A grid point's center on screen, in this tab. */
 const gridPoint = async (page, [x, y]) => {
   const box = await visible(page, `[data-region="grid-point"][data-x="${x}"][data-y="${y}"]`).first().boundingBox();
   return [box.x + box.width / 2, box.y + box.height / 2];
@@ -186,7 +186,7 @@ const moleculeView = async (page) => {
     return {
       name: visibleOnly(document.querySelectorAll('[data-region="molecule-name"]'))[0]?.value ?? "",
       formula: visibleOnly(document.querySelectorAll('[data-region="formula"]'))[0]?.dataset.formula ?? "",
-      recognised: visibleOnly(document.querySelectorAll('[data-region="recognised"]'))[0]?.innerText ?? "",
+      recognized: visibleOnly(document.querySelectorAll('[data-region="recognized"]'))[0]?.innerText ?? "",
       atoms: visibleOnly(document.querySelectorAll('[data-region="atom"]')).map((one) => ({
         id: one.dataset.id,
         element: one.dataset.element,
@@ -298,7 +298,7 @@ const boardView = async () => {
  * else is on top there: tldraw's own panels cover the canvas's edges, and a
  * press meant for a shape under one changes a style instead, then says ok.
  */
-const shapeCentre = async (page, id) => {
+const shapeCenter = async (page, id) => {
   const shape = visible(page, `[data-region="board"] .tl-shape[data-shape-id="${id}"]`).first();
   const box = await shape.boundingBox();
   if (!box) throw new Error(`no shape ${id} on screen`);
@@ -432,14 +432,14 @@ const ACTIONS = {
     await ensure(page, "board");
     await focusBoard(page);
     await page.keyboard.press("a");
-    await drag(page, await shapeCentre(page, from), await shapeCentre(page, to));
+    await drag(page, await shapeCenter(page, from), await shapeCenter(page, to));
     await page.keyboard.press("Escape");
   },
   label: async (page, { shape, text }) => {
     await ensure(page, "board");
     await focusBoard(page);
     await page.keyboard.press("v");
-    await page.mouse.dblclick(...Object.values(await shapeCentre(page, shape)));
+    await page.mouse.dblclick(...Object.values(await shapeCenter(page, shape)));
     // tldraw selects the whole label when editing starts: wait for its editor, then go to the end.
     await page.waitForTimeout(400);
     await page.keyboard.press("Control+End");
@@ -452,15 +452,15 @@ const ACTIONS = {
     await ensure(page, "board");
     await focusBoard(page);
     await page.keyboard.press("v");
-    const centre = await shapeCentre(page, shape);
-    await drag(page, centre, { x: centre.x + dx, y: centre.y + dy }, 14);
+    const center = await shapeCenter(page, shape);
+    await drag(page, center, { x: center.x + dx, y: center.y + dy }, 14);
     await page.keyboard.press("Escape");
   },
   erase: async (page, { shape }) => {
     await ensure(page, "board");
     await focusBoard(page);
     await page.keyboard.press("v");
-    await page.mouse.click(...Object.values(await shapeCentre(page, shape)));
+    await page.mouse.click(...Object.values(await shapeCenter(page, shape)));
     await page.keyboard.press("Delete");
   },
   // Deck

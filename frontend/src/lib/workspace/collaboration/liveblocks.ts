@@ -9,7 +9,7 @@
  * -- plus, for the whiteboard's cursors, a Yjs awareness. Any provider that
  * can say them is a drop-in replacement: `ysweet.ts` and `local.ts` beside
  * this one are two, and Hocuspocus (`unsyncedChanges`) or y-websocket with an
- * acknowledgement would be others. `index.ts` picks one, as the backend's
+ * acknowledgment would be others. `index.ts` picks one, as the backend's
  * `COLLABORATION` says. See `COLLABORATION.md`.
  *
  * The backend's half is `backend/wsfs/collaboration/` -- create a room, read

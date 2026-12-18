@@ -26,7 +26,7 @@ class WorkspaceSubscription(
         sa_column_kwargs={"server_default": "false"},
         description=(
             "Made by opening the workspace's guest link. Counts without an"
-            " enrolment, while the activity allows guest links; revoking the"
+            " enrollment, while the activity allows guest links; revoking the"
             " link deletes it."
         ),
     )

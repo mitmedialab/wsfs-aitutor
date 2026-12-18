@@ -118,7 +118,7 @@ const PULL_DIAGNOSTICS = "textDocument/diagnostic";
 
 const SYNC_METHODS = new Set<unknown>([DID_OPEN, DID_CHANGE, DID_CLOSE]);
 
-const isSynchronisation = (message: Node) => SYNC_METHODS.has(message.method);
+const isSynchronization = (message: Node) => SYNC_METHODS.has(message.method);
 
 const wholeDocument = (change: Node) =>
   change.range === undefined ? change.text : undefined;
@@ -143,7 +143,7 @@ const isResponse = (message: Node) =>
 
 /**
  * Rewrites the language-server conversation so that a cell's document is
- * analysed with every earlier cell in front of it, while the editor on either
+ * analyzed with every earlier cell in front of it, while the editor on either
  * end keeps talking about the cell alone. Responses carry no document of their
  * own, so the URI each request was made against is remembered until it is
  * answered.
@@ -160,7 +160,7 @@ export class ChainedTransform {
     const message = envelope as Envelope;
     const uri = message.params && uriOf(message.params);
     if (uri === undefined) return message;
-    if (isSynchronisation(message)) return this.synchronise(message, uri);
+    if (isSynchronization(message)) return this.synchronize(message, uri);
     if (this.documents.offset(uri) === undefined) return message;
     if (message.id !== undefined)
       this.pendingRequests.set(message.id, { uri, method: message.method });
@@ -175,11 +175,11 @@ export class ChainedTransform {
   };
 
   /**
-   * A cell is analysed with every earlier cell in front of it, and its text is
+   * A cell is analyzed with every earlier cell in front of it, and its text is
    * resent whenever one of those changes — so the editor is not the only author
    * of a cell's document and cannot be the one to number its versions.
    */
-  private synchronise(message: Envelope, uri: string): Envelope {
+  private synchronize(message: Envelope, uri: string): Envelope {
     if (message.method === DID_CLOSE) {
       this.open.closed(uri);
       return message;

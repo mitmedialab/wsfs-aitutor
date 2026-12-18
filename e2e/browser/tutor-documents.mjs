@@ -277,7 +277,7 @@ try {
     }),
     "bonded to the carbon",
   );
-  check(await until(a, async () => /methane/i.test(await a.locator('[data-region="recognised"]:visible').innerText().catch(() => ""))), "and the kit now says methane");
+  check(await until(a, async () => /methane/i.test(await a.locator('[data-region="recognized"]:visible').innerText().catch(() => ""))), "and the kit now says methane");
 
   check(errors.length === 0, "no page errors", errors.slice(0, 3).join(" | "));
 } finally {

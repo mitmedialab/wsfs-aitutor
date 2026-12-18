@@ -309,7 +309,7 @@ export class NotebookText {
 
   /**
    * Remove a cell -- with the comma BEFORE it, or after it if it is first,
-   * as a board removes a record: two people removing neighbours at once
+   * as a board removes a record: two people removing neighbors at once
    * then take separate commas.
    */
   removeCell(id: string): boolean {
@@ -339,9 +339,9 @@ export class NotebookText {
 
   /**
    * Move a cell one place up or down: the cell itself is taken out, with
-   * its comma, and typed again the other side of its neighbour -- the cell
+   * its comma, and typed again the other side of its neighbor -- the cell
    * that moved is the one picked up, so what somebody types into its
-   * neighbour meanwhile is kept where it was. What they type into the cell
+   * neighbor meanwhile is kept where it was. What they type into the cell
    * itself goes into the copy taken out, and this client carries it into
    * the copy it wrote (`json/moves.ts`).
    */
@@ -374,11 +374,11 @@ export class NotebookText {
             length: cells[1].offset - moving.offset,
             content: "",
           };
-    const neighbour = cells[other];
+    const neighbor = cells[other];
     const edit: Edit =
       by < 0
-        ? { offset: neighbour.offset, length: 0, content: `${own}${between}` }
-        : { offset: end(neighbour), length: 0, content: `${between}${own}` };
+        ? { offset: neighbor.offset, length: 0, content: `${own}${between}` }
+        : { offset: end(neighbor), length: 0, content: `${between}${own}` };
     const old = this.#moves?.remember(id, moving);
     this.#write([removal, edit]);
     if (old) this.#moves?.moved(old);

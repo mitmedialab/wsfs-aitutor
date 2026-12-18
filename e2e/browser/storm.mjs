@@ -560,7 +560,7 @@ try {
     check(await openAll(MOL, async (page) => (await page.locator('[data-region="atom"]:visible').count()) >= 1), "every tab has the molecule");
     const atomsOf = (page) => page.locator('[data-region="atom"]:visible .ball');
     const someAtom = async (page) => atomsOf(page).nth(Math.floor(random() * Math.max(1, await atomsOf(page).count())));
-    const centre = async (locator) => {
+    const center = async (locator) => {
       const box = await locator.boundingBox({ timeout: 2000 });
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     };
@@ -586,10 +586,10 @@ try {
         await page.mouse.click(at.x, at.y);
       },
       // A bond between two atoms -- the same few, so people bond one pair at once.
-      async (page) => dragFrom(page, await centre(await someAtom(page)), await centre(await someAtom(page))),
-      async (page) => dragFrom(page, await centre(await someAtom(page)), await centre(await someAtom(page))),
+      async (page) => dragFrom(page, await center(await someAtom(page)), await center(await someAtom(page))),
+      async (page) => dragFrom(page, await center(await someAtom(page)), await center(await someAtom(page))),
       // Out of an atom into space: a new atom, bonded.
-      async (page) => dragFrom(page, await centre(await someAtom(page)), await somewhere(page)),
+      async (page) => dragFrom(page, await center(await someAtom(page)), await somewhere(page)),
       // A bond clicked: one order up.
       async (page) => {
         const bonds = page.locator('[data-region="bond"]:visible .hit');
@@ -597,7 +597,7 @@ try {
         if (count > 0) await bonds.nth(Math.floor(random() * count)).click({ timeout: 2000, force: true });
       },
       // An atom moved (Shift-drag).
-      async (page) => dragFrom(page, await centre(await someAtom(page)), await somewhere(page), true),
+      async (page) => dragFrom(page, await center(await someAtom(page)), await somewhere(page), true),
       // An atom erased, while there are enough.
       async (page) => {
         if ((await atomsOf(page).count()) <= 4) return;
@@ -777,7 +777,7 @@ try {
         await editing(page, "steps");
         await (await someStep(page)).locator(`button[title="${pick(["Move up", "Move down"])}"]`).click({ timeout: 2000 });
       },
-      // The number line: points added, dragged and toggled; intervals drawn; one labelled or deleted.
+      // The number line: points added, dragged and toggled; intervals drawn; one labeled or deleted.
       async (page) => {
         await editing(page, "numberline");
         await page.locator('[data-region="numberline-mode-point"]').click({ timeout: 2000 });

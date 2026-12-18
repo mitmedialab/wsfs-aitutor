@@ -53,7 +53,7 @@ FOUR RATHER THAN THE UNION OF WHAT THE PROVIDERS TAKE. Between them they offer
 `none`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`, no two of them
 the same set, and several of those distinctions are ones nobody waiting on a
 tutor can feel. What a person is choosing here is how long they are willing to
-wait, and four steps is as fine as that judgement gets.
+wait, and four steps is as fine as that judgment gets.
 """
 
 MODEL = "claude-sonnet-5"
@@ -260,7 +260,7 @@ value moved from one row to another is a 400 waiting to happen.
 
 
 class Tutor(ITutor):
-    """`ITutor`, over whichever provider recognises the model.
+    """`ITutor`, over whichever provider recognizes the model.
 
     ONLY THE PROVIDERS WITH A KEY. A model is offered when the provider that
     serves it has its API key set, and the default is the first offered model
@@ -289,7 +289,7 @@ class Tutor(ITutor):
             )
         )
         """ALL FOUR, and order is only a search order: each one is asked
-        whether it recognises the model and every one of them answers by
+        whether it recognizes the model and every one of them answers by
         prefix, so exactly one ever says yes."""
         self._most_tokens = most_tokens
         self._offers = {
@@ -320,7 +320,7 @@ class Tutor(ITutor):
     def offered(self) -> Sequence[str]:
         """Every model a question may name.
 
-        The default is in it whether or not it is in the catalogue, because a
+        The default is in it whether or not it is in the catalog, because a
         host that configured one model is a host whose clients may say so.
         """
         if not self.configured:
@@ -452,8 +452,8 @@ class Tutor(ITutor):
         """What this level means to whichever provider takes the request.
 
         ONE ENTRY PER PROVIDER, EVERY TIME, each carrying the same cap -- so
-        whichever of them recognises the model finds a cap waiting, and finds
-        the same one its neighbours were given. That is what makes the cap a
+        whichever of them recognizes the model finds a cap waiting, and finds
+        the same one its neighbors were given. That is what makes the cap a
         property of the deployment rather than of the vendor; see
         `MOST_TOKENS`.
 

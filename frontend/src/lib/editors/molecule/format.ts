@@ -41,7 +41,7 @@ import {
   molarMass,
   pieces,
   problems,
-  recognise,
+  recognize,
   signed,
 } from "./chemistry";
 
@@ -222,7 +222,7 @@ const ORDER = ["", "single", "double", "triple"];
 export const describe = (molecule: Molecule) => {
   const counts = bondCounts(molecule);
   const by = new Map(molecule.atoms.map((atom) => [atom.id, atom]));
-  const name = recognise(molecule);
+  const name = recognize(molecule);
   const groups = pieces(molecule);
   const wrong = problems(molecule);
   const lines = [

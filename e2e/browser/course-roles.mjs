@@ -2,7 +2,7 @@
  * A role belongs to a course. Two new courses, A and B, and real browsers for
  * the people in them:
  *
- *   - the platform admin makes both courses and enrols everybody, through the
+ *   - the platform admin makes both courses and enrolls everybody, through the
  *     admin page's own panels (CreateCourse, BatchCreateEnrollUsers);
  *   - an instructor of A, who is a STUDENT in B, gets A's course and activity
  *     panels and none of the platform's; their course picker lists A alone;
@@ -102,7 +102,7 @@ const choose = async (page, picker, label) => {
 /** A panel's one button, whatever it says ("Create course", "Copy"): `Executor.svelte`. */
 const ACTION = '[data-region="panel-action"]';
 
-/** The panels listed down the side, by the name `?panel=` takes (`catalogue.ts`). */
+/** The panels listed down the side, by the name `?panel=` takes (`catalog.ts`). */
 const panelsOffered = async (page) => {
   await page.locator("[data-panel]").first().waitFor({ timeout: 30_000 });
   return page.locator("[data-panel]").evaluateAll((buttons) => buttons.map((button) => button.dataset.panel));

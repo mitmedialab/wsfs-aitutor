@@ -248,12 +248,12 @@ async def test_who_may_read_and_write_each_kind(test_session: TestSession):
     assert await filesystems.access(test_session, ana.id, anas_work.id) == "write"
 
     # Nothing is cached: a role changed holds at once.
-    enrolment = (
+    enrollment = (
         await test_session.exec(
             select(CourseEnrollment).where(CourseEnrollment.user_id == ben.id)
         )
     ).one()
-    enrolment.role = "assistant"
+    enrollment.role = "assistant"
     await test_session.commit()
     assert (await table(ben))["ana's memory"] == "write"
 
@@ -446,14 +446,14 @@ async def test_opening_each_kind_of_files(test_session: TestSession, test_client
 
 async def drop(session: TestSession, user: User, course: Course) -> None:
     """Take somebody out of a course, as `/admin/user/enroll/drop` does."""
-    enrolment = (
+    enrollment = (
         await session.exec(
             select(CourseEnrollment)
             .where(CourseEnrollment.user_id == user.id)
             .where(CourseEnrollment.course_id == course.id)
         )
     ).one()
-    await session.delete(enrolment)
+    await session.delete(enrollment)
     await session.commit()
 
 

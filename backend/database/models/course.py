@@ -176,7 +176,7 @@ class Course(Factory, tablename("plural"), table=True):
         unique=True,
         index=True,
         nullable=False,
-        description="Human readble / display name of the course.",
+        description="Human readable / display name of the course.",
     )
 
     description: Optional[str] = Field(description="A description of the course.")

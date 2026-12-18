@@ -409,7 +409,7 @@ export class PyodideInstance {
      * because it is the obvious worry:
      *
      *   - `print(...)` writes to stdout and arrives as a `stream` output. It
-     *     never travelled this path.
+     *     never traveled this path.
      *   - matplotlib figures are pushed out by `patch_matplotlib.py` calling
      *     `__python_web_kernel_emit_matplotlib` when `plt.show()` runs -- an
      *     explicit emit, not a returned value.

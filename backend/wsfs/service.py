@@ -2,7 +2,7 @@
 
 The two halves are kept apart on purpose.
 
-`refusal()` is judgement, and it is pure: it reads the workspace and answers
+`refusal()` is judgment, and it is pure: it reads the workspace and answers
 why a request cannot be applied, or None. Nothing about a refusal is stored,
 because nothing about a refusal happened -- presenting the same transaction
 again re-runs this function and produces the same answer, computed against the
@@ -260,7 +260,7 @@ async def _cas(
 
 
 
-# -- judgement: why a request cannot be applied, if it cannot --------------------
+# -- judgment: why a request cannot be applied, if it cannot --------------------
 
 
 def refuses_name(name: str) -> str | None:
@@ -569,7 +569,7 @@ async def _refuses_write(submission: Submission, request: Write) -> str | None:
     return None
 
 
-_JUDGEMENT: dict[Operation, Callable[[Submission, Any], Awaitable[str | None]]] = {
+_JUDGMENT: dict[Operation, Callable[[Submission, Any], Awaitable[str | None]]] = {
     Operation.CREATE: _refuses_create,
     Operation.DELETE: _refuses_delete,
     Operation.RENAME: _refuses_rename,
@@ -585,7 +585,7 @@ async def refusal(submission: Submission, request: Submitted) -> str | None:
     Reads only. Re-running it is how the reason for an earlier refusal is
     recovered, so no refusal is ever written down.
     """
-    return await _JUDGEMENT[request.op](submission, request)
+    return await _JUDGMENT[request.op](submission, request)
 
 
 _TOKEN_AT_STAKE: dict[Operation, Callable[[Node], UUID | None]] = {
@@ -683,7 +683,7 @@ def _candidates(name: str) -> Iterator[str]:
 
 async def _available_name(submission: Submission, node: Node) -> str:
     """A free name near the one asked for -- and a certainly-free one if the
-    neighbourhood is that crowded. Each candidate costs a query, so the
+    neighborhood is that crowded. Each candidate costs a query, so the
     numbered run is bounded and the fallback ends it in one step rather than
     counting on towards `MOST_SIBLINGS`."""
     for candidate in _candidates(node.name):
@@ -889,11 +889,11 @@ async def _content_row(
 
 
 async def _live(submission: Submission, request: Transacted) -> Node:
-    """The entry an accepted request names -- judgement has already found it."""
+    """The entry an accepted request names -- judgment has already found it."""
     node = await submission.node(request.id)
     if node is None:
         raise LookupError(
-            f"entry {request.id} vanished between judgement and application"
+            f"entry {request.id} vanished between judgment and application"
         )
     return node
 
@@ -1026,7 +1026,7 @@ def _asks_to_be_kept(request: Submitted) -> bool:
 async def kept(submission: Submission, request: Write) -> Outcome:
     """Recorded beside the refusals, and not applied to anything.
 
-    No judgement runs: a draft is not competing for the file, so there is no
+    No judgment runs: a draft is not competing for the file, so there is no
     race for it to lose and no token for it to consume.
     """
     await refusals.record(

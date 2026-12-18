@@ -18,7 +18,7 @@
       <h1 class="text-xl font-semibold">Course admin is for course staff</h1>
       <p class="text-base-content/80 text-sm">
         It is for platform admins, and for the assistants and instructors of a course. If you
-        should be one, ask a platform admin of {NAME} to enrol you in your course with that role.
+        should be one, ask a platform admin of {NAME} to enroll you in your course with that role.
       </p>
     {:else}
       <h1 class="text-xl font-semibold">This page couldn't be opened</h1>

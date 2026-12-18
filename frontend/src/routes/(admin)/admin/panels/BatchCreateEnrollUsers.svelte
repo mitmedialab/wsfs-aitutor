@@ -1,7 +1,7 @@
 <!--
   @component
   Makes an account for each email pasted (one to a line, with "Email Suffix"
-  added after an `@` when given) and enrols it in a course with the role
+  added after an `@` when given) and enrolls it in a course with the role
   chosen. An existing account is enrolled as it is; nobody's platform role
   changes. Ten at a time, each retried while the server is busy.
 
@@ -83,7 +83,7 @@
    *
    * SAFE, BECAUSE BOTH CALLS ARE `get_or_create` SERVER-SIDE. Asking twice
    * finds the row the first attempt made rather than making a second one, so
-   * a retry cannot double-enrol anybody -- which is what makes it reasonable
+   * a retry cannot double-enroll anybody -- which is what makes it reasonable
    * to retry a failure that might have been applied (a dropped connection, a
    * proxy timeout) and not only one that certainly was not (the gate's 503,
    * refused before the handler runs).
@@ -132,8 +132,8 @@
     }
   }
 
-  /** Create the user and enrol them, or say why neither happened. */
-  const enrol = async (email: string, add: AddHistory) => {
+  /** Create the user and enroll them, or say why neither happened. */
+  const enroll = async (email: string, add: AddHistory) => {
     const create = await insist(
       `create ${email}`,
       // No platform role: an import makes nobody an admin, and demotes nobody.
@@ -144,11 +144,11 @@
     add(`Create User -- ${email}`, create);
 
     const enroll = await insist(
-      `enrol ${email}`,
+      `enroll ${email}`,
       () => request("userEnroll", "body", { user_id: create.id, course_id, role }),
       add,
     );
-    if (!enroll?.id) throw new Error(`No enrolment id came back for ${email}`);
+    if (!enroll?.id) throw new Error(`No enrollment id came back for ${email}`);
     add(`Enroll User -- ${email} to ${course_id} as ${role}`, enroll);
   };
 
@@ -176,7 +176,7 @@
           for (let mine = next++; mine < emails.length; mine = next++) {
             const email = emails[mine];
             try {
-              await enrol(email, add);
+              await enroll(email, add);
             } catch (error) {
               /**
                * Collected rather than thrown: one address that cannot be added

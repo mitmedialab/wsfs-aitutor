@@ -35,7 +35,7 @@ be peer-to-peer (`students_kept_apart`). So somebody taken out of the course,
 or blocked from the activity, loses the workspace from the next request, its
 owner included, and a classmate loses it when staff turn peer-to-peer off. The one
 exception is a subscription made by opening a GUEST LINK (`by_guest_link`):
-the link was the permission, so it needs no enrolment, only that the activity
+the link was the permission, so it needs no enrollment, only that the activity
 still allows guest links and that the workspace's owner may still be in it
 -- a link lends its owner's standing, and ends with it. Revoking the link
 deletes those subscriptions (`routes/workspace/guest_links.py`).

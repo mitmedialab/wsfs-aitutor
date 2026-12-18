@@ -156,13 +156,13 @@ export const PANELS = {
   BatchCreateEnrollUsers: {
     title: "Add people to a course",
     about:
-      "Make an account for each email in a list, and enrol each in a course with a role. Existing accounts are enrolled as they are.",
+      "Make an account for each email in a list, and enroll each in a course with a role. Existing accounts are enrolled as they are.",
     group: "Courses and people",
     component: BatchCreateEnrollUsers,
   },
   EnrollUser: {
-    title: "Enrol one person",
-    about: "Enrol one account (by encoded id) in a course, or change their role there.",
+    title: "Enroll one person",
+    about: "Enroll one account (by encoded id) in a course, or change their role there.",
     group: "Courses and people",
     component: EnrollUser,
   },

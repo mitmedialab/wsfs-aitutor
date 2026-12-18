@@ -21,7 +21,7 @@ from database.sqlmodel_utils.management import create_tables_for_models
 from lti.keys import tool_private_pem
 from lti.launch import Launch
 from lti.models import TABLES, LtiContext, LtiPerson, LtiPlatform, LtiToolKey
-from lti.people import context, enrol, person
+from lti.people import context, enroll, person
 
 
 @pytest.fixture
@@ -90,7 +90,7 @@ async def test_a_course_launched_from_twice_at_once_is_remembered_once(
     assert len(rows) == 1
 
 
-async def test_enrolling_twice_at_once_enrols_once(
+async def test_enrolling_twice_at_once_enrolls_once(
     test_db: Database, test_session: TestSession, platform: LtiPlatform, test_course: TestCourse
 ):
     course_id = test_course.id
@@ -99,7 +99,7 @@ async def test_enrolling_twice_at_once_enrols_once(
 
     async def act(session, _platform):
         user = await session.get(User, user_id)
-        await enrol(session, user, course_id)
+        await enroll(session, user, course_id)
 
     await _twice(test_db, platform.id, act)
     rows = (

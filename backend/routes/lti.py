@@ -18,7 +18,7 @@ http://localhost, so this works in development too). One cookie holds the
 few most recent states, not one cookie each: a page elsewhere can make a
 browser begin logins here, and a cookie per login would let it pile them up
 until the browser drops the session cookie or the site refuses the headers.
-`__Host-` keeps a neighbouring subdomain from setting it. It lasts ten
+`__Host-` keeps a neighboring subdomain from setting it. It lasts ten
 minutes, and the launch row a state names is deleted the moment a launch
 uses it.
 
@@ -44,7 +44,7 @@ from sqlmodel import col, select
 from lti.keys import platform_keys, tool_jwks
 from lti.launch import Refused, validate
 from lti.models import LtiDeployment, LtiLaunch, LtiPlatform
-from lti.people import context, enrol, landing, person
+from lti.people import context, enroll, landing, person
 from routes.auth import base_uri, set_refresh_token_cookie
 from routes.dependencies import DBSessionDependency
 from utils.time import now
@@ -202,7 +202,7 @@ async def login(request: Request, db_session: DBSessionDependency) -> Response:
 @router.post("/launch", include_in_schema=False)
 async def launch(request: Request, db_session: DBSessionDependency) -> Response:
     """Finish a launch: check the platform's `id_token` (`lti.launch.validate`),
-    sign its person in (`lti.people`), enrol them if the course is
+    sign its person in (`lti.people`), enroll them if the course is
     connected, and send them on (303) or tell them why not (a page).
 
     A state is used once, and only in the browser whose cookie holds it.
@@ -269,7 +269,7 @@ async def launch(request: Request, db_session: DBSessionDependency) -> Response:
 
     lti_context = await context(db_session, platform, claims)
     if lti_context is not None and lti_context.course_id is not None:
-        await enrol(db_session, user, lti_context.course_id)
+        await enroll(db_session, user, lti_context.course_id)
     where = await landing(db_session, claims, lti_context, platform)
     response: Response = (
         RedirectResponse(where[1], status_code=303)

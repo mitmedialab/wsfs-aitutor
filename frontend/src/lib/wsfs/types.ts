@@ -233,7 +233,7 @@ export type Workspace = {
    * This file's collaboration room, as this host serves it.
    *
    * Here rather than reached for directly, because these calls are scoped by
-   * workspace and authorised like every other -- and a caller holding this
+   * workspace and authorized like every other -- and a caller holding this
    * object already has both.
    */
   room: {
@@ -254,7 +254,7 @@ export type Workspace = {
    * The tutor: ask it something, hear the answer, read back what was said.
    *
    * Grouped like `room` and for the same reason -- these are scoped by
-   * workspace and authorised like everything else, and a caller holding this
+   * workspace and authorized like everything else, and a caller holding this
    * object already has both.
    */
   tutor: {
@@ -382,7 +382,7 @@ export type Workspace = {
    * an `await`, and that is exactly what makes them useless in the one moment
    * this is for. A document being torn down does not run the continuation
    * after an IndexedDB round trip, and the fetch at the end of it is
-   * cancelled with the document even if it does.
+   * canceled with the document even if it does.
    *
    * So this skips all of it. No hashing, no outbox, no bookkeeping: one
    * `keepalive` POST, made before anything can yield, which is the only kind

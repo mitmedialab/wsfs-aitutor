@@ -1,7 +1,7 @@
 <!--
   @component
   The admin panels this person is offered, listed under their headings
-  (`catalogue.ts`), and the one chosen, mounted beside the list with its title
+  (`catalog.ts`), and the one chosen, mounted beside the list with its title
   and what it does.
 
   The first choice comes from the address (`?panel=StarterFiles`), and each
@@ -14,7 +14,7 @@
   import { replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { addHistory as addHistoryContext, type AddHistory, addHistoryContextKey } from ".";
-  import { PANELS, grouped, type PanelName } from "./catalogue";
+  import { PANELS, grouped, type PanelName } from "./catalog";
   import { offered } from "./offered";
 
   interface Props {

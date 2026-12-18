@@ -73,7 +73,7 @@
       .find((line) => line.length > 0 && !line.startsWith("```")) ?? "")
       // `$` joins the markers for the same reason the rest are here: this row
       // renders nothing, so a delimiter left in it is punctuation the reader
-      // has to look past rather than maths they get to read.
+      // has to look past rather than math they get to read.
       .replace(/[*_`#>$]/g, "")
       .trim(),
   );

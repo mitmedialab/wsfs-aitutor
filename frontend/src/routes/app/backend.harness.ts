@@ -135,7 +135,7 @@ export const clickable = (panel: HTMLElement, label: string): HTMLElement => {
 /**
  * The popover, wherever the browser put it.
  *
- * It is portalled out of the panel and into the top layer, so a query rooted
+ * It is portaled out of the panel and into the top layer, so a query rooted
  * at the snippet's element finds nothing -- and a test that asserted `null`
  * there would pass for the wrong reason.
  */

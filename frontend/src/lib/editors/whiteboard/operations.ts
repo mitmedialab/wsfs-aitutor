@@ -8,7 +8,7 @@
  * editor a person uses: it syncs to everybody, and the person can undo it.
  *
  * Everything the tutor makes is marked `meta.by = "tutor"`, and drawn in
- * violet unless it asks for another colour.
+ * violet unless it asks for another color.
  */
 import {
   AssetRecordType,

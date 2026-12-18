@@ -23,7 +23,7 @@ const end = (span: Span) => span.offset + span.length;
 
 /**
  * What on a board is TEXT, typed into a character at a time: the `text` of
- * a label's rich text, and nothing else. Colours, ids, kinds and the rest
+ * a label's rich text, and nothing else. Colors, ids, kinds and the rest
  * are atomic -- two people changing one leave one of them -- and tldraw
  * writes them so, a whole token at a time.
  */
@@ -31,7 +31,7 @@ export const BOARD: Policy = { text: (path, kind) => kind === "string" && path.a
 
 /**
  * The keys, if `raw` is one or more whole `"key": value` entries (with the
- * comma that joins them to their neighbours); undefined if it is not.
+ * comma that joins them to their neighbors); undefined if it is not.
  */
 const wholeEntries = (raw: string): string[] | undefined => {
   const inner = raw.trim().replace(/^,/, "").replace(/,$/, "");
@@ -106,7 +106,7 @@ type Piece = ReturnType<typeof livePieces>[number];
  * Whether two runs side by side were typed with neither knowing the other:
  * the right one was not typed after a character of the left, and the left's
  * next character, when it was typed, was not one of the right's. Typing into
- * a value always knows one of its neighbours.
+ * a value always knows one of its neighbors.
  */
 const blind = (text: Y.Text, left: Piece[], right: Piece[]) => {
   const among = (id: Item["origin"], pieces: Piece[]) =>
@@ -199,7 +199,7 @@ export const settle = (look: Look, board: Board): boolean => {
  * replacements of one value, but not siblings in the text -- the second
  * was typed against the third person's value, now deleted -- so no
  * conflict is found, and the seam test (`seamsIn`) wants a deleted right
- * neighbour, which this has not. What it does have: a value running
+ * neighbor, which this has not. What it does have: a value running
  * straight on into another, which is no value at all, the halves typed by
  * different people -- with deleted text between them, or side by side
  * with neither having seen the other's (`blind`). The higher client's half
@@ -431,7 +431,7 @@ const strayed = (look: Look, stray: Conflict, all: Conflict[] = [stray]): boolea
   /**
    * Or a whole record VALUE for the key it sits under -- a record written
    * out whole (`rewriteDamaged`) where earlier rounds left deleted text
-   * behind: Yjs types an insertion after deleted text, so its neighbours
+   * behind: Yjs types an insertion after deleted text, so its neighbors
    * on both sides can be deleted ones, and it looks stranded. It is the
    * one part of that record nobody should drop.
    */

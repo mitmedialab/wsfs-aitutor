@@ -102,7 +102,7 @@ export const themes = {
     return asProps(themeToTreeStyles(await themes.load(name)));
   },
 
-  /** The same mapping as a `style` attribute, host colours included. */
+  /** The same mapping as a `style` attribute, host colors included. */
   async css(name: Name): Promise<string> {
     return asDeclarations(themeToTreeStyles(await themes.load(name)));
   },

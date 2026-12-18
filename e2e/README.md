@@ -44,7 +44,7 @@ cd frontend && npm run dev      # the app :5173 -- /, /app/, /login, /admin
 
 ```bash
 # Make N users with real sessions and real workspaces. Everything that can go
-# over HTTP does; the database is touched only for course enrolment, which no
+# over HTTP does; the database is touched only for course enrollment, which no
 # route exposes. Their workspaces are in the seed's week-1-python activity;
 # ACTIVITY=week-1-cpp (or any activity's slug) picks another.
 cd backend && DB_HOST=localhost:5556 DB_USER=postgres DB_PASSWORD=postgres \
@@ -82,7 +82,7 @@ SHARED=1 PEOPLE=3 node browser/usage.mjs  # three people in one workspace
 ```
 
 It signs its own users in (`loadtest-usage-N@example.edu`) through the login
-form and enrols them itself; nothing has to be set up first. Each opens the
+form and enrolls them itself; nothing has to be set up first. Each opens the
 activity's workspace by its link (`ACTIVITY`, default `week-1-python`), and
 with `SHARED=1` everyone after the first follows the first person's share link.
 
@@ -98,7 +98,7 @@ node e2e/browser/login.mjs
 ```
 
 `browser/course-roles.mjs` is roles: a role belongs to a course. The seed's
-platform admin makes two courses and enrols people through the admin page's own
+platform admin makes two courses and enrolls people through the admin page's own
 panels. An instructor of one course, who is a student in the other, is offered
 only the course and activity panels, sees only their course, and is refused
 the other course's activities. An activity dated next week is open to them and
@@ -117,7 +117,7 @@ SHOTS=/some/dir node e2e/browser/course-roles.mjs   # and keep screenshots
 `browser/snapshot-on-screen.mjs` checks that a run, and a question, name the
 code that was on screen while saves are still in flight (every write's answer
 is held for `HOLD` ms), against the server's own reconstruction of what was
-named. It enrols its own user and calls no model:
+named. It enrolls its own user and calls no model:
 
 ```bash
 HOLD=3000 node e2e/browser/snapshot-on-screen.mjs   # from the repo root
@@ -466,7 +466,7 @@ node e2e/browser/guest-link.mjs
 ```
 
 `MODEL=` works for every script built on `collab.mjs`'s `session`: each
-workspace is asked for with `?model=`, which the backend honours for any
+workspace is asked for with `?model=`, which the backend honors for any
 model it offers (and refuses, rather than swaps, for one it doesn't).
 
 `browser/agent-login.mjs` is an AI agent's sign-in (see `AGENT-LOGIN.md`),
@@ -558,7 +558,7 @@ the note in the main README.)
 
 **Monaco renders spaces as non-breaking spaces.** Text that is plainly on
 screen fails `includes()` against the string that was typed, so a save that
-worked is reported lost. `usage.mjs` normalises ` ` before comparing.
+worked is reported lost. `usage.mjs` normalizes ` ` before comparing.
 This cost three "failing" runs before it was spotted.
 
 **There is more than one Monaco on the page.** The editor, the chat

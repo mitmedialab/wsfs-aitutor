@@ -3,7 +3,7 @@
  *
  * Warming exists so the kernel's synchronous filesystem calls are answered
  * out of state rather than out of a request they would have to block on. That
- * makes it an OPTIMISATION, and the whole of this module follows from saying
+ * makes it an OPTIMIZATION, and the whole of this module follows from saying
  * so out loud: nothing here is on a correctness path, so every request it
  * makes is one it has to justify, and a request it can avoid is free.
  *

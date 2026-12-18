@@ -51,7 +51,7 @@ const kinds = async (page) => (await partsOf(page)).map((one) => one.kind).join(
 const of = async (page, kind) => (await partsOf(page)).filter((one) => one.kind === kind);
 const near = (x, y, by = 0.02) => Math.abs(x - y) <= by;
 const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
-/** A grid point's centre on screen. */
+/** A grid point's center on screen. */
 const at = async (page, [x, y]) => {
   const dot = page.locator(`[data-region="grid-point"][data-x="${x}"][data-y="${y}"]`);
   await dot.scrollIntoViewIfNeeded();

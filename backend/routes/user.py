@@ -14,7 +14,7 @@ class UserInfo:
     class Response(BaseModel):
         platform_admin: bool
         """The one role a user has outside a course. What they are in a
-        course is on their enrolment there."""
+        course is on their enrollment there."""
         email: str
         """A guest's is made up (`guest-…@guest.invalid`): show `guest` instead."""
         guest: bool = False

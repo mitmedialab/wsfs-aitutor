@@ -132,16 +132,16 @@ export const syncingTree = ({
       const to = pathInWorkspace(workspace, entry);
       if (to === undefined) return workspaceToTreeOperation.removed(entry);
       const from = mapping.at(entry);
-      if (from === undefined || from === to) return; // missing in tree mapping, will be handled by `asbent`
+      if (from === undefined || from === to) return; // missing in tree mapping, will be handled by `materialized`
       mapping.carry(entry, from, to);
       return { type: "move", from, to, collision: "replace" };
     },
     /**
      * Add anything the workspace has that the tree does not.
-     * Like when a folder is restored, its decendants return to the workspace,
+     * Like when a folder is restored, its descendants return to the workspace,
      * but there's no change event.
      *
-     * @todo If this is just to handle apperances after folders are restored,
+     * @todo If this is just to handle appearances after folders are restored,
      * should we limit the search over `workspace.workspace.entries()` for efficiency?
      */
     materialized: (): Tree.BatchOperation[] => {

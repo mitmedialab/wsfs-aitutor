@@ -13,7 +13,7 @@
   It loads the workspace's stylesheet, so a snippet is drawn as the app draws it:
   without it a test renders the markup and none of the design (no Tailwind
   utilities, no shadcn tokens, no fonts), every capture in the report is of
-  something nobody will ever see, and an assertion about a computed colour
+  something nobody will ever see, and an assertion about a computed color
   asks the wrong page.
 -->
 <script lang="ts">

@@ -81,7 +81,7 @@ export type APIResponse<
 type Cancelable<T> = Promise<T> & { cancel: () => void };
 
 /**
- * A promise that can still be cancelled after something has been awaited in
+ * A promise that can still be canceled after something has been awaited in
  * front of it.
  *
  * The generated client hands back a `CancelablePromise`, and a caller that
@@ -94,16 +94,16 @@ const cancelable = <T>(
   run: (track: <P>(call: P) => P) => Promise<T>,
 ): Cancelable<T> => {
   let inFlight: { cancel?: () => void } | undefined;
-  let cancelled = false;
+  let canceled = false;
 
   const promise = run((call) => {
     inFlight = call as { cancel?: () => void };
-    if (cancelled) inFlight.cancel?.();
+    if (canceled) inFlight.cancel?.();
     return call;
   }) as Cancelable<T>;
 
   promise.cancel = () => {
-    cancelled = true;
+    canceled = true;
     inFlight?.cancel?.();
   };
 
@@ -145,8 +145,8 @@ const handled = <T>(call: Cancelable<T>, onError: ErrorHandler["onError"]) =>
  * live token.
  *
  * Waits for a token first (except for the endpoints that issue one), and on
- * a 401 re-authorises once and sends the request once more. The result can
- * be cancelled with `.cancel()`, even before the request has been made. With
+ * a 401 re-authorizes once and sends the request once more. The result can
+ * be canceled with `.cancel()`, even before the request has been made. With
  * `onError`, an `ApiError` resolves to what it returns instead of rejecting.
  *
  * @example
@@ -171,7 +171,7 @@ export function request<
 /**
  * Call the backend by endpoint name, with a payload: `"body"`, `"form"` or
  * `"query"`, then the data. Waits for a token, retries once on a 401 and can
- * be cancelled, like the call without one. With `onError` in the data, an
+ * be canceled, like the call without one. With `onError` in the data, an
  * `ApiError` resolves to what it returns instead of rejecting.
  */
 export function request<Key extends Endpoint, Payload>(
@@ -221,7 +221,7 @@ export function request<Key extends Endpoint, Payload>(
  * on presenting a dead token to loops that retry for ever -- which is what a
  * steady drizzle of 401s in the server log actually is.
  *
- * So the timer is now only an optimisation, and three other things carry it:
+ * So the timer is now only an optimization, and three other things carry it:
  *
  *   ON DEMAND  -- anything about to make a request that needs a token waits
  *                 for a live one first, so a missed renewal costs a wait
@@ -229,7 +229,7 @@ export function request<Key extends Endpoint, Payload>(
  *   ON WAKING  -- a tab coming back, or a machine coming back online, is
  *                 exactly when a timer was missed. Both ask.
  *   ON REFUSAL -- a 401 that gets through anyway is answered by
- *                 re-authorising once and sending the request once more.
+ *                 re-authorizing once and sending the request once more.
  *
  * A refresh that could not be MADE is retried with backoff. A refresh that
  * was REFUSED is the session being over, and the only honest answer to that
@@ -307,7 +307,7 @@ const justFailed = () =>
   Date.now() - lastFailureMilliseconds < refreshRetryMinMilliseconds;
 
 /**
- * One re-authorisation for however many callers want one.
+ * One re-authorization for however many callers want one.
  *
  * Single-flight, and cleared when it settles -- the promise used to be left
  * in place for ever, so a refresh that rejected once made every later request
@@ -322,7 +322,7 @@ const refresh = (): Promise<boolean> => {
   return attempt;
 };
 
-/** Re-authorise for a caller holding a refusal in its hand. */
+/** Re-authorize for a caller holding a refusal in its hand. */
 export const reauthorize = async (): Promise<boolean> =>
   inSession() && !justFailed() ? refresh() : false;
 

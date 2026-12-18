@@ -15,13 +15,13 @@ export const addHistoryContextKey = "addHistory";
 /**
  * The {@link AddHistory} that `PanelViewer` put in this panel's context.
  * `undefined` when a panel is mounted on its own, as a test may mount it.
- * Call it during component initialisation, as with any `getContext`.
+ * Call it during component initialization, as with any `getContext`.
  */
 export const getAddHistory = () => getContext<AddHistory>(addHistoryContextKey);
 
 /**
  * The same context as a property: read it to get, assign it to set. Both
- * must happen during component initialisation.
+ * must happen during component initialization.
  */
 export const addHistory = {
     get value() {
