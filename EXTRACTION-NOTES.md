@@ -63,7 +63,9 @@ same names. Neither was taken from it: both are the owner's own, already here.
 - **The production deployment files** `backend/Caddyfile` and
   `backend/cli/deploy-frontend.sh`. They describe one particular server, and the
   brief doesn't list them. `prod.compose.yml` is kept, renamed to this repository's
-  stack.
+  stack. Written here since, for any host: a `backend/Caddyfile` that takes the
+  site's name from `backend/.env`, and `backend/cli/build-frontend.sh`, which
+  builds where it runs ([DEPLOY.md](DEPLOY.md)).
 - **`.docs/`.** Its architecture document describes an earlier design (retrieval over
   course documents) that isn't in this repository. Comments in `backend/wsfs/` still
   cite "ARCHITECTURE.md invariant 11", and `room.svelte.ts` cites `SCENARIOS.md`.

@@ -133,10 +133,12 @@ containers. The database is kept for next time.
 | `frontend/src/lib/addons/`  | the add-on seam, with two examples ([ADDONS.md](ADDONS.md))                                             |
 | `frontend/suede.*`          | small libraries vendored from their own repositories                                                    |
 | `e2e/`                      | real-browser and many-client checks against a running stack ([e2e/README.md](e2e/README.md))           |
+| `backend/cli/prod.sh`, `backend/docker/prod.compose.yml`, `backend/Caddyfile` | production: the backend, Postgres and Caddy on one host ([DEPLOY.md](DEPLOY.md)) |
 | `scripts/`                  | the secret and personal-data scan every commit and push runs                                            |
 
-[THIRD_PARTY.md](THIRD_PARTY.md) lists what this depends on and what to read
-before deploying. [EXTRACTION-NOTES.md](EXTRACTION-NOTES.md) records how this
+[DEPLOY.md](DEPLOY.md) says how to run it for real people, on one host with
+Docker. [THIRD_PARTY.md](THIRD_PARTY.md) lists what this depends on and what to
+read before deploying. [EXTRACTION-NOTES.md](EXTRACTION-NOTES.md) records how this
 repository was taken from the app it came from.
 
 ## Tests

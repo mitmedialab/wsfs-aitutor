@@ -40,7 +40,8 @@ node e2e/browser/<script>.mjs             # one browser check against a running 
 [backend/README.md](backend/README.md) covers the backend's tests.
 [e2e/README.md](e2e/README.md) says what each browser script checks. The
 ones that ask the tutor something need a model key in `backend/.env`, and a
-fresh clone has none.
+fresh clone has none. Production (`backend/cli/prod.sh` and the scripts beside
+it) is in [DEPLOY.md](DEPLOY.md): change those scripts and that page together.
 
 - **Worktrees.** Work on a branch in `.worktrees/<name>`. Each worktree's
   stack, and its `test.sh` run, gets its own containers named by the folder

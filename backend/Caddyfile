@@ -1,0 +1,22 @@
+# The production host's web server (docker/prod.compose.yml): HTTPS in front
+# of the backend, which serves the app's pages and its API from one origin.
+#
+# SITE_ADDRESS is the name browsers use, as `tutor.example.edu`, set in
+# backend/.env. Caddy gets the certificate for it, and renews it, by itself:
+# for that the name's DNS must point at this host, and ports 80 and 443 must
+# reach it. See DEPLOY.md.
+{$SITE_ADDRESS} {
+	# The C++ compiler is about 100 MB of wasm, fetched the first time a
+	# student runs C++; compressed, it is about a quarter of that.
+	encode zstd gzip
+
+	# Streams (a settings file's standing, the tutor's answer) pass through
+	# as they are written: Caddy flushes `text/event-stream` at once.
+	reverse_proxy app:80
+
+	# Read by backend/cli/health.sh. Caddy rolls it at 100 MB.
+	log {
+		output file /var/log/caddy/access.log
+		format json
+	}
+}

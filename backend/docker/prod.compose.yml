@@ -1,19 +1,27 @@
-# Runtime services for the production host.
+# The production host's services: the backend (which also serves the built
+# frontend), Postgres, and Caddy for HTTPS. Started by backend/cli/prod.sh,
+# which reads backend/.env for the values below. See DEPLOY.md.
 #
-# The frontend is NOT built here -- it is built on a dev machine and shipped
-# over (see backend/cli/deploy-frontend.sh), then mounted into `app` below.
-# The build services live in build-frontend.compose.yml.
+# The frontend is built before this runs (backend/cli/build-frontend.sh, on
+# the host or elsewhere) into backend/static, and mounted into `app`.
 services:
   app:
     extends:
       file: common.compose.yml
       service: app
+    restart: unless-stopped
     volumes:
-      - ${HOST_STATIC_DIR:-../static}:/app/static
+      - ${HOST_STATIC_DIR:-../static}:/app/static:ro
       - ../backend_logs:/app/logs
+      # Only when BLOB_S3_BUCKET is empty: then every stored file is here.
       - ../blobs:/app/blobs
     env_file:
       - ../.env
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
     networks: &app-network
       - app-network
 
@@ -21,19 +29,35 @@ services:
     extends:
       file: common.compose.yml
       service: db
+    restart: unless-stopped
+    # A docker volume (`wsfs-aitutor_db_data`), not a folder in the checkout,
+    # where nothing done to the checkout can reach it. `docker compose down
+    # -v` deletes it: never pass -v here.
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    # More than the default 64 MB: Postgres sorts and hashes in shared memory.
+    shm_size: 256mb
+    logging: *logging
     networks: *app-network
 
   caddy:
-    container_name: wsfs-aitutor-caddy-server
-    image: caddy:latest
+    container_name: ${AI_TUTOR_CADDY_CONTAINER:-wsfs-aitutor-caddy-server}
+    image: caddy:2
+    restart: unless-stopped
     ports:
-      - "80:80"
-      - "443:443"
+      - "${AI_TUTOR_HTTP_PORT:-80}:80"
+      - "${AI_TUTOR_HTTPS_PORT:-443}:443"
+      - "${AI_TUTOR_HTTPS_PORT:-443}:443/udp"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-}
     volumes:
-      - ../Caddyfile:/etc/caddy/Caddyfile
+      - ../Caddyfile:/etc/caddy/Caddyfile:ro
       - ../caddy_logs:/var/log/caddy
       - caddy_data:/data
       - caddy_config:/config
+    depends_on:
+      - app
+    logging: *logging
     networks: *app-network
 
 networks:
@@ -41,5 +65,6 @@ networks:
     driver: bridge
 
 volumes:
+  db_data:
   caddy_data:
   caddy_config:

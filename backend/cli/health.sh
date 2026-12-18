@@ -118,7 +118,10 @@ if [ -r "$CADDY_LOG" ]; then
     # beside it, so a day may span several: the three newest of those, then
     # the live one, decompressed in order. Parsed by the backend container's
     # Python, so nothing is needed on the host.
-    { ls -1tr "${CADDY_LOG%.log}"-*.log* 2>/dev/null | tail -n 3; echo "$CADDY_LOG"; } \
+    # `|| true`: on a host whose log has not rolled yet there are none of
+    # those, and under `pipefail` the failed `ls` would end the group before
+    # it named the live log.
+    { ls -1tr "${CADDY_LOG%.log}"-*.log* 2>/dev/null | tail -n 3 || true; echo "$CADDY_LOG"; } \
         | while read -r f; do zcat -f "$f"; done | tail -c 400M | $DOCKER exec -i "$APP" python3 -c '
 import sys, json, re, collections, datetime as dt
 hours, hourly = float(sys.argv[1]), sys.argv[2] == "1"
@@ -191,7 +194,7 @@ for line in sys.stdin:
         h[4].append(float(rec.get("duration", 0)))
 
 print(f"  {total:,} requests: " + "  ".join(f"{k}xx {status[k]:,}" for k in (2, 3, 4, 5)) + f"  (of the 5xx, 503 busy: {status[503]:,})")
-saves = routes.get("POST /workspaces/{id}/transactions", [])
+saves = [d for r, ds in routes.items() if r.startswith("POST") and r.endswith("/workspaces/{id}/transactions") for d in ds]
 api = [d for r, ds in routes.items() for d in ds]
 print(f"  saves:   {len(saves):,}, p50 {ms(pct(saves, .5))}  p95 {ms(pct(saves, .95))}  p99 {ms(pct(saves, .99))}")
 print(f"  all API: {len(api):,}, p50 {ms(pct(api, .5))}  p95 {ms(pct(api, .95))}  p99 {ms(pct(api, .99))}")

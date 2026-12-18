@@ -120,7 +120,10 @@ const config = defineConfig({
     MODE: JSON.stringify(mode),
   },
   build: {
-    sourcemap: true,
+    // Source maps make the build need about a third more memory (some 4.5 GB
+    // at its peak, against 3), which a small production host may not have:
+    // `SOURCEMAP=false` leaves them out (backend/cli/build-frontend.sh does).
+    sourcemap: process.env.SOURCEMAP !== "false",
   },
   test: {
     projects: [

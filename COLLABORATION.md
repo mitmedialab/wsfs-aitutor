@@ -49,7 +49,8 @@ History and everything else in the database are untouched.
 ### The steps
 
 On the production host, from the repository's root, with
-`compose` standing for `docker compose -f backend/docker/prod.compose.yml`:
+`compose` standing for `./backend/cli/prod-compose.sh` (`docker compose` with
+production's file, project and settings; see [DEPLOY.md](DEPLOY.md)):
 
 1. **Get the new service ready, and empty.** Use a Y-Sweet store with nothing in
    it, or a Liveblocks project never used with this database. If the new service
@@ -60,9 +61,8 @@ On the production host, from the repository's root, with
    A tab left open keeps editing the old room until it is reloaded, and its
    saves and other people's overwrite each other.
 3. **Stop the backend:** `compose stop app`. The database keeps running.
-4. **Back up the database:**
-   `compose exec -T db pg_dump -Fc -U postgres postgres > before-the-switch.dump`
-   (with your `DB_USER` and `DB_NAME` if you set them).
+4. **Back up the database:** `./backend/cli/backup.sh`, which says where it
+   put the dump (`~/wsfs-aitutor-backups/` unless `BACKUP_DIR` says otherwise).
 5. **Check, with the old settings still in `backend/.env`:**
 
    ```sh
@@ -102,7 +102,7 @@ On the production host, from the repository's root, with
 
 **To go back soon after,** before much has been saved: stop the backend, restore
 the backup
-(`compose exec -T db pg_restore --clean --if-exists -U postgres -d postgres < before-the-switch.dump`),
+(`compose exec -T db pg_restore --clean --if-exists -U postgres -d postgres < <the dump>`),
 put the old settings back, and start. The old rooms and their generation return
 together, so browsers' copies of them are good again. Anything saved since the
 switch is lost. **To go back later,** follow the steps again in the other

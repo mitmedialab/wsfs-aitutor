@@ -1,55 +1,104 @@
 #!/bin/bash
 
-# Exit immediately if a command exits with a non-zero status.
-set -e
-
-# Get the directory of the Docker Compose file
-BACKEND_DIR="$(git rev-parse --show-toplevel)/backend"
-DOCKER_DIR="$BACKEND_DIR/docker"
-COMPOSE_FILE="$DOCKER_DIR/prod.compose.yml"
-
-check_exit_status() {
-    if [ $? -ne 0 ]; then
-        echo "Error: '$1' failed."
-        exit 1
-    else
-        echo "'$1' successful"
-    fi
-}
-
-# The frontend is NOT built here -- building it needs more RAM than this box has,
-# and the output (html/css/js) isn't machine specific. Build it on a dev machine
-# and ship it over:
+# Start production on this host, or update it to this checkout: build the
+# backend's image, then (re)start the backend, Postgres and Caddy, and wait
+# until the backend answers. Migrations run as the backend starts. See
+# DEPLOY.md.
 #
-#   (dev box) ./backend/cli/deploy-frontend.sh <user@this-host>
+#   ./backend/cli/prod.sh            serving the frontend in backend/static
+#   ./backend/cli/prod.sh <dir>      ... or the one built in <dir>
 #
-# That drops the build in $BACKEND_DIR/static, which is what we mount below.
-# Pass a directory (or set HOST_STATIC_DIR) to serve a build from elsewhere.
-STATIC_DIR="${1:-${HOST_STATIC_DIR:-$BACKEND_DIR/static}}"
+# Reads backend/.env, and refuses to start without what production needs in
+# it. The frontend is built first, by backend/cli/build-frontend.sh.
 
-if [ ! -f "$STATIC_DIR/index.html" ]; then
-    echo "Error: no frontend build found at '$STATIC_DIR' (expected an index.html there)."
-    echo ""
-    echo "Build and ship one from your dev machine:"
-    echo "    ./backend/cli/deploy-frontend.sh <user@host>"
-    echo ""
-    echo "Or point this script at an existing build:"
-    echo "    ./backend/cli/prod.sh /path/to/build"
+set -euo pipefail
+
+REPO_DIR="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
+BACKEND_DIR="$REPO_DIR/backend"
+ENV_FILE="$BACKEND_DIR/.env"
+
+# The container names: `wsfs-aitutor-backend` and `wsfs-aitutor-db` in a
+# checkout of its own, as on the production host. (prod-compose.sh, which
+# runs compose below, reads the same.)
+# shellcheck source=instance.sh
+source "$BACKEND_DIR/cli/instance.sh"
+
+# --- What production needs in backend/.env ------------------------------------
+
+if [ ! -f "$ENV_FILE" ]; then
+    echo "No backend/.env. Make one from the example and fill it in (DEPLOY.md):" >&2
+    echo "    cp backend/.env.example backend/.env" >&2
     exit 1
 fi
 
+# The value backend/.env gives NAME (the last line that sets it, quotes
+# removed). Read, never printed.
+setting() {
+    sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$ENV_FILE" | tail -n 1 \
+        | sed -E 's/[[:space:]]+#.*$//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/'
+}
+
+missing=()
+[ "$(setting ENVIRONMENT)" = "production" ] || missing+=("ENVIRONMENT=production")
+[ -n "$(setting SITE_ADDRESS)" ] || missing+=("SITE_ADDRESS (the host name browsers use)")
+case "$(setting URL_BASE)" in
+    https://*) ;;
+    *) missing+=("URL_BASE (https://, the same host as SITE_ADDRESS)") ;;
+esac
+[ -n "$(setting JWT_SECRET_KEY)" ] || missing+=("JWT_SECRET_KEY (openssl rand -hex 32)")
+case "$(setting DB_PASSWORD)" in
+    "" | postgres) missing+=("DB_PASSWORD (not the example's; openssl rand -hex 24)") ;;
+esac
+case "$(setting COLLABORATION)" in
+    liveblocks) [ -n "$(setting LIVEBLOCKS_SECRET_KEY)" ] || missing+=("LIVEBLOCKS_SECRET_KEY") ;;
+    y-sweet) [ -n "$(setting Y_SWEET_CONNECTION_STRING)" ] || missing+=("Y_SWEET_CONNECTION_STRING") ;;
+    *) missing+=("COLLABORATION (liveblocks or y-sweet)") ;;
+esac
+if [ ${#missing[@]} -gt 0 ]; then
+    echo "backend/.env is not ready for production. Set:" >&2
+    printf '    %s\n' "${missing[@]}" >&2
+    exit 1
+fi
+if [ -z "$(setting BLOB_S3_BUCKET)" ]; then
+    echo "Note: BLOB_S3_BUCKET is empty, so files are kept on this disk, in backend/blobs."
+fi
+
+# --- The frontend ---------------------------------------------------------------
+
+STATIC_DIR="${1:-${HOST_STATIC_DIR:-$BACKEND_DIR/static}}"
+if [ ! -f "$STATIC_DIR/index.html" ]; then
+    echo "No frontend build at $STATIC_DIR (no index.html there). Build one first:" >&2
+    echo "    ./backend/cli/build-frontend.sh" >&2
+    exit 1
+fi
 # Absolute: compose resolves a relative bind-mount source against the compose
-# file's directory, not the cwd.
+# file's directory, not the working directory.
 STATIC_DIR="$(cd "$STATIC_DIR" && pwd)"
 export HOST_STATIC_DIR="$STATIC_DIR"
-
-echo "Serving frontend from: $STATIC_DIR"
+echo "Serving the frontend from $STATIC_DIR"
 if [ -f "$STATIC_DIR/BUILD_INFO" ]; then
     sed 's/^/    /' "$STATIC_DIR/BUILD_INFO"
 fi
 
-# Start services and recreate containers with new images
-docker compose -f "$COMPOSE_FILE" up -d --build app db caddy
-check_exit_status 'Updating services'
+# Made here, as this user, so that they aren't made by docker, as root.
+mkdir -p "$BACKEND_DIR/backend_logs" "$BACKEND_DIR/caddy_logs" "$BACKEND_DIR/blobs"
 
-echo "Deployment completed successfully."
+# --- Start --------------------------------------------------------------------
+
+"$BACKEND_DIR/cli/prod-compose.sh" build app
+"$BACKEND_DIR/cli/prod-compose.sh" up -d app db caddy
+
+echo "Waiting for the backend (migrations run first)…"
+for _ in $(seq 1 90); do
+    if docker exec "$AI_TUTOR_BACKEND_CONTAINER" python -c \
+        "import urllib.request; urllib.request.urlopen('http://localhost:80/', timeout=5)" \
+        >/dev/null 2>&1; then
+        echo "The backend answers. Production is at https://$(setting SITE_ADDRESS)/"
+        exit 0
+    fi
+    sleep 2
+done
+
+echo "The backend did not answer within three minutes. Its log:" >&2
+docker logs --tail 60 "$AI_TUTOR_BACKEND_CONTAINER" >&2 || true
+exit 1
