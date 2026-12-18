@@ -88,7 +88,8 @@ up. With several, the first in `.env.example`'s order answers unless
 **Collaboration** is `none` by default: the documents being edited are kept
 in the app's own database, and the backend tells the other tabs on the same
 file as soon as one changes. That is enough for development, and a deployment
-refuses it. For cursors, and for any deployment, run Y-Sweet beside the app:
+refuses it. For other people's carets and cursors, and for any deployment,
+run Y-Sweet beside the app:
 
 ```bash
 COLLABORATION=y-sweet ./dev.sh

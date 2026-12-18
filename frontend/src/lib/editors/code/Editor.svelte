@@ -23,6 +23,7 @@
   import { relative } from "./utils";
   import { languageFeatures, languageFeatureOptions } from "./features.svelte";
   import { SharedUndo } from "./undo";
+  import { showPresence } from "./presence";
 
   /** Handed each editor as it is made; what it returns is disposed with the editor. */
   export type OnEditor = (
@@ -235,7 +236,7 @@
 
 <script lang="ts">
   import type Self from "./Editor.svelte";
-  import type { Test } from "../../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type { Test, Widen } from "../../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./Editor.harness";
 
   let {
@@ -337,6 +338,24 @@
   $effect(() => {
     if (file.syncBinding && onBinding) return onBinding(file.syncBinding);
   });
+
+  /**
+   * OTHER PEOPLE'S CARETS, and this person's sent to them, while the editor
+   * is on the shared text and its room reaches anybody (`presence.ts`).
+   *
+   * Made again for a new awareness, which every reconnect brings, and for a
+   * new name; the binding is left as it is. Somebody who may only read is
+   * drawn too, where their caret is: they are in the file as much as anyone.
+   */
+  $effect(() => {
+    const { sourceSync, presence } = file;
+    const awareness = presence?.awareness;
+    const name = presence?.name ?? "";
+    const editor = editorInstance;
+    if (!sourceSync || !awareness || !editor?.getModel()) return;
+    const shown = untrack(() => showPresence(editor, sourceSync, awareness, name));
+    return () => shown.dispose();
+  });
 </script>
 
 <div style:width="100%" style:height="100%" bind:this={container}></div>
@@ -375,5 +394,51 @@
     expect(opened.edits.map(({ did, inserted, shared }) => ({ did, inserted, shared }))).toEqual([
       { did: "typed", inserted: "x", shared: true },
     ]);
+  })}
+{/snippet}
+
+<!--
+  Two people in one file: Ada's selection is drawn in Ben's editor, shaded in
+  her color, with her caret at its end and her name by it, by the editor
+  itself rather than by any stand-in. Ben gave no name, so Ada sees his caret
+  alone. When Ada's editor goes, so does all of it.
+-->
+{#snippet twoPeopleSeeEachOther(
+  EditorView: typeof Self,
+  pocket: { ada: HTMLElement; ben: HTMLElement; adaOpen: Widen<true> },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const both = h.twoPeople()}
+  {#if pocket.adaOpen}
+    <div bind:this={pocket.ada} style="height: 120px; width: 100%">
+      <EditorView file={both.ada.file} />
+    </div>
+  {/if}
+  <div bind:this={pocket.ben} style="height: 120px; width: 100%">
+    <EditorView file={both.ben.file} />
+  </div>
+  {test(async ({ expect, note, capture }) => {
+    const ada = await h.editorIn(pocket.ada);
+    await h.editorIn(pocket.ben);
+    ada.setSelection({ startLineNumber: 1, startColumn: 8, endLineNumber: 1, endColumn: 13 });
+    const drawn = (host: HTMLElement, what: string) => host.querySelectorAll(what).length;
+    await h.until(() => drawn(pocket.ben, ".remote-caret") === 1 && drawn(pocket.ben, ".remote-name") === 1);
+    await h.until(() => drawn(pocket.ada, ".remote-caret") === 1);
+    await capture?.(pocket.ben);
+    const name = pocket.ben.querySelector<HTMLElement>(".remote-name")!;
+    const caret = pocket.ben.querySelector<HTMLElement>(".remote-caret")!;
+    note(`Ben sees "${name.textContent}" in ${getComputedStyle(name).backgroundColor}; a caret ${getComputedStyle(caret).borderLeftWidth} wide`);
+
+    expect(name.textContent).toBe("Ada");
+    expect(getComputedStyle(name).backgroundColor).toBe("rgb(25, 113, 194)");
+    expect(getComputedStyle(caret).borderLeftColor).toBe("rgb(25, 113, 194)");
+    expect(drawn(pocket.ben, ".remote-selection")).toBe(1);
+    expect(drawn(pocket.ada, ".remote-name")).toBe(0);
+
+    pocket.adaOpen = false;
+    await h.until(() => drawn(pocket.ben, ".remote-caret") === 0);
+    expect(drawn(pocket.ben, ".remote-name")).toBe(0);
+    expect(drawn(pocket.ben, ".remote-selection")).toBe(0);
   })}
 {/snippet}

@@ -10,7 +10,8 @@
 
   THE NAME IS ASKED FOR, not taken from the account. It is what everybody
   else in the call sees, and what Zoom receives, so it is the person's to
-  choose. It is remembered in this browser for next time.
+  choose. It is remembered in this browser for next time, and shown beside
+  the person's caret in a file others have open (`name.svelte.ts`).
 
   See `zoom.svelte.ts` for the call itself, and `backend/routes/call.py`
   for who may join one.
@@ -30,6 +31,7 @@
   import { Input } from "$lib/components/ui/input";
   import { request } from "$lib/api";
   import { Call } from "./zoom.svelte";
+  import { chosenName } from "./name.svelte";
   import type Self from "./Call.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./zoom.harness";
@@ -56,15 +58,7 @@
     providedCall ??
     new Call(() => request("callToken", "query", { workspace: workspaceId }));
 
-  const NAME = "wsfs-call-name";
-  const remembered = () => {
-    try {
-      return localStorage.getItem(NAME) ?? "";
-    } catch {
-      return "";
-    }
-  };
-  let name = $state(remembered());
+  let name = $state(chosenName.value);
   const busy = $derived(call.phase === "joining");
   const inCall = $derived(call.phase === "joined");
 
@@ -72,11 +66,7 @@
     event.preventDefault();
     const displayName = name.trim();
     if (!displayName) return;
-    try {
-      localStorage.setItem(NAME, displayName);
-    } catch {
-      // A browser that will not remember it asks again next time.
-    }
+    chosenName.value = displayName;
     void call.join(displayName);
   };
 
@@ -184,7 +174,8 @@
         {/if}
         <p class="text-muted-foreground text-[11px]">
           Everyone in this shared workspace can join. Audio and video go through
-          Zoom.
+          Zoom. Others here also see your name beside your caret in a file
+          you have open.
         </p>
       {/if}
 

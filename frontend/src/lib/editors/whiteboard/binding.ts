@@ -18,6 +18,7 @@ import {
   type TLStore,
 } from "tldraw";
 import type { Json } from "../../json/parse";
+import { colorOf } from "../people";
 import type { TextRecords } from "./text-records";
 
 /**
@@ -175,8 +176,6 @@ export function bindStore(store: TLStore, records: TextRecords<TLRecord>, readon
   };
 }
 
-const COLORS = ["#e03131", "#1971c2", "#2f9e44", "#f08c00", "#9c36b5", "#0c8599"];
-
 /**
  * Show other people's cursors, and send ours.
  *
@@ -209,7 +208,8 @@ export function bindPresence(
   const preferences = computed("userPreferences", () => ({
     id: user.id,
     name: user.name,
-    color: COLORS[self % COLORS.length],
+    // The same as in the board's text, beside it (`../people.ts`).
+    color: colorOf(self),
   }));
   const ours = createPresenceStateDerivation(
     preferences,

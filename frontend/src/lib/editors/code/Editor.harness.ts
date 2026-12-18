@@ -8,6 +8,7 @@
  */
 import * as monaco from "monaco-editor";
 import * as Y from "yjs";
+import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from "y-protocols/awareness";
 
 import { UserEdits, type UserEdit } from "../../workspace/edits";
 import { EditableFile } from "./models.svelte";
@@ -74,4 +75,48 @@ export const until = async (ready: () => boolean, ms = 30_000) => {
     if (Date.now() > by) throw new Error("never happened");
     await new Promise((next) => setTimeout(next, 20));
   }
+};
+
+/**
+ * Two people with one file open, each in an editor of their own: two copies
+ * of its text and two awarenesses that hear each other at once, as a room's
+ * members do. Ada is client 7 and gave her name; Ben is client 8 and gave
+ * none. Each file is named for its person, so the two editors are on two
+ * models, as on two machines.
+ */
+export const twoPeople = (source = "print('hello')\nprint('bye')\n") => {
+  const HEARD = "heard";
+  const people = (
+    [
+      [7, "Ada"],
+      [8, ""],
+    ] as const
+  ).map(([client, name]) => {
+    const doc = new Y.Doc();
+    doc.clientID = client;
+    const text = doc.getText("content");
+    const awareness = new Awareness(doc);
+    const file = new EditableFile({ name: `${name || "ben"}-${client}.py`, parent: { path: "/home/pyodide" }, source });
+    return { doc, text, awareness, file, name };
+  });
+  const [ada, ben] = people;
+  ada.text.insert(0, source);
+  Y.applyUpdate(ben.doc, Y.encodeStateAsUpdate(ada.doc), HEARD);
+  for (const [one, other] of [
+    [ada, ben],
+    [ben, ada],
+  ]) {
+    one.doc.on("update", (update: Uint8Array, origin: unknown) => {
+      if (origin !== HEARD) Y.applyUpdate(other.doc, update, HEARD);
+    });
+    one.awareness.on("update", ({ added, updated, removed }: Record<string, number[]>, origin: unknown) => {
+      if (origin !== HEARD)
+        applyAwarenessUpdate(other.awareness, encodeAwarenessUpdate(one.awareness, [...added, ...updated, ...removed]), HEARD);
+    });
+  }
+  for (const one of people) {
+    one.file.sourceSync = one.text;
+    one.file.presence = { awareness: one.awareness, name: one.name };
+  }
+  return { ada, ben };
 };

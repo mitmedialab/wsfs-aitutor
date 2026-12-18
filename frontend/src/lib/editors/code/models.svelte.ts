@@ -1,5 +1,6 @@
 import type { MonacoBinding } from "y-monaco";
 import type { SharedUndo } from "./undo";
+import type { Presence } from "./presence";
 
 /**
  * One file as an editor shows it. Reactive: renaming it or changing
@@ -30,6 +31,12 @@ export class EditableFile {
    * `stopCapturing` before and after.
    */
   syncUndo?: SharedUndo;
+  /**
+   * Who else has `sourceSync` open, and who this person is to them: the
+   * other people's carets the editor draws, and this person's it sends
+   * (`presence.ts`). Unset, the editor draws nobody and sends nothing.
+   */
+  presence?: Presence;
 
   constructor({
     name,
@@ -47,5 +54,6 @@ export class EditableFile {
     this.sourceSync = $state(sourceSync);
     this.syncBinding = $state(undefined);
     this.syncUndo = $state.raw(undefined);
+    this.presence = $state.raw(undefined);
   }
 }
