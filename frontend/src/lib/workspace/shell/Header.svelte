@@ -10,7 +10,7 @@
    * and how it should be painted.
    *
    * The middle column names the workspace twice over -- once by its own name
-   * and once by the course event it belongs to -- because the same workspace
+   * and once by the activity it belongs to -- because the same workspace
    * exists for several events and the name alone does not say which.
    */
   import type { Snippet } from "svelte";
@@ -30,7 +30,7 @@
   }: {
     /** The workspace's own name. */
     title: string;
-    /** The course event it belongs to: the same workspace can serve several. */
+    /** The activity it belongs to: the same workspace can serve several. */
     event: string;
     /** The course the event is part of. */
     course: string;

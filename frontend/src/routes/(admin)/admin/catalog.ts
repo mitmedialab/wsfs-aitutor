@@ -6,31 +6,29 @@
  * (`/admin/?panel=StarterFiles`), so links written before the panels had
  * titles keep working. `offered.ts` decides which of them a person sees.
  *
- * "Activity" is what the panels' API calls a course event: one piece of
- * coursework, with its own workspace per student.
+ * An activity is one piece of coursework, with its own workspace per student.
  */
 import type { Component } from "svelte";
+import ActivityBlock from "./panels/ActivityBlock.svelte";
+import ActivitySetup from "./panels/ActivitySetup.svelte";
+import ActivitySlug from "./panels/ActivitySlug.svelte";
 import AgentTokens from "./panels/AgentTokens.svelte";
-import AssociateCourseEventToCourseEvent from "./panels/AssociateCourseEventToCourseEvent.svelte";
-import BatchCourseEventBlock from "./panels/BatchCourseEventBlock.svelte";
+import AssociateActivityToActivity from "./panels/AssociateActivityToActivity.svelte";
+import BatchActivityBlock from "./panels/BatchActivityBlock.svelte";
 import BatchCreateEnrollUsers from "./panels/BatchCreateEnrollUsers.svelte";
-import CloneCourseEvent from "./panels/CloneCourseEvent.svelte";
+import CloneActivity from "./panels/CloneActivity.svelte";
 import CourseConnectionGraph from "./panels/CourseConnectionGraph.svelte";
-import CourseEventBlock from "./panels/CourseEventBlock.svelte";
-import CourseEventSetup from "./panels/CourseEventSetup.svelte";
-import CourseEventSlug from "./panels/CourseEventSlug.svelte";
 import CourseTutorSettings from "./panels/CourseTutorSettings.svelte";
+import CreateActivity from "./panels/CreateActivity.svelte";
 import CreateCourse from "./panels/CreateCourse.svelte";
-import CreateCourseEvent from "./panels/CreateCourseEvent.svelte";
 import CreateUser from "./panels/CreateUser.svelte";
 import EncodeDecode from "./panels/EncodeDecode.svelte";
 import EnrollUser from "./panels/EnrollUser.svelte";
-import GetCourseEventAssociations from "./panels/GetCourseEventAssociations.svelte";
+import GetActivityAssociations from "./panels/GetActivityAssociations.svelte";
 import GetCourses from "./panels/GetCourses.svelte";
 import LtiSetup from "./panels/LtiSetup.svelte";
 import StarterFiles from "./panels/StarterFiles.svelte";
-import UpdateCourseEventDescription from "./panels/UpdateCourseEventDescription.svelte";
-import UpdateCourseEventDetails from "./panels/UpdateCourseEventDetails.svelte";
+import UpdateActivityDetails from "./panels/UpdateActivityDetails.svelte";
 import UpdateWorkspaceConfig from "./panels/UpdateWorkspaceConfig.svelte";
 
 /** The headings panels are listed under, in the order they are listed. */
@@ -56,26 +54,26 @@ export type Panel = {
 
 /** Every panel, in the order each group lists them. */
 export const PANELS = {
-  CourseEventSetup: {
+  ActivitySetup: {
     title: "Set up an activity",
     about:
-      "Create an activity, or pick one, and set when it opens to students, its link, the tutor's instructions and its starter files, in one place.",
+      "Create an activity, or pick one, and set when it opens to students, its link and its starter files, in one place.",
     group: "Activities",
-    component: CourseEventSetup,
+    component: ActivitySetup,
   },
-  CreateCourseEvent: {
+  CreateActivity: {
     title: "New activity",
     about:
-      "Make an activity in a course: its name, the tutor's instructions, and when it opens to students (a date, a time and a time zone).",
+      "Make an activity in a course: its name, and when it opens to students (a date, a time and a time zone).",
     group: "Activities",
-    component: CreateCourseEvent,
+    component: CreateActivity,
   },
-  CloneCourseEvent: {
+  CloneActivity: {
     title: "Copy an activity",
     about:
-      "Copy an activity's description, settings and starter files under a new name, into its own course or another, opening when you say.",
+      "Copy an activity's settings and starter files under a new name, into its own course or another, opening when you say.",
     group: "Activities",
-    component: CloneCourseEvent,
+    component: CloneActivity,
   },
   StarterFiles: {
     title: "Starter files",
@@ -83,25 +81,18 @@ export const PANELS = {
     group: "Activities",
     component: StarterFiles,
   },
-  UpdateCourseEventDescription: {
-    title: "Activity description",
-    about:
-      "Edit an activity's description, which the tutor follows as the activity's instructions when it has no /activity/TUTOR.md.",
-    group: "Activities",
-    component: UpdateCourseEventDescription,
-  },
-  UpdateCourseEventDetails: {
+  UpdateActivityDetails: {
     title: "Activity details",
     about:
-      "Rename an activity, edit its description, change when it opens to students, and choose whether students may open each other's workspaces.",
+      "Rename an activity, change when it opens to students, and choose whether students may open each other's workspaces.",
     group: "Activities",
-    component: UpdateCourseEventDetails,
+    component: UpdateActivityDetails,
   },
-  CourseEventSlug: {
+  ActivitySlug: {
     title: "Activity link",
     about: "See or set the name in an activity's link: the activity= in /app/?activity=….",
     group: "Activities",
-    component: CourseEventSlug,
+    component: ActivitySlug,
   },
   UpdateWorkspaceConfig: {
     title: "Workspace settings",
@@ -110,29 +101,29 @@ export const PANELS = {
     group: "Activities",
     component: UpdateWorkspaceConfig,
   },
-  BatchCourseEventBlock: {
+  BatchActivityBlock: {
     title: "Block people",
     about: "Block, or unblock, a list of people from an activity, by email.",
     group: "Who may open what",
-    component: BatchCourseEventBlock,
+    component: BatchActivityBlock,
   },
-  CourseEventBlock: {
+  ActivityBlock: {
     title: "Block one person or role",
     about: "Block, or unblock, one person (by encoded id) or one role from an activity.",
     group: "Who may open what",
-    component: CourseEventBlock,
+    component: ActivityBlock,
   },
-  AssociateCourseEventToCourseEvent: {
+  AssociateActivityToActivity: {
     title: "Link two activities",
     about: "Mark one activity of a course as supporting another.",
     group: "Linked activities",
-    component: AssociateCourseEventToCourseEvent,
+    component: AssociateActivityToActivity,
   },
-  GetCourseEventAssociations: {
+  GetActivityAssociations: {
     title: "An activity's links",
     about: "List the activities linked to one.",
     group: "Linked activities",
-    component: GetCourseEventAssociations,
+    component: GetActivityAssociations,
   },
   CourseConnectionGraph: {
     title: "Graph of links",
@@ -215,10 +206,10 @@ import type { Expect, Invoke } from "../../../../suede.nests/dsl.import.meta.vit
 declare namespace grouped {
   /** each heading lists the panels given, in the order given; a heading with none is left out */
   export type ByHeading = Expect<
-    Invoke<typeof grouped, [names: ["EncodeDecode", "StarterFiles", "CourseEventSetup"]]>,
+    Invoke<typeof grouped, [names: ["EncodeDecode", "StarterFiles", "ActivitySetup"]]>,
     "=",
     [
-      { group: "Activities"; names: ["StarterFiles", "CourseEventSetup"] },
+      { group: "Activities"; names: ["StarterFiles", "ActivitySetup"] },
       { group: "Platform"; names: ["EncodeDecode"] },
     ]
   >;

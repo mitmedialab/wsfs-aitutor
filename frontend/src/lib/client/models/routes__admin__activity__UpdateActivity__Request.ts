@@ -2,11 +2,11 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-export type routes__admin__course_event__CreateCourseEvent__Response = {
-    released_at: string;
-    time_zone: string;
+export type routes__admin__activity__UpdateActivity__Request = {
+    name: string;
+    peer2peer: boolean;
     release_local: string;
-    id: string;
-    slug: (string | null);
+    time_zone: string;
+    activity_id: string;
 };
 

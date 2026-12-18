@@ -180,10 +180,9 @@ try {
   const { body: listed } = await api(admin, "GET", "/admin/course/list");
   const courseId = listed.courses.find((one) => one.name === COURSE)?.id;
   check(Boolean(courseId), "and listed", listed.courses.map((one) => one.name));
-  const event = await api(admin, "POST", "/admin/course_event/create", {
+  const event = await api(admin, "POST", "/admin/activity/create", {
     course_id: courseId,
     name: `Averages ${RUN}`,
-    description: "",
     chat_endpoint: "",
     release_local: new Date(Date.now() - 86_400_000).toISOString().slice(0, 16),
     time_zone: "UTC",
@@ -191,7 +190,7 @@ try {
   check(event.status === 200, "with an activity", event);
   const activity = event.body.id;
   const starter = await api(admin, "POST", "/admin/fs/starter_files", {
-    course_event_id: activity,
+    activity_id: activity,
     starter_files: { [MAIN]: { content: PROGRAM } },
   });
   check(starter.status === 200, "whose starter main.py crashes", starter);
@@ -278,7 +277,7 @@ try {
   // ── 5 ───────────────────────────────────────────────────────────────────
   console.log("\nthe activity says the tutor changes nothing and keeps no notes");
   const configured = await api(admin, "POST", "/admin/workspace/config", {
-    course_event_id: activity,
+    activity_id: activity,
     config: { tutor_enabled: true, guest_links: false, tutor: { changes: "never", notes: false } },
   });
   check(configured.status === 200, "the activity's settings are saved", configured);
@@ -287,7 +286,7 @@ try {
   await eventPicker.waitFor({ timeout: 60_000 });
   await eventPicker.click();
   await settingsPanel.getByRole("listbox").getByRole("option", { name: COURSE, exact: true }).click();
-  await settingsPanel.getByRole("combobox", { name: "Course event" }).click();
+  await settingsPanel.getByRole("combobox", { name: "Activity" }).click();
   await settingsPanel.getByRole("listbox").getByRole("option").first().click();
   const activityChanges = settingsPanel.getByLabel("Changes to the student's work");
   await activityChanges.waitFor({ timeout: 30_000 }).catch(() => {});
@@ -325,7 +324,7 @@ try {
 
   // ── 6 ───────────────────────────────────────────────────────────────────
   console.log("\nnaming a model");
-  const named = (model) => `/workspace/default?slug_or_course_event_id=${activity}&model=${encodeURIComponent(model)}`;
+  const named = (model) => `/workspace/default?slug_or_activity_id=${activity}&model=${encodeURIComponent(model)}`;
   const unknown = await api(closed.page, "GET", named("no-such-model"));
   check(unknown.status === 422, "a model the server does not offer is refused", unknown.status);
   const schema = await api(admin, "GET", "/admin/course/tutor-config/schema");

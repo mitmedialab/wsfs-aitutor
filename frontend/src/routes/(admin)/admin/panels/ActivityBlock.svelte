@@ -1,22 +1,22 @@
 <!--
   @component
-  Blocks, or unblocks, one course event for one user (by their encoded id) or
+  Blocks, or unblocks, one activity for one user (by their encoded id) or
   for one role in the event's course.
 
-  **Calls** `POST /admin/course_event/block`.
+  **Calls** `POST /admin/activity/block`.
   **For** platform admins, and a course's assistants and instructors for that course's events.
 -->
 <script lang="ts">
   import { request } from "$lib/api";
   import Executor from "./utils/Executor.svelte";
-  import CourseEventSelect from "./utils/CourseEventSelect.svelte";
+  import ActivitySelect from "./utils/ActivitySelect.svelte";
   import type { AddHistory } from "..";
   import CourseSelect from "./utils/CourseSelect.svelte";
   import Input from "./utils/Input.svelte";
   import RoleSelect, { type Role } from "./utils/RoleSelect.svelte";
 
   let courseID = $state("");
-  let courseEventID = $state("");
+  let activityID = $state("");
   let type: "user" | "role" = $state("user");
   let action: "add" | "remove" = $state("add");
   /** A user's id, for a user block. */
@@ -26,29 +26,29 @@
 
   const execute = async (addHistory: AddHistory) => {
     const target = type === "role" ? role : value;
-    if (!courseEventID || !Boolean(target)) {
+    if (!activityID || !Boolean(target)) {
       return addHistory("error", "Invalid input");
     }
 
-    request("courseEventBlockAdd", "body", {
-      course_event_id: courseEventID,
+    request("activityBlockAdd", "body", {
+      activity_id: activityID,
       action,
       value: target,
       type,
     })
       .then(() => {
-        addHistory("success", "Course event block updated");
+        addHistory("success", "Activity block updated");
       })
       .catch((e) => {
         console.error(e);
-        addHistory("error", "Failed to update course event block");
+        addHistory("error", "Failed to update activity block");
       });
   };
 </script>
 
 <Executor {execute} action="Apply">
   <CourseSelect bind:courseID />
-  <CourseEventSelect {courseID} bind:courseEventID />
+  <ActivitySelect {courseID} bind:activityID />
   <select bind:value={type}>
     <option value="user">User</option>
     <option value="role">Role</option>

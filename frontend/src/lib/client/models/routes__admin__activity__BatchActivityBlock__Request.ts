@@ -2,8 +2,8 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-export type routes__admin__course_event__BatchCourseEventBlock__Request = {
-    course_event_id: string;
+export type routes__admin__activity__BatchActivityBlock__Request = {
+    activity_id: string;
     emails: Array<string>;
     action: 'add' | 'remove';
 };

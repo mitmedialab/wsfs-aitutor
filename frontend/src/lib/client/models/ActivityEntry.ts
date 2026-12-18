@@ -5,7 +5,7 @@
 /**
  * An activity in a list.
  */
-export type CourseEventEntry = {
+export type ActivityEntry = {
     released_at: string;
     time_zone: string;
     release_local: string;

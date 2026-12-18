@@ -96,10 +96,10 @@
     {:else}
       <div class="text-base-content/80 max-w-prose space-y-2 p-6 text-sm" data-region="no-panel">
         <p>Choose what to do from the list.</p>
-        {#if (names as string[]).includes("CourseEventSetup")}
+        {#if (names as string[]).includes("ActivitySetup")}
           <p>
             To get a piece of coursework ready for students, start with
-            <button type="button" class="link link-primary" onclick={() => choose("CourseEventSetup")}>
+            <button type="button" class="link link-primary" onclick={() => choose("ActivitySetup")}>
               Set up an activity</button
             >.
           </p>

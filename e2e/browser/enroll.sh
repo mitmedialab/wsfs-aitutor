@@ -35,8 +35,8 @@ if [ "${1:-}" = "--list" ]; then
     echo "courses:"
     psql_ -t -c "SELECT '  ' || name FROM courses ORDER BY name;"
     echo "activities:"
-    psql_ -t -c "SELECT '  ' || s.slug FROM course_event_slugs s
-                 JOIN course_events e ON e.id = s.course_event_id
+    psql_ -t -c "SELECT '  ' || s.slug FROM activity_slugs s
+                 JOIN course_activities e ON e.id = s.activity_id
                  JOIN courses c ON c.id = e.course_id
                  ORDER BY c.name, s.slug;"
     exit 0

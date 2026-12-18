@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 export type routes__workspace__endpoints__CreateWorkspace__Request = {
-    course_event_id: string;
+    activity_id: string;
     name: string;
 };
 

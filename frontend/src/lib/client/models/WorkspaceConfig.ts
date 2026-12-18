@@ -4,7 +4,7 @@
 /* eslint-disable */
 import type { TutorConfig } from './TutorConfig';
 /**
- * Settings an instructor sets per course event (activity), stored as JSON.
+ * Settings an instructor sets per activity, stored as JSON.
  *
  * Add a field here for anything an experiment needs to switch per activity:
  * a new field with a default needs no migration, since rows written before it

@@ -3,7 +3,7 @@
   every word typed, in any case and any order. Arrow keys move, Enter chooses,
   Escape puts it back as it was; a click chooses too.
 
-  For the admin panels' lists that grow (courses, course events, the panels
+  For the admin panels' lists that grow (courses, activities, the panels
   themselves), where a native <select> means scrolling through all of them.
 -->
 <script module lang="ts">
@@ -283,7 +283,7 @@
       bind:value={pocket.value}
       options={[
         { value: "x", label: "CreateCourse" },
-        { value: "y", label: "CloneCourseEvent" },
+        { value: "y", label: "CloneActivity" },
       ]}
     />
   </div>
@@ -291,12 +291,12 @@
     const box = pocket.el.querySelector("input")!;
     await user.click(box);
     const clone = [...pocket.el.querySelectorAll('[role="option"]')].find(
-      (li) => li.textContent?.trim() === "CloneCourseEvent",
+      (li) => li.textContent?.trim() === "CloneActivity",
     )!;
     await user.click(clone);
 
     expect(pocket.value).toBe("y");
-    expect(box.value).toBe("CloneCourseEvent");
+    expect(box.value).toBe("CloneActivity");
   })}
 {/snippet}
 

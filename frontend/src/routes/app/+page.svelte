@@ -4,7 +4,7 @@
 
   What the address says:
 
-  - `activity`: the piece of coursework, by its slug or its course event's
+  - `activity`: the piece of coursework, by its slug or its activity's
     encoded id. Without one, the person is signed in and shown
     `OpenFromCoursePage`, which lists their courses' activities, instead of a
     workspace.
@@ -43,8 +43,8 @@
   } from "$lib/api";
   import {
     ApiError,
-    type routes__workspace__endpoints__DefaultWorkspaceForCourseEvent__Response,
-    type routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response,
+    type routes__workspace__endpoints__DefaultWorkspaceForActivity__Response,
+    type routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response,
     type routes__workspace__files__OpenFiles__Response,
   } from "$lib/client";
   import { page } from "$app/state";
@@ -254,8 +254,8 @@
       at("workspace");
 
       type Response =
-        | routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response
-        | routes__workspace__endpoints__DefaultWorkspaceForCourseEvent__Response
+        | routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response
+        | routes__workspace__endpoints__DefaultWorkspaceForActivity__Response
         | routes__workspace__files__OpenFiles__Response;
 
       here = { activity, user: user ?? undefined, files };
@@ -267,23 +267,23 @@
             user: user ?? undefined,
           })
         : user
-          ? await request("courseEventDefaultGetOwner", "query", {
+          ? await request("activityDefaultGetOwner", "query", {
               owner: user,
-              slugOrCourseEventId: activity,
+              slugOrActivityId: activity,
             })
-          : await request("courseEventDefaultGet", "query", {
-              slugOrCourseEventId: activity,
+          : await request("activityDefaultGet", "query", {
+              slugOrActivityId: activity,
             });
 
       const {
         raw_workspace_id: id,
         starter_files,
         course_name,
-        course_event_name,
+        activity_name,
         workspace: { peer_to_peer, config },
       } = response;
 
-      event = course_event_name;
+      event = activity_name;
       course = course_name;
 
       const ownerEmail = "email" in response ? response.email : undefined;
@@ -297,7 +297,7 @@
             : "Your workspace";
 
       readonly =
-        ("readonly" satisfies keyof routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response) in
+        ("readonly" satisfies keyof routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response) in
         response
           ? (response["readonly"] ?? false)
           : false;

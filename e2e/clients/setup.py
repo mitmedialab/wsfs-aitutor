@@ -24,7 +24,7 @@ from sqlmodel import select, col  # noqa: E402
 from database.root import db  # noqa: E402
 from database.models.user import User  # noqa: E402
 from database.models.course import Course  # noqa: E402
-from database.models.course_event import CourseEvent, CourseEventSlug  # noqa: E402
+from database.models.course_activity import CourseActivity, ActivitySlug  # noqa: E402
 from database.models.course_enrollment import CourseEnrollment  # noqa: E402
 from utils.base58 import encode_uuid, decode_uuid  # noqa: E402
 
@@ -57,7 +57,7 @@ async def workspace_for(
 ) -> uuid.UUID:
     made = await client.post(
         f"{API}/workspace/create",
-        json={"course_event_id": encode_uuid(event_id), "name": name},
+        json={"activity_id": encode_uuid(event_id), "name": name},
         headers={"Authorization": f"Bearer {token}"},
     )
     made.raise_for_status()
@@ -76,9 +76,9 @@ async def main() -> None:
         assert course is not None, "no course to enroll into"
         event = (
             await session.exec(
-                select(CourseEvent)
-                .join(CourseEventSlug, CourseEventSlug.course_event_id == CourseEvent.id)
-                .where(CourseEvent.course_id == course.id, CourseEventSlug.slug == ACTIVITY)
+                select(CourseActivity)
+                .join(ActivitySlug, ActivitySlug.activity_id == CourseActivity.id)
+                .where(CourseActivity.course_id == course.id, ActivitySlug.slug == ACTIVITY)
             )
         ).first()
         assert event is not None, f"that course has no activity {ACTIVITY!r}"

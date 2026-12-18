@@ -4,15 +4,14 @@
 /* eslint-disable */
 import type { routes__workspace__endpoints__GetWorkspace__Response } from './routes__workspace__endpoints__GetWorkspace__Response';
 import type { StarterFile } from './StarterFile';
-export type routes__workspace__endpoints__DefaultWorkspaceForCourseEvent__Response = {
+export type routes__workspace__endpoints__DefaultWorkspaceForActivity__Response = {
     workspace_id: string;
     raw_workspace_id: string;
     course_name: string;
-    course_event_name: string;
+    activity_name: string;
     workspace: routes__workspace__endpoints__GetWorkspace__Response;
     new: boolean;
     starter_files: Array<StarterFile>;
-    course_event_description: string;
     encoded_user_id: string;
     model?: (string | null);
     thinking?: (Array<string> | null);

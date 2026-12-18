@@ -12,7 +12,7 @@
  * ONE SHARED CLIENT. Every test stubs it afresh before it mounts anything, so
  * whatever the last one narrowed it to is never what the next one sees.
  */
-import { DefaultService, type CourseEventEntry } from "$lib/client";
+import { DefaultService, type ActivityEntry } from "$lib/client";
 
 export { sleep, needsRealLayout } from "$lib/harness";
 
@@ -22,14 +22,14 @@ type Owned = {
   owner_email: string;
   is_owner: boolean;
   owner_encoded_id: string;
-  course_event_slug: string;
+  activity_slug: string;
 };
 
 const ada = (slug: string): Owned => ({
   owner_email: "ada@example.edu",
   is_owner: false,
   owner_encoded_id: "OWNER-ADA",
-  course_event_slug: slug,
+  activity_slug: slug,
 });
 
 /** Two courses, three owners (one of them you), four sittings. */
@@ -41,7 +41,7 @@ export const TWO_COURSES: Record<string, Owned[]> = {
       owner_email: "you@example.edu",
       is_owner: true,
       owner_encoded_id: "OWNER-YOU",
-      course_event_slug: "inclass-week-1",
+      activity_slug: "inclass-week-1",
     },
   ],
   "Linear Algebra Fall 2026": [
@@ -49,13 +49,13 @@ export const TWO_COURSES: Record<string, Owned[]> = {
       owner_email: "grace@example.edu",
       is_owner: false,
       owner_encoded_id: "OWNER-GRACE",
-      course_event_slug: "lab-3",
+      activity_slug: "lab-3",
     },
   ],
 };
 
 /**
- * The shape the old design left behind: one owner, one course event, more
+ * The shape the old design left behind: one owner, one activity, more
  * than one workspace. Keyed on owner-and-event alone these collide, and Svelte
  * throws on the duplicate rather than drawing the second.
  */
@@ -71,7 +71,7 @@ export const MANY: Record<string, Owned[]> = Object.fromEntries(
       owner_email: `person${at}@example.edu`,
       is_owner: false,
       owner_encoded_id: `OWNER-${course}-${at}`,
-      course_event_slug: `week-${at}`,
+      activity_slug: `week-${at}`,
     })),
   ]),
 );
@@ -153,10 +153,10 @@ type Listed = {
   name: string;
   role: "student" | "assistant" | "instructor";
   administers: boolean;
-  activities: CourseEventEntry[];
+  activities: ActivityEntry[];
 };
 
-/** An activity as `GET /course-event/all` lists it, released at `releasedAt` (with its zone's offset). */
+/** An activity as `GET /activity/all` lists it, released at `releasedAt` (with its zone's offset). */
 const activity = (
   id: string,
   name: string,
@@ -164,7 +164,7 @@ const activity = (
   timeZone: string,
   available: boolean,
   slug: string | null,
-): CourseEventEntry => ({
+): ActivityEntry => ({
   id,
   name,
   released_at: releasedAt,
@@ -208,12 +208,12 @@ export const ENROLLED: Listed[] = [
 ];
 
 /**
- * Stubs `GET /course-event/all`: answers `courses`, or fails when `courses`
+ * Stubs `GET /activity/all`: answers `courses`, or fails when `courses`
  * is `"fail"`. Returns how many times it was asked.
  */
 export const stubCourses = (courses: Listed[] | "fail" = ENROLLED) => {
   const asked = { count: 0 };
-  DefaultService.courseEventsAll = (() => {
+  DefaultService.activitiesAll = (() => {
     asked.count++;
     return courses === "fail" ? Promise.reject(new Error("nope")) : Promise.resolve({ courses });
   }) as never;

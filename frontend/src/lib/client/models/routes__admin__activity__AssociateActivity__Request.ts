@@ -2,7 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-export type routes__admin__course_event__AssociateCourseEvent__Request = {
+export type routes__admin__activity__AssociateActivity__Request = {
     support: string;
     target: string;
 };

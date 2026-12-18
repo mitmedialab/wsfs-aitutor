@@ -2,6 +2,8 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ActivityDetails } from '../models/ActivityDetails';
+import type { ActivityEntry } from '../models/ActivityEntry';
 import type { AgentTokenEntry } from '../models/AgentTokenEntry';
 import type { AgentTokens } from '../models/AgentTokens';
 import type { Answering } from '../models/Answering';
@@ -12,8 +14,6 @@ import type { CallToken } from '../models/CallToken';
 import type { Clearing } from '../models/Clearing';
 import type { CollaborationToken } from '../models/CollaborationToken';
 import type { ConnectContext } from '../models/ConnectContext';
-import type { CourseEventDetails } from '../models/CourseEventDetails';
-import type { CourseEventEntry } from '../models/CourseEventEntry';
 import type { Create } from '../models/Create';
 import type { Delete } from '../models/Delete';
 import type { DesmosAvailable } from '../models/DesmosAvailable';
@@ -46,21 +46,21 @@ import type { RoomSent } from '../models/RoomSent';
 import type { RoomStanding } from '../models/RoomStanding';
 import type { RoomStored } from '../models/RoomStored';
 import type { RoomsWatched } from '../models/RoomsWatched';
+import type { routes__activity__GetAllActivities__Response } from '../models/routes__activity__GetAllActivities__Response';
+import type { routes__admin__activity__ActivityBlock__Request } from '../models/routes__admin__activity__ActivityBlock__Request';
+import type { routes__admin__activity__AssociateActivity__Request } from '../models/routes__admin__activity__AssociateActivity__Request';
+import type { routes__admin__activity__BatchActivityBlock__Request } from '../models/routes__admin__activity__BatchActivityBlock__Request';
+import type { routes__admin__activity__CloneActivity__Request } from '../models/routes__admin__activity__CloneActivity__Request';
+import type { routes__admin__activity__CloneActivity__Response } from '../models/routes__admin__activity__CloneActivity__Response';
+import type { routes__admin__activity__CreateActivity__Request } from '../models/routes__admin__activity__CreateActivity__Request';
+import type { routes__admin__activity__CreateActivity__Response } from '../models/routes__admin__activity__CreateActivity__Response';
+import type { routes__admin__activity__SetRelease__Request } from '../models/routes__admin__activity__SetRelease__Request';
+import type { routes__admin__activity__UpdateActivity__Request } from '../models/routes__admin__activity__UpdateActivity__Request';
 import type { routes__admin__auth__AdminCheck__Response } from '../models/routes__admin__auth__AdminCheck__Response';
 import type { routes__admin__course__CreateCourse__Request } from '../models/routes__admin__course__CreateCourse__Request';
 import type { routes__admin__course__CreateCourse__Response } from '../models/routes__admin__course__CreateCourse__Response';
 import type { routes__admin__course__ListCourses__Response } from '../models/routes__admin__course__ListCourses__Response';
 import type { routes__admin__course__SetCourseTutorConfig__Request } from '../models/routes__admin__course__SetCourseTutorConfig__Request';
-import type { routes__admin__course_event__AssociateCourseEvent__Request } from '../models/routes__admin__course_event__AssociateCourseEvent__Request';
-import type { routes__admin__course_event__BatchCourseEventBlock__Request } from '../models/routes__admin__course_event__BatchCourseEventBlock__Request';
-import type { routes__admin__course_event__CloneCourseEvent__Request } from '../models/routes__admin__course_event__CloneCourseEvent__Request';
-import type { routes__admin__course_event__CloneCourseEvent__Response } from '../models/routes__admin__course_event__CloneCourseEvent__Response';
-import type { routes__admin__course_event__CourseEventBlock__Request } from '../models/routes__admin__course_event__CourseEventBlock__Request';
-import type { routes__admin__course_event__CreateCourseEvent__Request } from '../models/routes__admin__course_event__CreateCourseEvent__Request';
-import type { routes__admin__course_event__CreateCourseEvent__Response } from '../models/routes__admin__course_event__CreateCourseEvent__Response';
-import type { routes__admin__course_event__PostDescription__Request } from '../models/routes__admin__course_event__PostDescription__Request';
-import type { routes__admin__course_event__SetRelease__Request } from '../models/routes__admin__course_event__SetRelease__Request';
-import type { routes__admin__course_event__UpdateCourseEvent__Request } from '../models/routes__admin__course_event__UpdateCourseEvent__Request';
 import type { routes__admin__file_system__SetStarterFiles__Entry } from '../models/routes__admin__file_system__SetStarterFiles__Entry';
 import type { routes__admin__file_system__SetStarterFiles__Request } from '../models/routes__admin__file_system__SetStarterFiles__Request';
 import type { routes__admin__file_system__SetStarterFiles__Response } from '../models/routes__admin__file_system__SetStarterFiles__Response';
@@ -70,12 +70,11 @@ import type { routes__admin__user__DropUser__Request } from '../models/routes__a
 import type { routes__admin__user__EnrollUser__Request } from '../models/routes__admin__user__EnrollUser__Request';
 import type { routes__admin__user__EnrollUser__Response } from '../models/routes__admin__user__EnrollUser__Response';
 import type { routes__auth__AccessToken__Response } from '../models/routes__auth__AccessToken__Response';
-import type { routes__course_event__GetAllCourseEvents__Response } from '../models/routes__course_event__GetAllCourseEvents__Response';
 import type { routes__user__UserInfo__Response } from '../models/routes__user__UserInfo__Response';
 import type { routes__workspace__endpoints__CreateWorkspace__Request } from '../models/routes__workspace__endpoints__CreateWorkspace__Request';
 import type { routes__workspace__endpoints__CreateWorkspace__Response } from '../models/routes__workspace__endpoints__CreateWorkspace__Response';
-import type { routes__workspace__endpoints__DefaultWorkspaceForCourseEvent__Response } from '../models/routes__workspace__endpoints__DefaultWorkspaceForCourseEvent__Response';
-import type { routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response } from '../models/routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response';
+import type { routes__workspace__endpoints__DefaultWorkspaceForActivity__Response } from '../models/routes__workspace__endpoints__DefaultWorkspaceForActivity__Response';
+import type { routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response } from '../models/routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response';
 import type { routes__workspace__endpoints__GetWorkspace__Response } from '../models/routes__workspace__endpoints__GetWorkspace__Response';
 import type { routes__workspace__endpoints__SetWorkspaceReadonly__Request } from '../models/routes__workspace__endpoints__SetWorkspaceReadonly__Request';
 import type { routes__workspace__endpoints__ShareWorkspace__Request } from '../models/routes__workspace__endpoints__ShareWorkspace__Request';
@@ -562,19 +561,19 @@ export class DefaultService {
         });
     }
     /**
-     * Get Course Events For Course
+     * Get Activities For Course
      * A course's activities, every one marked available, whatever its
      * release.
-     * @returns CourseEventEntry Successful Response
+     * @returns ActivityEntry Successful Response
      * @throws ApiError
      */
-    public static courseEventsForCourse({
+    public static activitiesForCourse({
         courseIdStr,
         autoconnect,
     }: {
         courseIdStr: string,
         autoconnect?: any,
-    }): CancelablePromise<Array<CourseEventEntry>> {
+    }): CancelablePromise<Array<ActivityEntry>> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/admin/for_course',
@@ -588,23 +587,23 @@ export class DefaultService {
         });
     }
     /**
-     * Create Course Event
+     * Create Activity
      * A new activity in a course, released when `release_local` says, with
      * a slug made from its name (see `assign_slug`). 422 for a release that
      * can't be read (see the top of this module).
-     * @returns routes__admin__course_event__CreateCourseEvent__Response Successful Response
+     * @returns routes__admin__activity__CreateActivity__Response Successful Response
      * @throws ApiError
      */
-    public static courseEventCreate({
+    public static activityCreate({
         requestBody,
         autoconnect,
     }: {
-        requestBody: routes__admin__course_event__CreateCourseEvent__Request,
+        requestBody: routes__admin__activity__CreateActivity__Request,
         autoconnect?: any,
-    }): CancelablePromise<routes__admin__course_event__CreateCourseEvent__Response> {
+    }): CancelablePromise<routes__admin__activity__CreateActivity__Response> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/admin/course_event/create',
+            url: '/admin/activity/create',
             query: {
                 'autoconnect': autoconnect,
             },
@@ -616,27 +615,27 @@ export class DefaultService {
         });
     }
     /**
-     * Clone Course Event
-     * A new course event with the original's description, settings and
-     * starter files (with their metadata), a release of its own, and a slug of
-     * its own. Workspaces, access blocks and associations stay with the
-     * original: they belong to the people and the course events of its own run.
+     * Clone Activity
+     * A new activity with the original's settings and starter files (with
+     * their metadata), a release of its own, and a slug of its own. Workspaces,
+     * access blocks and associations stay with the original: they belong to
+     * the people and the activities of its own run.
      *
-     * Course staff may copy an event of a course they staff into a course they
-     * staff (the same one, or another); a platform admin, any into any.
-     * @returns routes__admin__course_event__CloneCourseEvent__Response Successful Response
+     * Course staff may copy an activity of a course they staff into a course
+     * they staff (the same one, or another); a platform admin, any into any.
+     * @returns routes__admin__activity__CloneActivity__Response Successful Response
      * @throws ApiError
      */
-    public static courseEventClone({
+    public static activityClone({
         requestBody,
         autoconnect,
     }: {
-        requestBody: routes__admin__course_event__CloneCourseEvent__Request,
+        requestBody: routes__admin__activity__CloneActivity__Request,
         autoconnect?: any,
-    }): CancelablePromise<routes__admin__course_event__CloneCourseEvent__Response> {
+    }): CancelablePromise<routes__admin__activity__CloneActivity__Response> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/admin/course_event/clone',
+            url: '/admin/activity/clone',
             query: {
                 'autoconnect': autoconnect,
             },
@@ -648,23 +647,23 @@ export class DefaultService {
         });
     }
     /**
-     * Associate Course Event
+     * Associate Activity
      * Show one activity's work beside another's. Associating twice is
      * harmless. The caller must administer both activities' courses.
-     * Answers `AssociateCourseEvent.Response`.
+     * Answers `AssociateActivity.Response`.
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static courseEventAssociate({
+    public static activityAssociate({
         requestBody,
         autoconnect,
     }: {
-        requestBody: routes__admin__course_event__AssociateCourseEvent__Request,
+        requestBody: routes__admin__activity__AssociateActivity__Request,
         autoconnect?: any,
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/admin/course_event/associate',
+            url: '/admin/activity/associate',
             query: {
                 'autoconnect': autoconnect,
             },
@@ -678,50 +677,24 @@ export class DefaultService {
     /**
      * Get Associations
      * The activities whose work is shown beside this one's. Answers
-     * `GetCourseEventAssociations.Response`.
+     * `GetActivityAssociations.Response`.
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static courseEventAssociations({
-        courseEventIdStr,
+    public static activityAssociations({
+        activityIdStr,
         autoconnect,
     }: {
-        courseEventIdStr: string,
+        activityIdStr: string,
         autoconnect?: any,
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: 'GET',
-            url: '/admin/course_event/associations',
+            url: '/admin/activity/associations',
             query: {
-                'course_event_id_str': courseEventIdStr,
+                'activity_id_str': activityIdStr,
                 'autoconnect': autoconnect,
             },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Set Course Event Description
-     * Replace an activity's description. 404 if there is no such activity.
-     * @returns any Successful Response
-     * @throws ApiError
-     */
-    public static courseEventDescriptionPost({
-        requestBody,
-        autoconnect,
-    }: {
-        requestBody: routes__admin__course_event__PostDescription__Request,
-        autoconnect?: any,
-    }): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/admin/description',
-            query: {
-                'autoconnect': autoconnect,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },
@@ -751,17 +724,17 @@ export class DefaultService {
      * @throws ApiError
      */
     public static workspaceConfigGet({
-        courseEventId,
+        activityId,
         autoconnect,
     }: {
-        courseEventId: string,
+        activityId: string,
         autoconnect?: any,
     }): CancelablePromise<WorkspaceConfig> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/admin/workspace/config',
             query: {
-                'course_event_id': courseEventId,
+                'activity_id': activityId,
                 'autoconnect': autoconnect,
             },
             errors: {
@@ -801,9 +774,9 @@ export class DefaultService {
         });
     }
     /**
-     * Add Course Event Block
+     * Add Activity Block
      * Hide an activity from one role in its course, or from one user; or
-     * lift such a block. Hiding is from the list `/course-event/all` gives.
+     * lift such a block. Hiding is from the list `/activity/all` gives.
      * 422 for a role block that names no course role.
      *
      * Nothing makes a block unique: adding one twice stores two, and lifting
@@ -811,16 +784,16 @@ export class DefaultService {
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static courseEventBlockAdd({
+    public static activityBlockAdd({
         requestBody,
         autoconnect,
     }: {
-        requestBody: routes__admin__course_event__CourseEventBlock__Request,
+        requestBody: routes__admin__activity__ActivityBlock__Request,
         autoconnect?: any,
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/admin/course_event/block',
+            url: '/admin/activity/block',
             query: {
                 'autoconnect': autoconnect,
             },
@@ -832,24 +805,24 @@ export class DefaultService {
         });
     }
     /**
-     * Get Course Event Details To Update
-     * An activity's name, description, peer-to-peer setting and release,
-     * to edit. 404 if there is no such activity.
-     * @returns CourseEventDetails Successful Response
+     * Get Activity Details To Update
+     * An activity's name, peer-to-peer setting and release, to edit. 404 if
+     * there is no such activity.
+     * @returns ActivityDetails Successful Response
      * @throws ApiError
      */
-    public static courseEventUpdateGet({
-        courseEventIdStr,
+    public static activityUpdateGet({
+        activityIdStr,
         autoconnect,
     }: {
-        courseEventIdStr: string,
+        activityIdStr: string,
         autoconnect?: any,
-    }): CancelablePromise<CourseEventDetails> {
+    }): CancelablePromise<ActivityDetails> {
         return __request(OpenAPI, {
             method: 'GET',
-            url: '/admin/course_event/update',
+            url: '/admin/activity/update',
             query: {
-                'course_event_id_str': courseEventIdStr,
+                'activity_id_str': activityIdStr,
                 'autoconnect': autoconnect,
             },
             errors: {
@@ -858,23 +831,23 @@ export class DefaultService {
         });
     }
     /**
-     * Update Course Event
-     * Replace an activity's name, description, peer-to-peer setting and
-     * release, and answer them as stored. Its slug stays. 404 if there is no
-     * such activity; 422 for a release that can't be read.
-     * @returns CourseEventDetails Successful Response
+     * Update Activity
+     * Replace an activity's name, peer-to-peer setting and release, and
+     * answer them as stored. Its slug stays. 404 if there is no such activity;
+     * 422 for a release that can't be read.
+     * @returns ActivityDetails Successful Response
      * @throws ApiError
      */
-    public static courseEventUpdate({
+    public static activityUpdate({
         requestBody,
         autoconnect,
     }: {
-        requestBody: routes__admin__course_event__UpdateCourseEvent__Request,
+        requestBody: routes__admin__activity__UpdateActivity__Request,
         autoconnect?: any,
-    }): CancelablePromise<CourseEventDetails> {
+    }): CancelablePromise<ActivityDetails> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/admin/course_event/update',
+            url: '/admin/activity/update',
             query: {
                 'autoconnect': autoconnect,
             },
@@ -886,23 +859,23 @@ export class DefaultService {
         });
     }
     /**
-     * Set Course Event Release
+     * Set Activity Release
      * Set when an activity opens to students, and nothing else about it,
      * and answer it as stored. 404 if there is no such activity; 422 for a
      * release that can't be read.
      * @returns Release Successful Response
      * @throws ApiError
      */
-    public static courseEventReleaseSet({
+    public static activityReleaseSet({
         requestBody,
         autoconnect,
     }: {
-        requestBody: routes__admin__course_event__SetRelease__Request,
+        requestBody: routes__admin__activity__SetRelease__Request,
         autoconnect?: any,
     }): CancelablePromise<Release> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/admin/course_event/release',
+            url: '/admin/activity/release',
             query: {
                 'autoconnect': autoconnect,
             },
@@ -945,7 +918,7 @@ export class DefaultService {
         });
     }
     /**
-     * Batch Course Event Block
+     * Batch Activity Block
      * Block, or unblock, the users with these emails from an activity.
      *
      * Best effort, one user at a time: a failure for one is printed and the
@@ -954,16 +927,16 @@ export class DefaultService {
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static courseEventBlockBatch({
+    public static activityBlockBatch({
         requestBody,
         autoconnect,
     }: {
-        requestBody: routes__admin__course_event__BatchCourseEventBlock__Request,
+        requestBody: routes__admin__activity__BatchActivityBlock__Request,
         autoconnect?: any,
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/admin/course_event/block/batch',
+            url: '/admin/activity/block/batch',
             query: {
                 'autoconnect': autoconnect,
             },
@@ -975,23 +948,23 @@ export class DefaultService {
         });
     }
     /**
-     * Get Course Event Slug
+     * Get Activity Slug
      * An activity's slug, or null if it has none.
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static courseEventSlugGet({
-        courseEventId,
+    public static activitySlugGet({
+        activityId,
         autoconnect,
     }: {
-        courseEventId: string,
+        activityId: string,
         autoconnect?: any,
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: 'GET',
-            url: '/admin/course_event/slug',
+            url: '/admin/activity/slug',
             query: {
-                'course_event_id': courseEventId,
+                'activity_id': activityId,
                 'autoconnect': autoconnect,
             },
             errors: {
@@ -1000,27 +973,27 @@ export class DefaultService {
         });
     }
     /**
-     * Set Course Event Slug
+     * Set Activity Slug
      * Give an activity this slug, replacing any it had. Links made with the
      * old slug stop working. 400 if any activity already has it, this one
      * included. Answers `{"status": "ok"}`.
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static courseEventSlugSet({
-        courseEventId,
+    public static activitySlugSet({
+        activityId,
         slug,
         autoconnect,
     }: {
-        courseEventId: string,
+        activityId: string,
         slug: string,
         autoconnect?: any,
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/admin/course_event/slug',
+            url: '/admin/activity/slug',
             query: {
-                'course_event_id': courseEventId,
+                'activity_id': activityId,
                 'slug': slug,
                 'autoconnect': autoconnect,
             },
@@ -1190,17 +1163,17 @@ export class DefaultService {
      * @throws ApiError
      */
     public static getAdminFsStarter({
-        courseEventId,
+        activityId,
         autoconnect,
     }: {
-        courseEventId: string,
+        activityId: string,
         autoconnect?: any,
     }): CancelablePromise<Record<string, routes__admin__file_system__SetStarterFiles__Entry>> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/admin/fs/starter_files',
             query: {
-                'course_event_id': courseEventId,
+                'activity_id': activityId,
                 'autoconnect': autoconnect,
             },
             errors: {
@@ -1429,52 +1402,24 @@ export class DefaultService {
         });
     }
     /**
-     * Get Course Events For User
+     * Get Activities For User
      * The courses this user is enrolled in, each with its activities as they
      * see them there, in the order they are released: a block on them or on
      * their role in that course hides one, and they wait for its release
      * unless they administer that course (`routes/roles.py`). What the
      * workspace page lists for somebody who arrives without an activity.
-     * @returns routes__course_event__GetAllCourseEvents__Response Successful Response
+     * @returns routes__activity__GetAllActivities__Response Successful Response
      * @throws ApiError
      */
-    public static courseEventsAll({
+    public static activitiesAll({
         autoconnect,
     }: {
         autoconnect?: any,
-    }): CancelablePromise<routes__course_event__GetAllCourseEvents__Response> {
+    }): CancelablePromise<routes__activity__GetAllActivities__Response> {
         return __request(OpenAPI, {
             method: 'GET',
-            url: '/course-event/all',
+            url: '/activity/all',
             query: {
-                'autoconnect': autoconnect,
-            },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Get Course Event Description
-     * An activity's description, by its encoded id, for the admin panels.
-     *
-     * 403 unless the caller administers its course (`roles.require_event`); a
-     * student reads it in `/workspace/default`'s answer. 404 if there is none.
-     * @returns string Successful Response
-     * @throws ApiError
-     */
-    public static courseEventDescriptionGet({
-        courseEventId,
-        autoconnect,
-    }: {
-        courseEventId: string,
-        autoconnect?: any,
-    }): CancelablePromise<string> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/course-event/description',
-            query: {
-                'course_event_id': courseEventId,
                 'autoconnect': autoconnect,
             },
             errors: {
@@ -1765,8 +1710,8 @@ export class DefaultService {
         });
     }
     /**
-     * Get Course Event Default
-     * This user's workspace for a course event, making one if they have none.
+     * Get Activity Default
+     * This user's workspace for an activity, making one if they have none.
      *
      * 403 unless they may open the activity (`roles.require_may_open`), even
      * when they already have a workspace there: a block or a later date holds
@@ -1793,23 +1738,23 @@ export class DefaultService {
      * unknown name is refused (422), and so is a model other than the
      * activity's for somebody who may not choose one (403): see
      * `routes/tutor_settings.py`.
-     * @returns routes__workspace__endpoints__DefaultWorkspaceForCourseEvent__Response Successful Response
+     * @returns routes__workspace__endpoints__DefaultWorkspaceForActivity__Response Successful Response
      * @throws ApiError
      */
-    public static courseEventDefaultGet({
-        slugOrCourseEventId,
+    public static activityDefaultGet({
+        slugOrActivityId,
         model,
         autoconnect,
     }: {
-        slugOrCourseEventId: string,
+        slugOrActivityId: string,
         model?: (string | null),
         autoconnect?: any,
-    }): CancelablePromise<routes__workspace__endpoints__DefaultWorkspaceForCourseEvent__Response> {
+    }): CancelablePromise<routes__workspace__endpoints__DefaultWorkspaceForActivity__Response> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/workspace/default',
             query: {
-                'slug_or_course_event_id': slugOrCourseEventId,
+                'slug_or_activity_id': slugOrActivityId,
                 'model': model,
                 'autoconnect': autoconnect,
             },
@@ -1819,7 +1764,7 @@ export class DefaultService {
         });
     }
     /**
-     * Get Course Event Default For Owner
+     * Get Activity Default For Owner
      * `owner`'s workspace in an activity, joined if the caller is not in it yet.
      *
      * `owner` is an encoded user id; when it is the caller's own, this is
@@ -1838,30 +1783,29 @@ export class DefaultService {
      * `require_may_open`: a workspace whose owner may not open it opens for
      * nobody.
      *
-     * SOMEBODY LET IN BY A GUEST LINK is not told the owner's email, nor the
-     * activity's description, which may say more than a visitor should read:
-     * both come back empty. Their tutor is still told the activity's
-     * instructions, by the server (`llms/tutor/briefing.py`).
-     * @returns routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response Successful Response
+     * SOMEBODY LET IN BY A GUEST LINK is not told the owner's email: it comes
+     * back empty. Their tutor is still told the activity's instructions, by the
+     * server (`llms/tutor/briefing.py`).
+     * @returns routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response Successful Response
      * @throws ApiError
      */
-    public static courseEventDefaultGetOwner({
+    public static activityDefaultGetOwner({
         owner,
-        slugOrCourseEventId,
+        slugOrActivityId,
         model,
         autoconnect,
     }: {
         owner: string,
-        slugOrCourseEventId: string,
+        slugOrActivityId: string,
         model?: (string | null),
         autoconnect?: any,
-    }): CancelablePromise<routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response> {
+    }): CancelablePromise<routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/workspace/default/owner',
             query: {
                 'owner': owner,
-                'slug_or_course_event_id': slugOrCourseEventId,
+                'slug_or_activity_id': slugOrActivityId,
                 'model': model,
                 'autoconnect': autoconnect,
             },

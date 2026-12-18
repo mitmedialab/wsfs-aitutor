@@ -49,14 +49,14 @@
   let {
     /** This workspace, spelled the way the endpoints expect it. */
     workspaceId,
-    /** The course event in the URL, which is half of the link. */
+    /** The activity in the URL, which is half of the link. */
     activity,
     /** The owner's encoded id, which is the other half. */
     user,
     /** Whether it is currently read-only for everyone but the owner. */
     readonly = false,
     /**
-     * Whether this course event lets students open each other's workspaces.
+     * Whether this activity lets students open each other's workspaces.
      *
      * The link is the same either way -- what changes is who it opens for.
      * With this off, a classmate following it is turned away, and the only

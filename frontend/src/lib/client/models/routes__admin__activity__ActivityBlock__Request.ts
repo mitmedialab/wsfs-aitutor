@@ -2,8 +2,8 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-export type routes__admin__course_event__CourseEventBlock__Request = {
-    course_event_id: string;
+export type routes__admin__activity__ActivityBlock__Request = {
+    activity_id: string;
     type: 'role' | 'user';
     value: string;
     action: 'add' | 'remove';

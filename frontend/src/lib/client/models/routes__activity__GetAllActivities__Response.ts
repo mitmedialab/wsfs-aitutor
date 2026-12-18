@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { EnrolledCourse } from './EnrolledCourse';
-export type routes__course_event__GetAllCourseEvents__Response = {
+export type routes__activity__GetAllActivities__Response = {
     courses: Array<EnrolledCourse>;
 };
 

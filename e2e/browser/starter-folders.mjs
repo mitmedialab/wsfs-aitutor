@@ -77,10 +77,9 @@ try {
   const course = courses.body?.courses?.find(((one) => one.name === "Intro to Programming"));
   check("the seeded course is there", course !== undefined, JSON.stringify(courses).slice(0, 120));
 
-  const made = await api(admin, "POST", "/admin/course_event/create", {
+  const made = await api(admin, "POST", "/admin/activity/create", {
     course_id: course.id,
     name: `Starter folders ${stamp}`,
-    description: "",
     chat_endpoint: "",
     release_local: new Date(Date.now() - 60_000).toISOString().slice(0, 16),
     time_zone: "UTC",
@@ -88,7 +87,7 @@ try {
   check("a new activity", made.status === 200 && made.body?.slug, JSON.stringify(made));
 
   const placed = await api(admin, "POST", "/admin/fs/starter_files", {
-    course_event_id: made.body.id,
+    activity_id: made.body.id,
     starter_files: {
       "notes.md": { content: "# Notes\n" },
       "week1/hello.py": { content: 'print("hello from week 1")\n' },
@@ -124,7 +123,7 @@ try {
 
   // The student deletes the top-level starter file, through the same route
   // the page's own delete goes through, with the tokens the server issued.
-  const opened = await api(student, "GET", `/workspace/default?slug_or_course_event_id=${made.body.slug}`);
+  const opened = await api(student, "GET", `/workspace/default?slug_or_activity_id=${made.body.slug}`);
   const workspace = opened.body?.raw_workspace_id;
   const initial = await api(student, "POST", `/wsfs/workspaces/${workspace}/initialize`, { outbox: [] });
   const notes = initial.body?.entries?.find((entry) => entry.name === "notes.md" && !entry.parent && !entry.deleted);
@@ -149,7 +148,7 @@ try {
 
   // The admin adds a starter file to an activity whose workspace already exists.
   const added = await api(admin, "POST", "/admin/fs/starter_files", {
-    course_event_id: made.body.id,
+    activity_id: made.body.id,
     starter_files: {
       "notes.md": { content: "# Notes\n" },
       "week1/hello.py": { content: 'print("hello from week 1")\n' },

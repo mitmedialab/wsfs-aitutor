@@ -2,7 +2,7 @@
   @component
   Picks one of a course's events, by name (`GET /admin/for_course`). Shows
   nothing until `courseID` is set, and asks again whenever it changes. Its
-  accessible name is "Course event".
+  accessible name is "Activity".
 -->
 <script lang="ts">
   import { request } from "$lib/api";
@@ -12,14 +12,14 @@
     /** The course whose events are offered; "" offers none. */
     courseID: string;
     /** The encoded id of the event chosen; bindable. */
-    courseEventID: string;
+    activityID: string;
   }
 
-  let { courseID, courseEventID = $bindable() }: Props = $props();
+  let { courseID, activityID = $bindable() }: Props = $props();
 
   let promise = $derived(
     courseID
-      ? request("courseEventsForCourse", "query", {
+      ? request("activitiesForCourse", "query", {
           courseIdStr: courseID,
         })
       : undefined
@@ -29,9 +29,9 @@
 {#if promise}
   {#await promise then events}
     <SearchSelect
-      bind:value={courseEventID}
-      placeholder="Search course events"
-      label="Course event"
+      bind:value={activityID}
+      placeholder="Search activities"
+      label="Activity"
       options={events.map((event) => ({ value: event.id, label: event.name }))}
     />
   {/await}

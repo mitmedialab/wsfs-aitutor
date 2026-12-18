@@ -47,7 +47,7 @@ declare namespace offered {
       typeof offered,
       [
         [
-          "CourseEventSetup",
+          "ActivitySetup",
           "BatchCreateEnrollUsers",
           "CreateCourse",
           "CreateUser",
@@ -60,6 +60,6 @@ declare namespace offered {
       ]
     >,
     "=",
-    ["CourseEventSetup", "GetCourses", "StarterFiles"]
+    ["ActivitySetup", "GetCourses", "StarterFiles"]
   >;
 }

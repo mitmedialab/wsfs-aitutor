@@ -71,7 +71,7 @@
 
   const linkTo = (workspace: Subscribed) =>
     workspaceUrl({
-      activity: workspace.course_event_slug,
+      activity: workspace.activity_slug,
       user: workspace.is_owner ? undefined : workspace.owner_encoded_id,
     });
 
@@ -179,17 +179,17 @@
               </p>
               <!-- Slug AND position. The slug looks like it should be enough
                    and is not: a user could once make more than one workspace
-                   under the same course event, so it repeats and Svelte
+                   under the same activity, so it repeats and Svelte
                    refuses a duplicate key. The index separates two rows that
                    are otherwise identical. -->
-              {#each owner.events as workspace, at (`${workspace.course_event_slug}/${at}`)}
+              {#each owner.events as workspace, at (`${workspace.activity_slug}/${at}`)}
                 <button
                   type="button"
                   class="hover:bg-muted focus-visible:bg-muted flex w-full items-center gap-2 py-1 pr-3 pl-8 text-left outline-none"
                   onclick={() => go(workspace)}
                 >
                   <span class="min-w-0 flex-1 truncate text-sm">
-                    {workspace.course_event_slug}
+                    {workspace.activity_slug}
                   </span>
                 </button>
               {/each}
@@ -275,7 +275,7 @@
 {/snippet}
 
 <!--
-  Two workspaces under one course event both draw: the shape the old design
+  Two workspaces under one activity both draw: the shape the old design
   left behind, which keyed on owner-and-event alone collides, and Svelte
   throws on the duplicate rather than drawing the second.
 -->

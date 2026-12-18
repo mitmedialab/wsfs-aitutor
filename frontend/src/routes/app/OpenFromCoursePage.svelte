@@ -2,7 +2,7 @@
   @component
   What somebody sees when they reach the workspace without naming an
   activity: every course they are enrolled in, each with the activities they
-  may open, as `GET /course-event/all` lists them.
+  may open, as `GET /activity/all` lists them.
 
   A WORKSPACE IS ALWAYS ABOUT SOMETHING. Each one is opened for one piece of
   coursework, which decides its starter files, its problem text and the
@@ -78,7 +78,7 @@
     signOut?: () => Promise<boolean>;
   } = $props();
 
-  const listing = request("courseEventsAll").then(({ courses }) => courses);
+  const listing = request("activitiesAll").then(({ courses }) => courses);
   let refused = $state(false);
 </script>
 
