@@ -1,0 +1,522 @@
+<!--
+  @component
+  A file the app acts on, open as a form: its JSON Schema drawn by
+  suede.schemer, over the file's shared JSON text (`model.svelte.ts`), with
+  where the file stands at the top -- in effect, or not yet and why -- and
+  each problem the server found at its field (`problems.ts`). Mounted by
+  `FileView.svelte` for a file at a workspace's root that the workspace's
+  watched list names with a schema (`watched.svelte.ts`); the file's text
+  can be shown beside it, as any structured editor's can.
+
+  ```svelte
+  <SettingsView entry={id} path="settings.json" {text} watched={watchedFiles(workspace)} />
+  ```
+-->
+<script lang="ts">
+  import { onDestroy, onMount, untrack } from "svelte";
+  import { Schema, root, themes } from "../../../../suede.schemer";
+  import type { RenderNode } from "../../../../suede.schemer/types";
+  import type { Problem } from "../../client";
+  import type { EditorProps } from "../../documents/views";
+  import { JsonDocument, PLAIN_FORMAT } from "../../json/document";
+  import type { Json } from "../../json/parse";
+  import { DocumentModel } from "./model.svelte";
+  import { pathOf } from "./pointers";
+  import { blocks, placeProblems, standingOf, standingWords } from "./problems";
+  import type { WatchedFiles } from "./watched.svelte";
+  import type Self from "./SettingsView.svelte";
+  import type { Test, Widen } from "../../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type * as harness from "./SettingsView.harness";
+
+  let {
+    path,
+    text,
+    readonly = false,
+    wrote,
+    reveal,
+    watched,
+  }: EditorProps & {
+    /** Where the workspace's watched files stand, this one among them. */
+    watched: WatchedFiles;
+  } = $props();
+
+  /** Settled here, as every structured editor's document is; every string is text. */
+  const doc = new JsonDocument<Json | undefined>(untrack(() => text), PLAIN_FORMAT, {
+    readonly: untrack(() => readonly),
+    wrote: () => wrote?.(),
+  });
+
+  /** What the text says now: nothing yet, a problem reading it, or something other than an object. */
+  const read = () => {
+    const blank = doc.text.toString().trim() === "";
+    const problems = blank ? [] : doc.problems;
+    const value = doc.value;
+    const shape = value === undefined || (value !== null && typeof value === "object" && !Array.isArray(value)) ? "object" : "other";
+    return { blank, problems, shape, read: value !== undefined };
+  };
+  let reading = $state(read());
+  const unwatch = doc.structured.subscribe(() => (reading = read()));
+
+  /** The form changes the file only while its text reads as an object (or is empty), and only for somebody who may write it. */
+  const editable = $derived(!readonly && reading.problems.length === 0 && reading.shape === "object");
+  const model = $derived(new DocumentModel(doc, editable ? "edit" : "view"));
+  const unsubscribe = doc.subscribe(() => model.mirror());
+
+  /**
+   * ANY CHANGE TO THE TEXT, whoever made it, is a version on its way to the
+   * server, and the server checks it once it lands: follow it, so the form
+   * says what came of it.
+   */
+  const changed = () => watched.wrote(path);
+  untrack(() => text).observe(changed);
+
+  onMount(() => watched.follow());
+  onDestroy(() => {
+    untrack(() => text).unobserve(changed);
+    unsubscribe();
+    unwatch();
+    doc.destroy();
+  });
+
+  const status = $derived(watched.at(path));
+  const standing = $derived(status ? standingOf(status) : undefined);
+
+  /**
+   * The schema and the problems by what they say, not by which fetch they
+   * came in: the list is fetched again and again while a check is on its way,
+   * and the same schema must not draw the form afresh each time.
+   */
+  const schemaText = $derived(JSON.stringify(status?.schema ?? null));
+  const problemsText = $derived(JSON.stringify(status?.problems ?? []));
+  const problems: Problem[] = $derived(JSON.parse(problemsText));
+
+  let tree = $state.raw<RenderNode>();
+  let undrawable = $state<string>();
+  $effect(() => {
+    const schema = JSON.parse(schemaText);
+    if (!schema) return;
+    let current = true;
+    root(schema).then(
+      (drawn) => {
+        if (!current) return;
+        tree = drawn;
+        undrawable = undefined;
+      },
+      (error: unknown) => {
+        if (current) undrawable = error instanceof Error ? error.message : String(error);
+      },
+    );
+    return () => (current = false);
+  });
+
+  /**
+   * EACH PROBLEM AT ITS FIELD, put there once the form is drawn, and again
+   * whenever it is drawn differently: a field comes and goes with the data
+   * (an optional one opted out, an item removed). The ones with no field on
+   * the form go to the top, with the problems about the whole file.
+   */
+  let unplaced = $state.raw<Problem[]>([]);
+  /** The problems are a version's before the one the file holds: a check is on its way. */
+  const stale = $derived(standing?.kind === "checking" || standing?.kind === "unsaved");
+  $effect(() => {
+    if (!tree || model.container === undefined) {
+      unplaced = problems;
+      return;
+    }
+    void JSON.stringify(model.data);
+    const placed = placeProblems((at) => model.element({ path: at }), problems, { stale });
+    unplaced = placed.unplaced;
+    return placed.undo;
+  });
+
+  /** Where the text does not read, to show it there. */
+  const firstProblem = $derived(reading.problems[0]);
+</script>
+
+<div class="settings" data-region="settings">
+  {#if standing || unplaced.length > 0}
+    <header data-region="settings-standing" data-standing={standing?.kind}>
+      {#if standing}
+        <p class="standing" data-region="settings-standing-words">{standingWords(standing)}</p>
+      {/if}
+      {#each unplaced as problem}
+        <p class="problem" data-region="settings-problem" data-blocks={String(blocks(problem))} data-stale={stale || undefined}>
+          {#if !blocks(problem)}Note:{/if}
+          {#if problem.where !== ""}<code>{pathOf(problem.where)}</code>:{/if}
+          {problem.what}
+        </p>
+      {/each}
+    </header>
+  {/if}
+
+  {#if firstProblem}
+    <p class="text-problem" data-region="settings-broken">
+      The file's text has a problem on line {firstProblem.line}: {firstProblem.message}.
+      {#if reading.read}
+        This is the file as it last read cleanly; fix the text to change it here.
+      {/if}
+      {#if reveal}
+        <button type="button" data-region="settings-show-text" onclick={() => reveal(firstProblem.offset)}>
+          Show the text
+        </button>
+      {/if}
+    </p>
+  {:else if reading.shape === "other"}
+    <p class="text-problem" data-region="settings-broken">
+      The file holds JSON that isn't an object, so there are no settings here to show.
+      {#if reveal}
+        <button type="button" data-region="settings-show-text" onclick={() => reveal(0)}>Show the text</button>
+      {/if}
+    </p>
+  {/if}
+
+  {#if undrawable}
+    <p class="text-problem" data-region="settings-undrawable">
+      This file's schema can't be drawn as a form ({undrawable}). Its text can still be edited.
+    </p>
+  {:else if !tree}
+    <p class="waiting">Drawing the form…</p>
+  {:else if reading.read || reading.blank}
+    <div class="form" data-region="settings-form">
+      {#key model}
+        <Schema root={tree} {model} theme={themes.minimal} />
+      {/key}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .settings {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    overflow: auto;
+    padding: 16px clamp(16px, 4vw, 40px) 48px;
+    color: var(--foreground);
+    background: var(--background);
+
+    /* suede.schemer's `minimal` theme, in the app's colors: they follow the
+       app's light and dark, rather than the system's. */
+    --schemer-font: var(--font-sans);
+    --schemer-font-size: 14px;
+    --schemer-text: var(--foreground);
+    --schemer-muted: var(--muted-foreground);
+    --schemer-background: var(--background);
+    --schemer-surface: var(--background);
+    --schemer-border: var(--input);
+    --schemer-accent: var(--primary);
+    --schemer-accent-contrast: var(--primary-foreground);
+    --schemer-danger: var(--destructive);
+    --schemer-radius: calc(var(--radius) * 0.8);
+    --schemer-spacing: 12px;
+  }
+  /* The theme asks the system whether it is dark; the app says so itself. */
+  .form :global(.minimal) {
+    color-scheme: light;
+    padding: 0;
+    max-width: 44rem;
+  }
+  :global(.dark) .form :global(.minimal) {
+    color-scheme: dark;
+  }
+
+  header {
+    max-width: 44rem;
+    margin-bottom: 16px;
+  }
+  .standing {
+    font-size: 13px;
+    color: var(--muted-foreground);
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 8px;
+  }
+  [data-standing="in-effect"] .standing {
+    color: var(--foreground);
+  }
+  [data-standing="refused"] .standing {
+    color: var(--destructive);
+  }
+
+  .problem,
+  .text-problem,
+  .settings :global(.settings-problem) {
+    font-size: 13px;
+    line-height: 1.45;
+    border-radius: calc(var(--radius) * 0.6);
+    padding: 6px 10px;
+    margin: 6px 0 0;
+    color: var(--destructive);
+    background: color-mix(in oklab, var(--destructive) 10%, transparent);
+    border: 1px solid color-mix(in oklab, var(--destructive) 30%, transparent);
+  }
+  .text-problem {
+    max-width: 44rem;
+    margin-bottom: 16px;
+  }
+  /* A note: the version took effect all the same. */
+  .problem[data-blocks="false"],
+  .settings :global(.settings-problem[data-blocks="false"]) {
+    color: var(--muted-foreground);
+    background: var(--muted);
+    border-color: var(--border);
+  }
+  /* About a version before the one the file holds now: a check is on its way. */
+  .problem[data-stale],
+  .settings :global(.settings-problem[data-stale]) {
+    opacity: 0.6;
+  }
+  .settings :global([data-problem="blocks"] > .field :is(input, select)) {
+    border-color: var(--destructive);
+  }
+  code {
+    font-family: ui-monospace, monospace;
+    font-size: 12px;
+  }
+  button {
+    margin-left: 4px;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .waiting {
+    font-size: 13px;
+    color: var(--muted-foreground);
+  }
+</style>
+
+<!-- The form draws the file's values, and says the version it holds is in effect. -->
+{#snippet drawsTheFileValues(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
+  {@const watched = h.watchedWith([h.stateOf()])}
+  <div bind:this={pocket.root}>
+    <SettingsView entry="entry-1" path="settings.json" text={h.textOf()} watched={watched.watched} />
+  </div>
+  {test(async ({ expect, waitFor }) => {
+    await waitFor(() => expect(h.inputAt(pocket.root, "title")).not.toBe(null));
+    expect(h.inputAt(pocket.root, "title")?.value).toBe("Loops, part 2");
+    expect(h.inputAt(pocket.root, "slug")?.value).toBe("loops-2");
+    expect(h.inputAt(pocket.root, "tags.0")?.value).toBe("loops");
+    expect(h.inputAt(pocket.root, "tags.1")?.value).toBe("practice");
+    expect(h.inputAt(pocket.root, "tutor.mode")?.value).toBe("hints");
+    await waitFor(() => expect(h.standingIn(pocket.root)).toBe(`In effect: the version of ${h.when(h.SINCE)}.`));
+    expect(h.topProblems(pocket.root)).toEqual([]);
+  })}
+{/snippet}
+
+<!--
+  An edit in the form is an edit to the file's text, and only where that
+  field is: typing goes in as typing, a choice replaces one value, and the
+  array's button adds an item.
+-->
+{#snippet anEditChangesTheText(
+  SettingsView: typeof Self,
+  pocket: { root: HTMLElement; wrote: Widen<0> },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const watched = h.watchedWith([h.stateOf()])}
+  {@const text = h.textOf()}
+  <div bind:this={pocket.root}>
+    <SettingsView
+      entry="entry-1"
+      path="settings.json"
+      {text}
+      watched={watched.watched}
+      wrote={() => (pocket.wrote += 1)}
+    />
+  </div>
+  {test(async ({ expect, waitFor, user }) => {
+    await waitFor(() => expect(h.inputAt(pocket.root, "title")).not.toBe(null));
+    const before = text.toString();
+
+    await user.type(h.inputAt(pocket.root, "title")!, " (review)");
+    expect(h.valueIn(text).title).toBe("Loops, part 2 (review)");
+    // Only the title's line changed.
+    expect(text.toString()).toBe(before.replace('"Loops, part 2"', '"Loops, part 2 (review)"'));
+
+    await user.selectOptions(h.inputAt(pocket.root, "tutor.mode")!, "socratic");
+    expect(h.valueIn(text).tutor).toEqual({ mode: "socratic" });
+
+    await user.click(h.fieldAt(pocket.root, "tags")!.querySelector('[data-action="push"]')!);
+    await waitFor(() => expect(h.inputAt(pocket.root, "tags.2")).not.toBe(null));
+    await user.type(h.inputAt(pocket.root, "tags.2")!, "while");
+    expect(h.valueIn(text).tags).toEqual(["loops", "practice", "while"]);
+
+    expect(h.valueIn(text)).toEqual({ ...h.SETTINGS, title: "Loops, part 2 (review)", tags: ["loops", "practice", "while"], tutor: { mode: "socratic" } });
+    expect(pocket.wrote).toBeGreaterThan(0);
+  })}
+{/snippet}
+
+<!-- Somebody else's change to the text is what the form shows. -->
+{#snippet anotherEditShowsInTheForm(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
+  {@const watched = h.watchedWith([h.stateOf()])}
+  {@const text = h.textOf()}
+  <div bind:this={pocket.root}>
+    <SettingsView entry="entry-1" path="settings.json" {text} watched={watched.watched} />
+  </div>
+  {test(async ({ expect, waitFor }) => {
+    await waitFor(() => expect(h.inputAt(pocket.root, "slug")).not.toBe(null));
+    const at = text.toString().indexOf("loops-2");
+    text.insert(at + "loops".length, "-and-lists");
+    await waitFor(() => expect(h.inputAt(pocket.root, "slug")?.value).toBe("loops-and-lists-2"));
+  })}
+{/snippet}
+
+<!-- A new, empty file becomes an object at the first change. -->
+{#snippet anEmptyFileBeginsAtTheFirstChange(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
+  {@const watched = h.watchedWith([h.stateOf({ current: null, looked_at: null, in_effect: null, in_effect_since: null })])}
+  {@const text = h.textOf("")}
+  <div bind:this={pocket.root}>
+    <SettingsView entry="entry-1" path="settings.json" {text} watched={watched.watched} />
+  </div>
+  {test(async ({ expect, waitFor, user }) => {
+    await waitFor(() => expect(h.inputAt(pocket.root, "title")).not.toBe(null));
+    expect(text.toString()).toBe("");
+    await user.type(h.inputAt(pocket.root, "title")!, "Recursion");
+    expect(h.valueIn(text)).toEqual({ title: "Recursion" });
+    await waitFor(() => expect(h.standingIn(pocket.root)).toContain("Not in effect yet: it hasn't been saved."));
+  })}
+{/snippet}
+
+<!--
+  A version that was refused: not in effect, the one before it is, and each
+  problem is at its field; one about the whole file, or a part the form does
+  not draw, is at the top.
+-->
+{#snippet problemsAtTheirFields(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
+  {@const watched = h.watchedWith([
+    h.refused([
+      { where: "/slug", what: "A slug is lowercase letters, digits and dashes.", blocks: true },
+      { where: "/tags/1", what: "No such tag in this course.", blocks: true },
+      { where: "", what: "Another activity already has this slug.", blocks: true },
+      { where: "/starter_files/0", what: "No such starter file.", blocks: true },
+    ]),
+  ])}
+  <div bind:this={pocket.root}>
+    <SettingsView entry="entry-1" path="settings.json" text={h.textOf()} watched={watched.watched} />
+  </div>
+  {test(async ({ expect, waitFor }) => {
+    await waitFor(() => expect(h.messagesAt(pocket.root, "slug")).toHaveLength(1));
+    expect(h.messagesAt(pocket.root, "slug")).toEqual([{ text: "A slug is lowercase letters, digits and dashes.", blocks: "true" }]);
+    expect(h.messagesAt(pocket.root, "tags.1")).toEqual([{ text: "No such tag in this course.", blocks: "true" }]);
+    expect(h.messagesAt(pocket.root, "title")).toEqual([]);
+    expect(h.fieldAt(pocket.root, "slug")?.dataset.problem).toBe("blocks");
+    expect(h.topProblems(pocket.root)).toEqual([
+      { text: "Another activity already has this slug.", blocks: "true" },
+      { text: "starter_files.0: No such starter file.", blocks: "true" },
+    ]);
+    expect(h.standingIn(pocket.root)).toBe(
+      `Not in effect yet: what is marked below has to be fixed first. The version of ${h.when(h.SINCE)} is in effect until then.`,
+    );
+  })}
+{/snippet}
+
+<!-- Notes don't keep a version from taking effect: it is in effect, and each note is said as one. -->
+{#snippet notesAreNotes(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
+  {@const watched = h.watchedWith([
+    h.stateOf({
+      problems: [
+        { where: "/tags", what: "No starter file has these tags yet.", blocks: false },
+        { where: "", what: "TUTOR.md isn't there yet; it is skipped until it is.", blocks: false },
+      ],
+    }),
+  ])}
+  <div bind:this={pocket.root}>
+    <SettingsView entry="entry-1" path="settings.json" text={h.textOf()} watched={watched.watched} />
+  </div>
+  {test(async ({ expect, waitFor }) => {
+    await waitFor(() => expect(h.messagesAt(pocket.root, "tags")).toHaveLength(1));
+    expect(h.messagesAt(pocket.root, "tags")).toEqual([{ text: "Note: No starter file has these tags yet.", blocks: "false" }]);
+    expect(h.fieldAt(pocket.root, "tags")?.dataset.problem).toBe("note");
+    expect(h.topProblems(pocket.root)).toEqual([
+      { text: "Note: TUTOR.md isn't there yet; it is skipped until it is.", blocks: "false" },
+    ]);
+    expect(h.standingIn(pocket.root)).toContain(`In effect: the version of ${h.when(h.SINCE)}.`);
+  })}
+{/snippet}
+
+<!-- Read-only for this person: the values are shown, and nothing changes them. -->
+{#snippet readOnlyChangesNothing(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
+  {@const watched = h.watchedWith([h.stateOf()])}
+  {@const text = h.textOf()}
+  <div bind:this={pocket.root}>
+    <SettingsView entry="entry-1" path="settings.json" {text} readonly watched={watched.watched} />
+  </div>
+  {test(async ({ expect, waitFor, user }) => {
+    await waitFor(() => expect(h.inputAt(pocket.root, "title")).not.toBe(null));
+    const before = text.toString();
+    expect(h.inputAt(pocket.root, "title")?.value).toBe("Loops, part 2");
+    expect(h.inputAt(pocket.root, "title")?.disabled).toBe(true);
+    expect(h.inputAt(pocket.root, "tutor.mode")?.disabled).toBe(true);
+    expect(pocket.root.querySelector('[data-action="push"]')).toBe(null);
+    expect(pocket.root.querySelector('[data-action="splice"]')).toBe(null);
+    await user.type(h.inputAt(pocket.root, "title")!, "!");
+    expect(text.toString()).toBe(before);
+  })}
+{/snippet}
+
+<!--
+  Text that doesn't read as JSON: the form says where, offers the text, and
+  shows the file as it last read cleanly without changing it; fixed, it can
+  change it again.
+-->
+{#snippet brokenTextIsSaid(
+  SettingsView: typeof Self,
+  pocket: { root: HTMLElement; revealed: Widen<-1> },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const watched = h.watchedWith([h.stateOf()])}
+  {@const text = h.textOf()}
+  <div bind:this={pocket.root}>
+    <SettingsView
+      entry="entry-1"
+      path="settings.json"
+      {text}
+      watched={watched.watched}
+      reveal={(offset) => (pocket.revealed = offset)}
+    />
+  </div>
+  {test(async ({ expect, waitFor, user, capture }) => {
+    await waitFor(() => expect(h.inputAt(pocket.root, "title")?.disabled).toBe(false));
+    // The comma after the title's value.
+    const comma = text.toString().indexOf('",') + 1;
+    text.delete(comma, 1);
+
+    await waitFor(() => expect(pocket.root.querySelector('[data-region="settings-broken"]')).not.toBe(null));
+    expect(pocket.root.querySelector('[data-region="settings-broken"]')?.textContent).toContain("problem on line 3");
+    expect(h.inputAt(pocket.root, "title")?.value).toBe("Loops, part 2");
+    expect(h.inputAt(pocket.root, "title")?.disabled).toBe(true);
+    await capture(pocket.root, "broken");
+    await user.click(pocket.root.querySelector<HTMLElement>('[data-region="settings-show-text"]')!);
+    expect(pocket.revealed).toBeGreaterThan(0);
+
+    text.insert(comma, ",");
+    await waitFor(() => expect(h.inputAt(pocket.root, "title")?.disabled).toBe(false));
+    expect(pocket.root.querySelector('[data-region="settings-broken"]')).toBe(null);
+  })}
+{/snippet}
+
+<!--
+  After a write the form asks again where the file stands, and goes on
+  asking while the server hasn't checked the version it holds.
+-->
+{#snippet followsAWriteUntilItIsChecked(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
+  {@const watched = h.watchedWith([h.stateOf()])}
+  <div bind:this={pocket.root}>
+    <SettingsView entry="entry-1" path="settings.json" text={h.textOf()} watched={watched.watched} />
+  </div>
+  {test(async ({ expect, waitFor, user, capture }) => {
+    await waitFor(() => expect(h.inputAt(pocket.root, "slug")).not.toBe(null));
+    await waitFor(() => expect(h.standingIn(pocket.root)).toContain("In effect"));
+    // The server has the write, and hasn't checked it yet.
+    watched.answer([h.stateOf({ current: h.LATER, looked_at: h.NOW })]);
+    const asked = watched.asked();
+    await user.type(h.inputAt(pocket.root, "slug")!, "b");
+    await waitFor(() => expect(h.standingIn(pocket.root)).toContain("checking it now"));
+    await capture(pocket.root, "checking");
+    // Checked, and in effect.
+    watched.answer([h.stateOf({ current: h.LATER, looked_at: h.LATER, in_effect: h.LATER, in_effect_since: h.LATER_SINCE })]);
+    await waitFor(() => expect(h.standingIn(pocket.root)).toBe(`In effect: the version of ${h.when(h.LATER_SINCE)}.`));
+    expect(watched.asked()).toBeGreaterThan(asked + 1);
+  })}
+{/snippet}
