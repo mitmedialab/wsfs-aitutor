@@ -415,6 +415,21 @@ as for `filesystems.mjs`.
 node e2e/browser/tutor-config.mjs
 ```
 
+`browser/layouts.mjs` is an activity's layout: what a student sees of their
+work. It makes a new activity with two starter files and sets its layout
+through the admin route, which writes it into the activity's
+`settings.json`. A new student then sees everything under `full`; `main.py`
+open beside the tutor and no explorer under `file_and_chat`; and the tutor
+alone, the width of the page, under `chat`. Staff opening the activity's own
+files see all of them whatever its layout, because a layout shapes only a
+student's work. A layout naming a file that isn't a starter file is
+refused and changes nothing. Needs no model. Each run adds an activity to
+the seeded course.
+
+```bash
+node e2e/browser/layouts.mjs
+```
+
 `browser/filesystems.mjs` is the file systems beside a person's work, for
 real (see `FILESYSTEMS.md`). Staff write the course's files; a student reads
 them and the server refuses them a write. The student opens their tutor's
@@ -432,7 +447,7 @@ their work and staff join it: asked how the student is getting on, the
 staff member's tutor answers from the student's progress notes, changes
 none of them and writes nothing of the staff member's own, and the staff
 member's Files menu opens those same notes at `/tutor`. Safe to run again: the
-course's README is written once. On a stack started with `stack.sh` or
+course's README is written once. On a stack started with
 `./dev.sh --id <id>`, give the same `DEV_ID=<id>` so `enroll.sh` finds its
 database.
 

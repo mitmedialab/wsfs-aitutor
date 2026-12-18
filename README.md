@@ -105,7 +105,8 @@ containers. The database is kept for next time.
 - **Postgres fails with "permission denied"** when it first starts. Its data
   folder is on file sharing whose owners it can't set, which happens with
   some VM and container mounts. Keep it in a Docker volume instead:
-  `AI_TUTOR_DB_DATA=ai_tutor_db ./dev.sh`.
+  `AI_TUTOR_DB_DATA=ai_tutor_db ./dev.sh`. The devcontainer sets this for
+  you.
 - **A port is already in use** (5173, 8001, 5556, or 8002 with Y-Sweet). Stop
   whatever holds it, or start a second, separate stack with its own ports:
   `./dev.sh --id demo`. A clone inside `.worktrees/` gets its own stack
@@ -158,7 +159,8 @@ one: start the stack, then `(cd frontend && npm run report)`.
 
 ## Contributing
 
-Run this once after cloning:
+Install [gitleaks](https://github.com/gitleaks/gitleaks#installing), then run
+this once after cloning:
 
 ```bash
 scripts/install-hooks.sh
