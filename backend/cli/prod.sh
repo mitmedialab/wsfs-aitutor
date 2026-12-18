@@ -116,7 +116,8 @@ for _ in $(seq 1 90); do
     if docker exec "$AI_TUTOR_BACKEND_CONTAINER" python -c \
         "import urllib.request; urllib.request.urlopen('http://localhost:80/', timeout=5)" \
         >/dev/null 2>&1; then
-        echo "The backend answers. Production is at https://$(setting SITE_ADDRESS)/"
+        port="${AI_TUTOR_HTTPS_PORT:-443}"
+        echo "The backend answers. Production is at https://$(setting SITE_ADDRESS)$([ "$port" = 443 ] || echo ":$port")/"
         exit 0
     fi
     sleep 2
