@@ -27,13 +27,13 @@
 -->
 <script lang="ts">
   import { THINKING_LABELS } from "../wsfs/contract";
-  import type { Thinking } from "./thinking.svelte";
+  import type { ThinkingLevels } from "./thinking.svelte";
 
   let {
     thinking,
   }: {
     /** What this model offers and what is chosen; the slider sets `thinking.at`. */
-    thinking: Thinking;
+    thinking: ThinkingLevels;
   } = $props();
 
   const description = $derived(

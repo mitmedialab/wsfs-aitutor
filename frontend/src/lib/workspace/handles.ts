@@ -12,7 +12,7 @@ import type { editor } from "monaco-editor";
 import type { Output } from "../kernels/python";
 import type { Workspace } from "../wsfs";
 import type { Events, WorkspaceAddOn, WorkspaceEvents, WorkspaceHandle } from "../addons";
-import { placeOf, TUTOR_ORIGIN, type Applied, type CodeHands } from "../tutor/code.svelte";
+import { placeOf, TUTOR_ORIGIN, type ApplyResult, type CodeHands } from "../tutor/code.svelte";
 import type { Id, Model as FileTreeModel } from "./tree-model";
 import { runOutOfSight, type KernelPool } from "./kernels";
 import type { OpenFile, SharedTextFile } from "./open-file.svelte";
@@ -256,7 +256,7 @@ export const codeHands = ({
      * its shared text with {@link TUTOR_ORIGIN}; its own editor's undo
      * covers it there.
      */
-    apply: async (path, find, replace): Promise<Applied> => {
+    apply: async (path, find, replace): Promise<ApplyResult> => {
       const refusal = hands.refusal(path);
       if (refusal) return { ok: false, why: refusal };
       const target = await openEditor(path);
@@ -303,7 +303,7 @@ export const codeHands = ({
       reportAction("tutor change applied", { path });
       return { ok: true };
     },
-    create: async (path, content): Promise<Applied> => {
+    create: async (path, content): Promise<ApplyResult> => {
       const refusal = hands.refusal(path);
       if (refusal) return { ok: false, why: refusal };
       const index = workspace.index();

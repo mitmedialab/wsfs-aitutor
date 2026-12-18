@@ -59,7 +59,7 @@
   import ToolPart from "./ToolPart.svelte";
   import ThinkingSlider from "./ThinkingSlider.svelte";
   import type { Conversation } from "./conversation.svelte";
-  import type { Thinking } from "./thinking.svelte";
+  import type { ThinkingLevels } from "./thinking.svelte";
   import type { Id } from "../wsfs/contract";
   import { Button } from "../components/ui/button";
   import { TextSize } from "../workspace/textsize.svelte";
@@ -84,7 +84,7 @@
      * something a test, or any other host, can put on a page without having
      * asked a server what its models offer.
      */
-    thinking?: Thinking;
+    thinking?: ThinkingLevels;
     /** Each keystroke in the question box, as the textarea's `input` event. */
     oninput?: (input: Event) => void;
     /**
@@ -166,10 +166,10 @@
             size="sm"
             class="shrink-0"
             data-region="transcript-retry"
-            disabled={conversation.reading}
+            disabled={conversation.isReading}
             onclick={() => conversation.reload()}
           >
-            {conversation.reading ? "Trying…" : "Try again"}
+            {conversation.isReading ? "Trying…" : "Try again"}
           </Button>
         </div>
       {/if}
@@ -182,10 +182,10 @@
             variant="outline"
             size="sm"
             data-region="earlier"
-            disabled={conversation.reading}
+            disabled={conversation.isReading}
             onclick={() => conversation.loadEarlier()}
           >
-            {conversation.reading ? "Loading…" : "Earlier questions"}
+            {conversation.isReading ? "Loading…" : "Earlier questions"}
           </Button>
         </div>
       {/if}

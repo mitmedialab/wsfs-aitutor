@@ -27,7 +27,7 @@
 import type { ToolAnswer } from "./tools";
 
 /** What came of applying a change: done, or why not, in words the student reads. */
-export type Applied = { ok: true } | { ok: false; why: string };
+export type ApplyResult = { ok: true } | { ok: false; why: string };
 
 /**
  * What the open workspace lets the tutor's tools do, registered with
@@ -47,9 +47,9 @@ export type CodeHands = {
    * Ctrl-Z takes back, checking again first (with {@link placeOf}) against
    * the file as it is at that moment.
    */
-  apply: (path: string, find: string, replace: string) => Promise<Applied>;
+  apply: (path: string, find: string, replace: string) => Promise<ApplyResult>;
   /** Make a new file holding `content`, with any folders it needs, and open it. */
-  create: (path: string, content: string) => Promise<Applied>;
+  create: (path: string, content: string) => Promise<ApplyResult>;
 };
 
 /** The open workspace's {@link CodeHands}. Use the one instance, {@link code}. */
@@ -57,7 +57,7 @@ class Hands {
   current = $state.raw<CodeHands | undefined>(undefined);
 
   /** Register a workspace's hands; the function returned takes them away again. */
-  held(hands: CodeHands) {
+  register(hands: CodeHands) {
     this.current = hands;
     return () => {
       if (this.current === hands) this.current = undefined;
@@ -100,7 +100,7 @@ export function placeOf(text: string, find: string): number | string {
  * server's reads: `./main.py` is `main.py`, and the end of a path names the
  * one file it ends.
  */
-export function resolved(files: string[], tutorPath: unknown): { path: string } | { why: string } {
+export function resolvePath(files: string[], tutorPath: unknown): { path: string } | { why: string } {
   const target = String(tutorPath ?? "")
     .normalize("NFC")
     .trim()
@@ -108,9 +108,9 @@ export function resolved(files: string[], tutorPath: unknown): { path: string } 
     .replace(/^\/+|\/+$/g, "");
   if (target === "") return { why: "Give a file's path." };
   if (files.includes(target)) return { path: target };
-  const ending = files.filter((one) => one.endsWith(`/${target}`));
-  if (ending.length === 1) return { path: ending[0] };
-  if (ending.length > 1) return { why: `More than one file is called that: ${ending.sort().join(", ")}. Give the whole path.` };
+  const endMatches = files.filter((one) => one.endsWith(`/${target}`));
+  if (endMatches.length === 1) return { path: endMatches[0] };
+  if (endMatches.length > 1) return { why: `More than one file is called that: ${endMatches.sort().join(", ")}. Give the whole path.` };
   return { why: `There is no file ${target} in the workspace.` };
 }
 
@@ -170,7 +170,7 @@ export async function carryOutOnCode(
     };
   }
 
-  const match = resolved(hands.files(), input.path);
+  const match = resolvePath(hands.files(), input.path);
   if ("why" in match) return failure(match.why);
   const { path } = match;
   const text = await hands.text(path);
@@ -224,7 +224,7 @@ export async function carryOutOnCode(
 export type DiffLine = { kind: " " | "-" | "+"; text: string };
 
 /** Lines a diff is worked out over at most; past it, all old lines then all new. */
-const MOST_DIFFED = 400;
+const MOST_DIFF_LINES = 400;
 
 /**
  * `before` turned into `after`, line by line: what a proposal card draws.
@@ -234,7 +234,7 @@ const MOST_DIFFED = 400;
 export function lineDiff(before: string, after: string): DiffLine[] {
   const a = lf(before).split("\n");
   const b = lf(after).split("\n");
-  if (a.length > MOST_DIFFED || b.length > MOST_DIFFED)
+  if (a.length > MOST_DIFF_LINES || b.length > MOST_DIFF_LINES)
     return [...a.map((text) => ({ kind: "-" as const, text })), ...b.map((text) => ({ kind: "+" as const, text }))];
   const longest = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
   for (let i = a.length - 1; i >= 0; i--)
@@ -258,12 +258,12 @@ export function lineDiff(before: string, after: string): DiffLine[] {
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { applied, carriedOut, carriedOutWithConsent, carriedOutWithNothingOpen, diffed, offeredOnce } from "./code.harness";
+import type { registerUseAndRelease, carryOutTool, carryOutWithConsent, carryOutWithNothingOpen, diffLines, findPlace } from "./code.harness";
 
 declare namespace placeOf {
   /** the offset of the one place the text is; why not when it is nowhere, or more than once */
-  export type Found = Table<
-    typeof offeredOnce,
+  export type Place = Table<
+    typeof findPlace,
     [
       [args: [text: "a = 1\nb = 2\n", find: "b = 2"], expected: 6],
       [args: [text: "a = 1\nb = 2\n", find: "c = 3"], expected: "not there"],
@@ -278,102 +278,102 @@ declare namespace placeOf {
 declare namespace carryOutOnCode {
   /** with the student's consent the change is made at once, and the tutor is told it was */
   export type WithConsent = Table<
-    typeof carriedOutWithConsent,
+    typeof carryOutWithConsent,
     [
       [
         args: ["propose_edit", { path: "main.py"; find: "len(xs)"; replace: "max(len(xs), 1)"; why: "" }],
-        expected: { ok: true; said: "Changed main.py at line 2"; data: { status: "applied"; path: "main.py"; line: 2 }; applied: [["main.py", "len(xs)", "max(len(xs), 1)"]] },
+        expected: { ok: true; sentence: "Changed main.py at line 2"; data: { status: "applied"; path: "main.py"; line: 2 }; changes: [["main.py", "len(xs)", "max(len(xs), 1)"]] },
       ],
       [
         args: ["create_file", { path: "notes.txt"; content: "hi\n"; why: "" }],
-        expected: { ok: true; said: "Made notes.txt"; data: { status: "applied"; path: "notes.txt" }; applied: [["notes.txt", "hi\n"]] },
+        expected: { ok: true; sentence: "Made notes.txt"; data: { status: "applied"; path: "notes.txt" }; changes: [["notes.txt", "hi\n"]] },
       ],
       /** and what may not be changed is refused all the same */
       [
         args: ["propose_edit", { path: "given.py"; find: "pass"; replace: "return 1"; why: "" }],
-        expected: { ok: false; said: "The student cannot change given.py"; data: null; applied: [] },
+        expected: { ok: false; sentence: "The student cannot change given.py"; data: null; changes: [] },
       ],
     ]
   >;
 
   /** a proposal is checked against the file as the student has it, and answers at once; nothing is applied */
   export type Proposals = Table<
-    typeof carriedOut,
+    typeof carryOutTool,
     [
       [
         args: ["propose_edit", { path: "main.py"; find: "len(xs)"; replace: "max(len(xs), 1)"; why: "no zero" }],
-        expected: { ok: true; said: "Offered to the student as a card with Apply and Dismiss (at line 2 of main.py)"; data: { status: "proposed"; path: "main.py"; line: 2 }; applied: [] },
+        expected: { ok: true; sentence: "Offered to the student as a card with Apply and Dismiss (at line 2 of main.py)"; data: { status: "proposed"; path: "main.py"; line: 2 }; changes: [] },
       ],
       /** the end of a path names the one file it ends */
       [
         args: ["propose_edit", { path: "./util.py"; find: "X = 1"; replace: "X = 2"; why: "" }],
-        expected: { ok: true; said: "Offered to the student as a card with Apply and Dismiss (at line 1 of src/util.py)"; data: { status: "proposed"; path: "src/util.py"; line: 1 }; applied: [] },
+        expected: { ok: true; sentence: "Offered to the student as a card with Apply and Dismiss (at line 1 of src/util.py)"; data: { status: "proposed"; path: "src/util.py"; line: 1 }; changes: [] },
       ],
       /** text that is not in the file exactly once is refused, and the tutor is told to read it again */
       [
         args: ["propose_edit", { path: "main.py"; find: "len( xs )"; replace: "1"; why: "" }],
-        expected: { ok: false; said: "The text to find is not in the file exactly as given"; data: null; applied: [] },
+        expected: { ok: false; sentence: "The text to find is not in the file exactly as given"; data: null; changes: [] },
       ],
       [
         args: ["propose_edit", { path: "main.py"; find: "xs"; replace: "values"; why: "" }],
-        expected: { ok: false; said: "The text to find is in the file 3 times"; data: null; applied: [] },
+        expected: { ok: false; sentence: "The text to find is in the file 3 times"; data: null; changes: [] },
       ],
       /** a file the student may not change is refused with why */
       [
         args: ["propose_edit", { path: "given.py"; find: "pass"; replace: "return 1"; why: "" }],
-        expected: { ok: false; said: "The student cannot change given.py: this file is read-only here"; data: null; applied: [] },
+        expected: { ok: false; sentence: "The student cannot change given.py: this file is read-only here"; data: null; changes: [] },
       ],
       [
         args: ["propose_edit", { path: "nowhere.py"; find: "a"; replace: "b"; why: "" }],
-        expected: { ok: false; said: "There is no file nowhere.py in the workspace"; data: null; applied: [] },
+        expected: { ok: false; sentence: "There is no file nowhere.py in the workspace"; data: null; changes: [] },
       ],
       [
         args: ["propose_edit", { path: "main.py"; find: "xs"; replace: "xs"; why: "" }],
-        expected: { ok: false; said: "That change would leave the file as it is"; data: null; applied: [] },
+        expected: { ok: false; sentence: "That change would leave the file as it is"; data: null; changes: [] },
       ],
       /** a new file is offered the same way; one that exists, or a path that cannot be one, is refused */
       [
         args: ["create_file", { path: "tests/test_main.py"; content: "import main\n"; why: "a test" }],
-        expected: { ok: true; said: "Offered to the student as a card with Create and Dismiss"; data: { status: "proposed"; path: "tests/test_main.py" }; applied: [] },
+        expected: { ok: true; sentence: "Offered to the student as a card with Create and Dismiss"; data: { status: "proposed"; path: "tests/test_main.py" }; changes: [] },
       ],
       [
         args: ["create_file", { path: "main.py"; content: ""; why: "" }],
-        expected: { ok: false; said: "main.py already exists"; data: null; applied: [] },
+        expected: { ok: false; sentence: "main.py already exists"; data: null; changes: [] },
       ],
       [
         args: ["create_file", { path: "../escape.py"; content: ""; why: "" }],
-        expected: { ok: false; said: '"../escape.py" cannot be a file\'s path'; data: null; applied: [] },
+        expected: { ok: false; sentence: '"../escape.py" cannot be a file\'s path'; data: null; changes: [] },
       ],
       /** pointing at lines opens the file and highlights them, clamped to the file */
       [
         args: ["show_lines", { path: "main.py"; start_line: 2; end_line: 99 }],
-        expected: { ok: true; said: "Showing main.py, lines 2-4, highlighted on the student's screen"; data: { path: "main.py"; start: 2; end: 4 }; applied: [] },
+        expected: { ok: true; sentence: "Showing main.py, lines 2-4, highlighted on the student's screen"; data: { path: "main.py"; start: 2; end: 4 }; changes: [] },
       ],
       [
         args: ["show_lines", { path: "main.py"; start_line: 9; end_line: 10 }],
-        expected: { ok: false; said: "main.py has only 4 lines"; data: null; applied: [] },
+        expected: { ok: false; sentence: "main.py has only 4 lines"; data: null; changes: [] },
       ],
     ]
   >;
 
   /** in a read-only workspace nothing can be offered */
   export type ReadOnly = Table<
-    typeof carriedOut,
+    typeof carryOutTool,
     [
       [
         args: ["propose_edit", { path: "main.py"; find: "len(xs)"; replace: "1"; why: "" }, readonly: true],
-        expected: { ok: false; said: "The student cannot change main.py: this workspace is read-only"; data: null; applied: [] },
+        expected: { ok: false; sentence: "The student cannot change main.py: this workspace is read-only"; data: null; changes: [] },
       ],
       [
         args: ["create_file", { path: "new.py"; content: ""; why: "" }, readonly: true],
-        expected: { ok: false; said: "The student cannot make files here: this workspace is read-only"; data: null; applied: [] },
+        expected: { ok: false; sentence: "The student cannot make files here: this workspace is read-only"; data: null; changes: [] },
       ],
     ]
   >;
 
   /** with no workspace open there is nothing to act on, and the tutor is told so */
   export type NothingOpen = Expect<
-    Invoke<typeof carriedOutWithNothingOpen, []>,
+    Invoke<typeof carryOutWithNothingOpen, []>,
     "=",
     { ok: false; text: "The student's workspace is not open in their browser right now."; images: [] }
   >;
@@ -382,7 +382,7 @@ declare namespace carryOutOnCode {
 declare namespace lineDiff {
   /** shared lines stay; what changed reads as a line out and a line in */
   export type Lines = Table<
-    typeof diffed,
+    typeof diffLines,
     [
       [args: [before: "a\nb\nc", after: "a\nB\nc"], expected: [" a", "-b", "+B", " c"]],
       [args: [before: "a", after: "a\nb"], expected: [" a", "+b"]],
@@ -393,5 +393,5 @@ declare namespace lineDiff {
 
 declare namespace Hands {
   /** a workspace's apply goes through what it registered, and taking its hands away leaves none */
-  export type Registered = Expect<Invoke<typeof applied, []>, "=", { applied: [["main.py", "a", "b"]]; after: null }>;
+  export type Registration = Expect<Invoke<typeof registerUseAndRelease, []>, "=", { changes: [["main.py", "a", "b"]]; after: null }>;
 }

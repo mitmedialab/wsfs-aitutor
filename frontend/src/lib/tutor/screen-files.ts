@@ -88,7 +88,7 @@ export const resolveFilePath = (
   filePath: unknown,
   focusedPath: string | undefined,
 ): Resolution => {
-  const listed = paths.join(", ");
+  const pathList = paths.join(", ");
   if (paths.length === 0) return { why: `No ${noun} is on their screen.` };
   let name = typeof filePath === "string" ? filePath.trim() : "";
   while (name.startsWith("./")) name = name.slice(2);
@@ -96,16 +96,16 @@ export const resolveFilePath = (
   if (!name) {
     if (paths.length === 1) return { path: paths[0] };
     if (focusedPath !== undefined && paths.includes(focusedPath)) return { path: focusedPath };
-    return { why: `More than one ${noun} is on their screen: ${listed}. Name the one you mean with file_path.` };
+    return { why: `More than one ${noun} is on their screen: ${pathList}. Name the one you mean with file_path.` };
   }
   if (paths.includes(name)) return { path: name };
-  const ending = paths.filter((path) => path.endsWith(`/${name}`));
-  if (ending.length === 1) return { path: ending[0] };
-  if (ending.length > 1)
+  const endMatches = paths.filter((path) => path.endsWith(`/${name}`));
+  if (endMatches.length === 1) return { path: endMatches[0] };
+  if (endMatches.length > 1)
     return {
-      why: `More than one ${noun} on their screen is called ${name}: ${ending.join(", ")}. Give its whole path as file_path.`,
+      why: `More than one ${noun} on their screen is called ${name}: ${endMatches.join(", ")}. Give its whole path as file_path.`,
     };
-  return { why: `${name} is not a ${noun} on their screen. On their screen: ${listed}.` };
+  return { why: `${name} is not a ${noun} on their screen. On their screen: ${pathList}.` };
 };
 
 /** The tools that act on a board: each takes `file_path`. */
@@ -244,34 +244,34 @@ export const buildFilesOnScreen = async (
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `screen-files.harness.ts`.
 import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { builtFromScreen, filesBuilt, handleFound, resolved } from "./screen-files.harness";
+import type { buildFromScreen, buildFiles, findHandleFor, resolveBoardPath } from "./screen-files.harness";
 
 declare namespace resolveFilePath {
   /** the one named, by its whole path or the end of it; else the only one; else the focused one; else why not */
-  export type Resolved = Table<
-    typeof resolved,
+  export type PathResolution = Table<
+    typeof resolveBoardPath,
     [
-      [args: [paths: ["week-1/algebra.board", "graphs.board"], filePath: "graphs.board", focused: null], expected: { path: "graphs.board" }],
-      [args: [paths: ["week-1/algebra.board", "graphs.board"], filePath: "./week-1/algebra.board", focused: null], expected: { path: "week-1/algebra.board" }],
-      [args: [paths: ["week-1/algebra.board", "graphs.board"], filePath: "/graphs.board", focused: null], expected: { path: "graphs.board" }],
-      [args: [paths: ["week-1/algebra.board", "graphs.board"], filePath: "algebra.board", focused: null], expected: { path: "week-1/algebra.board" }],
-      [args: [paths: ["graphs.board"], filePath: null, focused: "main.py"], expected: { path: "graphs.board" }],
-      [args: [paths: ["week-1/algebra.board", "graphs.board"], filePath: "", focused: "graphs.board"], expected: { path: "graphs.board" }],
+      [args: [paths: ["week-1/algebra.board", "graphs.board"], filePath: "graphs.board", focusedPath: null], expected: { path: "graphs.board" }],
+      [args: [paths: ["week-1/algebra.board", "graphs.board"], filePath: "./week-1/algebra.board", focusedPath: null], expected: { path: "week-1/algebra.board" }],
+      [args: [paths: ["week-1/algebra.board", "graphs.board"], filePath: "/graphs.board", focusedPath: null], expected: { path: "graphs.board" }],
+      [args: [paths: ["week-1/algebra.board", "graphs.board"], filePath: "algebra.board", focusedPath: null], expected: { path: "week-1/algebra.board" }],
+      [args: [paths: ["graphs.board"], filePath: null, focusedPath: "main.py"], expected: { path: "graphs.board" }],
+      [args: [paths: ["week-1/algebra.board", "graphs.board"], filePath: "", focusedPath: "graphs.board"], expected: { path: "graphs.board" }],
       [
-        args: [paths: ["week-1/algebra.board", "graphs.board"], filePath: null, focused: "main.py"],
+        args: [paths: ["week-1/algebra.board", "graphs.board"], filePath: null, focusedPath: "main.py"],
         expected: { why: "More than one whiteboard is on their screen: week-1/algebra.board, graphs.board. Name the one you mean with file_path." },
       ],
       [
-        args: [paths: ["week-1/algebra.board", "week-2/algebra.board"], filePath: "algebra.board", focused: null],
+        args: [paths: ["week-1/algebra.board", "week-2/algebra.board"], filePath: "algebra.board", focusedPath: null],
         expected: {
           why: "More than one whiteboard on their screen is called algebra.board: week-1/algebra.board, week-2/algebra.board. Give its whole path as file_path.";
         },
       ],
       [
-        args: [paths: ["graphs.board"], filePath: "geometry.board", focused: null],
+        args: [paths: ["graphs.board"], filePath: "geometry.board", focusedPath: null],
         expected: { why: "geometry.board is not a whiteboard on their screen. On their screen: graphs.board." },
       ],
-      [args: [paths: [], filePath: null, focused: null], expected: { why: "No whiteboard is on their screen." }],
+      [args: [paths: [], filePath: null, focusedPath: null], expected: { why: "No whiteboard is on their screen." }],
     ]
   >;
 }
@@ -279,16 +279,16 @@ declare namespace resolveFilePath {
 declare namespace buildQuestionScreen {
   /** the boards and the documents, each once, in screen order; text files are not among them */
   export type FromFiles = Table<
-    typeof builtFromScreen,
+    typeof buildFromScreen,
     [
       [
         args: [
           files: [["e1", "main.py", "code"], ["e2", "left.board", "board"], ["e3", "deck.cards", "cards"], ["e4", "right.board", "board"], ["e2", "left.board", "board"]],
-          focused: "deck.cards",
+          focusedPath: "deck.cards",
         ],
         expected: { boardPaths: ["left.board", "right.board"]; documentPaths: ["deck.cards"]; focusedPath: "deck.cards" },
       ],
-      [args: [files: [["e1", "main.py", "code"]], focused: null], expected: { boardPaths: []; documentPaths: [] }],
+      [args: [files: [["e1", "main.py", "code"]], focusedPath: null], expected: { boardPaths: []; documentPaths: [] }],
     ]
   >;
 }
@@ -299,8 +299,8 @@ declare namespace findHandle {
    * on the question's screen, not the one in front now; with none named,
    * the only one, or the focused one.
    */
-  export type Found = Table<
-    typeof handleFound,
+  export type FoundHandle = Table<
+    typeof findHandleFor,
     [
       /** two boards side by side, the deck focused: a board tool names the board it means */
       [args: [tool: "add_to_board", filePath: "right.board", open: ["left.board", "right.board", "deck.cards"]], expected: { path: "right.board" }],
@@ -331,8 +331,8 @@ declare namespace buildFilesOnScreen {
    * by its items and picture, a document by its text, description and
    * picture; a board not yet drawn is left out. Every one names its runs.
    */
-  export type Built = Table<
-    typeof filesBuilt,
+  export type BuiltFiles = Table<
+    typeof buildFiles,
     [
       [
         args: [],

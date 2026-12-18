@@ -49,7 +49,7 @@
 
   let host = $state<HTMLDivElement>();
   let calculator: any;
-  let graphFailed = $state<string>();
+  let graphError = $state<string>();
 
   /**
    * MADE ONCE THE CARD HAS A WIDTH, and told whenever it changes. A Desmos
@@ -59,11 +59,11 @@
    */
   onMount(() => {
     if (part.name !== "show_graph" || !host) return;
-    let made = false;
+    let hasMadeCalculator = false;
     const observer = new ResizeObserver(() => {
       if (!host || host.clientWidth < 40) return;
-      if (made) return calculator?.resize();
-      made = true;
+      if (hasMadeCalculator) return calculator?.resize();
+      hasMadeCalculator = true;
       void loadDesmos()
         .then((Desmos) => {
           if (!host) return;
@@ -90,7 +90,7 @@
               top: v.ymax,
             });
         })
-        .catch((reason) => (graphFailed = String(reason)));
+        .catch((reason) => (graphError = String(reason)));
     });
     observer.observe(host);
     return () => observer.disconnect();
@@ -137,7 +137,7 @@
     view_board: "Looked at the board",
     view_document: "Looked at your document",
   };
-  const doing: Record<string, string> = {
+  const progressLabels: Record<string, string> = {
     view_board: "Looking at the board…",
     read_board: "Reading your board…",
     read_document: "Reading your document…",
@@ -155,7 +155,7 @@
   };
 
   /** What a write in one of the other folders did, in a few words. */
-  const wrote = (name: string, input: Record<string, any>): string | undefined => {
+  const describeWrite = (name: string, input: Record<string, any>): string | undefined => {
     const path = input.path ?? "a file";
     switch (name) {
       case "write_file":
@@ -168,7 +168,7 @@
   };
 
   /** What a workspace read did, in a few words, from what it was asked. */
-  const read = (name: string, input: Record<string, any>): string | undefined => {
+  const describeRead = (name: string, input: Record<string, any>): string | undefined => {
     switch (name) {
       case "list_files":
         return input.path ? `Looked in ${input.path}` : "Looked at your files";
@@ -209,8 +209,8 @@
         {part.input.title}
       </figcaption>
     {/if}
-    {#if graphFailed}
-      <p class="text-destructive p-2 text-xs">{graphFailed}</p>
+    {#if graphError}
+      <p class="text-destructive p-2 text-xs">{graphError}</p>
     {:else}
       <div bind:this={host} class="h-64 w-full"></div>
     {/if}
@@ -233,7 +233,7 @@
 {:else if part.name === "run_python" || part.name === "run_file"}
   <div class="my-2 w-full shrink-0 rounded-md border" data-region="tool-python" data-tool={part.name}>
     {#if !part.result}
-      <p class="text-muted-foreground p-2 text-xs">{doing[part.name]}</p>
+      <p class="text-muted-foreground p-2 text-xs">{progressLabels[part.name]}</p>
     {:else if part.name === "run_file"}
       <p class="text-muted-foreground border-b px-2 py-1 text-xs">Ran {part.input?.path ?? "a file"}</p>
     {/if}
@@ -300,20 +300,20 @@
     {/if}
   </p>
 {:else}
-  {@const reading = read(part.name, part.input ?? {})}
-  {@const writing = wrote(part.name, part.input ?? {})}
+  {@const readSummary = describeRead(part.name, part.input ?? {})}
+  {@const writeSummary = describeWrite(part.name, part.input ?? {})}
   <p
     class="text-muted-foreground my-1 flex items-center gap-1.5 text-xs"
-    data-region={reading ? "tool-read" : writing ? "tool-write" : "tool-board"}
+    data-region={readSummary ? "tool-read" : writeSummary ? "tool-write" : "tool-board"}
     data-tool={part.name}
   >
-    <span aria-hidden="true">{reading ? "⌕" : "✎"}</span>
+    <span aria-hidden="true">{readSummary ? "⌕" : "✎"}</span>
     {#if !part.result}
-      {doing[part.name] ?? `Using ${part.name}…`}
+      {progressLabels[part.name] ?? `Using ${part.name}…`}
     {:else if part.result.ok}
-      {reading ?? writing ?? toolLabels[part.name] ?? part.name}
+      {readSummary ?? writeSummary ?? toolLabels[part.name] ?? part.name}
     {:else}
-      <span class="text-destructive">{reading ?? writing ?? toolLabels[part.name] ?? part.name}: {part.result.text}</span>
+      <span class="text-destructive">{readSummary ?? writeSummary ?? toolLabels[part.name] ?? part.name}: {part.result.text}</span>
     {/if}
   </p>
 {/if}
@@ -349,7 +349,7 @@
     h.press(pocket.panel, 1, "proposal-dismiss");
     await h.sleep(10);
     expect(h.cards(pocket.panel)).toEqual(["applied", "dismissed"]);
-    expect(talk.kept).toEqual([{ message_id: "M-1", call: "c2", choice: "dismissed" }]);
+    expect(talk.choices).toEqual([{ message_id: "M-1", call: "c2", choice: "dismissed" }]);
   })}
 {/snippet}
 
@@ -386,6 +386,6 @@
     expect(talk.conversation.turns.at(-1)?.parts?.find((part) => part.type === "tool")).toMatchObject({
       choice: "applied",
     });
-    expect(talk.kept).toEqual([{ message_id: "M-2", call: "c3", choice: "applied" }]);
+    expect(talk.choices).toEqual([{ message_id: "M-2", call: "c3", choice: "applied" }]);
   })}
 {/snippet}

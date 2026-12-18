@@ -85,7 +85,7 @@ const RUN_LIMIT_MS = 90_000;
 /** What the tutor's Python did. */
 export type RunOutcome = {
   /** Everything printed, and each result's text. */
-  printed: string;
+  printout: string;
   /** `Name: message` of the exception that stopped it, if one did. */
   error?: string;
   /** Each figure, stored: its sha256 (the figure's id) and a data URL. */
@@ -150,7 +150,7 @@ async function runIn(kernel: Kernel, workspace: Workspace, code: string, path: s
     const digest = await workspace.assets.put(bytes, mime, "figure");
     figures.push({ digest, url });
   }
-  return { printed: printout, error, figures };
+  return { printout, error, figures };
 }
 
 async function viewBoard(workspace: Workspace, board: BoardHandle): Promise<ToolAnswer> {
@@ -204,7 +204,7 @@ export async function carryOut(
       const changes = runFiles ? changesOf(runFiles.before, runFiles.files, run.writable ?? []) : undefined;
       const writtenPaths = Object.keys(changes?.written ?? {});
       const lines = [
-        outcome.printed ? `Printed:\n${tutorPaths(outcome.printed).slice(0, 8_000)}` : "Printed nothing.",
+        outcome.printout ? `Printed:\n${tutorPaths(outcome.printout).slice(0, 8_000)}` : "Printed nothing.",
         outcome.error ? `Error: ${tutorPaths(outcome.error)}` : "",
         writtenPaths.length ? `It wrote: ${writtenPaths.join(", ")}` : "",
         changes?.deleted.length ? `It deleted: ${changes.deleted.join(", ")}` : "",
@@ -226,17 +226,17 @@ export async function carryOut(
     }
 
     if (DOCUMENT_TOOLS.has(name) || BOARD_TOOLS.has(name)) {
-      const found = DOCUMENT_TOOLS.has(name)
+      const match = DOCUMENT_TOOLS.has(name)
         ? findHandle(screen, name, input, documents.all)
         : findHandle(screen, name, input, boards.all);
-      if ("why" in found) return fail(found.why);
-      if (name === "view_document") return viewDocument(workspace, found.handle as DocumentHandle);
-      if (name === "view_board") return viewBoard(workspace, found.handle as BoardHandle);
+      if ("why" in match) return fail(match.why);
+      if (name === "view_document") return viewDocument(workspace, match.handle as DocumentHandle);
+      if (name === "view_board") return viewBoard(workspace, match.handle as BoardHandle);
       if (!CHANGE_TOOLS.has(name)) return fail(`${name} is answered by the server, not this page.`);
       const wrong = findMalformedInput(name, input);
       if (wrong) return fail(wrong);
       /** The card applies the change to this path: the file the call named (`ProposedAction.svelte`). */
-      const path = found.path;
+      const path = match.path;
       if (!consent.changesWithoutAsking)
         return {
           ok: true,

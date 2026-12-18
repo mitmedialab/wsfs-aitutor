@@ -149,7 +149,7 @@ export class Conversation {
   /** Whether anything older is worth asking for. Drives the scroll-back. */
   more = $state(false);
   /** True while a page of older turns is on its way. */
-  reading = $state(false);
+  isReading = $state(false);
 
   /**
    * Why the transcript could not be read, if it could not be.
@@ -192,8 +192,8 @@ export class Conversation {
    */
   async reload() {
     const workspace = this.#workspace;
-    if (workspace === undefined || this.reading) return;
-    this.reading = true;
+    if (workspace === undefined || this.isReading) return;
+    this.isReading = true;
     this.failure = undefined;
     try {
       for (let attempt = 0; ; attempt += 1) {
@@ -218,15 +218,15 @@ export class Conversation {
         }
       }
     } finally {
-      this.reading = false;
+      this.isReading = false;
     }
   }
 
   /** One page further back. What scrolling to the top asks for. */
   async loadEarlier() {
     const workspace = this.#workspace;
-    if (workspace === undefined || this.reading || !this.more) return;
-    this.reading = true;
+    if (workspace === undefined || this.isReading || !this.more) return;
+    this.isReading = true;
     try {
       const page = await workspace.tutor.transcript({
         before: this.#oldest,
@@ -240,7 +240,7 @@ export class Conversation {
       /** Leave what is already shown, and say why there is no more of it. */
       this.failure = reason instanceof Error ? reason.message : String(reason);
     } finally {
-      this.reading = false;
+      this.isReading = false;
     }
   }
 
@@ -258,9 +258,9 @@ export class Conversation {
    * screen; every question is offered tools.
    */
   async ask(text: string, question: QuestionContext) {
-    const trimmed = text.trim();
+    const trimmedText = text.trim();
     const workspace = this.#workspace;
-    if (trimmed === "" || this.status !== "ready" || workspace === undefined)
+    if (trimmedText === "" || this.status !== "ready" || workspace === undefined)
       return;
 
     const { filesOnScreen, focusedPath, backgroundTabPaths = [] } = question;
@@ -269,12 +269,12 @@ export class Conversation {
     const screenPaths = [...new Set(filesOnScreen.map((one) => one.path))];
     this.status = "submitted";
     const pendingId = `asking-${this.turns.length}`;
-    this.turns = [...this.turns, { id: pendingId, from: "user", text: trimmed, screenPaths }];
+    this.turns = [...this.turns, { id: pendingId, from: "user", text: trimmedText, screenPaths }];
 
     try {
       const { message_id: messageId, token } = await workspace.tutor.ask({
         ...(question.messageId === undefined ? {} : { message_id: question.messageId }),
-        text: trimmed,
+        text: trimmedText,
         /**
          * Which model answers this one, when the caller has an opinion.
          *

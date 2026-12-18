@@ -136,18 +136,18 @@ export const changesOf = (
   after: Map<string, Contents>,
   writable: string[],
 ): RunChanges => {
-  const keptIn = (path: string) => writable.some((folder) => path.startsWith(`${placeOf(folder)}/`));
+  const isKept = (path: string) => writable.some((folder) => path.startsWith(`${placeOf(folder)}/`));
   const changes: RunChanges = { written: {}, deleted: [], not_kept: [] };
   for (const [path, value] of after) {
     const earlier = before.get(path);
     if (earlier !== undefined && sameContents(earlier, value)) continue;
     if (earlier === undefined && isLeftover(path)) continue;
-    if (keptIn(path) && typeof value === "string") changes.written[tutorPathOf(path)] = value;
+    if (isKept(path) && typeof value === "string") changes.written[tutorPathOf(path)] = value;
     else changes.not_kept.push(tutorPathOf(path) + (typeof value === "string" ? "" : " (not text)"));
   }
   for (const path of before.keys()) {
     if (after.has(path)) continue;
-    if (keptIn(path)) changes.deleted.push(tutorPathOf(path));
+    if (isKept(path)) changes.deleted.push(tutorPathOf(path));
     else changes.not_kept.push(`${tutorPathOf(path)} (deleted)`);
   }
   changes.written = Object.fromEntries(Object.entries(changes.written).sort(([a], [b]) => (a < b ? -1 : 1)));
@@ -168,12 +168,12 @@ export const tutorPaths = (text: string, root = "/home/pyodide") =>
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { changed, laidOut, linked, looked, mkdirThenListed, putThenDeleted, spoken } from "./scratch.harness";
+import type { changeRunFiles, layOutRunFiles, linkCourseAndTutor, lookAt, mkdirThenList, putThenDelete, translateTraceback } from "./scratch.harness";
 
 declare namespace filesForRun {
   /** the student's files at the top, as their own kernel has them; each folder under .folders */
-  export type Laid = Expect<
-    Invoke<typeof laidOut, []>,
+  export type Layout = Expect<
+    Invoke<typeof layOutRunFiles, []>,
     "=",
     {
       paths: [".folders/course/README.md", ".folders/tutor/check.py", ".folders/tutor/lib/util.py", "main.py", "src/a.py"];
@@ -185,8 +185,8 @@ declare namespace filesForRun {
 
 declare namespace linkFolders {
   /** each folder gets a place under .folders and a link at its own path */
-  export type Linked = Expect<
-    Invoke<typeof linked, []>,
+  export type Links = Expect<
+    Invoke<typeof linkCourseAndTutor, []>,
     "=",
     [
       "import os as _os",
@@ -201,8 +201,8 @@ declare namespace linkFolders {
 
 declare namespace changesOf {
   /** writes and deletes in /tutor are kept; the student's files, /course, bytes, and the kernel's own leftovers are not */
-  export type Changed = Expect<
-    Invoke<typeof changed, []>,
+  export type Changes = Expect<
+    Invoke<typeof changeRunFiles, []>,
     "=",
     {
       written: { "/tutor/check.py": "print(2)"; "/tutor/out.csv": "n\n1\n" };
@@ -214,8 +214,8 @@ declare namespace changesOf {
 
 declare namespace tutorPaths {
   /** a traceback names files as the tutor knows them */
-  export type Spoken = Expect<
-    Invoke<typeof spoken, []>,
+  export type Traceback = Expect<
+    Invoke<typeof translateTraceback, []>,
     "=",
     'File "/tutor/check.py", line 2, in <module>; File "main.py", line 1'
   >;
@@ -224,27 +224,27 @@ declare namespace tutorPaths {
 declare namespace scratch {
   /** folders are whatever paths hold files under them; the top is always one */
   export type Folders = Table<
-    typeof looked,
+    typeof lookAt,
     [
-      [args: [""], expected: { listed: [".folders", "main.py", "src"]; stat: { size: 0; directory: true } }],
-      [args: [".folders/tutor"], expected: { listed: ["check.py", "lib"]; stat: { size: 0; directory: true } }],
-      [args: ["src"], expected: { listed: ["a.py"]; stat: { size: 0; directory: true } }],
+      [args: [""], expected: { entries: [".folders", "main.py", "src"]; stat: { size: 0; directory: true } }],
+      [args: [".folders/tutor"], expected: { entries: ["check.py", "lib"]; stat: { size: 0; directory: true } }],
+      [args: ["src"], expected: { entries: ["a.py"]; stat: { size: 0; directory: true } }],
       /** a file's size is its bytes, not its characters */
-      [args: [".folders/tutor/check.py"], expected: { listed: undefined; stat: { size: 2; directory: false } }],
-      [args: ["sr"], expected: { listed: undefined; stat: undefined }],
+      [args: [".folders/tutor/check.py"], expected: { entries: undefined; stat: { size: 2; directory: false } }],
+      [args: ["sr"], expected: { entries: undefined; stat: undefined }],
     ]
   >;
 
   /** a folder deleted takes everything in it */
-  export type Deleted = Expect<
-    Invoke<typeof putThenDeleted, []>,
+  export type Deletion = Expect<
+    Invoke<typeof putThenDelete, []>,
     "=",
     { afterPut: ["out/a.txt", "out/b/c.txt", "outside.txt"]; afterDelete: ["outside.txt"] }
   >;
 
   /** a folder made empty is there to list and to write into, and goes when deleted */
-  export type MadeEmpty = Expect<
-    Invoke<typeof mkdirThenListed, []>,
+  export type EmptyFolder = Expect<
+    Invoke<typeof mkdirThenList, []>,
     "=",
     { top: [".folders"]; inside: []; afterWrite: ["progress.md"]; afterDelete: undefined }
   >;

@@ -12,7 +12,7 @@ import { Conversation, type Part } from "./conversation.svelte";
 
 export { sleep } from "$lib/harness";
 
-const offered = (id: string, find: string): Part => ({
+const makeProposal = (id: string, find: string): Part => ({
   type: "tool",
   id,
   name: "propose_edit",
@@ -27,28 +27,28 @@ const EXCHANGE: TurnRecord = {
   text: "can you fix it?",
   files_on_screen: [],
   answer: "Here are two fixes.",
-  parts: [{ type: "text", text: "Here are two fixes." }, offered("c1", "a = 1"), offered("c2", "b = 2")],
+  parts: [{ type: "text", text: "Here are two fixes." }, makeProposal("c1", "a = 1"), makeProposal("c2", "b = 2")],
   choices: { c1: "applied" },
 };
 
 /**
  * A conversation not yet attached, and the stand-in workspace it is to be
  * attached to (`attach`, in the test): its transcript is `EXCHANGE`, its one
- * new answer is `stream`, and it keeps every choice it is told in `kept`.
+ * new answer is `stream`, and it keeps every choice it is told in `choices`.
  */
 export const makeConversation = (stream: () => AsyncIterable<AnswerEvent> = async function* () {}) => {
-  const kept: unknown[] = [];
+  const choices: unknown[] = [];
   const workspace = {
     tutor: {
       transcript: async () => ({ turns: [EXCHANGE], more: false }),
-      submitCardChoice: async (cardChoice: unknown) => void kept.push(cardChoice),
+      submitCardChoice: async (cardChoice: unknown) => void choices.push(cardChoice),
       ask: async () => ({ message_id: "M-2", token: "K" }),
       hear: stream,
       submitToolAnswer: async () => undefined,
     },
   } as unknown as Workspace;
   const conversation = new Conversation();
-  return { conversation, kept, attach: () => conversation.attach(workspace, (entry) => entry) };
+  return { conversation, choices, attach: () => conversation.attach(workspace, (entry) => entry) };
 };
 
 /**
@@ -73,7 +73,7 @@ export const makeAnswer = () => {
 /** The workspace's hands for the cards' Apply, for this test: every apply works. */
 export const hands = () =>
   onTestFinished(
-    code.held({
+    code.register({
       files: () => ["main.py"],
       refusal: () => undefined,
       text: async () => "",
