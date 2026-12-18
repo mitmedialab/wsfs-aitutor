@@ -9,18 +9,18 @@ import {
   isFolder,
   isLive,
   isWrite,
-  THINKING_LABELS,
-  THINKING,
+  THINKING_LEVEL_LABELS,
+  THINKING_LEVELS,
   type Metadata,
-  type Submitted,
+  type SubmittedRequest,
 } from "./contract";
 
-export const opChangesNothing = (op: Submitted["op"]) =>
-  changesNothing({ op } as Submitted);
+export const opChangesNothing = (op: SubmittedRequest["op"]) =>
+  changesNothing({ op } as SubmittedRequest);
 
-export const opIs = (op: Submitted["op"]) => ({
-  create: isCreate({ op } as Submitted),
-  write: isWrite({ op } as Submitted),
+export const opIs = (op: SubmittedRequest["op"]) => ({
+  create: isCreate({ op } as SubmittedRequest),
+  write: isWrite({ op } as SubmittedRequest),
 });
 
 export const entryIs = (type: Metadata["type"], deleted: boolean | undefined) => {
@@ -28,4 +28,4 @@ export const entryIs = (type: Metadata["type"], deleted: boolean | undefined) =>
   return { live: isLive(entry), folder: isFolder(entry) };
 };
 
-export const labelsOf = () => THINKING.map((level) => THINKING_LABELS[level].label);
+export const labelsOf = () => THINKING_LEVELS.map((level) => THINKING_LEVEL_LABELS[level].label);

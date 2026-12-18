@@ -12,7 +12,7 @@ def test_kimi_offers_no_level_at_which_it_stops_using_its_tools():
     kimi = OFFERS["moonshotai/kimi-k3"]
     assert kimi.levels_least_first == ("low", "medium", "high")
     assert kimi.default == "low"
-    assert kimi.nearest("off") == "low"
+    assert kimi.find_nearest_level("off") == "low"
 
 
 def test_every_default_is_a_level_the_model_has_or_says_nothing():

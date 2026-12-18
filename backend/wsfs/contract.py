@@ -91,7 +91,7 @@ Offset = Annotated[int, Field(ge=-FURTHEST_FROM_UTC, le=FURTHEST_FROM_UTC)]
 Berlin in summer is +120, Los Angeles is -420."""
 
 
-class Transacted(BaseModel):
+class TransactionRequest(BaseModel):
     """What every submitted request carries: its transaction, and its entry."""
 
     transaction: UUID
@@ -144,7 +144,7 @@ class BinaryBody(BaseModel):
 Body = Annotated[TextBody | BinaryBody, Field(discriminator="type")]
 
 
-class Create(Transacted):
+class Create(TransactionRequest):
     """Make a file or a folder, with the id the client minted for it.
 
     The transaction is also the new entry's first version of every property.
@@ -175,7 +175,7 @@ class Create(Transacted):
         return self
 
 
-class Rename(Transacted):
+class Rename(TransactionRequest):
     """Give an entry a new name, if its name is still `name_version`."""
 
     op: Literal[Operation.RENAME] = Operation.RENAME
@@ -183,7 +183,7 @@ class Rename(Transacted):
     name_version: UUID
 
 
-class Reparent(Transacted):
+class Reparent(TransactionRequest):
     """Put an entry in another folder (None: the workspace's top level), if
     its parent is still `parent_version`."""
 
@@ -192,7 +192,7 @@ class Reparent(Transacted):
     parent_version: UUID
 
 
-class Seen(BaseModel):
+class SeenVersions(BaseModel):
     """Every token of the entry a delete was looking at.
 
     Delete is the destructive operation, and the question worth asking is not
@@ -207,14 +207,14 @@ class Seen(BaseModel):
     """Required, and null for a folder, which holds none."""
 
 
-class Delete(Transacted):
-    """Delete an entry, if it is still the one `seen` describes."""
+class Delete(TransactionRequest):
+    """Delete an entry, if it is still the one `seen_versions` describes."""
 
     op: Literal[Operation.DELETE] = Operation.DELETE
-    seen: Seen
+    seen_versions: SeenVersions
 
 
-class Move(Transacted):
+class Move(TransactionRequest):
     """A rename and a reparent as one transaction.
 
     A filesystem `mv` changes where an entry lives and what it is called at
@@ -230,7 +230,7 @@ class Move(Transacted):
     parent_version: UUID
 
 
-class Write(Transacted):
+class Write(TransactionRequest):
     """Store new content for a file, if its content is still `content_version`."""
 
     op: Literal[Operation.WRITE] = Operation.WRITE
@@ -283,7 +283,7 @@ class Write(Transacted):
     """
 
 
-class Seen_(BaseModel):
+class SeenEntry(BaseModel):
     """One entry as a snapshot found it: the four tokens that ARE the entry."""
 
     id: UUID
@@ -293,7 +293,7 @@ class Seen_(BaseModel):
     content_version: UUID | None = None
 
 
-class Snapshot(Transacted):
+class Snapshot(TransactionRequest):
     """A claim that the workspace looked like this.
 
     NOT A MUTATION. It changes nothing about any entry, so it presents no
@@ -308,10 +308,10 @@ class Snapshot(Transacted):
     """
 
     op: Literal[Operation.SNAPSHOT] = Operation.SNAPSHOT
-    entries: list[Seen_]
+    entries: list[SeenEntry]
 
 
-class Execute(Transacted):
+class Execute(TransactionRequest):
     """One run of one file, against a snapshot, and what came out.
 
     Refused when the snapshot is unknown, because output whose subject cannot
@@ -324,7 +324,7 @@ class Execute(Transacted):
     ok: bool = True
 
 
-Submitted = Annotated[
+SubmittedRequest = Annotated[
     Create | Delete | Rename | Reparent | Move | Write | Snapshot | Execute,
     Field(discriminator="op"),
 ]
@@ -335,7 +335,7 @@ no longer online-only, because the client already knows the id."""
 # -- responses ---------------------------------------------------------------
 
 
-class Acknowledged(BaseModel):
+class Acknowledgment(BaseModel):
     """The request was applied, or had been already: a retry is answered the
     same way. Any events it causes follow on the stream; a `draft` causes none."""
 
@@ -352,7 +352,7 @@ class Acknowledged(BaseModel):
     """
 
 
-class Rejected(BaseModel):
+class Rejection(BaseModel):
     """The request was refused, and changed no entry. `reason` is one of
     `Refusal`'s when a client may have to route on it."""
 
@@ -363,7 +363,7 @@ class Rejected(BaseModel):
     client rebases onto before retrying."""
 
 
-Response = Acknowledged | Rejected
+Response = Acknowledgment | Rejection
 
 
 @final
@@ -446,7 +446,7 @@ class Refusal:
     conflict sends a client into a retry loop it cannot win."""
 
     @staticmethod
-    def modified(*, name: bool, content: bool) -> str:
+    def describe_modification(*, name: bool, content: bool) -> str:
         what = "content and name" if name and content else "name" if name else "content"
         return f"later versions modified the {what} of the entry"
 
@@ -458,23 +458,23 @@ class Occurrence(BaseModel):
     """When one transaction happened, in both clocks that saw it.
 
     Two clocks because they answer different questions and disagree for honest
-    reasons. `minted` is the client's, and it is when the USER acted -- which,
-    after a week offline, is the only one that means anything to them. `accepted`
+    reasons. `minted_at` is the client's, and it is when the USER acted -- which,
+    after a week offline, is the only one that means anything to them. `accepted_at`
     is this server's, and it is when the change entered the workspace and became
     something other clients could see. An offline session makes the gap between
     them days wide, and neither number is the other's approximation.
     """
 
-    minted: datetime | None = None
+    minted_at: datetime | None = None
     """UTC, read out of the transaction's UUIDv7 -- see `minted.minted_at`. Null
     when the id is not a v7, which is a client saying nothing about when it
     acted. Client-reported either way, so it is only as good as their clock."""
 
     offset: Offset | None = None
-    """The client's minutes east of UTC as it acted, so `minted` can be shown on
+    """The client's minutes east of UTC as it acted, so `minted_at` can be shown on
     the clock they were actually looking at. Null when they did not say."""
 
-    accepted: datetime | None
+    accepted_at: datetime | None
     """UTC, from this server's clock, at the moment the transaction was applied.
     The trustworthy half of the pair, and the one to reconcile against when a
     client's clock is plainly wrong.
@@ -505,7 +505,7 @@ class Metadata(BaseModel):
     parent_version: UUID
     deleted_version: UUID
     content_version: UUID | None = None
-    modified: Occurrence
+    modified_at: Occurrence
     """When the newest of the four rows above landed -- the entry's mtime.
 
     Only the newest, and deliberately: every token here IS a transaction id, so
@@ -540,7 +540,7 @@ class RoomStanding(BaseModel):
     room can hold."""
 
 
-class RoomStored(BaseModel):
+class StoredVersion(BaseModel):
     """A member of this room wrote the file.
 
     Told rather than discovered: the room already holds the text, so the only
@@ -555,7 +555,7 @@ class ReconstructionRequest(BaseModel):
     entries: list[Versions]
 
 
-class Clearing(BaseModel):
+class ClearedDrafts(BaseModel):
     """Drafts whose work has since reached everybody else."""
 
     transactions: list[UUID]
@@ -612,7 +612,7 @@ class History(BaseModel):
     """
 
 
-class Executed(BaseModel):
+class ExecutionRecord(BaseModel):
     """One recorded run, as it is read back."""
 
     transaction: UUID
@@ -624,7 +624,7 @@ class Executed(BaseModel):
 
 
 class Executions(BaseModel):
-    executions: list[Executed]
+    executions: list[ExecutionRecord]
 
 
 class SnapshotEntry(BaseModel):
@@ -635,12 +635,12 @@ class SnapshotEntry(BaseModel):
     content_version: UUID | None = None
 
 
-class SnapshotTaken(BaseModel):
+class SnapshotRecord(BaseModel):
     snapshot: UUID
     entries: list[SnapshotEntry]
 
 
-class Stranded(BaseModel):
+class StrandedDraft(BaseModel):
     """A draft whose work is still only where it was typed."""
 
     transaction: UUID
@@ -656,10 +656,10 @@ class StrandedDrafts(BaseModel):
     cannot report its own, which is why the flag is the server's.
     """
 
-    drafts: list[Stranded]
+    drafts: list[StrandedDraft]
 
 
-class Reconstructed(BaseModel):
+class ReconstructedEntry(BaseModel):
     """What those transactions said -- whichever way each of them went.
 
     Nothing here says whether a transaction was accepted. That is deliberate:
@@ -674,7 +674,7 @@ class Reconstructed(BaseModel):
     deleted: bool | None = None
     content: Body | None = None
 
-    unresolved: list[str] = []
+    unresolved_versions: list[str] = []
     """Which of the tokens asked about this server has never seen.
 
     Empty is the answer a caller wants. Anything in it names work that never
@@ -685,17 +685,17 @@ class Reconstructed(BaseModel):
 
 
 class ReconstructionResponse(BaseModel):
-    entries: list[Reconstructed]
+    entries: list[ReconstructedEntry]
 
 
-class Moved(BaseModel):
+class Location(BaseModel):
     """Where an entry went, and what it is called now."""
 
     name: str
     parent: UUID | None = None
 
 
-CARRIES_A_VALUE = {
+EVENTS_WITH_A_VALUE = {
     Event.CREATE,
     Event.NAME,
     Event.PARENT,
@@ -719,16 +719,16 @@ class StreamEvent(BaseModel):
     type: Event
     id: UUID
     transaction: UUID
-    value: Metadata | Moved | str | UUID | bool | None = None
+    value: Metadata | Location | str | UUID | bool | None = None
     user: UUID | None = None
     at: Occurrence
     """When the transaction this announces happened. A create's `value` carries
-    the same pair as the entry's `modified`, because at a birth they are the
+    the same pair as the entry's `modified_at`, because at a birth they are the
     same transaction."""
 
     def payload(self) -> dict[str, Any]:
         wire = self.model_dump(mode="json", exclude_none=True, exclude={"value"})
-        if self.type in CARRIES_A_VALUE:
+        if self.type in EVENTS_WITH_A_VALUE:
             # An explicit null: a parent event's value is None at the root.
             wire["value"] = to_jsonable_python(self.value, exclude_none=True)
         return wire
@@ -737,7 +737,7 @@ class StreamEvent(BaseModel):
 # -- initialize ----------------------------------------------------------------
 
 
-class Rejection(BaseModel):
+class RejectedTransaction(BaseModel):
     transaction: UUID
     reason: str
     version: UUID | None = None
@@ -748,20 +748,20 @@ MOST_TRANSACTIONS_PER_INITIALIZE = 10_000
 
 
 class InitializeRequest(BaseModel):
-    outbox: list[Submitted] = Field(
+    outbox: list[SubmittedRequest] = Field(
         default_factory=list, max_length=MOST_TRANSACTIONS_PER_INITIALIZE
     )
     """In counter order. Replay depends on it."""
 
 
 class InitializeResponse(BaseModel):
-    """DEPARTURE: `applied` is transaction ids. The contract echoes back the
+    """DEPARTURE: `applied_transactions` is transaction ids. The contract echoes back the
     full requests, which the client already holds and evicts by id."""
 
     token: str
     entries: list[Metadata]
-    applied: list[UUID]
-    rejected: list[Rejection]
+    applied_transactions: list[UUID]
+    rejected_transactions: list[RejectedTransaction]
 
 
 class TextContentResponse(BaseModel):

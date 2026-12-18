@@ -38,12 +38,12 @@ from utils.base58 import encode_uuid
 
 class _Catalog:
     model = "plain"
-    offered = ("plain", "deep")
+    offered_models = ("plain", "deep")
 
-    def thinking(self, model: str | None = None) -> tuple[str, ...]:
+    def list_thinking_levels(self, model: str | None = None) -> tuple[str, ...]:
         return {"plain": ("off", "low", "medium", "high"), "deep": ("low", "high")}.get(model or self.model, ())
 
-    def level(self, model: str | None = None) -> str | None:
+    def find_default_level(self, model: str | None = None) -> str | None:
         return {"plain": "medium", "deep": "high"}.get(model or self.model)
 
 
@@ -78,7 +78,7 @@ async def test_a_workspace_load_says_how_the_tutor_is_set_up_now(
         return response.json()
 
     first = await loaded()
-    assert (first["model"], first["thinking"]) == ("plain", ["off", "low", "medium", "high"])
+    assert (first["model"], first["thinking_levels"]) == ("plain", ["off", "low", "medium", "high"])
     assert (first["tutor_changes"], first["tutor_notes"]) == ("offer_or_apply", True)
 
     row = await test_session.get(Course, course.id)
@@ -86,7 +86,7 @@ async def test_a_workspace_load_says_how_the_tutor_is_set_up_now(
     row.tutor_config = TutorConfig(changes="offer", notes=False, model="deep", thinking=["high"])
     await test_session.commit()
     again = await loaded()
-    assert (again["model"], again["thinking"]) == ("deep", ["high"])
+    assert (again["model"], again["thinking_levels"]) == ("deep", ["high"])
     assert (again["tutor_changes"], again["tutor_notes"]) == ("offer", False)
 
 
@@ -113,7 +113,7 @@ async def test_a_student_may_not_name_another_model_and_staff_may(
         "/workspace/default", headers=instructors, params={"slug_or_activity_id": activity, "model": "deep"}
     )
     assert tried.status_code == status.HTTP_200_OK, tried.text
-    assert (tried.json()["model"], tried.json()["thinking"]) == ("deep", ["low", "high"])
+    assert (tried.json()["model"], tried.json()["thinking_levels"]) == ("deep", ["low", "high"])
 
 
 async def test_asking_with_another_model_is_refused_for_a_student_before_anything_is_written(

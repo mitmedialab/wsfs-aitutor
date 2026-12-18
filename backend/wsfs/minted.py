@@ -12,12 +12,12 @@ That is the property you want for ordering and for storage, and it is exactly
 the wrong one for "show me the time on the clock I was looking at": a user who
 works in Los Angeles on Monday and London on Tuesday produces two ids that say
 nothing about which was which. The offset has to be carried alongside, which is
-why `Transacted.offset` exists and why it rides on each transaction rather than
+why `TransactionRequest.offset` exists and why it rides on each transaction rather than
 on the connection -- see the note there.
 
 The instant is CLIENT-REPORTED, and a client's clock is its own. A skewed one
 mints ids that claim a time nobody experienced, and a hostile one can claim any
-time at all. Nothing here trusts it: `Occurrence.accepted` is the server's own
+time at all. Nothing here trusts it: `Occurrence.accepted_at` is the server's own
 clock, and it is the one to reconcile against when the two disagree.
 """
 

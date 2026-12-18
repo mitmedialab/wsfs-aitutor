@@ -121,7 +121,7 @@ async def ask(
     """
     # A server with no model provider's key offers nothing, so every name and
     # level would be refused here; it answers instead, saying why (below).
-    is_configured = getattr(generations.tutor, "configured", True)
+    is_configured = getattr(generations.tutor, "is_configured", True)
     catalog = generations.tutor
     async with backend.database.session() as session:
         settings = await tutor_settings_of(session, workspace_id, catalog)
@@ -137,22 +137,22 @@ async def ask(
         )
         member = await answers(session, user, settings)
     levels = thinking_for(settings, model, catalog) if model is not None else ()
-    if is_configured and query.thinking is not None and query.thinking not in levels:
+    if is_configured and query.thinking_level is not None and query.thinking_level not in levels:
         raise HTTPException(
             422,
             f"no such thinking level for"
             f" {model}:"
-            f" {query.thinking}."
+            f" {query.thinking_level}."
             + (
                 f" Offered: {', '.join(levels)}"
                 if levels
                 else " It offers no choice of level."
             ),
         )
-    thinking = (
-        level_for(settings, model, query.thinking, catalog)
+    thinking_level = (
+        level_for(settings, model, query.thinking_level, catalog)
         if is_configured and model is not None
-        else query.thinking
+        else query.thinking_level
     )
 
     async with backend.database.session() as session:
@@ -194,7 +194,7 @@ async def ask(
                 user_id=user,
                 text=result.text,
                 model=result.model,
-                thinking=result.thinking,
+                thinking_level=result.thinking_level,
                 failure=result.failure,
                 parts=result.parts,
             )
@@ -250,7 +250,7 @@ async def ask(
                 conversation,
                 record,
                 model,
-                cast(Any, thinking),
+                cast(Any, thinking_level),
             ),
         )
 
@@ -266,7 +266,7 @@ async def ask(
             tutor_briefing.conversation,
             record,
             model,
-            cast(Any, thinking),
+            cast(Any, thinking_level),
             tutor_briefing.tools,
             tutor_briefing.server,
             tutor_briefing.pictures,
@@ -352,7 +352,7 @@ async def hear(
             yield sent(AnswerEvent(type="delta", delta=delta).model_dump(mode="json"))
         yield sent(
             AnswerEvent(
-                type="ended",
+                type="end",
                 text=generation.text,
                 failure=generation.failure,
             ).model_dump(mode="json")
@@ -366,7 +366,7 @@ async def hear(
 
 
 @router.get("/workspaces/{workspace_id}/chat")
-async def conversation(
+async def read_conversation(
     workspace_id: Annotated[UUID, APIPath()],
     before: datetime | None = None,
     limit: int = 10,

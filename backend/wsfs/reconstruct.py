@@ -15,7 +15,7 @@ in the refused ones, and the answer does not say which it came from.
 
 What the answer DOES say is when a token cannot be found at all. That is not
 the same as an entry with no name: it is work that never reached this server,
-sitting in an outbox or gone with the tab that held it. `unresolved` names
+sitting in an outbox or gone with the tab that held it. `unresolved_versions` names
 those, so a caller rebuilding a tree can tell a hole from a fact.
 
 The route is a wrapper over `reconstructed`. Everything is here so that
@@ -33,7 +33,7 @@ from sqlmodel import col, desc, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from . import refusals
-from .contract import BinaryBody, Body, Reconstructed, TextBody, Versions
+from .contract import BinaryBody, Body, ReconstructedEntry, TextBody, Versions
 from .models import (
     BlobContent,
     Deletion,
@@ -150,7 +150,7 @@ async def reconstructed(
     text: Text,
     workspace_id: UUID,
     versions: Sequence[Versions],
-) -> list[Reconstructed]:
+) -> list[ReconstructedEntry]:
     """The filesystem those tokens describe, one answer per entry asked about.
 
     Rows are gathered a property at a time rather than an entry at a time, so
@@ -193,7 +193,7 @@ async def reconstructed(
         },
     )
 
-    answers: list[Reconstructed] = []
+    answers: list[ReconstructedEntry] = []
     for entry in versions:
         name = names.at(entry.name_version)
         parent = parents.at(entry.parent_version)
@@ -201,7 +201,7 @@ async def reconstructed(
         content = contents.at(entry.content_version)
 
         answers.append(
-            Reconstructed(
+            ReconstructedEntry(
                 id=entry.id,
                 name=None if name is None else name.name,
                 parent=None if parent is None else parent.parent_entry_id,
@@ -211,7 +211,7 @@ async def reconstructed(
                     if content is None
                     else await _content(session, text, content)
                 ),
-                unresolved=[
+                unresolved_versions=[
                     field
                     for field, token, row in (
                         (NAME, entry.name_version, name),

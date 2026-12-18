@@ -4,7 +4,7 @@
  * `transport.ts` as a type only.
  */
 import { onTestFinished } from "vitest";
-import type { StreamEvent, Submitted, Watched } from "./contract";
+import type { StreamEvent, SubmittedRequest, WatchedState } from "./contract";
 import { http, RETRYING, type Retrying, type Transport } from "./transport";
 
 /**
@@ -62,7 +62,7 @@ const outcome = async (act: () => Promise<unknown>) => {
   }
 };
 
-const write = (): Submitted =>
+const write = (): SubmittedRequest =>
   ({
     op: "write",
     transaction: "TX-1",
@@ -170,7 +170,7 @@ const event = (id: string) =>
   `data: ${JSON.stringify({ type: "write", id, transaction: "T", value: null })}\n`;
 
 /** Where a watched file stands, as the stream names it: an event of its own. */
-const watched = (name: string) => `event: watched\ndata: ${JSON.stringify({ name, title: "Settings" })}\n\n`;
+const watched = (name: string) => `event: watched_state\ndata: ${JSON.stringify({ name, title: "Settings" })}\n\n`;
 
 export const followed = async () => {
   const half = event("E-2");
@@ -194,7 +194,7 @@ export const followed = async () => {
     transport().follow("WS-1", "TOKEN", {
       alive: () => void (alive += 1),
       event: (one: StreamEvent) => void events.push(one.id),
-      watched: (one: Watched) => void told.push(one.name),
+      watched: (one: WatchedState) => void told.push(one.name),
       failed: (reason) => done(reason instanceof Error ? reason.message : String(reason)),
     });
   });
@@ -206,7 +206,7 @@ export const heard = async () => {
   answering({
     status: 200,
     headers: { "content-type": "text/event-stream" },
-    body: chunked(line("delta"), line("ended"), line("delta")),
+    body: chunked(line("delta"), line("end"), line("delta")),
   });
   const result: string[] = [];
   for await (const one of transport().hear("WS-1", "TOKEN")) result.push(one.type);

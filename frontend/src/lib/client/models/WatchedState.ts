@@ -3,19 +3,19 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { Problem } from './Problem';
-import type { Saved } from './Saved';
+import type { SavedVersion } from './SavedVersion';
 /**
  * A watched file of one workspace, as an editor is told it: by the route,
- * with its schema, and by the stream (`WATCHED`), without.
+ * with its schema, and by the stream (`WATCHED_STATE`), without.
  */
 export type WatchedState = {
     name: string;
     title: string;
     current: (string | null);
-    checked: (string | null);
-    looked_at: (Saved | null);
+    checked_at: (string | null);
+    checked_version: (SavedVersion | null);
     problems: Array<Problem>;
-    in_effect: (Saved | null);
+    in_effect: (SavedVersion | null);
     in_effect_since: (string | null);
     schema_hash: (string | null);
     schema?: (Record<string, any> | null);

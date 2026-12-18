@@ -40,7 +40,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from . import minted, records, refusals, stream
 from .blobs import Blobs
 from .contract import (
-    Acknowledged,
+    Acknowledgment,
     BinaryBody,
     Body,
     Create,
@@ -51,14 +51,14 @@ from .contract import (
     Move,
     Operation,
     Refusal,
-    Rejected,
+    Rejection,
     Rename,
     Reparent,
     Response,
-    Seen,
-    Submitted,
+    SeenVersions,
+    SubmittedRequest,
     TextBody,
-    Transacted,
+    TransactionRequest,
     Snapshot,
     Write,
 )
@@ -407,37 +407,37 @@ async def _refuses_delete(submission: Submission, request: Delete) -> str | None
         return None  # already what was asked for; nothing to refuse
     if (pinned := _pinned(submission, node)) is not None:
         return pinned
-    if (unissued_reason := await _any_unissued(submission, node, request.seen)) is not None:
+    if (unissued_reason := await _any_unissued(submission, node, request.seen_versions)) is not None:
         return unissued_reason
-    if _still_as_seen(node, request.seen):
+    if _still_as_seen(node, request.seen_versions):
         return None
-    return _what_later_versions_touched(node, request.seen)
+    return _what_later_versions_touched(node, request.seen_versions)
 
 
 def _presented(
-    seen: Seen,
+    seen_versions: SeenVersions,
 ) -> tuple[tuple[UUID | None, tuple[type[TransactionRow], ...]], ...]:
     return (
-        (seen.name_version, (Name,)),
-        (seen.parent_version, (Parent,)),
-        (seen.deleted_version, (Deletion,)),
-        (seen.content_version, CONTENT),
+        (seen_versions.name_version, (Name,)),
+        (seen_versions.parent_version, (Parent,)),
+        (seen_versions.deleted_version, (Deletion,)),
+        (seen_versions.content_version, CONTENT),
     )
 
 
-async def _any_unissued(submission: Submission, node: Node, seen: Seen) -> str | None:
-    for token, among in _presented(seen):
+async def _any_unissued(submission: Submission, node: Node, seen_versions: SeenVersions) -> str | None:
+    for token, among in _presented(seen_versions):
         if not await _was_issued(submission, node, token, among):
             return Refusal.UNKNOWN_VERSION
     return None
 
 
-def _still_as_seen(node: Node, seen: Seen) -> bool:
+def _still_as_seen(node: Node, seen_versions: SeenVersions) -> bool:
     return (
-        seen.name_version,
-        seen.parent_version,
-        seen.deleted_version,
-        seen.content_version,
+        seen_versions.name_version,
+        seen_versions.parent_version,
+        seen_versions.deleted_version,
+        seen_versions.content_version,
     ) == (
         node.name_version,
         node.parent_version,
@@ -446,16 +446,16 @@ def _still_as_seen(node: Node, seen: Seen) -> bool:
     )
 
 
-def _what_later_versions_touched(node: Node, seen: Seen) -> str:
+def _what_later_versions_touched(node: Node, seen_versions: SeenVersions) -> str:
     """Delete's refusal names what the client would have destroyed unseen.
 
     A move counts as a change of name: both change where the entry lives in
     the namespace, and the contract's reasons have no third word.
     """
-    return Refusal.modified(
-        name=(seen.name_version, seen.parent_version)
+    return Refusal.describe_modification(
+        name=(seen_versions.name_version, seen_versions.parent_version)
         != (node.name_version, node.parent_version),
-        content=seen.content_version != node.content_version,
+        content=seen_versions.content_version != node.content_version,
     )
 
 
@@ -598,7 +598,7 @@ _JUDGMENT: dict[Operation, Callable[[Submission, Any], Awaitable[str | None]]] =
 }
 
 
-async def refusal(submission: Submission, request: Submitted) -> str | None:
+async def refusal(submission: Submission, request: SubmittedRequest) -> str | None:
     """Why this request cannot be applied to this workspace, if it cannot.
 
     Reads only. Re-running it is how the reason for an earlier refusal is
@@ -615,7 +615,7 @@ _TOKEN_AT_STAKE: dict[Operation, Callable[[Node], UUID | None]] = {
 
 
 async def _conflicting_version(
-    submission: Submission, request: Submitted
+    submission: Submission, request: SubmittedRequest
 ) -> UUID | None:
     """What a client rebases onto: the current token of the property it lost.
 
@@ -656,7 +656,7 @@ async def approve(submission: Submission, *rows: TransactionRow) -> Applied:
 
 
 async def _acknowledge(submission: Submission, rows: Applied) -> Outcome:
-    return Outcome(Acknowledged(), await _announcing(submission, rows))
+    return Outcome(Acknowledgment(), await _announcing(submission, rows))
 
 
 async def _announcing(
@@ -669,7 +669,7 @@ async def _announcing(
     ]
 
 
-def _by(user: UUID, request: Transacted) -> dict[str, Any]:
+def _by(user: UUID, request: TransactionRequest) -> dict[str, Any]:
     """A transaction's own id is the primary key of every row it applies.
 
     Which also carries when the client acted: the id is a UUIDv7, so the
@@ -802,7 +802,7 @@ async def _apply_delete(submission: Submission, request: Delete) -> Outcome:
     node = await _live(submission, request)
     if node.deleted:
         # Acknowledging beats inventing a refusal for work already done.
-        return Outcome(Acknowledged())
+        return Outcome(Acknowledgment())
     stamp = _by(submission.user, request)
     return await _acknowledge(
         submission,
@@ -873,7 +873,7 @@ async def _apply_write(submission: Submission, request: Write) -> Outcome:
 async def _content_row(
     submission: Submission,
     entry_id: UUID,
-    request: Transacted,
+    request: TransactionRequest,
     body: Body | None,
     *,
     base: str,
@@ -907,7 +907,7 @@ async def _content_row(
     )
 
 
-async def _live(submission: Submission, request: Transacted) -> Node:
+async def _live(submission: Submission, request: TransactionRequest) -> Node:
     """The entry an accepted request names -- judgment has already found it."""
     node = await submission.node(request.id)
     if node is None:
@@ -933,7 +933,7 @@ def _content_log(body: Body) -> type[ContentRow]:
     return TextContent if body.type is Kind.TEXT else BlobContent
 
 
-def _writes(request: Submitted) -> tuple[type[TransactionRow], ...]:
+def _writes(request: SubmittedRequest) -> tuple[type[TransactionRow], ...]:
     """Which logs a transaction of this shape lands in.
 
     This is the same fact `stream.announced` reads backwards: which logs a
@@ -981,7 +981,7 @@ async def _spent_on(
 
 
 async def _already_applied(
-    submission: Submission, request: Submitted
+    submission: Submission, request: SubmittedRequest
 ) -> Outcome | None:
     """A transaction id is spent once, on one operation, against one entry.
 
@@ -1009,7 +1009,7 @@ async def _already_applied(
     is_reused = set(uses) != set(writes) or any(
         entry_id != request.id for entry_id in uses.values()
     )
-    return Outcome(Rejected(reason=Refusal.ID_TAKEN) if is_reused else Acknowledged())
+    return Outcome(Rejection(reason=Refusal.ID_TAKEN) if is_reused else Acknowledgment())
 
 
 async def _minted_elsewhere(submission: Submission, request: Create) -> bool:
@@ -1025,7 +1025,7 @@ async def _minted_elsewhere(submission: Submission, request: Create) -> bool:
 
 
 async def declined(
-    submission: Submission, request: Submitted, reason: str
+    submission: Submission, request: SubmittedRequest, reason: str
 ) -> Outcome:
     """Every refusal leaves this way, so none of them can leave without being
     recorded. What was asked is kept whether or not it was granted -- see
@@ -1034,11 +1034,11 @@ async def declined(
         submission, request, reason, *_writes(request)
     )
     return Outcome(
-        Rejected(reason=reason, version=await _conflicting_version(submission, request))
+        Rejection(reason=reason, version=await _conflicting_version(submission, request))
     )
 
 
-def _asks_to_be_kept(request: Submitted) -> bool:
+def _asks_to_be_kept(request: SubmittedRequest) -> bool:
     return isinstance(request, Write) and request.draft
 
 
@@ -1051,17 +1051,17 @@ async def kept(submission: Submission, request: Write) -> Outcome:
     await refusals.record(
         submission, request, Refusal.NOT_SHARED, *_writes(request)
     )
-    return Outcome(Acknowledged(draft=True))
+    return Outcome(Acknowledgment(draft=True))
 
 
-async def adjudicate(submission: Submission, request: Submitted) -> Outcome:
+async def adjudicate(submission: Submission, request: SubmittedRequest) -> Outcome:
     if isinstance(request, (Snapshot, Execute)):
         return await _recorded(submission, request)
     if _asks_to_be_kept(request):
         return await kept(submission, cast(Write, request))
     replay = await _already_applied(submission, request)
     if replay is not None:
-        if isinstance(replay.response, Rejected):
+        if isinstance(replay.response, Rejection):
             return await declined(submission, request, replay.response.reason)
         return replay  # a replay after a dropped response: free, by design
     if not submission.writable:
@@ -1092,7 +1092,7 @@ async def _recorded(
     workspace_id = submission.workspace
 
     if await records.already_recorded(session, request):
-        return Outcome(Acknowledged())  # a replay after a dropped response
+        return Outcome(Acknowledgment())  # a replay after a dropped response
 
     reason = (
         await records.refuses_snapshot(session, workspace_id, request)
@@ -1103,7 +1103,7 @@ async def _recorded(
         """Not through `declined`: that records what was asked in the refusal
         store, which is shaped around entry properties -- and neither of these
         is one. There is nothing here a later write could be diffed against."""
-        return Outcome(Rejected(reason=reason, version=None))
+        return Outcome(Rejection(reason=reason, version=None))
 
     if isinstance(request, Snapshot):
         for row in records.snapshot_rows(workspace_id, submission.user, request):
@@ -1112,7 +1112,7 @@ async def _recorded(
         session.add(
             records.execution_row(workspace_id, submission.user, request)
         )
-    return Outcome(Acknowledged())
+    return Outcome(Acknowledgment())
 
 
 async def snapshot(

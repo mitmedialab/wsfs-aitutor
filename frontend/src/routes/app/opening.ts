@@ -95,7 +95,7 @@ export const shown = (
     Opened,
     | "tutor"
     | "model"
-    | "thinking"
+    | "thinking_levels"
     | "tutor_changes"
     | "chat_title"
     | "chat_description"
@@ -117,7 +117,7 @@ export const shown = (
   readonly: opened.readonly ?? false,
   tutor: opened.tutor,
   tutorModel: opened.model ?? undefined,
-  tutorThinking: opened.thinking ?? undefined,
+  tutorThinking: opened.thinking_levels ?? undefined,
   tutorChanges: opened.tutor_changes ?? undefined,
   chat: { title: opened.chat_title, description: opened.chat_description, placeholder: opened.chat_placeholder },
   layout: { kind: opened.layout ?? "full", file: opened.layout_file },
@@ -157,7 +157,7 @@ declare namespace shown {
         opened: {
           tutor: true;
           model: "a-model";
-          thinking: ["low", "high"];
+          thinking_levels: ["low", "high"];
           tutor_changes: "offer";
           chat_title: "Ask Ada";
           chat_description: "She reads main.py.";
@@ -186,7 +186,7 @@ declare namespace shown {
         opened: {
           tutor: true;
           model: "a-model";
-          thinking: ["low"];
+          thinking_levels: ["low"];
           tutor_changes: "never";
           chat_title: "Ask the tutor";
           chat_description: "It can read your files in this activity.";
@@ -220,7 +220,7 @@ declare namespace shown {
         opened: {
           tutor: false;
           model: "a-model";
-          thinking: [];
+          thinking_levels: [];
           tutor_changes: "offer_or_apply";
           chat_title: "Ask the tutor";
           chat_description: "It can read your files in this activity.";

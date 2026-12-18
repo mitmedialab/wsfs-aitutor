@@ -6,7 +6,7 @@ import type { Occurrence } from './Occurrence';
 /**
  * One recorded run, as it is read back.
  */
-export type Executed = {
+export type ExecutionRecord = {
     transaction: string;
     snapshot: string;
     entry: string;

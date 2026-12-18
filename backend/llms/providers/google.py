@@ -31,7 +31,7 @@ api_key = os.getenv("GEMINI_API_KEY")
 @functools.cache
 def client() -> genai.Client:
     """Built on first use, not on import: a deployment without this provider's key
-still starts, and simply does not offer its models (`configured` below)."""
+still starts, and simply does not offer its models (`is_configured` below)."""
     return genai.Client(api_key=api_key)
 
 
@@ -426,7 +426,7 @@ class GoogleProvider(Provider):
     KEY = "GEMINI_API_KEY"
 
     @property
-    def configured(self) -> bool:
+    def is_configured(self) -> bool:
         """Whether `GEMINI_API_KEY` is set."""
         return bool(api_key)
 

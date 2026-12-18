@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { Workspace } from './Workspace';
-export type routes__workspace__endpoints__Subscribed__Response = {
+export type routes__workspace__endpoints__SubscribedWorkspaces__Response = {
     byCourse: Record<string, Array<Workspace>>;
 };
 

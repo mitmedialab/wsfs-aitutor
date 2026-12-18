@@ -13,7 +13,7 @@ import type {
   Response,
   Snapshot,
   StreamEvent,
-  Submitted,
+  SubmittedRequest,
   Transaction,
   Version,
   AnswerEvent,
@@ -22,7 +22,7 @@ import type {
   UserQuery,
   CardChoice,
   Transcript,
-  Watched,
+  WatchedState,
 } from "./contract";
 
 /**
@@ -57,7 +57,7 @@ export type Reading = {
    * told for each as the stream opens, and again each time the server checks
    * one. Not a change to a file, so never handed to `event`.
    */
-  watched?: (state: Watched) => void;
+  watched?: (state: WatchedState) => void;
   /**
    * The stream is over: refused, broken, or ended by the server. Called at
    * most once, and never after `close`.
@@ -85,7 +85,7 @@ export type Transport = {
    * the event stream with, and it is good for one stream. Not retried here:
    * the sync loop retries it.
    */
-  initialize: (workspace: Id, outbox: Submitted[]) => Promise<Snapshot>;
+  initialize: (workspace: Id, outbox: SubmittedRequest[]) => Promise<Snapshot>;
   /**
    * `keepalive` is for the last write of a session, made as the page is going
    * away. An ordinary fetch is canceled along with the document that made
@@ -96,7 +96,7 @@ export type Transport = {
    */
   submit: (
     workspace: Id,
-    request: Submitted,
+    request: SubmittedRequest,
     options?: { keepalive?: boolean },
   ) => Promise<Response>;
   /**
@@ -406,7 +406,7 @@ const read = async (body: ReadableStream<Uint8Array>, reading: Reading) => {
       else if (line.startsWith("event: ")) named = line.slice("event: ".length);
       else if (!line.startsWith("data: ")) continue;
       else if (named === undefined) reading.event(JSON.parse(line.slice("data: ".length)) as StreamEvent);
-      else if (named === "watched") reading.watched?.(JSON.parse(line.slice("data: ".length)) as Watched);
+      else if (named === "watched_state") reading.watched?.(JSON.parse(line.slice("data: ".length)) as WatchedState);
     }
   }
 };
@@ -634,7 +634,7 @@ export const http = (
            * Read no further once it has ended. Nothing follows it, and
            * holding the body open would hold a connection for nothing.
            */
-          if (event.type === "ended") {
+          if (event.type === "end") {
             await reader.cancel().catch(() => undefined);
             return;
           }
@@ -944,7 +944,7 @@ declare namespace http {
   >;
 
   /** the tutor's answer, delta by delta, read no further once it has ended */
-  export type Hear = Expect<Invoke<typeof heard, []>, "=", ["delta", "ended"]>;
+  export type Hear = Expect<Invoke<typeof heard, []>, "=", ["delta", "end"]>;
 
   // ── every endpoint, on the wire ────────────────────────────────────────────
   //
@@ -1052,7 +1052,7 @@ declare namespace http {
        * it as this workspace's.
        */
       [args: [call: "fetchAsset"], expected: Got<"/wsfs/workspaces/WS-1/blobs/D-1">],
-      /** Cleared drafts are named by transaction, under `transactions`, as `Clearing` reads them. */
+      /** Cleared drafts are named by transaction, under `transactions`, as `ClearedDrafts` reads them. */
       [args: [call: "cleared"], expected: Json<"/wsfs/workspaces/WS-1/drafts/cleared", { transactions: ["TX-1"] }>],
       /**
        * Settling a room is a POST with an empty JSON body: the route takes
@@ -1062,7 +1062,7 @@ declare namespace http {
       [args: [call: "settleRoom"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1", {}>],
       /** Warming is the same, at `/warm`. */
       [args: [call: "warmRoom"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1/warm", {}>],
-      /** Telling the host where a room's file now stands is `{ version }`, as `RoomStored` reads it. */
+      /** Telling the host where a room's file now stands is `{ version }`, as `StoredVersion` reads it. */
       [args: [call: "roomStored"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1/stored", { version: "V-1" }>],
       /**
        * A document update is handed over as raw bytes, not JSON: the route

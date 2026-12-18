@@ -8,7 +8,7 @@ import type { Told } from "../wsfs/history";
 
 export { sleep } from "$lib/harness";
 
-const at = (accepted: string | null) => ({ minted: null, offset: null, accepted });
+const at = (accepted: string | null) => ({ minted_at: null, offset: null, accepted_at: accepted });
 
 /**
  * A file two people wrote, newest first: a write of mine not sent yet, one

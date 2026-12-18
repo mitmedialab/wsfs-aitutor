@@ -178,7 +178,7 @@ async def test_a_starter_file_the_student_deleted_renamed_or_moved_does_not_come
     workspace = UUID((await _open(test_client, student, event))["raw_workspace_id"])
 
     tree = await _tree(workspace)
-    await _act(test_client, student, workspace, op="delete", id=str(tree["a.py"].id), seen=_seen(tree["a.py"]))
+    await _act(test_client, student, workspace, op="delete", id=str(tree["a.py"].id), seen_versions=_seen(tree["a.py"]))
     await _act(
         test_client, student, workspace,
         op="rename", id=str(tree["b.py"].id), name="b2.py", name_version=str(tree["b.py"].name_version),
@@ -221,7 +221,7 @@ async def test_a_students_own_file_at_a_starter_files_path_is_never_overwritten(
     assert given.source_entry_id == starter.id
 
     tree = await _tree(workspace)
-    await _act(test_client, student, workspace, op="delete", id=str(tree["main.py"].id), seen=_seen(tree["main.py"]))
+    await _act(test_client, student, workspace, op="delete", id=str(tree["main.py"].id), seen_versions=_seen(tree["main.py"]))
     await _open(test_client, student, event)
     assert await _files(workspace) == {}
 

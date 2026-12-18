@@ -131,7 +131,7 @@ try {
     transaction: crypto.randomUUID(),
     op: "delete",
     id: notes.id,
-    seen: {
+    seen_versions: {
       name_version: notes.name_version,
       parent_version: notes.parent_version,
       deleted_version: notes.deleted_version,

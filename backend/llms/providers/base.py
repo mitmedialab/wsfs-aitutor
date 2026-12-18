@@ -262,7 +262,7 @@ class Provider(ABC):
     """The environment variable holding its API key, for messages and docs."""
 
     @property
-    def configured(self) -> bool:
+    def is_configured(self) -> bool:
         """Whether its key is set. A provider without one takes no request, so
         its models are not offered and a question naming one falls back."""
         return True
@@ -270,7 +270,7 @@ class Provider(ABC):
     def serves(self, model: str) -> bool:
         """Whether this provider would answer `model`: one of its own, and it
         has the key to ask."""
-        return model.startswith(self.PREFIXES) and self.configured
+        return model.startswith(self.PREFIXES) and self.is_configured
 
     @staticmethod
     async def _Collect[ItemT](stream: AsyncIterator[ItemT]) -> list[ItemT]:

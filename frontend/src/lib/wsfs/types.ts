@@ -18,7 +18,7 @@ import type {
   Transaction,
   Transcript,
   Version,
-  Watched,
+  WatchedState,
 } from "./contract";
 import type * as effective from "./effective";
 import type { Told } from "./history";
@@ -179,7 +179,7 @@ export type Workspace = {
    * opens and again whenever the server checks one, so a listener needs
    * nothing else to stay current. Without `schema`. Returns the unsubscribe.
    */
-  watched: (listener: (state: Watched) => void) => () => void;
+  watched: (listener: (state: WatchedState) => void) => () => void;
 
   /**
    * What the file at `path` holds now, from the cache or the server.

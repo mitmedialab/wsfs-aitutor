@@ -56,8 +56,8 @@ from .contract import (
     Delete,
     Kind,
     Refusal,
-    Rejected,
-    Seen,
+    Rejection,
+    SeenVersions,
     TextBody,
     Write,
     to_nfc,
@@ -93,7 +93,7 @@ class Unusable(ValueError):
     RAISED, where a workspace's refusals are reported. The difference is who
     is wrong. A folder that is full and a file already sitting where one was
     wanted are facts about the workspace, and the caller could not have known
-    them -- so they come back in `Placed.refused` and everything else still
+    them -- so they come back in `PlacementResult.refused_paths` and everything else still
     lands. A path with a null byte in it, or a caller asking for `a` to be a
     file and `a/b` to be under it, is the CALL being wrong, and half-applying
     it would leave a workspace in a state nobody described.
@@ -256,7 +256,7 @@ class PlacedEntry:
 
 @final
 @dataclass(frozen=True)
-class NotPlaced:
+class RefusedPath:
     """One path the workspace would not have, and why.
 
     NAMED BY THE PATH the caller gave, because that is the only name the
@@ -272,40 +272,40 @@ class NotPlaced:
 
 @final
 @dataclass
-class Placed:
+class PlacementResult:
     """What one call did, path by path."""
 
     workspace: UUID
     entries: list[PlacedEntry] = field(default_factory=list)
-    refused: list[NotPlaced] = field(default_factory=list)
+    refused_paths: list[RefusedPath] = field(default_factory=list)
     """Paths the workspace declined -- a file already sitting where a folder
     was needed, a folder where a file was, a tree already as deep as it may
-    go. Reported rather than raised, exactly as `clone.Cloned.refused` is and
+    go. Reported rather than raised, exactly as `clone.CloneResult.missing_entries` is and
     for the same reason: one path that could not land is not a reason to
     throw away every path that did."""
 
     @property
     def complete(self) -> bool:
-        return not self.refused
+        return not self.refused_paths
 
-    def _were(self, change: Change) -> list[PlacedEntry]:
+    def _select(self, change: Change) -> list[PlacedEntry]:
         return [entry for entry in self.entries if entry.change is change]
 
     @property
-    def created(self) -> list[PlacedEntry]:
-        return self._were(Change.CREATED)
+    def created_entries(self) -> list[PlacedEntry]:
+        return self._select(Change.CREATED)
 
     @property
-    def written(self) -> list[PlacedEntry]:
-        return self._were(Change.WRITTEN)
+    def written_entries(self) -> list[PlacedEntry]:
+        return self._select(Change.WRITTEN)
 
     @property
-    def unchanged(self) -> list[PlacedEntry]:
-        return self._were(Change.UNCHANGED)
+    def unchanged_entries(self) -> list[PlacedEntry]:
+        return self._select(Change.UNCHANGED)
 
     @property
-    def deleted(self) -> list[PlacedEntry]:
-        return self._were(Change.DELETED)
+    def deleted_entries(self) -> list[PlacedEntry]:
+        return self._select(Change.DELETED)
 
     @property
     def files(self) -> list[UUID]:
@@ -333,7 +333,7 @@ async def placed_into(
     *,
     prune: bool = False,
     overwrite: bool = True,
-) -> tuple[Placed, list[Emitted]]:
+) -> tuple[PlacementResult, list[Emitted]]:
     """Make this workspace hold exactly these files, at these paths.
 
     `targets` is already taken apart and checked -- see `parsed`, which is what
@@ -356,7 +356,7 @@ async def placed_into(
     than written, so there is nothing for the flag to protect.
     """
     schema, session = submission.schema, submission.session
-    placement = Placed(workspace=submission.workspace)
+    placement = PlacementResult(workspace=submission.workspace)
     events: list[Emitted] = []
 
     current = held_paths(await schema.tree.nodes(session, submission.workspace))
@@ -378,14 +378,14 @@ async def placed_into(
 
         THE REASON, not a flag. A file the workspace declined declined it for
         a reason of its own -- too deep, a full folder, a name it will not
-        take -- and a caller reading `Placed.refused` is reading it to find
+        take -- and a caller reading `PlacementResult.refused_paths` is reading it to find
         out which. Only a file whose FOLDER could not be made is told
         `CREATE_REFUSED`, because that one really is somebody else's problem.
         """
         outcome = await service.adjudicate(submission, request)
         events.extend(outcome.events)
         answer = outcome.response
-        return answer.reason if isinstance(answer, Rejected) else None
+        return answer.reason if isinstance(answer, Rejection) else None
 
     # -- the folders the paths need, shallowest first --------------------------------
 
@@ -424,7 +424,7 @@ async def placed_into(
     for path, content in sorted(targets.items()):
         pretty = joined(path)
         if (block_reason := unusable.get(path[:-1])) is not None:
-            placement.refused.append(NotPlaced(pretty, block_reason))
+            placement.refused_paths.append(RefusedPath(pretty, block_reason))
             continue
         existing = current.get(path)
 
@@ -440,7 +440,7 @@ async def placed_into(
                     content=_body(content),
                 )
             )) is not None:
-                placement.refused.append(NotPlaced(pretty, why))
+                placement.refused_paths.append(RefusedPath(pretty, why))
                 continue
             placement.entries.append(
                 PlacedEntry(pretty, new_id, Type.FILE, Change.CREATED)
@@ -448,7 +448,7 @@ async def placed_into(
             continue
 
         if existing.is_folder:
-            placement.refused.append(NotPlaced(pretty, Refusal.NOT_A_FILE))
+            placement.refused_paths.append(RefusedPath(pretty, Refusal.NOT_A_FILE))
             continue
         if await _holds(schema, session, existing, content):
             """The point of the whole exercise. Nothing is written, so nothing
@@ -462,7 +462,7 @@ async def placed_into(
             """Told to add, and something else is already here. Refused rather
             than raised: one occupied path is not a reason to throw away the
             files that had nowhere to conflict with."""
-            placement.refused.append(NotPlaced(pretty, Refusal.PATH_OCCUPIED))
+            placement.refused_paths.append(RefusedPath(pretty, Refusal.PATH_OCCUPIED))
             continue
         if existing.content_version is None:
             raise LookupError(f"file {existing.id} holds no content to write against")
@@ -474,7 +474,7 @@ async def placed_into(
                 content=_body(content),
             )
         )) is not None:
-            placement.refused.append(NotPlaced(pretty, why))
+            placement.refused_paths.append(RefusedPath(pretty, why))
             continue
         placement.entries.append(PlacedEntry(pretty, existing.id, Type.FILE, Change.WRITTEN))
 
@@ -489,7 +489,7 @@ async def placed_into(
 
 async def _pruned(
     submission: Submission,
-    placement: Placed,
+    placement: PlacementResult,
     current: Mapping[Segments, Node],
     targets: Mapping[Segments, str],
 ) -> list[Emitted]:
@@ -524,7 +524,7 @@ async def _pruned(
             Delete(
                 transaction=mint(),
                 id=node.id,
-                seen=Seen(
+                seen_versions=SeenVersions(
                     name_version=node.name_version,
                     parent_version=node.parent_version,
                     deleted_version=node.deleted_version,
@@ -533,8 +533,8 @@ async def _pruned(
             ),
         )
         events.extend(outcome.events)
-        if isinstance(outcome.response, Rejected):
-            placement.refused.append(NotPlaced(joined(path), outcome.response.reason))
+        if isinstance(outcome.response, Rejection):
+            placement.refused_paths.append(RefusedPath(joined(path), outcome.response.reason))
             continue
         placement.entries.append(
             PlacedEntry(joined(path), node.id, node.entry.type, Change.DELETED)

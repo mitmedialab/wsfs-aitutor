@@ -35,8 +35,8 @@ key names its target table in the field itself -- and that is two table names,
 `USERS` and `WORKSPACES`, rather than any class of the host's. Nothing here
 reads a user or a workspace: it stores their ids and scopes queries by them.
 
-The tutor's tables are in `llms/tutor/models.py`. They keep the `wsfs_` prefix
-they were created with, because renaming a table is a migration.
+The tutor's tables are in `llms/tutor/models.py`, under the same `wsfs_`
+prefix.
 """
 
 from __future__ import annotations
@@ -352,10 +352,10 @@ class RefusedRow(WithID, WithTime, IsAbstractClass):
     op: str = Field(nullable=False)
     reason: str = Field(index=True, nullable=False)
 
-    presented: ID | None = Field(default=None, nullable=True)
+    presented_version: ID | None = Field(default=None, nullable=True)
     """The token this request claimed for the property this row is about.
 
-    One token, not the whole `Seen` a delete presents: this row is about one
+    One token, not the whole `SeenVersions` a delete presents: this row is about one
     property, and the token that matters to it is its own. It is also what
     makes a refused write readable again -- it names the text the delta below
     was taken against.
@@ -730,7 +730,7 @@ class StreamToken(named("stream_tokens"), table=True):
     user_id: ID = ForeignKeyField(USERS)
     workspace_id: ID = ForeignKeyField(WORKSPACES)
     position: int = Field(nullable=False)
-    expires: datetime = Field(
+    expires_at: datetime = Field(
         # SQLModel annotates sa_type as `type[Any]` but hands it to Column(),
         # which takes an instance just as happily.
         sa_type=cast(type[TypeEngine[Any]], TIMESTAMP(timezone=True)),
@@ -791,7 +791,7 @@ class WatchedFile(WithID, named("watched_files"), table=True):
 
     workspace_id: ID = ForeignKeyField(WORKSPACES)
     name: str = Field(nullable=False)
-    looked_at: UUID | None = Field(default=None, nullable=True)
+    checked_version: UUID | None = Field(default=None, nullable=True)
     """The content version last checked. Null when there was no such file,
     or it held bytes."""
     in_effect: UUID | None = Field(default=None, nullable=True)
@@ -803,9 +803,9 @@ class WatchedFile(WithID, named("watched_files"), table=True):
     problems: list[dict[str, Any]] = Field(
         default_factory=list, sa_type=JSONB, nullable=False
     )
-    """What is wrong with `looked_at`, as `watch.Problem`s. When none of
+    """What is wrong with `checked_version`, as `watch.Problem`s. When none of
     them blocks, it is in effect and these are notes."""
-    checked: datetime = Field(
+    checked_at: datetime = Field(
         default_factory=now, sa_type=TIMESTAMP(timezone=True), nullable=False  # pyright: ignore[reportArgumentType]
     )
 

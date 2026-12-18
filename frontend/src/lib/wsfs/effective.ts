@@ -51,24 +51,24 @@ export type Effective = {
 /**
  * When a QUEUED transaction happened, as far as anyone can yet say.
  *
- * `accepted` is null, and that is the whole point of it being nullable: this
+ * `accepted_at` is null, and that is the whole point of it being nullable: this
  * client acted, nobody has agreed yet, and a UI that wants to mark pending
  * work has the fact rather than having to consult the outbox for it. When the
  * event for this transaction arrives the overlay disappears and the confirmed
- * entry underneath carries a real `accepted` -- so the null resolves by the
+ * entry underneath carries a real `accepted_at` -- so the null resolves by the
  * same cancellation that makes every other optimistic change stop flickering.
  */
 const pending = (request: Held): Occurrence => ({
-  minted: mintedAt(request.transaction)?.toISOString() ?? null,
+  minted_at: mintedAt(request.transaction)?.toISOString() ?? null,
   offset: request.offset ?? null,
-  accepted: null,
+  accepted_at: null,
 });
 
 /**
  * What an op does, and what it does it to, in one place -- so a reader asking
  * "who set this" and a reader asking "what does it say" cannot disagree.
  *
- * Every one of them moves `modified`, `write` included -- it changes nothing
+ * Every one of them moves `modified_at`, `write` included -- it changes nothing
  * else about an entry, which is why it is absent from the confirmed path, and
  * it is the most ordinary reason a file's mtime moves. Only the mtime: a
  * queued write's transaction is NOT laid over `content_version`, because that
@@ -128,7 +128,7 @@ const proposed = (request: Create): Metadata => ({
   parent_version: request.transaction,
   deleted_version: request.transaction,
   content_version: request.content ? request.transaction : null,
-  modified: pending(request),
+  modified_at: pending(request),
 });
 
 const credit = (
@@ -174,7 +174,7 @@ export const of = (confirmed: Confirmed, outboxEntries: Entry[]): Effective => {
     if (entry === undefined || overlay === undefined) continue;
     view.set(request.id, {
       ...overlay.apply(entry, request),
-      modified: pending(request),
+      modified_at: pending(request),
     });
     credit(overlaid, request.id, overlay.touches, request.transaction);
   }
@@ -226,7 +226,7 @@ declare namespace of {
   >;
 
   /**
-   * A queued write moves `modified` and NOTHING else: its transaction is not
+   * A queued write moves `modified_at` and NOTHING else: its transaction is not
    * laid over `content_version`, because that token invalidates the content
    * cache, and the cache must not be told a write landed before it did.
    */

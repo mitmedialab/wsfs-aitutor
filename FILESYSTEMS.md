@@ -221,7 +221,7 @@ Schema when an editor can draw it as a form.
   guest as "a guest": `PEOPLE` in `routes/watched.py`).
 - **Told, not asked.** Each check that changes where a file stands is told to
   every page that has the workspace open, over its event stream (`GET
-  /wsfs/workspaces/{id}/stream`): an `event: watched` beside the file events,
+  /wsfs/workspaces/{id}/stream`): an `event: watched_state` beside the file events,
   holding the same state without the schema, only its hash. A stream also
   says where each watched file stands as it opens, after its replay, so a
   page that connects (or reconnects) after a change still has it. These have

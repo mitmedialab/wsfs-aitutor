@@ -9,7 +9,7 @@
  * them out on the `Workspace` it returns.
  */
 import type { Content } from "./content";
-import type { Id, Submitted } from "./contract";
+import type { Id, SubmittedRequest } from "./contract";
 import type * as effective from "./effective";
 import { mint } from "./identity";
 import { offset } from "./minted";
@@ -63,7 +63,7 @@ export const rescueAndRecovery = (
             content: { type: "text", content: text },
             draft: false,
             offset: offset(),
-          } as Submitted,
+          } as SubmittedRequest,
           { keepalive: true },
         )
         .catch(() => undefined);

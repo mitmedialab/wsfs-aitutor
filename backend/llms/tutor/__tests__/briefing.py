@@ -39,12 +39,12 @@ class _Catalog:
     only two."""
 
     model = "plain"
-    offered = ("plain", "deep")
+    offered_models = ("plain", "deep")
 
-    def thinking(self, model: str | None = None) -> tuple[str, ...]:
+    def list_thinking_levels(self, model: str | None = None) -> tuple[str, ...]:
         return {"plain": ("off", "low", "medium", "high"), "deep": ("low", "high")}.get(model or self.model, ())
 
-    def level(self, model: str | None = None) -> str | None:
+    def find_default_level(self, model: str | None = None) -> str | None:
         return {"plain": "medium", "deep": "high"}.get(model or self.model)
 
 
@@ -141,7 +141,7 @@ async def test_unset_everywhere_is_the_default(test_session: TestSession):
     here = await _Here.create(test_session)
     settings = await _settings(test_session, here.work)
     assert (settings.enabled, settings.changes, settings.notes, settings.runs_code) == (True, "offer_or_apply", True, True)
-    assert (settings.model, settings.thinking) == ("plain", ("off", "low", "medium", "high"))
+    assert (settings.model, settings.thinking_levels) == ("plain", ("off", "low", "medium", "high"))
     assert (settings.course_id, settings.activity_id) == (here.course.id, here.event.id)
 
 
@@ -155,7 +155,7 @@ async def test_the_activitys_settings_hold_over_the_courses(test_session: TestSe
     )
     settings = await _settings(test_session, here.work)
     assert (settings.changes, settings.notes, settings.runs_code) == ("offer", True, False)
-    assert (settings.model, settings.thinking) == ("deep", ("high",))
+    assert (settings.model, settings.thinking_levels) == ("deep", ("high",))
 
     # The course's files belong to no activity: the course's settings alone.
     course_files = await test_session.get(Workspace, here.course_files)
@@ -323,7 +323,7 @@ async def test_a_board_beside_a_deck_brings_both_kits_and_both_are_listed(test_s
     assert _systems(both)[1:3] == [board.kit(True).system, document.kit(True).system]
     assert {"show_graph", "read_board", "read_document"} <= set(both.server)
     question = both.conversation[-1].text
-    assert "- sketch.board (in front), a whiteboard, 1 item: 1 math." in question
+    assert "- sketch.board (focused), a whiteboard, 1 item: 1 math." in question
     assert "- cells.cards, a structured document (cards), 13 characters of JSON -- Deck: Cells." in question
     # One of each kind: no tool needs file_path, so the lines name none.
     assert "file_path" not in question

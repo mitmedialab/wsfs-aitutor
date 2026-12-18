@@ -188,7 +188,7 @@ class CourseSettings(BaseModel):
 
 
 def _with_models(schema: dict[str, Any]) -> dict[str, Any]:
-    offered = list(tutor_settings.TUTOR.offered)
+    offered = list(tutor_settings.TUTOR.offered_models)
     for name in ("TutorConfig", "ActivityTutor"):
         if name in schema.get("$defs", {}):
             with_models({"$defs": {"TutorConfig": schema["$defs"][name]}}, offered)
@@ -292,7 +292,7 @@ def _instruction_problems(
 
 
 def _model_problems(tutor: TutorConfig, at: str) -> list[Problem]:
-    offered = tutor_settings.TUTOR.offered
+    offered = tutor_settings.TUTOR.offered_models
     if tutor.model is not None and tutor.model not in offered:
         return [
             Problem(where=f"{at}/model", what=f"This server doesn't offer {tutor.model}. Offered: {', '.join(offered)}.")
@@ -594,7 +594,7 @@ async def written_at_start() -> None:
                 .join(WatchedFile, col(WatchedFile.workspace_id) == col(Workspace.id))
                 .where(col(WatchedFile.name) == SETTINGS)
                 # A row for a file that isn't there says so: no version.
-                .where(col(WatchedFile.looked_at).is_not(None))
+                .where(col(WatchedFile.checked_version).is_not(None))
             )
             activities = (
                 await session.exec(

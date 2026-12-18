@@ -305,7 +305,7 @@ async def test_a_reader_is_refused_every_change(
         f"{at}/initialize", headers=students, json={"outbox": [queued]}
     )
     assert replay.status_code == 200, replay.text
-    assert replay.json()["rejected"] == [
+    assert replay.json()["rejected_transactions"] == [
         {"transaction": queued["transaction"], "reason": Refusal.READ_ONLY}
     ]
     assert [entry["name"] for entry in replay.json()["entries"]] == ["syllabus.md"]

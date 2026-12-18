@@ -40,7 +40,7 @@ from wsfs import backend as wsfs_backend
 from wsfs.contract import Move, Refusal, Rename
 from wsfs.controller import Notice, Streamed, WorkspaceController
 from wsfs.minted import mint
-from wsfs.watch import WATCHED, Problem, Watch, Watcher, WatchedState, schema_hash
+from wsfs.watch import WATCHED_STATE, Problem, Watch, Watcher, WatchedState, schema_hash
 
 UNIQUE = uuid4().hex[:8]
 
@@ -133,8 +133,8 @@ async def test_a_write_to_the_file_takes_effect_and_a_bad_one_changes_nothing(
     await watcher.settled()
     assert await _name_of(test_session, course) == _called("Rivers")
     first = await _state(watcher, files)
-    assert first.current is not None and first.looked_at is not None and first.in_effect is not None
-    assert (first.looked_at.version, first.in_effect.version, first.problems) == (first.current, first.current, [])
+    assert first.current is not None and first.checked_version is not None and first.in_effect is not None
+    assert (first.checked_version.version, first.in_effect.version, first.problems) == (first.current, first.current, [])
 
     # Its watch renames the course, then answers a problem: rolled back.
     await wsfs.place(
@@ -143,8 +143,8 @@ async def test_a_write_to_the_file_takes_effect_and_a_bad_one_changes_nothing(
     await watcher.settled()
     assert await _name_of(test_session, course) == _called("Rivers")
     refused = await _state(watcher, files)
-    assert refused.looked_at is not None and refused.in_effect is not None
-    assert refused.looked_at.version == refused.current != first.current
+    assert refused.checked_version is not None and refused.in_effect is not None
+    assert refused.checked_version.version == refused.current != first.current
     assert refused.in_effect.version == first.current
     assert refused.problems == [Problem(where="/refuse", what="Not this one.")]
 
@@ -180,7 +180,7 @@ async def test_other_files_and_other_kinds_set_nothing_off(
     assert await _name_of(test_session, course) != _called("Elsewhere")
     # Looked at, and found no such file: said so, nothing in effect.
     state = await _state(watcher, files)
-    assert (state.current, state.looked_at, state.in_effect) == (None, None, None)
+    assert (state.current, state.checked_version, state.in_effect) == (None, None, None)
     assert state.problems == [Problem(where="", what="There's no such file.")]
     async with watcher.database.session() as session:
         assert await watcher.states(session, activity) == []
@@ -258,23 +258,23 @@ async def test_the_route_says_where_each_watched_file_stands(
     assert state["schema"] == SCHEMA
     assert state["schema_hash"] == schema_hash(SCHEMA) is not None
     assert state["in_effect"] is None and state["in_effect_since"] is None
-    assert state["looked_at"]["version"] == state["current"]
-    assert state["looked_at"]["saved_by"] == email and state["looked_at"]["saved_at"] is not None
-    assert state["checked"] is not None
+    assert state["checked_version"]["version"] == state["current"]
+    assert state["checked_version"]["saved_by"] == email and state["checked_version"]["saved_at"] is not None
+    assert state["checked_at"] is not None
     assert state["problems"] == [{"where": "/refuse", "what": "Not this one.", "blocks": True}]
 
     # Fixed: in effect since it was checked, saved by whoever saved it.
     await wsfs.place(workspace=files, files={"course.json": _said("Streams")}, user=staff, warm=False)
     await watcher.settled()
     (state,) = (await test_client.get(f"/wsfs/workspaces/{files}/watched", headers=header)).json()
-    assert state["in_effect"] == state["looked_at"]
+    assert state["in_effect"] == state["checked_version"]
     assert (state["in_effect"]["version"], state["in_effect"]["saved_by"]) == (state["current"], email)
-    assert state["in_effect_since"] == state["checked"]
+    assert state["in_effect_since"] == state["checked_at"]
 
 
 def _watched(told: list[Streamed]) -> list[dict]:
     """The watched-file notices a stream's queue was given, in order."""
-    return [item.payload for item in told if isinstance(item, Notice) and item.event == WATCHED]
+    return [item.payload for item in told if isinstance(item, Notice) and item.event == WATCHED_STATE]
 
 
 async def _drained(queue: asyncio.Queue[Streamed]) -> list[Streamed]:
@@ -313,13 +313,13 @@ async def test_each_check_is_told_to_the_workspaces_open_streams(
         assert {(state.name, state.title, state.schema_hash) for state in (applied, refused, again)} == {
             ("course.json", "Course name", schema_hash(SCHEMA))
         }
-        assert applied.in_effect is not None and applied.looked_at == applied.in_effect
+        assert applied.in_effect is not None and applied.checked_version == applied.in_effect
         assert (applied.in_effect.saved_by, applied.problems) == (email, [])
-        assert refused.looked_at is not None and refused.looked_at != applied.looked_at
+        assert refused.checked_version is not None and refused.checked_version != applied.checked_version
         assert refused.in_effect == applied.in_effect
         assert refused.problems == [Problem(where="/refuse", what="Not this one.")]
-        assert again.in_effect is not None and again.in_effect == again.looked_at != refused.in_effect
-        checked = [state.checked for state in (applied, refused, again)]
+        assert again.in_effect is not None and again.in_effect == again.checked_version != refused.in_effect
+        checked = [state.checked_at for state in (applied, refused, again)]
         assert all(checked) and checked == sorted(checked)  # pyright: ignore[reportArgumentType]
     finally:
         await registry.release_stream(files, queue)
@@ -365,11 +365,11 @@ async def test_a_stream_says_where_each_file_stands_as_it_opens(
         app.dependency_overrides.pop(wsfs_backend.backend_dependency, None)
     assert response.status_code == 200, response.text
     messages = [message for message in response.text.split("\n\n") if message]
-    watched = [message for message in messages if message.startswith(f"event: {WATCHED}\n")]
+    watched = [message for message in messages if message.startswith(f"event: {WATCHED_STATE}\n")]
     assert len(watched) == 1, messages
     state = WatchedState.model_validate(json.loads(watched[0].split("data: ", 1)[1]))
-    assert state.looked_at is not None and state.in_effect is not None
-    assert state.looked_at.version == state.current != state.in_effect.version
+    assert state.checked_version is not None and state.in_effect is not None
+    assert state.checked_version.version == state.current != state.in_effect.version
     assert state.problems == [Problem(where="/refuse", what="Not this one.")]
     assert state.schema_ is None and state.schema_hash == schema_hash(SCHEMA)
 

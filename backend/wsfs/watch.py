@@ -152,11 +152,11 @@ Tell = Callable[[UUID, Notice], None]
 """Put a notice on every stream open on a workspace (`ControllerRegistry.tell`).
 It must not block: it is called inside a check."""
 
-WATCHED = "watched"
+WATCHED_STATE = "watched_state"
 """The stream's event that says where a watched file stands."""
 
 
-class Saved(BaseModel):
+class SavedVersion(BaseModel):
     """One version of a watched file, as the file's history has it."""
 
     version: UUID
@@ -171,24 +171,24 @@ class Saved(BaseModel):
 
 class WatchedState(BaseModel):
     """A watched file of one workspace, as an editor is told it: by the route,
-    with its schema, and by the stream (`WATCHED`), without."""
+    with its schema, and by the stream (`WATCHED_STATE`), without."""
 
     name: str
     title: str
     """What the people editing it call it (`Watch.title`)."""
     current: UUID | None
-    """The file's content version now. When it is not `looked_at`, a check
+    """The file's content version now. When it is not `checked_version`, a check
     is on its way."""
-    checked: datetime | None
+    checked_at: datetime | None
     """When the server last looked at it; None for never. Of two states of
     one file, the one checked later is the newer."""
-    looked_at: Saved | None
+    checked_version: SavedVersion | None
     """The version the server last looked at, which `problems` are about.
     None when it found no such file, or one holding bytes."""
     problems: list[Problem]
-    """What is wrong with `looked_at`. None that blocks means it took effect,
+    """What is wrong with `checked_version`. None that blocks means it took effect,
     and these are notes."""
-    in_effect: Saved | None
+    in_effect: SavedVersion | None
     """The version whose values hold; None when none has taken effect."""
     in_effect_since: datetime | None
     """When `in_effect` took effect."""
@@ -203,7 +203,7 @@ class WatchedState(BaseModel):
     def notice(self) -> Notice:
         """This state as a stream tells it: without the schema."""
         return Notice(
-            event=WATCHED, payload=self.model_dump(mode="json", by_alias=True, exclude={"schema_"})
+            event=WATCHED_STATE, payload=self.model_dump(mode="json", by_alias=True, exclude={"schema_"})
         )
 
 
@@ -292,14 +292,14 @@ class Watcher:
         node = await self.schema.tree.at_root(session, workspace_id, watch.name)
         row = await self._row(session, workspace_id, watch.name)
         schema = watch.schema_now()
-        versions = [] if row is None else [v for v in (row.looked_at, row.in_effect) if v is not None]
+        versions = [] if row is None else [v for v in (row.checked_version, row.in_effect) if v is not None]
         saved = await self._saved(session, versions)
         return WatchedState(
             name=watch.name,
             title=watch.title,
             current=_version(node),
-            checked=None if row is None else row.checked,
-            looked_at=None if row is None or row.looked_at is None else saved[row.looked_at],
+            checked_at=None if row is None else row.checked_at,
+            checked_version=None if row is None or row.checked_version is None else saved[row.checked_version],
             problems=[] if row is None else [Problem(**p) for p in row.problems],
             in_effect=None if row is None or row.in_effect is None else saved[row.in_effect],
             in_effect_since=None if row is None else row.in_effect_since,
@@ -307,7 +307,7 @@ class Watcher:
             schema=schema if with_schema else None,
         )
 
-    async def _saved(self, session: AsyncSession, versions: Collection[UUID]) -> dict[UUID, Saved]:
+    async def _saved(self, session: AsyncSession, versions: Collection[UUID]) -> dict[UUID, SavedVersion]:
         """When each of these versions was saved, and by whom, from the
         file's history."""
         if not versions:
@@ -321,10 +321,10 @@ class Watcher:
         ).all()
         shown = {} if self.people is None else await self.people.shown(session, {user for _, _, user in rows})
         found = {
-            version: Saved(version=version, saved_at=at, saved_by=shown.get(user)) for version, at, user in rows
+            version: SavedVersion(version=version, saved_at=at, saved_by=shown.get(user)) for version, at, user in rows
         }
         return {
-            version: found.get(version, Saved(version=version, saved_at=None, saved_by=None))
+            version: found.get(version, SavedVersion(version=version, saved_at=None, saved_by=None))
             for version in versions
         }
 
@@ -412,7 +412,7 @@ class Watcher:
         node = await self.schema.tree.at_root(session, workspace_id, watch.name)
         version = _version(node)
         row = await self._row(session, workspace_id, watch.name)
-        if row is not None and row.looked_at == version:
+        if row is not None and row.checked_version == version:
             return
         text = None
         if node is not None and version is not None:
@@ -434,12 +434,12 @@ class Watcher:
         if row is None:
             row = WatchedFile(workspace_id=workspace_id, name=watch.name)
             session.add(row)
-        row.looked_at = version
+        row.checked_version = version
         row.problems = [problem.model_dump() for problem in problems]
-        row.checked = now()
+        row.checked_at = now()
         if not any(problem.blocks for problem in problems):
             row.in_effect = version
-            row.in_effect_since = row.checked
+            row.in_effect_since = row.checked_at
         await session.commit()
         if self.tell is not None:
             # Inside the workspace's check, so its streams hear its checks in

@@ -18,7 +18,7 @@ import { digestOf, inMemory } from "./bytes";
 import * as changes from "./changes";
 import * as confirmed from "./confirmed";
 import { cache, type Content } from "./content";
-import type { Metadata, Watched } from "./contract";
+import type { Metadata, WatchedState } from "./contract";
 import * as effective from "./effective";
 import { merged, type Told } from "./history";
 import { nothing, nowhere } from "./kept";
@@ -131,9 +131,9 @@ export const connect = (options: Options): Workspace => {
    * stream says them all as it opens, so after a reconnect this is current
    * again whatever was missed while it was down.
    */
-  const watchedNow = new Map<string, Watched>();
-  const watchedListeners = new Set<(state: Watched) => void>();
-  const heardWatched = (state: Watched) => {
+  const watchedNow = new Map<string, WatchedState>();
+  const watchedListeners = new Set<(state: WatchedState) => void>();
+  const heardWatched = (state: WatchedState) => {
     watchedNow.set(state.name, state);
     watchedListeners.forEach((listener) => listener(state));
   };
@@ -208,8 +208,8 @@ export const connect = (options: Options): Workspace => {
          * a consumer asks before handing a snapshot to anybody else.
          */
         const answers = [
-          ...snapshot.applied,
-          ...snapshot.rejected.map(({ transaction }) => transaction),
+          ...snapshot.applied_transactions,
+          ...snapshot.rejected_transactions.map(({ transaction }) => transaction),
         ];
         answers.forEach(answered);
         bytes.forget(queue.evict(answers));

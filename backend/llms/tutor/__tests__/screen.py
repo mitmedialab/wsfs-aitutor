@@ -226,7 +226,7 @@ async def test_a_question_says_where_they_are_and_not_what_is_in_their_files(
         f"  main.py  ({len(BUGGY)} bytes) -- def average(xs):",
         "  notes.md  (44 bytes) -- Loops",
         "On their screen (read_file reads these as they had them; read_run_output, what their runs printed):",
-        "- main.py (in front), 4 lines -- cursor on line 4",
+        "- main.py (focused), 4 lines -- cursor on line 4",
         "  its terminal shows 1 run; the latest raised: ZeroDivisionError: division by zero",
         f"- cells.cards, a structured document (cards), {len(deck_text)} characters of JSON -- Deck: Cells; 1 cards."
         " read_document reads it as they had it, in words and as its JSON; with picture: true,"
@@ -255,7 +255,7 @@ async def test_the_focused_board_comes_first_and_nothing_open_is_said(
         focused_path="algebra.board",
     )
     lines = (await screen.describe_screen(view, query)).splitlines()
-    assert lines[-2].startswith("- algebra.board (in front), a whiteboard, 3 items: 2 ink"), lines
+    assert lines[-2].startswith("- algebra.board (focused), a whiteboard, 3 items: 2 ink"), lines
     assert lines[-1] == "- main.py, 4 lines"
 
     nothing = await screen.describe_screen(view, _query(workspace_snapshot_id=snapshot))
@@ -472,7 +472,7 @@ async def test_two_small_boards_both_go_whole_and_each_is_named(
     left = context.text.index("[Everything on the board left.board, as read_board gives it.]")
     assert right < left  # the focused one first
     assert (
-        "- right.board (in front), a whiteboard, 1 item: 1 note. Everything on it is below, as they had it;"
+        "- right.board (focused), a whiteboard, 1 item: 1 note. Everything on it is below, as they had it;"
         ' read_board with file_path "right.board" and picture: true shows the picture of the board then.' in context.text
     )
 

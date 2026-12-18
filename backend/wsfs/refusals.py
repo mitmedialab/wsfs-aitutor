@@ -42,9 +42,9 @@ from .contract import (
     Refusal,
     Rename,
     Reparent,
-    Submitted,
+    SubmittedRequest,
     TextBody,
-    Transacted,
+    TransactionRequest,
     Write,
 )
 from .diff import apply_deltas, diff_to_delta
@@ -81,7 +81,7 @@ def _storable(name: str) -> str:
     return name.replace("\x00", "")
 
 
-def _common(submission: Any, request: Transacted, reason: str) -> dict[str, Any]:
+def _common(submission: Any, request: TransactionRequest, reason: str) -> dict[str, Any]:
     return {
         "transaction": request.transaction,
         "entry_id": request.id,
@@ -93,7 +93,7 @@ def _common(submission: Any, request: Transacted, reason: str) -> dict[str, Any]
     }
 
 
-def _name_wanted(request: Submitted) -> tuple[str, UUID | None] | None:
+def _name_wanted(request: SubmittedRequest) -> tuple[str, UUID | None] | None:
     """The name this asked for, and the token it presented for it."""
     if isinstance(request, Create):
         return request.name, None
@@ -102,7 +102,7 @@ def _name_wanted(request: Submitted) -> tuple[str, UUID | None] | None:
     return None
 
 
-def _parent_wanted(request: Submitted) -> tuple[UUID | None, UUID | None] | None:
+def _parent_wanted(request: SubmittedRequest) -> tuple[UUID | None, UUID | None] | None:
     if isinstance(request, Create):
         return request.parent, None
     if isinstance(request, (Reparent, Move)):
@@ -110,16 +110,16 @@ def _parent_wanted(request: Submitted) -> tuple[UUID | None, UUID | None] | None
     return None
 
 
-def _deletion_wanted(request: Submitted) -> tuple[bool, UUID | None] | None:
+def _deletion_wanted(request: SubmittedRequest) -> tuple[bool, UUID | None] | None:
     """A create asks to be alive; a delete asks to be gone."""
     if isinstance(request, Create):
         return False, None
     if isinstance(request, Delete):
-        return True, request.seen.deleted_version
+        return True, request.seen_versions.deleted_version
     return None
 
 
-def _body_wanted(request: Submitted) -> tuple[Body | None, UUID | None]:
+def _body_wanted(request: SubmittedRequest) -> tuple[Body | None, UUID | None]:
     if isinstance(request, Create):
         return request.content, None
     if isinstance(request, Write):
@@ -196,8 +196,8 @@ async def text_of(session: AsyncSession, text: Text, row: RefusedText) -> str:
 
     anchor = chain[-1]
     base = ""
-    if anchor.basis is None and anchor.presented is not None:
-        position = await _position_of(session, anchor.presented)
+    if anchor.basis is None and anchor.presented_version is not None:
+        position = await _position_of(session, anchor.presented_version)
         if position is not None:
             base = await text.at(session, anchor.entry_id, position)
     return apply_deltas(base, [refusal.delta for refusal in reversed(chain)])
@@ -251,7 +251,7 @@ async def _remember(submission: Any, row: RefusedText, content: str) -> None:
 
 
 async def _record_content(
-    submission: Any, request: Submitted, reason: str
+    submission: Any, request: SubmittedRequest, reason: str
 ) -> RefusedRow | None:
     """Adds the text row itself, rather than handing it back, because the
     cache has to be anchored at a row that exists. A blob has no cache and no
@@ -263,14 +263,14 @@ async def _record_content(
 
     if isinstance(body, BinaryBody):
         return RefusedBlob(
-            **common, presented=presented, hash=body.hash, size=body.size, mime=body.mime
+            **common, presented_version=presented, hash=body.hash, size=body.size, mime=body.mime
         )
 
     assert isinstance(body, TextBody)
     base, basis = await _base_for(submission, request, presented)
     row = RefusedText(
         **common,
-        presented=presented,
+        presented_version=presented,
         basis=basis,
         size=len(body.content.encode()),
         mime="text/plain",
@@ -282,7 +282,7 @@ async def _record_content(
 
 
 async def _base_for(
-    submission: Any, request: Submitted, presented: UUID | None
+    submission: Any, request: SubmittedRequest, presented: UUID | None
 ) -> tuple[str, UUID | None]:
     """The text this delta is taken against, and the refusal it came from.
 
@@ -315,7 +315,7 @@ async def _base_for(
 
 
 def _property_row(
-    submission: Any, request: Submitted, reason: str, kind: type[RefusedRow]
+    submission: Any, request: SubmittedRequest, reason: str, kind: type[RefusedRow]
 ) -> RefusedRow | None:
     common = _common(submission, request, reason)
 
@@ -324,26 +324,26 @@ def _property_row(
         if rename is None:
             return None
         name, presented = rename
-        return RefusedName(**common, presented=presented, name=_storable(name))
+        return RefusedName(**common, presented_version=presented, name=_storable(name))
 
     if kind is RefusedParent:
         holder = _parent_wanted(request)
         if holder is None:
             return None
         parent, presented = holder
-        return RefusedParent(**common, presented=presented, parent_entry_id=parent)
+        return RefusedParent(**common, presented_version=presented, parent_entry_id=parent)
 
     if kind is RefusedDeletion:
         deletion = _deletion_wanted(request)
         if deletion is None:
             return None
         is_deleted, presented = deletion
-        return RefusedDeletion(**common, presented=presented, deleted=is_deleted)
+        return RefusedDeletion(**common, presented_version=presented, deleted=is_deleted)
 
     return None
 
 
-async def record(submission: Any, request: Submitted, reason: str, *logs: type) -> None:
+async def record(submission: Any, request: SubmittedRequest, reason: str, *logs: type) -> None:
     """Keep a declined transaction, in whatever tables applying it would have
     written -- or in one of the two set aside for the refusals that have
     nowhere to be attributed.
@@ -406,7 +406,7 @@ async def stranded(session: AsyncSession, workspace_id: UUID) -> list[Any]:
     two as one would be telling somebody their work is stuck when it was
     simply superseded.
     """
-    from .contract import Stranded
+    from .contract import StrandedDraft
 
     waiting: list[Any] = []
     for table in REFUSED_CONTENT:
@@ -422,7 +422,7 @@ async def stranded(session: AsyncSession, workspace_id: UUID) -> list[Any]:
             )
         ).all()
         waiting.extend(
-            Stranded(
+            StrandedDraft(
                 transaction=row.transaction,
                 entry=row.entry_id,
                 user_id=row.user_id,

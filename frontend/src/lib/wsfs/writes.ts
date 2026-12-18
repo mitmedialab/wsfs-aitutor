@@ -34,7 +34,7 @@ import {
   type Body,
   type Id,
   type Response,
-  type Submitted,
+  type SubmittedRequest,
   type Transaction,
   type Version,
   type Write,
@@ -55,7 +55,7 @@ export type Wiring = {
   queue: Queue;
   bytes: Store;
   /** Put one request on the wire. */
-  send: (request: Submitted) => Promise<Response>;
+  send: (request: SubmittedRequest) => Promise<Response>;
   /** Recompute and announce -- the same door every other state change uses. */
   announced: () => void;
   /** Hold what a queued write says the file contains, under its own token. */
@@ -405,7 +405,7 @@ export const pump = (wiring: Wiring): Pump => {
       content: body,
       content_version: against,
       predecessor,
-    } as Submitted;
+    } as SubmittedRequest;
   };
 
   const drain = async (entry: Id) => {
@@ -445,7 +445,7 @@ export const pump = (wiring: Wiring): Pump => {
           rejecters.delete(transaction);
         };
 
-        let outgoing: Submitted;
+        let outgoing: SubmittedRequest;
         try {
           outgoing = await materialized(item, chain[at - 1]);
         } catch (error) {

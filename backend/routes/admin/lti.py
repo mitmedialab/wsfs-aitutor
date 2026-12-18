@@ -107,7 +107,7 @@ class ConnectContext(BaseModel):
 
 
 @router.get("", operation_id="admin.lti")
-async def overview(db_session: DBSessionDependency, user_id: PlatformAdminIDDependency) -> LtiOverview:
+async def get_lti_overview(db_session: DBSessionDependency, user_id: PlatformAdminIDDependency) -> LtiOverview:
     """Everything the LTI panel shows: this tool's addresses, the platforms
     registered, and the LMS courses that have launched it."""
     platforms = (await db_session.exec(select(LtiPlatform).order_by(col(LtiPlatform.name)))).all()

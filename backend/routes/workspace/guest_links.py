@@ -167,7 +167,7 @@ async def _is_guest(session: AsyncSession, user_id: ID) -> bool:
 
 
 @router.get("/guest-link", operation_id="workspace.guest_link.get")
-async def guest_link_standing(
+async def get_guest_link_standing(
     workspace_id: str, db_session: DBSessionDependency, user_id: UserIDDependency
 ) -> GuestLinkStanding:
     """Whether the owner may make a guest link for this workspace, and

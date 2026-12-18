@@ -39,7 +39,7 @@ RESOURCE_LINK = "LtiResourceLinkRequest"
 """The one `message_type` taken: somebody following a link in their course."""
 
 
-class Refused(Exception):
+class LaunchRefusal(Exception):
     """A launch not taken. `reason` is said to the person, so it is plain and
     names nothing secret; `status` is the HTTP status it is said with."""
 
@@ -86,7 +86,7 @@ async def validate(
     keys: PlatformKeys,
     now: float | None = None,
 ) -> Launch:
-    """The launch `id_token` carries, or `Refused` saying why not.
+    """The launch `id_token` carries, or `LaunchRefusal` saying why not.
 
     `nonce` is the one the login sent, `deployments` the platform's
     registered deployment ids, and `keys` the cache its keys come from (one
@@ -96,33 +96,33 @@ async def validate(
     try:
         header = jwt.get_unverified_header(id_token)
     except JWTError:
-        raise Refused("The launch did not carry a token this tool can read.")
+        raise LaunchRefusal("The launch did not carry a token this tool can read.")
     if header.get("alg") != "RS256":
-        raise Refused("The launch's token was not signed the way LTI 1.3 requires (RS256).")
+        raise LaunchRefusal("The launch's token was not signed the way LTI 1.3 requires (RS256).")
     kid = _text(header.get("kid"))
     if kid is None:
-        raise Refused("The launch's token does not say which key signed it.")
+        raise LaunchRefusal("The launch's token does not say which key signed it.")
     try:
         key = await keys.key(jwks_url, kid)
     except KeysetUnavailable:
-        raise Refused(
+        raise LaunchRefusal(
             "The platform's keys couldn't be fetched just now, so this launch can't be "
             "checked. Launch again in a minute.",
             502,
         )
     if key is None:
-        raise Refused("The launch's token was signed with a key the platform does not publish.")
+        raise LaunchRefusal("The launch's token was signed with a key the platform does not publish.")
     try:
         jwk.construct(key, "RS256")
     except Exception:  # noqa: BLE001 -- the platform's own data, in any shape
-        raise Refused("The platform publishes this key in a form this tool can't read.", 502)
+        raise LaunchRefusal("The platform publishes this key in a form this tool can't read.", 502)
 
     # The signature on its own first, so that a token the platform did not
     # sign is never told apart by which of its claims are wrong.
     try:
         jws.verify(id_token, key, algorithms=["RS256"])
     except (JWSError, JWKError):
-        raise Refused("The launch's token is not signed by the platform.")
+        raise LaunchRefusal("The launch's token is not signed by the platform.")
     try:
         claims: dict[str, Any] = jwt.decode(
             id_token,
@@ -139,44 +139,44 @@ async def validate(
             },
         )
     except ExpiredSignatureError:
-        raise Refused("This launch has expired. Launch again from your course.")
+        raise LaunchRefusal("This launch has expired. Launch again from your course.")
     except JWTError:
-        raise Refused("The launch's token was not issued by this platform for this tool.")
+        raise LaunchRefusal("The launch's token was not issued by this platform for this tool.")
 
     audiences = claims["aud"] if isinstance(claims["aud"], list) else [claims["aud"]]
     if any(audience != client_id for audience in audiences):
-        raise Refused("The launch's token is also meant for another tool.")
+        raise LaunchRefusal("The launch's token is also meant for another tool.")
     if "azp" in claims and claims["azp"] != client_id:
-        raise Refused("The launch's token was issued to another tool.")
+        raise LaunchRefusal("The launch's token was issued to another tool.")
     current = time.time() if now is None else now
     if not isinstance(claims.get("iat"), (int, float)) or claims["iat"] > current + LEEWAY_SECONDS:
-        raise Refused("The launch's token was issued in the future. Check the platform's clock.")
+        raise LaunchRefusal("The launch's token was issued in the future. Check the platform's clock.")
     if claims.get("nonce") != nonce:
-        raise Refused("The launch's token was not issued for this login.")
+        raise LaunchRefusal("The launch's token was not issued for this login.")
 
     deployment = _text(claims.get(LTI + "deployment_id"))
     if deployment is None or deployment not in deployments:
-        raise Refused(
+        raise LaunchRefusal(
             "This deployment of the tool is not registered here. Ask an administrator to add it.",
             403,
         )
     if claims.get(LTI + "message_type") != RESOURCE_LINK:
-        raise Refused("Only course links can be launched here (not, for example, content selection).")
+        raise LaunchRefusal("Only course links can be launched here (not, for example, content selection).")
     if claims.get(LTI + "version") != "1.3.0":
-        raise Refused("Only LTI 1.3 launches are supported.")
+        raise LaunchRefusal("Only LTI 1.3 launches are supported.")
     link = claims.get(LTI + "resource_link")
     link_id = _text(link.get("id")) if isinstance(link, dict) else None
     if link_id is None:
-        raise Refused("The launch does not say which link was followed.")
+        raise LaunchRefusal("The launch does not say which link was followed.")
     target = _text(claims.get(LTI + "target_link_uri"))
     if target is None:
-        raise Refused("The launch does not say which page it is for.")
+        raise LaunchRefusal("The launch does not say which page it is for.")
     roles = claims.get(LTI + "roles")
     if not isinstance(roles, list) or not all(isinstance(role, str) for role in roles):
-        raise Refused("The launch does not say what role you have.")
+        raise LaunchRefusal("The launch does not say what role you have.")
     sub = _text(claims.get("sub"))
     if sub is None:
-        raise Refused("Anonymous launches are not supported: the platform must say who you are.")
+        raise LaunchRefusal("Anonymous launches are not supported: the platform must say who you are.")
 
     context = claims.get(LTI + "context")
     context = context if isinstance(context, dict) else {}

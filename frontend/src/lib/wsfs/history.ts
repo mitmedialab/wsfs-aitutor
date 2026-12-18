@@ -10,7 +10,7 @@
  * there were two places to look.
  */
 import type { Id, Standing, Transaction, Version_ } from "./contract";
-import { isWrite, type Submitted } from "./contract";
+import { isWrite, type SubmittedRequest } from "./contract";
 import { mintedAt } from "./minted";
 import type { Entry } from "./outbox";
 
@@ -35,19 +35,19 @@ export type Told = Omit<Version_, "standing" | "size"> & {
 /**
  * A queued write, described as a version.
  *
- * `accepted` is null and says so: nobody has accepted it, and inventing a
- * time here would sort unsent work among work that landed. `minted` is real
+ * `accepted_at` is null and says so: nobody has accepted it, and inventing a
+ * time here would sort unsent work among work that landed. `minted_at` is real
  * -- it is when the user acted, which is the only clock an outbox has.
  */
 const fromOutbox = (entry: Entry): Told | undefined => {
-  const request = entry.request as Submitted;
+  const request = entry.request as SubmittedRequest;
   if (!isWrite(request)) return undefined;
   return {
     transaction: request.transaction,
     at: {
-      minted: mintedAt(request.transaction)?.toISOString() ?? null,
+      minted_at: mintedAt(request.transaction)?.toISOString() ?? null,
       offset: request.offset ?? null,
-      accepted: null,
+      accepted_at: null,
     },
     standing: "queued",
     kind: "text",
@@ -71,7 +71,7 @@ export const merged = (
 ): Told[] => {
   const answeredTransactions = new Set<Transaction>(versions.map((one) => one.transaction));
   const mine = outboxEntries
-    .filter((item) => (item.request as Submitted).id === entry)
+    .filter((item) => (item.request as SubmittedRequest).id === entry)
     .map(fromOutbox)
     .filter((one): one is Told => one !== undefined)
     .filter((one) => !answeredTransactions.has(one.transaction))

@@ -16,7 +16,7 @@ import pytest
 import lti.keys as keys_module
 from lti.keys import KEYSET_BYTES, KeysetUnavailable
 
-from lti.launch import Refused, validate
+from lti.launch import LaunchRefusal, validate
 from lti.__tests__.mock_platform import (
     DROP,
     INSTRUCTOR,
@@ -116,14 +116,14 @@ def _impostor(platform: MockPlatform) -> Signer:
 @pytest.mark.parametrize("make, reason", [(make, reason) for _, make, reason in REFUSALS], ids=[r[0] for r in REFUSALS])
 async def test_refused(make, reason: str):
     platform = MockPlatform()
-    with pytest.raises(Refused) as refusal:
+    with pytest.raises(LaunchRefusal) as refusal:
         await _validate(platform, make(platform))
     assert reason in refusal.value.reason
 
 
 async def test_an_unknown_deployment_is_forbidden_rather_than_bad():
     platform = MockPlatform()
-    with pytest.raises(Refused) as refusal:
+    with pytest.raises(LaunchRefusal) as refusal:
         await _validate(platform, platform.token(NONCE), deployments={"deployment-2"})
     assert refusal.value.status == 403
 
@@ -132,7 +132,7 @@ async def test_a_tampered_token_is_refused():
     platform = MockPlatform()
     header, body, signature = platform.token(NONCE).split(".")
     other = platform.token(NONCE, sub="lms-admin-1").split(".")[1]
-    with pytest.raises(Refused) as refusal:
+    with pytest.raises(LaunchRefusal) as refusal:
         await _validate(platform, f"{header}.{other}.{signature}")
     assert "not signed by the platform" in refusal.value.reason
     assert body != other
@@ -154,7 +154,7 @@ async def test_keys_are_kept_and_fetched_again_for_a_new_kid_but_not_too_often()
 
     # ...but a stream of unknown kids does not become a stream of fetches.
     for n in range(3):
-        with pytest.raises(Refused):
+        with pytest.raises(LaunchRefusal):
             await _validate(platform, platform.token(NONCE, signer=Signer(f"unknown-{n}")), keys=keys)
     assert platform.fetches == 2
 
@@ -169,7 +169,7 @@ async def test_a_keyset_that_cannot_be_had_is_refused_and_not_asked_for_again_at
     keys = platform.keys()
     platform.down = True
     for _ in range(3):
-        with pytest.raises(Refused) as refusal:
+        with pytest.raises(LaunchRefusal) as refusal:
             await _validate(platform, platform.token(NONCE), keys=keys)
         assert refusal.value.status == 502 and "couldn't be fetched" in refusal.value.reason
     assert platform.fetches == 1
@@ -197,7 +197,7 @@ async def test_a_key_this_tool_cannot_read_is_refused():
     platform = MockPlatform()
     unreadable = Signer("unreadable")
     platform.extra = [{k: v for k, v in unreadable.jwk.items() if k != "n"}]  # no modulus
-    with pytest.raises(Refused) as refusal:
+    with pytest.raises(LaunchRefusal) as refusal:
         await _validate(platform, platform.token(NONCE, signer=unreadable))
     assert refusal.value.status == 502 and "can't read" in refusal.value.reason
 

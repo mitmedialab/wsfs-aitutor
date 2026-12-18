@@ -437,7 +437,7 @@ async def describe_screen(
     if screen_lines:
         lines.append("On their screen (read_file reads these as they had them; read_run_output, what their runs printed):")
         lines.extend(
-            line.replace(f"- {path}", f"- {path} (in front)", 1) if path == focused else line for path, line in screen_lines
+            line.replace(f"- {path}", f"- {path} (focused)", 1) if path == focused else line for path, line in screen_lines
         )
     else:
         lines.append("Nothing of theirs is open on their screen.")
@@ -445,7 +445,7 @@ async def describe_screen(
     behind = [path for path in dict.fromkeys(query.background_tab_paths) if path not in on_screen]
     if behind:
         lines.append(
-            "Open in tabs behind those: " + ", ".join(f"{path} (in front)" if path == focused else path for path in behind)
+            "Open in tabs behind those: " + ", ".join(f"{path} (focused)" if path == focused else path for path in behind)
         )
     return "\n".join(lines)
 

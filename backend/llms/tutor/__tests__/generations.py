@@ -64,7 +64,7 @@ class _Scripted:
         self.rounds = rounds
         self.conversed: list[tuple[list[Any], Sequence[Any]]] = []
 
-    def level(self, model: str | None = None) -> str:
+    def find_default_level(self, model: str | None = None) -> str:
         return "low" if model == "other-model" else "default"
 
     def messages(self, conversation: Sequence[ChatMessage]) -> list[Any]:
@@ -79,10 +79,10 @@ class _Scripted:
             else:
                 yield piece
 
-    def answer(self, conversation: Sequence[ChatMessage], model: str | None = None, thinking: Any = None) -> AsyncIterator[Any]:
+    def answer(self, conversation: Sequence[ChatMessage], model: str | None = None, thinking_level: Any = None) -> AsyncIterator[Any]:
         return self._said(self.script)
 
-    def converse(self, messages: list[Any], tools: Sequence[Any], model: Any, thinking: Any) -> AsyncIterator[Any]:
+    def converse(self, messages: list[Any], tools: Sequence[Any], model: Any, thinking_level: Any) -> AsyncIterator[Any]:
         self.conversed.append((list(messages), tools))
         return self._said(self.rounds(tools))
 
@@ -163,7 +163,7 @@ async def test_a_failed_answer_is_recorded_with_the_model_and_level_it_was_asked
 
     result = await recorder.wait()
     assert (result.text, result.failure) == ("Partly", "overloaded")
-    assert (result.model, result.thinking) == ("other-model", "low")
+    assert (result.model, result.thinking_level) == ("other-model", "low")
 
 
 # -- an answer that uses tools ---------------------------------------------------------

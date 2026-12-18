@@ -40,13 +40,13 @@ from .models import (
 BEFORE_ANY_POSITION = 0
 
 
-def occurred(transaction: UUID, offset: int | None, accepted: datetime) -> Occurrence:
+def occurred(transaction: UUID, offset: int | None, accepted_at: datetime) -> Occurrence:
     """Both clocks that saw one transaction, from the three things a row holds.
 
     Taken apart rather than taking a row, because content reaches this through
     a union of two logs and arrives as columns rather than as an object.
     """
-    return Occurrence(minted=minted_at(transaction), offset=offset, accepted=accepted)
+    return Occurrence(minted_at=minted_at(transaction), offset=offset, accepted_at=accepted_at)
 
 
 def occurrence_of(row: TransactionRow) -> Occurrence:
@@ -82,7 +82,7 @@ class Node:
     deleted: bool
     deleted_version: UUID
     content: Held | None
-    modified: Occurrence
+    modified_at: Occurrence
     """Whichever of the four rows above landed last -- the entry's mtime."""
 
     @property
@@ -113,7 +113,7 @@ class Node:
             parent_version=self.parent_version,
             deleted_version=self.deleted_version,
             content_version=self.content_version,
-            modified=self.modified,
+            modified_at=self.modified_at,
         )
 
 
@@ -149,11 +149,11 @@ def modified_of(
 
 
 def node_of(row: Row[Any]) -> Node:
-    entry, name, parent, deletion, version, position, kind, accepted, offset = row
+    entry, name, parent, deletion, version, position, kind, accepted_at, offset = row
     content = (
         None
         if version is None
-        else Held(version, position, Kind(kind), occurred(version, offset, accepted))
+        else Held(version, position, Kind(kind), occurred(version, offset, accepted_at))
     )
     return Node(
         entry=entry,
@@ -165,7 +165,7 @@ def node_of(row: Row[Any]) -> Node:
         deleted=deletion.deleted,
         deleted_version=deletion.id,
         content=content,
-        modified=modified_of(name, parent, deletion, content),
+        modified_at=modified_of(name, parent, deletion, content),
     )
 
 
@@ -231,7 +231,7 @@ class Tree:
                     col(log.id).label("version"),
                     col(log.position).label("position"),
                     literal(kind.value).label("kind"),
-                    col(log.timestamp).label("accepted"),
+                    col(log.timestamp).label("accepted_at"),
                     col(log.utc_offset).label("offset"),
                 )
                 .join(Entry, col(Entry.id) == col(log.entry_id))
@@ -249,7 +249,7 @@ class Tree:
                 both.c.version,
                 both.c.position,
                 both.c.kind,
-                both.c.accepted,
+                both.c.accepted_at,
                 both.c.offset,
             )
             .distinct(both.c.entry_id)
@@ -264,7 +264,7 @@ class Tree:
             content.c.version,
             content.c.position,
             content.c.kind,
-            content.c.accepted,
+            content.c.accepted_at,
             content.c.offset,
         ).outerjoin(content, content.c.entry_id == Entry.id)
 

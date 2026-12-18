@@ -28,7 +28,7 @@ export type {
 export type { Change, Watching } from "./changes";
 
 /** What a `watched` listener is handed: where one of the files the app acts on stands. */
-export type { Watched } from "./contract";
+export type { WatchedState } from "./contract";
 
 /** The tutor's half of the wire, for a panel that draws a conversation. */
 export type {

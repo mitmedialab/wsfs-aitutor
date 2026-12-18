@@ -368,14 +368,14 @@ async def test_the_preview_says_what_the_tutor_is_told(test_client: TestClient, 
 
     in_effect = await preview(activity_id=made["id"])
     assert [part["path"] for part in in_effect["parts"]] == ["/course/TUTOR.md"]
-    assert in_effect["skipped"] == ["/activity/TUTOR.md"]
+    assert in_effect["skipped_paths"] == ["/activity/TUTOR.md"]
 
     await _changed(activity, staff, tutor={"instructions": ["/activity/DETAILS.md", "/course/NOPE.md"]})
     listed = await preview(activity_id=made["id"])
     assert [part["path"] for part in listed["parts"]] == [None, "/activity/DETAILS.md"]
     assert "This week: loops." in listed["parts"][1]["text"]
     assert listed["characters"] == sum(len(part["text"]) for part in listed["parts"])
-    assert listed["skipped"] == ["/course/NOPE.md"]
+    assert listed["skipped_paths"] == ["/course/NOPE.md"]
 
     course_settings = await settings_files.ensure("course", course_id, staff)
     await _changed(course_settings, staff, tutor={"instructions": ["/course/TUTOR.md", "/activity/DETAILS.md"]})

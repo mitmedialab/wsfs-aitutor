@@ -29,7 +29,7 @@ import {
   isWrite,
   type Body,
   type Id,
-  type Submitted,
+  type SubmittedRequest,
   type Transaction,
   type Write,
 } from "./contract";
@@ -44,7 +44,7 @@ import { mintedAt } from "./minted";
  */
 export type Elided = Omit<Write, "content"> & { content: Body | null };
 
-export type Held = Exclude<Submitted, Write> | Elided;
+export type Held = Exclude<SubmittedRequest, Write> | Elided;
 
 /**
  * What a chained write's stored bytes are a delta against.
@@ -79,7 +79,7 @@ export type Entry = {
 
 export type Queue = {
   entries: () => Entry[];
-  capture: (request: Submitted, content?: Digest, basis?: Transaction) => Entry;
+  capture: (request: SubmittedRequest, content?: Digest, basis?: Transaction) => Entry;
   evict: (transactions: Iterable<Transaction>) => Digest[];
   /** Every queued write for one entry, oldest first. */
   chain: (entry: Id) => Entry[];
@@ -110,13 +110,13 @@ const stamped = (
  * its body is ALREADY a pointer -- a hash, a size and a mime type -- so there
  * is no bulk on the request to take off it.
  */
-const elided = (request: Submitted): Held =>
+const elided = (request: SubmittedRequest): Held =>
   isWrite(request) && request.content.type === "text"
     ? { ...request, content: null }
     : request;
 
 export const isElided = (request: Held): request is Elided =>
-  isWrite(request as Submitted) && (request as Elided).content === null;
+  isWrite(request as SubmittedRequest) && (request as Elided).content === null;
 
 /**
  * `store` is told by the queue rather than by its callers.
@@ -154,7 +154,7 @@ export const queue = (initialEntries: Entry[] = [], store: Kept = nowhere): Queu
       items.find((item) => item.request.transaction === transaction),
     chain: (entry) =>
       items.filter(
-        (item) => isWrite(item.request as Submitted) && item.request.id === entry,
+        (item) => isWrite(item.request as SubmittedRequest) && item.request.id === entry,
       ),
 
     capture: (request, content, basis) => {
@@ -309,7 +309,7 @@ export const chained = (before: string, after: string): string =>
 export type Unreadable = { transaction: Transaction; why: string };
 
 
-export type Presented = { presented: Submitted[]; unreadable: Unreadable[] };
+export type Presented = { presented: SubmittedRequest[]; unreadable: Unreadable[] };
 
 /**
  * What Initialize is given: the requests themselves, in the order they were
@@ -335,15 +335,15 @@ export const presenting = async (
   bytes: Store,
 ): Promise<Presented> => {
   const writeIds = new Set<Id>();
-  const submissions: Submitted[] = [];
+  const submissions: SubmittedRequest[] = [];
   const unreadable: Unreadable[] = [];
   for (const item of items) {
-    if (isWrite(item.request as Submitted)) {
+    if (isWrite(item.request as SubmittedRequest)) {
       if (writeIds.has(item.request.id)) continue;
       writeIds.add(item.request.id);
     }
     if (!isElided(item.request)) {
-      submissions.push(item.request as Submitted);
+      submissions.push(item.request as SubmittedRequest);
       continue;
     }
     try {

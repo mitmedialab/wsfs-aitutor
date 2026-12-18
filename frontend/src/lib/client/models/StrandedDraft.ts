@@ -2,9 +2,13 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-export type Rejection = {
+/**
+ * A draft whose work is still only where it was typed.
+ */
+export type StrandedDraft = {
     transaction: string;
-    reason: string;
-    version?: (string | null);
+    entry: string;
+    user_id: string;
+    at: string;
 };
 

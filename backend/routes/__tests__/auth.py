@@ -14,7 +14,7 @@ from database.sqlmodel_utils.management import create_tables_for_models
 from database.models.user import User
 from routes.auth import (
     get_access_token,
-    logout,
+    log_out,
     get_refresh_token,
     create_access_token,
     router,
@@ -30,7 +30,7 @@ from datetime import timedelta
 import logging
 
 access_token_endpoint = get_url_to_route_method(router, get_access_token)
-logout_endpoint = get_url_to_route_method(auth_router, logout)
+logout_endpoint = get_url_to_route_method(auth_router, log_out)
 user_info_endpoint = get_url_to_route_method(user_router, get_info)
 
 
@@ -78,7 +78,7 @@ async def test_logging_out_stops_every_device_renewing(
 ):
     """The case a client cannot tell you it is in.
 
-    `logout` bumps the user's refresh token version, and the version is not
+    `log_out` bumps the user's refresh token version, and the version is not
     per-device -- so a tab that was not the one that logged out keeps an
     access token that still looks fine to it, and finds every renewal refused
     from then on. A client that treats that as a temporary failure retries

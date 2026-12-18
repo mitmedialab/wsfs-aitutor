@@ -495,7 +495,7 @@ class PreviewInstructions:
         parts: list[InstructionFile]
         characters: int
         """How long it all is, as the tutor is told it."""
-        skipped: list[str]
+        skipped_paths: list[str]
         """What the list names that the tutor is not told: a file that isn't
         there or says nothing, or a path outside /course/ and /activity/."""
 
@@ -533,7 +533,7 @@ async def preview_instructions(
     return PreviewInstructions.Response(
         parts=[PreviewInstructions.Response.InstructionFile(path=part.path, text=part.text) for part in taught],
         characters=sum(len(part.text) for part in taught),
-        skipped=[path for path in paths if path not in told],
+        skipped_paths=[path for path in paths if path not in told],
     )
 
 

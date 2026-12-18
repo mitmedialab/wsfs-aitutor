@@ -3,8 +3,8 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { Event } from './Event';
+import type { Location } from './Location';
 import type { Metadata } from './Metadata';
-import type { Moved } from './Moved';
 import type { Occurrence } from './Occurrence';
 /**
  * DEPARTURE: a create's metadata rides in `value`, as every other event's
@@ -21,7 +21,7 @@ export type StreamEvent = {
     type: Event;
     id: string;
     transaction: string;
-    value?: (Metadata | Moved | string | boolean | null);
+    value?: (Metadata | Location | string | boolean | null);
     user?: (string | null);
     at: Occurrence;
 };

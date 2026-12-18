@@ -234,9 +234,9 @@ select window_ as "window",
     (select count(*) from wsfs_refused_text_content r where r.timestamp >= lo and r.timestamp < hi) as refused,
     (select count(*) from wsfs_executions e where e.timestamp >= lo and e.timestamp < hi) as runs,
     (select count(*) filter (where not ok) from wsfs_executions e where e.timestamp >= lo and e.timestamp < hi) as "runs w/ error",
-    (select count(*) from wsfs_chat_asked a where a.timestamp >= lo and a.timestamp < hi) as asks,
-    (select count(*) from wsfs_chat_answered a where a.timestamp >= lo and a.timestamp < hi) as answers,
-    (select count(*) filter (where failure is not null) from wsfs_chat_answered a where a.timestamp >= lo and a.timestamp < hi) as "tutor failed"
+    (select count(*) from wsfs_chat_questions a where a.timestamp >= lo and a.timestamp < hi) as asks,
+    (select count(*) from wsfs_chat_answers a where a.timestamp >= lo and a.timestamp < hi) as answers,
+    (select count(*) filter (where failure is not null) from wsfs_chat_answers a where a.timestamp >= lo and a.timestamp < hi) as "tutor failed"
 from w;
 
 \echo

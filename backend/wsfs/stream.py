@@ -17,7 +17,7 @@ from sqlalchemy import func
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from .contract import Event, Kind, Metadata, Moved, StreamEvent
+from .contract import Event, Kind, Metadata, Location, StreamEvent
 from .models import (
     LOGS,
     ContentRow,
@@ -89,12 +89,12 @@ class Stream:
 
     def _value(
         self, event: Event, rows: list[TransactionRow], entry: Entry
-    ) -> Metadata | Moved | str | UUID | bool | None:
+    ) -> Metadata | Location | str | UUID | bool | None:
         """What a transaction says about the entry it names."""
         if event is Event.CREATE:
             return self._born(rows, entry)
         if event is Event.MOVE:
-            return Moved(
+            return Location(
                 name=_one(rows, Name).name,
                 parent=_one(rows, Parent).parent_entry_id,
             )
@@ -134,7 +134,7 @@ class Stream:
             ),
             # A birth is ONE transaction, so every row here shares an
             # occurrence and there is nothing to pick between.
-            modified=occurrence_of(naming),
+            modified_at=occurrence_of(naming),
         ).metadata
 
     def _kind(self, content: ContentRow) -> Kind:

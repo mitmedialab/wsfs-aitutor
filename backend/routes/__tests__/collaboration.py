@@ -127,7 +127,7 @@ async def test_a_start_under_another_service_is_refused_while_there_are_rooms(
     test_session.add(wsfs.Room(entry_id=UUID(room), base=None))
     await test_session.commit()
 
-    with pytest.raises(generation.ServiceChanged, match="rooms are in y-sweet"):
+    with pytest.raises(generation.ServiceChange, match="rooms are in y-sweet"):
         await generation.claim(test_session, "liveblocks")
     # Still y-sweet's, and y-sweet still starts.
     await generation.claim(test_session, "y-sweet")

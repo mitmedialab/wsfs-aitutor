@@ -2,8 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-export type RoomRead = {
-    update: string;
-    state: string;
+export type RoomsChange = {
+    rooms: Record<string, string>;
 };
 

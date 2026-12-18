@@ -12,7 +12,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from wsfs.contract import Executed, Occurrence
+from wsfs.contract import ExecutionRecord, Occurrence
 
 
 # -- the tutor ------------------------------------------------------------------------
@@ -181,7 +181,7 @@ class UserQuery(BaseModel):
     what makes two answers to the same question tellable apart afterwards.
     """
 
-    thinking: str | None = None
+    thinking_level: str | None = None
     """How hard the model should think before answering this one.
 
     One of the words the tutor offers for the chosen model -- see the models
@@ -219,7 +219,7 @@ class ScreenFileRecord(BaseModel):
     terminal showed, as the transcript reads them back (`ChatAttachment`)."""
 
     entry: UUID
-    executions: list[Executed] = Field(default_factory=list)
+    executions: list[ExecutionRecord] = Field(default_factory=list)
 
 
 Choice = Literal["applied", "dismissed"]
@@ -238,9 +238,9 @@ class Turn(BaseModel):
     """What the tutor said, or null if it never finished saying it."""
     failure: str | None = None
     model: str | None = None
-    thinking: str | None = None
+    thinking_level: str | None = None
     """How hard that model was asked to think, or null if nobody said -- see
-    `ChatAnswer.thinking` for why those nulls are not all one thing."""
+    `ChatAnswer.thinking_level` for why those nulls are not all one thing."""
     parts: list[dict[str, Any]] | None = None
     """The answer in order, when it used tools. See `ChatAnswer.parts`."""
     choices: dict[str, Choice] = Field(default_factory=dict)
@@ -271,13 +271,13 @@ class Transcript(BaseModel):
 class AnswerEvent(BaseModel):
     """One line of the answer stream.
 
-    TWO KINDS, and the second is not a courtesy. A delta is a piece; `ended`
+    TWO KINDS, and the second is not a courtesy. A delta is a piece; `end`
     carries the whole text and whatever went wrong, so a client that joined
     late, missed a frame, or wants to check what it assembled has the answer
     itself rather than only the pieces of it.
     """
 
-    type: Literal["delta", "ended", "tool", "tool_result"]
+    type: Literal["delta", "end", "tool", "tool_result"]
     delta: str = ""
     text: str = ""
     failure: str | None = None

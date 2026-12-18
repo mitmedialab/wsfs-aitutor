@@ -19,7 +19,7 @@ import {
   type Id,
   type Metadata,
   type Response,
-  type Submitted,
+  type SubmittedRequest,
   type Write,
 } from "./contract";
 import type * as effective from "./effective";
@@ -70,7 +70,7 @@ export type Mutations = Pick<
 > & {
   /** Queue a transaction, announce what it changes, and send it. Content writes go through `flight` instead. */
   submit: (
-    request: Submitted,
+    request: SubmittedRequest,
     payload?: string | Uint8Array,
     mime?: string,
   ) => Promise<Response>;
@@ -113,7 +113,7 @@ export const mutations = (wiring: Wiring): Mutations => {
    * transaction this client sends carries one and none can be forgotten. It is
    * per-transaction and not per-connection because an outbox filled offline in
    * one zone may only be replayed after landing in another -- see
-   * `Transacted.offset` on the wire.
+   * `TransactionRequest.offset` on the wire.
    *
    * Queued work leaves the outbox when the STREAM carries it, not when the
    * response acknowledges it -- those are different moments, and dropping it
@@ -124,7 +124,7 @@ export const mutations = (wiring: Wiring): Mutations => {
    * become content, is the other.
    */
   const submit = async (
-    submission: Submitted,
+    submission: SubmittedRequest,
     payload?: string | Uint8Array,
     mime = TEXT,
   ): Promise<Response> => {
@@ -314,7 +314,7 @@ export const mutations = (wiring: Wiring): Mutations => {
         op: "delete",
         transaction,
         id: entry.id,
-        seen: {
+        seen_versions: {
           name_version: entry.name_version,
           parent_version: entry.parent_version,
           deleted_version: entry.deleted_version,
@@ -522,7 +522,7 @@ declare namespace connect.write {
       remove: {
         op: "delete";
         id: "MAIN";
-        seen: { name_version: "V-1"; parent_version: "V-1"; deleted_version: "V-1"; content_version: "V-1" };
+        seen_versions: { name_version: "V-1"; parent_version: "V-1"; deleted_version: "V-1"; content_version: "V-1" };
       };
     }
   >;

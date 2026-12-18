@@ -453,7 +453,7 @@ def test_a_write_from_a_client_that_predates_the_flag_still_validates() -> None:
 
     from pydantic import TypeAdapter
 
-    from wsfs.contract import Submitted, Write
+    from wsfs.contract import SubmittedRequest, Write
 
     body = {
         "op": "write",
@@ -463,7 +463,7 @@ def test_a_write_from_a_client_that_predates_the_flag_still_validates() -> None:
         "content": {"type": "text", "content": "print(1)\n"},
         "draft": False,
     }
-    write = TypeAdapter(Submitted).validate_python(body)
+    write = TypeAdapter(SubmittedRequest).validate_python(body)
     assert isinstance(write, Write)
     assert write.shared is False
 

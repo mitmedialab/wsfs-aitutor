@@ -164,7 +164,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Placed"
+                  "$ref": "#/components/schemas/PlacementResult"
                 }
               }
             }
@@ -336,9 +336,9 @@
     },
     "/wsfs/workspaces/{workspace_id}/entries/{entry_id}/content": {
       "get": {
-        "summary": "Content",
+        "summary": "Read Content",
         "description": "Omitting `content` asks for the entry's newest.",
-        "operationId": "content_wsfs_workspaces__workspace_id__entries__entry_id__content_get",
+        "operationId": "read_content_wsfs_workspaces__workspace_id__entries__entry_id__content_get",
         "parameters": [
           {
             "name": "workspace_id",
@@ -402,9 +402,9 @@
     },
     "/wsfs/workspaces/{workspace_id}/entries/{entry_id}/history": {
       "get": {
-        "summary": "History",
+        "summary": "Read History",
         "description": "What this file has said, newest first.\n\nScoped to the CALLER for everything except what the workspace\naccepted: a draft is work that reached nobody, so the author is the\nonly person who has ever seen it, and listing somebody else's would\npublish typing they never shared.\n\nPaged by `before` rather than by an offset, because rows arrive while\nsomebody is reading and an offset would show one twice or skip one.\n\nEach accepted version names who saved it, as the host shows a person:\nthe watcher's `people`, which says the same of a watched file's versions.\nNobody is named to a caller the host says is not told who people are\nhere (`People.tells`).",
-        "operationId": "history_wsfs_workspaces__workspace_id__entries__entry_id__history_get",
+        "operationId": "read_history_wsfs_workspaces__workspace_id__entries__entry_id__history_get",
         "parameters": [
           {
             "name": "workspace_id",
@@ -480,9 +480,9 @@
     },
     "/wsfs/workspaces/{workspace_id}/watched": {
       "get": {
-        "summary": "Watched",
+        "summary": "List Watched Files",
         "description": "The files of this workspace the app acts on (`watch.py`), each with\nits schema, the version in effect and what is wrong with the version it\nholds. Empty for a workspace with none.",
-        "operationId": "watched_wsfs_workspaces__workspace_id__watched_get",
+        "operationId": "list_watched_files_wsfs_workspaces__workspace_id__watched_get",
         "parameters": [
           {
             "name": "workspace_id",
@@ -505,7 +505,7 @@
                   "items": {
                     "$ref": "#/components/schemas/WatchedState"
                   },
-                  "title": "Response Watched Wsfs Workspaces  Workspace Id  Watched Get"
+                  "title": "Response List Watched Files Wsfs Workspaces  Workspace Id  Watched Get"
                 }
               }
             }
@@ -525,9 +525,9 @@
     },
     "/wsfs/workspaces/{workspace_id}/entries/{entry_id}/executions": {
       "get": {
-        "summary": "Executions",
+        "summary": "List Executions",
         "description": "What running this file has produced, newest first.",
-        "operationId": "executions_wsfs_workspaces__workspace_id__entries__entry_id__executions_get",
+        "operationId": "list_executions_wsfs_workspaces__workspace_id__entries__entry_id__executions_get",
         "parameters": [
           {
             "name": "workspace_id",
@@ -586,9 +586,9 @@
     },
     "/wsfs/workspaces/{workspace_id}/snapshots/{snapshot_id}": {
       "get": {
-        "summary": "Snapshot Taken",
+        "summary": "Read Snapshot",
         "description": "Which entries a snapshot named, and at which versions.",
-        "operationId": "snapshot_taken_wsfs_workspaces__workspace_id__snapshots__snapshot_id__get",
+        "operationId": "read_snapshot_wsfs_workspaces__workspace_id__snapshots__snapshot_id__get",
         "parameters": [
           {
             "name": "workspace_id",
@@ -617,7 +617,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SnapshotTaken"
+                  "$ref": "#/components/schemas/SnapshotRecord"
                 }
               }
             }
@@ -637,9 +637,9 @@
     },
     "/wsfs/workspaces/{workspace_id}/drafts": {
       "get": {
-        "summary": "Stranded Drafts",
+        "summary": "List Stranded Drafts",
         "description": "Work that is still only where it was typed.\n\nUncleared drafts, which is the one question a client cannot answer for\nitself: the case worth reporting is the machine that never came back,\nand its own record of what it was holding went with it.",
-        "operationId": "stranded_drafts_wsfs_workspaces__workspace_id__drafts_get",
+        "operationId": "list_stranded_drafts_wsfs_workspaces__workspace_id__drafts_get",
         "parameters": [
           {
             "name": "workspace_id",
@@ -698,7 +698,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Clearing"
+                "$ref": "#/components/schemas/ClearedDrafts"
               }
             }
           }
@@ -722,9 +722,9 @@
     },
     "/wsfs/workspaces/{workspace_id}/reconstruction": {
       "post": {
-        "summary": "Reconstruction",
+        "summary": "Reconstruct Entries",
         "description": "What a client was looking at, from the transactions it wrote down.\n\nA POST because the question is a list, and a long one -- a snapshot of\na whole workspace names four tokens per entry. Nothing is mutated.\n\nThe work is `reconstruct.reconstructed`, which anything inside this\nprocess can call directly. An assistant assembling the files a user\ncould see when they asked a question wants the same answer this\nreturns, and should not have to make an HTTP request to itself for it.",
-        "operationId": "reconstruction_wsfs_workspaces__workspace_id__reconstruction_post",
+        "operationId": "reconstruct_entries_wsfs_workspaces__workspace_id__reconstruction_post",
         "parameters": [
           {
             "name": "workspace_id",
@@ -773,9 +773,9 @@
     },
     "/wsfs/workspaces/{workspace_id}/stream": {
       "get": {
-        "summary": "Events",
+        "summary": "Stream Events",
         "description": "The token is the credential here -- EventSource cannot carry a\nheader, which is why it is single-use and position-bound.",
-        "operationId": "events_wsfs_workspaces__workspace_id__stream_get",
+        "operationId": "stream_events_wsfs_workspaces__workspace_id__stream_get",
         "parameters": [
           {
             "name": "workspace_id",
@@ -924,9 +924,9 @@
     },
     "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/stored": {
       "post": {
-        "summary": "Room Stored",
+        "summary": "Record Stored Version",
         "description": "A member of this room wrote the file.\n\nThe cheap half of the whole design: this host is told where the file\nnow stands instead of every client that hears about the write asking\nthe collaboration server what the room contains. One POST here, and\neverybody else's settle finds nothing to do.",
-        "operationId": "room_stored_wsfs_workspaces__workspace_id__rooms__entry_id__stored_post",
+        "operationId": "record_stored_version_wsfs_workspaces__workspace_id__rooms__entry_id__stored_post",
         "parameters": [
           {
             "name": "workspace_id",
@@ -954,7 +954,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RoomStored"
+                "$ref": "#/components/schemas/StoredVersion"
               }
             }
           }
@@ -1071,9 +1071,9 @@
         }
       },
       "get": {
-        "summary": "Conversation",
+        "summary": "Read Conversation",
         "description": "This person's conversation here, newest first.\n\nScoped to the caller as well as the workspace: a workspace can have\nmore than one person in it, and what somebody asked a tutor is theirs.",
-        "operationId": "conversation_wsfs_workspaces__workspace_id__chat_get",
+        "operationId": "read_conversation_wsfs_workspaces__workspace_id__chat_get",
         "parameters": [
           {
             "name": "workspace_id",
@@ -1308,7 +1308,7 @@
             "type": "string",
             "enum": [
               "delta",
-              "ended",
+              "end",
               "tool",
               "tool_result"
             ],
@@ -1353,7 +1353,7 @@
           "type"
         ],
         "title": "AnswerEvent",
-        "description": "One line of the answer stream.\n\nTWO KINDS, and the second is not a courtesy. A delta is a piece; `ended`\ncarries the whole text and whatever went wrong, so a client that joined\nlate, missed a frame, or wants to check what it assembled has the answer\nitself rather than only the pieces of it."
+        "description": "One line of the answer stream.\n\nTWO KINDS, and the second is not a courtesy. A delta is a piece; `end`\ncarries the whole text and whatever went wrong, so a client that joined\nlate, missed a frame, or wants to check what it assembled has the answer\nitself rather than only the pieces of it."
       },
       "BinaryBody": {
         "properties": {
@@ -1427,7 +1427,7 @@
         "title": "Change",
         "description": "What one path needed doing to it.\n\nUNCHANGED is the one worth having a word for. It is not a failure and not\na no-op the caller should ignore -- it is this function's whole claim to\nbeing safe to run repeatedly, and a caller watching for churn wants to see\nthat the second run was all of these."
       },
-      "Clearing": {
+      "ClearedDrafts": {
         "properties": {
           "transactions": {
             "items": {
@@ -1442,7 +1442,7 @@
         "required": [
           "transactions"
         ],
-        "title": "Clearing",
+        "title": "ClearedDrafts",
         "description": "Drafts whose work has since reached everybody else."
       },
       "Create": {
@@ -1563,18 +1563,18 @@
             "title": "Op",
             "default": "delete"
           },
-          "seen": {
-            "$ref": "#/components/schemas/Seen"
+          "seen_versions": {
+            "$ref": "#/components/schemas/SeenVersions"
           }
         },
         "type": "object",
         "required": [
           "transaction",
           "id",
-          "seen"
+          "seen_versions"
         ],
         "title": "Delete",
-        "description": "Delete an entry, if it is still the one `seen` describes."
+        "description": "Delete an entry, if it is still the one `seen_versions` describes."
       },
       "EditorView": {
         "properties": {
@@ -1717,7 +1717,7 @@
         "title": "Execute",
         "description": "One run of one file, against a snapshot, and what came out.\n\nRefused when the snapshot is unknown, because output whose subject cannot\nbe named is not evidence of anything."
       },
-      "Executed": {
+      "ExecutionRecord": {
         "properties": {
           "transaction": {
             "type": "string",
@@ -1756,14 +1756,14 @@
           "outputs",
           "ok"
         ],
-        "title": "Executed",
+        "title": "ExecutionRecord",
         "description": "One recorded run, as it is read back."
       },
       "Executions": {
         "properties": {
           "executions": {
             "items": {
-              "$ref": "#/components/schemas/Executed"
+              "$ref": "#/components/schemas/ExecutionRecord"
             },
             "type": "array",
             "title": "Executions"
@@ -1874,31 +1874,31 @@
             "type": "array",
             "title": "Entries"
           },
-          "applied": {
+          "applied_transactions": {
             "items": {
               "type": "string",
               "format": "uuid"
             },
             "type": "array",
-            "title": "Applied"
+            "title": "Applied Transactions"
           },
-          "rejected": {
+          "rejected_transactions": {
             "items": {
-              "$ref": "#/components/schemas/Rejection"
+              "$ref": "#/components/schemas/RejectedTransaction"
             },
             "type": "array",
-            "title": "Rejected"
+            "title": "Rejected Transactions"
           }
         },
         "type": "object",
         "required": [
           "token",
           "entries",
-          "applied",
-          "rejected"
+          "applied_transactions",
+          "rejected_transactions"
         ],
         "title": "InitializeResponse",
-        "description": "DEPARTURE: `applied` is transaction ids. The contract echoes back the\nfull requests, which the client already holds and evicts by id."
+        "description": "DEPARTURE: `applied_transactions` is transaction ids. The contract echoes back the\nfull requests, which the client already holds and evicts by id."
       },
       "Kind": {
         "type": "string",
@@ -1908,6 +1908,32 @@
         ],
         "title": "Kind",
         "description": "What a file's content is: text, or the bytes of a blob."
+      },
+      "Location": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "Location",
+        "description": "Where an entry went, and what it is called now."
       },
       "Metadata": {
         "properties": {
@@ -1973,7 +1999,7 @@
             ],
             "title": "Content Version"
           },
-          "modified": {
+          "modified_at": {
             "$ref": "#/components/schemas/Occurrence"
           }
         },
@@ -1985,7 +2011,7 @@
           "name_version",
           "parent_version",
           "deleted_version",
-          "modified"
+          "modified_at"
         ],
         "title": "Metadata",
         "description": "Pure namespace, plus the four tokens the next mutation must present.\n\nNo content descriptor ever appears here: `content_version` names the write\nto fetch, not what it holds."
@@ -2059,53 +2085,9 @@
         "title": "Move",
         "description": "A rename and a reparent as one transaction.\n\nA filesystem `mv` changes where an entry lives and what it is called at\nonce, and doing that as two transactions can half-succeed: the rename\nlands, the reparent is refused, and the entry ends up somewhere nobody\nasked for. This presents both tokens and takes both positions or neither."
       },
-      "Moved": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "parent": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Parent"
-          }
-        },
-        "type": "object",
-        "required": [
-          "name"
-        ],
-        "title": "Moved",
-        "description": "Where an entry went, and what it is called now."
-      },
-      "NotPlaced": {
-        "properties": {
-          "path": {
-            "type": "string",
-            "title": "Path"
-          },
-          "reason": {
-            "type": "string",
-            "title": "Reason"
-          }
-        },
-        "type": "object",
-        "required": [
-          "path",
-          "reason"
-        ],
-        "title": "NotPlaced"
-      },
       "Occurrence": {
         "properties": {
-          "minted": {
+          "minted_at": {
             "anyOf": [
               {
                 "type": "string",
@@ -2115,7 +2097,7 @@
                 "type": "null"
               }
             ],
-            "title": "Minted"
+            "title": "Minted At"
           },
           "offset": {
             "anyOf": [
@@ -2130,7 +2112,7 @@
             ],
             "title": "Offset"
           },
-          "accepted": {
+          "accepted_at": {
             "anyOf": [
               {
                 "type": "string",
@@ -2140,43 +2122,15 @@
                 "type": "null"
               }
             ],
-            "title": "Accepted"
+            "title": "Accepted At"
           }
         },
         "type": "object",
         "required": [
-          "accepted"
+          "accepted_at"
         ],
         "title": "Occurrence",
-        "description": "When one transaction happened, in both clocks that saw it.\n\nTwo clocks because they answer different questions and disagree for honest\nreasons. `minted` is the client's, and it is when the USER acted -- which,\nafter a week offline, is the only one that means anything to them. `accepted`\nis this server's, and it is when the change entered the workspace and became\nsomething other clients could see. An offline session makes the gap between\nthem days wide, and neither number is the other's approximation."
-      },
-      "Placed": {
-        "properties": {
-          "workspace": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Workspace"
-          },
-          "entries": {
-            "items": {
-              "$ref": "#/components/schemas/PlacedEntry"
-            },
-            "type": "array",
-            "title": "Entries"
-          },
-          "refused": {
-            "items": {
-              "$ref": "#/components/schemas/NotPlaced"
-            },
-            "type": "array",
-            "title": "Refused"
-          }
-        },
-        "type": "object",
-        "required": [
-          "workspace"
-        ],
-        "title": "Placed"
+        "description": "When one transaction happened, in both clocks that saw it.\n\nTwo clocks because they answer different questions and disagree for honest\nreasons. `minted_at` is the client's, and it is when the USER acted -- which,\nafter a week offline, is the only one that means anything to them. `accepted_at`\nis this server's, and it is when the change entered the workspace and became\nsomething other clients could see. An offline session makes the gap between\nthem days wide, and neither number is the other's approximation."
       },
       "PlacedEntry": {
         "properties": {
@@ -2219,6 +2173,34 @@
         "type": "object",
         "title": "PlacementRequest",
         "description": "Paths, and the text each should hold.\n\nNO `prune`, and no way to ask for one. Deleting everything a body did not\nname is a thing a host may mean and a client may not, so it stays where\nthe host is -- an argument to the in-process `Mounted.place`, never a\nfield on the wire. See `PlaceFiles`."
+      },
+      "PlacementResult": {
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Workspace"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/PlacedEntry"
+            },
+            "type": "array",
+            "title": "Entries"
+          },
+          "refused_paths": {
+            "items": {
+              "$ref": "#/components/schemas/RefusedPath"
+            },
+            "type": "array",
+            "title": "Refused Paths"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace"
+        ],
+        "title": "PlacementResult"
       },
       "Problem": {
         "properties": {
@@ -2264,7 +2246,7 @@
         "title": "QueryReceipt",
         "description": "Where to listen for the answer.\n\nThe message id comes back too, though the client minted it: a client that\nasked twice is told which question this is the answer to, rather than\nhaving to assume."
       },
-      "Reconstructed": {
+      "ReconstructedEntry": {
         "properties": {
           "id": {
             "type": "string",
@@ -2330,12 +2312,12 @@
             ],
             "title": "Content"
           },
-          "unresolved": {
+          "unresolved_versions": {
             "items": {
               "type": "string"
             },
             "type": "array",
-            "title": "Unresolved",
+            "title": "Unresolved Versions",
             "default": []
           }
         },
@@ -2343,7 +2325,7 @@
         "required": [
           "id"
         ],
-        "title": "Reconstructed",
+        "title": "ReconstructedEntry",
         "description": "What those transactions said -- whichever way each of them went.\n\nNothing here says whether a transaction was accepted. That is deliberate:\nthe question this answers is what the USER WAS SEEING, and a client shows\nits own queued work before the server has ruled on it. A transaction later\nrefused still described the screen at the moment it was taken."
       },
       "ReconstructionRequest": {
@@ -2366,7 +2348,7 @@
         "properties": {
           "entries": {
             "items": {
-              "$ref": "#/components/schemas/Reconstructed"
+              "$ref": "#/components/schemas/ReconstructedEntry"
             },
             "type": "array",
             "title": "Entries"
@@ -2378,7 +2360,25 @@
         ],
         "title": "ReconstructionResponse"
       },
-      "Rejection": {
+      "RefusedPath": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "reason"
+        ],
+        "title": "RefusedPath"
+      },
+      "RejectedTransaction": {
         "properties": {
           "transaction": {
             "type": "string",
@@ -2407,7 +2407,7 @@
           "transaction",
           "reason"
         ],
-        "title": "Rejection"
+        "title": "RejectedTransaction"
       },
       "Rename": {
         "properties": {
@@ -2540,22 +2540,7 @@
         "title": "RoomStanding",
         "description": "Where a room's text stands, as this host remembers it."
       },
-      "RoomStored": {
-        "properties": {
-          "version": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Version"
-          }
-        },
-        "type": "object",
-        "required": [
-          "version"
-        ],
-        "title": "RoomStored",
-        "description": "A member of this room wrote the file.\n\nTold rather than discovered: the room already holds the text, so the only\nthing that changed is where this host believes it stands. Knowing that is\nwhat makes every other client's settle cost nothing."
-      },
-      "Saved": {
+      "SavedVersion": {
         "properties": {
           "version": {
             "type": "string",
@@ -2592,7 +2577,7 @@
           "saved_at",
           "saved_by"
         ],
-        "title": "Saved",
+        "title": "SavedVersion",
         "description": "One version of a watched file, as the file's history has it."
       },
       "ScreenFile": {
@@ -2629,7 +2614,7 @@
           },
           "executions": {
             "items": {
-              "$ref": "#/components/schemas/Executed"
+              "$ref": "#/components/schemas/ExecutionRecord"
             },
             "type": "array",
             "title": "Executions"
@@ -2642,47 +2627,7 @@
         "title": "ScreenFileRecord",
         "description": "A file that was on screen with an earlier question, and the runs its\nterminal showed, as the transcript reads them back (`ChatAttachment`)."
       },
-      "Seen": {
-        "properties": {
-          "name_version": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Name Version"
-          },
-          "parent_version": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Parent Version"
-          },
-          "deleted_version": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Deleted Version"
-          },
-          "content_version": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Content Version"
-          }
-        },
-        "type": "object",
-        "required": [
-          "name_version",
-          "parent_version",
-          "deleted_version",
-          "content_version"
-        ],
-        "title": "Seen",
-        "description": "Every token of the entry a delete was looking at.\n\nDelete is the destructive operation, and the question worth asking is not\n\"has the deleted flag moved\" -- it almost never has -- but \"is this still\nthe thing I was told to destroy\"."
-      },
-      "Seen_": {
+      "SeenEntry": {
         "properties": {
           "id": {
             "type": "string",
@@ -2724,8 +2669,48 @@
           "parent_version",
           "deleted_version"
         ],
-        "title": "Seen_",
+        "title": "SeenEntry",
         "description": "One entry as a snapshot found it: the four tokens that ARE the entry."
+      },
+      "SeenVersions": {
+        "properties": {
+          "name_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Name Version"
+          },
+          "parent_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Parent Version"
+          },
+          "deleted_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Deleted Version"
+          },
+          "content_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name_version",
+          "parent_version",
+          "deleted_version",
+          "content_version"
+        ],
+        "title": "SeenVersions",
+        "description": "Every token of the entry a delete was looking at.\n\nDelete is the destructive operation, and the question worth asking is not\n\"has the deleted flag moved\" -- it almost never has -- but \"is this still\nthe thing I was told to destroy\"."
       },
       "Snapshot": {
         "properties": {
@@ -2760,7 +2745,7 @@
           },
           "entries": {
             "items": {
-              "$ref": "#/components/schemas/Seen_"
+              "$ref": "#/components/schemas/SeenEntry"
             },
             "type": "array",
             "title": "Entries"
@@ -2819,7 +2804,7 @@
         ],
         "title": "SnapshotEntry"
       },
-      "SnapshotTaken": {
+      "SnapshotRecord": {
         "properties": {
           "snapshot": {
             "type": "string",
@@ -2839,7 +2824,7 @@
           "snapshot",
           "entries"
         ],
-        "title": "SnapshotTaken"
+        "title": "SnapshotRecord"
       },
       "Standing": {
         "type": "string",
@@ -2851,7 +2836,22 @@
         "title": "Standing",
         "description": "Where one version of a file stands.\n\nThree, not two, because a draft is neither of the others: not what the\nworkspace holds, and not the system declining -- it is a client saying it\ncould not share this yet. Telling a user their own caution was a refusal\nwould report it as a failure."
       },
-      "Stranded": {
+      "StoredVersion": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "title": "StoredVersion",
+        "description": "A member of this room wrote the file.\n\nTold rather than discovered: the room already holds the text, so the only\nthing that changed is where this host believes it stands. Knowing that is\nwhat makes every other client's settle cost nothing."
+      },
+      "StrandedDraft": {
         "properties": {
           "transaction": {
             "type": "string",
@@ -2881,14 +2881,14 @@
           "user_id",
           "at"
         ],
-        "title": "Stranded",
+        "title": "StrandedDraft",
         "description": "A draft whose work is still only where it was typed."
       },
       "StrandedDrafts": {
         "properties": {
           "drafts": {
             "items": {
-              "$ref": "#/components/schemas/Stranded"
+              "$ref": "#/components/schemas/StrandedDraft"
             },
             "type": "array",
             "title": "Drafts"
@@ -2922,7 +2922,7 @@
                 "$ref": "#/components/schemas/Metadata"
               },
               {
-                "$ref": "#/components/schemas/Moved"
+                "$ref": "#/components/schemas/Location"
               },
               {
                 "type": "string"
@@ -3111,7 +3111,7 @@
             ],
             "title": "Model"
           },
-          "thinking": {
+          "thinking_level": {
             "anyOf": [
               {
                 "type": "string"
@@ -3120,7 +3120,7 @@
                 "type": "null"
               }
             ],
-            "title": "Thinking"
+            "title": "Thinking Level"
           },
           "parts": {
             "anyOf": [
@@ -3270,7 +3270,7 @@
             ],
             "title": "Model"
           },
-          "thinking": {
+          "thinking_level": {
             "anyOf": [
               {
                 "type": "string"
@@ -3279,7 +3279,7 @@
                 "type": "null"
               }
             ],
-            "title": "Thinking"
+            "title": "Thinking Level"
           }
         },
         "type": "object",
@@ -3475,7 +3475,7 @@
             ],
             "title": "Current"
           },
-          "checked": {
+          "checked_at": {
             "anyOf": [
               {
                 "type": "string",
@@ -3485,12 +3485,12 @@
                 "type": "null"
               }
             ],
-            "title": "Checked"
+            "title": "Checked At"
           },
-          "looked_at": {
+          "checked_version": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Saved"
+                "$ref": "#/components/schemas/SavedVersion"
               },
               {
                 "type": "null"
@@ -3507,7 +3507,7 @@
           "in_effect": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Saved"
+                "$ref": "#/components/schemas/SavedVersion"
               },
               {
                 "type": "null"
@@ -3555,15 +3555,15 @@
           "name",
           "title",
           "current",
-          "checked",
-          "looked_at",
+          "checked_at",
+          "checked_version",
           "problems",
           "in_effect",
           "in_effect_since",
           "schema_hash"
         ],
         "title": "WatchedState",
-        "description": "A watched file of one workspace, as an editor is told it: by the route,\nwith its schema, and by the stream (`WATCHED`), without."
+        "description": "A watched file of one workspace, as an editor is told it: by the route,\nwith its schema, and by the stream (`WATCHED_STATE`), without."
       },
       "Write": {
         "properties": {

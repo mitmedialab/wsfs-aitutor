@@ -2,7 +2,11 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-export type RoomsWatched = {
-    rooms: Record<string, (string | null)>;
+/**
+ * Where an entry went, and what it is called now.
+ */
+export type Location = {
+    name: string;
+    parent?: (string | null);
 };
 

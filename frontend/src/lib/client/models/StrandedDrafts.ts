@@ -2,7 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { Stranded } from './Stranded';
+import type { StrandedDraft } from './StrandedDraft';
 /**
  * What one client had and nobody else ever got.
  *
@@ -10,6 +10,6 @@ import type { Stranded } from './Stranded';
  * cannot report its own, which is why the flag is the server's.
  */
 export type StrandedDrafts = {
-    drafts: Array<Stranded>;
+    drafts: Array<StrandedDraft>;
 };
 

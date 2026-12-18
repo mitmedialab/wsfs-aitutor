@@ -51,7 +51,7 @@ export const toldBy = (workspace: Workspace): Told => ({
 });
 
 const fetchWatched: Fetch = (workspaceId) =>
-  request("watchedWsfsWorkspacesWorkspaceIdWatchedGet", "query", { workspaceId });
+  request("listWatchedFilesWsfsWorkspacesWorkspaceIdWatchedGet", "query", { workspaceId });
 
 /** A watched file with a schema: one that can be drawn as a form. */
 export type FormFile = WatchedState & { schema: Record<string, unknown> };
@@ -71,9 +71,9 @@ export const atRoot = (path: string) => rootName(path) !== undefined;
  * stops at the millisecond, and the server says more.
  */
 const checkedAt = (state: WatchedState): number => {
-  if (state.checked === null) return -Infinity;
-  const fraction = /\.(\d+)/.exec(state.checked)?.[1] ?? "";
-  return Date.parse(state.checked) * 1000 + Number(fraction.padEnd(6, "0").slice(3, 6));
+  if (state.checked_at === null) return -Infinity;
+  const fraction = /\.(\d+)/.exec(state.checked_at)?.[1] ?? "";
+  return Date.parse(state.checked_at) * 1000 + Number(fraction.padEnd(6, "0").slice(3, 6));
 };
 
 /** Whether `one` was checked after `other`. */

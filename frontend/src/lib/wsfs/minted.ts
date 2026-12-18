@@ -61,7 +61,7 @@ const isV7 = (id: string) => id[14] === V7 && RFC_4122.has(id[19] ?? "");
  * Undefined rather than a throw: the contract PREFERS v7 and does not require
  * it, so an id minted some other way is silence about when, not an error. It is
  * also whoever-minted-it's clock, which is worth remembering before showing it
- * next to `accepted` -- see `Occurrence`.
+ * next to `accepted_at` -- see `Occurrence`.
  */
 export const mintedAt = (id: Transaction): Date | undefined => {
   if (!isV7(id)) return undefined;
@@ -167,8 +167,8 @@ export const reading = (instant: Date, minutes?: number | null): Reading => {
  * for something that arrived from somewhere else.
  */
 export const localized = (at: Occurrence): Reading | undefined => {
-  if (at.minted == null) return undefined;
-  const instant = new Date(at.minted);
+  if (at.minted_at == null) return undefined;
+  const instant = new Date(at.minted_at);
   return Number.isNaN(instant.getTime()) ? undefined : reading(instant, at.offset);
 };
 
@@ -178,7 +178,7 @@ export const localized = (at: Occurrence): Reading | undefined => {
  * that has been offline for a week disagrees with it.
  */
 export const accepted = (at: Occurrence): Date | undefined =>
-  at.accepted == null ? undefined : new Date(at.accepted);
+  at.accepted_at == null ? undefined : new Date(at.accepted_at);
 
 
 // ── tests ────────────────────────────────────────────────────────────────────

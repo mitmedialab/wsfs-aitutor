@@ -2,8 +2,8 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-export type RoomSent = {
-    update: string;
-    room: string;
+export type RefusedPath = {
+    path: string;
+    reason: string;
 };
 

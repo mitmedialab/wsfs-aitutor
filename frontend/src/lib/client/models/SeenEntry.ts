@@ -5,7 +5,7 @@
 /**
  * One entry as a snapshot found it: the four tokens that ARE the entry.
  */
-export type Seen_ = {
+export type SeenEntry = {
     id: string;
     name_version: string;
     parent_version: string;

@@ -280,7 +280,7 @@ def upgrade() -> None:
     op.create_index(op.f('ix_workspace_subscriptions_id'), 'workspace_subscriptions', ['id'], unique=False)
     op.create_index(op.f('ix_workspace_subscriptions_user_id'), 'workspace_subscriptions', ['user_id'], unique=False)
     op.create_index(op.f('ix_workspace_subscriptions_workspace_id'), 'workspace_subscriptions', ['workspace_id'], unique=False)
-    op.create_table('wsfs_chat_asked',
+    op.create_table('wsfs_chat_questions',
     sa.Column('timestamp', sa.TIMESTAMP(timezone=True), nullable=False),
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('workspace_id', sa.Uuid(), nullable=False),
@@ -289,16 +289,16 @@ def upgrade() -> None:
     sa.Column('text', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
     sa.Column('kind', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
     sa.Column('utc_offset', sa.Integer(), nullable=True),
-    sa.ForeignKeyConstraint(['user_id'], ['users.id'], name=op.f('wsfs_chat_asked_user_id_fkey'), ondelete='CASCADE'),
-    sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], name=op.f('wsfs_chat_asked_workspace_id_fkey'), ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('id', name=op.f('wsfs_chat_asked_pkey'))
+    sa.ForeignKeyConstraint(['user_id'], ['users.id'], name=op.f('wsfs_chat_questions_user_id_fkey'), ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], name=op.f('wsfs_chat_questions_workspace_id_fkey'), ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('id', name=op.f('wsfs_chat_questions_pkey'))
     )
-    op.create_index(op.f('ix_wsfs_chat_asked_id'), 'wsfs_chat_asked', ['id'], unique=False)
-    op.create_index(op.f('ix_wsfs_chat_asked_snapshot'), 'wsfs_chat_asked', ['snapshot'], unique=False)
-    op.create_index(op.f('ix_wsfs_chat_asked_timestamp'), 'wsfs_chat_asked', ['timestamp'], unique=False)
-    op.create_index(op.f('ix_wsfs_chat_asked_user_id'), 'wsfs_chat_asked', ['user_id'], unique=False)
-    op.create_index('ix_wsfs_chat_asked_whose', 'wsfs_chat_asked', ['workspace_id', 'user_id', 'timestamp'], unique=False)
-    op.create_index(op.f('ix_wsfs_chat_asked_workspace_id'), 'wsfs_chat_asked', ['workspace_id'], unique=False)
+    op.create_index(op.f('ix_wsfs_chat_questions_id'), 'wsfs_chat_questions', ['id'], unique=False)
+    op.create_index(op.f('ix_wsfs_chat_questions_snapshot'), 'wsfs_chat_questions', ['snapshot'], unique=False)
+    op.create_index(op.f('ix_wsfs_chat_questions_timestamp'), 'wsfs_chat_questions', ['timestamp'], unique=False)
+    op.create_index(op.f('ix_wsfs_chat_questions_user_id'), 'wsfs_chat_questions', ['user_id'], unique=False)
+    op.create_index('ix_wsfs_chat_questions_whose', 'wsfs_chat_questions', ['workspace_id', 'user_id', 'timestamp'], unique=False)
+    op.create_index(op.f('ix_wsfs_chat_questions_workspace_id'), 'wsfs_chat_questions', ['workspace_id'], unique=False)
     op.create_table('wsfs_entries',
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('workspace_id', sa.Uuid(), nullable=False),
@@ -339,7 +339,7 @@ def upgrade() -> None:
     sa.Column('entry_id', sa.Uuid(), nullable=False),
     sa.Column('op', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
     sa.Column('reason', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
-    sa.Column('presented', sa.Uuid(), nullable=True),
+    sa.Column('presented_version', sa.Uuid(), nullable=True),
     sa.Column('utc_offset', sa.Integer(), nullable=True),
     sa.Column('cleared', sa.Boolean(), nullable=False),
     sa.ForeignKeyConstraint(['user_id'], ['users.id'], name=op.f('wsfs_refused_blob_content_user_id_fkey'), ondelete='CASCADE'),
@@ -365,7 +365,7 @@ def upgrade() -> None:
     sa.Column('entry_id', sa.Uuid(), nullable=False),
     sa.Column('op', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
     sa.Column('reason', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
-    sa.Column('presented', sa.Uuid(), nullable=True),
+    sa.Column('presented_version', sa.Uuid(), nullable=True),
     sa.Column('utc_offset', sa.Integer(), nullable=True),
     sa.Column('cleared', sa.Boolean(), nullable=False),
     sa.ForeignKeyConstraint(['user_id'], ['users.id'], name=op.f('wsfs_refused_deletions_user_id_fkey'), ondelete='CASCADE'),
@@ -390,7 +390,7 @@ def upgrade() -> None:
     sa.Column('entry_id', sa.Uuid(), nullable=False),
     sa.Column('op', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
     sa.Column('reason', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
-    sa.Column('presented', sa.Uuid(), nullable=True),
+    sa.Column('presented_version', sa.Uuid(), nullable=True),
     sa.Column('utc_offset', sa.Integer(), nullable=True),
     sa.Column('cleared', sa.Boolean(), nullable=False),
     sa.ForeignKeyConstraint(['user_id'], ['users.id'], name=op.f('wsfs_refused_names_user_id_fkey'), ondelete='CASCADE'),
@@ -415,7 +415,7 @@ def upgrade() -> None:
     sa.Column('entry_id', sa.Uuid(), nullable=False),
     sa.Column('op', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
     sa.Column('reason', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
-    sa.Column('presented', sa.Uuid(), nullable=True),
+    sa.Column('presented_version', sa.Uuid(), nullable=True),
     sa.Column('utc_offset', sa.Integer(), nullable=True),
     sa.Column('cleared', sa.Boolean(), nullable=False),
     sa.ForeignKeyConstraint(['user_id'], ['users.id'], name=op.f('wsfs_refused_parentage_user_id_fkey'), ondelete='CASCADE'),
@@ -442,7 +442,7 @@ def upgrade() -> None:
     sa.Column('entry_id', sa.Uuid(), nullable=False),
     sa.Column('op', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
     sa.Column('reason', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
-    sa.Column('presented', sa.Uuid(), nullable=True),
+    sa.Column('presented_version', sa.Uuid(), nullable=True),
     sa.Column('utc_offset', sa.Integer(), nullable=True),
     sa.Column('cleared', sa.Boolean(), nullable=False),
     sa.Column('basis', sa.Uuid(), nullable=True),
@@ -463,7 +463,7 @@ def upgrade() -> None:
     sa.Column('user_id', sa.Uuid(), nullable=False),
     sa.Column('workspace_id', sa.Uuid(), nullable=False),
     sa.Column('position', sa.Integer(), nullable=False),
-    sa.Column('expires', sa.TIMESTAMP(timezone=True), nullable=False),
+    sa.Column('expires_at', sa.TIMESTAMP(timezone=True), nullable=False),
     sa.ForeignKeyConstraint(['user_id'], ['users.id'], name=op.f('wsfs_stream_tokens_user_id_fkey'), ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], name=op.f('wsfs_stream_tokens_workspace_id_fkey'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('token', name=op.f('wsfs_stream_tokens_pkey'))
@@ -479,7 +479,7 @@ def upgrade() -> None:
     sa.Column('entry_id', sa.Uuid(), nullable=False),
     sa.Column('op', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
     sa.Column('reason', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
-    sa.Column('presented', sa.Uuid(), nullable=True),
+    sa.Column('presented_version', sa.Uuid(), nullable=True),
     sa.Column('utc_offset', sa.Integer(), nullable=True),
     sa.Column('cleared', sa.Boolean(), nullable=False),
     sa.ForeignKeyConstraint(['user_id'], ['users.id'], name=op.f('wsfs_taken_ids_user_id_fkey'), ondelete='CASCADE'),
@@ -503,7 +503,7 @@ def upgrade() -> None:
     sa.Column('entry_id', sa.Uuid(), nullable=False),
     sa.Column('op', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
     sa.Column('reason', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
-    sa.Column('presented', sa.Uuid(), nullable=True),
+    sa.Column('presented_version', sa.Uuid(), nullable=True),
     sa.Column('utc_offset', sa.Integer(), nullable=True),
     sa.Column('cleared', sa.Boolean(), nullable=False),
     sa.ForeignKeyConstraint(['user_id'], ['users.id'], name=op.f('wsfs_unknown_entries_user_id_fkey'), ondelete='CASCADE'),
@@ -522,11 +522,11 @@ def upgrade() -> None:
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('workspace_id', sa.Uuid(), nullable=False),
     sa.Column('name', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
-    sa.Column('looked_at', sa.Uuid(), nullable=True),
+    sa.Column('checked_version', sa.Uuid(), nullable=True),
     sa.Column('in_effect', sa.Uuid(), nullable=True),
     sa.Column('in_effect_since', sa.TIMESTAMP(timezone=True), nullable=True),
     sa.Column('problems', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
-    sa.Column('checked', sa.TIMESTAMP(timezone=True), nullable=False),
+    sa.Column('checked_at', sa.TIMESTAMP(timezone=True), nullable=False),
     sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], name=op.f('wsfs_watched_files_workspace_id_fkey'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('wsfs_watched_files_pkey')),
     sa.UniqueConstraint('workspace_id', 'name', name=op.f('wsfs_watched_files_workspace_id_key'))
@@ -567,7 +567,7 @@ def upgrade() -> None:
     op.create_index(op.f('ix_wsfs_blob_content_position'), 'wsfs_blob_content', ['position'], unique=False)
     op.create_index(op.f('ix_wsfs_blob_content_timestamp'), 'wsfs_blob_content', ['timestamp'], unique=False)
     op.create_index(op.f('ix_wsfs_blob_content_user_id'), 'wsfs_blob_content', ['user_id'], unique=False)
-    op.create_table('wsfs_chat_answered',
+    op.create_table('wsfs_chat_answers',
     sa.Column('timestamp', sa.TIMESTAMP(timezone=True), nullable=False),
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('message_id', sa.Uuid(), nullable=False),
@@ -575,20 +575,20 @@ def upgrade() -> None:
     sa.Column('user_id', sa.Uuid(), nullable=False),
     sa.Column('text', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
     sa.Column('model', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
-    sa.Column('thinking', sqlmodel.sql.sqltypes.AutoString(), nullable=True),
+    sa.Column('thinking_level', sqlmodel.sql.sqltypes.AutoString(), nullable=True),
     sa.Column('failure', sqlmodel.sql.sqltypes.AutoString(), nullable=True),
     sa.Column('parts', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
-    sa.ForeignKeyConstraint(['message_id'], ['wsfs_chat_asked.id'], name=op.f('wsfs_chat_answered_message_id_fkey'), ondelete='CASCADE'),
-    sa.ForeignKeyConstraint(['user_id'], ['users.id'], name=op.f('wsfs_chat_answered_user_id_fkey'), ondelete='CASCADE'),
-    sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], name=op.f('wsfs_chat_answered_workspace_id_fkey'), ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('id', name=op.f('wsfs_chat_answered_pkey')),
-    sa.UniqueConstraint('message_id', name=op.f('wsfs_chat_answered_message_id_key'))
+    sa.ForeignKeyConstraint(['message_id'], ['wsfs_chat_questions.id'], name=op.f('wsfs_chat_answers_message_id_fkey'), ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['user_id'], ['users.id'], name=op.f('wsfs_chat_answers_user_id_fkey'), ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], name=op.f('wsfs_chat_answers_workspace_id_fkey'), ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('id', name=op.f('wsfs_chat_answers_pkey')),
+    sa.UniqueConstraint('message_id', name=op.f('wsfs_chat_answers_message_id_key'))
     )
-    op.create_index(op.f('ix_wsfs_chat_answered_id'), 'wsfs_chat_answered', ['id'], unique=False)
-    op.create_index(op.f('ix_wsfs_chat_answered_message_id'), 'wsfs_chat_answered', ['message_id'], unique=False)
-    op.create_index(op.f('ix_wsfs_chat_answered_timestamp'), 'wsfs_chat_answered', ['timestamp'], unique=False)
-    op.create_index(op.f('ix_wsfs_chat_answered_user_id'), 'wsfs_chat_answered', ['user_id'], unique=False)
-    op.create_index(op.f('ix_wsfs_chat_answered_workspace_id'), 'wsfs_chat_answered', ['workspace_id'], unique=False)
+    op.create_index(op.f('ix_wsfs_chat_answers_id'), 'wsfs_chat_answers', ['id'], unique=False)
+    op.create_index(op.f('ix_wsfs_chat_answers_message_id'), 'wsfs_chat_answers', ['message_id'], unique=False)
+    op.create_index(op.f('ix_wsfs_chat_answers_timestamp'), 'wsfs_chat_answers', ['timestamp'], unique=False)
+    op.create_index(op.f('ix_wsfs_chat_answers_user_id'), 'wsfs_chat_answers', ['user_id'], unique=False)
+    op.create_index(op.f('ix_wsfs_chat_answers_workspace_id'), 'wsfs_chat_answers', ['workspace_id'], unique=False)
     op.create_table('wsfs_chat_choices',
     sa.Column('timestamp', sa.TIMESTAMP(timezone=True), nullable=False),
     sa.Column('id', sa.Uuid(), nullable=False),
@@ -596,7 +596,7 @@ def upgrade() -> None:
     sa.Column('call', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
     sa.Column('choice', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
     sa.CheckConstraint("choice IN ('applied', 'dismissed')", name=op.f('wsfs_chat_choices_applied_or_dismissed_check')),
-    sa.ForeignKeyConstraint(['message_id'], ['wsfs_chat_asked.id'], name=op.f('wsfs_chat_choices_message_id_fkey'), ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['message_id'], ['wsfs_chat_questions.id'], name=op.f('wsfs_chat_choices_message_id_fkey'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('wsfs_chat_choices_pkey')),
     sa.UniqueConstraint('message_id', 'call', name=op.f('wsfs_chat_choices_message_id_key'))
     )
@@ -778,7 +778,7 @@ def upgrade() -> None:
     sa.Column('execution_id', sa.Uuid(), nullable=True),
     sa.ForeignKeyConstraint(['entry_id'], ['wsfs_entries.id'], name=op.f('wsfs_chat_attachments_entry_id_fkey'), ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['execution_id'], ['wsfs_executions.id'], name=op.f('wsfs_chat_attachments_execution_id_fkey'), ondelete='CASCADE'),
-    sa.ForeignKeyConstraint(['message_id'], ['wsfs_chat_asked.id'], name=op.f('wsfs_chat_attachments_message_id_fkey'), ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['message_id'], ['wsfs_chat_questions.id'], name=op.f('wsfs_chat_attachments_message_id_fkey'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('wsfs_chat_attachments_pkey'))
     )
     op.create_index(op.f('ix_wsfs_chat_attachments_entry_id'), 'wsfs_chat_attachments', ['entry_id'], unique=False)
@@ -792,7 +792,7 @@ def upgrade() -> None:
     sa.Column('answer_id', sa.Uuid(), nullable=False),
     sa.Column('first_ms', sa.Integer(), nullable=True),
     sa.Column('total_ms', sa.Integer(), nullable=False),
-    sa.ForeignKeyConstraint(['answer_id'], ['wsfs_chat_answered.id'], name=op.f('wsfs_chat_timings_answer_id_fkey'), ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['answer_id'], ['wsfs_chat_answers.id'], name=op.f('wsfs_chat_timings_answer_id_fkey'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('wsfs_chat_timings_pkey')),
     sa.UniqueConstraint('answer_id', name=op.f('wsfs_chat_timings_answer_id_key'))
     )
@@ -807,7 +807,7 @@ def upgrade() -> None:
     sa.Column('output_tokens', sa.Integer(), nullable=True),
     sa.Column('cache_read_tokens', sa.Integer(), nullable=True),
     sa.Column('cache_write_tokens', sa.Integer(), nullable=True),
-    sa.ForeignKeyConstraint(['answer_id'], ['wsfs_chat_answered.id'], name=op.f('wsfs_chat_usage_answer_id_fkey'), ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['answer_id'], ['wsfs_chat_answers.id'], name=op.f('wsfs_chat_usage_answer_id_fkey'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('wsfs_chat_usage_pkey')),
     sa.UniqueConstraint('answer_id', name=op.f('wsfs_chat_usage_answer_id_key'))
     )
@@ -928,12 +928,12 @@ def downgrade() -> None:
     op.drop_index(op.f('ix_wsfs_chat_choices_message_id'), table_name='wsfs_chat_choices')
     op.drop_index(op.f('ix_wsfs_chat_choices_id'), table_name='wsfs_chat_choices')
     op.drop_table('wsfs_chat_choices')
-    op.drop_index(op.f('ix_wsfs_chat_answered_workspace_id'), table_name='wsfs_chat_answered')
-    op.drop_index(op.f('ix_wsfs_chat_answered_user_id'), table_name='wsfs_chat_answered')
-    op.drop_index(op.f('ix_wsfs_chat_answered_timestamp'), table_name='wsfs_chat_answered')
-    op.drop_index(op.f('ix_wsfs_chat_answered_message_id'), table_name='wsfs_chat_answered')
-    op.drop_index(op.f('ix_wsfs_chat_answered_id'), table_name='wsfs_chat_answered')
-    op.drop_table('wsfs_chat_answered')
+    op.drop_index(op.f('ix_wsfs_chat_answers_workspace_id'), table_name='wsfs_chat_answers')
+    op.drop_index(op.f('ix_wsfs_chat_answers_user_id'), table_name='wsfs_chat_answers')
+    op.drop_index(op.f('ix_wsfs_chat_answers_timestamp'), table_name='wsfs_chat_answers')
+    op.drop_index(op.f('ix_wsfs_chat_answers_message_id'), table_name='wsfs_chat_answers')
+    op.drop_index(op.f('ix_wsfs_chat_answers_id'), table_name='wsfs_chat_answers')
+    op.drop_table('wsfs_chat_answers')
     op.drop_index(op.f('ix_wsfs_blob_content_user_id'), table_name='wsfs_blob_content')
     op.drop_index(op.f('ix_wsfs_blob_content_timestamp'), table_name='wsfs_blob_content')
     op.drop_index(op.f('ix_wsfs_blob_content_position'), table_name='wsfs_blob_content')
@@ -1026,13 +1026,13 @@ def downgrade() -> None:
     op.drop_index(op.f('ix_wsfs_entries_workspace_id'), table_name='wsfs_entries')
     op.drop_index(op.f('ix_wsfs_entries_id'), table_name='wsfs_entries')
     op.drop_table('wsfs_entries')
-    op.drop_index(op.f('ix_wsfs_chat_asked_workspace_id'), table_name='wsfs_chat_asked')
-    op.drop_index('ix_wsfs_chat_asked_whose', table_name='wsfs_chat_asked')
-    op.drop_index(op.f('ix_wsfs_chat_asked_user_id'), table_name='wsfs_chat_asked')
-    op.drop_index(op.f('ix_wsfs_chat_asked_timestamp'), table_name='wsfs_chat_asked')
-    op.drop_index(op.f('ix_wsfs_chat_asked_snapshot'), table_name='wsfs_chat_asked')
-    op.drop_index(op.f('ix_wsfs_chat_asked_id'), table_name='wsfs_chat_asked')
-    op.drop_table('wsfs_chat_asked')
+    op.drop_index(op.f('ix_wsfs_chat_questions_workspace_id'), table_name='wsfs_chat_questions')
+    op.drop_index('ix_wsfs_chat_questions_whose', table_name='wsfs_chat_questions')
+    op.drop_index(op.f('ix_wsfs_chat_questions_user_id'), table_name='wsfs_chat_questions')
+    op.drop_index(op.f('ix_wsfs_chat_questions_timestamp'), table_name='wsfs_chat_questions')
+    op.drop_index(op.f('ix_wsfs_chat_questions_snapshot'), table_name='wsfs_chat_questions')
+    op.drop_index(op.f('ix_wsfs_chat_questions_id'), table_name='wsfs_chat_questions')
+    op.drop_table('wsfs_chat_questions')
     op.drop_index(op.f('ix_workspace_subscriptions_workspace_id'), table_name='workspace_subscriptions')
     op.drop_index(op.f('ix_workspace_subscriptions_user_id'), table_name='workspace_subscriptions')
     op.drop_index(op.f('ix_workspace_subscriptions_id'), table_name='workspace_subscriptions')

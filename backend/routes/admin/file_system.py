@@ -95,7 +95,7 @@ async def populate_starter_files(
     for entry in placed.entries:
         if entry.path in named:
             response.actions.append(f"{said.get(entry.change, 'Placed')} {entry.path}")
-    for refused in placed.refused:
+    for refused in placed.refused_paths:
         response.actions.append(f"Could not write {refused.path}: {refused.reason}")
 
     wanted = [f"/activity/{placing.joined(path)}" for path in targets]

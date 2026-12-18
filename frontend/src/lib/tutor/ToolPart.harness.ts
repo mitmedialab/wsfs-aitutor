@@ -23,7 +23,7 @@ const offered = (id: string, find: string): Part => ({
 /** One question, answered with words and two offered changes: the first applied on an earlier visit. */
 const EXCHANGE: TurnRecord = {
   message_id: "M-1",
-  at: { minted: null, offset: null, accepted: "2026-12-18T10:00:00Z" },
+  at: { minted_at: null, offset: null, accepted_at: "2026-12-18T10:00:00Z" },
   text: "can you fix it?",
   files_on_screen: [],
   answer: "Here are two fixes.",
@@ -65,7 +65,7 @@ export const makeAnswer = () => {
     yield line("tool_result", { tool: { id: "c3", ok: true, text: "Offered.", images: [], data: { status: "proposed" } } });
     await after;
     yield line("delta", { delta: "Press Apply." });
-    yield line("ended", { text: "Press Apply." });
+    yield line("end", { text: "Press Apply." });
   }
   return { stream, more: () => more() };
 };

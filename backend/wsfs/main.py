@@ -66,15 +66,15 @@ from . import clone as cloning
 from . import place as placing
 from . import reconstruct, refusals, service
 from .backend import Backend, backend_dependency, built, get_backend
-from .clone import Cloned
-from .place import Placed
+from .clone import CloneResult
+from .place import PlacementResult
 from .watch import WatchedState
 from .contract import (
-    Acknowledged,
-    Clearing,
+    Acknowledgment,
+    ClearedDrafts,
     Create,
     Delete,
-    Executed,
+    ExecutionRecord,
     Executions,
     History,
     InitializeRequest,
@@ -84,16 +84,16 @@ from .contract import (
     ReconstructionRequest,
     ReconstructionResponse,
     Refusal,
-    Rejected,
     Rejection,
+    RejectedTransaction,
     RoomStanding,
-    RoomStored,
-    Seen,
+    StoredVersion,
+    SeenVersions,
     SnapshotEntry,
-    SnapshotTaken,
+    SnapshotRecord,
     StrandedDrafts,
     StreamEvent,
-    Submitted,
+    SubmittedRequest,
     TextContentResponse,
     Write,
 )
@@ -143,23 +143,23 @@ def refuse_to_split_the_brain() -> None:
 class Reconciliation:
     """Initialize's verdict on a presented outbox, in the order it was given."""
 
-    applied: list[UUID] = field(default_factory=list)
-    rejected: list[Rejection] = field(default_factory=list)
+    applied_transactions: list[UUID] = field(default_factory=list)
+    rejected_transactions: list[RejectedTransaction] = field(default_factory=list)
     events: list[Emitted] = field(default_factory=list)
 
     def record(self, transaction: UUID, outcome: service.Outcome) -> None:
         self.events.extend(outcome.events)
         answer = outcome.response
-        if isinstance(answer, Rejected):
-            self.rejected.append(
-                Rejection(
+        if isinstance(answer, Rejection):
+            self.rejected_transactions.append(
+                RejectedTransaction(
                     transaction=transaction,
                     reason=answer.reason,
                     version=answer.version,
                 )
             )
         else:
-            self.applied.append(transaction)
+            self.applied_transactions.append(transaction)
 
 
 @final
@@ -174,16 +174,16 @@ class Stillborn:
     def __init__(self) -> None:
         self._ids: set[UUID] = set()
 
-    def __contains__(self, request: Submitted) -> bool:
+    def __contains__(self, request: SubmittedRequest) -> bool:
         return request.id in self._ids
 
-    def note(self, request: Submitted, outcome: service.Outcome) -> None:
+    def note(self, request: SubmittedRequest, outcome: service.Outcome) -> None:
         if isinstance(request, Create) and outcome.response.rejected:
             self._ids.add(request.id)
 
 
 async def _never_attempted(
-    submission: service.Submission, request: Submitted
+    submission: service.Submission, request: SubmittedRequest
 ) -> service.Outcome:
     """Refused without being judged -- and recorded all the same.
 
@@ -196,7 +196,7 @@ async def _never_attempted(
 
 
 async def reconcile(
-    submission: service.Submission, outbox: list[Submitted]
+    submission: service.Submission, outbox: list[SubmittedRequest]
 ) -> Reconciliation:
     """An outbox applied in counter order.
 
@@ -242,7 +242,7 @@ async def mint_token(
             position=await backend.schema.stream.high_water(
                 session, submission.workspace
             ),
-            expires=now() + TOKEN_TTL,
+            expires_at=now() + TOKEN_TTL,
         )
     )
     return token
@@ -262,7 +262,7 @@ async def claim_token(
             .where(
                 col(StreamToken.token) == token,
                 col(StreamToken.workspace_id) == workspace_id,
-                col(StreamToken.expires) > func.now(),
+                col(StreamToken.expires_at) > func.now(),
             )
             .returning(col(StreamToken.position), col(StreamToken.user_id))
         )
@@ -324,8 +324,8 @@ async def _snapshot_and_token(
     return InitializeResponse(
         token=await mint_token(backend, session, submission),
         entries=await service.snapshot(backend.schema, session, submission.workspace),
-        applied=reconciliation.applied,
-        rejected=reconciliation.rejected,
+        applied_transactions=reconciliation.applied_transactions,
+        rejected_transactions=reconciliation.rejected_transactions,
     )
 
 
@@ -333,7 +333,7 @@ async def apply_within(
     backend: Backend,
     controller: WorkspaceController,
     user_id: UUID,
-    request: Submitted,
+    request: SubmittedRequest,
     writable: bool = True,
 ) -> tuple[service.Outcome, list[Emitted]]:
     async with submitting(backend, controller, user_id, writable) as submission:
@@ -345,7 +345,7 @@ async def apply_within(
         return outcome, events
 
 
-def _room_holds(request: Submitted, outcome: service.Outcome) -> bool:
+def _room_holds(request: SubmittedRequest, outcome: service.Outcome) -> bool:
     """A room's own write landed as content: the room stands at it now.
 
     Recorded here, with the write, rather than left to the client's later
@@ -356,14 +356,14 @@ def _room_holds(request: Submitted, outcome: service.Outcome) -> bool:
     return (
         isinstance(request, Write)
         and request.shared
-        and isinstance(outcome.response, Acknowledged)
+        and isinstance(outcome.response, Acknowledgment)
         and not outcome.response.draft
     )
 
 
 async def clone_within(
     backend: Backend, controller: WorkspaceController, user_id: UUID, source: UUID
-) -> tuple[Cloned, list[Emitted]]:
+) -> tuple[CloneResult, list[Emitted]]:
     """ONE database transaction, in the TARGET's controller, for the same
     reason Initialize is one: what is being appended is a tree, and a tree
     half-appended is a workspace holding folders whose contents never arrived.
@@ -385,7 +385,7 @@ async def place_within(
     targets: Mapping[placing.Segments, placing.Content],
     prune: bool,
     overwrite: bool,
-) -> tuple[Placed, list[Emitted]]:
+) -> tuple[PlacementResult, list[Emitted]]:
     """ONE database transaction, like Initialize and like a clone: what is
     being appended is a tree, and a tree half-appended is a workspace holding
     folders whose contents never arrived."""
@@ -464,7 +464,7 @@ source files are a few kilobytes, two orders of magnitude under this.
 """
 
 
-def worth_warming_ahead(placement: Placed, files: Mapping[str, placing.Content]) -> list[UUID]:
+def worth_warming_ahead(placement: PlacementResult, files: Mapping[str, placing.Content]) -> list[UUID]:
     """`placement.files`, less those too large to fill rooms for speculatively,
     and bytes, which have no room.
 
@@ -744,7 +744,7 @@ async def serving(
 
 async def clone(
     *, source: UUID, target: UUID, user: UUID, warm: bool = True
-) -> Cloned:
+) -> CloneResult:
     """Copy one workspace's live tree into another.
 
     Every file and folder the source can still see, appended to the target as
@@ -788,7 +788,7 @@ async def place(
     prune: bool = False,
     overwrite: bool = True,
     warm: bool = True,
-) -> Placed:
+) -> PlacementResult:
     """Make a workspace hold these files, at these paths, with this text.
 
     THE WHOLE OF IT, unlike `clone`, which has no route at all. One workspace
@@ -836,7 +836,7 @@ async def place(
     Raises `place.Unusable`, before writing anything, for a call that
     cannot be satisfied at all: a path that is not a path, one path given
     twice, or one path asked to be both a file and the folder above
-    another. What the WORKSPACE declines comes back in `Placed.refused`.
+    another. What the WORKSPACE declines comes back in `PlacementResult.refused_paths`.
     """
     backend = get_backend()
     targets = placing.parsed(files)  # raises before the controller is taken
@@ -856,7 +856,7 @@ async def revise(
     edit: Callable[[str | None], str],
     user: UUID,
     warm: bool = True,
-) -> Placed:
+) -> PlacementResult:
     """Write a file with what `edit` makes of its current text: None when
     nothing is there (or bytes, or a folder), which it may refuse by raising.
 
@@ -888,7 +888,7 @@ async def revise_within(
     user_id: UUID,
     target: placing.Segments,
     edit: Callable[[str | None], str],
-) -> tuple[Placed, list[Emitted]]:
+) -> tuple[PlacementResult, list[Emitted]]:
     async with submitting(backend, controller, user_id) as submission:
         paths = placing.held_paths(
             await backend.schema.tree.nodes(submission.session, controller.workspace_id)
@@ -952,7 +952,7 @@ async def remove_within(
                 Delete(
                     transaction=mint(),
                     id=node.id,
-                    seen=Seen(
+                    seen_versions=SeenVersions(
                         name_version=node.name_version,
                         parent_version=node.parent_version,
                         deleted_version=node.deleted_version,
@@ -960,7 +960,7 @@ async def remove_within(
                     ),
                 ),
             )
-            if isinstance(outcome.response, Rejected):
+            if isinstance(outcome.response, Rejection):
                 await submission.session.rollback()
                 return outcome.response.reason, []
             events.extend(outcome.events)
@@ -988,7 +988,7 @@ async def initialize(
 @router.post("/workspaces/{workspace_id}/transactions")
 async def transact(
     workspace_id: Annotated[UUID, APIPath()],
-    body: Annotated[Submitted, Body()],
+    body: Annotated[SubmittedRequest, Body()],
     reach: Reach = Depends(authorize_workspace_reach),
     backend: Backend = Depends(backend_dependency),
 ) -> Response:
@@ -1010,7 +1010,7 @@ async def add_files(
     body: Annotated[PlacementRequest, Body()],
     user: UUID = Depends(authorize_workspace_write),
     backend: Backend = Depends(backend_dependency),
-) -> Placed:
+) -> PlacementResult:
     """Add these files, at these paths, with this text.
 
     THE ADDITIVE HALF of `place`, and the only half with a URL. A client
@@ -1149,7 +1149,7 @@ async def fetch_blob(
 
 
 @router.get("/workspaces/{workspace_id}/entries/{entry_id}/content")
-async def content(
+async def read_content(
     workspace_id: Annotated[UUID, APIPath()],
     entry_id: Annotated[UUID, APIPath()],
     content: UUID | None = None,
@@ -1168,7 +1168,7 @@ async def content(
 
 
 @router.get("/workspaces/{workspace_id}/entries/{entry_id}/history")
-async def history(
+async def read_history(
     workspace_id: Annotated[UUID, APIPath()],
     entry_id: Annotated[UUID, APIPath()],
     before: datetime | None = None,
@@ -1208,7 +1208,7 @@ async def history(
 
 
 @router.get("/workspaces/{workspace_id}/watched", response_model_by_alias=True)
-async def watched(
+async def list_watched_files(
     workspace_id: Annotated[UUID, APIPath()],
     _: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
@@ -1221,7 +1221,7 @@ async def watched(
 
 
 @router.get("/workspaces/{workspace_id}/entries/{entry_id}/executions")
-async def executions(
+async def list_executions(
     workspace_id: Annotated[UUID, APIPath()],
     entry_id: Annotated[UUID, APIPath()],
     limit: int = 20,
@@ -1238,14 +1238,14 @@ async def executions(
         )
         return Executions(
             executions=[
-                Executed(
+                ExecutionRecord(
                     transaction=row.id,
                     snapshot=row.snapshot,
                     entry=row.entry_id,
                     at=Occurrence(
-                        minted=minted_at(row.id),
+                        minted_at=minted_at(row.id),
                         offset=row.utc_offset,
-                        accepted=row.timestamp,
+                        accepted_at=row.timestamp,
                     ),
                     outputs=row.outputs,
                     ok=row.ok,
@@ -1256,16 +1256,16 @@ async def executions(
 
 
 @router.get("/workspaces/{workspace_id}/snapshots/{snapshot_id}")
-async def snapshot_taken(
+async def read_snapshot(
     workspace_id: Annotated[UUID, APIPath()],
     snapshot_id: Annotated[UUID, APIPath()],
     _: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
-) -> SnapshotTaken:
+) -> SnapshotRecord:
     """Which entries a snapshot named, and at which versions."""
     async with backend.database.session() as session:
         rows = await records.entries_in(session, workspace_id, snapshot_id)
-        return SnapshotTaken(
+        return SnapshotRecord(
             snapshot=snapshot_id,
             entries=[
                 SnapshotEntry(
@@ -1281,7 +1281,7 @@ async def snapshot_taken(
 
 
 @router.get("/workspaces/{workspace_id}/drafts")
-async def stranded_drafts(
+async def list_stranded_drafts(
     workspace_id: Annotated[UUID, APIPath()],
     _: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
@@ -1301,7 +1301,7 @@ async def stranded_drafts(
 @router.post("/workspaces/{workspace_id}/drafts/cleared", status_code=204)
 async def clear_drafts(
     workspace_id: Annotated[UUID, APIPath()],
-    body: Clearing,
+    body: ClearedDrafts,
     _: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
 ) -> None:
@@ -1316,7 +1316,7 @@ async def clear_drafts(
 
 
 @router.post("/workspaces/{workspace_id}/reconstruction")
-async def reconstruction(
+async def reconstruct_entries(
     workspace_id: Annotated[UUID, APIPath()],
     body: ReconstructionRequest,
     _: UUID = Depends(authorize_workspace_access),
@@ -1363,7 +1363,7 @@ async def reconstruction(
         }
     },
 )
-async def events(
+async def stream_events(
     workspace_id: UUID,
     token: str,
     backend: Backend = Depends(backend_dependency),
@@ -1476,10 +1476,10 @@ async def warm_room(
 
 
 @router.post("/workspaces/{workspace_id}/rooms/{entry_id}/stored", status_code=204)
-async def room_stored(
+async def record_stored_version(
     workspace_id: Annotated[UUID, APIPath()],
     entry_id: Annotated[UUID, APIPath()],
-    body: RoomStored,
+    body: StoredVersion,
     _: UUID = Depends(authorize_workspace_write),
     backend: Backend = Depends(backend_dependency),
 ) -> None:

@@ -25,7 +25,7 @@ from wsfs.collaboration.liveblocks import Liveblocks
 from wsfs.keeper import Keeper
 from wsfs.main import WARM_AHEAD_MOST_CHARS, worth_warming_ahead
 from wsfs.contract import Type
-from wsfs.place import Change, Placed, PlacedEntry
+from wsfs.place import Change, PlacementResult, PlacedEntry
 from wsfs.rooms import CONTENT, Held
 
 TEXT = "def main():\n    return 1\n"
@@ -118,8 +118,8 @@ async def test_many_opens_racing_the_fill_still_seed_exactly_once() -> None:
 # -- which files are warmed ahead -------------------------------------------------------
 
 
-def _placed(*entries: tuple[str, Type, Change]) -> Placed:
-    placement = Placed(workspace=uuid4())
+def _placed(*entries: tuple[str, Type, Change]) -> PlacementResult:
+    placement = PlacementResult(workspace=uuid4())
     for path, kind, change in entries:
         placement.entries.append(PlacedEntry(path, uuid4(), kind, change))
     return placement

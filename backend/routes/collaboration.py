@@ -58,7 +58,7 @@ class RoomUpdate(BaseModel):
     """A Yjs update, base64."""
 
 
-class RoomRead(RoomUpdate):
+class RoomDifference(RoomUpdate):
     state: str
     """The room's own state vector, base64: what it already holds, so the
     browser can send only what it lacks."""
@@ -107,7 +107,7 @@ async def may_enter_all(
 
 
 @router.get("/token", operation_id="collaboration.token")
-async def collaboration_token(
+async def get_collaboration_token(
     user_id: UserIDDependency, room: str | None = None
 ) -> CollaborationToken:
     """Which service this deployment uses and, with `room` (an entry's id),
@@ -155,24 +155,24 @@ def _decoded(text: str) -> bytes:
 
 
 @router.get("/rooms/{room}", operation_id="collaboration.room.read")
-async def room_read(
+async def read_room(
     room: Annotated[str, Path()], user_id: UserIDDependency, since: str = ""
-) -> RoomRead:
+) -> RoomDifference:
     """What the room holds that a client at state vector `since` lacks, and
     where the room itself stands."""
     local = _local()
     await may_enter(user_id, room)
     update, state = await local.since(room, _decoded(since) if since else b"")
-    return RoomRead(update=_encoded(update), state=_encoded(state))
+    return RoomDifference(update=_encoded(update), state=_encoded(state))
 
 
-class RoomSent(RoomUpdate):
+class RoomUpdateRequest(RoomUpdate):
     room: str
     """The room: an entry's id."""
 
 
 @router.post("/rooms", operation_id="collaboration.room.send")
-async def room_send(body: RoomSent, user_id: UserIDDependency) -> None:
+async def send_to_room(body: RoomUpdateRequest, user_id: UserIDDependency) -> None:
     """Merge a client's update into its room, as the keeper hands one over.
 
     The room is in the body, not the path, so the generated client sends this
@@ -188,24 +188,24 @@ WATCH_SECONDS = 25.0
 Under the half minute at which proxies start closing idle requests, and long
 enough that an idle tab asks about twice a minute."""
 
-WATCHED_AT_MOST = 256
+ROOMS_PER_WATCH = 256
 """Rooms one watch may name: far more files than a tab opens at once."""
 
 
-class RoomsWatched(BaseModel):
-    rooms: dict[str, str | None] = Field(min_length=1, max_length=WATCHED_AT_MOST)
+class RoomWatchRequest(BaseModel):
+    rooms: dict[str, str | None] = Field(min_length=1, max_length=ROOMS_PER_WATCH)
     """Each room this tab has open, and the version of it the tab last heard
     of: null for none yet."""
 
 
-class RoomsChanged(BaseModel):
+class RoomsChange(BaseModel):
     rooms: dict[str, str]
     """The rooms whose version is no longer the one given, with their versions
     now. Empty when none changed within `WATCH_SECONDS`."""
 
 
 @router.post("/rooms/watch", operation_id="collaboration.rooms.watch")
-async def rooms_watch(body: RoomsWatched, user_id: UserIDDependency) -> RoomsChanged:
+async def watch_rooms(body: RoomWatchRequest, user_id: UserIDDependency) -> RoomsChange:
     """Answer as soon as any of these rooms has changed since the version
     given, rather than every time a tab asks.
 
@@ -216,4 +216,4 @@ async def rooms_watch(body: RoomsWatched, user_id: UserIDDependency) -> RoomsCha
     database while it waits."""
     local = _local()
     await may_enter_all(user_id, body.rooms.keys())
-    return RoomsChanged(rooms=await local.watch(body.rooms, WATCH_SECONDS))
+    return RoomsChange(rooms=await local.watch(body.rooms, WATCH_SECONDS))

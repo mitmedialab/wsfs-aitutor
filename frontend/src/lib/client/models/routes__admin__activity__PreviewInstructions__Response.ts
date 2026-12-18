@@ -6,6 +6,6 @@ import type { InstructionFile } from './InstructionFile';
 export type routes__admin__activity__PreviewInstructions__Response = {
     parts: Array<InstructionFile>;
     characters: number;
-    skipped: Array<string>;
+    skipped_paths: Array<string>;
 };
 

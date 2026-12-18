@@ -17,6 +17,6 @@ export type UserQuery = {
     system?: (string | null);
     context?: (string | null);
     model?: (string | null);
-    thinking?: (string | null);
+    thinking_level?: (string | null);
 };
 

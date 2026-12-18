@@ -9,7 +9,7 @@ import { onTestFinished, vi } from "vitest";
 import { inMemory } from "./bytes";
 import type { Change } from "./changes";
 import type { Payload } from "./content";
-import type { Metadata, Response, StreamEvent, Submitted, Watched, Write } from "./contract";
+import type { Metadata, Response, StreamEvent, SubmittedRequest, WatchedState, Write } from "./contract";
 import { entry, folder } from "./fixtures.harness";
 import { remembering } from "./kept";
 import { offset } from "./minted";
@@ -20,7 +20,7 @@ import { connect, type Options } from "./workspace";
 
 const tick = (ms = 20) => new Promise((wake) => setTimeout(wake, ms));
 
-type Answering = (request: Submitted) => Response | Promise<Response>;
+type Answering = (request: SubmittedRequest) => Response | Promise<Response>;
 
 type Server = {
   /** How the server answers a submitted request. Accepts everything unless told. */
@@ -38,10 +38,10 @@ const server = ({
   tree = [entry("MAIN", "main.py"), folder("LIB", "lib")],
   files = {},
 }: Server = {}) => {
-  const requests: Submitted[] = [];
+  const requests: SubmittedRequest[] = [];
   const contentReads: string[] = [];
   /** What each Initialize was presented, in order: one list per reconcile. */
-  const presentations: Submitted[][] = [];
+  const presentations: SubmittedRequest[][] = [];
   /** Every other call, as `[method, workspace, ...arguments]`. */
   const calls: unknown[][] = [];
   let down = false;
@@ -53,16 +53,16 @@ const server = ({
 
   const transport = {
     /** Adjudicates everything it is presented by accepting it; the tree is whatever the test says. */
-    initialize: async (_: string, outbox: Submitted[]) => (
+    initialize: async (_: string, outbox: SubmittedRequest[]) => (
       presentations.push(outbox),
       {
         token: "T",
         entries: tree.map((one) => ({ ...one })),
-        applied: outbox.map(({ transaction }) => transaction),
-        rejected: [],
+        applied_transactions: outbox.map(({ transaction }) => transaction),
+        rejected_transactions: [],
       }
     ),
-    submit: async (_: string, request: Submitted) => {
+    submit: async (_: string, request: SubmittedRequest) => {
       if (down) throw new Error("offline");
       requests.push(request);
       return answer(request);
@@ -105,7 +105,7 @@ const server = ({
   const push = (event: Partial<StreamEvent>) =>
     stream?.event({ transaction: "T", value: null, ...event } as StreamEvent);
   /** The stream says where a watched file stands. */
-  const tell = (state: Partial<Watched> & { name: string }) => stream?.watched?.(state as Watched);
+  const tell = (state: Partial<WatchedState> & { name: string }) => stream?.watched?.(state as WatchedState);
   /** Requests fail as a dropped connection does. The stream is left as it was. */
   const offline = (is: boolean) => void (down = is);
   return { transport, requests, contentReads, presentations, calls, tree, push, tell, offline };
@@ -131,7 +131,7 @@ export const connected = async ({
 
 const body = (payload: Payload | undefined) => (payload?.kind === "text" ? payload.text : undefined);
 
-const wire = (request: Submitted) => {
+const wire = (request: SubmittedRequest) => {
   const write = request as Write;
   return {
     id: write.id,
@@ -196,7 +196,7 @@ export const creating = async () => {
   const readBack = await workspace.read("lib/new.py");
   await creation.settled;
   heard.length = 0;
-  const request = requests[0] as Submitted & { name: string; parent: string };
+  const request = requests[0] as SubmittedRequest & { name: string; parent: string };
   push({
     type: "create",
     id: creation.entry,
@@ -504,7 +504,7 @@ export const writingOnTheNextLine = async () => {
 export const writingANewPath = async () => {
   const { workspace, requests } = await connected();
   await workspace.write("lib/fresh.py", "x").settled;
-  const request = requests[0] as Submitted & { name: string; parent: string; type: string };
+  const request = requests[0] as SubmittedRequest & { name: string; parent: string; type: string };
   return { op: request.op, type: request.type, name: request.name, parent: request.parent, paths: workspace.index().paths().sort() };
 };
 
@@ -515,11 +515,11 @@ export const foldersAndDeletes = async () => {
   const paths = workspace.index().paths().sort();
   await creation.settled;
   await workspace.remove("main.py").settled;
-  const [create, remove] = requests as [Submitted & Record<string, unknown>, Submitted & Record<string, unknown>];
+  const [create, remove] = requests as [SubmittedRequest & Record<string, unknown>, SubmittedRequest & Record<string, unknown>];
   return {
     shown: paths,
     create: { op: create.op, type: create.type, name: create.name, parent: create.parent, content: create.content },
-    remove: { op: remove.op, id: remove.id, seen: remove.seen },
+    remove: { op: remove.op, id: remove.id, seen_versions: remove.seen_versions },
   };
 };
 
@@ -750,9 +750,9 @@ const holdingWrites = (ruling: Response = { rejected: false }) => {
 };
 
 type Named = { op: string; content?: string | null; entries?: string[] };
-const named = (request: Submitted): Named => {
+const named = (request: SubmittedRequest): Named => {
   if (request.op !== "snapshot") return { op: request.op };
-  const entries = (request as Submitted & { entries: { id: string; content_version: string | null }[] }).entries;
+  const entries = (request as SubmittedRequest & { entries: { id: string; content_version: string | null }[] }).entries;
   return { op: "snapshot", content: entries[0]?.content_version, entries: entries.map((one) => one.id) };
 };
 

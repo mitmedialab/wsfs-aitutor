@@ -298,7 +298,7 @@ async def test_a_run_is_sent_every_folder_and_a_copy_of_the_students_files(test_
             "/memory": {},
         },
         "writable": ["/tutor", "/memory"],
-        "left_out": [],
+        "left_out_paths": [],
     }
 
     # Past the limit, what comes last is left out first -- the course's files,
@@ -308,7 +308,7 @@ async def test_a_run_is_sent_every_folder_and_a_copy_of_the_students_files(test_
     _, writer = await here.prepare_question(test_session)
     monkeypatch.setattr(mounts, "MOST_BYTES_RUN_WITH", len(check) + 22 + len(MAIN))
     run_input = (await writer.prepare_run({"path": "/tutor/check.py"}))["input"]
-    assert (sorted(run_input["folders"]["/tutor"]), sorted(run_input["workspace"]), sorted(run_input["left_out"])) == (
+    assert (sorted(run_input["folders"]["/tutor"]), sorted(run_input["workspace"]), sorted(run_input["left_out_paths"])) == (
         ["check.py", "helpers.py"],
         ["main.py"],
         ["/course/README.md", "/course/skills/hints/SKILL.md", "/course/syllabus.md", "data.csv"],
@@ -325,9 +325,9 @@ async def test_what_a_run_writes_in_the_tutors_folders_is_kept_and_nothing_else(
             "ok": True,
             "text": "Printed: 3.0",
             "data": {
-                "written": {"/tutor/table.csv": "n,mean\n2,1.5\n", "/course/README.md": "defaced", "/memory/progress.md": "x\n"},
-                "deleted": ["/tutor/old.txt"],
-                "not_kept": ["main.py"],
+                "written_files": {"/tutor/table.csv": "n,mean\n2,1.5\n", "/course/README.md": "defaced", "/memory/progress.md": "x\n"},
+                "deleted_files": ["/tutor/old.txt"],
+                "unkept_changes": ["main.py"],
             },
         }
     )
@@ -339,8 +339,8 @@ async def test_what_a_run_writes_in_the_tutors_folders_is_kept_and_nothing_else(
     assert "not kept" in text and "main.py" in text
     # What is recorded names what was kept, not the text of it.
     assert result["data"] == {
-        "not_kept": ["main.py"],
-        "kept": ["wrote /memory/progress.md", "wrote /tutor/table.csv", "deleted /tutor/old.txt"],
+        "unkept_changes": ["main.py"],
+        "kept_changes": ["wrote /memory/progress.md", "wrote /tutor/table.csv", "deleted /tutor/old.txt"],
     }
     assert await _text(view, "/tutor/table.csv") == "n,mean\n2,1.5\n"
     assert await _text(view, "/tutor/old.txt") is None

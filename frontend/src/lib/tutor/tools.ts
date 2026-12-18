@@ -202,14 +202,14 @@ export async function carryOut(
           })
         : await runPython(workspace, String(input.code ?? ""));
       const changes = runFiles ? changesOf(runFiles.before, runFiles.files, run.writable ?? []) : undefined;
-      const writtenPaths = Object.keys(changes?.written ?? {});
+      const writtenPaths = Object.keys(changes?.written_files ?? {});
       const lines = [
         outcome.printed ? `Printed:\n${tutorPaths(outcome.printed).slice(0, 8_000)}` : "Printed nothing.",
         outcome.error ? `Error: ${tutorPaths(outcome.error)}` : "",
         writtenPaths.length ? `It wrote: ${writtenPaths.join(", ")}` : "",
-        changes?.deleted.length ? `It deleted: ${changes.deleted.join(", ")}` : "",
-        run.left_out?.length
-          ? `Too large to send, so not there to import or open: ${run.left_out.join(", ")}`
+        changes?.deleted_files.length ? `It deleted: ${changes.deleted_files.join(", ")}` : "",
+        run.left_out_paths?.length
+          ? `Too large to send, so not there to import or open: ${run.left_out_paths.join(", ")}`
           : "",
         outcome.figures.length
           ? `Figures (shown to the student; add one to the board with add_to_board kind "image"): ${outcome.figures
@@ -303,7 +303,7 @@ export async function change(name: string, input: Record<string, any>, path: str
       return {
         ok: outcome.ok,
         text: `${outcome.messages.join("\n")}\n\nThe document now:\n${describeDocumentNow(handle)}`,
-        data: { said: outcome.messages },
+        data: { messages: outcome.messages },
       };
     }
     const board = boards.all.find((one) => one.path === path);
@@ -311,7 +311,7 @@ export async function change(name: string, input: Record<string, any>, path: str
     switch (name) {
       case "add_to_board": {
         const newItems = await board.add(input.items);
-        return { ok: true, text: `Added: ${JSON.stringify(newItems)}`, data: { made: newItems } };
+        return { ok: true, text: `Added: ${JSON.stringify(newItems)}`, data: { added_items: newItems } };
       }
       case "update_board_items": {
         const missing = board.update(input.changes);

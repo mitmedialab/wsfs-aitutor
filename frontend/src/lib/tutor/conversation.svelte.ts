@@ -202,7 +202,7 @@ export class Conversation {
           if (this.#isDisposed) return;
           this.turns = this.#buildTurns(page.turns);
           this.more = page.more;
-          this.#oldest = page.turns.at(-1)?.at.accepted ?? undefined;
+          this.#oldest = page.turns.at(-1)?.at.accepted_at ?? undefined;
           return;
         } catch (reason) {
           if (this.#isDisposed) return;
@@ -235,7 +235,7 @@ export class Conversation {
       if (this.#isDisposed) return;
       this.turns = [...this.#buildTurns(page.turns), ...this.turns];
       this.more = page.more;
-      this.#oldest = page.turns.at(-1)?.at.accepted ?? this.#oldest;
+      this.#oldest = page.turns.at(-1)?.at.accepted_at ?? this.#oldest;
     } catch (reason) {
       /** Leave what is already shown, and say why there is no more of it. */
       this.failure = reason instanceof Error ? reason.message : String(reason);
@@ -295,7 +295,7 @@ export class Conversation {
          * reached the control. The server refuses anything else outright, so
          * an unsupported level is a bug rather than a slower answer.
          */
-        thinking: question.thinking ?? null,
+        thinking_level: question.thinking ?? null,
         /**
          * What goes with this question but not ahead of the conversation --
          * the problem, an open page. Kept out of the system prompt so that it
@@ -414,7 +414,7 @@ export class Conversation {
         this.#showAnswer(id, text, undefined, parts);
         continue;
       }
-      if (event.type === "ended")
+      if (event.type === "end")
         this.#showAnswer(id, event.text, event.failure ?? undefined, parts);
     }
   }

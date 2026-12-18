@@ -57,7 +57,7 @@ The top of the form says it, from the list:
 | The list says | The form says |
 |---|---|
 | `in_effect.version` is `current` | "In effect since" when it took effect, in the person's time, and "saved by" whom |
-| `looked_at.version` isn't `current` | "Not in effect yet: checking it now." |
+| `checked_version.version` isn't `current` | "Not in effect yet: checking it now." |
 | the server looked at `current` and something blocks it | "Not in effect yet: what is marked below has to be fixed first." |
 | `current` is null | "Not in effect yet: it hasn't been saved." |
 
@@ -77,10 +77,10 @@ now.").
 
 **Told, not asked** (`watched.svelte.ts`). The list is fetched once, for the
 schemas. After that the workspace says the rest: its event stream tells each
-check the server makes (an `event: watched`, `Workspace.watched`), and says
+check the server makes (an `event: watched_state`, `Workspace.watched`), and says
 where every file stands each time it opens, so a page that connects after a
 change still has it. Of two states of one file, the one the server checked
-later (`checked`) stands, whichever arrived last. `current` is the version
+later (`checked_at`) stands, whichever arrived last. `current` is the version
 the open workspace shows the file at, so a save shows as being checked the
 moment it lands. A state with another schema hash than the schema held (a
 deploy changed the settings) has the list fetched again, once for that hash.

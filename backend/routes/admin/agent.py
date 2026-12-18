@@ -92,7 +92,7 @@ def _entry(token: AgentToken, issuer: str) -> AgentTokenEntry:
 
 
 @router.get("/tokens", operation_id="admin.agent.tokens")
-async def agent_tokens(db: DBSessionDependency, user_id: PlatformAdminIDDependency) -> AgentTokens:
+async def list_agent_tokens(db: DBSessionDependency, user_id: PlatformAdminIDDependency) -> AgentTokens:
     """Every agent token ever issued, revoked and expired ones too."""
     rows = (
         await db.exec(

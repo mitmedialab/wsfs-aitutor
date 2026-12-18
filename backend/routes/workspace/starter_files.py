@@ -182,11 +182,11 @@ async def give(
     await db_session.commit()
 
     for placement, files_sent in await _placed(workspace_id, owner_id, contents):
-        if placement.refused:
+        if placement.refused_paths:
             logger.info(
                 "workspace %s refused starter files: %s",
                 workspace_id,
-                ", ".join(f"{refusal.path} ({refusal.reason})" for refusal in placement.refused),
+                ", ".join(f"{refusal.path} ({refusal.reason})" for refusal in placement.refused_paths),
             )
         warm_later(get_backend(), worth_warming_ahead(placement, files_sent))
 
@@ -205,7 +205,7 @@ async def give(
 
 async def _placed(
     workspace_id: UUID, owner_id: UUID, files: Mapping[str, placing.Content]
-) -> Sequence[tuple[placing.Placed, Mapping[str, placing.Content]]]:
+) -> Sequence[tuple[placing.PlacementResult, Mapping[str, placing.Content]]]:
     """Every file placed in one transaction, each with the files it was sent.
 
     One at a time when the set cannot be placed at once: two paths that are
@@ -223,7 +223,7 @@ async def _placed(
 
 async def _additively(
     workspace_id: UUID, owner_id: UUID, files: Mapping[str, placing.Content]
-) -> placing.Placed:
+) -> placing.PlacementResult:
     return await place(
         workspace=workspace_id,
         files=files,

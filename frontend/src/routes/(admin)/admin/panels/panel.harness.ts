@@ -125,7 +125,7 @@ export const TAUGHT = {
     { path: "/activity/TUTOR.md", text: "# Week 1\n\nTalk about loops.\n" },
   ],
   characters: 76,
-  skipped: ["/course/TUTOR.md"],
+  skipped_paths: ["/course/TUTOR.md"],
 };
 
 /** What `InstructionPreview` shows: each part's heading and length, the total, and what is not told. */

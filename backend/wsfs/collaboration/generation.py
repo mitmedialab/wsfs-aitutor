@@ -74,7 +74,7 @@ async def current(session: AsyncSession) -> str:
     return generation
 
 
-class ServiceChanged(RuntimeError):
+class ServiceChange(RuntimeError):
     """`COLLABORATION` names another service than this generation's rooms are in."""
 
 
@@ -100,7 +100,7 @@ async def claim(session: AsyncSession, kind: str) -> None:
         return
     if existing_service is not None and await _any_rooms(session):
         await session.rollback()
-        raise ServiceChanged(
+        raise ServiceChange(
             f"COLLABORATION={kind}, but this database's rooms are in {existing_service}. "
             "Starting would lose typing, or put files' text in twice. Set "
             f"COLLABORATION={existing_service} again, or change service as "

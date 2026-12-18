@@ -17,7 +17,7 @@ everywhere; see it for why that distinction is worth the paragraph.
 MORE THAN ONE MODEL, because a question may name the one it wants, and more
 than one THINKING LEVEL, because a person waiting on an answer is the only one
 who knows whether they would rather have it now or have it better. Both are
-recorded -- `ChatAnswer.model` and `.thinking` -- which is what makes two
+recorded -- `ChatAnswer.model` and `.thinking_level` -- which is what makes two
 answers to the same question tellable apart afterwards.
 
 WHAT A QUESTION MAY NOT DO IS NAME ANYTHING AT ALL. `OFFERS` is the whole
@@ -172,7 +172,7 @@ class Offer:
         """Its levels, least first. What the panel draws, and nothing else."""
         return tuple(one for one in THINKING_LEVELS if one in self.levels)
 
-    def nearest(self, level: ThinkingEffort) -> ThinkingEffort:
+    def find_nearest_level(self, level: ThinkingEffort) -> ThinkingEffort:
         """The closest level this model actually has to the one asked for.
 
         FOR DEFAULTS, NOT FOR CHOICES. A person picking from the panel can only
@@ -266,7 +266,7 @@ class Tutor(ITutor):
     serves it has its API key set, and the default is the first offered model
     in `OFFERS`'s order (Anthropic, Google, OpenAI, OpenRouter) unless `model`
     names one -- `TUTOR_MODEL`, in `deployed.py`. With no key at all the tutor
-    is not `configured`: the app runs, and the panel says so instead of asking.
+    is not `is_configured`: the app runs, and the panel says so instead of asking.
     """
 
     def __init__(
@@ -307,7 +307,7 @@ class Tutor(ITutor):
         )
 
     @property
-    def configured(self) -> bool:
+    def is_configured(self) -> bool:
         """Whether any provider can answer the default model."""
         return self._has_provider(self._model)
 
@@ -317,17 +317,17 @@ class Tutor(ITutor):
         return self._model
 
     @property
-    def offered(self) -> Sequence[str]:
+    def offered_models(self) -> Sequence[str]:
         """Every model a question may name.
 
         The default is in it whether or not it is in the catalog, because a
         host that configured one model is a host whose clients may say so.
         """
-        if not self.configured:
+        if not self.is_configured:
             return ()
         return tuple(dict.fromkeys((self._model, *self._offers)))
 
-    def thinking(self, model: str | None = None) -> Sequence[ThinkingEffort]:
+    def list_thinking_levels(self, model: str | None = None) -> Sequence[ThinkingEffort]:
         """Which levels that model has, least first, or none if it has no say.
 
         EMPTY IS A REAL ANSWER and not an error: a host that configured some
@@ -338,21 +338,21 @@ class Tutor(ITutor):
         offer = self._offers.get(model or self._model)
         return () if offer is None else offer.levels_least_first
 
-    def level(self, model: str | None = None) -> ThinkingEffort | None:
+    def find_default_level(self, model: str | None = None) -> ThinkingEffort | None:
         """What that model answers at when a question names no level."""
         offer = self._offers.get(model or self._model)
         return None if offer is None else offer.default
 
-    def nearest(self, model: str | None, level: ThinkingEffort) -> ThinkingEffort:
+    def find_nearest_level(self, model: str | None, level: ThinkingEffort) -> ThinkingEffort:
         """The closest level that model has to the one asked for. See `Offer`."""
         offer = self._offers.get(model or self._model)
-        return level if offer is None else offer.nearest(level)
+        return level if offer is None else offer.find_nearest_level(level)
 
     async def answer(
         self,
         conversation: Sequence[ChatMessage],
         model: str | None = None,
-        thinking: ThinkingEffort | None = None,
+        thinking_level: ThinkingEffort | None = None,
     ) -> AsyncIterator[str | Usage]:
         """See `ITutor.answer`. Without tools; `converse` is the same with them.
 
@@ -361,7 +361,7 @@ class Tutor(ITutor):
         """
         model_name = model or self._model
         offer = self._offers.get(model_name)
-        level = thinking or (offer.default if offer else "off")
+        level = thinking_level or (offer.default if offer else "off")
         stream = await Provider.TextStream.Select(
             Provider.TextStream.Request(
                 messages=_messages(conversation),
@@ -396,7 +396,7 @@ class Tutor(ITutor):
         messages: list[Msg],
         tools: Sequence[Tool],
         model: str | None = None,
-        thinking: ThinkingEffort | None = None,
+        thinking_level: ThinkingEffort | None = None,
     ) -> AsyncIterator[str | Usage | ToolCall | dict[str, Any]]:
         """`answer`, with tools, over messages already in the library's shape.
 
@@ -417,7 +417,7 @@ class Tutor(ITutor):
         """
         model_name = model or self._model
         offer = self._offers.get(model_name)
-        level = thinking or (offer.default if offer else "off")
+        level = thinking_level or (offer.default if offer else "off")
         stream = await Provider.TextStream.Select(
             Provider.TextStream.Request(
                 messages=messages,

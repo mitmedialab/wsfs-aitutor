@@ -76,7 +76,7 @@ async def tutor_shown(
     return {
         "tutor": answered,
         "model": chosen,
-        "thinking": list(thinking_for(settings, chosen)),
+        "thinking_levels": list(thinking_for(settings, chosen)),
         "tutor_changes": settings.changes,
         "tutor_notes": settings.notes,
         "chat_title": settings.chat_title,
@@ -447,7 +447,7 @@ class DefaultWorkspaceForActivity:
         decides, always names a model.
         """
 
-        thinking: list[str] | None = None
+        thinking_levels: list[str] | None = None
         """The thinking levels `model` may be asked for, least first.
 
         SENT RATHER THAN LOOKED UP BY THE CLIENT, which is the whole reason
@@ -835,7 +835,7 @@ async def set_workspace_readonly(
     await db_session.commit()
 
 
-class Subscribed:
+class SubscribedWorkspaces:
     class Workspace(BaseModel):
         """One workspace the caller is in."""
 
@@ -848,7 +848,7 @@ class Subscribed:
         `/workspace/default/owner` opens it by."""
 
     class Response(BaseModel):
-        byCourse: dict[str, list["Subscribed.Workspace"]]
+        byCourse: dict[str, list["SubscribedWorkspaces.Workspace"]]
         """Keyed by course name; each list by owner's email."""
 
 
@@ -856,7 +856,7 @@ class Subscribed:
 async def get_subscribed_workspaces(
     user_id: UserIDDependency,
     db_session: DBSessionDependency,
-) -> Subscribed.Response:
+) -> SubscribedWorkspaces.Response:
     """Every workspace this user may move to from here: their own and those
     they have joined, while they may still be in them
     (`routes/filesystems.access_to`). A workspace whose activity has no slug
@@ -881,12 +881,12 @@ async def get_subscribed_workspaces(
         )
     ).all()
 
-    byCourse: dict[str, list[Subscribed.Workspace]] = {}
+    byCourse: dict[str, list[SubscribedWorkspaces.Workspace]] = {}
     for course_name, slug, owner, workspace in rows:
         if await filesystems.access_to(db_session, user_id, workspace) is None:
             continue
         byCourse.setdefault(course_name, []).append(
-            Subscribed.Workspace(
+            SubscribedWorkspaces.Workspace(
                 owner_email=owner.email,
                 is_owner=owner.id == user_id,
                 owner_encoded_id=encode_uuid(owner.id),
@@ -894,4 +894,4 @@ async def get_subscribed_workspaces(
             )
         )
 
-    return Subscribed.Response(byCourse=byCourse)
+    return SubscribedWorkspaces.Response(byCourse=byCourse)

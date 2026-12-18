@@ -47,7 +47,7 @@ write lock: it must not block (`watch.Watcher.committed` only notes it)."""
 @dataclass(frozen=True)
 class Notice:
     """Something a stream says that is not a change to a file: where a watched
-    file stands, say (`watch.WATCHED`). Sent as an event of its own name.
+    file stands, say (`watch.WATCHED_STATE`). Sent as an event of its own name.
 
     It has NO POSITION, so a stream sends it as it comes and a replay never
     has it: whoever tells one also tells a stream, as it opens, what stands

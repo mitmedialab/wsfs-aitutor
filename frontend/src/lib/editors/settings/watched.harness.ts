@@ -12,8 +12,8 @@ const state = (version: string, checked: string | null, hash = "H-1"): WatchedSt
   name: "settings.json",
   title: "Activity settings",
   current: version,
-  checked,
-  looked_at: checked === null ? null : { version, saved_at: checked, saved_by: "ada@example.edu" },
+  checked_at: checked,
+  checked_version: checked === null ? null : { version, saved_at: checked, saved_by: "ada@example.edu" },
   problems: [],
   in_effect: null,
   in_effect_since: null,
@@ -53,7 +53,7 @@ const watching = () => {
     /** How `settings.json` stands now: the version it holds, and the one looked at last. */
     now: () => {
       const one = watched.at("settings.json");
-      return one && `${one.current}/${one.looked_at?.version ?? "-"}`;
+      return one && `${one.current}/${one.checked_version?.version ?? "-"}`;
     },
   };
 };

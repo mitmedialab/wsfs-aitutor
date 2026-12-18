@@ -34,9 +34,9 @@ from .models import CONTENT, REFUSED_CONTENT, ContentRow, Entry, RefusedText, Te
 from .watch import People
 
 
-def _occurred(transaction: UUID, offset: int | None, accepted: datetime | None):
+def _occurred(transaction: UUID, offset: int | None, accepted_at: datetime | None):
     return Occurrence(
-        minted=minted_at(transaction), offset=offset, accepted=accepted
+        minted_at=minted_at(transaction), offset=offset, accepted_at=accepted_at
     )
 
 
@@ -65,7 +65,7 @@ async def _applied(
 
     Each names who saved it: every row records its writer (`user_id`), and
     the host says how to show them -- the same way a watched file's history
-    does (`watch.Saved`). Without `people`, nobody is named.
+    does (`watch.SavedVersion`). Without `people`, nobody is named.
     """
     found: list[tuple[type[ContentRow], ContentRow]] = []
     for log in CONTENT:
@@ -184,4 +184,4 @@ def _ordering(version: Version) -> datetime:
     wrong one to sort by: two clients' clocks disagree, and a history that
     interleaved them would put a version before the one it was a change to.
     """
-    return version.at.accepted or datetime.min
+    return version.at.accepted_at or datetime.min

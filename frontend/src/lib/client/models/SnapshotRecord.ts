@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { SnapshotEntry } from './SnapshotEntry';
-export type SnapshotTaken = {
+export type SnapshotRecord = {
     snapshot: string;
     entries: Array<SnapshotEntry>;
 };

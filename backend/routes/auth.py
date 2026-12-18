@@ -285,7 +285,7 @@ async def get_access_token(
     user = (await User.Get(db_session, lambda cls: cls.id == user_id)).one_or_none()
     if user is None or user.refresh_token_version != version:
         # A version behind the user's own is a session that was ENDED rather
-        # than one that expired: `logout` bumps the version, and it bumps it
+        # than one that expired: `log_out` bumps the version, and it bumps it
         # for every device at once. That is the case that leaves somebody
         # else's tab holding a token it can never renew -- worth being able
         # to count, because a client cannot tell you it is in that state.
@@ -414,7 +414,7 @@ async def oidc_endpoints(client: AsyncClient) -> OIDCConfig:
 
 
 @router.get("/oidc")
-async def login_oidc(route: Optional[str], db_session: DBSessionDependency):
+async def start_oidc_login(route: Optional[str], db_session: DBSessionDependency):
     """Begin signing in with the deployment's own OpenID Connect provider.
 
     `route` (base64url) is where to land afterwards. 404 unless the provider
@@ -433,7 +433,7 @@ async def login_oidc(route: Optional[str], db_session: DBSessionDependency):
 
 
 @router.get(oidc_redirect_path)
-async def oidc_callback(
+async def finish_oidc_login(
     request: Request, db_session: DBSessionDependency, background_tasks: BackgroundTasks
 ):
     """Where the OpenID Connect provider sends the browser back: sets the
@@ -542,7 +542,7 @@ def microsoft_offered() -> bool:
 
 
 @router.get("/microsoft")
-async def login_microsoft(route: Optional[str], db_session: DBSessionDependency):
+async def start_microsoft_login(route: Optional[str], db_session: DBSessionDependency):
     """Begin signing in with Microsoft. `route` (base64url) is where to land
     afterwards. 404 unless `MICROSOFT_CLIENT_ID` and `MICROSOFT_TENANT_ID`
     are set."""
@@ -557,7 +557,7 @@ async def login_microsoft(route: Optional[str], db_session: DBSessionDependency)
 
 
 @router.get(microsoft_redirect_path)
-async def microsoft_callback(
+async def finish_microsoft_login(
     request: Request, db_session: DBSessionDependency, background_tasks: BackgroundTasks
 ):
     """Where Microsoft sends the browser back: sets the refresh cookie and
@@ -634,7 +634,7 @@ github_config = OIDCConfig(
 
 
 @router.get("/github")
-async def login_github(route: Optional[str], db_session: DBSessionDependency):
+async def start_github_login(route: Optional[str], db_session: DBSessionDependency):
     """Begin signing in with GitHub. `route` (base64url) is where to land
     afterwards. 404 unless `GITHUB_CLIENT_ID` is set."""
     if not github_config.client_id:
@@ -648,7 +648,7 @@ async def login_github(route: Optional[str], db_session: DBSessionDependency):
 
 
 @router.get(github_redirect_path)
-async def github_callback(
+async def finish_github_login(
     request: Request, db_session: DBSessionDependency, background_tasks: BackgroundTasks
 ):
     """Where GitHub sends the browser back: sets the refresh cookie and
@@ -726,7 +726,7 @@ class DevRefreshToken:
 
 
 @router.post("/logout", operation_id="auth.logout", dependencies=[Depends(refuse_agent_sessions)])
-async def logout(
+async def log_out(
     response: Response, db_session: DBSessionDependency, user_id: UserIDDependency
 ):
     """End every session of this user's, on every device.
@@ -807,7 +807,7 @@ def development_sign_in() -> DevelopmentSignIn | None:
 
 
 @router.get("/providers", operation_id="auth.providers")
-async def login_providers() -> LoginProviders:
+async def list_login_providers() -> LoginProviders:
     """The sign-in buttons to show: only the providers that have credentials,
     and in development the form that signs in as anybody."""
     providers: list[LoginProvider] = []

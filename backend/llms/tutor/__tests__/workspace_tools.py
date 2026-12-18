@@ -430,22 +430,22 @@ class _Reads:
     Keeps what it was offered and given each round."""
 
     model = "a-model"
-    offered = ("a-model",)
+    offered_models = ("a-model",)
     configured = True
 
     def __init__(self) -> None:
         self.rounds: list[tuple[list[str], list[Any]]] = []
 
-    def thinking(self, model: str | None = None) -> tuple[str, ...]:
+    def list_thinking_levels(self, model: str | None = None) -> tuple[str, ...]:
         return ()
 
-    def level(self, model: str | None = None) -> None:
+    def find_default_level(self, model: str | None = None) -> None:
         return None
 
     def messages(self, conversation: Any) -> list[Any]:
         return [{"role": one.role, "content": one.text} for one in conversation]
 
-    async def converse(self, messages: list[Any], tools: Any, model: Any, thinking: Any):
+    async def converse(self, messages: list[Any], tools: Any, model: Any, thinking_level: Any):
         self.rounds.append(([tool.name for tool in tools], list(messages)))
         if len(self.rounds) == 1:
             yield ToolCall(id="c1", name="read_file", input={"path": "main.py"})
