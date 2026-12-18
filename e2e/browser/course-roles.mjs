@@ -206,7 +206,8 @@ try {
   await openAdmin(instructor);
   const staffPanels = await panelsOffered(instructor);
   check(
-    !PLATFORM_ONLY.some((name) => staffPanels.includes(name)) && staffPanels.includes("ActivitySetup"),
+    !PLATFORM_ONLY.some((name) => staffPanels.includes(name)) &&
+      ["ActivityFiles", "CourseFiles"].every((name) => staffPanels.includes(name)),
     "an instructor is offered the course and activity panels and none of the platform's",
     staffPanels,
   );

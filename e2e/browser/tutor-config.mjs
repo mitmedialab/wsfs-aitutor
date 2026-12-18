@@ -9,14 +9,17 @@
  *      student's tutor does
  *   3. staff write /activity/TUTOR.md ("begin with ONWARD instead"): the
  *      student's tutor follows the activity's, the narrower one
- *   4. staff open "Course tutor settings" in the admin page and set changes
- *      to "Offer each change" with the form's own drop-down: the course has
- *      it, the student's workspace says `offer`, and the student's "Edits
- *      on" switch is gone
+ *   4. staff open "Course settings and files" in the admin page, where the
+ *      course's settings.json opens as a form, and set changes to "Offer
+ *      each change" with the form's own drop-down: the file is saved and
+ *      applied, the course has it, the student's workspace says `offer`, and
+ *      the student's "Edits on" switch is gone
  *   5. the activity's settings say the tutor changes nothing and keeps no
  *      notes: asked to fix main.py, the tutor offers no card and main.py is
  *      unchanged, and the Files menu leaves out /tutor and /memory. The
- *      activity's "Workspace settings" form draws the tutor's settings
+ *      activity's settings.json, opened in "Activity settings and files",
+ *      draws the tutor's settings, and the preview beside it lists the
+ *      course's TUTOR.md and then the activity's
  *   6. naming a model: one the server does not offer is refused (422), and
  *      staff naming another that it does get it. A student naming one is
  *      refused (403) in production; in development, as here, anybody may,
@@ -241,14 +244,24 @@ try {
     (await work.page.locator('[data-region="changes-without-asking"]').count()) === 1,
     "and the student has the Edits on switch",
   );
-  const panel = await signedIn(staffs, STAFF, "/admin?panel=CourseTutorSettings");
+  const panel = await signedIn(staffs, STAFF, "/admin?panel=CourseFiles");
   panel.on("pageerror", (error) => errors.push(`admin: ${error.message}`));
   const picker = panel.getByRole("combobox", { name: "Course", exact: true });
   await picker.waitFor({ timeout: 60_000 });
   await picker.click();
   await panel.getByRole("listbox").getByRole("option", { name: COURSE, exact: true }).click();
-  const changes = panel.getByLabel("Changes to the student's work");
-  await changes.waitFor({ timeout: 30_000 });
+  const courseFrame = panel.locator('iframe[data-region="files-frame"]');
+  await courseFrame.waitFor({ timeout: 30_000 });
+  check(
+    (await courseFrame.getAttribute("src"))?.includes(`files=course&course=${courseId}&open=settings.json`),
+    "the panel frames the course's files, settings first",
+    await courseFrame.getAttribute("src"),
+  );
+  const courseForm = panel.frameLocator('iframe[data-region="files-frame"]');
+  // The first select in the field is the form's own drop-down: one choice per
+  // value, by its title. A chosen value's own select follows it.
+  const changes = courseForm.locator('[data-path="tutor.changes"] select').first();
+  await changes.waitFor({ timeout: 120_000 });
   const choices = await changes.locator("option").allInnerTexts();
   check(
     ["Not set here", "Never", "Offer each change"].every((one) => choices.includes(one)),
@@ -256,14 +269,24 @@ try {
     choices,
   );
   await changes.selectOption({ label: "Offer each change" });
-  await panel.getByRole("button", { name: "Save settings" }).click();
+  // No Save button: the form writes settings.json, which is saved as any file
+  // is, and applied once it is.
+  const courseConfig = () => api(panel, "GET", `/admin/course/tutor-config?course_id=${courseId}`);
   check(
-    await until(panel, async () => (await panel.locator('[data-region="saved"]').textContent().catch(() => ""))?.includes("Saved."), 20_000),
-    "the panel says it saved",
-    await panel.locator('[data-region="saved"]').textContent().catch(() => null),
+    await until(panel, async () => (await courseConfig()).body?.changes === "offer", 60_000),
+    "the course has changes: offer",
+    (await courseConfig()).body,
   );
-  const kept = await api(panel, "GET", `/admin/course/tutor-config?course_id=${courseId}`);
-  check(kept.body?.changes === "offer", "the course has changes: offer", kept.body);
+  check(
+    await until(
+      panel,
+      async () =>
+        (await courseForm.locator('[data-region="settings-standing"]').getAttribute("data-standing")) === "in-effect",
+      30_000,
+    ),
+    "and the form says its file is in effect",
+    await courseForm.locator('[data-region="settings-standing-words"]').textContent().catch(() => null),
+  );
 
   await work.page.close();
   const offered = await visit(students, STUDENT, `/app/?activity=${activity}`);
@@ -281,20 +304,35 @@ try {
     config: { tutor_enabled: true, guest_links: false, tutor: { changes: "never", notes: false } },
   });
   check(configured.status === 200, "the activity's settings are saved", configured);
-  const settingsPanel = await signedIn(staffs, STAFF, "/admin?panel=UpdateWorkspaceConfig");
+  const settingsPanel = await signedIn(staffs, STAFF, "/admin?panel=ActivityFiles");
+  settingsPanel.on("pageerror", (error) => errors.push(`admin: ${error.message}`));
   const eventPicker = settingsPanel.getByRole("combobox", { name: "Course", exact: true });
   await eventPicker.waitFor({ timeout: 60_000 });
   await eventPicker.click();
   await settingsPanel.getByRole("listbox").getByRole("option", { name: COURSE, exact: true }).click();
   await settingsPanel.getByRole("combobox", { name: "Activity" }).click();
   await settingsPanel.getByRole("listbox").getByRole("option").first().click();
-  const activityChanges = settingsPanel.getByLabel("Changes to the student's work");
-  await activityChanges.waitFor({ timeout: 30_000 }).catch(() => {});
+  const activityForm = settingsPanel.frameLocator('iframe[data-region="files-frame"]');
+  /** What a field's own drop-down shows chosen, by its title. */
+  const chosen = (path) =>
+    activityForm
+      .locator(`[data-path="${path}"] select`)
+      .first()
+      .evaluate((select) => select.selectedOptions[0]?.textContent?.trim())
+      .catch(() => "no field");
+  await activityForm.locator('[data-path="tutor.changes"] select').first().waitFor({ timeout: 120_000 }).catch(() => {});
   check(
-    (await activityChanges.count()) === 1 &&
-      (await activityChanges.evaluate((select) => select.selectedOptions[0]?.textContent?.trim())) === "Never",
-    "the activity's Workspace settings form draws the tutor's, as saved",
-    await activityChanges.evaluate((select) => select.selectedOptions[0]?.textContent).catch(() => "no field"),
+    (await chosen("tutor.changes")) === "Never" && (await chosen("tutor.notes")) === "Off",
+    "the activity's settings.json draws the tutor's, as saved",
+    { changes: await chosen("tutor.changes"), notes: await chosen("tutor.notes") },
+  );
+  const told = settingsPanel.locator('[data-region="instruction-part"]');
+  await told.first().waitFor({ timeout: 30_000 }).catch(() => {});
+  const toldPaths = await told.evaluateAll((parts) => parts.map((part) => part.getAttribute("data-path")));
+  check(
+    toldPaths.indexOf("/course/TUTOR.md") >= 0 && toldPaths.indexOf("/course/TUTOR.md") < toldPaths.indexOf("/activity/TUTOR.md"),
+    "and beside it, the tutor is told the course's TUTOR.md, then the activity's",
+    toldPaths,
   );
   await settingsPanel.close();
 
