@@ -648,6 +648,7 @@ caught it; it fails without the fix often but not always.
 | Ctrl+Z in a shared file undid by position, so after somebody typed above, it changed the wrong characters ("line three XYZ" became "line e XYZ"). It now takes back only the person's own edits, where they are now, never a tidy (`lib/editors/code/undo.ts`) | yes |
 | `molecule.mjs` read the stored file before the tidier had run, and failed one run in three | no, the extraction's own script |
 | Running Python wrote an empty `__init__.py` into the student's work: at the top, and in each folder from the run file's up. Their file tree showed it and the server kept it. `add_to_sys_path.py` wrote one into every folder it put on `sys.path`; no import needs one, and a folder with one hid a module of the same name, such as `statistics`. `e2e/browser/run-imports.mjs` | yes |
+| A reading drew every word under Check in red unless it was "Right!", so a short answer checked against what was expected ("Compare: 10", having written 10) read as marked wrong. Only a pick is red or green now (`tone` in `format.ts`) | not checked |
 
 ## Noticed and left alone
 

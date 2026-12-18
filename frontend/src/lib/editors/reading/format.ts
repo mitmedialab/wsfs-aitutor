@@ -122,6 +122,15 @@ export const verdict = (block: Block) => {
     : `Not quite: the red ${wrong.length === 1 ? "pick isn't" : "picks aren't"} right.`;
 };
 
+/**
+ * How Check's word on an exercise reads, which is what colors it. A pick is
+ * right or wrong. A short or code answer isn't graded: what Check says to it
+ * -- the expected answer to compare with, or that it was saved -- is neither,
+ * however the answer compares.
+ */
+export const tone = (block: Block): "right" | "wrong" | "neither" =>
+  block.kind === "choice" || block.kind === "multi" ? (right(block) ? "right" : "wrong") : "neither";
+
 /** The reading in words, for the tutor: each exercise, its options, and where the student is. */
 export const describe = (reading: Reading) => {
   const exercises = reading.blocks.filter(isExercise);
@@ -284,6 +293,25 @@ declare namespace verdict {
       [args: [block: { id: "c"; kind: "choice"; text: ""; prompt: ""; options: [{ text: "a"; correct: false; why: "Counting starts at 0." }, { text: "b"; correct: true; why: "" }]; expected: ""; answer: "a"; checked: true }], expected: "Not quite: see the note beside each red pick."],
       /** wrong picks with no notes */
       [args: [block: { id: "m"; kind: "multi"; text: ""; prompt: ""; options: [{ text: "a"; correct: false; why: "" }, { text: "b"; correct: false; why: "" }, { text: "c"; correct: true; why: "" }]; expected: ""; answer: "a,b"; checked: true }], expected: "Not quite: the red picks aren't right."],
+    ]
+  >;
+}
+
+declare namespace tone {
+  /** right and wrong are for picks; what Check says to a short or code answer is neither, even when it is the expected answer */
+  export type Reads = Table<
+    typeof tone,
+    [
+      [args: [block: { id: "c"; kind: "choice"; text: ""; prompt: ""; options: [{ text: "a"; correct: false; why: "" }, { text: "b"; correct: true; why: "" }]; expected: ""; answer: "b"; checked: true }], expected: "right"],
+      [args: [block: { id: "c"; kind: "choice"; text: ""; prompt: ""; options: [{ text: "a"; correct: false; why: "" }, { text: "b"; correct: true; why: "" }]; expected: ""; answer: "a"; checked: true }], expected: "wrong"],
+      /** too few picks is not right */
+      [args: [block: { id: "m"; kind: "multi"; text: ""; prompt: ""; options: [{ text: "a"; correct: true; why: "" }, { text: "b"; correct: true; why: "" }]; expected: ""; answer: "a"; checked: true }], expected: "wrong"],
+      /** THE ONE THAT WENT WRONG: "Compare: 10", having written 10, was drawn as a wrong pick is */
+      [args: [block: { id: "s"; kind: "short"; text: ""; prompt: ""; options: []; expected: "10"; answer: "10"; checked: true }], expected: "neither"],
+      [args: [block: { id: "s"; kind: "short"; text: ""; prompt: ""; options: []; expected: "10"; answer: "ten"; checked: true }], expected: "neither"],
+      [args: [block: { id: "k"; kind: "code"; text: ""; prompt: ""; options: []; expected: "print(xs)"; answer: "print(xs)"; checked: true }], expected: "neither"],
+      /** with nothing to compare with, Check says it was saved */
+      [args: [block: { id: "s"; kind: "short"; text: ""; prompt: ""; options: []; expected: ""; answer: "10"; checked: true }], expected: "neither"],
     ]
   >;
 }
