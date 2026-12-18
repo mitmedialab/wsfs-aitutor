@@ -328,5 +328,5 @@ the layout without the tutor, what the chat says),
 every provider's fake, and a browser call the server prepares), `replayed.py`
 (earlier answers, and how each provider is given them), `offers.py`, the
 tests at the bottom of `code.svelte.ts` and `ProposedChange.svelte`, and,
-with a real model, `e2e/browser/tutor-code.mjs`, `tutor-documents.mjs` and
-`tutor-config.mjs` (`MODEL=<id>` picks the model).
+with a real model, `e2e/browser/tutor-code.mjs`, `tutor-documents.mjs`,
+`tutor-board.mjs` and `tutor-config.mjs` (`MODEL=<id>` picks the model).

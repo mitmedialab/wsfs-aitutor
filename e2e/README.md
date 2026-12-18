@@ -373,6 +373,19 @@ hold. See `frontend/src/lib/documents`.
 node e2e/browser/tutor-documents.mjs
 ```
 
+`browser/tutor-board.mjs` is the tutor and a whiteboard, for real -- a real
+model through the real chat. A question carries only a line about the board
+(how many items of each kind), and the tutor fetches the rest. Asked which
+line of some worked steps is wrong, it names the line the checker marks
+wrong, read from the board (`read_board`). Asked what shape a triangle drawn
+by hand is, it says a triangle, which only the picture taken when the person
+asked shows (`read_board` with `picture: true`). Each answer's tools are
+printed. See "What a question carries" in `TUTOR.md`.
+
+```bash
+node e2e/browser/tutor-board.mjs
+```
+
 `browser/tutor-code.mjs` is the tutor reading and fixing code, for real -- a
 real model through the real chat. `main.py` calls a helper in another file
 that divides by zero on an empty list, and has been run. Asked "why does my
