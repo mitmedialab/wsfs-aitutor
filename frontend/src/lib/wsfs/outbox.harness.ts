@@ -4,20 +4,20 @@
  */
 import { inMemory } from "./bytes";
 import { create, queued, rename, write } from "./fixtures.harness";
-import type { Change, Kept } from "./kept";
-import { chained, presenting, queue, textOf, type Entry } from "./outbox";
+import type { Change, OutboxStore } from "./kept";
+import { encodeDelta, presentQueue, queue, textOf, type Entry } from "./outbox";
 import type { Submitted } from "./contract";
 
 const request = (item: Entry) => item.request as Submitted;
 
-const recording = () => {
+const recordChanges = () => {
   const changes: Change[] = [];
-  const store: Kept = { moved: (change) => void changes.push(change), answered: () => {} };
+  const store: OutboxStore = { recordChange: (change) => void changes.push(change), recordAnswers: () => {} };
   return { changes, store };
 };
 
-export const captured = () => {
-  const { changes, store } = recording();
+export const captureWrites = () => {
+  const { changes, store } = recordChanges();
   const outbox = queue([], store);
   const text = outbox.capture(request(write("E-1", "01a01976-a100-7000-8000-000000000001")), "D-1");
   const binary = outbox.capture(
@@ -38,8 +38,8 @@ export const captured = () => {
       content: ((binary.request as { content: { mime: string } }).content).mime,
     },
     basis: behind.basis,
-    told: changes.flatMap((change) =>
-      (change.written ?? []).map((one) => one.request.transaction),
+    recordedTransactions: changes.flatMap((change) =>
+      (change.entries ?? []).map((one) => one.request.transaction),
     ),
   };
 };
@@ -54,8 +54,8 @@ export const chainOf = () =>
     .chain("E-1")
     .map((one) => one.request.transaction);
 
-export const evicting = () => {
-  const { changes, store } = recording();
+export const evictFromChains = () => {
+  const { changes, store } = recordChanges();
   const outbox = queue(
     [
       { ...write("E-1", "TX-SOLO"), content: "D-SOLO" },
@@ -66,35 +66,35 @@ export const evicting = () => {
     ],
     store,
   );
-  const released = outbox.evict(["TX-SOLO", "TX-HEAD"]);
+  const releasedDigests = outbox.evict(["TX-SOLO", "TX-HEAD"]);
   const change = changes.at(-1)!;
   return {
-    released,
-    handedOver: outbox.find("TX-TAIL")?.basis?.content,
-    told: {
-      written: (change.written ?? []).map((one) => one.request.transaction),
-      gone: change.gone,
+    releasedDigests,
+    handedOverDigest: outbox.find("TX-TAIL")?.basis?.content,
+    change: {
+      entries: (change.entries ?? []).map((one) => one.request.transaction),
+      removals: change.removals,
     },
-    left: outbox.entries().map((one) => one.request.transaction),
+    remaining: outbox.entries().map((one) => one.request.transaction),
   };
 };
 
-export const promoting = () => {
+export const promoteDelta = () => {
   const outbox = queue([
     { ...write("E-1", "TX-HEAD"), content: "D-HEAD" },
     { ...write("E-1", "TX-TAIL"), content: "D-DELTA", basis: { after: "TX-HEAD" } },
   ]);
-  const released = outbox.promote("TX-TAIL", "D-WHOLE");
+  const releasedDigests = outbox.promote("TX-TAIL", "D-WHOLE");
   const item = outbox.find("TX-TAIL")!;
-  return { released, content: item.content, basis: item.basis };
+  return { releasedDigests, content: item.content, basis: item.basis };
 };
 
 export const textOfChain = async () => {
   const bytes = inMemory();
   const put = (text: string) => bytes.put(text);
   const one = await put("one\n");
-  const two = await put(chained("one\n", "one\ntwo\n"));
-  const three = await put(chained("one\ntwo\n", "one\ntwo\nthree\n"));
+  const two = await put(encodeDelta("one\n", "one\ntwo\n"));
+  const three = await put(encodeDelta("one\ntwo\n", "one\ntwo\nthree\n"));
   const outbox = queue([
     { ...write("E-1", "T-1"), content: one },
     { ...write("E-1", "T-2"), content: two, basis: { after: "T-1" } },
@@ -107,9 +107,9 @@ export const textOfChain = async () => {
   return { ...result, afterHeadLeft: await read("T-2") };
 };
 
-export const lostBytes = async (which: "own" | "basis") => {
+export const loseBytes = async (which: "own" | "basis") => {
   const bytes = inMemory();
-  const delta = await bytes.put(chained("a", "ab"));
+  const delta = await bytes.put(encodeDelta("a", "ab"));
   const outbox = queue(
     which === "own"
       ? [{ ...write("E-1", "TX-1"), content: "NEVER-STORED" }]
@@ -119,12 +119,12 @@ export const lostBytes = async (which: "own" | "basis") => {
     await textOf(outbox.find("TX-1")!, outbox, bytes);
     return "read";
   } catch (reason) {
-    const lost = reason as Error & { transaction?: string };
-    return { name: lost.name, transaction: lost.transaction, message: lost.message };
+    const failure = reason as Error & { transaction?: string };
+    return { name: failure.name, transaction: failure.transaction, message: failure.message };
   }
 };
 
-export const presented = async () => {
+export const replayQueue = async () => {
   const bytes = inMemory();
   const whole = await bytes.put("whole text");
   const items: Entry[] = [
@@ -144,9 +144,9 @@ export const presented = async () => {
   for (const item of outbox.entries())
     if ((item.request as { op: string }).op === "write" && (item.request as { content: { type: string } }).content.type === "text")
       (item.request as { content: unknown }).content = null;
-  const { presented, unreadable } = await presenting(outbox.entries(), outbox, bytes);
+  const { requests, unreadable } = await presentQueue(outbox.entries(), outbox, bytes);
   return {
-    presented: presented.map((one) => ({
+    requests: requests.map((one) => ({
       op: one.op,
       transaction: one.transaction,
       content:
@@ -166,12 +166,12 @@ export const presented = async () => {
  * answered. The write behind it is handed its basis on the way past, and must
  * still read as its own text.
  */
-export const presentedDeltaHead = async () => {
+export const presentDeltaHead = async () => {
   const bytes = inMemory();
   const put = (text: string) => bytes.put(text);
   const one = await put("one\n");
-  const two = await put(chained("one\n", "one\ntwo\n"));
-  const three = await put(chained("one\ntwo\n", "one\ntwo\nthree\n"));
+  const two = await put(encodeDelta("one\n", "one\ntwo\n"));
+  const three = await put(encodeDelta("one\ntwo\n", "one\ntwo\nthree\n"));
   const outbox = queue([
     { ...write("E-1", "T-1"), content: one },
     { ...write("E-1", "T-2"), content: two, basis: { after: "T-1" } },
@@ -180,12 +180,12 @@ export const presentedDeltaHead = async () => {
   for (const item of outbox.entries()) (item.request as { content: unknown }).content = null;
   outbox.evict(["T-1"]);
   // A reconnect: Initialize presents the head of each chain, and it is answered.
-  const { presented } = await presenting(outbox.entries(), outbox, bytes);
-  bytes.forget(outbox.evict(presented.map((one) => one.transaction)));
+  const { requests } = await presentQueue(outbox.entries(), outbox, bytes);
+  bytes.forget(outbox.evict(requests.map((one) => one.transaction)));
   try {
-    return { presented: presented.map((one) => one.transaction), third: await textOf(outbox.find("T-3")!, outbox, bytes) };
+    return { requests: requests.map((one) => one.transaction), third: await textOf(outbox.find("T-3")!, outbox, bytes) };
   } catch (reason) {
-    return { presented: presented.map((one) => one.transaction), third: `threw: ${(reason as Error).message}` };
+    return { requests: requests.map((one) => one.transaction), third: `threw: ${(reason as Error).message}` };
   }
 };
 
@@ -197,8 +197,8 @@ export const presentedDeltaHead = async () => {
  */
 export const deltaLeavingUnpromoted = async () => {
   const bytes = inMemory();
-  const two = await bytes.put(chained("one\n", "one\ntwo\n"));
-  const three = await bytes.put(chained("one\ntwo\n", "one\ntwo\nthree\n"));
+  const two = await bytes.put(encodeDelta("one\n", "one\ntwo\n"));
+  const three = await bytes.put(encodeDelta("one\ntwo\n", "one\ntwo\nthree\n"));
   const outbox = queue([
     { ...write("E-1", "T-1"), content: "NEVER-STORED" },
     { ...write("E-1", "T-2"), content: two, basis: { after: "T-1" } },
@@ -206,17 +206,17 @@ export const deltaLeavingUnpromoted = async () => {
   ]);
   outbox.evict(["T-1"]);
   outbox.evict(["T-2"]);
-  const handed = outbox.find("T-3")?.basis?.content;
+  const handedDigest = outbox.find("T-3")?.basis?.content;
   // and a delta whose basis reads, but not as what it was made against
   const wrong = await bytes.put("something else entirely");
-  const mismatched = queue([
+  const mismatchedQueue = queue([
     { ...write("E-1", "M-1"), content: wrong },
-    { ...write("E-1", "M-2"), content: await bytes.put(chained("abcdef", "abc")), basis: { after: "M-1" } },
+    { ...write("E-1", "M-2"), content: await bytes.put(encodeDelta("abcdef", "abc")), basis: { after: "M-1" } },
   ]);
   const name = async (reading: Promise<string>) => reading.then(() => "read", (reason: Error) => reason.name);
   return {
-    handed,
+    handedDigest,
     third: await name(textOf(outbox.find("T-3")!, outbox, bytes)),
-    mismatched: await name(textOf(mismatched.find("M-2")!, mismatched, bytes)),
+    mismatchedBasis: await name(textOf(mismatchedQueue.find("M-2")!, mismatchedQueue, bytes)),
   };
 };

@@ -21,7 +21,7 @@
    * children happen to be there. Being a component is what lets a test render
    * it both ways and measure.
    */
-  import type { Faltering, Reclamation, Workspace as WSFS } from "../../wsfs/";
+  import type { StorageTrouble, Reclamation, Workspace as WSFS } from "../../wsfs/";
   import Workspace, { Model, type Layout } from "../Workspace.svelte";
   import type { WorkspaceAddOn } from "../../addons";
   import type { Enter } from "../room.svelte";
@@ -47,7 +47,7 @@
     /** How a room joins its shared document: the collaboration service. */
     entering: Enter;
     /** What is wrong with writing the queue down, if anything. */
-    storage?: Faltering;
+    storage?: StorageTrouble;
     /** What the last pass at making room found. */
     room?: Reclamation;
     /** Whether this person has the tutor here. See `Workspace.svelte`. */

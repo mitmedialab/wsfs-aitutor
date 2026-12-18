@@ -211,11 +211,11 @@ import type {
 } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
   burst,
-  disposing,
+  disposeDebouncers,
   flushes,
-  hidden,
+  changeVisibility,
   oneThrowsTheRestRun,
-  rejected,
+  validate,
   reentrant,
   shorterMaxWaitMidBurst,
   overrideAgainstItsOwn,
@@ -230,12 +230,12 @@ declare namespace MappedDebouncer {
   export type Idle = Expect<
     Invoke<typeof burst, [every: 50, count: 3]>,
     "=",
-    { fired: ["call 3 at 200"]; pending: 0 }
+    { firedCalls: ["call 3 at 200"]; pending: 0 }
   >;
   export type MaxWait = Expect<
     Invoke<typeof burst, [every: 50, count: 30]>,
     "=",
-    { fired: ["call 20 at 1000", "call 30 at 1550"]; pending: 0 }
+    { firedCalls: ["call 20 at 1000", "call 30 at 1550"]; pending: 0 }
   >;
 
   /**
@@ -264,7 +264,7 @@ declare namespace MappedDebouncer {
   export type Flushes = Expect<
     Invoke<typeof flushes, []>,
     "=",
-    { flushed: ["a"]; cleared: true; clearedAgain: false; size: [2, 1, 0]; afterTimers: ["a"] }
+    { flushedRuns: ["a"]; wasCleared: true; wasClearedAgain: false; size: [2, 1, 0]; afterTimers: ["a"] }
   >;
 
   /**
@@ -274,14 +274,14 @@ declare namespace MappedDebouncer {
   export type Reentrant = Expect<
     Invoke<typeof reentrant, []>,
     "=",
-    { requeued: true; ranAfterThrow: 1 }
+    { isRequeued: true; runsAfterThrow: 1 }
   >;
 
   /** one throwing callback does not stop the rest; its error still surfaces, asynchronously */
   export type OneThrows = Expect<
     Invoke<typeof oneThrowsTheRestRun, []>,
     "=",
-    { ran: ["a", "c"]; surfaced: ["b broke"] }
+    { runs: ["a", "c"]; surfacedErrors: ["b broke"] }
   >;
 
   /**
@@ -289,8 +289,8 @@ declare namespace MappedDebouncer {
    * back a few seconds must not be lost to a closing tab -- but not on the
    * way back to visible, and not at all for work that only exists to be fast.
    */
-  export type Hidden = Table<
-    typeof hidden,
+  export type HiddenPage = Table<
+    typeof changeVisibility,
     [
       [args: [how: "pagehide", flushWhenHidden: true], expected: ["saved"]],
       [args: [how: "hidden", flushWhenHidden: true], expected: ["saved"]],
@@ -300,15 +300,15 @@ declare namespace MappedDebouncer {
   >;
 
   /** disposed: pending dropped (or run, if asked), listeners gone, and enqueue refused */
-  export type Disposing = Expect<
-    Invoke<typeof disposing, []>,
+  export type Disposal = Expect<
+    Invoke<typeof disposeDebouncers, []>,
     "=",
-    { dropped: []; flushed: ["kept"]; afterPagehide: []; enqueue: "MappedDebouncer: enqueue after dispose()" }
+    { droppedRuns: []; flushedRuns: ["kept"]; afterPagehide: []; enqueue: "MappedDebouncer: enqueue after dispose()" }
   >;
 
   /** a config that could never fire sensibly is refused where it is made */
-  export type Rejected = Table<
-    typeof rejected,
+  export type Rejection = Table<
+    typeof validate,
     [
       [args: [config: { idleMs: -1; maxWaitMs: 10 }], expected: "MappedDebouncer: idleMs must be a finite, non-negative number (got -1)"],
       [args: [config: { idleMs: 10; maxWaitMs: typeof Infinity }], expected: "MappedDebouncer: maxWaitMs must be a finite, non-negative number (got Infinity)"],

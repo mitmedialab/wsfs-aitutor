@@ -13,10 +13,10 @@
  */
 import { asText, digestOf, type Digest, type Store } from "./bytes";
 import type { Id, Transaction } from "./contract";
-import { referenced, type Faltering, type Kept, type Restored } from "./kept";
+import { collectDigests, type StorageTrouble, type OutboxStore, type RestoredOutbox } from "./kept";
 import {
   alone,
-  crowded,
+  isCrowded,
   headroom,
   sweep,
   type Reclamation,
@@ -27,16 +27,16 @@ import type { Entry } from "./outbox";
 const DATABASE = "wsfs";
 const VERSION = 2;
 
-const QUEUED = "queued";
+const QUEUED_STORE = "queued";
 const ANSWERS = "answers";
 const BYTES = "bytes";
 
 const WORKSPACE = "workspace";
 
 /** Scoped by construction: no key can be formed without naming its workspace. */
-const keyed = (workspace: Id, id: string) => `${workspace}:${id}`;
+const toKey = (workspace: Id, id: string) => `${workspace}:${id}`;
 
-type Queued = {
+type QueuedRow = {
   key: string;
   workspace: Id;
   transaction: Transaction;
@@ -63,25 +63,25 @@ type Bytes = {
   at?: number;
 };
 
-const awaited = <T>(request: IDBRequest<T>): Promise<T> =>
-  new Promise((done, failed) => {
-    request.onsuccess = () => done(request.result);
-    request.onerror = () => failed(request.error);
+const promisify = <T>(request: IDBRequest<T>): Promise<T> =>
+  new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
   });
 
 /** Settles once a transaction has COMMITTED -- a quota can refuse it at commit. */
-const committed = (transaction: IDBTransaction): Promise<void> =>
-  new Promise((done, failed) => {
-    transaction.oncomplete = () => done();
-    transaction.onerror = () => failed(transaction.error);
+const awaitCommit = (transaction: IDBTransaction): Promise<void> =>
+  new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () =>
-      failed(transaction.error ?? new Error("the write was aborted"));
+      reject(transaction.error ?? new Error("the write was aborted"));
   });
 
-const opened = (): Promise<IDBDatabase> =>
-  new Promise((done, failed) => {
+const openDatabase = (): Promise<IDBDatabase> =>
+  new Promise((resolve, reject) => {
     if (typeof indexedDB === "undefined")
-      return failed(
+      return reject(
         new Error(
           "IndexedDB is unavailable, so a queue cannot outlive the page. " +
             "Connect with `bytes: inMemory()` and no `kept` to accept that, " +
@@ -91,7 +91,7 @@ const opened = (): Promise<IDBDatabase> =>
     const request = indexedDB.open(DATABASE, VERSION);
     request.onupgradeneeded = () => {
       const database = request.result;
-      for (const name of [QUEUED, ANSWERS, BYTES]) {
+      for (const name of [QUEUED_STORE, ANSWERS, BYTES]) {
         if (database.objectStoreNames.contains(name)) continue;
         database
           .createObjectStore(name, { keyPath: "key" })
@@ -105,14 +105,14 @@ const opened = (): Promise<IDBDatabase> =>
      * least this can do; the tab that is blocking is the user's own.
      */
     request.onblocked = () =>
-      failed(
+      reject(
         new Error(
           "This workspace is open in another tab running an older version. " +
             "Close it, or reload it, and this one will finish opening.",
         ),
       );
-    request.onsuccess = () => done(request.result);
-    request.onerror = () => failed(request.error);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
   });
 
 const everythingIn = <T>(
@@ -120,7 +120,7 @@ const everythingIn = <T>(
   store: string,
   workspace: Id,
 ): Promise<T[]> =>
-  awaited(
+  promisify(
     database
       .transaction(store, "readonly")
       .objectStore(store)
@@ -144,7 +144,7 @@ const isFull = (reason: unknown) =>
   reason instanceof Error &&
   (reason.name === "QuotaExceededError" || /quota/i.test(reason.message));
 
-const troubleFrom = (reason: unknown): Faltering =>
+const troubleFrom = (reason: unknown): StorageTrouble =>
   isFull(reason)
     ? {
         message: "there is no room left to write down work that has not been sent",
@@ -191,17 +191,17 @@ export const requestPersistence = async (): Promise<boolean> => {
 };
 
 /**
- * One workspace's durable outbox, open: hand `bytes`, `kept` and `restored`
- * to `connect`, and watch `faltering` and `reclamation` to tell the user when
+ * One workspace's durable outbox, open: hand `bytes`, `outboxStore` and `restoredOutbox`
+ * to `connect`, and watch `readTrouble` and `reclamation` to tell the user when
  * their work is not reaching the disk. Opened by {@link persistenceMechanism}.
  */
 export type Persistence = {
   /** Queued payloads, by digest. `Options.bytes`. */
   bytes: Store;
   /** Where the queue is written down as it changes. `Options.kept`. */
-  kept: Kept;
+  outboxStore: OutboxStore;
   /** What the queue held when this workspace was last open here. `Options.restored`. */
-  restored: Restored;
+  restoredOutbox: RestoredOutbox;
   /**
    * Whether the queue is actually reaching the disk, and what is wrong if not.
    *
@@ -209,12 +209,12 @@ export type Persistence = {
    * memory, which is the one thing this module exists to prevent -- so it is
    * answered rather than logged, and `watch` says when it changes.
    */
-  faltering: () => Faltering | undefined;
+  readTrouble: () => StorageTrouble | undefined;
   /**
-   * Be told when `faltering` or `reclamation` may have changed. Returns the
+   * Be told when `readTrouble` or `reclamation` may have changed. Returns the
    * unsubscribe.
    */
-  watch: (changed: () => void) => () => void;
+  watch: (onChange: () => void) => () => void;
   /**
    * Settles once everything asked for so far has reached the disk.
    *
@@ -226,11 +226,11 @@ export type Persistence = {
    * their way. A tab that is killed cannot wait, and that is inherent; one
    * that is closing tidily has no excuse.
    */
-  flushed: () => Promise<void>;
+  flush: () => Promise<void>;
   /**
    * What the last pass at making room found, and whether one is running.
    *
-   * Reported through the same `watch` as `faltering`, because a consumer is
+   * Reported through the same `watch` as `readTrouble`, because a consumer is
    * watching one thing: whether the work it is holding is safe.
    */
   reclamation: () => Reclamation;
@@ -244,7 +244,7 @@ export type Persistence = {
    * user has navigated away from waits, correctly, for them to come back.
    * This is what lets a consumer say so rather than leaving it silent.
    */
-  waiting: () => Promise<Id[]>;
+  listWaitingWorkspaces: () => Promise<Id[]>;
 };
 
 /**
@@ -259,7 +259,7 @@ export const persistenceMechanism = async (
   /** How long after a failed write to try it again with nothing else to do. */
   { retryMs = 5_000 }: { retryMs?: number } = {},
 ): Promise<Persistence> => {
-  const database = await opened();
+  const database = await openDatabase();
 
   /**
    * One chain, and everything that WRITES or reads-to-decide is on it.
@@ -272,15 +272,15 @@ export const persistenceMechanism = async (
    * behind them can never be read back. That is not hypothetical: it is what
    * happened, in both browsers, the first time a real store was underneath.
    */
-  let writing: Promise<unknown> = Promise.resolve();
-  let faltering: Faltering | undefined;
+  let writeChain: Promise<unknown> = Promise.resolve();
+  let currentTrouble: StorageTrouble | undefined;
   const watchers = new Set<() => void>();
 
-  const nowSaying = (trouble: Faltering | undefined) => {
-    const before = faltering?.message;
-    faltering = trouble;
+  const setTrouble = (trouble: StorageTrouble | undefined) => {
+    const before = currentTrouble?.message;
+    currentTrouble = trouble;
     if (before !== trouble?.message)
-      for (const changed of [...watchers]) changed();
+      for (const watcher of [...watchers]) watcher();
     /**
      * A store that has just said it is FULL is the one moment worth sweeping
      * without waiting to be asked -- and the last moment at which sweeping
@@ -313,14 +313,14 @@ export const persistenceMechanism = async (
    * not brought back. And paid in ONE transaction, so an eviction and the
    * amendment it made to the write behind it still land together.
    */
-  type Owed = { store: string; key: string; value?: Queued | Answer };
-  const owed = new Map<string, Owed>();
+  type Debt = { store: string; key: string; value?: QueuedRow | Answer };
+  const debts = new Map<string, Debt>();
 
   const repay = async () => {
-    if (owed.size === 0) return;
-    const batch = [...owed.entries()];
-    const transaction = database.transaction([QUEUED, ANSWERS], "readwrite");
-    const landed = committed(transaction);
+    if (debts.size === 0) return;
+    const batch = [...debts.entries()];
+    const transaction = database.transaction([QUEUED_STORE, ANSWERS], "readwrite");
+    const commit = awaitCommit(transaction);
     try {
       for (const [, { store, key, value }] of batch) {
         const into = transaction.objectStore(store);
@@ -328,21 +328,21 @@ export const persistenceMechanism = async (
         else into.put(value);
       }
     } catch (reason) {
-      landed.catch(() => undefined);
+      commit.catch(() => undefined);
       transaction.abort();
       throw reason;
     }
-    await landed;
-    for (const [id, one] of batch) if (owed.get(id) === one) owed.delete(id);
+    await commit;
+    for (const [id, one] of batch) if (debts.get(id) === one) debts.delete(id);
   };
 
   /** With nothing else coming along to pay it, a debt is retried on its own. */
-  let retrying: ReturnType<typeof setTimeout> | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
   const retryLater = () => {
-    if (retrying !== undefined) return;
-    retrying = setTimeout(() => {
-      retrying = undefined;
-      if (owed.size > 0) void inOrder(async () => undefined);
+    if (retryTimer !== undefined) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      if (debts.size > 0) void inOrder(async () => undefined);
     }, retryMs);
   };
 
@@ -351,58 +351,58 @@ export const persistenceMechanism = async (
       await repay();
       return work();
     };
-    const mine = writing.then(step, step);
-    writing = mine.then(
+    const mine = writeChain.then(step, step);
+    writeChain = mine.then(
       () => {
-        if (owed.size === 0) nowSaying(undefined);
+        if (debts.size === 0) setTrouble(undefined);
       },
       (reason) => {
-        nowSaying(troubleFrom(reason));
+        setTrouble(troubleFrom(reason));
         retryLater();
       },
     );
     return mine;
   };
 
-  const owe = (rows: Owed[]) => {
-    for (const one of rows) owed.set(`${one.store}|${one.key}`, one);
+  const owe = (rows: Debt[]) => {
+    for (const one of rows) debts.set(`${one.store}|${one.key}`, one);
     void inOrder(async () => undefined);
   };
 
-  const put = (store: string, value: Queued | Answer) => {
+  const put = (store: string, value: QueuedRow | Answer) => {
     maybeReclaim();
     owe([{ store, key: value.key, value }]);
   };
 
-  const queued = await everythingIn<Queued>(database, QUEUED, workspace);
+  const queuedRows = await everythingIn<QueuedRow>(database, QUEUED_STORE, workspace);
   const answers = await everythingIn<Answer>(database, ANSWERS, workspace);
 
-  const row = (entry: Entry): Queued => ({
-    key: keyed(workspace, entry.request.transaction),
+  const row = (entry: Entry): QueuedRow => ({
+    key: toKey(workspace, entry.request.transaction),
     workspace,
     transaction: entry.request.transaction,
     entry,
   });
 
-  const durableStore: Kept = {
+  const durableStore: OutboxStore = {
     /**
      * ONE IndexedDB transaction, which is what makes it indivisible. The
      * amendment an eviction makes to the write behind it is the only thing
      * standing between that write and bytes it can no longer name, so it must
      * not be possible to observe the removal without it.
      */
-    moved: ({ written = [], gone = [] }) =>
+    recordChange: ({ entries = [], removals = [] }) =>
       owe([
-        ...written.map((entry) => {
+        ...entries.map((entry) => {
           const value = row(entry);
-          return { store: QUEUED, key: value.key, value };
+          return { store: QUEUED_STORE, key: value.key, value };
         }),
-        ...gone.map((one) => ({ store: QUEUED, key: keyed(workspace, one) })),
+        ...removals.map((one) => ({ store: QUEUED_STORE, key: toKey(workspace, one) })),
       ]),
-    answered: (transactions) => {
+    recordAnswers: (transactions) => {
       for (const transaction of transactions)
         put(ANSWERS, {
-          key: keyed(workspace, transaction),
+          key: toKey(workspace, transaction),
           workspace,
           transaction,
         });
@@ -419,7 +419,7 @@ export const persistenceMechanism = async (
    * just claimed, and the entry that named them would come back unreadable.
    */
   let tick = 0;
-  const stamped = new Map<Digest, number>();
+  const stamps = new Map<Digest, number>();
 
   /**
    * Bytes on their way in. A write's ROW is captured before its bytes are
@@ -430,15 +430,15 @@ export const persistenceMechanism = async (
    * of bytes that are being stored waits for them. Under load the moment is
    * long: the store's work is one line, and a `forget` reads every row.
    */
-  const arriving = new Map<Digest, Promise<unknown>>();
+  const arrivals = new Map<Digest, Promise<unknown>>();
 
-  const held = async (digest: Digest) => {
-    await arriving.get(digest)?.catch(() => undefined);
-    return (await awaited(
+  const readRow = async (digest: Digest) => {
+    await arrivals.get(digest)?.catch(() => undefined);
+    return (await promisify(
       database
         .transaction(BYTES, "readonly")
         .objectStore(BYTES)
-        .get(keyed(workspace, digest)),
+        .get(toKey(workspace, digest)),
     )) as Bytes | undefined;
   };
 
@@ -448,40 +448,40 @@ export const persistenceMechanism = async (
      * the bytes" mean anything. Stored the other way round, a tab dying in
      * between leaves bytes that nothing points at -- lost, and undetectably
      * so. This way it leaves a row naming bytes that are not there, which is
-     * lost and SAYS so, and `presenting` reports it and drops it.
+     * lost and SAYS so, and `presentQueue` reports it and drops it.
      */
     put: async (content, at) => {
       const digest = at ?? (await digestOf(content));
-      const encoded =
+      const encodedContent =
         typeof content === "string"
           ? new TextEncoder().encode(content)
           : content;
-      stamped.set(digest, (tick += 1));
-      const storing = inOrder(() =>
-        awaited(
+      stamps.set(digest, (tick += 1));
+      const arrival = inOrder(() =>
+        promisify(
           database
             .transaction(BYTES, "readwrite")
             .objectStore(BYTES)
             .put({
-              key: keyed(workspace, digest),
+              key: toKey(workspace, digest),
               workspace,
               digest,
-              bytes: encoded,
+              bytes: encodedContent,
               at: now(),
             }),
         ),
       );
-      arriving.set(digest, storing);
+      arrivals.set(digest, arrival);
       try {
-        await storing;
+        await arrival;
       } finally {
-        if (arriving.get(digest) === storing) arriving.delete(digest);
+        if (arrivals.get(digest) === arrival) arrivals.delete(digest);
       }
       return digest;
     },
-    read: async (digest) => (await held(digest))?.bytes,
+    read: async (digest) => (await readRow(digest))?.bytes,
     text: async (digest) => {
-      const record = await held(digest);
+      const record = await readRow(digest);
       return record === undefined ? undefined : asText(record.bytes);
     },
     /**
@@ -490,13 +490,13 @@ export const persistenceMechanism = async (
      * are deltas against bytes this one is about to call unreferenced.
      */
     forget: (digests) => {
-      const wanted = [...digests];
+      const candidates = [...digests];
       const ticket = (tick += 1);
-      const askedAt = now();
+      const askTime = now();
       return inOrder(async () => {
-        if (wanted.length === 0) return;
-        const unstampedHere = wanted.filter((digest) => (stamped.get(digest) ?? 0) < ticket);
-        if (unstampedHere.length === 0) return;
+        if (candidates.length === 0) return;
+        const unstampedDigests = candidates.filter((digest) => (stamps.get(digest) ?? 0) < ticket);
+        if (unstampedDigests.length === 0) return;
         /**
          * ONE TRANSACTION, the reading and the deleting both. Another tab on
          * this workspace, holding the same text -- which collaborating tabs
@@ -508,25 +508,25 @@ export const persistenceMechanism = async (
          * transactions over the same stores run one at a time across tabs, so
          * inside one the other tab's put lands wholly before or wholly after.
          */
-        const transaction = database.transaction([QUEUED, BYTES], "readwrite");
-        const commit = committed(transaction);
-        const rows = (await awaited(
-          transaction.objectStore(QUEUED).index(WORKSPACE).getAll(IDBKeyRange.only(workspace)),
-        )) as Queued[];
-        const still = referenced(rows.map((row) => row.entry));
-        const unstamped = unstampedHere.filter((digest) => !still.has(digest));
+        const transaction = database.transaction([QUEUED_STORE, BYTES], "readwrite");
+        const commit = awaitCommit(transaction);
+        const rows = (await promisify(
+          transaction.objectStore(QUEUED_STORE).index(WORKSPACE).getAll(IDBKeyRange.only(workspace)),
+        )) as QueuedRow[];
+        const still = collectDigests(rows.map((row) => row.entry));
+        const unreferencedDigests = unstampedDigests.filter((digest) => !still.has(digest));
         /**
-         * And not stored again SINCE THIS WAS ASKED, by any tab. `stamped` is
+         * And not stored again SINCE THIS WAS ASKED, by any tab. `stamps` is
          * this tab's; the time on the bytes is what every tab can read.
          */
         const store = transaction.objectStore(BYTES);
-        const written = await Promise.all(
-          unstamped.map((digest) => awaited(store.get(keyed(workspace, digest))) as Promise<Bytes | undefined>),
+        const storedRows = await Promise.all(
+          unreferencedDigests.map((digest) => promisify(store.get(toKey(workspace, digest))) as Promise<Bytes | undefined>),
         );
-        const releasable = unstamped.filter((_, n) => (written[n]?.at ?? 0) < askedAt);
-        await Promise.all(releasable.map((digest) => awaited(store.delete(keyed(workspace, digest)))));
+        const releasable = unreferencedDigests.filter((_, n) => (storedRows[n]?.at ?? 0) < askTime);
+        await Promise.all(releasable.map((digest) => promisify(store.delete(toKey(workspace, digest)))));
         await commit;
-        for (const digest of releasable) stamped.delete(digest);
+        for (const digest of releasable) stamps.delete(digest);
       });
     },
   };
@@ -539,17 +539,17 @@ export const persistenceMechanism = async (
    * payloads on the strength of it is how a sweep destroys a queue.
    */
   const everywhere: Sweepable = {
-    queued: async () => {
-      const rows = (await awaited(
-        database.transaction(QUEUED, "readonly").objectStore(QUEUED).getAll(),
-      )) as Queued[];
+    listQueuedRows: async () => {
+      const rows = (await promisify(
+        database.transaction(QUEUED_STORE, "readonly").objectStore(QUEUED_STORE).getAll(),
+      )) as QueuedRow[];
       return rows.map((row) => ({
         workspace: row.workspace,
         entry: row.entry,
       }));
     },
     payloads: async () => {
-      const rows = (await awaited(
+      const rows = (await promisify(
         database.transaction(BYTES, "readonly").objectStore(BYTES).getAll(),
       )) as Bytes[];
       return rows.map((row) => ({
@@ -566,24 +566,24 @@ export const persistenceMechanism = async (
           .objectStore(BYTES);
         await Promise.all(
           of.map(({ workspace: where, digest }) =>
-            awaited(store.delete(keyed(where, digest))),
+            promisify(store.delete(toKey(where, digest))),
           ),
         );
-        for (const { digest } of of) stamped.delete(digest);
+        for (const { digest } of of) stamps.delete(digest);
       }),
   };
 
   let reclamation: Reclamation = { phase: "idle" };
-  let sweeping: Promise<Reclamation> | undefined;
+  let currentSweep: Promise<Reclamation> | undefined;
 
-  const nowReclaiming = (state: Reclamation) => {
+  const setReclamation = (state: Reclamation) => {
     reclamation = state;
-    for (const changed of [...watchers]) changed();
+    for (const watcher of [...watchers]) watcher();
   };
 
   const reclaim = (): Promise<Reclamation> =>
-    (sweeping ??= (async () => {
-      nowReclaiming({ phase: "sweeping" });
+    (currentSweep ??= (async () => {
+      setReclamation({ phase: "sweeping" });
       try {
         return await alone(
           () => sweep(everywhere, headroom, now),
@@ -591,9 +591,9 @@ export const persistenceMechanism = async (
           reclamation,
         );
       } finally {
-        sweeping = undefined;
+        currentSweep = undefined;
       }
-    })().then((found) => (nowReclaiming(found), found)));
+    })().then((verdict) => (setReclamation(verdict), verdict)));
 
   /**
    * Measured rather than waited for.
@@ -603,33 +603,33 @@ export const persistenceMechanism = async (
    * counter checks occasionally -- often enough to notice a store filling up,
    * rarely enough to stay off the hot path.
    */
-  let written = 0;
+  let writeCount = 0;
   const EVERY = 64;
   const maybeReclaim = () => {
-    if ((written += 1) % EVERY !== 0) return;
+    if ((writeCount += 1) % EVERY !== 0) return;
     headroom().then((room) => {
-      if (crowded(room)) reclaim();
+      if (isCrowded(room)) reclaim();
     });
   };
 
   return {
     bytes,
-    kept: durableStore,
-    faltering: () => faltering,
-    watch: (changed) => (watchers.add(changed), () => watchers.delete(changed)),
-    flushed: async () => {
-      await writing;
+    outboxStore: durableStore,
+    readTrouble: () => currentTrouble,
+    watch: (onChange) => (watchers.add(onChange), () => watchers.delete(onChange)),
+    flush: async () => {
+      await writeChain;
     },
     reclamation: () => reclamation,
     reclaim,
-    restored: {
-      entries: queued.map((row) => row.entry),
-      recorded: answers.map((row) => row.transaction),
+    restoredOutbox: {
+      entries: queuedRows.map((row) => row.entry),
+      answeredTransactions: answers.map((row) => row.transaction),
     },
-    waiting: async () => {
-      const rows = (await awaited(
-        database.transaction(QUEUED, "readonly").objectStore(QUEUED).getAll(),
-      )) as Queued[];
+    listWaitingWorkspaces: async () => {
+      const rows = (await promisify(
+        database.transaction(QUEUED_STORE, "readonly").objectStore(QUEUED_STORE).getAll(),
+      )) as QueuedRow[];
       return [...new Set(rows.map((row) => row.workspace))];
     },
   };
@@ -637,19 +637,19 @@ export const persistenceMechanism = async (
 
 /**
  * Told whenever the outbox's hold on the disk changes: `issue` is undefined
- * while work is reaching the disk, and `reclaiming` is the last pass at making
+ * while work is reaching the disk, and `reclamation` is the last pass at making
  * room.
  */
 export type OnPersistenceChange = (
-  issue: Faltering | undefined,
-  reclaiming: Reclamation,
+  issue: StorageTrouble | undefined,
+  reclamation: Reclamation,
 ) => void;
 
 /**
  * Open this workspace's durable outbox, ask the browser not to evict it, and
  * make room in it if the last visit left it full.
  *
- * Resolves to the open `database`, whose `bytes`, `kept` and `restored` go to
+ * Resolves to the open `database`, whose `bytes`, `outboxStore` and `restoredOutbox` go to
  * `connect`, and `unwatch`, which stops `onChange`.
  */
 export const startPersistence = async (
@@ -659,7 +659,7 @@ export const startPersistence = async (
   const database = await persistenceMechanism(workspace);
   requestPersistence();
   const unwatch = database.watch(() =>
-    onChange(database.faltering(), database.reclamation()),
+    onChange(database.readTrouble(), database.reclamation()),
   );
   /**
    * Once at startup, because a store that filled up during the last visit
@@ -678,22 +678,22 @@ import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta
 import type {
   bytesAcrossALoad,
   evictableWhen,
-  flushedWhileHashing,
-  forgetting,
+  flushWhileHashing,
+  forgetAcrossTabs,
   inMintOrder,
-  measured,
-  payloadRefused,
-  persistedWhen,
-  evictedWhileOwed,
-  recovering,
-  recoveringAlone,
-  refusedWhen,
-  reloaded,
-  scoped,
-  started,
+  writeToFullStore,
+  refusePayload,
+  requestPersistenceWhen,
+  evictWhileOwed,
+  recoverFromFailure,
+  recoverAlone,
+  openWhen,
+  reloadQueue,
+  useTwoWorkspaces,
+  startPage,
   troubleWhen,
   twoTabs,
-  upgraded,
+  upgradeDatabase,
   readWhileStoring,
   forgetRacingAnotherTab,
 } from "./indexed.harness";
@@ -703,10 +703,10 @@ declare namespace evictable {
   export type Cases = Table<
     typeof evictableWhen,
     [
-      [args: [persisted: "yes"], expected: false],
-      [args: [persisted: "no"], expected: true],
-      [args: [persisted: "nothing"], expected: true],
-      [args: [persisted: "throws"], expected: true],
+      [args: [persistent: "yes"], expected: false],
+      [args: [persistent: "no"], expected: true],
+      [args: [persistent: "nothing"], expected: true],
+      [args: [persistent: "throws"], expected: true],
     ]
   >;
 }
@@ -714,12 +714,12 @@ declare namespace evictable {
 declare namespace requestPersistence {
   /** false is not an error, it is a browser saying no -- and so is a browser that cannot be asked */
   export type Cases = Table<
-    typeof persistedWhen,
+    typeof requestPersistenceWhen,
     [
-      [args: [granted: "yes"], expected: true],
-      [args: [granted: "no"], expected: false],
-      [args: [granted: "nothing"], expected: false],
-      [args: [granted: "throws"], expected: false],
+      [args: [grant: "yes"], expected: true],
+      [args: [grant: "no"], expected: false],
+      [args: [grant: "nothing"], expected: false],
+      [args: [grant: "throws"], expected: false],
     ]
   >;
 }
@@ -733,9 +733,9 @@ declare namespace persistenceMechanism {
    * be a delta against bytes nothing can name.
    */
   export type AcrossALoad = Expect<
-    Invoke<typeof reloaded, []>,
+    Invoke<typeof reloadQueue, []>,
     "=",
-    { entries: ["TX-2", "TX-3"]; amended: "D-1"; whole: true; recorded: ["TX-0", "TX-1"] }
+    { entries: ["TX-2", "TX-3"]; amendedBasis: "D-1"; whole: true; answeredTransactions: ["TX-0", "TX-1"] }
   >;
 
   /**
@@ -750,19 +750,19 @@ declare namespace persistenceMechanism {
   /**
    * Scoped by construction. One transaction id in two workspaces is two
    * rows; neither workspace reads the other's queue, answers or bytes. But
-   * `waiting` looks at the whole origin -- it exists to say where unsent work
+   * `listWaitingWorkspaces` looks at the whole origin -- it exists to say where unsent work
    * is that the client is not following -- and stops naming a workspace once
    * its last row is gone.
    */
-  export type Scoped = Expect<
-    Invoke<typeof scoped, []>,
+  export type WorkspaceScope = Expect<
+    Invoke<typeof useTwoWorkspaces, []>,
     "=",
     {
       entries: ["E-1"];
-      recorded: ["TX-A"];
+      answeredTransactions: ["TX-A"];
       othersBytes: undefined;
-      waiting: ["W-1", "W-2"];
-      drained: ["W-1"];
+      waitingWorkspaces: ["W-1", "W-2"];
+      waitingAfterDrain: ["W-1"];
     }
   >;
 
@@ -781,7 +781,7 @@ declare namespace persistenceMechanism {
   export type BytesAcrossALoad = Expect<
     Invoke<typeof bytesAcrossALoad, []>,
     "=",
-    { named: true; text: "print('hi')"; binary: [0, 1, 255]; missing: undefined }
+    { isContentAddressed: true; text: "print('hi')"; binary: [0, 1, 255]; missing: undefined }
   >;
 
   /**
@@ -790,10 +790,10 @@ declare namespace persistenceMechanism {
    * writes are deltas against them. What nothing names goes -- in this
    * workspace only; the same bytes stored by another are another payload.
    */
-  export type Forgetting = Expect<
-    Invoke<typeof forgetting, []>,
+  export type ReleasedBytes = Expect<
+    Invoke<typeof forgetAcrossTabs, []>,
     "=",
-    { named: "named by the other tab"; unnamed: undefined; elsewhere: "named by nobody" }
+    { namedPayload: "named by the other tab"; unnamedPayload: undefined; elsewhere: "named by nobody" }
   >;
 
   /**
@@ -807,7 +807,7 @@ declare namespace persistenceMechanism {
     typeof troubleWhen,
     [
       [
-        args: [refused: "quota by name"],
+        args: [reason: "quota by name"],
         expected: {
           message: "there is no room left to write down work that has not been sent";
           full: true;
@@ -815,7 +815,7 @@ declare namespace persistenceMechanism {
         },
       ],
       [
-        args: [refused: "quota by message"],
+        args: [reason: "quota by message"],
         expected: {
           message: "there is no room left to write down work that has not been sent";
           full: true;
@@ -823,7 +823,7 @@ declare namespace persistenceMechanism {
         },
       ],
       [
-        args: [refused: "other"],
+        args: [reason: "other"],
         expected: {
           message: "work that has not been sent is not being written down: the disk is on fire";
           full: false;
@@ -831,7 +831,7 @@ declare namespace persistenceMechanism {
         },
       ],
       [
-        args: [refused: "not an error"],
+        args: [reason: "not an error"],
         expected: {
           message: "work that has not been sent is not being written down: gone";
           full: false;
@@ -843,30 +843,30 @@ declare namespace persistenceMechanism {
 
   /**
    * Caught, not swallowed, and not fatal. One bad write does not stop the
-   * ones behind it; `flushed` still settles; and the watcher hears the
+   * ones behind it; `flush` still settles; and the watcher hears the
    * trouble start and end, once each -- not once per write.
    *
    * And the row that failed is NOT LOST: it is owed, and the next write
    * pays it before its own. This used to end with TX-1 in memory and in no
-   * page load after this one, while `faltering` said all was well.
+   * page load after this one, while `readTrouble` said all was well.
    */
-  export type Recovering = Expect<
-    Invoke<typeof recovering, []>,
+  export type Recovery = Expect<
+    Invoke<typeof recoverFromFailure, []>,
     "=",
-    { after: undefined; told: 2; landed: ["TX-1", "TX-2", "TX-3"] }
+    { after: undefined; notifications: 2; landedRows: ["TX-1", "TX-2", "TX-3"] }
   >;
 
   /**
    * With nothing written after it, a failed row is retried on its own, and
    * the trouble is said until then -- not taken back by anything else.
    */
-  export type RecoveringAlone = Expect<
-    Invoke<typeof recoveringAlone, []>,
+  export type RecoveryAlone = Expect<
+    Invoke<typeof recoverAlone, []>,
     "=",
     {
       before: "work that has not been sent is not being written down: the disk is on fire";
       after: undefined;
-      landed: ["TX-1"];
+      landedRows: ["TX-1"];
     }
   >;
 
@@ -874,10 +874,10 @@ declare namespace persistenceMechanism {
    * Paying late cannot undo what was asked since: a row that failed to be
    * written and was then evicted is deleted, not brought back.
    */
-  export type EvictedWhileOwed = Expect<
-    Invoke<typeof evictedWhileOwed, []>,
+  export type EvictionWhileOwed = Expect<
+    Invoke<typeof evictWhileOwed, []>,
     "=",
-    { after: undefined; landed: ["TX-2"] }
+    { after: undefined; landedRows: ["TX-2"] }
   >;
 
   /**
@@ -886,10 +886,10 @@ declare namespace persistenceMechanism {
    * on to write a row naming bytes that are not there.
    */
   export type PayloadRefused = Expect<
-    Invoke<typeof payloadRefused, []>,
+    Invoke<typeof refusePayload, []>,
     "=",
     {
-      stored: "refused: the disk is on fire";
+      outcome: "refused: the disk is on fire";
       message: "work that has not been sent is not being written down: the disk is on fire";
     }
   >;
@@ -901,17 +901,17 @@ declare namespace persistenceMechanism {
    * And a tab holding the old version open, which would otherwise make this
    * one wait for ever in silence, is named as the cause.
    */
-  export type Refused = Table<
-    typeof refusedWhen,
+  export type Refusal = Table<
+    typeof openWhen,
     [
       [
-        args: [found: "missing"],
+        args: [state: "missing"],
         "startsWith",
         "Error: IndexedDB is unavailable, so a queue cannot outlive the page.",
       ],
-      [args: [found: "newer"], "startsWith", "VersionError"],
+      [args: [state: "newer"], "startsWith", "VersionError"],
       [
-        args: [found: "blocked"],
+        args: [state: "blocked"],
         "startsWith",
         "Error: This workspace is open in another tab running an older version.",
       ],
@@ -923,10 +923,10 @@ declare namespace persistenceMechanism {
    * the build before survive the version change, and the stores it did not
    * have work once it has them.
    */
-  export type Upgraded = Expect<
-    Invoke<typeof upgraded, []>,
+  export type Upgrade = Expect<
+    Invoke<typeof upgradeDatabase, []>,
     "=",
-    { entries: ["TX-1"]; recorded: ["TX-0"]; bytes: "after the upgrade" }
+    { entries: ["TX-1"]; answeredTransactions: ["TX-0"]; bytes: "after the upgrade" }
   >;
 
   /**
@@ -938,23 +938,23 @@ declare namespace persistenceMechanism {
    * that writes `answers` rows; queue changes and payloads -- the writes that
    * actually fill a disk -- never move it, so 64 of those ask nothing.
    */
-  export type Measured = Expect<
-    Invoke<typeof measured, []>,
+  export type Measurement = Expect<
+    Invoke<typeof writeToFullStore, []>,
     "=",
-    { moved: "idle"; answered63: "idle"; answered64: "short" }
+    { afterQueueChanges: "idle"; after63Answers: "idle"; after64Answers: "short" }
   >;
 
   /**
-   * `flushed` waits for what is ON THE CHAIN, and bytes handed over without
-   * their digest join it only once they are hashed -- so a `flushed` called
+   * `flush` waits for what is ON THE CHAIN, and bytes handed over without
+   * their digest join it only once they are hashed -- so a `flush` called
    * in between settles without them: a teardown that waited on it would
    * still lose them. That looks wrong against "everything asked for so
    * far", though every caller today passes the digest it already computed.
    */
-  export type FlushedWhileHashing = Expect<
-    Invoke<typeof flushedWhileHashing, []>,
+  export type FlushWhileHashing = Expect<
+    Invoke<typeof flushWhileHashing, []>,
     "=",
-    { whenFlushed: undefined; once: "still being hashed" }
+    { textWhenFlushed: undefined; once: "still being hashed" }
   >;
 }
 
@@ -971,15 +971,15 @@ declare namespace startPersistence {
    * odds with `requestPersistence`, kept apart from opening a queue precisely
    * because asking can put a prompt in front of the user.
    */
-  export type Started = Expect<
-    Invoke<typeof started, []>,
+  export type Startup = Expect<
+    Invoke<typeof startPage, []>,
     "=",
     {
-      unasked: "sweeping";
-      heard: [{ safe: true; phase: "sweeping" }, { safe: true; phase: "freed"; freed: 5 }];
+      unaskedPhase: "sweeping";
+      notifications: [{ safe: true; phase: "sweeping" }, { safe: true; phase: "freed"; freedBytes: 5 }];
       askedToPersist: 1;
       orphan: undefined;
-      named: "still queued";
+      namedPayload: "still queued";
     }
   >;
 }

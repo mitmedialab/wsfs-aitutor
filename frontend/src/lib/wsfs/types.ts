@@ -22,7 +22,7 @@ import type {
 } from "./contract";
 import type * as effective from "./effective";
 import type { Told } from "./history";
-import type { Kept, Restored } from "./kept";
+import type { OutboxStore, RestoredOutbox } from "./kept";
 import type * as loop from "./loop";
 import type * as outbox from "./outbox";
 import type * as paths from "./paths";
@@ -65,8 +65,8 @@ export type Options = {
    * ran. Say nothing and the outbox lives and dies with the page, which loses
    * work and is the default only because a consumer must choose its storage.
    */
-  kept?: Kept;
-  restored?: Restored;
+  kept?: OutboxStore;
+  restored?: RestoredOutbox;
   /**
    * Queued work that can never be sent, because the bytes it named are gone.
    *

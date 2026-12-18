@@ -86,7 +86,7 @@ export const forgetAll = (): void => {
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { listening, prompting } from "./unsaved.harness";
+import type { holdAndRelease, firePrompt } from "./unsaved.harness";
 
 declare namespace hold {
   /**
@@ -96,7 +96,7 @@ declare namespace hold {
    * clean must not take it away from the first; nothing dirty, and it is gone.
    */
   export type OnlyWhileAtRisk = Expect<
-    Invoke<typeof listening, []>,
+    Invoke<typeof holdAndRelease, []>,
     "=",
     [
       { step: "nothing held"; unsaved: false; listeners: 0 },
@@ -109,8 +109,8 @@ declare namespace hold {
 
   /** what the listener does: both eras of the API, since the browser chooses the words */
   export type Prompts = Expect<
-    Invoke<typeof prompting, []>,
+    Invoke<typeof firePrompt, []>,
     "=",
-    { prevented: true; returnValue: "" }
+    { defaultPrevented: true; returnValue: "" }
   >;
 }

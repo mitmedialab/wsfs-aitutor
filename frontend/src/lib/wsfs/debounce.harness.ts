@@ -6,12 +6,12 @@
 import { onTestFinished, vi } from "vitest";
 import { MappedDebouncer, type Config, type Options } from "./debounce";
 
-const faked = () => {
+const fakeTimers = () => {
   vi.useFakeTimers();
   onTestFinished(() => void vi.useRealTimers());
 };
 
-const made = (options?: Options) => {
+const makeDebouncer = (options?: Options) => {
   const debouncer = new MappedDebouncer<string>(options);
   onTestFinished(() => debouncer.dispose());
   return debouncer;
@@ -19,42 +19,42 @@ const made = (options?: Options) => {
 
 /** `count` enqueues of one key, `every` ms apart, then the clock run out. */
 export const burst = (every: number, count: number) => {
-  faked();
-  const debouncer = made({ idleMs: 100, maxWaitMs: 1_000 });
-  const fired: string[] = [];
-  const started = Date.now();
+  fakeTimers();
+  const debouncer = makeDebouncer({ idleMs: 100, maxWaitMs: 1_000 });
+  const firedCalls: string[] = [];
+  const startTime = Date.now();
   for (let n = 1; n <= count; n += 1) {
-    debouncer.enqueue("k", () => void fired.push(`call ${n} at ${Date.now() - started}`));
+    debouncer.enqueue("k", () => void firedCalls.push(`call ${n} at ${Date.now() - startTime}`));
     vi.advanceTimersByTime(every);
   }
   vi.runAllTimers();
-  return { fired, pending: debouncer.size };
+  return { firedCalls, pending: debouncer.size };
 };
 
 export const flushes = () => {
-  faked();
-  const debouncer = made({ idleMs: 100, maxWaitMs: 1_000 });
+  fakeTimers();
+  const debouncer = makeDebouncer({ idleMs: 100, maxWaitMs: 1_000 });
   const runs: string[] = [];
   debouncer.enqueue("a", () => void runs.push("a"));
   debouncer.enqueue("b", () => void runs.push("b"));
   const size = [debouncer.size];
   debouncer.flush("a");
   size.push(debouncer.size);
-  const flushed = [...runs];
-  const cleared = debouncer.clear("b");
+  const flushedRuns = [...runs];
+  const wasCleared = debouncer.clear("b");
   size.push(debouncer.size);
-  const clearedAgain = debouncer.clear("b");
+  const wasClearedAgain = debouncer.clear("b");
   vi.runAllTimers();
-  return { flushed, cleared, clearedAgain, size, afterTimers: runs };
+  return { flushedRuns, wasCleared, wasClearedAgain, size, afterTimers: runs };
 };
 
 export const reentrant = () => {
-  faked();
-  const debouncer = made({ idleMs: 100, maxWaitMs: 1_000 });
-  let requeued = false;
+  fakeTimers();
+  const debouncer = makeDebouncer({ idleMs: 100, maxWaitMs: 1_000 });
+  let isRequeued = false;
   debouncer.enqueue("k", () => debouncer.enqueue("k", () => {}));
   debouncer.flush("k");
-  requeued = debouncer.has("k");
+  isRequeued = debouncer.has("k");
   let runs = 0;
   debouncer.enqueue("t", () => {
     runs += 1;
@@ -66,23 +66,23 @@ export const reentrant = () => {
     /* the throw is the caller's */
   }
   vi.runAllTimers();
-  return { requeued, ranAfterThrow: runs };
+  return { isRequeued, runsAfterThrow: runs };
 };
 
 export const oneThrowsTheRestRun = async () => {
-  const debouncer = made();
+  const debouncer = makeDebouncer();
   const runs: string[] = [];
-  const surfaced: string[] = [];
-  const caught = (error: unknown) => void surfaced.push((error as Error).message);
-  process.on("uncaughtException", caught);
-  onTestFinished(() => void process.off("uncaughtException", caught));
+  const surfacedErrors: string[] = [];
+  const recordError = (error: unknown) => void surfacedErrors.push((error as Error).message);
+  process.on("uncaughtException", recordError);
+  onTestFinished(() => void process.off("uncaughtException", recordError));
   const real = globalThis.queueMicrotask;
   globalThis.queueMicrotask = (task) =>
     real(() => {
       try {
         task();
       } catch (error) {
-        caught(error);
+        recordError(error);
       }
     });
   onTestFinished(() => void (globalThis.queueMicrotask = real));
@@ -92,12 +92,12 @@ export const oneThrowsTheRestRun = async () => {
   });
   debouncer.enqueue("c", () => void runs.push("c"));
   debouncer.flushAll();
-  await new Promise((done) => setTimeout(done, 0));
-  return { ran: runs, surfaced };
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  return { runs, surfacedErrors };
 };
 
-export const hidden = (how: "pagehide" | "hidden" | "visible", flushWhenHidden: boolean) => {
-  const debouncer = made({ idleMs: 10_000, maxWaitMs: 20_000, flushWhenHidden });
+export const changeVisibility = (how: "pagehide" | "hidden" | "visible", flushWhenHidden: boolean) => {
+  const debouncer = makeDebouncer({ idleMs: 10_000, maxWaitMs: 20_000, flushWhenHidden });
   const runs: string[] = [];
   debouncer.enqueue("k", () => void runs.push("saved"));
   if (how === "pagehide") window.dispatchEvent(new Event("pagehide"));
@@ -109,27 +109,27 @@ export const hidden = (how: "pagehide" | "hidden" | "visible", flushWhenHidden: 
   return runs;
 };
 
-export const disposing = () => {
+export const disposeDebouncers = () => {
   const runs: string[] = [];
-  const dropping = made({ idleMs: 10_000, maxWaitMs: 20_000 });
-  dropping.enqueue("k", () => void runs.push("dropped"));
-  dropping.dispose();
-  const dropped = [...runs];
-  const flushing = made({ idleMs: 10_000, maxWaitMs: 20_000 });
-  flushing.enqueue("k", () => void runs.push("kept"));
-  flushing.dispose({ flush: true });
-  const flushed = [...runs];
+  const droppingDebouncer = makeDebouncer({ idleMs: 10_000, maxWaitMs: 20_000 });
+  droppingDebouncer.enqueue("k", () => void runs.push("dropped"));
+  droppingDebouncer.dispose();
+  const droppedRuns = [...runs];
+  const flushingDebouncer = makeDebouncer({ idleMs: 10_000, maxWaitMs: 20_000 });
+  flushingDebouncer.enqueue("k", () => void runs.push("kept"));
+  flushingDebouncer.dispose({ flush: true });
+  const flushedRuns = [...runs];
   window.dispatchEvent(new Event("pagehide"));
   let enqueue = "accepted";
   try {
-    dropping.enqueue("k", () => {});
+    droppingDebouncer.enqueue("k", () => {});
   } catch (error) {
     enqueue = (error as Error).message;
   }
-  return { dropped, flushed, afterPagehide: runs.slice(flushed.length), enqueue };
+  return { droppedRuns, flushedRuns, afterPagehide: runs.slice(flushedRuns.length), enqueue };
 };
 
-export const rejected = (config: Config) => {
+export const validate = (config: Config) => {
   try {
     MappedDebouncer.validateConfig(config);
     return "ok";
@@ -144,23 +144,23 @@ export const rejected = (config: Config) => {
  * from the first enqueue.
  */
 export const shorterMaxWaitMidBurst = () => {
-  faked();
-  const debouncer = made({ idleMs: 100, maxWaitMs: 1_000 });
-  const started = Date.now();
-  const fired: number[] = [];
-  const fire = () => void fired.push(Date.now() - started);
+  fakeTimers();
+  const debouncer = makeDebouncer({ idleMs: 100, maxWaitMs: 1_000 });
+  const startTime = Date.now();
+  const fireTimes: number[] = [];
+  const fire = () => void fireTimes.push(Date.now() - startTime);
   debouncer.enqueue("k", fire);
   for (let n = 0; n < 30; n += 1) {
     vi.advanceTimersByTime(50);
     debouncer.enqueue("k", fire, { maxWaitMs: 200 });
   }
   vi.runAllTimers();
-  return fired;
+  return fireTimes;
 };
 
 /** An `enqueue` override that is fine alone and not beside the debouncer's own. */
 export const overrideAgainstItsOwn = () => {
-  const debouncer = made({ idleMs: 5_000, maxWaitMs: 20_000 });
+  const debouncer = makeDebouncer({ idleMs: 5_000, maxWaitMs: 20_000 });
   try {
     debouncer.enqueue("k", () => {}, { maxWaitMs: 3_000 });
     return "accepted";

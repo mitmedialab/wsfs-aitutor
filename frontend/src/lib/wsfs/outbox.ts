@@ -23,7 +23,7 @@
  * business", and `writes.ts` puts them back on the way out.
  */
 import type { Digest, Store } from "./bytes";
-import { nowhere, type Kept } from "./kept";
+import { nowhere, type OutboxStore } from "./kept";
 import { applyDelta, deltaBetween, type Delta } from "./delta";
 import {
   isWrite,
@@ -34,7 +34,7 @@ import {
   type Write,
 } from "./contract";
 import { session } from "./identity";
-import { mintedAt } from "./minted";
+import { readMintTime } from "./minted";
 
 /**
  * A text write with its body elided while it waits. `null` is the marker, and
@@ -42,9 +42,9 @@ import { mintedAt } from "./minted";
  * escapes without being filled in is refused by the server rather than
  * silently blanking a file.
  */
-export type Elided = Omit<Write, "content"> & { content: Body | null };
+export type ElidedWrite = Omit<Write, "content"> & { content: Body | null };
 
-export type Held = Exclude<Submitted, Write> | Elided;
+export type HeldRequest = Exclude<Submitted, Write> | ElidedWrite;
 
 /**
  * What a chained write's stored bytes are a delta against.
@@ -70,7 +70,7 @@ export type Entry = {
    * one this client showed would be the one nobody else could see.
    */
   at: string;
-  request: Held;
+  request: HeldRequest;
   /** Set when the request's payload lives in the byte store. */
   content?: Digest;
   /** Set when those bytes are a delta rather than the payload itself. */
@@ -93,13 +93,13 @@ export type Queue = {
   size: () => number;
 };
 
-const stamped = (
-  request: Held,
+const stampEntry = (
+  request: HeldRequest,
   content?: Digest,
   basis?: Transaction,
 ): Entry => ({
   session,
-  at: (mintedAt(request.transaction) ?? new Date()).toISOString(),
+  at: (readMintTime(request.transaction) ?? new Date()).toISOString(),
   request,
   ...(content === undefined ? {} : { content }),
   ...(basis === undefined ? {} : { basis: { after: basis } }),
@@ -110,13 +110,13 @@ const stamped = (
  * its body is ALREADY a pointer -- a hash, a size and a mime type -- so there
  * is no bulk on the request to take off it.
  */
-const elided = (request: Submitted): Held =>
+const elide = (request: Submitted): HeldRequest =>
   isWrite(request) && request.content.type === "text"
     ? { ...request, content: null }
     : request;
 
-export const isElided = (request: Held): request is Elided =>
-  isWrite(request as Submitted) && (request as Elided).content === null;
+export const isElided = (request: HeldRequest): request is ElidedWrite =>
+  isWrite(request as Submitted) && (request as ElidedWrite).content === null;
 
 /**
  * `store` is told by the queue rather than by its callers.
@@ -126,7 +126,7 @@ export const isElided = (request: Held): request is Elided =>
  * was holding to the chained write behind it. A rule spread over six call
  * sites is one that gets five of them.
  */
-export const queue = (initialEntries: Entry[] = [], store: Kept = nowhere): Queue => {
+export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere): Queue => {
   const items = [...initialEntries];
 
   /**
@@ -134,15 +134,15 @@ export const queue = (initialEntries: Entry[] = [], store: Kept = nowhere): Queu
    * identical text hashes to one place -- and a chained write names its
    * predecessor's. Nothing is released while anything still points at it.
    */
-  const referenced = (digest: Digest) =>
+  const isReferenced = (digest: Digest) =>
     items.some(
       (item) => item.content === digest || item.basis?.content === digest,
     );
 
-  const freeing = (digests: (Digest | undefined)[]) => {
+  const findReleasable = (digests: (Digest | undefined)[]) => {
     const digestsToRelease: Digest[] = [];
     for (const digest of digests)
-      if (digest !== undefined && !referenced(digest) && !digestsToRelease.includes(digest))
+      if (digest !== undefined && !isReferenced(digest) && !digestsToRelease.includes(digest))
         digestsToRelease.push(digest);
     return digestsToRelease;
   };
@@ -158,9 +158,9 @@ export const queue = (initialEntries: Entry[] = [], store: Kept = nowhere): Queu
       ),
 
     capture: (request, content, basis) => {
-      const item = stamped(elided(request), content, basis);
+      const item = stampEntry(elide(request), content, basis);
       items.push(item);
-      store.moved({ written: [item] });
+      store.recordChange({ entries: [item] });
       return item;
     },
 
@@ -172,8 +172,8 @@ export const queue = (initialEntries: Entry[] = [], store: Kept = nowhere): Queu
       const stale = [item.content, item.basis?.content];
       item.content = content;
       delete item.basis;
-      store.moved({ written: [item] });
-      return freeing(stale);
+      store.recordChange({ entries: [item] });
+      return findReleasable(stale);
     },
 
     evict: (transactions) => {
@@ -213,8 +213,8 @@ export const queue = (initialEntries: Entry[] = [], store: Kept = nowhere): Queu
        * amend those could be killed between the two, and what came back would
        * be a delta against a predecessor that is gone.
        */
-      if (evictions.length > 0) store.moved({ written: amendments, gone: evictions });
-      return freeing(stale);
+      if (evictions.length > 0) store.recordChange({ entries: amendments, removals: evictions });
+      return findReleasable(stale);
     },
   };
 };
@@ -295,7 +295,7 @@ export const textOf = async (
 };
 
 /** The edit script from one queued text to the next, ready to be stored. */
-export const chained = (before: string, after: string): string =>
+export const encodeDelta = (before: string, after: string): string =>
   JSON.stringify(deltaBetween(before, after));
 
 /**
@@ -309,7 +309,7 @@ export const chained = (before: string, after: string): string =>
 export type Unreadable = { transaction: Transaction; why: string };
 
 
-export type Presented = { presented: Submitted[]; unreadable: Unreadable[] };
+export type Presentation = { requests: Submitted[]; unreadable: Unreadable[] };
 
 /**
  * What Initialize is given: the requests themselves, in the order they were
@@ -329,11 +329,11 @@ export type Presented = { presented: Submitted[]; unreadable: Unreadable[] };
  * being sent -- turning a single lost write into a queue that never drains
  * again. What cannot be read is named and left for the caller to evict.
  */
-export const presenting = async (
+export const presentQueue = async (
   items: Entry[],
   queue: Queue,
   bytes: Store,
-): Promise<Presented> => {
+): Promise<Presentation> => {
   const writeIds = new Set<Id>();
   const submissions: Submitted[] = [];
   const unreadable: Unreadable[] = [];
@@ -361,7 +361,7 @@ export const presenting = async (
         await bytes.forget(queue.promote(item.request.transaction, whole));
       }
       submissions.push({
-        ...(item.request as Elided),
+        ...(item.request as ElidedWrite),
         content: { type: "text", content: text },
       });
     } catch (reason) {
@@ -379,7 +379,7 @@ export const presenting = async (
       });
     }
   }
-  return { presented: submissions, unreadable };
+  return { requests: submissions, unreadable };
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────
@@ -388,14 +388,14 @@ export const presenting = async (
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
-  captured,
+  captureWrites,
   chainOf,
   deltaLeavingUnpromoted,
-  evicting,
-  lostBytes,
-  presented,
-  presentedDeltaHead,
-  promoting,
+  evictFromChains,
+  loseBytes,
+  replayQueue,
+  presentDeltaHead,
+  promoteDelta,
   textOfChain,
 } from "./outbox.harness";
 
@@ -407,13 +407,13 @@ declare namespace queue {
    * durable copy is told.
    */
   export type Capture = Expect<
-    Invoke<typeof captured, []>,
+    Invoke<typeof captureWrites, []>,
     "=",
     {
       text: { content: null; digest: "D-1"; at: "2026-08-19T10:00:00.000Z" };
       binary: { content: "image/png" };
       basis: { after: "TX-A" };
-      told: ["01a01976-a100-7000-8000-000000000001", "TX-B", "TX-C"];
+      recordedTransactions: ["01a01976-a100-7000-8000-000000000001", "TX-B", "TX-C"];
     }
   >;
 
@@ -428,21 +428,21 @@ declare namespace queue {
    * can no longer name. Nothing still pointed at is released.
    */
   export type Evict = Expect<
-    Invoke<typeof evicting, []>,
+    Invoke<typeof evictFromChains, []>,
     "=",
     {
-      released: ["D-SOLO"];
-      handedOver: "D-HEAD";
-      told: { written: ["TX-TAIL"]; gone: ["TX-HEAD", "TX-SOLO"] };
-      left: ["TX-TAIL", "TX-SHARES"];
+      releasedDigests: ["D-SOLO"];
+      handedOverDigest: "D-HEAD";
+      change: { entries: ["TX-TAIL"]; removals: ["TX-HEAD", "TX-SOLO"] };
+      remaining: ["TX-TAIL", "TX-SHARES"];
     }
   >;
 
   /** promoting a delta to whole text drops its basis, and frees what nothing else names */
   export type Promote = Expect<
-    Invoke<typeof promoting, []>,
+    Invoke<typeof promoteDelta, []>,
     "=",
-    { released: ["D-DELTA"]; content: "D-WHOLE"; basis: undefined }
+    { releasedDigests: ["D-DELTA"]; content: "D-WHOLE"; basis: undefined }
   >;
 }
 
@@ -463,15 +463,15 @@ declare namespace textOf {
    * answer next time, bytes that are gone never will -- so the write is given
    * up and said out loud rather than retried, stopping the queue behind it.
    */
-  export type Lost = Expect<
-    Invoke<typeof lostBytes, [which: "own"]>,
+  export type Loss = Expect<
+    Invoke<typeof loseBytes, [which: "own"]>,
     "=",
     { name: "LostBytes"; transaction: "TX-1"; message: "Queued write TX-1 has lost its bytes" }
   >;
 
   /** a delta whose basis can no longer be read says which write it was waiting on */
   export type LostBasis = Expect<
-    Invoke<typeof lostBytes, [which: "basis"]>,
+    Invoke<typeof loseBytes, [which: "basis"]>,
     "=",
     {
       name: "LostBytes";
@@ -488,19 +488,19 @@ declare namespace textOf {
   export type DeltaLeavingUnpromoted = Expect<
     Invoke<typeof deltaLeavingUnpromoted, []>,
     "=",
-    { handed: undefined; third: "LostBytes"; mismatched: "LostBytes" }
+    { handedDigest: undefined; third: "LostBytes"; mismatchedBasis: "LostBytes" }
   >;
 }
 
-declare namespace chained {
+declare namespace encodeDelta {
   export type Json = Expect<
-    Invoke<typeof chained, [before: "ab", after: "abc"]>,
+    Invoke<typeof encodeDelta, [before: "ab", after: "abc"]>,
     "=",
     '[{"retain":2},{"insert":"c"}]'
   >;
 }
 
-declare namespace presenting {
+declare namespace presentQueue {
   /**
    * What Initialize is given: only the FIRST write per entry (the rest are
    * chained behind it and go out through the pump, one answer at a time),
@@ -512,10 +512,10 @@ declare namespace presenting {
    * sent.
    */
   export type Replay = Expect<
-    Invoke<typeof presented, []>,
+    Invoke<typeof replayQueue, []>,
     "=",
     {
-      presented: [
+      requests: [
         { op: "create"; transaction: "C-1"; content: undefined },
         { op: "write"; transaction: "W-1"; content: "whole text" },
         { op: "write"; transaction: "B-1"; content: "binary" },
@@ -530,8 +530,8 @@ declare namespace presenting {
    * garbage, sent and stored as a version
    */
   export type DeltaHead = Expect<
-    Invoke<typeof presentedDeltaHead, []>,
+    Invoke<typeof presentDeltaHead, []>,
     "=",
-    { presented: ["T-2"]; third: "one\ntwo\nthree\n" }
+    { requests: ["T-2"]; third: "one\ntwo\nthree\n" }
   >;
 }
