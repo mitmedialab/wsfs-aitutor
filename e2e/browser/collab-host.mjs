@@ -244,7 +244,7 @@ const jsonText = async (page) => {
     await lines.evaluate((element) =>
       [...element.querySelectorAll(":scope > .view-line")]
         .sort((x, y) => parseFloat(x.style.top) - parseFloat(y.style.top))
-        .map((line) => line.innerText)
+        .map((line) => line.textContent) // not innerText: see agent.mjs's editorText
         .join("\n"),
     )
   ).replace(/ /g, " ");

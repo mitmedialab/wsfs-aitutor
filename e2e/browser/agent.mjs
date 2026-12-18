@@ -200,6 +200,10 @@ export const openFile = async (page, name) => {
  * keeps a line's element and moves it, by its `top`, rather than moving the
  * element -- after enough edits the page order is not the line order, and
  * reading `innerText` straight off reports a file whose lines are shuffled.
+ *
+ * And a line's `textContent`, not its `innerText`: another person's caret is
+ * drawn inside the line as an absolutely positioned span, which `innerText`
+ * counts as a block and reports as a line break where their caret is.
  */
 export const editorText = async (page) =>
   (
@@ -209,7 +213,7 @@ export const editorText = async (page) =>
         all.map((lines) =>
           [...lines.querySelectorAll(":scope > .view-line")]
             .sort((x, y) => parseFloat(x.style.top) - parseFloat(y.style.top))
-            .map((line) => line.innerText)
+            .map((line) => line.textContent)
             .join("\n"),
         ),
       )
