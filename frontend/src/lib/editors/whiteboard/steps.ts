@@ -231,9 +231,9 @@ export const verdicts = (steps: Step[]): (Verdict | undefined)[] => {
 
 /** The steps as a reader -- the tutor -- wants them: each line, its reason, and the checker's verdict. */
 export const describeSteps = (steps: Step[]) => {
-  const checked = verdicts(steps);
+  const stepVerdicts = verdicts(steps);
   return steps.map((one, n) => {
-    const verdict = checked[n];
+    const verdict = stepVerdicts[n];
     const check = verdict === undefined || verdict.mark === "given" ? undefined : `${MARK[verdict.mark]}${verdict.note ? ` ${verdict.note}` : ""}`;
     return { id: one.id, latex: one.text, ...(one.why ? { why: one.why } : {}), ...(check ? { check } : {}) };
   });
