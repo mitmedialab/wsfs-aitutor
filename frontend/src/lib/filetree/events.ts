@@ -16,37 +16,37 @@ export type Unsubscribe = () => void;
 /**
  * What the tree says, by name, with each event's arguments. Subscribe with
  * `Tree.Model`'s `subscribe`. A draft (see its `draft`) is not announced until
- * it is named: then it arrives as `added` under its final path.
+ * it is named: then it arrives as `add` under its final path.
  */
 export type Events = {
   /** A file or folder appeared. */
-  added: [event: FileTreeAddEvent];
+  add: [event: FileTreeAddEvent];
   /** A file or folder went. */
-  removed: [event: FileTreeRemoveEvent];
+  remove: [event: FileTreeRemoveEvent];
   /** A file or folder moved, by a rename or a drop. */
-  moved: [event: FileTreeMoveEvent];
+  move: [event: FileTreeMoveEvent];
   /** The whole tree was replaced. */
   reset: [event: FileTreeResetEvent];
   /** Several changes landed together. */
-  batched: [event: FileTreeBatchEvent];
+  batch: [event: FileTreeBatchEvent];
   /**
    * Any of the five above, said just before the specific one. A named draft's
-   * `added` comes without it.
+   * `add` comes without it.
    */
-  mutated: [event: FileTreeMutationEvent];
-  "selection changed": [paths: readonly string[]];
+  mutation: [event: FileTreeMutationEvent];
+  "selection change": [paths: readonly string[]];
   /** The focused row changed; `null` when nothing is focused. */
-  "focus changed": [path: string | null];
+  "focus change": [path: string | null];
   /** The search box changed; `null` when it was closed. */
-  "search changed": [value: string | null];
+  "search change": [value: string | null];
   /** Someone finished renaming a row in place. */
-  renamed: [event: FileTreeRenameEvent];
+  rename: [event: FileTreeRenameEvent];
   /** A rename was refused, with the reason to show. A blank name says "Name cannot be empty." */
-  "rename refused": [error: string];
+  "rename refusal": [error: string];
   /** Someone dropped rows somewhere they were allowed to go. */
-  dropped: [event: FileTreeDropResult];
+  drop: [event: FileTreeDropResult];
   /** A drop was refused, with the reason and where it was aimed. */
-  "drop refused": [error: string, context: FileTreeDropContext];
+  "drop refusal": [error: string, context: FileTreeDropContext];
 };
 
 /** A handler for any of the {@link Events}, by name. Leave out the ones you don't need. */
@@ -92,22 +92,22 @@ export class Emitter {
   }
 }
 
-/** Says a tree mutation twice: as `mutated`, then by the name for its operation. */
+/** Says a tree mutation twice: as `mutation`, then by the name for its operation. */
 export const announceMutation = (
   emitter: Emitter,
   event: FileTreeMutationEvent,
 ): void => {
-  emitter.emit("mutated", event);
+  emitter.emit("mutation", event);
   switch (event.operation) {
     case "add":
-      return emitter.emit("added", event);
+      return emitter.emit("add", event);
     case "remove":
-      return emitter.emit("removed", event);
+      return emitter.emit("remove", event);
     case "move":
-      return emitter.emit("moved", event);
+      return emitter.emit("move", event);
     case "reset":
       return emitter.emit("reset", event);
     case "batch":
-      return emitter.emit("batched", event);
+      return emitter.emit("batch", event);
   }
 };

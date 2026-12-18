@@ -1,6 +1,6 @@
 import type { ContextMenuItem } from "@pierre/trees";
 import type { Model } from "./model.svelte";
-import { holding } from "./naming";
+import { findTargetFolder } from "./naming";
 
 /**
  * What a file explorer's menu does to the tree, given the item it was opened
@@ -10,7 +10,7 @@ import { holding } from "./naming";
  */
 export const entries = {
   add(model: Model, item: ContextMenuItem, kind: "file" | "folder") {
-    model.draft(holding(item), kind);
+    model.draft(findTargetFolder(item), kind);
   },
 
   rename(model: Model, item: ContextMenuItem) {

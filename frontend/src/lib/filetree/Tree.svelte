@@ -33,7 +33,7 @@
 </script>
 
 <script lang="ts">
-  import { composedWithSlots, type ContextMenuTrigger } from "./composition";
+  import { composeWithSlots, type ContextMenuTrigger } from "./composition";
   import { asStyle, partition } from "./variables";
 
   let { model, header, contextMenu, style, ...rest }: Props = $props();
@@ -48,11 +48,11 @@
   const baseline = $derived(model.tree.getComposition());
 
   const composition = $derived(
-    composedWithSlots(baseline, {
+    composeWithSlots(baseline, {
       header: header !== undefined,
       contextMenu: contextMenu && {
-        opened: (opened) => (trigger = opened),
-        closed: () => (trigger = undefined),
+        onOpen: (openTrigger) => (trigger = openTrigger),
+        onClose: () => (trigger = undefined),
       },
     }),
   );

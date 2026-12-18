@@ -286,7 +286,7 @@ export const syncingTree = ({
   const undo = (put: () => void) => applyWorkspaceChanges.wrap(put);
 
   /**
-   * A file named here opens once it is real. Nothing else does: `added` also
+   * A file named here opens once it is real. Nothing else does: `add` also
    * arrives for the first snapshot and for everybody else's work, and opening
    * on that would fling every file in the workspace onto the screen.
    */
@@ -307,17 +307,17 @@ export const syncingTree = ({
         openWhatWasNamed();
       }),
       tree.subscribe({
-        added: ({ path }) =>
+        add: ({ path }) =>
           applyWorkspaceChanges.guard(() =>
             readonly ? undo(() => tree.remove(path)) : add(path),
           ),
-        moved: ({ from, to }) =>
+        move: ({ from, to }) =>
           applyWorkspaceChanges.guard(() =>
             readonly || renames(from, to)
               ? undo(() => tree.move(to, from))
               : move(from, to),
           ),
-        renamed: ({ sourcePath, destinationPath }) =>
+        rename: ({ sourcePath, destinationPath }) =>
           applyWorkspaceChanges.guard(() =>
             // `renames` as well as `readonly`, and for the same reason the
             // menu drops Rename: taking the item out of the menu does not
@@ -327,7 +327,7 @@ export const syncingTree = ({
               ? undo(() => tree.move(destinationPath, sourcePath))
               : move(sourcePath, destinationPath),
           ),
-        removed: ({ path }) =>
+        remove: ({ path }) =>
           applyWorkspaceChanges.guard(() =>
             readonly
               ? applyWorkspaceChanges.wrap(() =>
@@ -335,13 +335,13 @@ export const syncingTree = ({
                 )
               : remove(path),
           ),
-        "selection changed": ([path]) => {
+        "selection change": ([path]) => {
           if (model.selecting) return;
           if (path === undefined || Tree.isDirectory(tree.item(path))) return;
           const entry = mapping.of(path);
           if (entry !== undefined) model.fire("open", { id: entry, path });
         },
-        "rename refused": (reason) => console.error(reason),
+        "rename refusal": (reason) => console.error(reason),
       }),
     ];
 

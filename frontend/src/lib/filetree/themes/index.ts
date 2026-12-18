@@ -23,18 +23,18 @@ export type Descriptor = {
 /** Words the slug spells one way and a reader expects another. */
 const spelling: Record<string, string> = { github: "GitHub", "84": "'84" };
 
-const titled = (word: string) =>
+const capitalize = (word: string) =>
   spelling[word] ?? word.charAt(0).toUpperCase() + word.slice(1);
 
 /** `pierre-dark-soft` → `Pierre Dark Soft`, for a picker that has to say it. */
 const displayName = (name: string) =>
   name
     .split("-")
-    .map(titled)
+    .map(capitalize)
     .join(" ")
     .replace("Protanopia Deuteranopia", "Protanopia & Deuteranopia");
 
-const describing = (collection: Collection, source: Loaders) =>
+const describeCollection = (collection: Collection, source: Loaders) =>
   Object.entries(source).flatMap(([scheme, loaders]) =>
     Object.entries(loaders as Record<string, Load>).map(([name, load]) => ({
       descriptor: {
@@ -49,8 +49,8 @@ const describing = (collection: Collection, source: Loaders) =>
 
 const catalog = new Map(
   [
-    ...describing("pierre", pierre),
-    ...describing("shiki", shiki),
+    ...describeCollection("pierre", pierre),
+    ...describeCollection("shiki", shiki),
   ].map((entry) => [entry.descriptor.name, entry]),
 );
 
@@ -65,10 +65,10 @@ const matches = (descriptor: Descriptor, filter: Partial<Descriptor>) =>
   (filter.collection === undefined ||
     descriptor.collection === filter.collection);
 
-const unwrap = (loaded: TreeThemeInput | { default: TreeThemeInput }) =>
-  "default" in loaded ? loaded.default : loaded;
+const unwrap = (module: TreeThemeInput | { default: TreeThemeInput }) =>
+  "default" in module ? module.default : module;
 
-const loaded = new Map<Name, TreeThemeInput>();
+const loadedThemes = new Map<Name, TreeThemeInput>();
 
 /**
  * The catalog behind https://trees.software/#theming — every Pierre and Shiki
@@ -90,10 +90,10 @@ export const themes = {
 
   /** The theme itself, fetched once and remembered. */
   async load(name: Name): Promise<TreeThemeInput> {
-    const already = loaded.get(name);
+    const already = loadedThemes.get(name);
     if (already) return already;
     const theme = unwrap(await entry(name).load());
-    loaded.set(name, theme);
+    loadedThemes.set(name, theme);
     return theme;
   },
 

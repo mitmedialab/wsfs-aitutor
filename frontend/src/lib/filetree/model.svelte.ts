@@ -25,7 +25,7 @@ import {
 } from "./events";
 import { rootDropsIn, type Subject } from "./dropping";
 import { draftPath } from "./naming";
-import { announcing, dropsOnRoot, type Options } from "./options";
+import { announceEvents, dropsOnRoot, type Options } from "./options";
 import { Snapshot } from "./snapshot.svelte";
 
 export type Path = string;
@@ -41,7 +41,7 @@ export type Path = string;
 type Draft = {
   path: Path;
   /** Why it will never become an entry, once that is known. */
-  refused?: string;
+  refusal?: string;
   /** Escape, rather than a name that could not be used: nothing to report. */
   abandoned?: boolean;
 };
@@ -62,8 +62,8 @@ const renameInputIn = (root: ParentNode): HTMLInputElement | null => {
   if (here) return here;
 
   for (const element of root.querySelectorAll("*")) {
-    const nested = element.shadowRoot && renameInputIn(element.shadowRoot);
-    if (nested) return nested;
+    const nestedInput = element.shadowRoot && renameInputIn(element.shadowRoot);
+    if (nestedInput) return nestedInput;
   }
   return null;
 };
@@ -292,16 +292,16 @@ export class Model {
   readonly #dropOnRoot: boolean;
 
   #draft: Draft | undefined;
-  #held: (() => void) | undefined;
+  #heldReset: (() => void) | undefined;
   #container: HTMLElement | undefined;
 
   constructor(options: Options) {
-    const prepared = announcing(options, { emit: this.#outward });
+    const announcedOptions = announceEvents(options, { emit: this.#outward });
     // Kept as the tree took it, callbacks and all, so a drop this wrapper
     // completes itself is announced exactly like one the tree completes.
-    this.#dragAndDrop = prepared.dragAndDrop;
+    this.#dragAndDrop = announcedOptions.dragAndDrop;
     this.#dropOnRoot = dropsOnRoot(options);
-    this.tree = new FileTree(prepared);
+    this.tree = new FileTree(announcedOptions);
     this.focus = new Focus(this.tree, this.#snapshot);
     this.selection = new Selection(this.tree, this.#snapshot);
     this.search = new Search(this.tree, this.#snapshot);
@@ -316,7 +316,7 @@ export class Model {
   }
 
   /** Whether a new entry is waiting to be named. */
-  get drafting(): boolean {
+  get isDrafting(): boolean {
     return this.#draft !== undefined;
   }
 
@@ -324,8 +324,8 @@ export class Model {
    * Adds an entry with no name yet, inside `within`, and puts the cursor in
    * it.
    *
-   * What is announced is only ever the outcome: `added`, once, carrying the
-   * name the user typed -- or `rename refused`, carrying why the name could
+   * What is announced is only ever the outcome: `add`, once, carrying the
+   * name the user typed -- or `rename refusal`, carrying why the name could
    * not be used, with the row already gone. Escape says neither, because
    * nothing happened.
    */
@@ -374,7 +374,7 @@ export class Model {
     // A reset rebuilds the tree around a path set a draft is not in, and the
     // rename in flight goes with it. Whatever arrives mid-draft waits for the
     // draft to end -- only the newest matters, because each is a whole shape.
-    if (this.#draft !== undefined) this.#held = apply;
+    if (this.#draft !== undefined) this.#heldReset = apply;
     else apply();
   }
 
@@ -397,13 +397,13 @@ export class Model {
     // Escape and a name the tree will not take both end a draft by removing
     // the row, and the removal alone cannot tell them apart. Only one of them
     // is worth reporting, so the key that caused it is what says which.
-    const escaped = (event: KeyboardEvent) => {
+    const noteEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape" && this.#draft) this.#draft.abandoned = true;
     };
-    container.addEventListener("keydown", escaped, true);
+    container.addEventListener("keydown", noteEscape, true);
     return () => {
       stopRootDrops?.();
-      container.removeEventListener("keydown", escaped, true);
+      container.removeEventListener("keydown", noteEscape, true);
       this.#container = undefined;
       this.tree.unmount();
     };
@@ -436,10 +436,10 @@ export class Model {
   readonly #subject: Subject = {
     // The tree settles the selection on the row being dragged before this is
     // read, so the selection IS what the drag carries.
-    dragging: () => this.tree.getSelectedPaths(),
+    getDraggedPaths: () => this.tree.getSelectedPaths(),
     // A bare name matches an entry of either kind, which is what a collision
     // is: `lib/` cannot land where a file called `lib` already is.
-    taken: (name) => this.item(name) !== null,
+    isTaken: (name) => this.item(name) !== null,
     move: (from, to) => this.move(from, to),
     batch: (operations) => this.batch(operations),
   };
@@ -458,9 +458,9 @@ export class Model {
   ): void => {
     const draft = this.#draft;
     if (draft !== undefined) {
-      if (name === "renamed") return;
-      if (name === "rename refused") {
-        draft.refused = args[0] as string;
+      if (name === "rename") return;
+      if (name === "rename refusal") {
+        draft.refusal = args[0] as string;
         // The tree leaves the refused row where it is, still called by its
         // placeholder. Nothing should be left holding that.
         queueMicrotask(() => this.remove(draft.path, { recursive: true }));
@@ -471,7 +471,7 @@ export class Model {
 
   /**
    * The tree's own mutations, with a draft's translated: it appears as
-   * nothing, and it lands as an `added` under the name it ended up with.
+   * nothing, and it lands as an `add` under the name it ended up with.
    */
   #announce(event: FileTreeMutationEvent): void {
     const draft = this.#draft;
@@ -482,7 +482,7 @@ export class Model {
     if (event.operation === "move" && event.from === draft.path) {
       this.#draft = undefined;
       const { operation: _operation, from: _from, to, ...rest } = event;
-      this.#events.emit("added", { ...rest, operation: "add", path: to });
+      this.#events.emit("add", { ...rest, operation: "add", path: to });
       return this.#resume();
     }
 
@@ -490,8 +490,8 @@ export class Model {
       this.#draft = undefined;
       // A blank name is refused by the tree before it reaches the rule that
       // would say so, so this is where that reason comes from.
-      if (draft.abandoned !== true && draft.refused === undefined)
-        this.#events.emit("rename refused", "Name cannot be empty.");
+      if (draft.abandoned !== true && draft.refusal === undefined)
+        this.#events.emit("rename refusal", "Name cannot be empty.");
       return this.#resume();
     }
 
@@ -500,15 +500,15 @@ export class Model {
 
   /** Applies whatever shape arrived while the draft was being named. */
   #resume(): void {
-    const held = this.#held;
-    this.#held = undefined;
-    held?.();
+    const heldReset = this.#heldReset;
+    this.#heldReset = undefined;
+    heldReset?.();
   }
 
   #absorbChange(): void {
     const focusedBefore = this.#snapshot.focusedPath;
     this.#snapshot.refresh(this.tree);
     if (this.#snapshot.focusedPath !== focusedBefore)
-      this.#events.emit("focus changed", this.#snapshot.focusedPath);
+      this.#events.emit("focus change", this.#snapshot.focusedPath);
   }
 }

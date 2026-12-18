@@ -47,7 +47,7 @@ const configWhenEnabled = <Config extends object>(
   return toggle;
 };
 
-const announcingRenames = (
+const announceRenames = (
   renaming: Options["renaming"],
   emitter: Announce,
 ): FileTreeRenamingConfig | undefined => {
@@ -56,17 +56,17 @@ const announcingRenames = (
   return {
     ...config,
     onRename: relay(
-      (event) => emitter.emit("renamed", event),
+      (event) => emitter.emit("rename", event),
       config.onRename,
     ),
     onError: relay(
-      (error) => emitter.emit("rename refused", error),
+      (error) => emitter.emit("rename refusal", error),
       config.onError,
     ),
   };
 };
 
-const announcingDrops = (
+const announceDrops = (
   dragAndDrop: Options["dragAndDrop"],
   emitter: Announce,
 ): FileTreeDragAndDropConfig | undefined => {
@@ -75,11 +75,11 @@ const announcingDrops = (
   return {
     ...config,
     onDropComplete: relay(
-      (event) => emitter.emit("dropped", event),
+      (event) => emitter.emit("drop", event),
       config.onDropComplete,
     ),
     onDropError: relay(
-      (error, context) => emitter.emit("drop refused", error, context),
+      (error, context) => emitter.emit("drop refusal", error, context),
       config.onDropError,
     ),
   };
@@ -92,23 +92,23 @@ const announcingDrops = (
  * `dragAndDrop` comes back as the config it resolved to rather than the
  * shorthand it may have arrived as, because the model holds on to it.
  */
-export type Announced = FileTreeOptions & {
+export type AnnouncedOptions = FileTreeOptions & {
   dragAndDrop?: FileTreeDragAndDropConfig;
 };
 
-export const announcing = (
+export const announceEvents = (
   { dropOnRoot: _dropOnRoot, ...options }: Options,
   emitter: Announce,
-): Announced => ({
+): AnnouncedOptions => ({
   ...options,
   onSelectionChange: relay(
-    (paths) => emitter.emit("selection changed", paths),
+    (paths) => emitter.emit("selection change", paths),
     options.onSelectionChange,
   ),
   onSearchChange: relay(
-    (value) => emitter.emit("search changed", value),
+    (value) => emitter.emit("search change", value),
     options.onSearchChange,
   ),
-  renaming: announcingRenames(options.renaming, emitter),
-  dragAndDrop: announcingDrops(options.dragAndDrop, emitter),
+  renaming: announceRenames(options.renaming, emitter),
+  dragAndDrop: announceDrops(options.dragAndDrop, emitter),
 });

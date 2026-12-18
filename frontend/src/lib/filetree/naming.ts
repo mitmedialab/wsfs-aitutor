@@ -14,20 +14,20 @@ export const placeholder = { file: "untitled", folder: "untitled/" } as const;
 
 /** The folder `path` is in, with its trailing `/`; `""` at the root. */
 export const parentOf = (path: Path): Path => {
-  const trimmed = path.endsWith("/") ? path.slice(0, -1) : path;
-  const lastSlash = trimmed.lastIndexOf("/");
-  return lastSlash < 0 ? "" : trimmed.slice(0, lastSlash + 1);
+  const withoutSlash = path.endsWith("/") ? path.slice(0, -1) : path;
+  const lastSlash = withoutSlash.lastIndexOf("/");
+  return lastSlash < 0 ? "" : withoutSlash.slice(0, lastSlash + 1);
 };
 
 /** Where a new entry lands: inside a directory, and beside a file. */
-export const holding = (item: { kind: "directory" | "file"; path: Path }): Path =>
+export const findTargetFolder = (item: { kind: "directory" | "file"; path: Path }): Path =>
   item.kind === "directory" ? item.path : parentOf(item.path);
 
 /** Both spellings of a path collide, so a directory can never shadow a file. */
-const taken = (has: (path: Path) => boolean, path: Path): boolean =>
+const isTaken = (has: (path: Path) => boolean, path: Path): boolean =>
   has(path) || has(path.endsWith("/") ? path.slice(0, -1) : `${path}/`);
 
-const numbered = (path: Path, suffix: number): Path => {
+const addNumber = (path: Path, suffix: number): Path => {
   if (path.endsWith("/")) return `${path.slice(0, -1)}-${suffix}/`;
   const dot = path.lastIndexOf(".");
   return dot > path.lastIndexOf("/")
@@ -42,7 +42,7 @@ const numbered = (path: Path, suffix: number): Path => {
 export const vacant = (has: (path: Path) => boolean, path: Path): Path => {
   let suffix = 0;
   let candidate = path;
-  while (taken(has, candidate)) candidate = numbered(path, ++suffix);
+  while (isTaken(has, candidate)) candidate = addNumber(path, ++suffix);
   return candidate;
 };
 
@@ -82,7 +82,7 @@ declare namespace vacant {
    * The number goes before a file's extension -- but not before a dot in the
    * name of the folder it is in -- and inside a folder's trailing `/`.
    */
-  export type Numbered = Table<
+  export type NumberPlacement = Table<
     typeof vacantAmong,
     [
       [args: [paths: [], path: "main.py"], expected: "main.py"],
