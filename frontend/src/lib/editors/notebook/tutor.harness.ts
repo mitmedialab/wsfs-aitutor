@@ -19,7 +19,7 @@ const two = () => {
       for (const book of books) book.flush();
     }
   };
-  return { docs, books, handle, hear, done: () => (handle.destroy(), books.forEach((book) => book.destroy())) };
+  return { docs, books, handle, hear, destroy: () => (handle.destroy(), books.forEach((book) => book.destroy())) };
 };
 
 const valid = (text: string) => {
@@ -33,25 +33,25 @@ const valid = (text: string) => {
 
 /** The tutor fixes a cell's code while the person types at its end: both kept, as Jupyter's lines. */
 export const fixWhileTyping = () => {
-  const { docs, books, handle, hear, done } = two();
+  const { docs, books, handle, hear, destroy } = two();
   const person = books[1];
   person.setSource("load", `${person.cells[1].source}\nprint(x)`);
-  const told = handle.edit([{ op: "set", path: "cells[1].source", value: "import math\nx = 2\nprint('loaded')" }]);
+  const outcome = handle.edit([{ op: "set", path: "cells[1].source", value: "import math\nx = 2\nprint('loaded')" }]);
   hear();
   const result = {
-    told,
+    outcome,
     source: person.cells[1].source,
     same: docs[0].getText("t").toString() === docs[1].getText("t").toString(),
     valid: valid(docs[1].getText("t").toString()),
   };
-  done();
+  destroy();
   return result;
 };
 
 /** A batch: a markdown cell added, a cell moved to the top, one removed, a kind changed, and its metadata set by path. */
 export const reshape = () => {
-  const { docs, books, handle, hear, done } = two();
-  const told = handle.edit([
+  const { docs, books, handle, hear, destroy } = two();
+  const outcome = handle.edit([
     { op: "insert", path: "cells", index: 1, value: { cell_type: "markdown", source: "## Loading" } },
     { op: "move", path: "cells", from: 3, to: 0 },
     { op: "remove", path: "cells[1]" },
@@ -61,22 +61,22 @@ export const reshape = () => {
   hear();
   const file = JSON.parse(docs[1].getText("t").toString());
   const result = {
-    ok: told.ok,
+    ok: outcome.ok,
     kinds: books[1].cells.map((cell) => cell.kind),
     sources: books[1].cells.map((cell) => cell.source.split("\n")[0]),
     tags: file.cells[1].metadata.tags,
     valid: valid(docs[1].getText("t").toString()),
   };
-  done();
+  destroy();
   return result;
 };
 
 /** What the tutor reads about a notebook: each cell, its kind and source, and what it printed. */
-export const described = () => {
-  const { handle, done } = two();
-  const said = handle.describe();
-  done();
-  return said;
+export const readDescription = () => {
+  const { handle, destroy } = two();
+  const description = handle.describe();
+  destroy();
+  return description;
 };
 
 /**
@@ -86,20 +86,20 @@ export const described = () => {
  * whatever is second now -- and the person's typing in it is kept.
  */
 export const editsWhatItRead = () => {
-  const { docs, books, handle, hear, done } = two();
-  const seen = docs[0].getText("t").toString();
+  const { docs, books, handle, hear, destroy } = two();
+  const snapshot = docs[0].getText("t").toString();
   const person = books[1];
   const id = person.cells[1].id;
   person.addCell(undefined, "markdown", "# Top");
   person.setSource(id, `${person.cells.find((cell) => cell.id === id)!.source}\nprint(x)`);
   hear();
-  const told = handle.edit([{ op: "set", path: "cells[1].source", value: "import math\nx = 2\nprint('loaded')" }], seen);
+  const outcome = handle.edit([{ op: "set", path: "cells[1].source", value: "import math\nx = 2\nprint('loaded')" }], snapshot);
   hear();
   const result = {
-    told,
+    outcome,
     sources: person.cells.map((cell) => cell.source),
     same: docs[0].getText("t").toString() === docs[1].getText("t").toString(),
   };
-  done();
+  destroy();
   return result;
 };

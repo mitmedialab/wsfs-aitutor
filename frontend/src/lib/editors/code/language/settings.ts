@@ -91,7 +91,7 @@ export class LanguageSettings {
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `settings.harness.ts`.
 import type { Table } from "../../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { answeredFor } from "./settings.harness";
+import type { answerFor } from "./settings.harness";
 
 declare namespace LanguageSettings {
   /**
@@ -101,7 +101,7 @@ declare namespace LanguageSettings {
    * setting. Any other section is answered with nothing.
    */
   export type EverySpelling = Table<
-    typeof answeredFor,
+    typeof answerFor,
     [
       [args: [section: "python"], expected: { mode: "strict"; extraPaths: ["/workspace/lib"]; typeshed: ["/typeshed"] }],
       [args: [section: "basedpyright"], expected: { mode: "strict"; extraPaths: ["/workspace/lib"]; typeshed: ["/typeshed"] }],

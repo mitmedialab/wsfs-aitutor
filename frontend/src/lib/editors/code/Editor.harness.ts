@@ -18,14 +18,14 @@ export { sleep } from "$lib/harness";
 /**
  * A file whose shared text is there before its editor is, as a file whose room
  * opened first is, and the editor's props: `onEditor` watches the person's
- * edits the way the workspace does (`UserEdits`). `happened` is the order the
+ * edits the way the workspace does (`UserEdits`). `events` is the order the
  * editor was watched and bound in; `edits` what the watching reported.
  */
-export const shared = (name: string, source = "print('hi')\n") => {
+export const createSharedFile = (name: string, source = "print('hi')\n") => {
   const doc = new Y.Doc();
   const text = doc.getText("content");
   text.insert(0, source);
-  const happened: ("watched" | "bound")[] = [];
+  const events: ("editor" | "binding")[] = [];
   const edits: UserEdit[] = [];
   const file = new EditableFile({
     name,
@@ -36,15 +36,15 @@ export const shared = (name: string, source = "print('hi')\n") => {
   return {
     file,
     text,
-    happened,
+    events,
     edits,
     onEditor: (editor: monaco.editor.IStandaloneCodeEditor) => {
-      happened.push("watched");
-      const watching = new UserEdits(editor, text);
-      watching.subscribe({ edited: (edit) => edits.push(edit) });
-      return watching;
+      events.push("editor");
+      const userEdits = new UserEdits(editor, text);
+      userEdits.subscribe({ edited: (edit) => edits.push(edit) });
+      return userEdits;
     },
-    onBinding: () => void happened.push("bound"),
+    onBinding: () => void events.push("binding"),
   };
 };
 
@@ -56,13 +56,13 @@ export const shared = (name: string, source = "print('hi')\n") => {
  * the first editor has brought the services up brings up the wrong ones.
  */
 export const editorIn = (host: HTMLElement, ms = 30_000) =>
-  new Promise<monaco.editor.ICodeEditor>((found, failed) => {
+  new Promise<monaco.editor.ICodeEditor>((resolve, reject) => {
     const until = Date.now() + ms;
     const look = () => {
       const shown = host.querySelector(".monaco-editor") !== null;
       const editor = shown ? monaco.editor.getEditors().find((one) => host.contains(one.getContainerDomNode())) : undefined;
-      if (editor) return found(editor);
-      if (Date.now() > until) return failed(new Error("no editor appeared"));
+      if (editor) return resolve(editor);
+      if (Date.now() > until) return reject(new Error("no editor appeared"));
       setTimeout(look, 1);
     };
     look();
@@ -85,7 +85,7 @@ export const until = async (ready: () => boolean, ms = 30_000) => {
  * models, as on two machines.
  */
 export const twoPeople = (source = "print('hello')\nprint('bye')\n") => {
-  const HEARD = "heard";
+  const RELAY = "relay";
   const people = (
     [
       [7, "Ada"],
@@ -101,17 +101,17 @@ export const twoPeople = (source = "print('hello')\nprint('bye')\n") => {
   });
   const [ada, ben] = people;
   ada.text.insert(0, source);
-  Y.applyUpdate(ben.doc, Y.encodeStateAsUpdate(ada.doc), HEARD);
+  Y.applyUpdate(ben.doc, Y.encodeStateAsUpdate(ada.doc), RELAY);
   for (const [one, other] of [
     [ada, ben],
     [ben, ada],
   ]) {
     one.doc.on("update", (update: Uint8Array, origin: unknown) => {
-      if (origin !== HEARD) Y.applyUpdate(other.doc, update, HEARD);
+      if (origin !== RELAY) Y.applyUpdate(other.doc, update, RELAY);
     });
     one.awareness.on("update", ({ added, updated, removed }: Record<string, number[]>, origin: unknown) => {
-      if (origin !== HEARD)
-        applyAwarenessUpdate(other.awareness, encodeAwarenessUpdate(one.awareness, [...added, ...updated, ...removed]), HEARD);
+      if (origin !== RELAY)
+        applyAwarenessUpdate(other.awareness, encodeAwarenessUpdate(one.awareness, [...added, ...updated, ...removed]), RELAY);
     });
   }
   for (const one of people) {

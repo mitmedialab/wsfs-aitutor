@@ -69,12 +69,12 @@ export const standingWords = (standing: Standing): string => {
  * version the file holds.
  */
 export const problemsAbout = (state: WatchedState): string | undefined => {
-  const looked = state.looked_at;
-  if (state.problems.length === 0 || looked === null || looked.version === state.current) return undefined;
-  const saved = [looked.saved_at && `at ${when(looked.saved_at)}`, looked.saved_by && `by ${looked.saved_by}`]
+  const checkedVersion = state.looked_at;
+  if (state.problems.length === 0 || checkedVersion === null || checkedVersion.version === state.current) return undefined;
+  const savedWords = [checkedVersion.saved_at && `at ${when(checkedVersion.saved_at)}`, checkedVersion.saved_by && `by ${checkedVersion.saved_by}`]
     .filter(Boolean)
     .join(" ");
-  return `What is marked is about the version saved${saved ? ` ${saved}` : " before"}, not the text as it is now.`;
+  return `What is marked is about the version saved${savedWords ? ` ${savedWords}` : " before"}, not the text as it is now.`;
 };
 
 /** Whether a problem keeps its version from taking effect; one that doesn't is a note. */
@@ -91,14 +91,14 @@ export const placeProblems = (
   find: (path: string) => HTMLElement | undefined,
   problems: readonly Problem[],
   { stale = false }: { stale?: boolean } = {},
-): { unplaced: Problem[]; undo: () => void } => {
-  const unplaced: Problem[] = [];
-  const added: HTMLElement[] = [];
-  const marked: HTMLElement[] = [];
+): { unplacedProblems: Problem[]; undo: () => void } => {
+  const unplacedProblems: Problem[] = [];
+  const addedMessages: HTMLElement[] = [];
+  const markedFields: HTMLElement[] = [];
   for (const problem of problems) {
     const field = problem.where === "" ? undefined : find(pathOf(problem.where));
     if (!field) {
-      unplaced.push(problem);
+      unplacedProblems.push(problem);
       continue;
     }
     const message = document.createElement("p");
@@ -108,16 +108,16 @@ export const placeProblems = (
     if (stale) message.dataset.stale = "";
     message.textContent = blocks(problem) ? problem.what : `Note: ${problem.what}`;
     field.append(message);
-    added.push(message);
+    addedMessages.push(message);
     // A field with a problem that blocks is marked as one, whatever notes it also has.
     if (field.dataset.problem !== "blocks") field.dataset.problem = blocks(problem) ? "blocks" : "note";
-    marked.push(field);
+    markedFields.push(field);
   }
   return {
-    unplaced,
+    unplacedProblems,
     undo: () => {
-      for (const message of added) message.remove();
-      for (const field of marked) delete field.dataset.problem;
+      for (const message of addedMessages) message.remove();
+      for (const field of markedFields) delete field.dataset.problem;
     },
   };
 };

@@ -40,9 +40,9 @@ import {
   cellJson,
   emptyNotebook,
   fieldEdits,
-  joined,
+  joinText,
   newId,
-  ranIn,
+  runMarkIn,
   render,
   sourceIn,
   sourceText,
@@ -50,12 +50,12 @@ import {
   type Cell,
   type Look,
   type Output,
-  type Ran,
+  type RunMark,
   type Reading,
 } from "./nbformat";
-import { restoreCells, settle, type Mending } from "./repairs";
+import { restoreCells, settle, type RepairContext } from "./repairs";
 
-export { emptyNotebook, linesAfter, linesOf, NOTEBOOK, type Cell, type Output, type Ran, type Reading } from "./nbformat";
+export { emptyNotebook, linesAfter, linesOf, NOTEBOOK, type Cell, type Output, type RunMark, type Reading } from "./nbformat";
 export { notebookJudge } from "./judge";
 export { cellSpans, sourceOf } from "./damage";
 
@@ -64,7 +64,7 @@ const end = (span: Span) => span.offset + span.length;
 /** How a {@link NotebookText} writes, and when it reads. */
 export type Options = {
   /** Called after every write, so the file gets stored. */
-  wrote?: () => void;
+  onWrite?: () => void;
   /** Write nothing, settle nothing: every change is ignored (`ReadOnly`). */
   readonly?: boolean;
   /** When to read what somebody else changed. Default: a microtask. */
@@ -86,7 +86,7 @@ export class NotebookText {
   readonly options: Options;
   /** This notebook's own writes. */
   readonly origin = { notebook: Math.random().toString(36).slice(2) };
-  readonly #settling = { settling: this.origin.notebook };
+  readonly #settlementOrigin = { settlement: this.origin.notebook };
 
   #look: Look | undefined;
   /** The text `#read` last read: read again, it would come to the same cells, and tell nobody. */
@@ -116,7 +116,7 @@ export class NotebookText {
       transaction.local &&
       (transaction.origin as { ytext?: unknown } | null)?.ytext === this.text
     )
-      this.options.wrote?.();
+      this.options.onWrite?.();
     this.#read();
     /**
      * Settled again after anybody's change but this notebook's own writes
@@ -124,7 +124,7 @@ export class NotebookText {
      * (a comma typed back in, then its duplicate taken out). Bounded, in
      * case two rounds ever undo each other.
      */
-    if (transaction.origin === this.#settling) {
+    if (transaction.origin === this.#settlementOrigin) {
       if (++this.#rounds <= 6) this.#schedule();
     } else if (transaction.origin !== this.origin) {
       this.#rounds = 0;
@@ -175,7 +175,7 @@ export class NotebookText {
   repair(): boolean {
     if (this.options.readonly || this.#destroyed) return false;
     this.#look = undefined;
-    const look = this.#seen();
+    const look = this.#getLook();
     if (look.status === "empty") return false;
     /*
      * A file that parses is not this method's -- unless its cells are no
@@ -185,7 +185,7 @@ export class NotebookText {
     if (look.projection.problems.length === 0 && look.cellsNode !== undefined) return false;
     const last = this.#lastClean.map((cell) => this.#lastCleanValues.get(cell.id)).filter((value) => value !== undefined);
     if (last.length === 0) return false;
-    return restoreCells(look, last, this.#mending());
+    return restoreCells(look, last, this.#createRepairContext());
   }
 
   constructor(text: Y.Text, options: Options = {}) {
@@ -194,7 +194,7 @@ export class NotebookText {
     text.observe(this.#observe);
     this.#moves = options.readonly
       ? undefined
-      : new Moves<string, { node: Node }>(text, { find: this.#find, carry: this.#carry }, { settling: () => this.#settling, wrote: options.wrote });
+      : new Moves<string, { node: Node }>(text, { find: this.#find, carry: this.#carry }, { settling: () => this.#settlementOrigin, wrote: options.onWrite });
     this.#read();
   }
 
@@ -234,7 +234,7 @@ export class NotebookText {
    * what others typed that the box had not shown yet.
    */
   setSource(id: string, newSource: string, previousSource?: string): boolean {
-    const look = this.#seen();
+    const look = this.#getLook();
     const node = this.#cellNode(look, id);
     if (node === undefined || this.#isHeld(node)) return false;
     const sourceNode = node.children.find(
@@ -265,7 +265,7 @@ export class NotebookText {
     kind: Cell["kind"] = "code",
     source = "",
   ): string | undefined {
-    const look = this.#seen();
+    const look = this.#getLook();
     const list = look.cellsNode;
     if (list === undefined || list.kind !== "array" || list.broken)
       return undefined;
@@ -313,7 +313,7 @@ export class NotebookText {
    * then take separate commas.
    */
   removeCell(id: string): boolean {
-    const look = this.#seen();
+    const look = this.#getLook();
     const list = look.cellsNode;
     if (list === undefined || list.broken) return false;
     const cells = list.children;
@@ -346,7 +346,7 @@ export class NotebookText {
    * the copy it wrote (`json/moves.ts`).
    */
   moveCell(id: string, by: -1 | 1): boolean {
-    const look = this.#seen();
+    const look = this.#getLook();
     const list = look.cellsNode;
     if (list === undefined || list.broken) return false;
     const cells = list.children;
@@ -359,19 +359,19 @@ export class NotebookText {
       this.#isHeld(cells[index])
     )
       return false;
-    const moving = cells[index];
-    const own = look.text.slice(moving.offset, end(moving));
+    const movingCell = cells[index];
+    const own = look.text.slice(movingCell.offset, end(movingCell));
     const between = look.text.slice(end(cells[0]), cells[1].offset);
     const removal: Edit =
       index > 0
         ? {
             offset: end(cells[index - 1]),
-            length: end(moving) - end(cells[index - 1]),
+            length: end(movingCell) - end(cells[index - 1]),
             content: "",
           }
         : {
-            offset: moving.offset,
-            length: cells[1].offset - moving.offset,
+            offset: movingCell.offset,
+            length: cells[1].offset - movingCell.offset,
             content: "",
           };
     const neighbor = cells[other];
@@ -379,7 +379,7 @@ export class NotebookText {
       by < 0
         ? { offset: neighbor.offset, length: 0, content: `${own}${between}` }
         : { offset: end(neighbor), length: 0, content: `${between}${own}` };
-    const old = this.#moves?.remember(id, moving);
+    const old = this.#moves?.remember(id, movingCell);
     this.#write([removal, edit]);
     if (old) this.#moves?.moved(old);
     return true;
@@ -402,17 +402,17 @@ export class NotebookText {
    * split (Enter) is carried like any other keystroke.
    */
   #carry = (before: Projection, after: Projection, projection: Projection, match: { node: Node }): Edit[] => {
-    const was = before.root && sourceIn(before.root);
+    const oldSource = before.root && sourceIn(before.root);
     const newSource = after.root && sourceIn(after.root);
     const target = match.node.children.find((child) => child.key?.name === "source");
     const now = sourceIn(match.node);
-    if (was === undefined || newSource === undefined || was === newSource || target === undefined || now === undefined || this.#isHeld(match.node)) return [];
+    if (oldSource === undefined || newSource === undefined || oldSource === newSource || target === undefined || now === undefined || this.#isHeld(match.node)) return [];
     const raw = projection.text.slice(target.offset, end(target));
-    const next = this.#sourceText(projection.text, target, rebase(was, newSource, now));
+    const next = this.#sourceText(projection.text, target, rebase(oldSource, newSource, now));
     return next === raw ? [] : [jsonTextEdit(target.offset, raw, next)];
   };
 
-  /** Change what kind of cell it is. Outputs and the run count go when it stops being code (`MadeMarkdown`). */
+  /** Change what kind of cell it is. Outputs and the run count go when it stops being code (`CellMadeMarkdown`). */
   setKind(id: string, kind: Cell["kind"]): boolean {
     const cell = this.cells.find((one) => one.id === id);
     if (cell === undefined || cell.held || cell.kind === kind) return false;
@@ -428,8 +428,8 @@ export class NotebookText {
   }
 
   /** What running a cell made: its outputs, its run count and which kernel ran it, written whole. */
-  setOutputs(id: string, outputs: Output[], count: number | null, run?: Ran): boolean {
-    // Only a code cell has outputs: one made markdown since it was run keeps none (`MadeMarkdown`).
+  setOutputs(id: string, outputs: Output[], count: number | null, run?: RunMark): boolean {
+    // Only a code cell has outputs: one made markdown since it was run keeps none (`CellMadeMarkdown`).
     if (this.cells.find((one) => one.id === id)?.kind !== "code") return false;
     return this.#rewriteCell(id, (value) => {
       if (value.cell_type !== "code") return value;
@@ -467,7 +467,7 @@ export class NotebookText {
   #write(edits: Edit[]) {
     if (this.options.readonly || edits.length === 0) return;
     write(this.text, edits, this.origin);
-    this.options.wrote?.();
+    this.options.onWrite?.();
   }
 
   /**
@@ -479,7 +479,7 @@ export class NotebookText {
     change: (value: Record<string, unknown>) => Record<string, unknown>,
   ): boolean {
     if (this.options.readonly) return false;
-    const look = this.#seen();
+    const look = this.#getLook();
     const node = this.#cellNode(look, id);
     if (node === undefined || this.#isHeld(node)) return false;
     const value = valueOf(node) as Record<string, unknown>;
@@ -496,7 +496,7 @@ export class NotebookText {
         }
       }
     }, this.origin);
-    this.options.wrote?.();
+    this.options.onWrite?.();
     return true;
   }
 
@@ -510,7 +510,7 @@ export class NotebookText {
     (this.options.schedule ?? queueMicrotask)(() => this.flush());
   }
 
-  #seen(): Look {
+  #getLook(): Look {
     if (this.#look) return this.#look;
     const text = this.text.toString();
     const projection = project(text, "json");
@@ -545,11 +545,11 @@ export class NotebookText {
   }
 
   #indent(node: Node, extra: number) {
-    return unitOf(this.#seen().text).repeat(this.#depth(node) + extra);
+    return unitOf(this.#getLook().text).repeat(this.#depth(node) + extra);
   }
 
   #read() {
-    const look = this.#seen();
+    const look = this.#getLook();
     if (look === this.#readLook) return;
     this.#readLook = look;
     const cells: Cell[] = [];
@@ -571,7 +571,7 @@ export class NotebookText {
       const cell: Cell = {
         id,
         kind,
-        source: joined(value.source),
+        source: joinText(value.source),
         outputs: Array.isArray(value.outputs)
           ? (value.outputs as Output[])
           : [],
@@ -579,7 +579,7 @@ export class NotebookText {
           typeof value.execution_count === "number"
             ? value.execution_count
             : null,
-        ...ranIn(value.metadata),
+        ...runMarkIn(value.metadata),
         held: false,
       };
       this.#lastGood.set(id, cell);
@@ -589,7 +589,7 @@ export class NotebookText {
     const problems = look.projection.problems
       .slice(0, 5)
       .map(({ offset, line, message }) => ({ offset, line, message }));
-    const changed =
+    const hasChanged =
       JSON.stringify(cells) !== JSON.stringify(this.#cells) ||
       look.status !== this.#reading.status ||
       JSON.stringify(problems) !== JSON.stringify(this.#reading.problems);
@@ -603,20 +603,20 @@ export class NotebookText {
       if (metadata) this.#lastMetadata = JSON.parse(look.text.slice(metadata.offset, end(metadata))) as Json;
     }
     this.#reading = { status: look.status, problems };
-    if (changed) for (const listener of this.#listeners) listener();
+    if (hasChanged) for (const listener of this.#listeners) listener();
   }
 
   /** Settle what people did at once, the same way every client does (`repairs.ts`'s `settle`). */
   #settle() {
-    settle(this.#seen(), this.#mending());
+    settle(this.#getLook(), this.#createRepairContext());
   }
 
-  /** What the repairs read of this notebook, and write through, for one round (`Mending`). */
-  #mending(): Mending {
+  /** What the repairs read of this notebook, and write through, for one round (`RepairContext`). */
+  #createRepairContext(): RepairContext {
     return {
       text: this.text,
-      origin: this.#settling,
-      wrote: () => this.options.wrote?.(),
+      origin: this.#settlementOrigin,
+      reportWrite: () => this.options.onWrite?.(),
       lastValue: this.#lastValue,
       cells: this.#cells,
       metadata: this.#lastMetadata,
@@ -631,40 +631,40 @@ import type { Configure,
   Table,
 } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
-  begun,
+  beginTwice,
   everyPair,
   fewLost,
   holdsUp,
   keystroke,
   keystrokeInLayout,
   leftovers,
-  madeMarkdown,
+  makeMarkdown,
   readOnly,
-  removedToTheLast,
+  removeToTheLast,
   strandedCopy,
   together,
 } from "./model.harness";
 
 declare namespace NotebookText {
   /** an empty file is begun as a notebook with one cell; a file with anything in it is left alone */
-  export type Begun = Expect<
-    Invoke<typeof begun, []>,
+  export type NewNotebook = Expect<
+    Invoke<typeof beginTwice, []>,
     "=",
     { first: true; again: false; unchanged: true; reading: "notebook"; cells: 1 }
   >;
 
   /** a notebook keeps one cell: removing the last is refused, so two people adding into an empty list never glue theirs together */
   export type KeepsOneCell = Expect<
-    Invoke<typeof removedToTheLast, []>,
+    Invoke<typeof removeToTheLast, []>,
     "=",
-    { answered: [true, true, false]; left: ["load"] }
+    { answers: [true, true, false]; cellsLeft: ["load"] }
   >;
 
   /** a cell made markdown loses its outputs and run count, and a run finishing afterwards writes none back */
-  export type MadeMarkdown = Expect<
-    Invoke<typeof madeMarkdown, []>,
+  export type CellMadeMarkdown = Expect<
+    Invoke<typeof makeMarkdown, []>,
     "=",
-    { changed: true; ran: false; keys: ["cell_type", "id", "metadata", "source"] }
+    { hasChangedKind: true; hasWrittenOutputs: false; keys: ["cell_type", "id", "metadata", "source"] }
   >;
 
   /** a read-only notebook writes nothing, whatever it is asked to do */
@@ -679,8 +679,8 @@ declare namespace NotebookText {
     Invoke<typeof keystroke, []>,
     "=",
     {
-      typed: { removed: ""; inserted: "!" };
-      enter: { removed: ""; inserted: '\\n",\n    "' };
+      character: { removedText: ""; insertedText: "!" };
+      enter: { removedText: ""; insertedText: '\\n",\n    "' };
       lines: ["import\n", " math\n", "x = 1\n", "print('loaded')"];
     }
   >;
@@ -689,11 +689,11 @@ declare namespace NotebookText {
   export type KeystrokeInLayout = Table<
     typeof keystrokeInLayout,
     [
-      [["load", "!", 18], { removed: ""; inserted: "!" }],
-      [["load", "!", 12], { removed: ""; inserted: "!" }],
-      [["load", "\n", 14], { removed: ""; inserted: '\\n",\n    "' }],
-      [["plot", "!", 9], { removed: ""; inserted: "!" }],
-      [["plot", "!", 2], { removed: ""; inserted: "!" }],
+      [["load", "!", 18], { removedText: ""; insertedText: "!" }],
+      [["load", "!", 12], { removedText: ""; insertedText: "!" }],
+      [["load", "\n", 14], { removedText: ""; insertedText: '\\n",\n    "' }],
+      [["plot", "!", 9], { removedText: ""; insertedText: "!" }],
+      [["plot", "!", 2], { removedText: ""; insertedText: "!" }],
     ]
   >;
 
@@ -704,7 +704,7 @@ declare namespace NotebookText {
     {
       broken: true;
       repaired: true;
-      reads: true;
+      readable: true;
       cells: ["intro: # Title\nSome words.", "load: import math\nx = 1\nprint('loaded')", "plot: y = x + 1"];
     }
   >;
@@ -840,7 +840,7 @@ declare namespace NotebookText {
       [
         args: [
           { kind: "markdown"; cell: "load" },
-          { run: "load"; printed: "again\n" },
+          { run: "load"; output: "again\n" },
         ],
         expected: {
           same: true;
@@ -865,7 +865,7 @@ declare namespace NotebookText {
   export type EveryPair = Expect<
     Invoke<typeof everyPair, []>,
     "=",
-    { tried: 441; bad: [] }
+    { attempts: 441; bad: [] }
   >;
 
   /** two and three people doing anything for 30 rounds: nobody diverges, and the file almost always stays valid */
@@ -875,11 +875,11 @@ declare namespace NotebookText {
     [
       [
         args: [seeds: 30, rounds: 30, hear: 0.95, most: 1, crowd: 2],
-        expected: { diverged: 0; fewInvalid: true },
+        expected: { divergences: 0; fewInvalid: true },
       ],
       [
         args: [seeds: 30, rounds: 30, hear: 0.5, most: 3, crowd: 3],
-        expected: { diverged: 0; fewInvalid: true },
+        expected: { divergences: 0; fewInvalid: true },
       ],
     ]
   >>;
@@ -904,8 +904,8 @@ declare namespace NotebookText {
   export type Loss = Configure<{ timeout: 60_000 }, Table<
     typeof fewLost,
     [
-      [args: [seeds: 30, rounds: 30, hear: 0.9, crowd: 3, most: 1], expected: { lost: true }],
-      [args: [seeds: 30, rounds: 40, hear: 0.5, crowd: 5, most: 6], expected: { lost: true }],
+      [args: [seeds: 30, rounds: 30, hear: 0.9, crowd: 3, most: 1], expected: { lossWithinBound: true }],
+      [args: [seeds: 30, rounds: 40, hear: 0.5, crowd: 5, most: 6], expected: { lossWithinBound: true }],
     ]
   >>;
 }

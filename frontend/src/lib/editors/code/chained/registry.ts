@@ -43,10 +43,10 @@ export class Chains {
     offset: (uri) => this.withPreceding(uri, preludeOffset),
     document: (uri) =>
       this.withPlacement(uri, ({ chain, file }) =>
-        chainedDocument(this.preceding(chain, file), file.source),
+        chainedDocument(this.listPreceding(chain, file), file.source),
       ),
     origin: (uri, line) =>
-      this.withPreceding(uri, (preceding) => originOf(preceding, line)),
+      this.withPreceding(uri, (precedingLinks) => originOf(precedingLinks, line)),
   };
 
   /**
@@ -55,7 +55,7 @@ export class Chains {
    */
   resyncAfter = (chain: Chain, file: ChainedFile, client: Notifier) =>
     Promise.all(
-      this.following(chain, file).map((later) =>
+      this.listFollowing(chain, file).map((later) =>
         client.sendNotification(
           "textDocument/didChange",
           touch(this.uriOf(later)),
@@ -75,13 +75,13 @@ export class Chains {
     return undefined;
   }
 
-  private preceding = (chain: Chain, file: ChainedFile): Link[] =>
+  private listPreceding = (chain: Chain, file: ChainedFile): Link[] =>
     chain.files.slice(0, chain.files.indexOf(file)).map((earlier) => ({
       uri: this.uriOf(earlier),
       text: earlier.source,
     }));
 
-  private following = (chain: Chain, file: ChainedFile) =>
+  private listFollowing = (chain: Chain, file: ChainedFile) =>
     chain.files.slice(chain.files.indexOf(file) + 1);
 
   private withPlacement = <T>(
@@ -92,8 +92,8 @@ export class Chains {
     return placement === undefined ? undefined : read(placement);
   };
 
-  private withPreceding = <T>(uri: string, read: (preceding: Link[]) => T) =>
+  private withPreceding = <T>(uri: string, read: (precedingLinks: Link[]) => T) =>
     this.withPlacement(uri, ({ chain, file }) =>
-      read(this.preceding(chain, file)),
+      read(this.listPreceding(chain, file)),
     );
 }

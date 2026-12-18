@@ -45,7 +45,7 @@
 import type { Doc, Text, Transaction } from "yjs";
 import { WithEvents } from "../with-events";
 import type { Editor } from "../editors/code";
-import { steppedBy } from "../editors/code/undo";
+import { detectUndoStep } from "../editors/code/undo";
 
 /** The editor as the rest of the app already has it -- see `Editor.Props`. */
 type CodeEditor = Parameters<NonNullable<Editor.Props["onEditor"]>>[0];
@@ -335,7 +335,7 @@ export class UserEdits extends WithEvents<Events> {
   #opened = (transaction: Transaction) => {
     const model = this.editor.getModel();
     if (bindsModel(transaction.origin, model)) return;
-    const direction = steppedBy(transaction.origin, (origin) => bindsModel(origin, model));
+    const direction = detectUndoStep(transaction.origin, (origin) => bindsModel(origin, model));
     this.#applying.push(direction ? { transaction, did: direction } : { transaction });
   };
 

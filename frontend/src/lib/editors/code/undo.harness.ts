@@ -34,22 +34,22 @@ const exchange = (docs: Y.Doc[]) => {
 const binding = (text: Y.Text) => ({ ytext: text, monacoModel: {} });
 
 /** A keystroke in the editor: what y-monaco makes of one, a delete and an insert in one transaction. */
-const typed = (text: Y.Text, by: unknown, at: number, removed: number, inserted: string) =>
+const typeKeystroke = (text: Y.Text, by: unknown, at: number, removedCount: number, insertedText: string) =>
   text.doc!.transact(() => {
-    text.delete(at, removed);
-    text.insert(at, inserted);
+    text.delete(at, removedCount);
+    text.insert(at, insertedText);
   }, by);
 
 /**
  * One person types at the end of a line, somebody else then types at the top,
  * and the first presses Ctrl+Z: what both copies say, and where the step was.
  */
-export const undoneAfterSomebodyTypedAbove = () => {
+export const undoAfterSomebodyTypesAbove = () => {
   const [mine, theirs] = copies("line one\nline two\nline three\n");
   const text = mine.getText("content");
   const editor = binding(text);
   const history = new SharedUndo(text, editor);
-  typed(text, editor, "line one\nline two\nline three".length, 0, " XYZ");
+  typeKeystroke(text, editor, "line one\nline two\nline three".length, 0, " XYZ");
   exchange([mine, theirs]);
   theirs.getText("content").insert(0, "AAAA ");
   exchange([mine, theirs]);
@@ -58,7 +58,7 @@ export const undoneAfterSomebodyTypedAbove = () => {
   return { mine: text.toString(), theirs: theirs.getText("content").toString(), at };
 };
 
-type Seen = { oxygen: string | undefined; race1: boolean; same: boolean };
+type Observation = { oxygen: string | undefined; race1: boolean; same: boolean };
 
 /**
  * `molecule.mjs` sections 4 and 5, without a browser. One tab removes an atom
@@ -68,7 +68,7 @@ type Seen = { oxygen: string | undefined; race1: boolean; same: boolean };
  * was dangling, and after each step: the oxygen's element, whether the bond
  * is back, and whether both copies agree.
  */
-export const tidiedThenUndone = () => {
+export const tidyThenUndo = () => {
   const initial = `${layout({
     name: "Water",
     notes: "",
@@ -88,13 +88,13 @@ export const tidiedThenUndone = () => {
   const editor = binding(b.text);
   const history = new SharedUndo(b.text, editor);
   const oxygen = b.text.toString().indexOf('"element": "O"') + '"element": "'.length;
-  typed(b.text, editor, oxygen, 1, "S");
-  const dangled = b.text.toString().includes('"race1"');
+  typeKeystroke(b.text, editor, oxygen, 1, "S");
+  const hasDanglingBond = b.text.toString().includes('"race1"');
   b.mol.flush();
   b.tidier.tidy();
   exchange(docs);
 
-  const seen = (): Seen => {
+  const observe = (): Observation => {
     exchange(docs);
     b.mol.flush();
     const value = b.mol.value;
@@ -104,13 +104,13 @@ export const tidiedThenUndone = () => {
       same: a.text.toString() === b.text.toString(),
     };
   };
-  const before = seen();
+  const before = observe();
   history.undo();
-  const undone = seen();
+  const afterUndo = observe();
   history.redo();
-  const redone = seen();
+  const afterRedo = observe();
   history.undo();
-  return { dangled, before, undone, redone, undoneAgain: seen() };
+  return { hasDanglingBond, before, afterUndo, afterRedo, afterSecondUndo: observe() };
 };
 
 /**
@@ -118,7 +118,7 @@ export const tidiedThenUndone = () => {
  * and their tidier takes the bond out. Their Ctrl+Z: what it changed, and
  * whether the bond came back.
  */
-export const ownBondTidiedThenUndone = () => {
+export const tidyOwnBondThenUndo = () => {
   const initial = `${layout({
     name: "",
     notes: "",
@@ -133,12 +133,12 @@ export const ownBondTidiedThenUndone = () => {
   const editor = binding(b.text);
   const history = new SharedUndo(b.text, editor);
   const list = b.text.toString().indexOf('"bonds": [') + '"bonds": ['.length;
-  typed(b.text, editor, list, 0, '{"id": "mine", "a": "c", "b": "n", "order": 1, "by": ""}');
+  typeKeystroke(b.text, editor, list, 0, '{"id": "mine", "a": "c", "b": "n", "order": 1, "by": ""}');
   removeAtom(a.mol, "n");
   exchange(docs);
   b.mol.flush();
-  const tidied = b.tidier.tidy();
-  const undone = history.undo();
+  const hasTidied = b.tidier.tidy();
+  const undoResult = history.undo();
   exchange(docs);
-  return { tidied, undone: undone ?? "nothing", bondBack: b.text.toString().includes('"mine"') };
+  return { hasTidied, undoResult: undoResult ?? "nothing", bondBack: b.text.toString().includes('"mine"') };
 };

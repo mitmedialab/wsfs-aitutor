@@ -16,16 +16,16 @@ import type { DocumentHandle, Edited } from "../../documents/registry.svelte";
 import { NOTEBOOK, type Cell, type NotebookText, type Output } from "./model";
 import { holdingOf } from "./outputs";
 
-const joined = (value: unknown) => (Array.isArray(value) ? value.join("") : typeof value === "string" ? value : "");
+const joinText = (value: unknown) => (Array.isArray(value) ? value.join("") : typeof value === "string" ? value : "");
 
-const outputSaid = (output: Output) => {
-  if (output.output_type === "stream") return joined(output.text).trimEnd().slice(0, 400);
+const describeOutput = (output: Output) => {
+  if (output.output_type === "stream") return joinText(output.text).trimEnd().slice(0, 400);
   if (output.output_type === "error") return `${output.ename}: ${output.evalue}`;
   const data = (output.data ?? {}) as Record<string, unknown>;
   const holding = holdingOf(output);
   if (holding && Object.keys(holding.held).some((mime) => mime.startsWith("image/"))) return "[a figure]";
   if (typeof data["image/png"] === "string") return "[a figure]";
-  return joined(data["text/plain"]).slice(0, 400);
+  return joinText(data["text/plain"]).slice(0, 400);
 };
 
 /** A notebook in words: each cell's index, kind, source and what its last run printed. */
@@ -34,7 +34,7 @@ export const describeNotebook = (cells: Cell[]) => {
   cells.forEach((cell, index) => {
     lines.push(`\n[${index}] ${cell.kind}${cell.kind === "code" ? ` [${cell.count ?? " "}]` : ""} (id ${cell.id})`);
     lines.push(...(cell.source === "" ? ["  (empty)"] : cell.source.split("\n").map((line) => `  ${line}`)));
-    const outs = cell.outputs.map(outputSaid).filter(Boolean);
+    const outs = cell.outputs.map(describeOutput).filter(Boolean);
     if (outs.length) lines.push(`  -> ${outs.join("\n     ").slice(0, 1_200)}`);
   });
   return lines.join("\n");
@@ -61,22 +61,22 @@ export const notebookHandle = (
    * added a cell in front since, and "cell 2" is the cell it was looking at
    * -- found again by id -- not whatever is second now.
    */
-  type Read = { id: string; source: string }[];
-  const readOf = (lastRead: string | undefined): Read | undefined => {
+  type CellsAsRead = { id: string; source: string }[];
+  const readOf = (lastRead: string | undefined): CellsAsRead | undefined => {
     if (lastRead === undefined) return undefined;
     try {
       const cells = (JSON.parse(lastRead) as { cells?: { id?: unknown; source?: unknown }[] }).cells;
       if (!Array.isArray(cells)) return undefined;
-      return cells.map((cell) => ({ id: typeof cell.id === "string" ? cell.id : "", source: joined(cell.source) }));
+      return cells.map((cell) => ({ id: typeof cell.id === "string" ? cell.id : "", source: joinText(cell.source) }));
     } catch {
       return undefined;
     }
   };
-  let read: Read | undefined;
+  let cellsAsRead: CellsAsRead | undefined;
   const idAt = (index: unknown) => {
     if (typeof index !== "number") return undefined;
-    if (read === undefined) return notebook.cells[index]?.id;
-    const id = read[index]?.id;
+    if (cellsAsRead === undefined) return notebook.cells[index]?.id;
+    const id = cellsAsRead[index]?.id;
     return id && notebook.cells.some((cell) => cell.id === id) ? id : undefined;
   };
 
@@ -86,10 +86,10 @@ export const notebookHandle = (
     if (path[0] === "cells") {
       if (edit.op === "set" && path.length === 3 && path[2] === "source") {
         const id = idAt(path[1]);
-        if (!id) return { ok: false, why: read ? "it was removed by somebody else since you read the file" : `no cell ${path[1]}` };
+        if (!id) return { ok: false, why: cellsAsRead ? "it was removed by somebody else since you read the file" : `no cell ${path[1]}` };
         // As the keystrokes it amounts to, on what the cell says now: typing in it since the read is kept.
-        const readSource = read?.find((cell) => cell.id === id)?.source;
-        return { ok: notebook.setSource(id, joined(edit.value), readSource), why: "the cell is being edited in its text" };
+        const sourceAsRead = cellsAsRead?.find((cell) => cell.id === id)?.source;
+        return { ok: notebook.setSource(id, joinText(edit.value), sourceAsRead), why: "the cell is being edited in its text" };
       }
       if (edit.op === "set" && path.length === 3 && path[2] === "cell_type") {
         const id = idAt(path[1]);
@@ -104,7 +104,7 @@ export const notebookHandle = (
         const kind = value.cell_type === "markdown" || value.cell_type === "raw" ? value.cell_type : "code";
         // After the cell it was read as following, wherever that is now.
         const after = index === 0 ? undefined : (idAt(index - 1) ?? cells[Math.min(index, cells.length) - 1]?.id);
-        const cellId = notebook.addCell(after, kind, joined(value.source));
+        const cellId = notebook.addCell(after, kind, joinText(value.source));
         return cellId ? { ok: true } : { ok: false, why: "the cell could not be added" };
       }
       if (edit.op === "remove" && path.length === 2) {
@@ -137,7 +137,7 @@ export const notebookHandle = (
     describe: () => describeNotebook(notebook.cells),
     picture: where.picture,
     edit: (edits: DocEdit[], lastRead?: string): Edited => {
-      read = readOf(lastRead);
+      cellsAsRead = readOf(lastRead);
       const messages: string[] = [];
       let ok = true;
       for (const edit of edits) {
@@ -154,7 +154,7 @@ export const notebookHandle = (
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Expect, Invoke } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { described, editsWhatItRead, fixWhileTyping, reshape } from "./tutor.harness";
+import type { readDescription, editsWhatItRead, fixWhileTyping, reshape } from "./tutor.harness";
 
 declare namespace NotebookHandle {
   /**
@@ -166,7 +166,7 @@ declare namespace NotebookHandle {
     Invoke<typeof editsWhatItRead, []>,
     "=",
     {
-      told: { ok: true; messages: ["set cells[1].source: done"] };
+      outcome: { ok: true; messages: ["set cells[1].source: done"] };
       sources: ["# Top", "# Title\nSome words.", "import math\nx = 2\nprint('loaded')\nprint(x)", "y = x + 1"];
       same: true;
     }
@@ -177,7 +177,7 @@ declare namespace NotebookHandle {
     Invoke<typeof fixWhileTyping, []>,
     "=",
     {
-      told: { ok: true; messages: ["set cells[1].source: done"] };
+      outcome: { ok: true; messages: ["set cells[1].source: done"] };
       source: "import math\nx = 2\nprint('loaded')\nprint(x)";
       same: true;
       valid: true;
@@ -198,8 +198,8 @@ declare namespace NotebookHandle {
   >;
 
   /** what the tutor reads: every cell with its index, kind, run count, source and what it printed */
-  export type Described = Expect<
-    Invoke<typeof described, []>,
+  export type Description = Expect<
+    Invoke<typeof readDescription, []>,
     "=",
     "Notebook: 3 cells.\n\n[0] markdown (id intro)\n  # Title\n  Some words.\n\n[1] code [1] (id load)\n  import math\n  x = 1\n  print('loaded')\n  -> loaded\n\n[2] code [ ] (id plot)\n  y = x + 1"
   >;

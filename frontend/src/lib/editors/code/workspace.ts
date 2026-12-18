@@ -20,7 +20,7 @@ const ROOT = "/workspace";
  */
 const services = latch();
 
-export const servicesStarted = services.release;
+export const markServicesStarted = services.release;
 
 const OVERLAY_PRIORITY = 1;
 
@@ -31,16 +31,16 @@ export const pathOf = ({ path }: { path: string }) =>
 
 export const workspace = singletonify({
   uri: () => monaco.Uri.parse(ROOT),
-  files: () => new Filesystem(uri, OVERLAY_PRIORITY, services.opened),
+  files: () => new Filesystem(uri, OVERLAY_PRIORITY, services.ready),
   settings: () => new LanguageSettings(),
-  navigation: () => new Navigation(pathOf, services.opened),
+  navigation: () => new Navigation(pathOf, services.ready),
   diagnostics: () => new DiagnosticFilters(),
   chains: () => new Chains(uri),
   documents: () => new OpenDocuments(),
   chained: () =>
     new ChainedTransform(workspace.chains.documents, workspace.documents),
   client: () =>
-    services.opened.then(() =>
+    services.ready.then(() =>
       createLanguageClient({
         workspaceUri: workspace.uri,
         settings: workspace.settings,

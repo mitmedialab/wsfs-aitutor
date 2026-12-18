@@ -14,7 +14,7 @@
  */
 import type { Path, Workspace } from "../wsfs";
 import { holderOf, nameOf } from "./paths";
-import { inlinedNotebook } from "../editors/notebook/outputs";
+import { inlineNotebook } from "../editors/notebook/outputs";
 
 const encoder = new TextEncoder();
 
@@ -221,7 +221,7 @@ const outgoing = async (
   payload: { kind: string; text?: string; bytes?: Uint8Array },
 ) =>
   payload.kind === "text" && /\.ipynb$/i.test(path) && workspace.assets
-    ? encoder.encode(await inlinedNotebook(payload.text ?? "", workspace.assets.get))
+    ? encoder.encode(await inlineNotebook(payload.text ?? "", workspace.assets.get))
     : bytesOf(payload);
 
 /**

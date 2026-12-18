@@ -427,7 +427,7 @@
                 <NotebookView
                   text={room.text}
                   readonly={params.opened.readonly}
-                  wrote={() => params.opened.sharedText?.wrote()}
+                  onWrite={() => params.opened.sharedText?.wrote()}
                   run={runCell}
                   kernel={kernelName}
                   entry={params.opened.id}
@@ -506,7 +506,7 @@
                     showingBoardText = true;
                     requestAnimationFrame(() => revealInText(offset));
                   }}
-                  {watched}
+                  watchedFiles={watched}
                 />
               {/key}
             </div>

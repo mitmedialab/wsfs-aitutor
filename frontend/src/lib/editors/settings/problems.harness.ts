@@ -7,7 +7,7 @@ import type { Saved } from "../../client";
 import { problemsAbout, standingOf } from "./problems";
 
 /** A version saved by somebody, at no time the server can say: the words then leave the time out. */
-const saved = (version: string | null, by: string): Saved | null =>
+const createSaved = (version: string | null, by: string): Saved | null =>
   version === null ? null : { version, saved_at: null, saved_by: by };
 
 /** A made-up `settings.json`, standing as given. */
@@ -16,9 +16,9 @@ const stateOf = (current: string | null, lookedAt: string | null, inEffect: stri
   title: "Activity settings",
   current,
   checked: lookedAt === null ? null : "2026-12-01T15:00:00Z",
-  looked_at: saved(lookedAt, "bob@example.edu"),
+  looked_at: createSaved(lookedAt, "bob@example.edu"),
   problems: Array.from({ length: problems }, () => ({ where: "/slug", what: "Not a link name.", blocks: true })),
-  in_effect: saved(inEffect, "ada@example.edu"),
+  in_effect: createSaved(inEffect, "ada@example.edu"),
   in_effect_since: inEffect === null ? null : "2026-12-01T15:00:00Z",
   schema_hash: null,
   schema: null,

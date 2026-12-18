@@ -101,7 +101,7 @@ visible in the next. Nothing here is specific to notebooks: hand over an
 ordered list of files and they share one namespace.
 
 ```ts
-import { Chained, Editor } from "$lib/editors/code";
+import { Chains, Editor } from "$lib/editors/code";
 
 const files = [
   new Editor.Model({ name: "1.py", parent: chain, source: "greeting = 'hello'" }),
@@ -110,7 +110,7 @@ const files = [
 
 const chain = { path: "/lesson", files };
 
-const unregister = Chained.register(chain);
+const unregister = Chains.register(chain);
 ```
 
 `files` is read on every query rather than copied, so the list may be reordered,
@@ -118,7 +118,7 @@ added to and removed from in place. When one file's text changes, tell the
 server that the files after it need analyzing again:
 
 ```ts
-await Chained.resyncAfter(chain, edited);
+await Chains.resyncAfter(chain, edited);
 ```
 
 Debounce that: a keystroke in the first of twenty cells otherwise resends

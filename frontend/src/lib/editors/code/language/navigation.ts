@@ -11,15 +11,15 @@ const positionOf = (target: Target): monaco.IPosition =>
     : target;
 
 /** Resolves on the next layout, or with `false` when none came. */
-const relaidOut = (editor: monaco.editor.ICodeEditor) =>
+const waitForLayout = (editor: monaco.editor.ICodeEditor) =>
   new Promise<boolean>((resolve) => {
-    const done = (changed: boolean) => {
-      watching.dispose();
+    const finish = (hasChanged: boolean) => {
+      subscription.dispose();
       clearTimeout(quiet);
-      resolve(changed);
+      resolve(hasChanged);
     };
-    const watching = editor.onDidLayoutChange(() => done(true));
-    const quiet = setTimeout(() => done(false), 150);
+    const subscription = editor.onDidLayoutChange(() => finish(true));
+    const quiet = setTimeout(() => finish(false), 150);
   });
 
 const shows = (editor: monaco.editor.ICodeEditor, position: monaco.IPosition) =>
@@ -36,7 +36,7 @@ const reveal = async (editor: monaco.editor.ICodeEditor, target: Target) => {
   editor.focus();
   for (let attempt = 0; attempt < 5; attempt++) {
     editor.revealPositionInCenterIfOutsideViewport(position);
-    if (!(await relaidOut(editor)) && shows(editor, position)) return;
+    if (!(await waitForLayout(editor)) && shows(editor, position)) return;
   }
 };
 
@@ -79,9 +79,9 @@ export class Navigation implements monaco.editor.ICodeEditorOpener {
     target?: Target,
   ) {
     const uri = resource.toString();
-    const showing = visible(uri);
-    if (showing) {
-      if (target) void reveal(showing, target);
+    const visibleEditor = visible(uri);
+    if (visibleEditor) {
+      if (target) void reveal(visibleEditor, target);
       return true;
     }
 
@@ -91,12 +91,12 @@ export class Navigation implements monaco.editor.ICodeEditorOpener {
     await this.opener(path);
     // A tab that was merely inactive is now in view without any editor attaching.
     const editor = visible(uri);
-    if (editor) this.arrived(path, editor);
+    if (editor) this.revealPendingTarget(path, editor);
     return true;
   }
 
   /** An editor for `path` is in view; a go-to that asked for it lands here. */
-  arrived(path: string, editor: monaco.editor.ICodeEditor) {
+  revealPendingTarget(path: string, editor: monaco.editor.ICodeEditor) {
     const target = this.pending.get(path);
     if (!target) return;
     this.pending.delete(path);

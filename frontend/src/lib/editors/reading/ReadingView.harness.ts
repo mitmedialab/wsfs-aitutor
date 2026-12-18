@@ -10,7 +10,7 @@ import { SAMPLE } from "./format.harness";
 
 export { needsRealLayout } from "$lib/harness";
 
-const answered = (answers: Record<string, string>): Reading => ({
+const answerAndCheck = (answers: Record<string, string>): Reading => ({
   ...SAMPLE,
   blocks: SAMPLE.blocks.map((block) =>
     block.id in answers ? { ...block, answer: answers[block.id], checked: true } : block,
@@ -22,7 +22,7 @@ const answered = (answers: Record<string, string>): Reading => ({
  * right, the select-all with a wrong pick, and the short answer and the code
  * as what was expected.
  */
-export const CHECKED = answered({ c1: "b", m1: "a,b", s1: "2", k1: "print(xs)" });
+export const CHECKED_READING = answerAndCheck({ c1: "b", m1: "a,b", s1: "2", k1: "print(xs)" });
 
 /** A reading's text, laid out as a new file is, in a room of its own. */
 export const textOf = (reading: Reading) => {
@@ -36,7 +36,7 @@ export const verdictOf = (root: HTMLElement, id: string) =>
   root.querySelector<HTMLElement>(`[data-region="exercise"][data-id="${id}"] [data-region="verdict"]`);
 
 /** What Check says under each checked exercise, and how it reads: right, wrong, or neither. */
-export const said = (root: HTMLElement) =>
+export const readVerdicts = (root: HTMLElement) =>
   Object.fromEntries(
     [...root.querySelectorAll<HTMLElement>('[data-region="exercise"]')].flatMap((exercise) => {
       const verdict = exercise.querySelector<HTMLElement>('[data-region="verdict"]');

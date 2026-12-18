@@ -15,8 +15,8 @@
   import { JsonDocument } from "../../json/document";
   import { valueOf } from "../../json/parse";
   import { documents, pictureOf, readThenEdit, type DocumentHandle } from "../../documents/registry.svelte";
-  import { READING, chosen, describe, isExercise, letter, tone, verdict, type Block, type Reading } from "./format";
-  import { rendered } from "./render";
+  import { READING, parseChoices, describe, isExercise, letter, tone, verdict, type Block, type Reading } from "./format";
+  import { render } from "./render";
   import type Self from "./ReadingView.svelte";
   import type { Test } from "../../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./ReadingView.harness";
@@ -41,14 +41,14 @@
    * was behind the file deletes none of what it had not shown yet. As the
    * deck's boxes do (`lib/editors/cards/CardsView.svelte`).
    */
-  const lastShown = new WeakMap<HTMLTextAreaElement, string>();
+  const shownAnswers = new WeakMap<HTMLTextAreaElement, string>();
 
   /** A box shows `value`, its caret kept where it was in what did not change. */
   const sync = (area: HTMLTextAreaElement, value: string) => {
-    lastShown.set(area, value);
+    shownAnswers.set(area, value);
     if (area.value === value) return;
     const change = characterEdit(0, area.value, value);
-    const moved = (at: number) =>
+    const mapOffset = (at: number) =>
       at <= change.offset
         ? at
         : at >= change.offset + change.length
@@ -57,7 +57,7 @@
     const focused = document.activeElement === area;
     const [start, stop] = [area.selectionStart ?? 0, area.selectionEnd ?? 0];
     area.value = value;
-    if (focused) area.setSelectionRange(moved(start), moved(stop));
+    if (focused) area.setSelectionRange(mapOffset(start), mapOffset(stop));
   };
   const syncAll = (from: Reading = reading) => {
     for (const block of from.blocks) {
@@ -116,13 +116,13 @@
     doc.node(["blocks"])?.children.findIndex((item) => item.children.find((child) => child.key?.name === "id")?.value === id) ?? -1;
 
   /** Changing an answer un-checks it: Check is pressed for the answer it was pressed on. */
-  const unchecked = (block: Block, index: number) =>
+  const uncheck = (block: Block, index: number) =>
     block.checked ? [{ op: "set" as const, path: ["blocks", index, "checked"], value: false }] : [];
 
   const pick = (block: Block, option: number) => {
     const index = indexNow(block.id);
     if (index < 0) return;
-    const choices = chosen(block.answer);
+    const choices = parseChoices(block.answer);
     const one = letter(option);
     let answer: string;
     if (block.kind === "choice") answer = one;
@@ -131,24 +131,24 @@
       else choices.add(one);
       answer = [...choices].sort().join(",");
     }
-    doc.edit([{ op: "set", path: ["blocks", index, "answer"], value: answer }, ...unchecked(block, index)]);
+    doc.edit([{ op: "set", path: ["blocks", index, "answer"], value: answer }, ...uncheck(block, index)]);
   };
 
   /** A keystroke in a short or code answer: only the characters that changed are written. */
-  const typed = (block: Block, area: HTMLTextAreaElement) => {
+  const writeInput = (block: Block, area: HTMLTextAreaElement) => {
     const index = indexNow(block.id);
-    const ok = index >= 0 && doc.type(["blocks", index, "answer"], area.value, lastShown.get(area)).ok;
+    const ok = index >= 0 && doc.type(["blocks", index, "answer"], area.value, shownAnswers.get(area)).ok;
     if (ok) {
-      lastShown.set(area, area.value);
-      if (block.checked) doc.edit(unchecked(block, index));
+      shownAnswers.set(area, area.value);
+      if (block.checked) doc.edit(uncheck(block, index));
     } else sync(area, doc.value.blocks.find((one) => one.id === block.id)?.answer ?? area.value);
   };
 
-  /** An answer box: filled once, then kept in step by `sync` and written from by `typed`. */
+  /** An answer box: filled once, then kept in step by `sync` and written from by `writeInput`. */
   const box = (node: HTMLTextAreaElement, id: string) => {
     const value = doc.value.blocks.find((one) => one.id === id)?.answer ?? "";
     node.value = value;
-    lastShown.set(node, value);
+    shownAnswers.set(node, value);
     node.dataset.focusKey = `answer:${id}`;
     areas.set(id, node);
     return {
@@ -209,16 +209,16 @@
 
   {#each reading.blocks as block (block.id)}
     {#if block.kind === "text"}
-      <section class="prose">{@html rendered(block.text)}</section>
+      <section class="prose">{@html render(block.text)}</section>
     {:else}
       <section class="exercise" data-region="exercise" data-id={block.id} data-checked={block.checked}>
         <div class="tag">Exercise {block.id} · {LABEL[block.kind]}</div>
-        <div class="prompt prose">{@html rendered(block.prompt)}</div>
+        <div class="prompt prose">{@html render(block.prompt)}</div>
 
         {#if block.kind === "choice" || block.kind === "multi"}
           <div class="options">
             {#each block.options as option, index (index)}
-              {@const on = chosen(block.answer).has(letter(index))}
+              {@const on = parseChoices(block.answer).has(letter(index))}
               <label
                 class="option"
                 class:on
@@ -249,7 +249,7 @@
             spellcheck={block.kind !== "code"}
             data-region="answer"
             use:box={block.id}
-            oninput={(event) => typed(block, event.currentTarget)}
+            oninput={(event) => writeInput(block, event.currentTarget)}
           ></textarea>
         {/if}
 
@@ -472,11 +472,11 @@
 -->
 {#snippet saysHowEachReads(ReadingView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
   <div bind:this={pocket.root}>
-    <ReadingView entry="entry-1" path="lists.reading" text={h.textOf(h.CHECKED)} />
+    <ReadingView entry="entry-1" path="lists.reading" text={h.textOf(h.CHECKED_READING)} />
   </div>
   {test(async ({ expect, waitFor }) => {
     await waitFor(() => expect(h.verdictOf(pocket.root, "k1")).not.toBe(null));
-    expect(h.said(pocket.root)).toEqual({
+    expect(h.readVerdicts(pocket.root)).toEqual({
       c1: { text: "Right!", tone: "right" },
       m1: { text: "Not quite: see the note beside each red pick.", tone: "wrong" },
       s1: { text: "Compare: 2", tone: "neither" },
@@ -487,7 +487,7 @@
 
 {#snippet onlyAWrongPickIsRed(ReadingView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
   <div bind:this={pocket.root}>
-    <ReadingView entry="entry-1" path="lists.reading" text={h.textOf(h.CHECKED)} />
+    <ReadingView entry="entry-1" path="lists.reading" text={h.textOf(h.CHECKED_READING)} />
   </div>
   {test(async ({ expect, waitFor, note, context }) => {
     h.needsRealLayout(context, "it reads the colors the stylesheet gives");

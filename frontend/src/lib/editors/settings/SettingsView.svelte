@@ -10,7 +10,7 @@
   stands follows what the workspace's stream says; nothing here asks.
 
   ```svelte
-  <SettingsView entry={id} path="settings.json" {text} watched={watchedFiles(workspace)} />
+  <SettingsView entry={id} path="settings.json" {text} watchedFiles={watchedFiles(workspace)} />
   ```
 -->
 <script lang="ts">
@@ -35,10 +35,10 @@
     readonly = false,
     wrote,
     reveal,
-    watched,
+    watchedFiles,
   }: EditorProps & {
     /** Where the workspace's watched files stand, this one among them. */
-    watched: WatchedFiles;
+    watchedFiles: WatchedFiles;
   } = $props();
 
   /** Settled here, as every structured editor's document is; every string is text. */
@@ -53,7 +53,7 @@
     const problems = blank ? [] : doc.problems;
     const value = doc.value;
     const shape = value === undefined || (value !== null && typeof value === "object" && !Array.isArray(value)) ? "object" : "other";
-    return { blank, problems, shape, read: value !== undefined };
+    return { blank, problems, shape, hasValue: value !== undefined };
   };
   let reading = $state(read());
   const unwatch = doc.structured.subscribe(() => (reading = read()));
@@ -74,7 +74,7 @@
    * text is saved, the workspace shows the new version (checking), and the
    * stream says what came of it. Nothing here asks.
    */
-  const status = $derived(watched.at(path));
+  const status = $derived(watchedFiles.at(path));
   const standing = $derived(status ? standingOf(status) : undefined);
   /** Which version the problems shown are about, when it isn't the one the file holds. */
   const about = $derived(status ? problemsAbout(status) : undefined);
@@ -95,9 +95,9 @@
     if (!schema) return;
     let current = true;
     root(schema).then(
-      (drawn) => {
+      (drawnTree) => {
         if (!current) return;
-        tree = drawn;
+        tree = drawnTree;
         undrawable = undefined;
       },
       (error: unknown) => {
@@ -113,18 +113,18 @@
    * (an optional one opted out, an item removed). The ones with no field on
    * the form go to the top, with the problems about the whole file.
    */
-  let unplaced = $state.raw<Problem[]>([]);
+  let unplacedProblems = $state.raw<Problem[]>([]);
   /** The problems are a version's before the one the file holds: a check is on its way. */
   const stale = $derived(standing?.kind === "checking" || standing?.kind === "unsaved");
   $effect(() => {
     if (!tree || model.container === undefined) {
-      unplaced = problems;
+      unplacedProblems = problems;
       return;
     }
     void JSON.stringify(model.data);
-    const placed = placeProblems((at) => model.element({ path: at }), problems, { stale });
-    unplaced = placed.unplaced;
-    return placed.undo;
+    const placement = placeProblems((at) => model.element({ path: at }), problems, { stale });
+    unplacedProblems = placement.unplacedProblems;
+    return placement.undo;
   });
 
   /** Where the text does not read, to show it there. */
@@ -132,7 +132,7 @@
 </script>
 
 <div class="settings" data-region="settings">
-  {#if standing || unplaced.length > 0}
+  {#if standing || unplacedProblems.length > 0}
     <header data-region="settings-standing" data-standing={standing?.kind} data-in-effect={status?.in_effect?.version}>
       {#if standing}
         <p class="standing" data-region="settings-standing-words">{standingWords(standing)}</p>
@@ -140,7 +140,7 @@
       {#if about}
         <p class="about" data-region="settings-problems-about">{about}</p>
       {/if}
-      {#each unplaced as problem}
+      {#each unplacedProblems as problem}
         <p class="problem" data-region="settings-problem" data-blocks={String(blocks(problem))} data-stale={stale || undefined}>
           {#if !blocks(problem)}Note:{/if}
           {#if problem.where !== ""}<code>{pathOf(problem.where)}</code>:{/if}
@@ -153,7 +153,7 @@
   {#if firstProblem}
     <p class="text-problem" data-region="settings-broken">
       The file's text has a problem on line {firstProblem.line}: {firstProblem.message}.
-      {#if reading.read}
+      {#if reading.hasValue}
         This is the file as it last read cleanly; fix the text to change it here.
       {/if}
       {#if reveal}
@@ -177,7 +177,7 @@
     </p>
   {:else if !tree}
     <p class="waiting">Drawing the form…</p>
-  {:else if reading.read || reading.blank}
+  {:else if reading.hasValue || reading.blank}
     <div class="form" data-region="settings-form">
       {#key model}
         <Schema root={tree} {model} theme={themes.minimal} />
@@ -292,9 +292,9 @@
 
 <!-- The form draws the file's values, and says the version it holds is in effect. -->
 {#snippet drawsTheFileValues(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
-  {@const watched = h.watchedWith([h.stateOf()])}
+  {@const fixture = h.createWatchedFiles([h.stateOf()])}
   <div bind:this={pocket.root}>
-    <SettingsView entry="entry-1" path="settings.json" text={h.textOf()} watched={watched.watched} />
+    <SettingsView entry="entry-1" path="settings.json" text={h.textOf()} watchedFiles={fixture.watchedFiles} />
   </div>
   {test(async ({ expect, waitFor }) => {
     await waitFor(() => expect(h.inputAt(pocket.root, "title")).not.toBe(null));
@@ -316,19 +316,19 @@
 -->
 {#snippet anEditChangesTheText(
   SettingsView: typeof Self,
-  pocket: { root: HTMLElement; wrote: Widen<0> },
+  pocket: { root: HTMLElement; writeCount: Widen<0> },
   h: typeof harness,
   test: Test,
 )}
-  {@const watched = h.watchedWith([h.stateOf()])}
+  {@const fixture = h.createWatchedFiles([h.stateOf()])}
   {@const text = h.textOf()}
   <div bind:this={pocket.root}>
     <SettingsView
       entry="entry-1"
       path="settings.json"
       {text}
-      watched={watched.watched}
-      wrote={() => (pocket.wrote += 1)}
+      watchedFiles={fixture.watchedFiles}
+      wrote={() => (pocket.writeCount += 1)}
     />
   </div>
   {test(async ({ expect, waitFor, user }) => {
@@ -349,16 +349,16 @@
     expect(h.valueIn(text).tags).toEqual(["loops", "practice", "while"]);
 
     expect(h.valueIn(text)).toEqual({ ...h.SETTINGS, title: "Loops, part 2 (review)", tags: ["loops", "practice", "while"], tutor: { mode: "socratic" } });
-    expect(pocket.wrote).toBeGreaterThan(0);
+    expect(pocket.writeCount).toBeGreaterThan(0);
   })}
 {/snippet}
 
 <!-- Somebody else's change to the text is what the form shows. -->
 {#snippet anotherEditShowsInTheForm(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
-  {@const watched = h.watchedWith([h.stateOf()])}
+  {@const fixture = h.createWatchedFiles([h.stateOf()])}
   {@const text = h.textOf()}
   <div bind:this={pocket.root}>
-    <SettingsView entry="entry-1" path="settings.json" {text} watched={watched.watched} />
+    <SettingsView entry="entry-1" path="settings.json" {text} watchedFiles={fixture.watchedFiles} />
   </div>
   {test(async ({ expect, waitFor }) => {
     await waitFor(() => expect(h.inputAt(pocket.root, "slug")).not.toBe(null));
@@ -370,10 +370,10 @@
 
 <!-- A new, empty file becomes an object at the first change. -->
 {#snippet anEmptyFileBeginsAtTheFirstChange(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
-  {@const watched = h.watchedWith([h.stateOf({ current: null, looked_at: null, in_effect: null, in_effect_since: null })])}
+  {@const fixture = h.createWatchedFiles([h.stateOf({ current: null, looked_at: null, in_effect: null, in_effect_since: null })])}
   {@const text = h.textOf("")}
   <div bind:this={pocket.root}>
-    <SettingsView entry="entry-1" path="settings.json" {text} watched={watched.watched} />
+    <SettingsView entry="entry-1" path="settings.json" {text} watchedFiles={fixture.watchedFiles} />
   </div>
   {test(async ({ expect, waitFor, user }) => {
     await waitFor(() => expect(h.inputAt(pocket.root, "title")).not.toBe(null));
@@ -391,7 +391,7 @@
   one item's field is at that field.
 -->
 {#snippet aListOfObjectsDrawsEachField(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
-  {@const watched = h.watchedWith([
+  {@const fixture = h.createWatchedFiles([
     h.stateOf({
       schema: h.STARTERS_SCHEMA as unknown as Record<string, unknown>,
       problems: [{ where: "/starter_files/0/metadata", what: "/activity/INSTRUCTIONS.md isn't there yet.", blocks: false }],
@@ -399,7 +399,7 @@
   ])}
   {@const text = h.textOf(h.STARTERS)}
   <div bind:this={pocket.root}>
-    <SettingsView entry="entry-1" path="settings.json" {text} watched={watched.watched} />
+    <SettingsView entry="entry-1" path="settings.json" {text} watchedFiles={fixture.watchedFiles} />
   </div>
   {test(async ({ expect, waitFor, user }) => {
     await waitFor(() => expect(h.inputAt(pocket.root, "starter_files.0.path")).not.toBe(null));
@@ -429,8 +429,8 @@
   not draw, is at the top.
 -->
 {#snippet problemsAtTheirFields(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
-  {@const watched = h.watchedWith([
-    h.refused([
+  {@const fixture = h.createWatchedFiles([
+    h.createRefusedState([
       { where: "/slug", what: "A slug is lowercase letters, digits and dashes.", blocks: true },
       { where: "/tags/1", what: "No such tag in this course.", blocks: true },
       { where: "", what: "Another activity already has this slug.", blocks: true },
@@ -438,7 +438,7 @@
     ]),
   ])}
   <div bind:this={pocket.root}>
-    <SettingsView entry="entry-1" path="settings.json" text={h.textOf()} watched={watched.watched} />
+    <SettingsView entry="entry-1" path="settings.json" text={h.textOf()} watchedFiles={fixture.watchedFiles} />
   </div>
   {test(async ({ expect, waitFor }) => {
     await waitFor(() => expect(h.messagesAt(pocket.root, "slug")).toHaveLength(1));
@@ -460,7 +460,7 @@
 
 <!-- Notes don't keep a version from taking effect: it is in effect, and each note is said as one. -->
 {#snippet notesAreNotes(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
-  {@const watched = h.watchedWith([
+  {@const fixture = h.createWatchedFiles([
     h.stateOf({
       problems: [
         { where: "/tags", what: "No starter file has these tags yet.", blocks: false },
@@ -469,7 +469,7 @@
     }),
   ])}
   <div bind:this={pocket.root}>
-    <SettingsView entry="entry-1" path="settings.json" text={h.textOf()} watched={watched.watched} />
+    <SettingsView entry="entry-1" path="settings.json" text={h.textOf()} watchedFiles={fixture.watchedFiles} />
   </div>
   {test(async ({ expect, waitFor }) => {
     await waitFor(() => expect(h.messagesAt(pocket.root, "tags")).toHaveLength(1));
@@ -484,10 +484,10 @@
 
 <!-- Read-only for this person: the values are shown, and nothing changes them. -->
 {#snippet readOnlyChangesNothing(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
-  {@const watched = h.watchedWith([h.stateOf()])}
+  {@const fixture = h.createWatchedFiles([h.stateOf()])}
   {@const text = h.textOf()}
   <div bind:this={pocket.root}>
-    <SettingsView entry="entry-1" path="settings.json" {text} readonly watched={watched.watched} />
+    <SettingsView entry="entry-1" path="settings.json" {text} readonly watchedFiles={fixture.watchedFiles} />
   </div>
   {test(async ({ expect, waitFor, user }) => {
     await waitFor(() => expect(h.inputAt(pocket.root, "title")).not.toBe(null));
@@ -509,19 +509,19 @@
 -->
 {#snippet brokenTextIsSaid(
   SettingsView: typeof Self,
-  pocket: { root: HTMLElement; revealed: Widen<-1> },
+  pocket: { root: HTMLElement; revealedOffset: Widen<-1> },
   h: typeof harness,
   test: Test,
 )}
-  {@const watched = h.watchedWith([h.stateOf()])}
+  {@const fixture = h.createWatchedFiles([h.stateOf()])}
   {@const text = h.textOf()}
   <div bind:this={pocket.root}>
     <SettingsView
       entry="entry-1"
       path="settings.json"
       {text}
-      watched={watched.watched}
-      reveal={(offset) => (pocket.revealed = offset)}
+      watchedFiles={fixture.watchedFiles}
+      reveal={(offset) => (pocket.revealedOffset = offset)}
     />
   </div>
   {test(async ({ expect, waitFor, user, capture }) => {
@@ -536,7 +536,7 @@
     expect(h.inputAt(pocket.root, "title")?.disabled).toBe(true);
     await capture(pocket.root, "broken");
     await user.click(pocket.root.querySelector<HTMLElement>('[data-region="settings-show-text"]')!);
-    expect(pocket.revealed).toBeGreaterThan(0);
+    expect(pocket.revealedOffset).toBeGreaterThan(0);
 
     text.insert(comma, ",");
     await waitFor(() => expect(h.inputAt(pocket.root, "title")?.disabled).toBe(false));
@@ -554,9 +554,9 @@
   again.
 -->
 {#snippet followsWhatTheWorkspaceSays(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
-  {@const watched = h.watchedWith([h.stateOf()])}
+  {@const fixture = h.createWatchedFiles([h.stateOf()])}
   <div bind:this={pocket.root}>
-    <SettingsView entry="entry-1" path="settings.json" text={h.textOf()} watched={watched.watched} />
+    <SettingsView entry="entry-1" path="settings.json" text={h.textOf()} watchedFiles={fixture.watchedFiles} />
   </div>
   {test(async ({ expect, waitFor, user, capture }) => {
     await waitFor(() => expect(h.inputAt(pocket.root, "slug")).not.toBe(null));
@@ -564,25 +564,25 @@
     await user.type(h.inputAt(pocket.root, "slug")!, "B");
 
     // Saved: the workspace holds a version the server hasn't checked.
-    watched.hold("settings.json", h.LATER);
+    fixture.hold("settings.json", h.LATER);
     await waitFor(() => expect(h.standingIn(pocket.root)).toContain("checking it now"));
     expect(h.standingIn(pocket.root)).toContain(`Until then, the version in effect since ${h.when(h.SINCE)}, saved by ${h.ADA}, holds.`);
 
     // Checked, and refused: the problem at its field.
     const slugProblem = { where: "/slug", what: "A link name is lowercase letters, digits and dashes.", blocks: true };
-    const wasRefused = h.stateOf({
+    const refusedState = h.stateOf({
       current: h.LATER,
       checked: h.LATER_SINCE,
-      looked_at: h.saved(h.LATER, h.BOB, h.LATER_SINCE),
+      looked_at: h.createSaved(h.LATER, h.BOB, h.LATER_SINCE),
       problems: [slugProblem],
     });
-    watched.tell(wasRefused);
+    fixture.tell(refusedState);
     await waitFor(() => expect(h.messagesAt(pocket.root, "slug")).toHaveLength(1));
     expect(h.standingIn(pocket.root)).toContain("what is marked below has to be fixed first");
     expect(h.aboutIn(pocket.root)).toBe("");
 
     // Saved again: being checked, and the marks are the last check's, and say so.
-    watched.hold("settings.json", h.LAST);
+    fixture.hold("settings.json", h.LAST);
     await waitFor(() => expect(h.standingIn(pocket.root)).toContain("checking it now"));
     expect(h.aboutIn(pocket.root)).toBe(
       `What is marked is about the version saved at ${h.when(h.LATER_SINCE)} by ${h.BOB}, not the text as it is now.`,
@@ -591,17 +591,17 @@
     await capture(pocket.root, "checking, with the last check's problems");
 
     // Checked, and in effect: saved by whoever saved it.
-    const inEffect = h.saved(h.LAST, h.BOB, h.LAST_SINCE);
-    watched.tell(h.stateOf({ current: h.LAST, checked: h.LAST_SINCE, looked_at: inEffect, in_effect: inEffect, in_effect_since: h.LAST_SINCE }));
+    const inEffect = h.createSaved(h.LAST, h.BOB, h.LAST_SINCE);
+    fixture.tell(h.stateOf({ current: h.LAST, checked: h.LAST_SINCE, looked_at: inEffect, in_effect: inEffect, in_effect_since: h.LAST_SINCE }));
     await waitFor(() => expect(h.standingIn(pocket.root)).toBe(`In effect since ${h.when(h.LAST_SINCE)}, saved by ${h.BOB}.`));
     expect(h.messagesAt(pocket.root, "slug")).toEqual([]);
     expect(h.aboutIn(pocket.root)).toBe("");
 
     // Told late: older than what is shown, so nothing changes.
-    watched.tell(wasRefused);
+    fixture.tell(refusedState);
     await h.frames(2);
     expect(h.standingIn(pocket.root)).toBe(`In effect since ${h.when(h.LAST_SINCE)}, saved by ${h.BOB}.`);
-    expect(watched.asked()).toBe(1);
+    expect(fixture.countAsks()).toBe(1);
   })}
 {/snippet}
 
@@ -611,17 +611,17 @@
   drawn from the new schema.
 -->
 {#snippet aNewSchemaIsFetchedOnce(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
-  {@const watched = h.watchedWith([h.stateOf()])}
+  {@const fixture = h.createWatchedFiles([h.stateOf()])}
   <div bind:this={pocket.root}>
-    <SettingsView entry="entry-1" path="settings.json" text={h.textOf()} watched={watched.watched} />
+    <SettingsView entry="entry-1" path="settings.json" text={h.textOf()} watchedFiles={fixture.watchedFiles} />
   </div>
   {test(async ({ expect, waitFor }) => {
     await waitFor(() => expect(h.inputAt(pocket.root, "slug")).not.toBe(null));
     expect(h.fieldAt(pocket.root, "summary")).toBe(null);
-    watched.answer([h.stateOf({ schema_hash: "schema-2", schema: h.SCHEMA_WITH_A_SUMMARY })]);
-    watched.tell(h.stateOf({ checked: h.LATER_SINCE, schema_hash: "schema-2", schema: undefined }));
-    watched.tell(h.stateOf({ checked: h.LAST_SINCE, schema_hash: "schema-2", schema: undefined }));
+    fixture.answer([h.stateOf({ schema_hash: "schema-2", schema: h.SCHEMA_WITH_A_SUMMARY })]);
+    fixture.tell(h.stateOf({ checked: h.LATER_SINCE, schema_hash: "schema-2", schema: undefined }));
+    fixture.tell(h.stateOf({ checked: h.LAST_SINCE, schema_hash: "schema-2", schema: undefined }));
     await waitFor(() => expect(h.fieldAt(pocket.root, "summary")).not.toBe(null));
-    expect(watched.asked()).toBe(2);
+    expect(fixture.countAsks()).toBe(2);
   })}
 {/snippet}

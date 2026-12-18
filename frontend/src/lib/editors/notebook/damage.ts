@@ -5,7 +5,7 @@
  * than the parse -- which lets a cell missing its closing brace swallow the
  * cells after it (`cellsSpan`, `cellSpans`); what a damaged cell's source
  * still says, line by line (`sourceOf`); and which cells a broken list
- * still holds, to write back over it (`mendedCells`). The judge
+ * still holds, to write back over it (`mendCells`). The judge
  * (`judge.ts`) and the repairs (`repairs.ts`) read broken text through
  * these.
  */
@@ -62,16 +62,16 @@ export const sourceOf = (cell: string): string[] | undefined => {
  * closes it before the notebook's metadata. Undefined when not laid out so.
  */
 export const cellsSpan = (text: string): Span | undefined => {
-  const opening = /^([ \t]*)"cells"\s*:\s*\[/m.exec(text);
-  if (opening === null) return undefined;
-  const from = opening.index + opening[0].length - 1;
-  const closing = new RegExp(`^${opening[1]}\\],?[ \\t]*$`, "gm");
-  closing.lastIndex = from;
+  const openingMatch = /^([ \t]*)"cells"\s*:\s*\[/m.exec(text);
+  if (openingMatch === null) return undefined;
+  const from = openingMatch.index + openingMatch[0].length - 1;
+  const closingPattern = new RegExp(`^${openingMatch[1]}\\],?[ \\t]*$`, "gm");
+  closingPattern.lastIndex = from;
   let last: RegExpExecArray | null = null;
   for (
-    let match = closing.exec(text);
+    let match = closingPattern.exec(text);
     match !== null;
-    match = closing.exec(text)
+    match = closingPattern.exec(text)
   ) {
     last = match;
     // The first closing line followed by the notebook's own fields.
@@ -108,7 +108,7 @@ const closingBrace = (text: string, at: number): number | undefined => {
  * before it, if its id is still anywhere in the text. A cell whose id is
  * gone was removed, and stays removed.
  */
-export const mendedCells = (text: string, stretches: [from: number, to: number][], last: unknown[]): unknown[] => {
+export const mendCells = (text: string, stretches: [from: number, to: number][], last: unknown[]): unknown[] => {
   const idOf = (value: unknown) =>
     value !== null && typeof value === "object" && typeof (value as { id?: unknown }).id === "string" ? (value as { id: string }).id : undefined;
   const out: unknown[] = [];
@@ -146,9 +146,9 @@ export const mendedCells = (text: string, stretches: [from: number, to: number][
  * laid out like that.
  */
 export const cellSpans = (text: string): Span[] | undefined => {
-  const opening = /^([ \t]*)"cells"\s*:\s*\[[ \t]*$/m.exec(text);
-  if (opening === null) return undefined;
-  let at = opening.index + opening[0].length + 1;
+  const openingMatch = /^([ \t]*)"cells"\s*:\s*\[[ \t]*$/m.exec(text);
+  if (openingMatch === null) return undefined;
+  let at = openingMatch.index + openingMatch[0].length + 1;
   const spans: Span[] = [];
   let indent: string | undefined;
   let start: number | undefined;

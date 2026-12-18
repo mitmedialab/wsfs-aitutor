@@ -8,7 +8,7 @@ import { LanguageSettings } from "./settings";
  * analysis is made strict and one search path is added twice: the type
  * checking mode and the extra paths it would read, or nothing.
  */
-export const answeredFor = (section: string) => {
+export const answerFor = (section: string) => {
   const settings = new LanguageSettings();
   settings.update({ typeCheckingMode: "strict" });
   settings.addSearchPath("/workspace/lib");

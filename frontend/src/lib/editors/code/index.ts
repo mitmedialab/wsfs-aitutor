@@ -109,7 +109,7 @@ export const Editor = {
     workspace.diagnostics.unregister(filter),
 
   /** Every filter registered now. */
-  diagnosticFilters: () => workspace.diagnostics.registered(),
+  diagnosticFilters: () => workspace.diagnostics.listRegistered(),
 };
 
 export namespace Editor {
@@ -128,7 +128,7 @@ export namespace Editor {
  * the next. Positions are translated back on the way out, so hover, completion
  * and go-to-definition land where the reader is looking.
  */
-export const Chained = {
+export const Chains = {
   /** Analyze these files as one chain from now on. Returns the undo. */
   register: (chain: Chain) => workspace.chains.add(chain),
 

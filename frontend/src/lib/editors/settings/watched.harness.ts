@@ -26,33 +26,33 @@ const state = (version: string, checked: string | null, hash = "H-1"): WatchedSt
  * (`answer`), told by a made-up workspace: `tell` is its stream, `hold` it
  * showing a new version of `settings.json`.
  */
-const watching = () => {
+const createWatchedFiles = () => {
   vi.useFakeTimers();
   onTestFinished(() => void vi.useRealTimers());
   const answers: ((states: WatchedState[]) => void)[] = [];
   const listeners = new Set<(state: WatchedState) => void>();
   const changes = new Set<() => void>();
-  let held: string | undefined;
-  const watched = new WatchedFiles("workspace-1", {
-    fetch: () => new Promise((answered) => answers.push(answered)),
-    told: {
-      watched: (listener) => (listeners.add(listener), () => void listeners.delete(listener)),
-      version: (name) => (name === "settings.json" ? held : undefined),
-      changed: (listener) => (changes.add(listener), () => void changes.delete(listener)),
+  let heldVersion: string | undefined;
+  const watchedFiles = new WatchedFiles("workspace-1", {
+    fetch: () => new Promise((resolve) => answers.push(resolve)),
+    feed: {
+      watchStates: (listener) => (listeners.add(listener), () => void listeners.delete(listener)),
+      version: (name) => (name === "settings.json" ? heldVersion : undefined),
+      watchChanges: (listener) => (changes.add(listener), () => void changes.delete(listener)),
     },
   });
   return {
-    watched,
-    asked: () => answers.length,
+    watchedFiles,
+    countAsks: () => answers.length,
     answer: async (states: WatchedState[], which = answers.length - 1) => {
       answers[which]!(states);
       await vi.advanceTimersByTimeAsync(0);
     },
     tell: (one: WatchedState) => listeners.forEach((listener) => listener(one)),
-    hold: (version: string) => ((held = version), changes.forEach((changed) => changed())),
+    hold: (version: string) => ((heldVersion = version), changes.forEach((notify) => notify())),
     /** How `settings.json` stands now: the version it holds, and the one looked at last. */
     now: () => {
-      const one = watched.at("settings.json");
+      const one = watchedFiles.at("settings.json");
       return one && `${one.current}/${one.looked_at?.version ?? "-"}`;
     },
   };
@@ -62,13 +62,13 @@ const watching = () => {
  * Asked once, and never again however long it waits: no timer is left once
  * the list has answered, and an hour on nothing has been fetched.
  */
-export const askedOnce = async () => {
-  const { asked, answer } = watching();
+export const askOnce = async () => {
+  const { countAsks, answer } = createWatchedFiles();
   const before = vi.getTimerCount();
   await answer([state("V-1", "2026-12-02T09:00:00Z")]);
   const after = vi.getTimerCount();
   await vi.advanceTimersByTimeAsync(3_600_000);
-  return { asked: asked(), timersWhileAsking: before, timersAfter: after, timersAnHourOn: vi.getTimerCount() };
+  return { asks: countAsks(), timersWhileAsking: before, timersAfter: after, timersAnHourOn: vi.getTimerCount() };
 };
 
 /**
@@ -78,14 +78,14 @@ export const askedOnce = async () => {
  * over it; one checked later is.
  */
 export const theNewerStands = async () => {
-  const { answer, tell, now } = watching();
+  const { answer, tell, now } = createWatchedFiles();
   tell(state("V-2", "2026-12-02T09:00:00.000002Z"));
   await answer([state("V-1", "2026-12-02T09:00:00.000001Z")]);
-  const overtaken = now();
+  const afterOlderList = now();
   tell(state("V-0", "2026-12-02T09:00:00Z"));
   const late = now();
   tell(state("V-3", "2026-12-02T09:00:01Z"));
-  return { overtaken, late, newer: now() };
+  return { afterOlderList, late, newer: now() };
 };
 
 /**
@@ -93,18 +93,18 @@ export const theNewerStands = async () => {
  * one; until then, the server's.
  */
 export const currentIsTheWorkspaces = async () => {
-  const { answer, hold, now } = watching();
+  const { answer, hold, now } = createWatchedFiles();
   await answer([state("V-1", "2026-12-02T09:00:00Z")]);
   const before = now();
   hold("V-2");
-  return { before, held: now() };
+  return { before, afterHold: now() };
 };
 
 /** A failed list knows of no file, and a list asked again over an older one that answers late keeps the newer. */
-export const newestAsked = async () => {
-  const { watched, asked, answer, now } = watching();
-  void watched.refresh();
+export const answerOutOfOrder = async () => {
+  const { watchedFiles, countAsks, answer, now } = createWatchedFiles();
+  void watchedFiles.refresh();
   await answer([state("V-2", "2026-12-02T09:00:01Z")], 1);
   await answer([state("V-1", "2026-12-02T09:00:00Z")], 0);
-  return { asked: asked(), now: now() };
+  return { asks: countAsks(), now: now() };
 };

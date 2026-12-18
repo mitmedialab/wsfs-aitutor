@@ -37,7 +37,7 @@ const isJson = (value: unknown): value is Json => {
 export const settingsIn = (value: Json | undefined): Settings => (isObject(value) ? structuredClone(value) : {});
 
 /** `value` at the end of `steps` that don't exist yet: `["a", 0]` and 1 is `{ a: [1] }`. */
-const nested = (steps: readonly (string | number)[], value: Json): Json =>
+const nest = (steps: readonly (string | number)[], value: Json): Json =>
   steps.reduceRight<Json>((inner, step) => (typeof step === "number" ? [inner] : { [step]: inner }), value);
 
 export class DocumentModel extends Model<"edit" | "view", Settings> {
@@ -110,18 +110,18 @@ export class DocumentModel extends Model<"edit" | "view", Settings> {
       const node = doc.node(at);
       // Typed, from what the field showed, so somebody else's typing in it is kept.
       if (typeof value === "string" && node?.kind === "string") {
-        const shown = this.get({ path });
-        return doc.type(at, value, typeof shown === "string" ? shown : undefined).ok;
+        const shownValue = this.get({ path });
+        return doc.type(at, value, typeof shownValue === "string" ? shownValue : undefined).ok;
       }
       return doc.set(at, value).ok;
     }
 
     const holder = at.slice(0, there);
     const step = at[there];
-    const built = nested(at.slice(there + 1), value);
+    const nestedValue = nest(at.slice(there + 1), value);
     const kind = doc.node(holder)?.kind;
-    if (kind === "object") return doc.add(holder, String(step), built).ok;
-    if (kind === "array" && typeof step === "number") return doc.insert(holder, step, built).ok;
+    if (kind === "object") return doc.add(holder, String(step), nestedValue).ok;
+    if (kind === "array" && typeof step === "number") return doc.insert(holder, step, nestedValue).ok;
     return false;
   }
 }

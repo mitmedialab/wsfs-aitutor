@@ -21,27 +21,27 @@ import { DiagnosticFilters, type Diagnostic } from "./diagnostics";
 
 const LANGUAGE_ID = "python";
 
-type Filtering = {
+type FilterContext = {
   filters: DiagnosticFilters;
   toPath: (uri: monaco.Uri) => string;
 };
 
-const documentAt = ({ toPath }: Filtering, uri: monaco.Uri) => {
+const documentAt = ({ toPath }: FilterContext, uri: monaco.Uri) => {
   const model = monaco.editor.getModel(uri);
   return model && { path: toPath(uri), lines: model.getLinesContent() };
 };
 
 /** The server pushes diagnostics when the client cannot pull them. */
-const pushed =
-  (filtering: Filtering) =>
+const filterPushedDiagnostics =
+  (context: FilterContext) =>
   (
     uri: monaco.Uri,
     diagnostics: Diagnostic[],
     next: (uri: monaco.Uri, diagnostics: Diagnostic[]) => void,
   ) => {
-    const document = documentAt(filtering, uri);
+    const document = documentAt(context, uri);
     if (!document) return next(uri, diagnostics);
-    next(uri, filtering.filters.apply(diagnostics, document));
+    next(uri, context.filters.apply(diagnostics, document));
   };
 
 const uriOf = (document: TextDocument | Uri) =>
@@ -57,8 +57,8 @@ const isFullReport = (
  * this is the path that actually runs — the pushed one is kept for servers
  * that do not.
  */
-const pulled =
-  (filtering: Filtering) =>
+const filterPulledDiagnostics =
+  (context: FilterContext) =>
   async (
     document: TextDocument | Uri,
     previousResultId: string | undefined,
@@ -67,9 +67,9 @@ const pulled =
   ) => {
     const report = await next(document, previousResultId, token);
     if (!isFullReport(report)) return report;
-    const within = documentAt(filtering, uriOf(document));
+    const within = documentAt(context, uriOf(document));
     if (!within) return report;
-    return { ...report, items: filtering.filters.apply(report.items, within) };
+    return { ...report, items: context.filters.apply(report.items, within) };
   };
 
 const INITIALIZE = "initialize";
@@ -95,9 +95,9 @@ const preferPublishedDiagnostics = (message: Message) => {
   };
 };
 
-const published = (interceptor: MessageInterceptor): MessageInterceptor => ({
-  incoming: interceptor.incoming,
-  outgoing: (message) => interceptor.outgoing(preferPublishedDiagnostics(message)),
+const preferPublishing = (interceptor: MessageInterceptor): MessageInterceptor => ({
+  transformIncoming: interceptor.transformIncoming,
+  transformOutgoing: (message) => interceptor.transformOutgoing(preferPublishedDiagnostics(message)),
 });
 
 export type LanguageClientOptions = {
@@ -122,7 +122,7 @@ export const createLanguageClient = async ({
       reader: new BrowserMessageReader(rpcOnly(worker)),
       writer: new BrowserMessageWriter(worker),
     },
-    published(interceptor),
+    preferPublishing(interceptor),
   );
 
   const host = new MonacoEditorLanguageClientWrapper();
@@ -143,8 +143,8 @@ export const createLanguageClient = async ({
           clientOptions: {
             documentSelector: [LANGUAGE_ID],
             middleware: {
-              handleDiagnostics: pushed({ filters: diagnostics, toPath }),
-              provideDiagnostics: pulled({ filters: diagnostics, toPath }),
+              handleDiagnostics: filterPushedDiagnostics({ filters: diagnostics, toPath }),
+              provideDiagnostics: filterPulledDiagnostics({ filters: diagnostics, toPath }),
               workspace: {
                 configuration: (params) => settings.answer(params.items),
               },

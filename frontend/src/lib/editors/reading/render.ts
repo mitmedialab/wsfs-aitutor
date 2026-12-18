@@ -18,7 +18,7 @@ export const escape = (s: string) =>
 /** One line's text, escaped, with `code` marked. */
 const inline = (s: string) => escape(s).replace(/`([^`]+)`/g, "<code>$1</code>");
 
-export const rendered = (source: string) => {
+export const render = (source: string) => {
   const out: string[] = [];
   let list: string[] = [];
   let fence: string[] | null = null;
@@ -56,10 +56,10 @@ export const rendered = (source: string) => {
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
 
-declare namespace rendered {
+declare namespace render {
   /** the marks a reading has, and nothing in its text becoming markup */
   export type Marks = Table<
-    typeof rendered,
+    typeof render,
     [
       [args: [source: "## Strings\n\nA string is text."], expected: "<h3>Strings</h3><p>A string is text.</p>"],
       [args: [source: "- one\n- two\n\nAfter"], expected: "<ul><li>one</li><li>two</li></ul><p>After</p>"],

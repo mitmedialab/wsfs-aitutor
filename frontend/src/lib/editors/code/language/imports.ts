@@ -19,25 +19,25 @@ const clauses = (list: string) =>
     .map(withoutAlias)
     .filter((name) => name.length > 0 && name !== "*");
 
-const segments = (dotted: string) => dotted.split(".").filter(Boolean);
+const segments = (dottedName: string) => dottedName.split(".").filter(Boolean);
 
 const fromImport = (line: string): ImportReference | undefined => {
   const match = FROM_IMPORT.exec(line);
   if (!match) return undefined;
-  const [, dots, dotted, imported] = match;
+  const [, dots, dottedName, importedNames] = match;
   return {
     ascend: dots.length,
-    parts: segments(dotted),
-    names: clauses(imported),
+    parts: segments(dottedName),
+    names: clauses(importedNames),
   };
 };
 
 const plainImports = (line: string): ImportReference[] => {
   const match = PLAIN_IMPORT.exec(line);
   return match
-    ? clauses(match[1]).map((dotted) => ({
+    ? clauses(match[1]).map((dottedName) => ({
         ascend: 0,
-        parts: segments(dotted),
+        parts: segments(dottedName),
         names: [],
       }))
     : [];

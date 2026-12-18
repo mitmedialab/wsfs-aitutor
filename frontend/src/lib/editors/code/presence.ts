@@ -63,10 +63,10 @@ export type Someone = {
 const LONGEST_NAME = 40;
 
 /** A relative position that somebody sent, as an offset in `text`, if it is one there. */
-const offsetIn = (text: Y.Text, sent: unknown): number | undefined => {
-  if (!sent || typeof sent !== "object" || !text.doc) return undefined;
+const offsetIn = (text: Y.Text, sentPosition: unknown): number | undefined => {
+  if (!sentPosition || typeof sentPosition !== "object" || !text.doc) return undefined;
   try {
-    const at = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(sent), text.doc);
+    const at = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(sentPosition), text.doc);
     return at?.type === text ? at.index : undefined;
   } catch {
     // Not a position at all: another client's bug, which is no reason to
@@ -84,7 +84,7 @@ const offsetIn = (text: Y.Text, sent: unknown): number | undefined => {
  */
 export const othersIn = (awareness: Pick<Awareness, "getStates">, text: Y.Text): Someone[] => {
   const self = text.doc?.clientID;
-  const found: Someone[] = [];
+  const others: Someone[] = [];
   awareness.getStates().forEach((state, client) => {
     if (client === self || !state || typeof state !== "object") return;
     const { selection, user } = state as { selection?: { anchor?: unknown; head?: unknown } | null; user?: { name?: unknown } };
@@ -93,13 +93,13 @@ export const othersIn = (awareness: Pick<Awareness, "getStates">, text: Y.Text):
     const head = offsetIn(text, selection.head);
     if (anchor === undefined || head === undefined) return;
     const name = typeof user?.name === "string" ? user.name.trim().slice(0, LONGEST_NAME) : "";
-    found.push({ client, name, anchor, head });
+    others.push({ client, name, anchor, head });
   });
-  return found.sort((one, other) => one.client - other.client);
+  return others.sort((one, other) => one.client - other.client);
 };
 
 /** The editor, as far as drawing people in it goes. */
-export type Drawn = Pick<
+export type PresenceEditor = Pick<
   editor.IStandaloneCodeEditor,
   | "getModel"
   | "getSelection"
@@ -123,7 +123,7 @@ const STYLES = "remote-people";
  * apart. A caret is drawn as y-monaco's demo draws one: a bar laid over the
  * text, which moves nothing.
  */
-const styled = () => {
+const addStyles = () => {
   if (typeof document === "undefined" || document.getElementById(STYLES)) return;
   const style = document.createElement("style");
   style.id = STYLES;
@@ -157,14 +157,14 @@ class NameLabel implements editor.IContentWidget {
  * that takes this person's caret back from everybody else, and draws nobody.
  */
 export const showPresence = (
-  shown: Drawn,
+  codeEditor: PresenceEditor,
   text: Y.Text,
   awareness: Awareness,
   name: string,
 ): IDisposable => {
-  styled();
+  addStyles();
   const self = text.doc?.clientID ?? 0;
-  const carets = shown.createDecorationsCollection();
+  const carets = codeEditor.createDecorationsCollection();
   const labels = new Map<number, NameLabel>();
   let stopped = false;
   /** Gone with its provider: it is not told anything more. */
@@ -178,10 +178,10 @@ export const showPresence = (
    * so it is the same selection; sending it again would send one update to
    * everybody for every key anybody presses.
    */
-  let sent = "";
+  let sentSelection = "";
   const send = () => {
-    const selection = shown.getSelection();
-    const model = shown.getModel();
+    const selection = codeEditor.getSelection();
+    const model = codeEditor.getModel();
     if (ended || !selection || !model) return;
     const at = (lineNumber: number, column: number) =>
       Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(text, model.getOffsetAt({ lineNumber, column })));
@@ -189,15 +189,15 @@ export const showPresence = (
       anchor: at(selection.selectionStartLineNumber, selection.selectionStartColumn),
       head: at(selection.positionLineNumber, selection.positionColumn),
     };
-    const said = JSON.stringify(now);
-    if (said === sent) return;
-    sent = said;
+    const selectionJson = JSON.stringify(now);
+    if (selectionJson === sentSelection) return;
+    sentSelection = selectionJson;
     awareness.setLocalStateField("selection", now);
   };
 
   const draw = () => {
     scheduled = false;
-    const model = shown.getModel();
+    const model = codeEditor.getModel();
     if (stopped || !model) return;
     const people = othersIn(awareness, text);
     carets.set(
@@ -222,22 +222,22 @@ export const showPresence = (
         ];
       }),
     );
-    const named = new Set<number>();
+    const namedClients = new Set<number>();
     for (const { client, name, head } of people) {
       if (!name) continue;
-      named.add(client);
+      namedClients.add(client);
       let label = labels.get(client);
       const fresh = label === undefined;
       label ??= new NameLabel(client);
       labels.set(client, label);
       label.node.textContent = name;
       label.position = model.getPositionAt(head);
-      if (fresh) shown.addContentWidget(label);
-      else shown.layoutContentWidget(label);
+      if (fresh) codeEditor.addContentWidget(label);
+      else codeEditor.layoutContentWidget(label);
     }
     for (const [client, label] of labels)
-      if (!named.has(client)) {
-        shown.removeContentWidget(label);
+      if (!namedClients.has(client)) {
+        codeEditor.removeContentWidget(label);
         labels.delete(client);
       }
   };
@@ -260,7 +260,7 @@ export const showPresence = (
   awareness.on("change", redraw);
   awareness.on("destroy", end);
   text.observe(redraw);
-  const moved = shown.onDidChangeCursorSelection(send);
+  const selectionListener = codeEditor.onDidChangeCursorSelection(send);
   awareness.setLocalStateField("user", { name, color: colorOf(self) });
   send();
   redraw();
@@ -269,12 +269,12 @@ export const showPresence = (
     dispose: () => {
       if (stopped) return;
       stopped = true;
-      moved.dispose();
+      selectionListener.dispose();
       text.unobserve(redraw);
       awareness.off("change", redraw);
       awareness.off("destroy", end);
       carets.clear();
-      for (const label of labels.values()) shown.removeContentWidget(label);
+      for (const label of labels.values()) codeEditor.removeContentWidget(label);
       labels.clear();
       if (!ended) awareness.setLocalStateField("selection", null);
     },
@@ -289,9 +289,9 @@ export const showPresence = (
 import type { Expect, Invoke } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
   aCaretStaysByItsCharacter,
-  drawnOnceItsCharacterArrives,
+  deliverItsCharacterLate,
   eachSeesTheOther,
-  goneWhenTheyGo,
+  closeReopenAndLeave,
   nothingSentForSomebodyElsesTyping,
   onlyCaretsInThisText,
 } from "./presence.harness";
@@ -337,11 +337,11 @@ declare namespace showPresence {
    * Somebody whose connection goes is gone from everybody's editor.
    */
   export type GoneWhenTheyGo = Expect<
-    Invoke<typeof goneWhenTheyGo, []>,
+    Invoke<typeof closeReopenAndLeave, []>,
     "=",
     {
       bothIn: { ada: ["caret 1:1 remote-2", "name Ben 1:1 remote-2"]; ben: ["caret 1:4 remote-1", "name Ada 1:4 remote-1"] };
-      adaClosedIt: { ada: []; ben: []; adaListening: 0 };
+      adaClosedIt: { ada: []; ben: []; adaListenerCount: 0 };
       adaOpenedItAgain: { ada: ["caret 1:1 remote-2", "name Ben 1:1 remote-2"]; ben: ["caret 1:4 remote-1", "name Ada 1:4 remote-1"] };
       benLeft: { ada: [] };
     }
@@ -352,7 +352,7 @@ declare namespace showPresence {
    * the character arrives, and then it is drawn by it.
    */
   export type OnceItsCharacterArrives = Expect<
-    Invoke<typeof drawnOnceItsCharacterArrives, []>,
+    Invoke<typeof deliverItsCharacterLate, []>,
     "=",
     { before: []; after: ["caret 1:2 remote-2", "name Ben 1:2 remote-2"] }
   >;
