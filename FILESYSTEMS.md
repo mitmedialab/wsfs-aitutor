@@ -35,9 +35,8 @@ requests that make the same one at once get the same workspace. A person's
 first open makes their work under a lock, so a second open at the same
 moment waits and finds it; were anything to pass the lock by, the insert
 does nothing on the index, and both get the one there is. The model is
-`backend/database/models/workspace.py`, and the migrations are
-`backend/alembic/versions/workspace_kinds.py` and, for `work`,
-`one_work_and_activity_name.py`.
+`backend/database/models/workspace.py`, and its migration is
+`backend/alembic/versions/initial.py`.
 
 Every existing workspace is `work`. Its scope columns kept their names, so
 nothing that reads a person's work changed. Routes that only make sense for
