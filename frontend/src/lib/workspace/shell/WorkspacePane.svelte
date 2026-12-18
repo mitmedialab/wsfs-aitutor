@@ -32,6 +32,7 @@
     entering,
     storage,
     room,
+    tutor = true,
     tutorModel,
     tutorThinking,
     tutorChanges,
@@ -47,6 +48,8 @@
     storage?: Faltering;
     /** What the last pass at making room found. */
     room?: Reclamation;
+    /** Whether this person has the tutor here. See `Workspace.svelte`. */
+    tutor?: boolean;
     /**
      * Which model answers here, or nothing for the server's default.
      *
@@ -136,6 +139,7 @@
       {workspace}
       {entering}
       {model}
+      {tutor}
       {tutorModel}
       {tutorThinking}
       {tutorChanges}

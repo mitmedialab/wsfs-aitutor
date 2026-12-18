@@ -61,12 +61,19 @@ would not have a student read.
 **It answers the course's own people.** Whoever is enrolled in the course, in
 any role, and platform admins (`answers` in `routes/tutor_settings.py`).
 Somebody a guest link let in from outside the course, a guest or a visitor
-signed in as themselves, has the panel but is told `NOT_A_MEMBER` ("The tutor
-answers the people in this course, so it can't answer you here."), as a canned
-answer, with no model asked: a link handed around spends nothing of the
-course's keys. (Were one answered, the briefing would still teach by the
-default: it reads `TUTOR.md` only as the asker could, and a guest cannot open
-either folder.)
+signed in as themselves, has no tutor. The workspace's load says so up front
+(`tutor: false`, from `tutor_shown` in `routes/workspace/endpoints.py`), and
+their page draws no tutor panel: no chat, no "Edits on" switch, no thinking
+control. Their layout is the one without the tutor (`layout_for`): `chat`
+is `full`, and `file_and_chat` is `file`, the one file alone, with the files
+taking the tutor's room. A question sent anyway is answered `NOT_A_MEMBER`
+("The tutor answers the people in this course, so it can't answer you
+here."), as a canned answer, with no model asked: a link handed around
+spends nothing of the course's keys. (Were one answered, the briefing would
+still teach by the default: it reads `TUTOR.md` only as the asker could, and
+a guest cannot open either folder.) An activity whose tutor is switched off
+(`tutor.answers` false) is not this: its panel is still drawn, and each
+question there is answered that the tutor is unavailable.
 
 **What it may do is a handful of switches** (`TutorConfig`,
 `backend/database/models/course.py`), set for a course under `tutor` in
@@ -93,10 +100,10 @@ no `create_file`; a call for any other file is answered "not changed" by the
 server, before the browser sees it (`workspace.only_edits`). In `chat`, the
 chat alone, it is offered nothing that changes the work. A layout is about
 a student's work only: asked in `/activity` or `/course`, the tutor is never
-limited by one, and those files always open whole. The workspace's load answers with what was resolved
-(`model`, `thinking`, `tutor_changes`, `tutor_notes`, `layout`,
-`layout_file`), and the browser draws
-from that.
+limited by one, and those files always open whole. The workspace's load
+answers with what was resolved for whoever opened it (`tutor`, `model`,
+`thinking`, `tutor_changes`, `tutor_notes`, `layout`, `layout_file`), and
+the browser draws from that.
 
 ## What a question carries
 
@@ -259,7 +266,8 @@ files". Gemini offers no `off` because its API has none.
 Tests: `backend/llms/tutor/__tests__/briefing.py` (the one tutor: settings,
 kits by what is open and by the switches, the course's and the activity's
 instructions, staff and guests), `backend/routes/__tests__/tutor_settings.py`
-(the routes: the load, `?model=`, the admin settings, who is answered),
+(the routes: the load, `?model=`, the admin settings, who is answered and
+the layout without the tutor),
 `backend/llms/tutor/__tests__/workspace_tools.py` (the reads),
 `folders.py` (the tutor's own folders), `tool_rounds.py` (the loop, against
 every provider's fake, and a browser call the server prepares), `replayed.py`

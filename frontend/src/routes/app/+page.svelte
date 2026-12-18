@@ -215,9 +215,10 @@
 
     /**
      * Notes off is a menu without the tutor's folders: there is nothing of
-     * this activity's in them to look at.
+     * this activity's in them to look at. Nor for somebody with no tutor
+     * here (`tutor`), who has no notes of its.
      */
-    here = { ...here!, notes: response.tutor_notes ?? true };
+    here = { ...here!, notes: response.tutor && (response.tutor_notes ?? true) };
     encodedId = response.workspace_id;
     shared = files ? false : Boolean(user) || response.workspace.shared;
 

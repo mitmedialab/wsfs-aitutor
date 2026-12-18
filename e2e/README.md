@@ -420,11 +420,14 @@ work. It makes a new activity with two starter files and sets its layout
 through the admin route, which writes it into the activity's
 `settings.json`. A new student then sees everything under `full`; `main.py`
 open beside the tutor and no explorer under `file_and_chat`; and the tutor
-alone, the width of the page, under `chat`. Staff opening the activity's own
-files see all of them whatever its layout, because a layout shapes only a
-student's work. A layout naming a file that isn't a starter file is
-refused and changes nothing. Needs no model. Each run adds an activity to
-the seeded course.
+alone, the width of the page, under `chat`. The student makes a guest link,
+and a browser with no account opens it: the guest has no tutor panel at all,
+and the files reach the page's right edge where it would have been, with
+`main.py` alone under `file_and_chat` and the explorer and files under
+`chat`. Staff opening the activity's own files see all of them whatever its
+layout, because a layout shapes only a student's work. A layout naming a
+file that isn't a starter file is refused and changes nothing. Needs no
+model. Each run adds an activity to the seeded course.
 
 ```bash
 node e2e/browser/layouts.mjs
@@ -473,8 +476,10 @@ node e2e/browser/run-file.mjs
 Staff allow guest links in the activity; a student makes one in the Share
 panel; a browser with no session opens it, lands in the student's workspace
 with the secret gone from the address bar and "Guest" in the account menu,
-and types into the student's file, which the server then has. The guest
-reaches no course's activities, no admin route and no course files. Where
+and with no tutor: its load says `tutor: false` and its page has no tutor
+panel, where the student's has one. The guest types into the student's file,
+which the server then has. The guest reaches no course's activities, no
+admin route and no course files. Where
 calls are configured, the student and the guest join the call and each sees
 the other. Last, the student turns the link off and the guest's next request
 is refused. Staff's setting is put back at the end.

@@ -8,7 +8,9 @@
  *   2. the student makes a guest link in the Share panel
  *   3. a browser with no session opens it: it lands in the workspace, the
  *      secret is gone from the address bar, the account says "Guest", and
- *      the student's file is there
+ *      the student's file is there. There is no tutor: the load says so
+ *      (`tutor: false`), and the page has no chat panel, where the student's
+ *      has one
  *   4. the guest types into the file, and the student's copy on the server
  *      has it
  *   5. the guest reaches nothing else: the course's activities, the
@@ -174,6 +176,10 @@ try {
   const guestPage = await guestContext.newPage();
   guestPage.on("pageerror", (error) => errors.push(`guest: ${error.message}`));
   const guest = { page: guestPage, seen: watch(guestPage) };
+  const landing = { body: undefined };
+  guestPage.on("response", async (response) => {
+    if (/\/workspace\/default\/owner\?/.test(response.url())) landing.body = await response.json().catch(() => undefined);
+  });
   await guestPage.goto(url.replace(/^https?:\/\/[^/]+/, APP), { waitUntil: "domcontentloaded", timeout: 90_000 });
   const landed = await until(guestPage, async () => (await guestPage.locator("file-tree-container").count()) > 0, 60_000);
   check(landed, "they land in the workspace", (await guestPage.locator("main, body").first().innerText().catch(() => "")).slice(0, 200));
@@ -191,6 +197,22 @@ try {
     await guestPage.locator('[data-region="account-email"]').first().textContent().catch(() => "(no menu)"),
   );
   await guestPage.keyboard.press("Escape");
+  // The tutor answers the course's own people, and the guest is told so up
+  // front: no chat, no "Edits on" switch, no thinking control.
+  check(
+    await until(guestPage, async () => landing.body !== undefined, 10_000) && landing.body?.tutor === false,
+    "the guest's load says they have no tutor",
+    JSON.stringify({ tutor: landing.body?.tutor, layout: landing.body?.layout }),
+  );
+  check(
+    (await guestPage.locator('[data-region="assistant"]').count()) === 0,
+    "the guest's page has no tutor panel",
+    await guestPage.locator('[data-region="assistant"]').first().innerText().catch(() => ""),
+  );
+  check(
+    (await owner.page.locator('[data-region="assistant"] textarea').count()) > 0,
+    "the student's page has the tutor",
+  );
 
   // ── 4 ───────────────────────────────────────────────────────────────────
   console.log("\nthe guest types into the file");

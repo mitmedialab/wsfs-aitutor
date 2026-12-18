@@ -68,27 +68,37 @@ export const load = ({ activity, course, user, files }: Target): Promise<Opened>
  * WHAT THE TUTOR MAY DO HERE, as the activity's and the course's tutor
  * settings say (`routes/tutor_settings.py`).
  *
+ * WHETHER THERE IS A TUTOR AT ALL, as the server says (`tutor`): the course's
+ * own people have one, and somebody a guest link let in from outside the
+ * course has none, so their page draws no chat. Not worked out here from who
+ * the person seems to be: the server is the one that answers questions, and
+ * the one that says whom it answers.
+ *
  * THE LAYOUT IS FOR WORK, and the server is what says so. An activity's
  * settings say what a STUDENT is shown of their work (`layout` in
  * `/activity/settings.json`): one file beside the tutor, say, or the tutor
  * alone. The activity's own files, the course's and the tutor's notes are
  * opened to read and change them, so the server answers `full` for those
- * (`tutor_settings`), and the tutor asked there is not limited either. Drawn
- * as answered, like the rest: a page that decided it too would be a second
- * rule to keep in step.
+ * (`tutor_settings`), and the tutor asked there is not limited either. For
+ * somebody with no tutor it answers the layout without one: `full` for the
+ * tutor alone, and `file`, the one file alone, for one file beside it.
+ * Drawn as answered, like the rest: a page that decided it too would be a
+ * second rule to keep in step.
  */
 export const shown = (
-  opened: Pick<Opened, "model" | "thinking" | "tutor_changes" | "layout" | "layout_file"> & {
+  opened: Pick<Opened, "tutor" | "model" | "thinking" | "tutor_changes" | "layout" | "layout_file"> & {
     readonly?: boolean | null;
   },
 ): {
   readonly: boolean;
+  tutor: boolean;
   tutorModel: string | undefined;
   tutorThinking: string[] | undefined;
   tutorChanges: Changes | undefined;
   layout: Layout;
 } => ({
   readonly: opened.readonly ?? false,
+  tutor: opened.tutor,
   tutorModel: opened.model ?? undefined,
   tutorThinking: opened.thinking ?? undefined,
   tutorChanges: opened.tutor_changes ?? undefined,
@@ -127,6 +137,7 @@ declare namespace shown {
       typeof shown,
       [
         opened: {
+          tutor: true;
           model: "a-model";
           thinking: ["low", "high"];
           tutor_changes: "offer";
@@ -138,6 +149,7 @@ declare namespace shown {
     "=",
     {
       readonly: false;
+      tutor: true;
       tutorModel: "a-model";
       tutorThinking: ["low", "high"];
       tutorChanges: "offer";
@@ -150,6 +162,7 @@ declare namespace shown {
       typeof shown,
       [
         opened: {
+          tutor: true;
           model: "a-model";
           thinking: ["low"];
           tutor_changes: "never";
@@ -162,10 +175,36 @@ declare namespace shown {
     "=",
     {
       readonly: true;
+      tutor: true;
       tutorModel: "a-model";
       tutorThinking: ["low"];
       tutorChanges: "never";
       layout: { kind: "full"; file: null };
+    }
+  >;
+  /** somebody the tutor does not answer has none, and the one file the layout shows, alone, as the server answered */
+  export type NoTutor = Expect<
+    Invoke<
+      typeof shown,
+      [
+        opened: {
+          tutor: false;
+          model: "a-model";
+          thinking: [];
+          tutor_changes: "offer_or_apply";
+          layout: "file";
+          layout_file: "main.py";
+        },
+      ]
+    >,
+    "=",
+    {
+      readonly: false;
+      tutor: false;
+      tutorModel: "a-model";
+      tutorThinking: [];
+      tutorChanges: "offer_or_apply";
+      layout: { kind: "file"; file: "main.py" };
     }
   >;
 }

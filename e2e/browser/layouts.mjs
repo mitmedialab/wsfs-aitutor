@@ -1,6 +1,7 @@
 /**
  * An activity's layout says what a student sees: everything, one file
- * beside the tutor, or the tutor alone.
+ * beside the tutor, or the tutor alone. Somebody the tutor doesn't answer
+ * sees the same without the tutor.
  *
  *   node browser/layouts.mjs
  *
@@ -12,6 +13,11 @@
  *   full           the explorer, the open files and the tutor;
  *   file_and_chat  `main.py` open beside the tutor, and no explorer;
  *   chat           the tutor alone.
+ *
+ * The student also makes a guest link, and a browser with no account opens
+ * it: the guest has no tutor at all, and the files take the room it would
+ * have had. Under `file_and_chat` they see `main.py` alone; under `chat`,
+ * the explorer and the files.
  *
  * Also that a layout naming a file that is not a starter file is refused,
  * and changes nothing. Each run adds an activity to the seeded course, named
@@ -60,13 +66,19 @@ const shown = (page) =>
       const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
       return hit !== null && (element === hit || element.contains(hit));
     };
-    const tutor = [...document.querySelectorAll("textarea")].find(visible);
+    const tutor = [...document.querySelectorAll('[data-region="assistant"] textarea')].find(visible);
+    const shell = document.querySelector('[data-region="shell"]')?.getBoundingClientRect();
+    const documents = [...document.querySelectorAll('[data-region="documents"]')].find(visible)?.getBoundingClientRect();
     return {
       explorer: visible(document.querySelector("file-tree-container")),
       editor: [...document.querySelectorAll(".monaco-editor")].some(visible),
       tutor: tutor !== undefined,
+      /* Any of the tutor's panel at all, drawn or not. */
+      assistant: document.querySelector('[data-region="assistant"]') !== null,
       /* How much of the page's width the tutor's box takes. */
       tutorShare: tutor ? Math.round((tutor.getBoundingClientRect().width / window.innerWidth) * 100) / 100 : 0,
+      /* Whether the files reach the workspace's right edge: no gap where a tutor would be. */
+      filesToTheEdge: shell !== undefined && documents !== undefined && Math.abs(shell.right - documents.right) < 4,
     };
   });
 
@@ -100,7 +112,7 @@ try {
     const config = (await api(admin, "GET", `/admin/workspace/config?activity_id=${made.body.id}`)).body;
     return api(admin, "POST", "/admin/workspace/config", {
       activity_id: made.body.id,
-      config: { ...config, layout: kind, layout_file: file },
+      config: { ...config, guest_links: true, layout: kind, layout_file: file },
     });
   };
 
@@ -130,6 +142,31 @@ try {
   check("the file shown is main.py", tab);
   if (process.env.SHOTS) await student.screenshot({ path: `${process.env.SHOTS}/layout-file-and-chat.png` });
 
+  // A guest, by the student's guest link: no tutor, so the one file alone.
+  const theirs = await api(student, "GET", `/workspace/default?slug_or_activity_id=${made.body.slug}`);
+  const link = await api(student, "POST", "/workspace/guest-link", { workspace_id: theirs.body?.workspace_id });
+  check("the student makes a guest link", link.status === 200 && typeof link.body?.secret === "string", JSON.stringify(link).slice(0, 200));
+  const guest = await (await newContext(browser)).newPage();
+  const landed = { body: undefined };
+  guest.on("response", async (response) => {
+    if (/\/workspace\/default\/owner\?/.test(response.url())) landed.body = await response.json().catch(() => undefined);
+  });
+  await guest.goto(`${APP}/app/guest/#${link.body?.secret}`, { waitUntil: "domcontentloaded", timeout: 90_000 });
+  await guest.waitForSelector(".monaco-editor", { timeout: 120_000 });
+  await guest.waitForTimeout(3_000);
+  check(
+    "the guest's load says they have no tutor, and the one file alone",
+    landed.body?.tutor === false && landed.body?.layout === "file" && landed.body?.layout_file === "main.py",
+    JSON.stringify({ tutor: landed.body?.tutor, layout: landed.body?.layout, file: landed.body?.layout_file }),
+  );
+  const alone = await shown(guest);
+  check(
+    "file_and_chat, for a guest: main.py alone, to the page's edge, and no tutor",
+    !alone.explorer && alone.editor && !alone.assistant && alone.filesToTheEdge,
+    JSON.stringify(alone),
+  );
+  if (process.env.SHOTS) await guest.screenshot({ path: `${process.env.SHOTS}/layout-file-guest.png` });
+
   const chatOnly = await layout("chat");
   check("the layout is set to the tutor alone", chatOnly.status === 200 && chatOnly.body?.layout === "chat", JSON.stringify(chatOnly).slice(0, 200));
   await student.reload({ waitUntil: "domcontentloaded", timeout: 90_000 });
@@ -141,6 +178,17 @@ try {
   check("chat: the tutor alone", !chat.explorer && !chat.editor && chat.tutor, JSON.stringify(chat));
   check("chat: the tutor takes the page's width", chat.tutorShare > 0.8, JSON.stringify(chat));
   if (process.env.SHOTS) await student.screenshot({ path: `${process.env.SHOTS}/layout-chat.png` });
+
+  await guest.reload({ waitUntil: "domcontentloaded", timeout: 90_000 });
+  await guest.waitForSelector("file-tree-container", { timeout: 120_000 });
+  await guest.waitForTimeout(3_000);
+  const instead = await shown(guest);
+  check(
+    "chat, for a guest: the explorer and the files, to the page's edge, and no tutor",
+    instead.explorer && !instead.assistant && instead.filesToTheEdge,
+    JSON.stringify(instead),
+  );
+  if (process.env.SHOTS) await guest.screenshot({ path: `${process.env.SHOTS}/layout-full-guest.png` });
 
   const settings = await api(admin, "GET", `/admin/workspace/config?activity_id=${made.body.id}`);
   check("what the route set is what the settings hold", settings.body?.layout === "chat", JSON.stringify(settings.body));

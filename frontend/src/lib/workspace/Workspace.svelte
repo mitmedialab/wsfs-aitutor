@@ -45,9 +45,11 @@
    * What a person is shown of a workspace: everything (`full`), one file
    * beside the tutor (`file_and_chat`, the file at `file`), or the tutor
    * alone (`chat`). An activity's settings choose it; the workspace's load
-   * says which (`layout`, `layout_file`).
+   * says which (`layout`, `layout_file`). `file`, the one file alone, is
+   * `file_and_chat` for somebody with no tutor: no setting names it, and the
+   * server answers it.
    */
-  export type Layout = { kind: "full" | "file_and_chat" | "chat"; file?: string | null };
+  export type Layout = { kind: "full" | "file" | "file_and_chat" | "chat"; file?: string | null };
 </script>
 
 <script lang="ts">
@@ -104,6 +106,7 @@
     onSnapshot,
     oneFileAtATime = false,
     layout = { kind: "full" },
+    tutor = true,
     tutorModel,
     tutorChanges,
     tutorThinking,
@@ -145,8 +148,8 @@
      * What the person is shown, as the activity's settings say
      * (`layout` in `/activity/settings.json`): `full`, the file list, the
      * open files and the tutor; `file_and_chat`, the one file `file` (a
-     * path in the workspace) beside the tutor, with no file list; `chat`,
-     * the tutor alone.
+     * path in the workspace) beside the tutor, with no file list; `file`,
+     * that file alone; `chat`, the tutor alone.
      *
      * HIDDEN, NOT LEFT OUT. The panels are made as always and the ones this
      * layout does not show are hidden, so everything that reaches files
@@ -155,6 +158,17 @@
      * (`backend/llms/tutor/workspace.py`, `only_edits`).
      */
     layout?: Layout;
+    /**
+     * Whether this person has the tutor here, as the server says: false
+     * for somebody a guest link let in from outside the course, whom the
+     * tutor does not answer (`backend/routes/tutor_settings.py`, `answers`).
+     *
+     * LEFT OUT, NOT HIDDEN. False, there is no tutor's panel at all: no
+     * chat, no "Edits on" switch, no thinking control. The dock takes its
+     * room, and the server has already answered the layout without it. An
+     * add-on's own panel (`aside`) is still drawn there.
+     */
+    tutor?: boolean;
     /**
      * Which model answers questions here, by the name its provider gives it.
      *
@@ -382,6 +396,13 @@
     const share = (part: number, least: number, most: number) =>
       across > 0 ? Math.min(most, Math.max(least, Math.round(across * part))) : most;
 
+    /**
+     * The tutor's panel, or a host's own in its place (`aside`), or nothing
+     * at all for somebody with no tutor: the dock, of high priority, then
+     * takes the width, with no gap where the panel would have been.
+     */
+    const beside = tutor || aside !== undefined;
+
     const [explorer, assistant] = await Promise.all([
       api.addSnippetPanel(
         "explorer",
@@ -393,38 +414,40 @@
           position: { direction: "left", referencePanel: dock.reference },
         },
       ),
-      api.addSnippetPanel(
-        "assistant",
-        {
-          snapshot,
-          /** Lazy for the same reason `ask` below is. */
-          attachments: () => attachmentsShown(),
-          conversation,
-          /**
-           * Lazy on purpose: the panel exists before the function that
-           * answers it does, and a person cannot click faster than the rest
-           * of this setup runs.
-           */
-          ask: (text: string) => void askTheTutor(text),
-          /**
-           * The chat box counts as working too. Idleness is about a PERSON,
-           * not about a pane, so somebody composing a long question to the
-           * tutor is not idle -- and used to be told so after three minutes.
-           *
-           * The LENGTH is said and the text is not: what a student is
-           * drafting to a tutor is theirs until they send it.
-           */
-          typed: (length: number) => acted("prompt typing", { length }),
-        },
-        {
-          /* A host's own panel gets more room than the assistant. */
-          size: aside ? 420 : share(0.26, 280, 340),
-          minimumWidth: 200,
-          /* Alone on the page (the `chat` layout), it takes the whole width. */
-          ...(layout.kind === "chat" ? {} : { maximumWidth: 640 }),
-          position: { direction: "right", referencePanel: dock.reference },
-        },
-      ),
+      beside
+        ? api.addSnippetPanel(
+            "assistant",
+            {
+              snapshot,
+              /** Lazy for the same reason `ask` below is. */
+              attachments: () => attachmentsShown(),
+              conversation,
+              /**
+               * Lazy on purpose: the panel exists before the function that
+               * answers it does, and a person cannot click faster than the rest
+               * of this setup runs.
+               */
+              ask: (text: string) => void askTheTutor(text),
+              /**
+               * The chat box counts as working too. Idleness is about a PERSON,
+               * not about a pane, so somebody composing a long question to the
+               * tutor is not idle -- and used to be told so after three minutes.
+               *
+               * The LENGTH is said and the text is not: what a student is
+               * drafting to a tutor is theirs until they send it.
+               */
+              typed: (length: number) => acted("prompt typing", { length }),
+            },
+            {
+              /* A host's own panel gets more room than the assistant. */
+              size: aside ? 420 : share(0.26, 280, 340),
+              minimumWidth: 200,
+              /* Alone on the page (the `chat` layout), it takes the whole width. */
+              ...(layout.kind === "chat" ? {} : { maximumWidth: 640 }),
+              position: { direction: "right", referencePanel: dock.reference },
+            },
+          )
+        : undefined,
     ]);
 
     if (_tabsAPI === undefined)
@@ -433,10 +456,14 @@
     const tabsAPI: TabsAPI = _tabsAPI!;
 
     /** Maximizing hides the tree and the tutor. See `Maximized.over`. */
-    const shown = layout.kind === "full" ? [explorer.panel.api, assistant.panel.api] : [assistant.panel.api];
+    const shown = [
+      ...(layout.kind === "full" ? [explorer.panel.api] : []),
+      ...(assistant ? [assistant.panel.api] : []),
+    ];
     cleanup.add(maximized.over(shown, tabsAPI));
     if (layout.kind !== "full") explorer.panel.api.setVisible(false);
-    if (layout.kind === "chat") dock.panel.api.setVisible(false);
+    /* The tutor alone; with no tutor, the server never answers `chat`, and the files stay. */
+    if (layout.kind === "chat" && assistant) dock.panel.api.setVisible(false);
 
     /** Reads and writes of a file somebody has open go through its room. See `override.ts`. */
     const override = openFilesOverride({ workspace, mapping: tree.mapping, openFiles });
@@ -586,7 +613,7 @@
      * The one file this layout shows, open from the start: as soon as the
      * workspace's index holds it, which may be after this runs.
      */
-    if (layout.kind === "file_and_chat" && layout.file) {
+    if ((layout.kind === "file_and_chat" || layout.kind === "file") && layout.file) {
       const path = layout.file;
       const opened = () => {
         const found = workspace.index().at(path);

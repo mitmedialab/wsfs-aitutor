@@ -119,6 +119,8 @@
 
   let entering = $state<Enter>();
   let readonly = $state(false);
+  /** Whether this person has the tutor here. See `shown` in `opening.ts`. */
+  let tutor = $state(true);
   let tutorModel = $state<string | undefined>(undefined);
   let tutorThinking = $state<string[] | undefined>(undefined);
   let tutorChanges = $state<Changes | undefined>(undefined);
@@ -135,6 +137,7 @@
       onopened?.(opened);
       const shows = shown(opened);
       readonly = shows.readonly;
+      tutor = shows.tutor;
       tutorModel = shows.tutorModel;
       tutorThinking = shows.tutorThinking;
       tutorChanges = shows.tutorChanges;
@@ -274,6 +277,7 @@
     {entering}
     {storage}
     {room}
+    {tutor}
     {tutorModel}
     {tutorThinking}
     {tutorChanges}

@@ -1826,8 +1826,11 @@ export class DefaultService {
      * nobody.
      *
      * SOMEBODY LET IN BY A GUEST LINK is not told the owner's email: it comes
-     * back empty. Their tutor is still told the activity's instructions, by the
-     * server (`llms/tutor/briefing.py`).
+     * back empty. The tutor's fields are the caller's, not the owner's
+     * (`tutor_shown`): from outside the course, no tutor (`tutor` false) and
+     * the layout without it. One of the course's own people who came by the
+     * link has the tutor, told the activity's instructions by the server
+     * (`llms/tutor/briefing.py`).
      * @returns routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response Successful Response
      * @throws ApiError
      */
