@@ -42,7 +42,7 @@ import {
   pieces,
   problems,
   recognize,
-  signed,
+  formatCharge,
 } from "./chemistry";
 
 /** One atom, as {@link MOLECULE} reads it from the file. */
@@ -82,7 +82,7 @@ export type Bond = {
 export type Molecule = { name: string; notes: string; atoms: Atom[]; bonds: Bond[] };
 
 /** A molecule as it is written: without places in lists. */
-export type Written = { name: string; notes: string; atoms: Omit<Atom, "at">[]; bonds: Omit<Bond, "at">[] };
+export type WrittenMolecule = { name: string; notes: string; atoms: Omit<Atom, "at">[]; bonds: Omit<Bond, "at">[] };
 
 /** The canvas a molecule is drawn on, in its own units. */
 export const WIDTH = 720;
@@ -110,7 +110,7 @@ export const newBond = (a: string, b: string, order = 1, id = newId("b")): Omit<
  * sees is a structure that is right -- its formula, its mass, its name and
  * the oxygen's two lone pairs -- to change, not an empty canvas.
  */
-export const starter = (): Written => ({
+export const starter = (): WrittenMolecule => ({
   name: "Water",
   notes: "",
   atoms: [newAtom("O", 360, 200, "o1"), newAtom("H", 314, 232, "h1"), newAtom("H", 406, 232, "h2")],
@@ -138,7 +138,7 @@ export const MOLECULE = {
   policy: {
     text: (path: Segment[], kind) => kind === "string" && path.length === 1 && (path[0] === "name" || path[0] === "notes"),
   },
-  keyed: [["atoms"], ["bonds"]],
+  keyedLists: [["atoms"], ["bonds"]],
   empty: starter as unknown as () => Molecule,
   read: (value: Json | undefined): Molecule => {
     const object = value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -236,15 +236,15 @@ export const describe = (molecule: Molecule) => {
     lines.push(`atoms (atoms[i] in the file; bonds name atoms by id; x right, y down on a ${WIDTH}x${HEIGHT} canvas):`);
     for (const atom of molecule.atoms) {
       const count = electrons(atom.element, counts.get(atom.id) ?? 0, atom.charge);
-      const bonded = molecule.bonds
+      const neighbors = molecule.bonds
         .filter((bond) => bond.a === atom.id || bond.b === atom.id)
         .map((bond) => {
           const other = by.get(bond.a === atom.id ? bond.b : bond.a)!;
           return `${other.element} ${other.id} (${ORDER[bond.order]})`;
         });
       lines.push(
-        `[${atom.at}] ${atom.element} ${atom.id} at (${Math.round(atom.x)}, ${Math.round(atom.y)})${atom.charge ? `, charge ${signed(atom.charge)}` : ""}${atom.by ? `, added by ${atom.by}` : ""}: ` +
-          `${bonded.length ? `bonded to ${bonded.join(", ")}` : "no bonds"}; ${count.lonePairs} lone pair${count.lonePairs === 1 ? "" : "s"}${count.unpaired ? " and an unpaired electron" : ""}`,
+        `[${atom.at}] ${atom.element} ${atom.id} at (${Math.round(atom.x)}, ${Math.round(atom.y)})${atom.charge ? `, charge ${formatCharge(atom.charge)}` : ""}${atom.by ? `, added by ${atom.by}` : ""}: ` +
+          `${neighbors.length ? `bonded to ${neighbors.join(", ")}` : "no bonds"}; ${count.lonePairs} lone pair${count.lonePairs === 1 ? "" : "s"}${count.unpaired ? " and an unpaired electron" : ""}`,
       );
     }
     lines.push(`bonds: ${molecule.bonds.map((bond) => `[${bond.at}] ${bond.a}${["", "-", "=", "#"][bond.order]}${bond.b}`).join(", ") || "none"}`);
@@ -255,15 +255,15 @@ export const describe = (molecule: Molecule) => {
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Configure, Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { begun, described, everyPair, filledTogether, holdsUp, raced, together, tutorUndo } from "./format.harness";
+import type { beginEmpty, describeSample, everyPair, fillTogether, holdsUp, race, together, tutorUndo } from "./format.harness";
 
 declare namespace MoleculeFile {
   /** an empty file begins as water: readable, valid, named */
-  export type Begun = Expect<Invoke<typeof begun, []>, "=", { began: true; valid: true; formula: "H2O"; name: "water" }>;
+  export type Start = Expect<Invoke<typeof beginEmpty, []>, "=", { hasBegun: true; valid: true; formula: "H2O"; name: "water" }>;
 
   /** what the tutor reads: formula, each atom's bonds and lone pairs, and what is wrong */
-  export type Described = Expect<
-    Invoke<typeof described, []>,
+  export type Description = Expect<
+    Invoke<typeof describeSample, []>,
     "=",
     "Molecule: Methane, nearly\nformula CH3, molar mass 15.03 g/mol, 4 atoms, 3 bonds\nnotes: one hydrogen short\natoms (atoms[i] in the file; bonds name atoms by id; x right, y down on a 720x440 canvas):\n[0] C c at (300, 200): bonded to H h1 (single), H h2 (single), H h3 (single); 0 lone pairs and an unpaired electron\n[1] H h1 at (300, 150): bonded to C c (single); 0 lone pairs\n[2] H h2 at (250, 200): bonded to C c (single); 0 lone pairs\n[3] H h3 at (350, 200): bonded to C c (single); 0 lone pairs\nbonds: [0] c-h1, [1] c-h2, [2] c-h3\nproblems:\n- C c: This carbon has 3 bonds (a double bond counts as 2); carbon makes 4 -- it needs 1 more bond (or hydrogens)."
   >;
@@ -321,10 +321,10 @@ declare namespace MoleculeFile {
   >;
 
   /** five people at once on one molecule, then heard and settled: what one person's removal of the oxygen does to everyone's bonds to it */
-  export type Raced = Expect<Invoke<typeof raced, []>, "=", { same: true; valid: true; clean: true; atoms: 6; oxygen: false; bondsToNothing: 0 }>;
+  export type Race = Expect<Invoke<typeof race, []>, "=", { same: true; valid: true; clean: true; atoms: 6; oxygen: false; bondsToNothing: 0 }>;
 
   /** two fill hydrogens on a bare carbon at once: four hydrogens, as methane has */
-  export type FilledTogether = Expect<Invoke<typeof filledTogether, []>, "=", { same: true; formula: "CH4"; name: "methane" }>;
+  export type JointFill = Expect<Invoke<typeof fillTogether, []>, "=", { same: true; formula: "CH4"; name: "methane" }>;
 
   /** the tutor's change taken back alone, the person's typing kept */
   export type TutorUndo = Expect<Invoke<typeof tutorUndo, []>, "=", { before: "o1:O,h1:H,h2:H,t1:C"; after: "o1:O,h1:H,h2:H"; name: "Water!" }>;

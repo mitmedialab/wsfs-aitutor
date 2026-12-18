@@ -15,7 +15,7 @@ as text, and also sees what the person sees.
 | Molecule | `.molecule` | `lib/editors/molecule` -- a model kit: atoms, bonds, formula, valence, Lewis view | `JsonDocument` + `MOLECULE` (+ `Tidier`) | name, notes |
 | Reading | `.reading` | `lib/editors/reading` -- course text with exercises (choice, select-all, short, code) answered in place; [how to write one](../editors/reading/README.md) | `JsonDocument` + `READING` | each exercise's answer |
 | Notebook | `.ipynb` | `lib/editors/notebook` | `NotebookText` | a cell's source |
-| JSON | `.tree.json` (a plain `.json` is text) | `lib/json` -- text and tree | `Structured` (+ `JsonDocument` for the tutor) | every string |
+| JSON | `.tree.json` (a plain `.json` is text) | `lib/json` -- text and tree | `StructuredEditor` (+ `JsonDocument` for the tutor) | every string |
 | Settings | a file the app acts on, at a workspace's root, whose watched list gives a schema (not by name) | `lib/editors/settings` -- a form drawn from the schema, saying whether the file is in effect | `JsonDocument` + `PLAIN_FORMAT`, through schemer's model | every string |
 | Whiteboard | `.board` | `lib/editors/whiteboard` -- tldraw | `TextRecords` | a label's text |
 

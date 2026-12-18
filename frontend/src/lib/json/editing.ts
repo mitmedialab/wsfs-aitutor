@@ -3,12 +3,12 @@ import type { Action } from "./compile";
 import type { Json, Kind, Node } from "./parse";
 
 /** The edit in progress, wherever its anchor has moved to by now. */
-export type Editing = { offset: number; field: "value" | "key"; draft: string };
+export type ActiveEdit = { offset: number; field: "value" | "key"; draft: string };
 
 export type Control = {
   /** Do it, or say why not. True when it was done. */
   act: (action: Action) => boolean;
-  /** Start editing a node's value or key as text, from `draft`: the row then shows {@link Editing}. */
+  /** Start editing a node's value or key as text, from `draft`: the row then shows {@link ActiveEdit}. */
   begin: (node: Node, field: "value" | "key", draft: string) => void;
   /** What the box being edited now holds. */
   draft: (draft: string) => void;
@@ -19,19 +19,19 @@ export type Control = {
 };
 
 /** What a scalar typed into a box means, for the kind it is -- or undefined if it means nothing. */
-export const typed = (kind: Kind | "missing", draft: string): Json | undefined => {
+export const parseDraft = (kind: Kind | "missing", draft: string): Json | undefined => {
   if (kind === "string") return draft;
   if (kind === "number") {
-    const trimmed = draft.trim();
-    if (trimmed === "") return undefined;
-    const number = Number(trimmed);
+    const trimmedDraft = draft.trim();
+    if (trimmedDraft === "") return undefined;
+    const number = Number(trimmedDraft);
     return Number.isFinite(number) ? number : undefined;
   }
   return undefined;
 };
 
 /** The value a node becomes when its type is changed, keeping what it can. */
-export const converted = (node: Node, kind: Kind): Json => {
+export const convert = (node: Node, kind: Kind): Json => {
   const value = node.value;
   switch (kind) {
     case "string":
@@ -75,12 +75,12 @@ export const KINDS: Kind[] = ["string", "number", "boolean", "null", "object", "
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { convertedFrom, freshIn } from "./editing.harness";
+import type { convertText, freshIn } from "./editing.harness";
 
 declare namespace typed {
   /** a string box means exactly what was typed; a number box a finite number or nothing; no other box is typed into */
   export type Meaning = Table<
-    typeof typed,
+    typeof parseDraft,
     [
       [args: [kind: "string", draft: " 4 "], expected: " 4 "],
       [args: [kind: "number", draft: " 4.5 "], expected: 4.5],
@@ -96,7 +96,7 @@ declare namespace typed {
 declare namespace converted {
   /** a value changed to another type keeps what it can, and is otherwise that type's empty value */
   export type KeepsWhatItCan = Table<
-    typeof convertedFrom,
+    typeof convertText,
     [
       [args: [text: '"42"', kind: "number"], expected: 42],
       [args: [text: '"forty"', kind: "number"], expected: 0],

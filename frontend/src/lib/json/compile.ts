@@ -63,14 +63,14 @@ export const targetOf = (node: Node): Target => ({
 });
 
 /** An action as text edits, and the text they make; or why it cannot be done. */
-export type Compiled =
+export type Compilation =
   | { ok: true; edits: Edit[]; after: string }
   | { ok: false; why: string };
 
-const refuse = (why: string): Compiled => ({ ok: false, why });
+const refuse = (why: string): Compilation => ({ ok: false, why });
 
 /** `text` with `edits` applied, back to front so that offsets stay true. */
-export const applied = (text: string, edits: Edit[]): string => {
+export const applyEdits = (text: string, edits: Edit[]): string => {
   let out = text;
   for (const edit of [...edits].sort((a, b) => b.offset - a.offset))
     out = out.slice(0, edit.offset) + edit.content + out.slice(edit.offset + edit.length);
@@ -195,8 +195,8 @@ const insertion = (
   })();
 
   const entryAt = (offset: number) => {
-    const rendered = render(value, text, offset, format);
-    return key === undefined ? rendered : JSON.stringify(key) + colon + rendered;
+    const renderedValue = render(value, text, offset, format);
+    return key === undefined ? renderedValue : JSON.stringify(key) + colon + renderedValue;
   };
 
   if (children.length === 0) {
@@ -205,8 +205,8 @@ const insertion = (
     if (!inner.includes("\n")) return { offset, length: 0, content: entryAt(offset) };
     /** Spread over lines already, so the first entry gets a line of its own. */
     const indent = indentAt(text, container.offset) + (format.insertSpaces ? " ".repeat(format.tabSize) : "\t");
-    const rendered = render(value, text, container.offset, format).split(format.eol).join(format.eol + (format.insertSpaces ? " ".repeat(format.tabSize) : "\t"));
-    const entry = key === undefined ? rendered : JSON.stringify(key) + colon + rendered;
+    const renderedValue = render(value, text, container.offset, format).split(format.eol).join(format.eol + (format.insertSpaces ? " ".repeat(format.tabSize) : "\t"));
+    const entry = key === undefined ? renderedValue : JSON.stringify(key) + colon + renderedValue;
     return { offset, length: 0, content: format.eol + indent + entry };
   }
   if (index < children.length) {
@@ -228,23 +228,23 @@ const find = (projection: Projection, target: Target): Node | undefined => {
 const STALE = "the file changed under you -- try again";
 
 /** The edits that would carry out `action` on `text`, or why there are none. */
-export const compile = (text: string, action: Action, dialect: Dialect = "json"): Compiled => {
+export const compile = (text: string, action: Action, dialect: Dialect = "json"): Compilation => {
   const before = project(text, dialect);
   const format = formatOf(text);
   const node = find(before, action.target);
   if (node === undefined) return refuse(STALE);
 
-  const drafted = draft(text, before, node, action, format);
-  if (!drafted.ok) return drafted;
-  const after = applied(text, drafted.edits);
-  const reparsed = project(after, dialect);
-  if (reparsed.problems.length > before.problems.length)
+  const proposal = draft(text, before, node, action, format);
+  if (!proposal.ok) return proposal;
+  const after = applyEdits(text, proposal.edits);
+  const projectionAfter = project(after, dialect);
+  if (projectionAfter.problems.length > before.problems.length)
     return refuse("that would leave the file with a problem in it");
-  if (!says(before, reparsed, node, action)) return refuse("that did not do what it should have");
-  return { ok: true, edits: drafted.edits, after };
+  if (!says(before, projectionAfter, node, action)) return refuse("that did not do what it should have");
+  return { ok: true, edits: proposal.edits, after };
 };
 
-type Drafted = { ok: true; edits: Edit[] } | { ok: false; why: string };
+type Draft = { ok: true; edits: Edit[] } | { ok: false; why: string };
 
 const draft = (
   text: string,
@@ -252,7 +252,7 @@ const draft = (
   node: Node,
   action: Action,
   format: Format,
-): Drafted => {
+): Draft => {
   switch (action.op) {
     case "set": {
       if (!node.intact && node.kind !== "missing") return refuse("this part is being edited as text");
@@ -312,12 +312,12 @@ const draft = (
         const now = project(current, projection.dialect);
         const winner = at(now, node.offset - (text.length - current.length));
         const container = winner && parentOf(now, winner);
-        const shadowed = container?.children.find(
+        const shadowedChild = container?.children.find(
           (child) => child.duplicate === "shadowed" && child.key?.name === node.key?.name,
         );
-        if (container === undefined || shadowed === undefined) break;
+        if (container === undefined || shadowedChild === undefined) break;
         if (container.broken) return refuse("this part is being edited as text");
-        current = applied(current, [removal(current, container, shadowed)]);
+        current = applyEdits(current, [removal(current, container, shadowedChild)]);
       }
       return { ok: true, edits: [characterEdit(0, text, current)] };
     }
@@ -382,13 +382,13 @@ export const jsonTextEdit = (offset: number, before: string, after: string): Edi
   }
   // The end, counted from the back: the same in both texts, since what follows it is.
   let tail = before.length - beforeEnd;
-  for (let changed = true; changed; ) {
-    changed = false;
+  for (let hasChanged = true; hasChanged; ) {
+    hasChanged = false;
     for (const [spans, text] of [[was, before], [now, after]] as const) {
       const end = inside(spans, text.length - tail);
       if (end) {
         tail = text.length - end[1];
-        changed = true;
+        hasChanged = true;
       }
     }
   }
@@ -401,12 +401,12 @@ export const jsonTextEdit = (offset: number, before: string, after: string): Edi
 const says = (before: Projection, after: Projection, node: Node, action: Action): boolean => {
   switch (action.op) {
     case "set": {
-      const changed = at(after, node.offset);
-      return changed !== undefined && same(valueOf(changed), action.value);
+      const changedNode = at(after, node.offset);
+      return changedNode !== undefined && same(valueOf(changedNode), action.value);
     }
     case "rename": {
-      const renamed = at(after, node.offset + JSON.stringify(action.name).length - node.key!.length);
-      return renamed?.key?.name === action.name;
+      const renamedNode = at(after, node.offset + JSON.stringify(action.name).length - node.key!.length);
+      return renamedNode?.key?.name === action.name;
     }
     case "remove": {
       const container = parentOf(before, node)!;
@@ -425,16 +425,16 @@ const says = (before: Projection, after: Projection, node: Node, action: Action)
     }
     case "add": {
       const container = at(after, node.offset);
-      const added = container?.children.find((child) => child.key?.name === action.key);
-      return added !== undefined && same(valueOf(added), action.value);
+      const addedNode = container?.children.find((child) => child.key?.name === action.key);
+      return addedNode !== undefined && same(valueOf(addedNode), action.value);
     }
     case "insert": {
       const container = at(after, node.offset);
-      const added = container?.children[action.index];
+      const addedNode = container?.children[action.index];
       return (
-        added !== undefined &&
+        addedNode !== undefined &&
         container!.children.length === node.children.length + 1 &&
-        same(valueOf(added), action.value)
+        same(valueOf(addedNode), action.value)
       );
     }
   }
@@ -442,7 +442,7 @@ const says = (before: Projection, after: Projection, node: Node, action: Action)
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { edited, stale, wholeToken } from "./compile.harness";
+import type { applyAt, stale, wholeToken } from "./compile.harness";
 
 declare namespace compile {
   /**
@@ -451,46 +451,46 @@ declare namespace compile {
    * comment nobody touched stays where it was.
    */
   export type Edits = Table<
-    typeof edited,
+    typeof applyAt,
     [
-      [args: [text: '{\n    "name": "x",\n    "tags": ["a", "b"],\n    "n": 10\n}', path: ["n"], asked: { op: "set"; value: 20 }], expected: '{\n    "name": "x",\n    "tags": ["a", "b"],\n    "n": 20\n}'],
+      [args: [text: '{\n    "name": "x",\n    "tags": ["a", "b"],\n    "n": 10\n}', path: ["n"], action: { op: "set"; value: 20 }], expected: '{\n    "name": "x",\n    "tags": ["a", "b"],\n    "n": 20\n}'],
       /** a structured value is laid out at the depth it lands at */
-      [args: [text: '{\n    "n": 10\n}', path: ["n"], asked: { op: "set"; value: { deep: [1, 2] } }], expected: '{\n    "n": {\n        "deep": [1, 2]\n    }\n}'],
-      [args: [text: '{\n    "name": "x",\n    "n": 10\n}', path: ["name"], asked: { op: "remove" }], expected: '{\n    "n": 10\n}'],
-      [args: [text: '{\n    "name": "x",\n    "n": 10\n}', path: ["n"], asked: { op: "remove" }], expected: '{\n    "name": "x"\n}'],
-      [args: [text: '{"a": {"only": 1}}', path: ["a", "only"], asked: { op: "remove" }], expected: '{"a": {}}'],
-      [args: [text: '{"name": "x"}', path: ["name"], asked: { op: "rename"; name: "title" }], expected: '{"title": "x"}'],
-      [args: [text: '{\n    "n": 10\n}', path: [], asked: { op: "add"; key: "added"; value: true }], expected: '{\n    "n": 10,\n    "added": true\n}'],
-      [args: [text: '{"a": {}}', path: ["a"], asked: { op: "add"; key: "k"; value: "v" }], expected: '{"a": {"k": "v"}}'],
+      [args: [text: '{\n    "n": 10\n}', path: ["n"], action: { op: "set"; value: { deep: [1, 2] } }], expected: '{\n    "n": {\n        "deep": [1, 2]\n    }\n}'],
+      [args: [text: '{\n    "name": "x",\n    "n": 10\n}', path: ["name"], action: { op: "remove" }], expected: '{\n    "n": 10\n}'],
+      [args: [text: '{\n    "name": "x",\n    "n": 10\n}', path: ["n"], action: { op: "remove" }], expected: '{\n    "name": "x"\n}'],
+      [args: [text: '{"a": {"only": 1}}', path: ["a", "only"], action: { op: "remove" }], expected: '{"a": {}}'],
+      [args: [text: '{"name": "x"}', path: ["name"], action: { op: "rename"; name: "title" }], expected: '{"title": "x"}'],
+      [args: [text: '{\n    "n": 10\n}', path: [], action: { op: "add"; key: "added"; value: true }], expected: '{\n    "n": 10,\n    "added": true\n}'],
+      [args: [text: '{"a": {}}', path: ["a"], action: { op: "add"; key: "k"; value: "v" }], expected: '{"a": {"k": "v"}}'],
       /** an empty object already spread over lines gets its first key on a line of its own */
-      [args: [text: '{\n  "a": {\n  }\n}', path: ["a"], asked: { op: "add"; key: "k"; value: "v" }], expected: '{\n  "a": {\n    "k": "v"\n  }\n}'],
-      [args: [text: '{\n\t"a": 1\n}', path: [], asked: { op: "add"; key: "k"; value: [1] }], expected: '{\n\t"a": 1,\n\t"k": [1]\n}'],
+      [args: [text: '{\n  "a": {\n  }\n}', path: ["a"], action: { op: "add"; key: "k"; value: "v" }], expected: '{\n  "a": {\n    "k": "v"\n  }\n}'],
+      [args: [text: '{\n\t"a": 1\n}', path: [], action: { op: "add"; key: "k"; value: [1] }], expected: '{\n\t"a": 1,\n\t"k": [1]\n}'],
       /** NOT reformatted: `modify` from jsonc-parser would rewrite the whole list over five lines */
-      [args: [text: '{"tags": ["a", "b"]}', path: ["tags"], asked: { op: "insert"; index: 1; value: "c" }], expected: '{"tags": ["a", "c", "b"]}'],
-      [args: [text: '{"tags": ["a", "b"]}', path: ["tags"], asked: { op: "insert"; index: 2; value: "c" }], expected: '{"tags": ["a", "b", "c"]}'],
-      [args: [text: '{"a": []}', path: ["a"], asked: { op: "insert"; index: 0; value: 1 }], expected: '{"a": [1]}'],
+      [args: [text: '{"tags": ["a", "b"]}', path: ["tags"], action: { op: "insert"; index: 1; value: "c" }], expected: '{"tags": ["a", "c", "b"]}'],
+      [args: [text: '{"tags": ["a", "b"]}', path: ["tags"], action: { op: "insert"; index: 2; value: "c" }], expected: '{"tags": ["a", "b", "c"]}'],
+      [args: [text: '{"a": []}', path: ["a"], action: { op: "insert"; index: 0; value: 1 }], expected: '{"a": [1]}'],
       /** only the effective duplicate can clear the others away */
-      [args: [text: '{"a": 1, "b": 0, "a": 2, "a": 3}', path: ["a"], asked: { op: "dedupe" }, which: 2], expected: '{"b": 0, "a": 3}'],
+      [args: [text: '{"a": 1, "b": 0, "a": 2, "a": 3}', path: ["a"], action: { op: "dedupe" }, which: 2], expected: '{"b": 0, "a": 3}'],
       /** a duplicated key is edited where `JSON.parse` reads it: the last one */
-      [args: [text: '{"a": 1, "a": 2}', path: ["a"], asked: { op: "set"; value: 5 }, which: 1], expected: '{"a": 1, "a": 5}'],
+      [args: [text: '{"a": 1, "a": 2}', path: ["a"], action: { op: "set"; value: 5 }, which: 1], expected: '{"a": 1, "a": 5}'],
       /** a problem elsewhere does not stop an edit that adds none */
-      [args: [text: '{"a": 1 "b": 2}', path: ["b"], asked: { op: "set"; value: 5 }], expected: '{"a": 1 "b": 5}'],
-      [args: [text: '{\n  // why\n  "a": 1\n}', path: ["a"], asked: { op: "set"; value: 2 }, which: 0, dialect: "jsonc"], expected: '{\n  // why\n  "a": 2\n}'],
+      [args: [text: '{"a": 1 "b": 2}', path: ["b"], action: { op: "set"; value: 5 }], expected: '{"a": 1 "b": 5}'],
+      [args: [text: '{\n  // why\n  "a": 1\n}', path: ["a"], action: { op: "set"; value: 2 }, which: 0, dialect: "jsonc"], expected: '{\n  // why\n  "a": 2\n}'],
     ]
   >;
 
   /** what cannot be done is refused with a reason, and writes nothing */
   export type Refusals = Table<
-    typeof edited,
+    typeof applyAt,
     [
-      [args: [text: '{"name": "x", "n": 1}', path: ["name"], asked: { op: "rename"; name: "n" }], expected: 'refused: there is already a key called "n"'],
-      [args: [text: '{"n": 1}', path: [], asked: { op: "add"; key: "n"; value: true }], expected: 'refused: there is already a key called "n"'],
-      [args: [text: '{"tags": []}', path: ["tags"], asked: { op: "insert"; index: 5; value: 1 }], expected: "refused: there is no such place in the list"],
-      [args: [text: '{"a": 1, "a": 2}', path: ["a"], asked: { op: "dedupe" }, which: 0], expected: "refused: this key is not duplicated"],
+      [args: [text: '{"name": "x", "n": 1}', path: ["name"], action: { op: "rename"; name: "n" }], expected: 'refused: there is already a key called "n"'],
+      [args: [text: '{"n": 1}', path: [], action: { op: "add"; key: "n"; value: true }], expected: 'refused: there is already a key called "n"'],
+      [args: [text: '{"tags": []}', path: ["tags"], action: { op: "insert"; index: 5; value: 1 }], expected: "refused: there is no such place in the list"],
+      [args: [text: '{"a": 1, "a": 2}', path: ["a"], action: { op: "dedupe" }, which: 0], expected: "refused: this key is not duplicated"],
       /** the syntax being added to is itself broken: being edited as text */
-      [args: [text: '{"a": 1 "b": 2}', path: [], asked: { op: "add"; key: "c"; value: 1 }], expected: "refused: this part is being edited as text"],
-      [args: [text: '{"a": , "b": 2}', path: ["a"], asked: { op: "set"; value: 1 }], expected: "refused: this part is being edited as text"],
-      [args: [text: '{"a": 1}', path: [], asked: { op: "remove" }], expected: "refused: the whole file cannot be removed"],
+      [args: [text: '{"a": 1 "b": 2}', path: [], action: { op: "add"; key: "c"; value: 1 }], expected: "refused: this part is being edited as text"],
+      [args: [text: '{"a": , "b": 2}', path: ["a"], action: { op: "set"; value: 1 }], expected: "refused: this part is being edited as text"],
+      [args: [text: '{"a": 1}', path: [], action: { op: "remove" }], expected: "refused: the whole file cannot be removed"],
     ]
   >;
 

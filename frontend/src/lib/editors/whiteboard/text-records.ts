@@ -70,23 +70,23 @@
  */
 import type * as Y from "yjs";
 
-import { applied, type Edit } from "../../json/compile";
+import { applyEdits, type Edit } from "../../json/compile";
 import { project, type Json, type Problem, type Span } from "../../json/parse";
 import { write } from "../../json/shared";
 import { boardText, byLines, isRecordFor, parsesAs, scan, shapeOf, type Look, type Reading, type Recordlike } from "./board-file";
-import { entriesChanged, entryEdits, mergedOnto, structuralEdits, tokenEdits } from "./edits";
+import { hasEntryChanges, entryEdits, mergeOnto, structuralEdits, tokenEdits } from "./edits";
 import { settle } from "./settling";
 
 export { boardText, byLines, FIRST, order, scan, type Entry, type Reading, type Recordlike, type Shape } from "./board-file";
-export { entriesChanged, entryEdits, mergedOnto, tokenEdits } from "./edits";
+export { hasEntryChanges, entryEdits, mergeOnto, tokenEdits } from "./edits";
 export { BOARD } from "./settling";
 
 /** What somebody else's change did to the records: what {@link TextRecords.subscribe} hears. */
 export type Change<T> = {
   /** Records added or changed, as they now stand. */
-  put: T[];
+  putRecords: T[];
   /** Ids no longer in the file. */
-  removed: string[];
+  removedIds: string[];
 };
 
 /** What {@link TextRecords.write}'s callback writes through. */
@@ -102,7 +102,7 @@ export type Writer<T> = {
 /** How a {@link TextRecords} writes, and when it reads. */
 export type Options = {
   /** Called after every write, so the file gets stored. */
-  wrote?: () => void;
+  onWrite?: () => void;
   /** Write nothing and settle nothing. */
   readonly?: boolean;
   /**
@@ -144,14 +144,14 @@ export class TextRecords<T extends Recordlike> {
   /** This board's own writes: read back by nobody, since it already knows them. */
   readonly origin = { board: Math.random().toString(36).slice(2) };
   /** Settlements, which are read back like anybody else's change. */
-  readonly #settling = { settling: this.origin.board };
+  readonly #settlementOrigin = { settlement: this.origin.board };
 
   /** Every record as this board last read or wrote it. */
   #current = new Map<string, T>();
   /** The text each record was last read from, so unchanged ones are not parsed again. */
   #raw = new Map<string, string>();
   #look: Look | undefined;
-  #reading: Reading = { status: "empty", problems: [], held: [] };
+  #reading: Reading = { status: "empty", problems: [], heldIds: [] };
   #scheduled = false;
   #destroyed = false;
   #listeners = new Set<(change: Change<T>) => void>();
@@ -167,7 +167,7 @@ export class TextRecords<T extends Recordlike> {
      * is seconds after it can be typed into.
      */
     if (transaction.local && (transaction.origin as { ytext?: unknown } | null)?.ytext === this.text)
-      this.options.wrote?.();
+      this.options.onWrite?.();
     this.#schedule();
   };
 
@@ -175,7 +175,7 @@ export class TextRecords<T extends Recordlike> {
     this.text = text;
     this.options = options;
     text.observe(this.#observe);
-    this.#read(this.#seen());
+    this.#read(this.#getLook());
   }
 
   get size() {
@@ -196,7 +196,7 @@ export class TextRecords<T extends Recordlike> {
 
   /** What `"schema"` says, if the file has one and it parses. */
   get schema(): Json | undefined {
-    const look = this.#seen();
+    const look = this.#getLook();
     const entry = look.shape?.members.find((one) => one.key === "schema");
     if (entry === undefined || !entry.intact) return undefined;
     try {
@@ -225,8 +225,8 @@ export class TextRecords<T extends Recordlike> {
     write(this.text, [{ offset: 0, length: this.text.length, content: boardText(schema, records) }], this.origin);
     for (const record of records) this.#current.set(record.id, JSON.parse(JSON.stringify(record)) as T);
     this.#raw.clear();
-    this.#read(this.#seen());
-    this.options.wrote?.();
+    this.#read(this.#getLook());
+    this.options.onWrite?.();
     return true;
   }
 
@@ -235,7 +235,7 @@ export class TextRecords<T extends Recordlike> {
    * write -- held records, or every change while the file is not a board --
    * so whoever asked can put back what the text still says.
    */
-  write(edit: (writer: Writer<T>) => void): { refused: string[] } {
+  write(edit: (writer: Writer<T>) => void): { refusedIds: string[] } {
     const sets = new Map<string, T>();
     const deletes = new Set<string>();
     let schema: { value: Json } | undefined;
@@ -251,30 +251,30 @@ export class TextRecords<T extends Recordlike> {
       schema: (value) => (schema = { value }),
     });
     const everything = [...sets.keys(), ...deletes];
-    if (this.options.readonly) return { refused: everything };
-    const look = this.#seen();
+    if (this.options.readonly) return { refusedIds: everything };
+    const look = this.#getLook();
     const records = look.shape?.records;
     if (look.status !== "board" || look.shape === undefined || records === undefined)
-      return { refused: everything };
+      return { refusedIds: everything };
 
     const { text } = look;
     const byKey = new Map(records.entries.map((entry) => [entry.key, entry]));
     const edits: Edit[] = [];
     const refusals: string[] = [];
     /** What each record now is, and the text it now has -- or undefined, gone. */
-    const written = new Map<string, { record: T; raw: string } | undefined>();
-    const removing = new Set<string>();
-    const adding: { key: string; json: string }[] = [];
+    const writtenRecords = new Map<string, { record: T; raw: string } | undefined>();
+    const removals = new Set<string>();
+    const additions: { key: string; json: string }[] = [];
 
     for (const id of deletes) {
       if (!byKey.has(id)) {
-        written.set(id, undefined);
+        writtenRecords.set(id, undefined);
         continue;
       }
       if (!records.sound) refusals.push(id);
       else {
-        removing.add(id);
-        written.set(id, undefined);
+        removals.add(id);
+        writtenRecords.set(id, undefined);
       }
     }
     for (const [id, record] of sets) {
@@ -285,8 +285,8 @@ export class TextRecords<T extends Recordlike> {
           refusals.push(id);
           continue;
         }
-        adding.push({ key: id, json });
-        written.set(id, { record: JSON.parse(json) as T, raw: json });
+        additions.push({ key: id, json });
+        writtenRecords.set(id, { record: JSON.parse(json) as T, raw: json });
       } else {
         // Held: somebody is part-way through typing it, and it is theirs until it parses.
         const raw = text.slice(entry.value.offset, end(entry.value));
@@ -300,25 +300,25 @@ export class TextRecords<T extends Recordlike> {
          * frame), so `record` was made without it. Written as it is, the
          * difference from the text would take their change back out --
          * their keystrokes deleted by a keystroke of ours. So: ours merged
-         * onto theirs (`mergedOnto`), and the read still to come tells
+         * onto theirs (`mergeOnto`), and the read still to come tells
          * whoever asked what the record became.
          */
         const previousRaw = this.#raw.get(id);
         if (previousRaw !== undefined && previousRaw !== raw) {
-          const merged = mergedOnto(JSON.parse(previousRaw), JSON.parse(json), JSON.parse(raw));
-          const changed = this.#changes(text, entry.value, JSON.stringify(merged));
-          edits.push(...changed.edits);
-          written.set(id, { record: JSON.parse(json) as T, raw: json });
+          const mergedRecord = mergeOnto(JSON.parse(previousRaw), JSON.parse(json), JSON.parse(raw));
+          const change = this.#changes(text, entry.value, JSON.stringify(mergedRecord));
+          edits.push(...change.edits);
+          writtenRecords.set(id, { record: JSON.parse(json) as T, raw: json });
           continue;
         }
-        const changed = this.#changes(text, entry.value, json);
-        edits.push(...changed.edits);
-        written.set(id, { record: JSON.parse(json) as T, raw: changed.after });
+        const change = this.#changes(text, entry.value, json);
+        edits.push(...change.edits);
+        writtenRecords.set(id, { record: JSON.parse(json) as T, raw: change.after });
       }
     }
-    if (removing.size > 0 || adding.length > 0)
+    if (removals.size > 0 || additions.length > 0)
       edits.push(
-        ...entryEdits(text, records, removing, adding, {
+        ...entryEdits(text, records, removals, additions, {
           separator: ",\n    ",
           colon: ": ",
           inside: "\n    $\n  ",
@@ -342,9 +342,9 @@ export class TextRecords<T extends Recordlike> {
 
     if (edits.length > 0) {
       write(this.text, edits, this.origin);
-      this.options.wrote?.();
+      this.options.onWrite?.();
     }
-    for (const [id, now] of written) {
+    for (const [id, now] of writtenRecords) {
       if (now === undefined) {
         this.#current.delete(id);
         this.#raw.delete(id);
@@ -353,17 +353,17 @@ export class TextRecords<T extends Recordlike> {
         this.#raw.set(id, now.raw);
       }
     }
-    return { refused: refusals };
+    return { refusedIds: refusals };
   }
 
   /** Read what has changed now, rather than when the schedule says. */
   flush() {
     this.#scheduled = false;
     if (this.#destroyed) return;
-    let look = this.#seen();
-    if (!this.options.readonly && this.#settle(look)) look = this.#seen();
+    let look = this.#getLook();
+    if (!this.options.readonly && this.#settle(look)) look = this.#getLook();
     const change = this.#read(look);
-    if (change.put.length > 0 || change.removed.length > 0)
+    if (change.putRecords.length > 0 || change.removedIds.length > 0)
       for (const listener of this.#listeners) listener(change);
   }
 
@@ -383,14 +383,14 @@ export class TextRecords<T extends Recordlike> {
   }
 
   /** The text as a board, from the cache while the text has not changed. */
-  #seen(): Look {
+  #getLook(): Look {
     if (this.#look) return this.#look;
     const text = this.text.toString();
     let look: Look;
     if (text.trim() === "") look = { text, status: "empty" };
     else {
-      const scanned = scan(text) ?? byLines(text);
-      if (scanned) look = { text, status: scanned.records ? "board" : "not-a-board", shape: scanned };
+      const scannedShape = scan(text) ?? byLines(text);
+      if (scannedShape) look = { text, status: scannedShape.records ? "board" : "not-a-board", shape: scannedShape };
       else {
         const projection = project(text, "json");
         const shape = shapeOf(projection);
@@ -411,7 +411,7 @@ export class TextRecords<T extends Recordlike> {
     try {
       // Entries added or removed inside the record: written entry by entry (`structuralEdits`).
       const next = JSON.parse(json) as unknown;
-      if (entriesChanged(JSON.parse(slice), next)) {
+      if (hasEntryChanges(JSON.parse(slice), next)) {
         const root = project(slice, "json").root;
         edits = root && structuralEdits(slice, root, next, false)?.map((edit) => ({ ...edit, offset: edit.offset + span.offset }));
       }
@@ -420,7 +420,7 @@ export class TextRecords<T extends Recordlike> {
     }
     edits ??= tokenEdits(text, span, json, "text");
     if (edits !== undefined) {
-      const after = applied(
+      const after = applyEdits(
         slice,
         edits.map((edit) => ({ ...edit, offset: edit.offset - span.offset })),
       );
@@ -435,8 +435,8 @@ export class TextRecords<T extends Recordlike> {
 
   /** What changed since the last read, now in `#current`. */
   #read(look: Look): Change<T> {
-    const put: T[] = [];
-    const removed: string[] = [];
+    const putRecords: T[] = [];
+    const removedIds: string[] = [];
     const heldIds: string[] = [];
     const records = look.shape?.records;
     if (look.status === "board" && records) {
@@ -463,7 +463,7 @@ export class TextRecords<T extends Recordlike> {
         this.#raw.set(entry.key, raw);
         if (!same(this.#current.get(entry.key), value)) {
           this.#current.set(entry.key, value as T);
-          put.push(value as T);
+          putRecords.push(value as T);
         }
       }
       if (records.sound)
@@ -471,11 +471,11 @@ export class TextRecords<T extends Recordlike> {
           if (!seenIds.has(id)) {
             this.#current.delete(id);
             this.#raw.delete(id);
-            removed.push(id);
+            removedIds.push(id);
           }
     }
     this.#announce(look, heldIds);
-    return { put, removed };
+    return { putRecords, removedIds };
   }
 
   #announce(look: Look, heldIds: string[]) {
@@ -494,12 +494,12 @@ export class TextRecords<T extends Recordlike> {
         );
       }
     }
-    const next: Reading = { status: look.status, problems, held: heldIds };
+    const next: Reading = { status: look.status, problems, heldIds: heldIds };
     const before = this.#reading;
     this.#reading = next;
     if (
       before.status !== next.status ||
-      before.held.join("\n") !== next.held.join("\n") ||
+      before.heldIds.join("\n") !== next.heldIds.join("\n") ||
       JSON.stringify(before.problems) !== JSON.stringify(next.problems)
     )
       for (const reader of this.#readers) reader(next);
@@ -515,8 +515,8 @@ export class TextRecords<T extends Recordlike> {
       text: this.text,
       raw: this.#raw,
       current: this.#current,
-      origin: this.#settling,
-      wrote: () => this.options.wrote?.(),
+      origin: this.#settlementOrigin,
+      onWrite: () => this.options.onWrite?.(),
     });
   }
 }
@@ -536,23 +536,23 @@ import type {
   roundTrip,
   sameValueAtOnce,
   soak,
-  startedTwice,
+  startTwice,
   strokeAppends,
-  threeOnOneValue, escapes, mathHoldsUp, stepsTogether, tutorFixesWhileTyping, writtenBeforeRead, lineTogether, changedUnseen, movedUnseen, commasByLine } from "./text-records.harness";
+  threeOnOneValue, escapes, mathHoldsUp, stepsTogether, tutorFixesWhileTyping, writeBeforeRead, lineTogether, changeUnseen, moveUnseen, commasByLine } from "./text-records.harness";
 
 declare namespace TextRecords {
   /** a new board: one record per line, document first, and another copy reads every record back */
   export type RoundTrip = Expect<
     Invoke<typeof roundTrip, []>,
     "=",
-    { lines: 11; sorted: ["document:document", "page:page", "shape:a", "shape:m", "shape:z"]; readBack: 5; scans: true }
+    { lines: 11; sortedKeys: ["document:document", "page:page", "shape:a", "shape:m", "shape:z"]; readBack: 5; scans: true }
   >;
 
   /** dragging a shape writes its two numbers and nothing else */
-  export type Drag = Expect<Invoke<typeof dragIsTwoTokens, []>, "=", { inserted: ["31.5", "40.25"]; record: 31.5 }>;
+  export type Drag = Expect<Invoke<typeof dragIsTwoTokens, []>, "=", { insertions: ["31.5", "40.25"]; record: 31.5 }>;
 
   /** a stroke being drawn appends its new point, and the stroke so far is not written again */
-  export type Stroke = Expect<Invoke<typeof strokeAppends, []>, "=", { removed: ""; inserted: ',{"x":3,"y":4,"z":0.5}' }>;
+  export type Stroke = Expect<Invoke<typeof strokeAppends, []>, "=", { removedText: ""; insertedText: ',{"x":3,"y":4,"z":0.5}' }>;
 
   /** records added where they sort and removed with their commas -- several at once, the last ones too */
   export type Entries = Table<
@@ -567,23 +567,23 @@ declare namespace TextRecords {
   >;
 
   /** typing in the text reaches the board as the one record it changed */
-  export type Hears = Expect<Invoke<typeof hearsTheText, []>, "=", [{ put: ["shape:m red"]; removed: [] }]>;
+  export type Hears = Expect<Invoke<typeof hearsTheText, []>, "=", [{ putRecords: ["shape:m red"]; removedIds: [] }]>;
 
   /**
    * text that does not parse holds what it touches: shown as it was, not
    * written over, nothing removed while the list itself is broken -- and let
    * go once it is fixed
    */
-  export type Held = Expect<
+  export type HeldRecords = Expect<
     Invoke<typeof holdsWhatIsBroken, []>,
     "=",
     {
-      held: ["shape:m"];
+      heldIds: ["shape:m"];
       line: 7;
-      refused: ["shape:m"];
+      refusedIds: ["shape:m"];
       stillThere: 5;
-      whenTheListBreaks: { status: "board"; count: 5; removed: 0 };
-      fixed: 0;
+      whenTheListBreaks: { status: "board"; count: 5; removals: 0 };
+      heldAfterFix: 0;
     }
   >;
 
@@ -600,8 +600,8 @@ declare namespace TextRecords {
   export type BothAdds = Expect<Invoke<typeof bothAdds, []>, "=", { same: true; clean: true; count: [7, 7] }>;
 
   /** two people start the same empty board at once: one board */
-  export type StartedTwice = Expect<
-    Invoke<typeof startedTwice, []>,
+  export type DoubleStart = Expect<
+    Invoke<typeof startTwice, []>,
     "=",
     { same: true; clean: true; shapes: ["shape:first-1"] }
   >;
@@ -614,11 +614,11 @@ declare namespace TextRecords {
   export type Labels = Expect<
     Invoke<typeof labelsMerge, []>,
     "=",
-    { same: true; keystroke: " world"; label: "oh hello world"; color: "blue"; read: "oh hello world" }
+    { same: true; keystroke: " world"; label: "oh hello world"; color: "blue"; boardLabel: "oh hello world" }
   >;
 
   /** a change made to a value that then lost goes with it */
-  export type BuiltOn = Expect<Invoke<typeof threeOnOneValue, []>, "=", { same: true; clean: true; meta: { note: "from b" } }>;
+  export type EditOnLostValue = Expect<Invoke<typeof threeOnOneValue, []>, "=", { same: true; clean: true; meta: { note: "from b" } }>;
 
   /** every pair of things two people can do at once, to one record and to its neighbors, ends on one clean board */
   export type EveryPair = Expect<Invoke<typeof everyPair, []>, "=", { tried: 225; bad: [] }>;
@@ -650,7 +650,7 @@ declare namespace TextRecords {
    * when this client types: both kept, and a value set meanwhile too
    */
   export type BeforeRead = Expect<
-    Invoke<typeof writtenBeforeRead, []>,
+    Invoke<typeof writeBeforeRead, []>,
     "=",
     { same: true; steps: ["y2x + 3 = 7 | ", "2x = 4 | BBsubtract 3aa", "x = 2 | divide by 2"]; w: 555; store: "BBsubtract 3aa" }
   >;
@@ -703,12 +703,12 @@ declare namespace TextRecords {
    */
   export type MathGroup = Configure<
     { timeout: 120_000 },
-    Expect<Invoke<typeof mathHoldsUp, [seeds: 24, rounds: 40]>, "=", { failed: []; lost: 0; misplaced: 0; typedSome: true }>
+    Expect<Invoke<typeof mathHoldsUp, [seeds: 24, rounds: 40]>, "=", { failedSeeds: []; lost: 0; misplaced: 0; typedSome: true }>
   >;
 
   /** a point changed by two people who never saw each other's change, one of them over a third's: one value, not `-2-1` or `truefalse` */
-  export type ChangedUnseen = Table<
-    typeof changedUnseen,
+  export type UnseenChanges = Table<
+    typeof changeUnseen,
     [
       [args: [field: "x", values: [-3, -2, -1]], expected: { same: true; clean: true; x: -1; open: true }],
       [args: [field: "x", values: [4, -2, 1]], expected: { same: true; clean: true; x: 1; open: true }],
@@ -717,7 +717,7 @@ declare namespace TextRecords {
   >;
 
   /** a step moved by two people who never saw each other's move: one place, not `"J""9"` -- and typing in another step kept */
-  export type MovedUnseen = Expect<Invoke<typeof movedUnseen, []>, "=", { same: true; clean: true; steps: ["2x = 4", "y2x + 3 = 7", "x = 2"] }>;
+  export type UnseenMoves = Expect<Invoke<typeof moveUnseen, []>, "=", { same: true; clean: true; steps: ["2x = 4", "y2x + 3 = 7", "x = 2"] }>;
 
   /** two to six people doing anything at once for forty rounds, hearing each other at random */
   /** Heavy on purpose: many sessions, many rounds. */

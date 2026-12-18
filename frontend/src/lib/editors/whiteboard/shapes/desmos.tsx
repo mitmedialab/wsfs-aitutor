@@ -42,10 +42,10 @@ const live = new Map<string, any>();
 export async function pictureOf(shapeId: string, w: number, h: number) {
   const calculator = live.get(shapeId);
   if (!calculator) return undefined;
-  return new Promise<string>((done) =>
+  return new Promise<string>((resolve) =>
     calculator.asyncScreenshot(
       { width: w, height: h, targetPixelRatio: 2, showLabels: true },
-      done,
+      resolve,
     ),
   );
 }
@@ -59,8 +59,8 @@ function DesmosView({ shape }: { shape: DesmosShape }) {
   /** The state last written to or read from the props, as JSON -- so a
    *  change coming back from the store is not applied to the calculator
    *  that made it. */
-  const known = useRef<string>("");
-  const [failed, setFailed] = useState<string>();
+  const knownState = useRef<string>("");
+  const [failure, setFailure] = useState<string>();
   /** Set once the calculator exists. Desmos loads asynchronously, so a shape
    *  can be told to edit before there is a calculator to tell. */
   const [ready, setReady] = useState(false);
@@ -77,7 +77,7 @@ function DesmosView({ shape }: { shape: DesmosShape }) {
     void loadDesmos()
       .then((Desmos) => {
         if (gone || !host.current) return;
-        const made = Desmos.GraphingCalculator(host.current, {
+        const instance = Desmos.GraphingCalculator(host.current, {
           expressions: false,
           settingsMenu: false,
           zoomButtons: false,
@@ -85,18 +85,18 @@ function DesmosView({ shape }: { shape: DesmosShape }) {
           border: false,
           lockViewport: true,
         });
-        if (shape.props.state) made.setState(shape.props.state, { allowUndo: false });
-        known.current = JSON.stringify(made.getState());
-        calculator.current = made;
-        live.set(shape.id, made);
+        if (shape.props.state) instance.setState(shape.props.state, { allowUndo: false });
+        knownState.current = JSON.stringify(instance.getState());
+        calculator.current = instance;
+        live.set(shape.id, instance);
         setReady(true);
-        made.observeEvent("change", () => {
+        instance.observeEvent("change", () => {
           clearTimeout(quiet);
           quiet = setTimeout(() => {
-            const state = made.getState();
+            const state = instance.getState();
             const json = JSON.stringify(state);
-            if (json === known.current) return;
-            known.current = json;
+            if (json === knownState.current) return;
+            knownState.current = json;
             const current = editor.getShape<DesmosShape>(shape.id);
             if (!current) return;
             editor.updateShape<DesmosShape>({
@@ -107,7 +107,7 @@ function DesmosView({ shape }: { shape: DesmosShape }) {
           }, QUIET_MS);
         });
       })
-      .catch((reason) => setFailed(String(reason)));
+      .catch((reason) => setFailure(String(reason)));
     return () => {
       gone = true;
       clearTimeout(quiet);
@@ -121,12 +121,12 @@ function DesmosView({ shape }: { shape: DesmosShape }) {
 
   // Somebody else (or the tutor) changed the graph.
   useEffect(() => {
-    const made = calculator.current;
-    if (!made || !shape.props.state) return;
+    const instance = calculator.current;
+    if (!instance || !shape.props.state) return;
     const json = JSON.stringify(shape.props.state);
-    if (json === known.current) return;
-    known.current = json;
-    made.setState(shape.props.state, { allowUndo: false });
+    if (json === knownState.current) return;
+    knownState.current = json;
+    instance.setState(shape.props.state, { allowUndo: false });
   }, [shape.props.state]);
 
   /**
@@ -142,16 +142,16 @@ function DesmosView({ shape }: { shape: DesmosShape }) {
   const listWidth = useRef(320);
   const keep = useRef<any>(null);
 
-  const listMeasured = () =>
+  const measureList = () =>
     host.current?.querySelector<HTMLElement>(".dcg-grapher")?.offsetLeft ?? 0;
 
   // The expression list and the pointer belong to the calculator only while
   // it is being edited.
   useEffect(() => {
-    const made = calculator.current;
-    if (!made) return;
-    keep.current = made.graphpaperBounds?.mathCoordinates ?? null;
-    made.updateSettings({
+    const instance = calculator.current;
+    if (!instance) return;
+    keep.current = instance.graphpaperBounds?.mathCoordinates ?? null;
+    instance.updateSettings({
       expressions: editing,
       // Desmos folds the list away on a narrow calculator; editing is for it.
       expressionsCollapsed: !editing,
@@ -181,17 +181,17 @@ function DesmosView({ shape }: { shape: DesmosShape }) {
   // After every change of size: tell Desmos, put the view back, and check
   // the list is as wide as was guessed (it can change with the calculator).
   useEffect(() => {
-    const made = calculator.current;
-    if (!made) return;
-    const kept = keep.current;
+    const instance = calculator.current;
+    if (!instance) return;
+    const keptBounds = keep.current;
     const settle = () => {
-      made.resize();
-      if (kept)
-        made.setMathBounds({
-          left: kept.left,
-          right: kept.right,
-          bottom: kept.bottom,
-          top: kept.top,
+      instance.resize();
+      if (keptBounds)
+        instance.setMathBounds({
+          left: keptBounds.left,
+          right: keptBounds.right,
+          bottom: keptBounds.bottom,
+          top: keptBounds.top,
         });
     };
     settle();
@@ -204,10 +204,10 @@ function DesmosView({ shape }: { shape: DesmosShape }) {
     });
     const cancel = () => cancelAnimationFrame(frame);
     if (editing) {
-      const measured = listMeasured();
-      if (measured > 0 && Math.abs(measured - extra) > 1) {
-        listWidth.current = measured;
-        setExtra(measured);
+      const measuredWidth = measureList();
+      if (measuredWidth > 0 && Math.abs(measuredWidth - extra) > 1) {
+        listWidth.current = measuredWidth;
+        setExtra(measuredWidth);
         return cancel;
       }
     }
@@ -252,9 +252,9 @@ function DesmosView({ shape }: { shape: DesmosShape }) {
           {shape.props.title}
         </div>
       ) : null}
-      {failed ? (
+      {failure ? (
         <div style={{ padding: 12, font: "13px system-ui", color: "#cf222e" }}>
-          {failed}
+          {failure}
         </div>
       ) : (
         <div ref={host} style={{ flex: 1, minHeight: 0 }} />

@@ -22,7 +22,7 @@ import {
   type TLShapeId,
   type TLDefaultColorStyle,
 } from "tldraw";
-import { edited, specOf, stateFrom, type GraphChange, type GraphSpec } from "./desmos";
+import { editState, specOf, stateFrom, type GraphChange, type GraphSpec } from "./desmos";
 import { ASSET, digestIn, objectUrlFor, type AssetHost } from "./assets";
 import { describeSteps, readSteps, stepsAfter, stepsJson, type StepLine } from "./steps";
 import { describeLine, intervalsJson, itemsAfter, pointsJson, readLine, type LineInterval, type LinePoint } from "./numberline";
@@ -160,7 +160,7 @@ export type Placement = {
  * the shape it was asked to be near, or in empty space beside what is on
  * screen.
  */
-function place(editor: Editor, w: number, h: number, at: Placement, occupied: Box[]) {
+function place(editor: Editor, w: number, h: number, at: Placement, occupiedBoxes: Box[]) {
   if (at.x !== undefined && at.y !== undefined) return { x: at.x, y: at.y };
   const near = at.near ? editor.getShapePageBounds(at.near as TLShapeId) : undefined;
   if (near) {
@@ -176,7 +176,7 @@ function place(editor: Editor, w: number, h: number, at: Placement, occupied: Bo
     }
   }
   const view = editor.getViewportPageBounds();
-  const onScreen = occupied.filter((box) => box.collides(view));
+  const onScreen = occupiedBoxes.filter((box) => box.collides(view));
   if (onScreen.length === 0)
     return { x: view.x + view.w / 2 - w / 2, y: view.y + view.h / 2 - h / 2 };
   // Below everything on screen, lined up with its left edge.
@@ -259,7 +259,7 @@ export type Item = Placement & {
 };
 
 /** A shape {@link add} made: its id, so the tutor can change it later, and where it went. */
-export type Made = { id: string; kind: string; x: number; y: number; w: number; h: number };
+export type AddedShape = { id: string; kind: string; x: number; y: number; w: number; h: number };
 
 const imageSize = (url: string) =>
   new Promise<{ w: number; h: number }>((resolve) => {
@@ -279,10 +279,10 @@ export async function add(
   assets: AssetHost,
   items: Item[],
   meta: Record<string, string> = TUTOR,
-): Promise<Made[]> {
+): Promise<AddedShape[]> {
   editor.markHistoryStoppingPoint("tutor adds to the board");
-  const occupied = takenBoxes(editor);
-  const newItems: Made[] = [];
+  const occupiedBoxes = takenBoxes(editor);
+  const newItems: AddedShape[] = [];
   const by = meta.by === "tutor";
   const tint = (fallback: TLDefaultColorStyle, color?: string) =>
     colorOf(color, by ? fallback : "black");
@@ -466,10 +466,10 @@ export async function add(
       }
     }
     if (!shape) continue;
-    const at = place(editor, w, h, item, occupied);
+    const at = place(editor, w, h, item, occupiedBoxes);
     editor.createShape({ id, x: at.x, y: at.y, meta, ...shape } as never);
     const box = editor.getShapePageBounds(id) ?? new Box(at.x, at.y, w, h);
-    occupied.push(box);
+    occupiedBoxes.push(box);
     newItems.push({ id, kind: item.kind, x: round(box.x), y: round(box.y), w: round(box.w), h: round(box.h) });
   }
   reveal(
@@ -559,7 +559,7 @@ export function remove(editor: Editor, ids: string[]): string[] {
 export async function editGraph(editor: Editor, id: string, change: GraphChange) {
   const shape = editor.getShape(id as TLShapeId);
   if (!shape || shape.type !== "desmos") throw new Error(`no Desmos graph ${id} on the board`);
-  const state = await edited((shape.props as { state: unknown }).state, change);
+  const state = await editState((shape.props as { state: unknown }).state, change);
   editor.markHistoryStoppingPoint("tutor changes a graph");
   editor.updateShape({ id: shape.id, type: "desmos", props: { state } } as never);
   return specOf(state);

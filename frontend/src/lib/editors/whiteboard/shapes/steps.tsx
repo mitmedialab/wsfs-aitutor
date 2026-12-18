@@ -16,7 +16,7 @@ import "katex/dist/katex.min.css";
 import { useLayoutEffect, useMemo, useRef } from "react";
 
 import { MARK, type Verdict } from "../mathcheck";
-import { added, moved, readSteps, removed, stepsJson, typed, verdicts, type Step } from "../steps";
+import { addStep, moveStep, readSteps, removeStep, setStepText, stepsJson, verdicts, type Step } from "../steps";
 import { MergedInput } from "./merged-input";
 
 /** Worked steps on a board: `steps` is keyed by id and read by `readSteps` (`steps.ts`). */
@@ -77,7 +77,7 @@ function StepsView({ shape }: { shape: StepsShape }) {
   const editor = useEditor();
   const editing = useValue("editing steps", () => editor.getEditingShapeId() === shape.id, [editor, shape.id]);
   const steps = useMemo(() => readSteps(shape.props.steps), [shape.props.steps]);
-  const checked = verdicts(steps);
+  const stepVerdicts = verdicts(steps);
   const box = useRef<HTMLDivElement>(null);
   const focusNext = useRef<string | undefined>(undefined);
 
@@ -88,13 +88,13 @@ function StepsView({ shape }: { shape: StepsShape }) {
     editor.updateShape<StepsShape>({ id: shape.id, type: "steps", props: { steps: make(now.props.steps) } });
   };
   const addAfter = (after: string | undefined) => {
-    let made = "";
+    let newId = "";
     change((raw) => {
-      const result = added(raw, after);
-      made = result.id;
+      const result = addStep(raw, after);
+      newId = result.id;
       return result.steps;
     });
-    focusNext.current = made;
+    focusNext.current = newId;
   };
 
   // The box fits what it holds -- written only by whoever is editing, so two screens never argue over it.
@@ -135,8 +135,8 @@ function StepsView({ shape }: { shape: StepsShape }) {
           Worked steps{editing ? " -- each line is checked against the one before" : ""}
         </div>
         {steps.map((step: Step, n) => {
-          const verdict = checked[n];
-          const said = verdict && verdict.mark !== "ok" && verdict.mark !== "given" && verdict.note;
+          const verdict = stepVerdicts[n];
+          const note = verdict && verdict.mark !== "ok" && verdict.mark !== "given" && verdict.note;
           return (
             <div key={step.id} data-region="step" data-step={step.id} style={{ padding: "3px 0", borderTop: n === 0 ? "none" : "1px solid #f0f2f4" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 26 }}>
@@ -144,7 +144,7 @@ function StepsView({ shape }: { shape: StepsShape }) {
                 <span style={{ flex: "1 1 auto", fontSize: 17 }} dangerouslySetInnerHTML={{ __html: typeset(step.text) }} />
                 {!editing && step.why ? <span style={{ color: "#6e7781", fontStyle: "italic", fontSize: 13 }}>{step.why}</span> : null}
               </div>
-              {said ? (
+              {note ? (
                 <div data-region="step-note" style={{ marginLeft: 30, color: TONE[verdict.mark], fontSize: 12 }}>
                   {verdict.note}
                 </div>
@@ -157,7 +157,7 @@ function StepsView({ shape }: { shape: StepsShape }) {
                     data-field="text"
                     data-region="step-latex"
                     placeholder="LaTeX, e.g. 2x + 3 = 7"
-                    onValue={(value) => change((raw) => typed(raw, step.id, "text", value))}
+                    onValue={(value) => change((raw) => setStepText(raw, step.id, "text", value))}
                     onKey={(event) => {
                       if (event.key === "Enter") {
                         event.preventDefault();
@@ -172,16 +172,16 @@ function StepsView({ shape }: { shape: StepsShape }) {
                     data-field="why"
                     data-region="step-why"
                     placeholder="why"
-                    onValue={(value) => change((raw) => typed(raw, step.id, "why", value))}
+                    onValue={(value) => change((raw) => setStepText(raw, step.id, "why", value))}
                     onKey={(event) => {
                       if (event.key === "Escape") editor.setEditingShape(null);
                     }}
                     style={{ flex: "1 1 40%", font: "12px system-ui", padding: "3px 5px", border: "1px solid #d0d7de", borderRadius: 4 }}
                   />
-                  <button type="button" title="Move up" style={button} onPointerDown={stopEventPropagation} onClick={() => change((raw) => moved(raw, step.id, -1))}>
+                  <button type="button" title="Move up" style={button} onPointerDown={stopEventPropagation} onClick={() => change((raw) => moveStep(raw, step.id, -1))}>
                     ↑
                   </button>
-                  <button type="button" title="Move down" style={button} onPointerDown={stopEventPropagation} onClick={() => change((raw) => moved(raw, step.id, 1))}>
+                  <button type="button" title="Move down" style={button} onPointerDown={stopEventPropagation} onClick={() => change((raw) => moveStep(raw, step.id, 1))}>
                     ↓
                   </button>
                   <button
@@ -190,7 +190,7 @@ function StepsView({ shape }: { shape: StepsShape }) {
                     data-region="step-remove"
                     style={button}
                     onPointerDown={stopEventPropagation}
-                    onClick={() => change((raw) => removed(raw, step.id))}
+                    onClick={() => change((raw) => removeStep(raw, step.id))}
                   >
                     ×
                   </button>
@@ -251,12 +251,12 @@ export class StepsShapeUtil extends BaseBoxShapeUtil<StepsShape> {
   /** In a picture of the board (the tutor's too): each line's LaTeX, its mark and reason. */
   override toSvg(shape: StepsShape) {
     const steps = readSteps(shape.props.steps);
-    const checked = verdicts(steps);
+    const stepVerdicts = verdicts(steps);
     return (
       <g>
         <rect width={shape.props.w} height={shape.props.h} rx={8} fill="white" stroke="#d0d7de" />
         {steps.map((step, n) => {
-          const verdict = checked[n];
+          const verdict = stepVerdicts[n];
           const mark = verdict?.mark ?? "given";
           const y = 26 + n * 26;
           return (

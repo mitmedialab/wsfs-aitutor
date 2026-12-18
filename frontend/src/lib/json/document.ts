@@ -35,8 +35,8 @@ import { project, valueOf, walk, type Json, type Node, type Projection, type Seg
 import { Settler, type Policy } from "./settle";
 import { undoerFor, write } from "./shared";
 import { Moves } from "./moves";
-import { Structured, type Outcome } from "./structured";
-import { follow, followIndex, idAt, nodeAt, parsePath, pathText, pin, unpin, type PathLike, type Pinned } from "./paths";
+import { StructuredEditor, type Outcome } from "./structured";
+import { follow, followIndex, idAt, nodeAt, parsePath, pathText, pin, unpin, type PathLike, type PinnedPath } from "./paths";
 import { rebase } from "./rebase";
 import { formatJudge } from "./format-judge";
 import { listRewrite, missingSeparators } from "./list-repairs";
@@ -45,7 +45,7 @@ import { layout } from "./plain";
 export { parsePath, pathText, nodeAt, type PathLike } from "./paths";
 export { rebase } from "./rebase";
 export { formatJudge } from "./format-judge";
-export { balanced, laterCopies, listDebris, missingSeparators, strayCommas } from "./list-repairs";
+export { isBalanced, laterCopies, listDebris, missingSeparators, strayCommas } from "./list-repairs";
 export { describeJson, layout, PLAIN_FORMAT } from "./plain";
 
 /**
@@ -65,7 +65,7 @@ export type Format<T> = {
    * insertion, so two people moving one item at once put it in twice: the
    * later copy goes, on every client.
    */
-  keyed?: Segment[][];
+  keyedLists?: Segment[][];
 };
 
 /**
@@ -81,8 +81,8 @@ export type DocEdit =
   | { op: "move"; path: PathLike; from: number; to: number };
 
 /** Where an item this client moved is, to find it again (`Moves`); and where it was found. */
-type Place = { list: Pinned; id: string };
-type Found = { node: Node; path: Segment[] };
+type Place = { list: PinnedPath; id: string };
+type FoundItem = { node: Node; path: Segment[] };
 
 /** How a {@link JsonDocument} writes, settles and repairs. */
 export type Options = {
@@ -91,7 +91,7 @@ export type Options = {
   /** Refuse every write, the tutor's included ("this file is read-only"), and settle nothing. */
   readonly?: boolean;
   /** Called after every write, so the file gets stored. */
-  wrote?: () => void;
+  onWrite?: () => void;
   /** Default: a microtask. A view passes an animation frame. */
   schedule?: (callback: () => void) => void;
   /** How long a keyed list must sit broken, untouched, before `repair` writes it out again. Default 3 s. */
@@ -114,7 +114,7 @@ export class JsonDocument<T> {
   readonly text: Y.Text;
   readonly format: Format<T>;
   readonly options: Options;
-  readonly structured: Structured;
+  readonly structuredEditor: StructuredEditor;
   /** The tutor's writes: undone on their own, apart from the person's. */
   readonly tutorOrigin = { tutor: Math.random().toString(36).slice(2) };
   #tutorUndo: Y.UndoManager;
@@ -127,10 +127,10 @@ export class JsonDocument<T> {
     this.text = text;
     this.format = format;
     this.options = options;
-    this.structured = new Structured(text, {
+    this.structuredEditor = new StructuredEditor(text, {
       dialect: "json",
       readonly: options.readonly,
-      wrote: options.wrote,
+      onWrite: options.onWrite,
       schedule: options.schedule,
       settles: true,
     });
@@ -141,13 +141,13 @@ export class JsonDocument<T> {
     if (!options.readonly && options.settle !== false)
       this.#settler = new Settler(text, {
         judge: (now) => formatJudge(now, format, text),
-        wrote: options.wrote,
+        onWrite: options.onWrite,
         schedule: options.schedule,
       });
     this.#moves = options.readonly
       ? undefined
-      : new Moves<Place, Found>(text, { find: this.#find, carry: this.#carry }, { settling: () => this.#settler?.origin, wrote: options.wrote });
-    this.#unsubscribe = this.structured.subscribe(() => {
+      : new Moves<Place, FoundItem>(text, { find: this.#find, carry: this.#carry }, { settlerOrigin: () => this.#settler?.origin, onWrite: options.onWrite });
+    this.#unsubscribe = this.structuredEditor.subscribe(() => {
       this.#separate();
       this.#scheduleRepair();
       const next = this.#read();
@@ -169,7 +169,7 @@ export class JsonDocument<T> {
   /** Take back the tutor's last change, and nothing of anybody else's. */
   undoTutor() {
     this.#tutorUndo.undo();
-    this.options.wrote?.();
+    this.options.onWrite?.();
   }
 
   /**
@@ -193,20 +193,20 @@ export class JsonDocument<T> {
   edit(edits: DocEdit[], by: "person" | "tutor" = "person", lastRead?: string): { ok: boolean; messages: string[] } {
     const messages: string[] = [];
     let ok = true;
-    const origin = by === "tutor" ? this.tutorOrigin : this.structured.origin;
+    const origin = by === "tutor" ? this.tutorOrigin : this.structuredEditor.origin;
     this.#origin = origin;
-    const looking = lastRead === undefined ? undefined : this.#lookingAt(lastRead);
+    const lastReadDoc = lastRead === undefined ? undefined : this.#openLastRead(lastRead);
     try {
       for (const one of edits) {
         const segments = parsePath(one.path ?? []);
-        const path = looking ? this.#follow(segments, looking) : segments;
+        const path = lastReadDoc ? this.#follow(segments, lastReadDoc) : segments;
         let outcome: Outcome;
         if (path === undefined) outcome = { ok: false, why: "it was removed by somebody else since you read the file" };
         else
           switch (one.op) {
             case "set": {
               const node = this.node(path);
-              const was = looking?.node(segments);
+              const was = lastReadDoc?.node(segments);
               outcome =
                 typeof one.value === "string" && node?.kind === "string" && this.format.policy.text?.(node.path, "string")
                   ? this.type(path, one.value, was?.kind === "string" ? (was.value as string) : undefined)
@@ -215,8 +215,8 @@ export class JsonDocument<T> {
             }
             case "insert": {
               const list = this.node(path);
-              const index = one.index ?? (looking ? looking.node(segments)?.children.length : undefined) ?? list?.children.length ?? 0;
-              outcome = this.insert(path, looking ? this.#followIndex(segments, path, index, looking, "after") : index, one.value);
+              const index = one.index ?? (lastReadDoc ? lastReadDoc.node(segments)?.children.length : undefined) ?? list?.children.length ?? 0;
+              outcome = this.insert(path, lastReadDoc ? this.#followIndex(segments, path, index, lastReadDoc, "after") : index, one.value);
               break;
             }
             case "add":
@@ -226,8 +226,8 @@ export class JsonDocument<T> {
               outcome = this.remove(path);
               break;
             case "move": {
-              const from = looking ? this.#followIndex(segments, path, one.from, looking, "at") : one.from;
-              const to = looking ? this.#followIndex(segments, path, one.to, looking, "at") : one.to;
+              const from = lastReadDoc ? this.#followIndex(segments, path, one.from, lastReadDoc, "at") : one.from;
+              const to = lastReadDoc ? this.#followIndex(segments, path, one.to, lastReadDoc, "at") : one.to;
               outcome = from < 0 ? { ok: false, why: "it was removed by somebody else since you read the file" } : this.move(path, from, to);
               break;
             }
@@ -235,19 +235,19 @@ export class JsonDocument<T> {
               outcome = { ok: false, why: `no such change: ${(one as { op?: string }).op}` };
           }
         // The text the editor means moves on with its own edits.
-        if (outcome.ok) looking?.edit([one]);
+        if (outcome.ok) lastReadDoc?.edit([one]);
         messages.push(`${(one as { op?: string }).op} ${pathText(segments)}: ${outcome.ok ? "done" : outcome.why}`);
         ok &&= outcome.ok;
       }
     } finally {
       this.#origin = undefined;
-      looking?.destroy();
+      lastReadDoc?.destroy();
     }
     return { ok, messages };
   }
 
   /** `lastRead` as a document of this format, to read and edit apart from the shared one; nothing when it does not read cleanly. */
-  #lookingAt(lastRead: string): JsonDocument<T> | undefined {
+  #openLastRead(lastRead: string): JsonDocument<T> | undefined {
     const doc = new Y.Doc();
     const text = doc.getText("seen");
     text.insert(0, lastRead);
@@ -259,14 +259,14 @@ export class JsonDocument<T> {
     return scratch;
   }
 
-  /** A path as `looking` reads it, in the text now: every keyed list's index found again by its item's id (`follow`). */
-  #follow(segments: readonly Segment[], looking: JsonDocument<T>): Segment[] | undefined {
-    return follow(segments, this.format.keyed, (path) => looking.node(path), (path) => this.node(path));
+  /** A path as `lastReadDoc` reads it, in the text now: every keyed list's index found again by its item's id (`follow`). */
+  #follow(segments: readonly Segment[], lastReadDoc: JsonDocument<T>): Segment[] | undefined {
+    return follow(segments, this.format.keyedLists, (path) => lastReadDoc.node(path), (path) => this.node(path));
   }
 
-  /** An index into a list as `looking` reads it, in the list now (`followIndex`). */
-  #followIndex(segments: readonly Segment[], path: readonly Segment[], index: number, looking: JsonDocument<T>, how: "at" | "after"): number {
-    return followIndex(segments, path, index, this.format.keyed, (at) => looking.node(at), (at) => this.node(at), how);
+  /** An index into a list as `lastReadDoc` reads it, in the list now (`followIndex`). */
+  #followIndex(segments: readonly Segment[], path: readonly Segment[], index: number, lastReadDoc: JsonDocument<T>, how: "at" | "after"): number {
+    return followIndex(segments, path, index, this.format.keyedLists, (at) => lastReadDoc.node(at), (at) => this.node(at), how);
   }
 
   /** Whose writes these are, while `edit` is working for somebody. */
@@ -279,7 +279,7 @@ export class JsonDocument<T> {
 
   /** The text's tree as it is now, problems and all. */
   get projection(): Projection {
-    return this.structured.state.projection;
+    return this.structuredEditor.state.projection;
   }
 
   /** Problems in the text, as a person or a model would want them said. */
@@ -296,8 +296,8 @@ export class JsonDocument<T> {
   /** An empty file becomes an empty document of this format. False if the file has anything in it, or is read-only. */
   begin(): boolean {
     if (this.options.readonly || this.text.toString().trim() !== "") return false;
-    write(this.text, [{ offset: 0, length: 0, content: `${layout(this.format.empty() as Json)}\n` }], this.structured.origin);
-    this.options.wrote?.();
+    write(this.text, [{ offset: 0, length: 0, content: `${layout(this.format.empty() as Json)}\n` }], this.structuredEditor.origin);
+    this.options.onWrite?.();
     return true;
   }
 
@@ -308,12 +308,12 @@ export class JsonDocument<T> {
 
   /** Carry out one structured action as the smallest text edit (`compile.ts`), or say why not. */
   apply(action: Action): Outcome {
-    if (this.#origin === undefined || this.#origin === this.structured.origin) return this.structured.apply(action);
+    if (this.#origin === undefined || this.#origin === this.structuredEditor.origin) return this.structuredEditor.apply(action);
     if (this.options.readonly) return { ok: false, why: "this file is read-only" };
-    const compiled = compile(this.text.toString(), action, "json");
-    if (!compiled.ok) return compiled;
-    write(this.text, compiled.edits, this.#origin);
-    this.options.wrote?.();
+    const compilation = compile(this.text.toString(), action, "json");
+    if (!compilation.ok) return compilation;
+    write(this.text, compilation.edits, this.#origin);
+    this.options.onWrite?.();
     return { ok: true };
   }
 
@@ -359,11 +359,11 @@ export class JsonDocument<T> {
     const value = valueOf(item);
     if (value === undefined) return { ok: false, why: "it is being written" };
     const old = this.#remember(path, list, from);
-    const removed = this.remove([...path, from]);
-    if (!removed.ok) return removed;
-    const inserted = this.insert(path, to, value);
-    if (inserted.ok && old) this.#moves?.moved(old);
-    return inserted;
+    const removal = this.remove([...path, from]);
+    if (!removal.ok) return removal;
+    const insertion = this.insert(path, to, value);
+    if (insertion.ok && old) this.#moves?.watch(old);
+    return insertion;
   }
 
   /**
@@ -385,25 +385,25 @@ export class JsonDocument<T> {
     if (raw !== before || !this.format.policy.text?.(node.path, "string")) return this.set(path, next);
     if (node.value === next) return { ok: true };
     const edit = jsonTextEdit(node.offset, before, JSON.stringify(next));
-    write(this.text, [edit], this.#origin ?? this.structured.origin);
-    this.options.wrote?.();
+    write(this.text, [edit], this.#origin ?? this.structuredEditor.origin);
+    this.options.onWrite?.();
     return { ok: true };
   }
 
   /** Typing that was going on in an item this client moved, carried into where it went (`moves.ts`). */
-  readonly #moves: Moves<Place, Found> | undefined;
+  readonly #moves: Moves<Place, FoundItem> | undefined;
 
   /** The item about to be moved, remembered for `Moves`. */
   #remember(path: readonly Segment[], list: Node, from: number) {
     if (this.#moves === undefined) return undefined;
-    const pinned = pin(path, this.projection, this.format.keyed);
+    const pinnedPath = pin(path, this.projection, this.format.keyedLists);
     const id = idAt(list, from);
-    if (!pinned || id === undefined) return undefined;
-    return this.#moves.remember({ list: pinned, id }, list.children[from]);
+    if (!pinnedPath || id === undefined) return undefined;
+    return this.#moves.remember({ list: pinnedPath, id }, list.children[from]);
   }
 
   /** Where an item this client moved is now: its one copy, or `wait` while there are two. */
-  #find = (projection: Projection, place: Place): Found | "wait" => {
+  #find = (projection: Projection, place: Place): FoundItem | "wait" => {
     const list = unpin(place.list, projection);
     if (list === undefined || list === "ambiguous") return "wait";
     const listNode = nodeAt(projection, list);
@@ -413,12 +413,12 @@ export class JsonDocument<T> {
   };
 
   /** Each text field the typing changed, changed the same way where the item is now. */
-  #carry = (before: Projection, after: Projection, projection: Projection, found: Found): Edit[] => {
+  #carry = (before: Projection, after: Projection, projection: Projection, target: FoundItem): Edit[] => {
     const edits: Edit[] = [];
     for (const node of walk(before.root)) {
       const there = node.kind === "string" ? nodeAt(after, node.path) : undefined;
       if (there?.kind !== "string" || there.value === node.value) continue;
-      const field = nodeAt(projection, [...found.path, ...node.path]);
+      const field = nodeAt(projection, [...target.path, ...node.path]);
       if (field?.kind !== "string" || !field.intact || !this.format.policy.text?.(field.path, "string")) continue;
       const raw = JSON.stringify(field.value);
       if (projection.text.slice(field.offset, field.offset + field.length) !== raw) continue;
@@ -430,12 +430,12 @@ export class JsonDocument<T> {
 
   /** Take back this editor's last write, and nobody else's. */
   undo(): Outcome {
-    return this.structured.undo();
+    return this.structuredEditor.undo();
   }
 
   /** Make again what `undo` took back. */
   redo(): Outcome {
-    return this.structured.redo();
+    return this.structuredEditor.redo();
   }
 
   /** Settle now rather than when scheduled. */
@@ -446,7 +446,7 @@ export class JsonDocument<T> {
   }
 
   /** Its own repairs: not undone by anybody, and not anybody's typing. */
-  readonly #repairs = { repairing: true };
+  readonly #repairs = { repair: true };
 
   /**
    * Two whole items of a keyed list with no comma between them get one: an
@@ -455,19 +455,19 @@ export class JsonDocument<T> {
    * between whole items, which settling takes back to one.
    */
   #separate() {
-    if (this.options.readonly || this.options.settle === false || !this.format.keyed?.length) return;
+    if (this.options.readonly || this.options.settle === false || !this.format.keyedLists?.length) return;
     const text = this.text.toString();
-    const at = missingSeparators(text, project(text, "json"), this.format.keyed);
+    const at = missingSeparators(text, project(text, "json"), this.format.keyedLists);
     if (at.length === 0) return;
     write(this.text, at.map((offset) => ({ offset, length: 0, content: "," })), this.#repairs);
-    this.options.wrote?.();
+    this.options.onWrite?.();
   }
 
   /** The last resort's wait: cleared by any change, so it fires only once the text has been left alone. */
   #quiet: ReturnType<typeof setTimeout> | undefined;
 
   #scheduleRepair() {
-    if (this.options.readonly || this.options.settle === false || !this.format.keyed?.length) return;
+    if (this.options.readonly || this.options.settle === false || !this.format.keyedLists?.length) return;
     clearTimeout(this.#quiet);
     if (this.projection.problems.length === 0) return;
     const textBefore = this.text.toString();
@@ -493,19 +493,19 @@ export class JsonDocument<T> {
    * other. True if it wrote.
    */
   repair(): boolean {
-    if (this.options.readonly || this.options.settle === false || !this.format.keyed?.length) return false;
+    if (this.options.readonly || this.options.settle === false || !this.format.keyedLists?.length) return false;
     const text = this.text.toString();
     const projection = project(text, "json");
     if (projection.problems.length === 0) return false;
-    const lastGood = this.structured.state.lastGood;
+    const lastGood = this.structuredEditor.state.lastGood;
     if (!lastGood || lastGood.problems.length > 0) return false;
-    const rewrite = listRewrite(this.text, text, projection, lastGood, this.format.keyed);
+    const rewrite = listRewrite(this.text, text, projection, lastGood, this.format.keyedLists);
     if (rewrite === undefined) return false;
     this.text.doc!.transact(() => {
       this.text.insert(rewrite.offset, rewrite.json);
       this.text.delete(rewrite.offset + rewrite.json.length, rewrite.length);
     }, this.#repairs);
-    this.options.wrote?.();
+    this.options.onWrite?.();
     return true;
   }
 
@@ -516,12 +516,12 @@ export class JsonDocument<T> {
     this.#unsubscribe();
     this.#tutorUndo.destroy();
     this.#settler?.destroy();
-    this.structured.destroy();
+    this.structuredEditor.destroy();
     this.#listeners.clear();
   }
 
   #read(): T {
-    const state = this.structured.state;
+    const state = this.structuredEditor.state;
     const projection = state.projection.root !== undefined && state.projection.problems.length === 0 ? state.projection : state.lastGood;
     const root = projection?.root;
     return this.format.read(root ? valueOf(root) : undefined);
@@ -530,7 +530,7 @@ export class JsonDocument<T> {
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { batch, bothMove, staleBatch, staleTutor, tutorAndPerson, tutorOnRemoved, typedWhileMoved } from "./document.harness";
+import type { batch, bothMove, staleBatch, staleTutor, tutorAndPerson, tutorOnRemoved, typeWhileMoving } from "./document.harness";
 
 declare namespace JsonDocument {
   /**
@@ -542,8 +542,8 @@ declare namespace JsonDocument {
     Invoke<typeof tutorAndPerson, []>,
     "=",
     {
-      told: { ok: true; messages: ["set cards[1].back: done"] };
-      merged: "Inside the nucleus (in eukaryotes)";
+      outcome: { ok: true; messages: ["set cards[1].back: done"] };
+      mergedBack: "Inside the nucleus (in eukaryotes)";
       same: true;
       afterPersonUndo: "Inside the nucleus";
       canUndo: true;
@@ -560,7 +560,7 @@ declare namespace JsonDocument {
     Invoke<typeof staleTutor, []>,
     "=",
     {
-      told: { ok: true; messages: ["set cards[1].back: done", "set cards[0].front: done"] };
+      outcome: { ok: true; messages: ["set cards[1].back: done", "set cards[0].front: done"] };
       cards: ["n: New / ", "a: What does a mitochondrion make? / Makes ATP", "b: What holds the DNA? / Inside the nucleus (in eukaryotes)"];
     }
   >;
@@ -569,18 +569,18 @@ declare namespace JsonDocument {
    * typing in a card while somebody else moves it is in the card where it
    * went -- carried there by the mover -- and only once
    */
-  export type TypedWhileMoved = Table<
-    typeof typedWhileMoved,
+  export type KeystrokesDuringMove = Table<
+    typeof typeWhileMoving,
     [
-      [args: [], expected: { moved: true; cards: ["b: The nucleus (in eukaryotes) / Not the cytoplasm", "a: Makes ATP / "]; same: true }],
+      [args: [], expected: { hasMoved: true; cards: ["b: The nucleus (in eukaryotes) / Not the cytoplasm", "a: Makes ATP / "]; same: true }],
       /** heard a keystroke at a time, as over a network: each carried over after the ones before it */
       [
         args: [back: ["The nucleus!", "The nucleus!!", "The nucleus!!!"], hint: "b", apart: true],
-        expected: { moved: true; cards: ["b: The nucleus!!! / b", "a: Makes ATP / "]; same: true },
+        expected: { hasMoved: true; cards: ["b: The nucleus!!! / b", "a: Makes ATP / "]; same: true },
       ],
       [
         args: [back: ["The nuclei", "The nucleiX"], hint: "a", apart: true],
-        expected: { moved: true; cards: ["b: The nucleusiX / a", "a: Makes ATP / "]; same: true },
+        expected: { hasMoved: true; cards: ["b: The nucleusiX / a", "a: Makes ATP / "]; same: true },
       ],
       /**
        * quotes and backslashes: typed into the old copy they stand outside any
@@ -588,11 +588,11 @@ declare namespace JsonDocument {
        */
       [
         args: [back: ["The nucleus\n", 'The nucleus\n"', 'The nucleus\n"丫', 'The nucleus\n"丫"'], hint: '"丫"', apart: false],
-        expected: { moved: true; cards: ['b: The nucleus\n"丫" / "丫"', "a: Makes ATP / "]; same: true },
+        expected: { hasMoved: true; cards: ['b: The nucleus\n"丫" / "丫"', "a: Makes ATP / "]; same: true },
       ],
       [
         args: [back: ["The nucleus\n", 'The nucleus\n"', 'The nucleus\n"丫', 'The nucleus\n"丫"'], hint: "\\", apart: true],
-        expected: { moved: true; cards: ['b: The nucleus\n"丫" / \\', "a: Makes ATP / "]; same: true },
+        expected: { hasMoved: true; cards: ['b: The nucleus\n"丫" / \\', "a: Makes ATP / "]; same: true },
       ],
     ]
   >;
@@ -601,7 +601,7 @@ declare namespace JsonDocument {
   export type TutorOnRemoved = Expect<
     Invoke<typeof tutorOnRemoved, []>,
     "=",
-    { told: { ok: false; messages: ["set cards[0].back: it was removed by somebody else since you read the file"] }; backs: ["The nucleus"] }
+    { outcome: { ok: false; messages: ["set cards[0].back: it was removed by somebody else since you read the file"] }; backs: ["The nucleus"] }
   >;
 
   /** a batch from an old read moves on with itself: its own new card is index 0, and the old read's index 2 is still card b */
@@ -609,7 +609,7 @@ declare namespace JsonDocument {
     Invoke<typeof staleBatch, []>,
     "=",
     {
-      told: { ok: true; messages: ["insert cards: done", "set cards[0].front: done", "set cards[2].back: done"] };
+      outcome: { ok: true; messages: ["insert cards: done", "set cards[0].front: done", "set cards[2].back: done"] };
       cards: ["t: The tutor's / ", "a: What does a mitochondrion do? / Makes ATP", "p: Person's / ", "b: What holds the DNA? / The nucleus, inside a membrane"];
     }
   >;
@@ -619,7 +619,7 @@ declare namespace JsonDocument {
     Invoke<typeof batch, []>,
     "=",
     {
-      told: {
+      outcome: {
         ok: false;
         messages: ["insert cards: done", "set cards[0].front: done", "remove cards[1]: done", "set cards[9].back: nothing at cards[9].back"];
       };

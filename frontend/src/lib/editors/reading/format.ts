@@ -71,7 +71,7 @@ export const READING: Format<Reading> = {
     // What a student types merges by character: a short answer, their code.
     text: (path, kind) => kind === "string" && path.length === 3 && path[0] === "blocks" && path[2] === "answer",
   },
-  keyed: [["blocks"]],
+  keyedLists: [["blocks"]],
   empty: () => ({ title: "", blocks: [] }),
   read: (value: Json | undefined): Reading => {
     const root = object(value);

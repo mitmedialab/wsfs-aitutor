@@ -14,7 +14,7 @@ import { useLayoutEffect, useRef, type InputHTMLAttributes } from "react";
 import { stopEventPropagation } from "tldraw";
 
 /** Where a caret at `at` in `before` belongs in `after`, the change between them being one stretch. */
-export const carried = (before: string, after: string, at: number) => {
+export const carryCaret = (before: string, after: string, at: number) => {
   let head = 0;
   const most = Math.min(before.length, after.length);
   while (head < most && before[head] === after[head]) head++;
@@ -44,7 +44,7 @@ export function MergedInput({ value, onValue, onKey, ...rest }: Props) {
     const focused = document.activeElement === element;
     const [start, end] = [element.selectionStart ?? before.length, element.selectionEnd ?? before.length];
     element.value = value;
-    if (focused) element.setSelectionRange(carried(before, value, start), carried(before, value, end));
+    if (focused) element.setSelectionRange(carryCaret(before, value, start), carryCaret(before, value, end));
   }, [value]);
   return (
     <input

@@ -388,7 +388,7 @@
                   path={params.openFile.path}
                   text={room.text}
                   awareness={room.awareness as never}
-                  wrote={() => params.openFile.sharedText?.reportWrite()}
+                  onWrite={() => params.openFile.sharedText?.reportWrite()}
                   readonly={params.openFile.readonly}
                   assets={params.workspace.assets}
                   reveal={(offset) => {
@@ -629,7 +629,7 @@
               text={room.text}
               {dialect}
               readonly={params.openFile.readonly}
-              wrote={() => params.openFile.sharedText?.reportWrite()}
+              onWrite={() => params.openFile.sharedText?.reportWrite()}
               reveal={revealInText}
             />
           {/key}

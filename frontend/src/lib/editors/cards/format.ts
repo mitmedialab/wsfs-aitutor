@@ -89,7 +89,7 @@ export const DECK: Format<Deck> = {
       ((path.length === 1 && (path[0] === "title" || path[0] === "about")) ||
         (path.length === 3 && path[0] === "cards" && TEXT.has(String(path[2])))),
   },
-  keyed: [["cards"]],
+  keyedLists: [["cards"]],
   empty: () => ({ title: "", about: "", cards: [newCard()] }),
   read: (value: Json | undefined): Deck => {
     const object = value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};

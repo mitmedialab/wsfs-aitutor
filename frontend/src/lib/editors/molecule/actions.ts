@@ -9,10 +9,10 @@
  */
 import type { JsonDocument, DocEdit } from "../../json/document";
 import type { Json } from "../../json/parse";
-import { filledHydrogens } from "./chemistry";
+import { missingHydrogens } from "./chemistry";
 import { current, newAtom, newBond, newId, pairOf, placeOf, type Molecule } from "./format";
 
-type Done = { ok: boolean };
+type Outcome = { ok: boolean };
 const length = (doc: JsonDocument<Molecule>, list: "atoms" | "bonds") => doc.node([list])?.children.length ?? 0;
 
 /** A new atom where the person clicked -- bonded to `bondTo` when it was drawn out of an atom. */
@@ -22,16 +22,16 @@ export const placeAtom = (
   x: number,
   y: number,
   options: { bondTo?: string; id?: string; by?: "person" | "tutor" } = {},
-): Done & { id: string; bonded?: string } => {
+): Outcome & { id: string; bondedTo?: string } => {
   const id = options.id ?? newId("a");
   const edits: DocEdit[] = [{ op: "insert", path: ["atoms"], index: length(doc, "atoms"), value: newAtom(element, x, y, id) as Json }];
   const to = options.bondTo !== undefined && placeOf(doc, "atoms", options.bondTo) !== undefined ? options.bondTo : undefined;
   if (to !== undefined) edits.push({ op: "insert", path: ["bonds"], index: length(doc, "bonds"), value: newBond(id, to, 1, `${id}b`) as Json });
-  return { ok: doc.edit(edits).ok, id, ...(to !== undefined ? { bonded: to } : {}) };
+  return { ok: doc.edit(edits).ok, id, ...(to !== undefined ? { bondedTo: to } : {}) };
 };
 
 /** An atom and every bond to it, at once: bonds from the end of their list first, so the places stay true. */
-export const removeAtom = (doc: JsonDocument<Molecule>, id: string): Done => {
+export const removeAtom = (doc: JsonDocument<Molecule>, id: string): Outcome => {
   const at = placeOf(doc, "atoms", id);
   if (at === undefined) return { ok: false };
   const bonds = current(doc)
@@ -43,7 +43,7 @@ export const removeAtom = (doc: JsonDocument<Molecule>, id: string): Done => {
 };
 
 /** An atom dragged: its `x` and `y`, nothing else. */
-export const moveAtom = (doc: JsonDocument<Molecule>, id: string, x: number, y: number): Done => {
+export const moveAtom = (doc: JsonDocument<Molecule>, id: string, x: number, y: number): Outcome => {
   const at = placeOf(doc, "atoms", id);
   if (at === undefined) return { ok: false };
   return {
@@ -59,21 +59,21 @@ export const moveAtom = (doc: JsonDocument<Molecule>, id: string, x: number, y: 
  * already, that bond one order higher (single, double, triple, single), as a
  * model kit's second stick does.
  */
-export const bondAtoms = (doc: JsonDocument<Molecule>, a: string, b: string, id = newId("b")): Done & { made?: string } => {
+export const bondAtoms = (doc: JsonDocument<Molecule>, a: string, b: string, id = newId("b")): Outcome & { newBondId?: string } => {
   if (a === b || placeOf(doc, "atoms", a) === undefined || placeOf(doc, "atoms", b) === undefined) return { ok: false };
   const already = current(doc).bonds.find((bond) => pairOf(bond.a, bond.b) === pairOf(a, b));
   if (already) return cycleBond(doc, already.id);
-  return { ok: doc.edit([{ op: "insert", path: ["bonds"], index: length(doc, "bonds"), value: newBond(a, b, 1, id) as Json }]).ok, made: id };
+  return { ok: doc.edit([{ op: "insert", path: ["bonds"], index: length(doc, "bonds"), value: newBond(a, b, 1, id) as Json }]).ok, newBondId: id };
 };
 
 /** Take a bond away; its atoms stay. */
-export const unbond = (doc: JsonDocument<Molecule>, id: string): Done => {
+export const unbond = (doc: JsonDocument<Molecule>, id: string): Outcome => {
   const at = placeOf(doc, "bonds", id);
   return { ok: at !== undefined && doc.edit([{ op: "remove", path: ["bonds", at] }]).ok };
 };
 
 /** Single, double, triple, and round again. */
-export const cycleBond = (doc: JsonDocument<Molecule>, id: string): Done => {
+export const cycleBond = (doc: JsonDocument<Molecule>, id: string): Outcome => {
   const at = placeOf(doc, "bonds", id);
   const bond = current(doc).bonds.find((one) => one.id === id);
   if (at === undefined || !bond) return { ok: false };
@@ -81,22 +81,22 @@ export const cycleBond = (doc: JsonDocument<Molecule>, id: string): Done => {
 };
 
 /** Make an atom another element, keeping its bonds, place and charge. */
-export const setElement = (doc: JsonDocument<Molecule>, id: string, element: string): Done => {
+export const setElement = (doc: JsonDocument<Molecule>, id: string, element: string): Outcome => {
   const at = placeOf(doc, "atoms", id);
   return { ok: at !== undefined && doc.edit([{ op: "set", path: ["atoms", at, "element"], value: element }]).ok };
 };
 
 /** A formal charge one up or down, from -3 to +3. */
-export const changeCharge = (doc: JsonDocument<Molecule>, id: string, by: 1 | -1): Done => {
+export const changeCharge = (doc: JsonDocument<Molecule>, id: string, by: 1 | -1): Outcome => {
   const at = placeOf(doc, "atoms", id);
   const atom = current(doc).atoms.find((one) => one.id === id);
   if (at === undefined || !atom) return { ok: false };
   return { ok: doc.edit([{ op: "set", path: ["atoms", at, "charge"], value: Math.max(-3, Math.min(3, atom.charge + by)) }]).ok };
 };
 
-/** Hydrogens on every atom that wants more bonds (`filledHydrogens`): what they were, for whoever is counting. */
-export const fillHydrogens = (doc: JsonDocument<Molecule>): Done & { atoms: string[]; pairs: string[] } => {
-  const more = filledHydrogens(current(doc));
+/** Hydrogens on every atom that wants more bonds (`missingHydrogens`): what they were, for whoever is counting. */
+export const fillHydrogens = (doc: JsonDocument<Molecule>): Outcome & { atoms: string[]; pairs: string[] } => {
+  const more = missingHydrogens(current(doc));
   if (more.atoms.length === 0) return { ok: true, atoms: [], pairs: [] };
   const [atoms, bonds] = [length(doc, "atoms"), length(doc, "bonds")];
   const ok = doc.edit([

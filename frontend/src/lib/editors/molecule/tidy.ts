@@ -101,7 +101,7 @@ export type TidyOptions = {
   /** How long the text must be left alone first, in ms; this client waits up to as long again. Default 2000. False: only when `tidy()` is called. */
   after?: number | false;
   /** Called after it writes, so the file gets stored. */
-  wrote?: () => void;
+  onWrite?: () => void;
 };
 
 /** Tidies one molecule document's text, for as long as it is open. */
@@ -112,7 +112,7 @@ export class Tidier {
   /** Atom ids this client has seen in the molecule: a bond to one of these that is gone is a removal's debris. */
   readonly knownIds = new Set<string>();
   /** Its own writes: nobody's to undo. */
-  readonly origin = { tidying: true };
+  readonly origin = { tidier: true };
   #quiet: ReturnType<typeof setTimeout> | undefined;
   #unsubscribe: () => void;
   #observer = () => this.#schedule();
@@ -145,19 +145,19 @@ export class Tidier {
   tidy(): boolean {
     if (this.#doc.options.readonly) return false;
     this.look();
-    let wrote = false;
+    let hasWritten = false;
     // One at a time, each compiled against the text as the last left it: the same steps on every client from the same text.
     for (let guard = 0; guard < 200; guard++) {
       const text = this.#text.toString();
       const [first] = untidy(text, this.knownIds);
       if (!first) break;
-      const compiled = compile(text, { op: "remove", target: targetOf(first) }, "json");
-      if (!compiled.ok || compiled.edits.some((edit) => edit.content !== "")) break;
-      write(this.#text, compiled.edits, this.origin);
-      wrote = true;
+      const compilation = compile(text, { op: "remove", target: targetOf(first) }, "json");
+      if (!compilation.ok || compilation.edits.some((edit) => edit.content !== "")) break;
+      write(this.#text, compilation.edits, this.origin);
+      hasWritten = true;
     }
-    if (wrote) this.#options.wrote?.();
-    return wrote;
+    if (hasWritten) this.#options.onWrite?.();
+    return hasWritten;
   }
 
   /** Stop watching the text. */

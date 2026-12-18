@@ -105,7 +105,7 @@ export class Player {
       if (!Context) return silent();
       const context = new Context();
       if (context.state !== "running")
-        await Promise.race([context.resume(), new Promise((done) => setTimeout(done, 300))]);
+        await Promise.race([context.resume(), new Promise((resolve) => setTimeout(resolve, 300))]);
       if (context.state !== "running") {
         void context.close().catch(() => {});
         return silent();

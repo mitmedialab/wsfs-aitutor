@@ -36,13 +36,13 @@ import * as Y from "yjs";
 
 export type Cause = "type" | "erase" | "remove" | "move" | "settle" | "repair" | "tutor" | "raw" | "other";
 
-type Typed = {
+type TypedChar = {
   container: string | null;
   /** The Yjs id of the character once it is in a document, and of every copy a move wrote of it. */
   client?: number;
   clock?: number;
   copies: { client: number; clock: number }[];
-  deleted: { cause: Cause; person: number }[];
+  deletions: { cause: Cause; person: number }[];
 };
 
 export type Account = {
@@ -65,22 +65,22 @@ const LAST = 0x9fff;
 
 export class Ledger {
   cause: Cause = "other";
-  #typed = new Map<string, Typed>();
+  #typedChars = new Map<string, TypedChar>();
   #next = FIRST;
   /** Moves and removals of each item: by whom, and what they had seen when they did it. */
-  #destroyed = new Map<string, { kind: "move" | "remove"; seen: Map<number, number> }[]>();
+  #destructions = new Map<string, { kind: "move" | "remove"; seenState: Map<number, number> }[]>();
 
   /** A character not used before in this session, to be typed into `container`. */
   fresh(container: string | null): string {
     if (this.#next > LAST) throw new Error("ledger: out of characters");
     const char = String.fromCharCode(this.#next++);
-    this.#typed.set(char, { container, deleted: [], copies: [] });
+    this.#typedChars.set(char, { container, deletions: [], copies: [] });
     return char;
   }
 
-  /** `typed` with every ASCII letter made fresh: quotes, Enter and the rest stay, so escaping is still exercised. */
-  freshen(typed: string, container: string | null): string {
-    return [...typed].map((char) => (/[a-z]/i.test(char) ? this.fresh(container) : char)).join("");
+  /** `text` with every ASCII letter made fresh: quotes, Enter and the rest stay, so escaping is still exercised. */
+  freshen(text: string, container: string | null): string {
+    return [...text].map((char) => (/[a-z]/i.test(char) ? this.fresh(container) : char)).join("");
   }
 
   /** Note what `person`'s own transactions on `text` add and delete. Give the doc `gc: false`, so deleted content can be read. */
@@ -94,19 +94,19 @@ export class Ledger {
         if (!added && !deleted) continue;
         const chars = item.content.getContent() as string[];
         chars.forEach((char, n) => {
-          const typed = this.#typed.get(char);
-          if (!typed) return;
+          const typedChar = this.#typedChars.get(char);
+          if (!typedChar) return;
           const client = item!.id.client;
           const clock = item!.id.clock + n;
           if (added) {
-            if (typed.client === undefined) {
-              typed.client = client;
-              typed.clock = clock;
-            } else typed.copies.push({ client, clock });
+            if (typedChar.client === undefined) {
+              typedChar.client = client;
+              typedChar.clock = clock;
+            } else typedChar.copies.push({ client, clock });
           }
           if (deleted) {
-            const mine = (typed.client === client && typed.clock === clock) || typed.copies.some((one) => one.client === client && one.clock === clock);
-            if (mine) typed.deleted.push({ cause: this.cause, person });
+            const mine = (typedChar.client === client && typedChar.clock === clock) || typedChar.copies.some((one) => one.client === client && one.clock === clock);
+            if (mine) typedChar.deletions.push({ cause: this.cause, person });
           }
         });
       }
@@ -114,43 +114,43 @@ export class Ledger {
   }
 
   /** Somebody moved or removed `container`, having seen this much of everybody's typing (a state vector). */
-  destroying(container: string, kind: "move" | "remove", vector: Uint8Array) {
-    const seen = Y.decodeStateVector(vector);
-    this.#destroyed.set(container, [...(this.#destroyed.get(container) ?? []), { kind, seen }]);
+  recordDestruction(container: string, kind: "move" | "remove", vector: Uint8Array) {
+    const seenState = Y.decodeStateVector(vector);
+    this.#destructions.set(container, [...(this.#destructions.get(container) ?? []), { kind, seenState }]);
   }
 
-  /** Whether `typed` was done without the person destroying its item having seen it. */
-  #unseenBy(typed: Typed, kind: "move" | "remove") {
-    if (typed.container === null || typed.client === undefined) return false;
-    return (this.#destroyed.get(typed.container) ?? []).some(
-      (one) => one.kind === kind && (one.seen.get(typed.client!) ?? 0) <= typed.clock!,
+  /** Whether `typedChar` was done without the person destroying its item having seen it. */
+  #unseenBy(typedChar: TypedChar, kind: "move" | "remove") {
+    if (typedChar.container === null || typedChar.client === undefined) return false;
+    return (this.#destructions.get(typedChar.container) ?? []).some(
+      (one) => one.kind === kind && (one.seenState.get(typedChar.client!) ?? 0) <= typedChar.clock!,
     );
   }
 
   /** What became of everything typed, given the final text and which items are in it. */
   account(final: string, alive: (container: string) => boolean): Account {
     const counts = new Map<string, number>();
-    for (const char of final) if (this.#typed.has(char)) counts.set(char, (counts.get(char) ?? 0) + 1);
+    for (const char of final) if (this.#typedChars.has(char)) counts.set(char, (counts.get(char) ?? 0) + 1);
     const result: Account = { typed: 0, kept: 0, doubled: 0, intended: 0, withItem: 0, moved: 0, repaired: 0, settled: 0, other: 0, examples: [] };
-    for (const [char, typed] of this.#typed) {
+    for (const [char, typedChar] of this.#typedChars) {
       // Made but never typed (the act could not be done): not counted.
-      if (typed.client === undefined) continue;
+      if (typedChar.client === undefined) continue;
       result.typed++;
       const count = counts.get(char) ?? 0;
       if (count > 0) {
         result.kept++;
         if (count > 1) {
           result.doubled++;
-          if (result.examples.length < 8) result.examples.push(`${char} in ${typed.container}: in the file ${count} times`);
+          if (result.examples.length < 8) result.examples.push(`${char} in ${typedChar.container}: in the file ${count} times`);
         }
         continue;
       }
-      const by = (cause: Cause) => typed.deleted.some((one) => one.cause === cause);
+      const by = (cause: Cause) => typedChar.deletions.some((one) => one.cause === cause);
       const kind = by("erase") || by("remove")
         ? "intended"
-        : typed.container !== null && !alive(typed.container)
+        : typedChar.container !== null && !alive(typedChar.container)
           ? "withItem"
-          : this.#unseenBy(typed, "move")
+          : this.#unseenBy(typedChar, "move")
             ? "moved"
             : by("repair")
               ? "repaired"
@@ -160,7 +160,7 @@ export class Ledger {
       result[kind]++;
       if (kind !== "intended" && kind !== "withItem" && result.examples.length < 8)
         result.examples.push(
-          `${char} in ${typed.container}: ${typed.deleted.map((one) => `${one.cause} by ${one.person}`).join(", ") || "deleted by nobody watched"}`,
+          `${char} in ${typedChar.container}: ${typedChar.deletions.map((one) => `${one.cause} by ${one.person}`).join(", ") || "deleted by nobody watched"}`,
         );
     }
     return result;
@@ -178,4 +178,4 @@ export const total = (accounts: Account[]): Account => {
 };
 
 /** Characters lost: typed into something that survived, and gone without anybody choosing it. */
-export const lost = (account: Account) => account.repaired + account.settled + account.other;
+export const countLost = (account: Account) => account.repaired + account.settled + account.other;

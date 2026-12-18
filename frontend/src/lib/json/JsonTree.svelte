@@ -16,11 +16,11 @@
 
   import { Button } from "../components/ui/button";
   import JsonNode from "./JsonNode.svelte";
-  import { Structured, type Shown } from "./structured";
+  import { StructuredEditor, type ShownConflict } from "./structured";
   import { anchor, resolve } from "./shared";
   import type { Action } from "./compile";
   import type { Dialect, Node } from "./parse";
-  import type { Editing } from "./editing";
+  import type { ActiveEdit } from "./editing";
 
   type Props = {
     /** The file's text, in its room. */
@@ -30,17 +30,17 @@
     /** Show the tree without offering to change it. */
     readonly?: boolean;
     /** Called after every write, so the file gets stored. */
-    wrote?: () => void;
+    onWrite?: () => void;
     /** Show this offset in the text editor. */
     reveal?: (offset: number) => void;
   };
 
-  let { text, dialect, readonly = false, wrote, reveal }: Props = $props();
+  let { text, dialect, readonly = false, onWrite, reveal }: Props = $props();
 
-  const editor = new Structured(text, {
+  const editor = new StructuredEditor(text, {
     dialect,
     readonly,
-    wrote: () => wrote?.(),
+    onWrite: () => onWrite?.(),
     schedule: (callback) => requestAnimationFrame(callback),
     // Conflicts settle themselves (`settle.ts`, kept by the file's panel), unless nobody here may write.
     settles: !readonly,
@@ -72,36 +72,36 @@
    * somebody typing above it moves its offset, and somebody renaming its
    * parent changes its path, but an anchor stays on the same character.
    */
-  let editing = $state<{ anchored: Y.RelativePosition; field: "value" | "key"; draft: string }>();
+  let anchoredEdit = $state<{ anchor: Y.RelativePosition; field: "value" | "key"; draft: string }>();
 
-  const editingNow = $derived.by((): Editing | undefined => {
+  const activeEdit = $derived.by((): ActiveEdit | undefined => {
     void view;
-    if (editing === undefined) return undefined;
-    const offset = resolve(text, editing.anchored);
+    if (anchoredEdit === undefined) return undefined;
+    const offset = resolve(text, anchoredEdit.anchor);
     if (offset === undefined) return undefined;
-    return { offset, field: editing.field, draft: editing.draft };
+    return { offset, field: anchoredEdit.field, draft: anchoredEdit.draft };
   });
 
   const control = {
     act,
     begin(node: Node, field: "value" | "key", draft: string) {
       const offset = field === "key" ? node.key!.offset : node.offset;
-      editing = { anchored: anchor(text, offset), field, draft };
+      anchoredEdit = { anchor: anchor(text, offset), field, draft };
     },
     draft(draft: string) {
-      if (editing) editing = { ...editing, draft };
+      if (anchoredEdit) anchoredEdit = { ...anchoredEdit, draft };
     },
     end() {
-      editing = undefined;
+      anchoredEdit = undefined;
     },
     reveal: (offset: number) => reveal?.(offset),
   };
 
   const conflictAt = $derived(
-    new Map<number, Shown>(view.conflicts.flatMap((one): [number, Shown][] => (one.node ? [[one.node.offset, one]] : []))),
+    new Map<number, ShownConflict>(view.conflicts.flatMap((one): [number, ShownConflict][] => (one.node ? [[one.node.offset, one]] : []))),
   );
 
-  const describe = (conflict: Shown) => {
+  const describe = (conflict: ShownConflict) => {
     if (conflict.kind === "together") return "Two people changed this at the same moment.";
     if (conflict.kind === "glued")
       return "This number is two people's edits joined together -- one changed it while the other removed what was beside it.";
@@ -167,7 +167,7 @@
     </button>
   {/if}
 
-  {#each view.conflicts.filter((one: Shown) => one.node === undefined) as conflict (conflict.offset)}
+  {#each view.conflicts.filter((one: ShownConflict) => one.node === undefined) as conflict (conflict.offset)}
     {@render conflictCard(conflict)}
   {/each}
 
@@ -178,7 +178,7 @@
           node={visibleProjection.root}
           readonly={readonly || stale}
           {control}
-          editing={stale ? undefined : editingNow}
+          activeEdit={stale ? undefined : activeEdit}
           {conflictAt}
           {conflictCard}
           depth={0}
@@ -198,7 +198,7 @@
   </div>
 </section>
 
-{#snippet conflictCard(conflict: Shown)}
+{#snippet conflictCard(conflict: ShownConflict)}
   <div class="conflict mx-2 my-1 rounded-md border px-2 py-1.5 text-xs" data-region="json-conflict" data-kind={conflict.kind}>
     <p class="mb-1">{describe(conflict)}</p>
     {#if !readonly}

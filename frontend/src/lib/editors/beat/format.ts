@@ -110,7 +110,7 @@ export type Beat = {
 };
 
 /** A beat as it is written: tracks without their places in a list. */
-export type Written = Omit<Beat, "tracks"> & { tracks: Omit<Track, "at">[] };
+export type WrittenBeat = Omit<Beat, "tracks"> & { tracks: Omit<Track, "at">[] };
 
 /** A short random id for a new track. */
 export const newId = () => Math.random().toString(36).slice(2, 8);
@@ -142,7 +142,7 @@ const every = (length: number, hits: number[], value: Step = 1, otherwise: Step 
   Array.from({ length }, (_, n) => (hits.includes(n) ? value : otherwise));
 
 /** What a new beat starts as: a groove to change, not an empty grid to be afraid of. */
-export const starter = (): Written => ({
+export const starter = (): WrittenBeat => ({
   title: "My first beat",
   tempo: 96,
   length: 16,
@@ -180,7 +180,7 @@ export const BEAT = {
       kind === "string" &&
       ((path.length === 1 && path[0] === "title") || (path.length === 3 && path[0] === "tracks" && path[2] === "name")),
   },
-  keyed: [["tracks"]],
+  keyedLists: [["tracks"]],
   empty: starter as () => Beat,
   read: (value: Json | undefined): Beat => {
     const object = value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -231,7 +231,7 @@ export const noteName = (beat: Pick<Beat, "scale" | "root">, degree: number) => 
 };
 
 /** What the same steps become under another sound: hits keep their places. */
-export const converted = (steps: Step[], to: Sound): Step[] =>
+export const convertSteps = (steps: Step[], to: Sound): Step[] =>
   isDrum(to) ? steps.map((one) => (one === null || one === 0 ? 0 : 1)) : steps.map((one) => (one ? 0 : null));
 
 /**
@@ -286,19 +286,19 @@ export const describe = (beat: Beat) => {
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Configure, Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { begun, described, everyPair, fewLost, holdsUp, pastTheEnd, together } from "./format.harness";
+import type { beginEmpty, describeStarter, everyPair, fewLost, holdsUp, pastTheEnd, together } from "./format.harness";
 
 declare namespace BeatFile {
   /** an empty file begins as the starter beat, readable, each track's steps on one line */
-  export type Begun = Expect<
-    Invoke<typeof begun, []>,
+  export type Start = Expect<
+    Invoke<typeof beginEmpty, []>,
     "=",
-    { began: true; valid: true; tracks: "kick,snare,hat,clap,bass,lead"; oneLineSteps: true }
+    { hasBegun: true; valid: true; tracks: "kick,snare,hat,clap,bass,lead"; oneLineSteps: true }
   >;
 
   /** what the tutor reads: the beat as a grid, with every track's place, id and the notes the degrees are */
-  export type Described = Expect<
-    Invoke<typeof described, []>,
+  export type Description = Expect<
+    Invoke<typeof describeStarter, []>,
     "=",
     "Beat: Groove\ntempo 100 bpm, 8 steps (sixteenth notes), scale minor-pentatonic on A\nmelodic degrees: 0=A 1=C 2=D 3=E 4=G 5=A' 6=C' 7=D'\n3 tracks; steps are in the file as tracks[i].steps[n] (drums 1/0, melodic a degree 0-7 or null):\n[0] Kick (kick)    x . . . | x . . .   id k, volume 0.9\n[1] Snare (snare)  . . x . | . . x .   id s, volume 0.8\n[2] Bass (bass)    0 . . . | 3 . . .   id b, volume 0.7"
   >;
@@ -307,7 +307,7 @@ declare namespace BeatFile {
   export type PastTheEnd = Expect<
     Invoke<typeof pastTheEnd, []>,
     "=",
-    { done: true; kick: [1, 0, 0, 0, 0, 1]; read: "10000100" }
+    { ok: true; kick: [1, 0, 0, 0, 0, 1]; readBack: "10000100" }
   >;
 
   /** two people at once, heard, and settled: the same beat for both, valid, and this one */
@@ -346,7 +346,7 @@ declare namespace BeatFile {
       ],
       /** both typing over the tempo in the text, a key at a time: still one of theirs, never 12096 */
       [
-        args: [{ over: "tempo"; typed: "120" }, { over: "tempo"; typed: "96" }],
+        args: [{ over: "tempo"; typedText: "120" }, { over: "tempo"; typedText: "96" }],
         expected: { same: true; valid: true; tempo: 96; order: "k,s,b"; k: "Kick: 10001000"; s: "Snare: 00100010"; b: "Bass: 0...3..." },
       ],
       /** the tutor setting a step by a written path while a person types the track's name: both */

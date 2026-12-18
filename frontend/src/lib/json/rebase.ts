@@ -15,7 +15,7 @@ export const splice = (before: string, after: string) => {
   while (at < most && before[at] === after[at]) at++;
   let end = 0;
   while (end < most - at && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
-  return { at, removed: before.length - at - end, inserted: after.slice(at, after.length - end) };
+  return { at, removedCount: before.length - at - end, insertedText: after.slice(at, after.length - end) };
 };
 
 /**
@@ -34,11 +34,11 @@ export const rebase = (base: string, mine: string, now: string): string => {
   if (now === base) return mine;
   const ours = splice(base, mine);
   const theirs = splice(base, now);
-  const made = (at: number, removed: number) => now.slice(0, at) + ours.inserted + now.slice(at + removed);
-  if (ours.at + ours.removed <= theirs.at) return made(ours.at, ours.removed);
-  if (ours.at >= theirs.at + theirs.removed) return made(ours.at + theirs.inserted.length - theirs.removed, ours.removed);
+  const placeOurs = (at: number, removedCount: number) => now.slice(0, at) + ours.insertedText + now.slice(at + removedCount);
+  if (ours.at + ours.removedCount <= theirs.at) return placeOurs(ours.at, ours.removedCount);
+  if (ours.at >= theirs.at + theirs.removedCount) return placeOurs(ours.at + theirs.insertedText.length - theirs.removedCount, ours.removedCount);
   // Overlapping: only what is before theirs is deleted; ours goes in beside theirs.
-  return ours.at < theirs.at ? made(ours.at, Math.min(ours.removed, theirs.at - ours.at)) : made(theirs.at + theirs.inserted.length, 0);
+  return ours.at < theirs.at ? placeOurs(ours.at, Math.min(ours.removedCount, theirs.at - ours.at)) : placeOurs(theirs.at + theirs.insertedText.length, 0);
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────

@@ -49,7 +49,7 @@
   // Once: the panel mounts a new view for a new room (`{#key}`), and readonly does not change under one.
   const doc = new JsonDocument(untrack(() => text), DECK, {
     readonly: untrack(() => readonly),
-    wrote: () => wrote?.(),
+    onWrite: () => wrote?.(),
     schedule: (callback) => requestAnimationFrame(callback),
   });
 
@@ -137,7 +137,7 @@
    * it reads cleanly, since a deck mid-repair says nothing reliable.
    */
   const onChange = (_event: Y.YTextEvent, transaction: Y.Transaction) => {
-    if (transaction.origin === doc.structured.origin) return;
+    if (transaction.origin === doc.structuredEditor.origin) return;
     const projection = doc.projection;
     if (projection.root === undefined || projection.problems.length > 0) return;
     syncAll(DECK.read(valueOf(projection.root)));
@@ -150,7 +150,7 @@
     syncAll();
   });
   // Problems change with no change in what the deck says (the last good one is still shown): read them on every change.
-  const unwatch = doc.structured.subscribe((state) => {
+  const unwatch = doc.structuredEditor.subscribe((state) => {
     problems = doc.problems;
     notDeck = state.projection.root !== undefined && state.projection.root.kind !== "object";
     canUndoTutor = doc.canUndoTutor;

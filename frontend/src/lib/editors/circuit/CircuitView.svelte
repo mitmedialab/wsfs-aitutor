@@ -59,7 +59,7 @@
   // Once: the panel mounts a new view for a new room (`{#key}`), and readonly does not change under one.
   const doc = new JsonDocument(untrack(() => text), CIRCUIT, {
     readonly: untrack(() => readonly),
-    wrote: () => wrote?.(),
+    onWrite: () => wrote?.(),
     schedule: (callback) => requestAnimationFrame(callback),
   });
 
@@ -69,14 +69,14 @@
   const solution: Solution = $derived(solve(circuit.parts));
 
   /** What the person has picked to place. */
-  let placing = $state<Kind>("wire");
-  let selected = $state<string | undefined>(undefined);
+  let kindToPlace = $state<Kind>("wire");
+  let selectedId = $state<string | undefined>(undefined);
   let readings = $state(true);
   /** A part being drawn: from where, to where the pointer is. */
   let draft = $state<{ from: Point; to: Point } | undefined>(undefined);
   /** A part, or one end of it, being dragged: where it would go. */
-  let moving = $state<{ id: string; end: "from" | "to" | "both"; start: Point; at: Point } | undefined>(undefined);
-  let hovered = $state<Point | undefined>(undefined);
+  let drag = $state<{ id: string; end: "from" | "to" | "both"; start: Point; at: Point } | undefined>(undefined);
+  let hoveredPoint = $state<Point | undefined>(undefined);
   let root = $state<HTMLElement>();
   let board = $state<HTMLElement>();
   let svg = $state<SVGSVGElement>();
@@ -94,7 +94,7 @@
   const sync = (node: HTMLInputElement | HTMLTextAreaElement, value: string) => {
     if (node.value === value) return;
     const change = characterEdit(0, node.value, value);
-    const moved = (at: number) =>
+    const moveCaret = (at: number) =>
       at <= change.offset
         ? at
         : at >= change.offset + change.length
@@ -103,7 +103,7 @@
     const focused = document.activeElement === node;
     const [start, stop] = [node.selectionStart ?? 0, node.selectionEnd ?? 0];
     node.value = value;
-    if (focused) node.setSelectionRange(moved(start), moved(stop));
+    if (focused) node.setSelectionRange(moveCaret(start), moveCaret(stop));
   };
 
   /** The circuit as the text says it THIS MOMENT, as the beat's fields are kept: not a frame behind. */
@@ -121,7 +121,7 @@
     circuit = doc.value;
     problems = doc.problems;
     canUndoTutor = doc.canUndoTutor;
-    if (selected && !circuit.parts.some((part) => part.id === selected)) selected = undefined;
+    if (selectedId && !circuit.parts.some((part) => part.id === selectedId)) selectedId = undefined;
     syncFields();
   });
 
@@ -199,7 +199,7 @@
 
   const place = (from: Point, to: Point) => {
     if (readonly || samePoint(from, to)) return;
-    const part = newPart(placing, from, to);
+    const part = newPart(kindToPlace, from, to);
     const list = doc.node(["parts"]);
     // Not selected after: its end handles would take the next press on its dots, which is where the next part starts.
     doc.edit([{ op: "insert", path: ["parts"], index: list?.children.length ?? 0, value: part }]);
@@ -216,7 +216,7 @@
     const at = placeOf(doc, id);
     if (readonly || at === undefined) return;
     doc.edit([{ op: "remove", path: ["parts", at] }]);
-    if (selected === id) selected = undefined;
+    if (selectedId === id) selectedId = undefined;
   };
 
   // ── pointing ───────────────────────────────────────────────────────────────
@@ -257,74 +257,74 @@
     const part = partId === undefined ? undefined : current().parts.find((one) => one.id === partId);
     const at = pointAt(event);
     const end = target.closest<SVGElement>('[data-region="part-end"]');
-    if (end && selected && !readonly) {
-      const selection = current().parts.find((one) => one.id === selected);
-      if (selection) moving = { id: selection.id, end: end.dataset.end as "from" | "to", start: at, at };
+    if (end && selectedId && !readonly) {
+      const selection = current().parts.find((one) => one.id === selectedId);
+      if (selection) drag = { id: selection.id, end: end.dataset.end as "from" | "to", start: at, at };
     } else {
       const [x, y] = boardAt(event);
       const [dx, dy] = px(at);
       if (Math.hypot(x - dx, y - dy) <= 14 || !part) {
         pressedPart = part?.id;
-        selected = undefined;
+        selectedId = undefined;
         if (!readonly) draft = { from: at, to: at };
-        else selected = pressedPart;
+        else selectedId = pressedPart;
       } else {
-        selected = part.id;
-        if (!readonly) moving = { id: part.id, end: "both", start: at, at };
+        selectedId = part.id;
+        if (!readonly) drag = { id: part.id, end: "both", start: at, at };
       }
     }
-    if (draft || moving) svg?.setPointerCapture(event.pointerId);
+    if (draft || drag) svg?.setPointerCapture(event.pointerId);
   };
 
   const pointerMove = (event: PointerEvent) => {
     const at = pointAt(event);
-    hovered = at;
+    hoveredPoint = at;
     if (draft && !samePoint(draft.to, at)) draft = { ...draft, to: at };
-    if (moving && !samePoint(moving.at, at)) moving = { ...moving, at };
+    if (drag && !samePoint(drag.at, at)) drag = { ...drag, at };
   };
 
   const pointerUp = () => {
     if (draft) {
-      if (samePoint(draft.from, draft.to)) selected = pressedPart;
+      if (samePoint(draft.from, draft.to)) selectedId = pressedPart;
       else place(draft.from, draft.to);
       draft = undefined;
       pressedPart = undefined;
     }
-    if (moving) {
-      const { id, end, start, at } = moving;
-      moving = undefined;
+    if (drag) {
+      const { id, end, start, at } = drag;
+      drag = undefined;
       const part = current().parts.find((one) => one.id === id);
       if (!part || samePoint(start, at)) return;
       const by = [at[0] - start[0], at[1] - start[1]];
-      const shifted = (point: Point): Point => [
+      const shiftPoint = (point: Point): Point => [
         Math.min(COLUMNS - 1, Math.max(0, point[0] + by[0])),
         Math.min(ROWS - 1, Math.max(0, point[1] + by[1])),
       ];
-      if (end === "both") setPart(id, { from: shifted(part.from), to: shifted(part.to) });
+      if (end === "both") setPart(id, { from: shiftPoint(part.from), to: shiftPoint(part.to) });
       // An end dropped on the other end would fold the part to a point: refused.
       else if (!samePoint(at, end === "from" ? part.to : part.from)) setPart(id, { [end]: at });
     }
   };
 
   const keydown = (event: KeyboardEvent) => {
-    const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
-    if (typing) return;
-    if ((event.key === "Delete" || event.key === "Backspace") && selected) {
+    const isTyping = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
+    if (isTyping) return;
+    if ((event.key === "Delete" || event.key === "Backspace") && selectedId) {
       event.preventDefault();
-      remove(selected);
+      remove(selectedId);
     }
-    if (event.key === "Escape") selected = undefined;
+    if (event.key === "Escape") selectedId = undefined;
   };
 
   // ── drawing ────────────────────────────────────────────────────────────────
 
   /** A part as drawn while something is being dragged: where it would land. */
-  const shown = (part: Part): { from: Point; to: Point } => {
-    if (!moving || moving.id !== part.id) return part;
-    const by = [moving.at[0] - moving.start[0], moving.at[1] - moving.start[1]];
+  const positionOf = (part: Part): { from: Point; to: Point } => {
+    if (!drag || drag.id !== part.id) return part;
+    const by = [drag.at[0] - drag.start[0], drag.at[1] - drag.start[1]];
     const shift = (point: Point): Point => [point[0] + by[0], point[1] + by[1]];
-    if (moving.end === "both") return { from: shift(part.from), to: shift(part.to) };
-    return moving.end === "from" ? { from: moving.at, to: part.to } : { from: part.from, to: moving.at };
+    if (drag.end === "both") return { from: shift(part.from), to: shift(part.to) };
+    return drag.end === "from" ? { from: drag.at, to: part.to } : { from: part.from, to: drag.at };
   };
 
   const geometry = (from: Point, to: Point) => {
@@ -345,7 +345,7 @@
   const speed = (amps: number) => (Number.isFinite(amps) ? Math.min(8, Math.max(0.35, 1.2 / Math.abs(amps))) : 0.25);
   const SYMBOL = 26;
   const issueOf = (id: string) => solution.issues.find((issue) => issue.parts.includes(id));
-  const selectedPart = $derived(circuit.parts.find((part) => part.id === selected));
+  const selectedPart = $derived(circuit.parts.find((part) => part.id === selectedId));
   const chosenAmps = $derived(selectedPart ? (solution.current.get(selectedPart.id) ?? 0) : 0);
   const chosenVolts = $derived(selectedPart ? (solution.across.get(selectedPart.id) ?? 0) : 0);
   const issueLabel = (issue: Solution["issues"][number]) =>
@@ -353,7 +353,7 @@
       const part = circuit.parts.find((one) => one.id === id);
       return part ? part.label || NAMES[part.kind].toLowerCase() : id;
     });
-  const hoveredVolts = $derived(hovered && solution.voltage.has(key(hovered)) ? solution.voltage.get(key(hovered)) : undefined);
+  const hoveredVolts = $derived(hoveredPoint && solution.voltage.has(key(hoveredPoint)) ? solution.voltage.get(key(hoveredPoint)) : undefined);
   const flow = (amps: number) => (Number.isFinite(amps) ? reading(Math.abs(amps), "A") : "short!");
 </script>
 
@@ -392,14 +392,14 @@
             <button
               type="button"
               class="kind"
-              class:on={placing === kind}
+              class:on={kindToPlace === kind}
               role="radio"
-              aria-checked={placing === kind}
+              aria-checked={kindToPlace === kind}
               title={`Place a ${NAMES[kind].toLowerCase()}: drag from one dot to another`}
               onclick={() => {
                 // Choosing what to place is starting to place: a part's end handles would sit on the dots to draw from.
-                placing = kind;
-                selected = undefined;
+                kindToPlace = kind;
+                selectedId = undefined;
               }}
               data-region="place-kind"
               data-kind={kind}
@@ -420,7 +420,7 @@
       {/if}
     </div>
     <p class="explain">
-      Drag from one dot to another to place a {NAMES[placing].toLowerCase()}. Parts that meet at a dot are connected. The moving dots
+      Drag from one dot to another to place a {NAMES[kindToPlace].toLowerCase()}. Parts that meet at a dot are connected. The moving dots
       are the current -- faster means more. Click a part to read it; drag it or its ends to move it.
     </p>
   </header>
@@ -438,7 +438,7 @@
         onpointerdown={press}
         onpointermove={pointerMove}
         onpointerup={pointerUp}
-        onpointerleave={() => (hovered = undefined)}
+        onpointerleave={() => (hoveredPoint = undefined)}
       >
         {#each Array.from({ length: COLUMNS * ROWS }, (_, n) => [n % COLUMNS, Math.floor(n / COLUMNS)] as Point) as point (key(point))}
           {@const [x, y] = px(point)}
@@ -446,14 +446,14 @@
         {/each}
 
         {#each circuit.parts as part (part.id)}
-          {@const where = shown(part)}
+          {@const where = positionOf(part)}
           {@const g = geometry(where.from, where.to)}
           {@const amps = solution.current.get(part.id) ?? 0}
           {@const issue = issueOf(part.id)}
-          {@const lit = part.kind === "bulb" ? glow(part, solution).brightness : 0}
+          {@const brightness = part.kind === "bulb" ? glow(part, solution).brightness : 0}
           <g
             class="part"
-            class:selected={selected === part.id}
+            class:selected={selectedId === part.id}
             class:trouble={issue !== undefined && issue.kind !== "bypassed"}
             data-region="part"
             data-id={part.id}
@@ -464,7 +464,7 @@
             data-closed={part.closed}
             data-label={part.label}
             data-amps={Number.isFinite(amps) ? amps : "Infinity"}
-            data-lit={lit}
+            data-lit={brightness}
           >
             {#if g.length === 0}
               <circle cx={g.x1} cy={g.y1} r="10" class="folded" />
@@ -475,7 +475,7 @@
                 <line class="lead" x1={-g.length / 2} y1="0" x2={part.kind === "wire" ? g.length / 2 : -SYMBOL / 2} y2="0" />
                 {#if part.kind !== "wire"}
                   <line class="lead" x1={SYMBOL / 2} y1="0" x2={g.length / 2} y2="0" />
-                  {@render symbol(part.kind, lit, part.closed)}
+                  {@render symbol(part.kind, brightness, part.closed)}
                 {/if}
                 {#if amps !== 0}
                   <line
@@ -507,7 +507,7 @@
 
         <!-- A selected part's ends, above every part, so the part drawn after it cannot cover them. -->
         {#if selectedPart && !readonly}
-          {@const where = shown(selectedPart)}
+          {@const where = positionOf(selectedPart)}
           {#each ["from", "to"] as const as end (end)}
             {@const [hx, hy] = px(where[end])}
             <circle class="handle" cx={hx} cy={hy} r="7" data-region="part-end" data-end={end} />
@@ -518,8 +518,8 @@
           {@const g = geometry(draft.from, draft.to)}
           <line class="draft" x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} />
         {/if}
-        {#if hovered && hoveredVolts !== undefined && !draft && !moving}
-          {@const [x, y] = px(hovered)}
+        {#if hoveredPoint && hoveredVolts !== undefined && !draft && !drag}
+          {@const [x, y] = px(hoveredPoint)}
           <g class="probe" data-region="point-voltage">
             <rect x={x + 8} y={y - 24} width="52" height="18" rx="4" />
             <text x={x + 34} y={y - 11} text-anchor="middle">{reading(hoveredVolts, "V")}</text>
@@ -589,7 +589,7 @@
       {#if solution.issues.length > 0}
         <section class="issues" data-region="circuit-issues">
           {#each solution.issues as issue, n (n)}
-            <button type="button" class="issue" data-kind={issue.kind} onclick={() => (selected = issue.parts[0])}>
+            <button type="button" class="issue" data-kind={issue.kind} onclick={() => (selectedId = issue.parts[0])}>
               <Alert class="size-3 shrink-0" />
               <span><strong>{issueLabel(issue).join(", ")}</strong>: {issue.message}</span>
             </button>
@@ -605,7 +605,7 @@
   </div>
 </div>
 
-{#snippet symbol(kind: Kind, lit: number, closed: boolean)}
+{#snippet symbol(kind: Kind, brightness: number, closed: boolean)}
   {#if kind === "battery"}
     <!-- the long plate is + (the `to` end) -->
     <line class="plate" x1="-4" y1="-6" x2="-4" y2="6" />
@@ -616,7 +616,7 @@
   {:else if kind === "resistor"}
     <polyline class="zigzag" points="-13,0 -10,-6 -5,6 0,-6 5,6 10,-6 13,0" />
   {:else if kind === "bulb"}
-    <circle class="glow" r="13" style={`opacity: ${lit}`} />
+    <circle class="glow" r="13" style={`opacity: ${brightness}`} />
     <circle class="bulb" r="9" />
     <path class="filament" d="M -6 -6 L 6 6 M -6 6 L 6 -6" />
   {:else if kind === "switch"}

@@ -46,7 +46,7 @@ export const nodeAt = (projection: Projection, path: readonly Segment[]): Node |
 // ── by id ────────────────────────────────────────────────────────────────────
 
 /** A path whose keyed lists' items are named by id rather than index. */
-export type Pinned = (Segment | { id: string })[];
+export type PinnedPath = (Segment | { id: string })[];
 
 /** The node at a path in some document's text, as it is at the moment of asking. */
 export type Lookup = (path: readonly Segment[]) => Node | undefined;
@@ -59,18 +59,18 @@ export const idAt = (list: Node | undefined, index: number): string | undefined 
 };
 
 /** Whether `path` is one of a format's keyed lists. */
-export const isKeyed = (keyed: readonly Segment[][] | undefined, path: readonly Segment[]) =>
-  (keyed ?? []).some((list) => samePath(list, path));
+export const isKeyed = (keyedLists: readonly Segment[][] | undefined, path: readonly Segment[]) =>
+  (keyedLists ?? []).some((list) => samePath(list, path));
 
 /**
  * A path as `then` reads it, in the text `now`: every keyed list's index
  * found again by its item's id. Nothing if one is gone.
  */
-export const follow = (segments: readonly Segment[], keyed: readonly Segment[][] | undefined, then: Lookup, now: Lookup): Segment[] | undefined => {
+export const follow = (segments: readonly Segment[], keyedLists: readonly Segment[][] | undefined, then: Lookup, now: Lookup): Segment[] | undefined => {
   const out: Segment[] = [];
   for (let n = 0; n < segments.length; n++) {
     const segment = segments[n];
-    if (typeof segment === "number" && isKeyed(keyed, segments.slice(0, n))) {
+    if (typeof segment === "number" && isKeyed(keyedLists, segments.slice(0, n))) {
       const id = idAt(then(segments.slice(0, n)), segment);
       if (id !== undefined) {
         const list = now(out);
@@ -95,12 +95,12 @@ export const followIndex = (
   segments: readonly Segment[],
   path: readonly Segment[],
   index: number,
-  keyed: readonly Segment[][] | undefined,
+  keyedLists: readonly Segment[][] | undefined,
   then: Lookup,
   now: Lookup,
   how: "at" | "after",
 ): number => {
-  if (!isKeyed(keyed, segments)) return index;
+  if (!isKeyed(keyedLists, segments)) return index;
   const seenList = then(segments);
   const list = now(path);
   const find = (id: string | undefined) => (id === undefined ? -1 : (list?.children.findIndex((_, at) => idAt(list, at) === id) ?? -1));
@@ -113,17 +113,17 @@ export const followIndex = (
 };
 
 /** A path with each keyed list's index as its item's id, to find again however the list changes. */
-export const pin = (path: readonly Segment[], projection: Projection, keyed: readonly Segment[][] | undefined): Pinned | undefined => {
-  const pinned: Pinned = [];
+export const pin = (path: readonly Segment[], projection: Projection, keyedLists: readonly Segment[][] | undefined): PinnedPath | undefined => {
+  const pinnedPath: PinnedPath = [];
   for (let n = 0; n < path.length; n++) {
     const segment = path[n];
-    if (typeof segment === "number" && isKeyed(keyed, path.slice(0, n))) {
+    if (typeof segment === "number" && isKeyed(keyedLists, path.slice(0, n))) {
       const id = idAt(nodeAt(projection, path.slice(0, n)), segment);
       if (id === undefined) return undefined;
-      pinned.push({ id });
-    } else pinned.push(segment);
+      pinnedPath.push({ id });
+    } else pinnedPath.push(segment);
   }
-  return pinned;
+  return pinnedPath;
 };
 
 /**
@@ -131,9 +131,9 @@ export const pin = (path: readonly Segment[], projection: Projection, keyed: rea
  * `ambiguous` when an item is there twice -- two people moved it at once,
  * and settling has yet to take the later copy out.
  */
-export const unpin = (pinned: Pinned, projection: Projection): Segment[] | undefined | "ambiguous" => {
+export const unpin = (pinnedPath: PinnedPath, projection: Projection): Segment[] | undefined | "ambiguous" => {
   const path: Segment[] = [];
-  for (const segment of pinned) {
+  for (const segment of pinnedPath) {
     if (typeof segment === "object") {
       const list = nodeAt(projection, path);
       const matches = (list?.children ?? []).flatMap((_, n) => (idAt(list, n) === segment.id ? [n] : []));

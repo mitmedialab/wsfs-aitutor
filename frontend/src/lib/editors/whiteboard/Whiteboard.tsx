@@ -91,10 +91,10 @@ abstract class EditOnCreateTool extends BaseBoxShapeTool {
   }
 
   override onExit() {
-    const made = this.editor.getOnlySelectedShape();
-    if (!made || made.type !== this.shapeType || this.#before.has(made.id))
+    const createdShape = this.editor.getOnlySelectedShape();
+    if (!createdShape || createdShape.type !== this.shapeType || this.#before.has(createdShape.id))
       return;
-    this.#edit(made.id);
+    this.#edit(createdShape.id);
   }
 
   override onCreate(shape: TLShape | null) {
@@ -497,8 +497,8 @@ export function mountBoard(element: HTMLElement, options: BoardOptions) {
   render(options);
   return {
     /** Render again with some options changed -- the awareness, after a reconnect. */
-    update: (changed: Partial<BoardOptions>) =>
-      render((options = { ...options, ...changed })),
+    update: (changes: Partial<BoardOptions>) =>
+      render((options = { ...options, ...changes })),
     unmount: () => root.unmount(),
   };
 }

@@ -95,9 +95,9 @@ export type Electrons = {
   /** Bonds, a double counting two. */
   bonds: number;
   /** Bonds it usually makes with this charge: 4 for carbon, 3 for N, 4 for N+. */
-  wants: number;
+  usualBonds: number;
   /** Electrons it keeps: lone pairs times two, plus one if unpaired. Negative: more bonds than it has electrons for. */
-  kept: number;
+  keptElectrons: number;
   /** Pairs it keeps that bond to nothing: what the Lewis view draws. */
   lonePairs: number;
   /** Whether one electron is left over: a radical. */
@@ -109,27 +109,27 @@ export type Electrons = {
 /** One atom's electrons, by the Lewis count (see the top of this file). */
 export const electrons = (element: string, bonds: number, charge: number): Electrons => {
   const elementInfo = ELEMENTS[element] ?? ELEMENTS.C;
-  const kept = elementInfo.valence - charge - bonds;
+  const keptElectrons = elementInfo.valence - charge - bonds;
   if (elementInfo.metal) {
-    const wants = elementInfo.valence - charge;
+    const usualBonds = elementInfo.valence - charge;
     return {
       bonds,
-      wants,
-      kept: Math.max(0, kept),
+      usualBonds,
+      keptElectrons: Math.max(0, keptElectrons),
       lonePairs: 0,
       unpaired: false,
-      state: bonds === wants ? "ok" : bonds > wants ? "too-many" : "too-few",
+      state: bonds === usualBonds ? "ok" : bonds > usualBonds ? "too-many" : "too-few",
     };
   }
-  const wants = Math.max(0, elementInfo.shell - (elementInfo.valence - charge));
-  const around = kept + 2 * bonds;
-  const state = kept < 0 || around > elementInfo.most ? "too-many" : around < elementInfo.shell ? "too-few" : "ok";
+  const usualBonds = Math.max(0, elementInfo.shell - (elementInfo.valence - charge));
+  const around = keptElectrons + 2 * bonds;
+  const state = keptElectrons < 0 || around > elementInfo.most ? "too-many" : around < elementInfo.shell ? "too-few" : "ok";
   return {
     bonds,
-    wants,
-    kept,
-    lonePairs: kept > 0 ? Math.floor(kept / 2) : 0,
-    unpaired: kept > 0 && kept % 2 === 1,
+    usualBonds,
+    keptElectrons,
+    lonePairs: keptElectrons > 0 ? Math.floor(keptElectrons / 2) : 0,
+    unpaired: keptElectrons > 0 && keptElectrons % 2 === 1,
     state,
   };
 };
@@ -151,19 +151,19 @@ export const problems = (structure: Structure): Problem[] => {
     if (!elementInfo) continue;
     const count = electrons(atom.element, counts.get(atom.id) ?? 0, atom.charge);
     if (count.state === "ok") continue;
-    const chargeNote = atom.charge === 0 ? "" : ` with a charge of ${signed(atom.charge)}`;
+    const chargeNote = atom.charge === 0 ? "" : ` with a charge of ${formatCharge(atom.charge)}`;
     const has = `has ${plural(count.bonds, "bond")}${count.bonds > 0 ? " (a double bond counts as 2)" : ""}`;
     const description =
       count.state === "too-many"
-        ? `This ${elementInfo.name} ${has}; ${elementInfo.name}${chargeNote} makes ${count.wants}.`
-        : `This ${elementInfo.name} ${has}; ${elementInfo.name}${chargeNote} makes ${count.wants} -- it needs ${plural(count.wants - count.bonds, "more bond")}${elementInfo.symbol !== "H" ? " (or hydrogens)" : ""}.`;
+        ? `This ${elementInfo.name} ${has}; ${elementInfo.name}${chargeNote} makes ${count.usualBonds}.`
+        : `This ${elementInfo.name} ${has}; ${elementInfo.name}${chargeNote} makes ${count.usualBonds} -- it needs ${plural(count.usualBonds - count.bonds, "more bond")}${elementInfo.symbol !== "H" ? " (or hydrogens)" : ""}.`;
     out.push({ atom: atom.id, element: atom.element, state: count.state, message: description });
   }
   return out;
 };
 
 /** `+1` as chemists write a charge: `+`, `2-`. */
-export const signed = (charge: number) => (charge === 0 ? "0" : `${Math.abs(charge) === 1 ? "" : Math.abs(charge)}${charge > 0 ? "+" : "-"}`);
+export const formatCharge = (charge: number) => (charge === 0 ? "0" : `${Math.abs(charge) === 1 ? "" : Math.abs(charge)}${charge > 0 ? "+" : "-"}`);
 
 /** One element of a formula and how many of its atoms there are. */
 export type FormulaPart = { symbol: string; count: number };
@@ -177,8 +177,8 @@ export const formulaParts = (structure: Structure): FormulaPart[] => {
   const counts = new Map<string, number>();
   for (const atom of structure.atoms) counts.set(atom.element, (counts.get(atom.element) ?? 0) + 1);
   const symbols = [...counts.keys()].sort();
-  const ordered = counts.has("C") ? ["C", ...(counts.has("H") ? ["H"] : []), ...symbols.filter((one) => one !== "C" && one !== "H")] : symbols;
-  return ordered.map((symbol) => ({ symbol, count: counts.get(symbol)! }));
+  const orderedSymbols = counts.has("C") ? ["C", ...(counts.has("H") ? ["H"] : []), ...symbols.filter((one) => one !== "C" && one !== "H")] : symbols;
+  return orderedSymbols.map((symbol) => ({ symbol, count: counts.get(symbol)! }));
 };
 
 /** The molecule's net charge: its atoms' formal charges, added. */
@@ -190,7 +190,7 @@ export const formula = (structure: Structure) => {
     .map(({ symbol, count }) => (count === 1 ? symbol : `${symbol}${count}`))
     .join("");
   const total = charge(structure);
-  return total === 0 ? parts : `${parts}${signed(total)}`;
+  return total === 0 ? parts : `${parts}${formatCharge(total)}`;
 };
 
 /** Molar mass in g/mol, to two decimals. */
@@ -214,7 +214,7 @@ export const pieces = (structure: Structure): string[][] => {
   return [...groups.values()];
 };
 
-const bonded = (structure: Structure, from: string, to: string) => {
+const areBonded = (structure: Structure, from: string, to: string) => {
   const at = new Map(structure.atoms.map((atom) => [atom.id, atom.element]));
   return structure.bonds.some((bond) => (at.get(bond.a) === from && at.get(bond.b) === to) || (at.get(bond.a) === to && at.get(bond.b) === from));
 };
@@ -226,7 +226,7 @@ const hasDouble = (structure: Structure, from: string, to: string) => {
 };
 
 /** Molecules a first chemistry course meets, by formula -- and, where two share one, by what is bonded to what. */
-const KNOWN: [formula: string, name: string, fits?: (structure: Structure) => boolean][] = [
+const KNOWN_MOLECULES: [formula: string, name: string, fits?: (structure: Structure) => boolean][] = [
   ["H2O", "water"],
   ["CO2", "carbon dioxide"],
   ["CO", "carbon monoxide"],
@@ -251,10 +251,10 @@ const KNOWN: [formula: string, name: string, fits?: (structure: Structure) => bo
   ["CH4O", "methanol"],
   ["CH2O", "formaldehyde"],
   ["CH2O2", "formic acid"],
-  ["C2H6O", "ethanol", (s) => bonded(s, "O", "H")],
-  ["C2H6O", "dimethyl ether", (s) => !bonded(s, "O", "H")],
-  ["C2H4O2", "acetic acid", (s) => bonded(s, "O", "H") && hasDouble(s, "C", "O")],
-  ["C3H6O", "acetone", (s) => !bonded(s, "O", "H") && hasDouble(s, "C", "O")],
+  ["C2H6O", "ethanol", (s) => areBonded(s, "O", "H")],
+  ["C2H6O", "dimethyl ether", (s) => !areBonded(s, "O", "H")],
+  ["C2H4O2", "acetic acid", (s) => areBonded(s, "O", "H") && hasDouble(s, "C", "O")],
+  ["C3H6O", "acetone", (s) => !areBonded(s, "O", "H") && hasDouble(s, "C", "O")],
   ["CH4N2O", "urea"],
   ["O2S", "sulfur dioxide"],
   ["H2O4S", "sulfuric acid"],
@@ -272,7 +272,7 @@ const KNOWN: [formula: string, name: string, fits?: (structure: Structure) => bo
 export const recognize = (structure: Structure): string | undefined => {
   if (structure.atoms.length === 0 || pieces(structure).length !== 1 || charge(structure) !== 0 || problems(structure).length > 0) return undefined;
   const formulaText = formula(structure);
-  return KNOWN.find(([one, , fits]) => one === formulaText && (fits?.(structure) ?? true))?.[1];
+  return KNOWN_MOLECULES.find(([one, , fits]) => one === formulaText && (fits?.(structure) ?? true))?.[1];
 };
 
 /** Directions (degrees, 0 = right, 90 = down, as the screen has it) from one atom to each atom bonded to it. */
@@ -289,23 +289,23 @@ export const bondAngles = (structure: Structure, id: string) => {
 };
 
 /**
- * `count` directions in the widest gaps between `occupied` ones -- where lone
+ * `count` directions in the widest gaps between `occupiedAngles` ones -- where lone
  * pairs are drawn, and where filled-in hydrogens go: opposite a single bond,
  * then at right angles, the way Lewis structures are drawn by hand. With
  * nothing taken, the first goes up.
  */
-export const openAngles = (occupied: number[], count: number): number[] => {
-  const all = occupied.map((one) => ((one % 360) + 360) % 360);
+export const openAngles = (occupiedAngles: number[], count: number): number[] => {
+  const all = occupiedAngles.map((one) => ((one % 360) + 360) % 360);
   const out: number[] = [];
   for (let n = 0; n < count; n++) {
     let angle: number;
     if (all.length === 0) angle = 270;
     else {
-      const sorted = [...all].sort((a, b) => a - b);
-      let best = { from: sorted[sorted.length - 1], gap: sorted[0] + 360 - sorted[sorted.length - 1] };
-      for (let i = 1; i < sorted.length; i++) {
-        const gap = sorted[i] - sorted[i - 1];
-        if (gap > best.gap + 1e-9) best = { from: sorted[i - 1], gap };
+      const sortedAngles = [...all].sort((a, b) => a - b);
+      let best = { from: sortedAngles[sortedAngles.length - 1], gap: sortedAngles[0] + 360 - sortedAngles[sortedAngles.length - 1] };
+      for (let i = 1; i < sortedAngles.length; i++) {
+        const gap = sortedAngles[i] - sortedAngles[i - 1];
+        if (gap > best.gap + 1e-9) best = { from: sortedAngles[i - 1], gap };
       }
       angle = Math.round(((best.from + best.gap / 2) % 360) * 1000) / 1000;
     }
@@ -326,7 +326,7 @@ export const BOND_LENGTH = 56;
  * settled away as one (a keyed list keeps one of each id) instead of every
  * carbon ending up with eight hydrogens.
  */
-export const filledHydrogens = (structure: Structure) => {
+export const missingHydrogens = (structure: Structure) => {
   const counts = bondCounts(structure);
   const ids = new Set([...structure.atoms.map((atom) => atom.id), ...structure.bonds.map((bond) => bond.id)]);
   const atoms: AtomLike[] = [];
@@ -335,7 +335,7 @@ export const filledHydrogens = (structure: Structure) => {
     const elementInfo = ELEMENTS[atom.element];
     if (!elementInfo || elementInfo.metal || atom.element === "H") continue;
     const count = electrons(atom.element, counts.get(atom.id) ?? 0, atom.charge);
-    const missing = count.wants - count.bonds;
+    const missing = count.usualBonds - count.bonds;
     if (missing <= 0) continue;
     const angles = openAngles(bondAngles(structure, atom.id), missing);
     let n = 1;
@@ -360,12 +360,12 @@ export const filledHydrogens = (structure: Structure) => {
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { built, check, filled, named } from "./chemistry.harness";
+import type { buildSample, check, fillIn, nameSamples } from "./chemistry.harness";
 
 declare namespace Chemistry {
   /** formula in Hill order, molar mass, and the problems, for a few things a student builds */
-  export type Built = Table<
-    typeof built,
+  export type Samples = Table<
+    typeof buildSample,
     [
       /** water: H2O, 18.02, nothing wrong, two lone pairs on the oxygen */
       [args: ["water"], expected: { formula: "H2O"; mass: 18.02; problems: []; name: "water"; lonePairs: "O:2 H:0 H:0" }],
@@ -428,8 +428,8 @@ declare namespace Chemistry {
   >;
 
   /** filling in hydrogens: a bare carbon becomes methane, two bonded carbons ethane, and the ids are the atom's */
-  export type Filled = Table<
-    typeof filled,
+  export type HydrogenFill = Table<
+    typeof fillIn,
     [
       [args: ["C"], expected: { formula: "CH4"; name: "methane"; ids: "ch1,ch2,ch3,ch4" }],
       [args: ["CC"], expected: { formula: "C2H6"; name: "ethane"; ids: "c1h1,c1h2,c1h3,c2h1,c2h2,c2h3" }],
@@ -440,5 +440,5 @@ declare namespace Chemistry {
   >;
 
   /** names, only once the molecule is right */
-  export type Named = Expect<Invoke<typeof named, []>, "=", ["oxygen gas", undefined, "carbon dioxide", "acetic acid"]>;
+  export type Names = Expect<Invoke<typeof nameSamples, []>, "=", ["oxygen gas", undefined, "carbon dioxide", "acetic acid"]>;
 }

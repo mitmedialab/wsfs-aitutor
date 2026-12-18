@@ -29,7 +29,7 @@ export type Reading = {
   /** Where the text does not parse, for whoever is going to fix it. */
   problems: Problem[];
   /** Records whose text is broken: shown as they last were, until fixed. */
-  held: string[];
+  heldIds: string[];
 };
 
 /** One `"key": value` of an object the scan read. */
@@ -191,10 +191,10 @@ export const scan = (text: string): Shape | undefined => {
   space();
   const root = object((key) => {
     if (key !== "records" || text[at] !== "{") return value();
-    const read = object(value);
-    if (read === undefined) return undefined;
-    records = { ...read, sound: true };
-    return read.span;
+    const recordsObject = object(value);
+    if (recordsObject === undefined) return undefined;
+    records = { ...recordsObject, sound: true };
+    return recordsObject.span;
   });
   if (root === undefined) return undefined;
   space();
@@ -235,15 +235,15 @@ export const byLines = (text: string): Shape | undefined => {
     if (line.trim() === "") continue;
     const match = RECORD_LINE.exec(line);
     if (match === null) return undefined;
-    const [, quoted, value, comma] = match;
+    const [, quotedKey, value, comma] = match;
     let key: string;
     try {
-      key = JSON.parse(quoted) as string;
+      key = JSON.parse(quotedKey) as string;
     } catch {
       return undefined;
     }
-    const keyOffset = starts[n] + line.indexOf(quoted);
-    const valueOffset = starts[n] + line.indexOf(value, line.indexOf(quoted) + quoted.length);
+    const keyOffset = starts[n] + line.indexOf(quotedKey);
+    const valueOffset = starts[n] + line.indexOf(value, line.indexOf(quotedKey) + quotedKey.length);
     const last = lines.slice(n + 1, close).every((rest) => rest.trim() === "");
     if ((comma === ",") === last || seenIds.has(key)) {
       sound = false;
@@ -251,13 +251,13 @@ export const byLines = (text: string): Shape | undefined => {
         offset: starts[n],
         length: line.length,
         line: n + 1,
-        message: seenIds.has(key) ? `${quoted} is here twice` : last ? "there is a comma after the last record" : "a comma is missing",
+        message: seenIds.has(key) ? `${quotedKey} is here twice` : last ? "there is a comma after the last record" : "a comma is missing",
       });
     }
     seenIds.add(key);
     entries.push({
       key,
-      keySpan: { offset: keyOffset, length: quoted.length },
+      keySpan: { offset: keyOffset, length: quotedKey.length },
       value: { offset: valueOffset, length: value.length },
       property: { offset: keyOffset, length: valueOffset + value.length - keyOffset },
       intact: true,
