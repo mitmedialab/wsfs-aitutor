@@ -104,7 +104,7 @@ if command -v ss >/dev/null 2>&1 \
 fi
 
 # Made here, as this user, so that they aren't made by docker, as root.
-mkdir -p "$BACKEND_DIR/backend_logs" "$BACKEND_DIR/caddy_logs" "$BACKEND_DIR/blobs"
+mkdir -p "$BACKEND_DIR/caddy_logs" "$BACKEND_DIR/blobs"
 
 # --- Start --------------------------------------------------------------------
 

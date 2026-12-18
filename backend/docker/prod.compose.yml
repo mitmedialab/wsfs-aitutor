@@ -12,11 +12,16 @@ services:
     restart: unless-stopped
     volumes:
       - ${HOST_STATIC_DIR:-../static}:/app/static:ro
-      - ../backend_logs:/app/logs
       # Only when BLOB_S3_BUCKET is empty: then every stored file is here.
       - ../blobs:/app/blobs
     env_file:
       - ../.env
+    environment:
+      # Caddy is the only way in (the backend's port is published on the
+      # host's loopback only), so the backend believes the scheme and the
+      # address Caddy forwards: a redirect it makes (`/app` to `/app/`)
+      # stays on https, and its log names the browser, not Caddy.
+      FORWARDED_ALLOW_IPS: "*"
     logging: &logging
       driver: json-file
       options:

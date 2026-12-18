@@ -249,8 +249,8 @@ Never run `down -v`: `-v` deletes the database's volume. `prod-compose.sh`
 refuses it.
 
 Logs are kept: Docker's own for each container (rolled at 50 MB, five
-kept), the backend's in `backend/backend_logs`, and Caddy's access log in
-`backend/caddy_logs` (rolled at 100 MB).
+kept), which hold the backend's (`prod-compose.sh logs app`), and Caddy's
+access log in `backend/caddy_logs` (rolled at 100 MB).
 
 To change collaboration service later (to Y-Sweet, say), follow
 [COLLABORATION.md](COLLABORATION.md#changing-service): it is more than a
