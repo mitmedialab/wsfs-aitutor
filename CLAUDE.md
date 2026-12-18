@@ -33,7 +33,7 @@ there, not only in the tables.
 ./backend/cli/test.sh                     # the backend's whole suite, in containers
 ./backend/cli/quicktest.sh <file>::<test> # one backend test on a warm server
 (cd frontend && npm test)                 # the frontend's unit tests
-(cd frontend && npm run check)            # type-checking, after ./dev.sh has run once
+(cd frontend && npm run check)            # type-checking
 node e2e/browser/<script>.mjs             # one browser check against a running stack
 ```
 

@@ -151,9 +151,6 @@ While you work, run backend tests on a warm server instead: about half a
 second a test, from the command line (`./backend/cli/quicktest.sh <test>`) or
 from the editor. [backend/README.md](backend/README.md) says how.
 
-Type-check after `./dev.sh` has run at least once: the dev server writes the
-types of one test route that `npm run check` can't write by itself.
-
 `npm test` runs everything that doesn't need a browser. The rest run in a real
 one: start the stack, then `(cd frontend && npm run report)`.
 

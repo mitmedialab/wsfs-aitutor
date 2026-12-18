@@ -50,6 +50,15 @@ const NOT_OURS = [
  */
 const PAGE_ONLY = ["src/lib/workspace/FileView.svelte", "src/lib/editors/code/Editor.svelte"];
 
+/**
+ * `svelte-kit sync` (run by `npm run check` and `prepare`) reads this config
+ * as a build, and sweater-vest hides the `/vests` route for a build. Sync
+ * would then write no types for that route, and svelte-check would fail on
+ * it in any checkout where the dev server hasn't run. Sync only writes types,
+ * so it gets no sweater-vest at all.
+ */
+const SYNCING = process.argv.includes("sync");
+
 const config = defineConfig({
   plugins: [
     tailwindcss(),
@@ -62,9 +71,11 @@ const config = defineConfig({
      * `/vests` route is renamed out of SvelteKit's sight for the length of
      * the build -- see `suede.sweater-vest/README.md`.
      */
-    sweaterVest({
-      exclude: process.env.VITEST ? [...NOT_OURS, ...PAGE_ONLY] : NOT_OURS,
-    }),
+    SYNCING
+      ? null
+      : sweaterVest({
+          exclude: process.env.VITEST ? [...NOT_OURS, ...PAGE_ONLY] : NOT_OURS,
+        }),
     sveltekit({
       compilerOptions: {
         // Force runes mode for the project, except for libraries. Can be removed in svelte 6.
