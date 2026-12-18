@@ -18,6 +18,7 @@ from conftest import (
     TestStudentHeader,
     TestWorkspace,
 )
+from database.models.course_activity import CourseActivity
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
@@ -157,12 +158,10 @@ async def test_a_snapshot_may_name_what_the_server_kept_but_did_not_apply(
     assert answer["rejected"] is True
     assert "never issued" in answer["reason"]
 
-    # Another workspace's draft is not this workspace's to name.
-    elsewhere = await Workspace(
-        name=f"elsewhere {mint()}",
-        user_id=test_student.id,
-        activity_id=test_activity.id,
-    ).create(test_session)
+    # Another workspace's draft (the same student's work in another
+    # activity) is not this workspace's to name.
+    other = await CourseActivity(name=f"elsewhere {mint()}", course_id=test_activity.course_id).create(test_session)
+    elsewhere = await Workspace(name="default", user_id=test_student.id, activity_id=other.id).create(test_session)
     them = await _student_in(
         test_session, test_client, test_student, test_student_header, elsewhere.id
     )
