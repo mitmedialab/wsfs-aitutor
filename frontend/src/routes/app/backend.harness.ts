@@ -18,14 +18,14 @@ export { sleep, needsRealLayout } from "$lib/harness";
 
 export type Call = { name: string; body?: unknown };
 
-type Owned = {
+type OwnerEntry = {
   owner_email: string;
   is_owner: boolean;
   owner_encoded_id: string;
   activity_slug: string;
 };
 
-const ada = (slug: string): Owned => ({
+const ada = (slug: string): OwnerEntry => ({
   owner_email: "ada@example.edu",
   is_owner: false,
   owner_encoded_id: "OWNER-ADA",
@@ -33,7 +33,7 @@ const ada = (slug: string): Owned => ({
 });
 
 /** Two courses, three owners (one of them you), four sittings. */
-export const TWO_COURSES: Record<string, Owned[]> = {
+export const TWO_COURSES: Record<string, OwnerEntry[]> = {
   "Intro to Programming Fall 2026": [
     ada("inclass-week-1"),
     ada("lab-2"),
@@ -59,12 +59,12 @@ export const TWO_COURSES: Record<string, Owned[]> = {
  * than one workspace. Keyed on owner-and-event alone these collide, and Svelte
  * throws on the duplicate rather than drawing the second.
  */
-export const DUPLICATED: Record<string, Owned[]> = {
+export const DUPLICATES: Record<string, OwnerEntry[]> = {
   "Intro to Programming Fall 2026": [ada("inclass-week-1"), ada("inclass-week-1")],
 };
 
 /** Six courses of six: more than a popover holds. */
-export const MANY: Record<string, Owned[]> = Object.fromEntries(
+export const MANY: Record<string, OwnerEntry[]> = Object.fromEntries(
   Array.from({ length: 6 }, (_, course) => [
     `Course ${course}`,
     Array.from({ length: 6 }, (_, at) => ({
@@ -79,18 +79,18 @@ export const MANY: Record<string, Owned[]> = Object.fromEntries(
 /**
  * Stubs the calls and returns the list they record into.
  *
- * `subscribed` is what the subscription list answers; `refusing` makes the
+ * `subscriptions` is what the subscription list answers; `isShareRefused` makes the
  * share call fail, for the half of each feature that is the failure;
  * `guestLink` is where the guest link stands. Each guest link made has the
  * secret `SECRET-<n>`.
  */
 export const stub = ({
-  subscribed = TWO_COURSES,
-  refusing = false,
+  subscriptions = TWO_COURSES,
+  isShareRefused = false,
   guestLink = { allowed: false, exists: false },
 }: {
-  subscribed?: Record<string, Owned[]>;
-  refusing?: boolean;
+  subscriptions?: Record<string, OwnerEntry[]>;
+  isShareRefused?: boolean;
   guestLink?: { allowed: boolean; exists: boolean };
 } = {}) => {
   const calls: Call[] = [];
@@ -109,7 +109,7 @@ export const stub = ({
   }) as never;
   DefaultService.workspaceShare = (({ requestBody }: { requestBody: unknown }) => {
     calls.push({ name: "share", body: requestBody });
-    return refusing ? Promise.reject(new Error("nope")) : Promise.resolve(undefined);
+    return isShareRefused ? Promise.reject(new Error("nope")) : Promise.resolve(undefined);
   }) as never;
   DefaultService.workspaceSetReadonly = (({ requestBody }: { requestBody: unknown }) => {
     calls.push({ name: "set-readonly", body: requestBody });
@@ -117,19 +117,19 @@ export const stub = ({
   }) as never;
   DefaultService.workspaceSubscribed = (() => {
     calls.push({ name: "subscribed" });
-    return Promise.resolve({ byCourse: subscribed });
+    return Promise.resolve({ byCourse: subscriptions });
   }) as never;
   return calls;
 };
 
 export const clickable = (panel: HTMLElement, label: string): HTMLElement => {
-  const found = [...panel.querySelectorAll<HTMLElement>("button")].find(
+  const match = [...panel.querySelectorAll<HTMLElement>("button")].find(
     (button) =>
       button.getAttribute("aria-label") === label ||
       (button.textContent ?? "").trim() === label,
   );
-  if (!found) throw new Error(`no control named "${label}"`);
-  return found;
+  if (!match) throw new Error(`no control named "${label}"`);
+  return match;
 };
 
 /**
@@ -148,7 +148,7 @@ export const textIn = (region: string): string =>
 export const text = (node: Element) =>
   (node.textContent ?? "").replace(/\s+/g, " ").trim();
 
-type Listed = {
+type ListedCourse = {
   id: string;
   name: string;
   role: "student" | "assistant" | "instructor";
@@ -178,7 +178,7 @@ const activity = (
  * Somebody who is a student in two courses, one with no activities yet, and
  * teaches a third: what `OpenFromCoursePage` lists.
  */
-export const ENROLLED: Listed[] = [
+export const ENROLLED_COURSES: ListedCourse[] = [
   {
     id: "COURSE-A",
     name: "Intro to Programming",
@@ -211,11 +211,11 @@ export const ENROLLED: Listed[] = [
  * Stubs `GET /activity/all`: answers `courses`, or fails when `courses`
  * is `"fail"`. Returns how many times it was asked.
  */
-export const stubCourses = (courses: Listed[] | "fail" = ENROLLED) => {
-  const asked = { count: 0 };
+export const stubCourses = (courses: ListedCourse[] | "fail" = ENROLLED_COURSES) => {
+  const requests = { count: 0 };
   DefaultService.activitiesAll = (() => {
-    asked.count++;
+    requests.count++;
     return courses === "fail" ? Promise.reject(new Error("nope")) : Promise.resolve({ courses });
   }) as never;
-  return asked;
+  return requests;
 };

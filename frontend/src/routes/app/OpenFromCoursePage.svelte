@@ -62,7 +62,7 @@
   import * as Dialog from "$lib/components/ui/dialog";
   import { Badge } from "$lib/components/ui/badge";
   import { request } from "$lib/api";
-  import { shownAs, signOut as endSessions, type Account } from "$lib/account";
+  import { displayNameOf, signOut as endSessions, type Account } from "$lib/account";
   import { NAME } from "$lib/name";
   import type Self from "./OpenFromCoursePage.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
@@ -78,8 +78,8 @@
     signOut?: () => Promise<boolean>;
   } = $props();
 
-  const listing = request("activitiesAll").then(({ courses }) => courses);
-  let refused = $state(false);
+  const coursesRequest = request("activitiesAll").then(({ courses }) => courses);
+  let isSignOutRefused = $state(false);
 </script>
 
 <Dialog.Root open={true}>
@@ -102,7 +102,7 @@
       </Dialog.Description>
     </Dialog.Header>
 
-    {#await listing}
+    {#await coursesRequest}
       <p class="text-muted-foreground text-sm">Loading your courses…</p>
     {:then courses}
       {#if courses.length === 0}
@@ -186,13 +186,13 @@
         class="text-muted-foreground flex flex-wrap items-center gap-x-1 border-t pt-3 text-xs"
         data-region="picker-account"
       >
-        Signed in as <span class="text-foreground font-medium">{shownAs(account)}</span>
+        Signed in as <span class="text-foreground font-medium">{displayNameOf(account)}</span>
         <button
           type="button"
           class="hover:text-foreground ml-auto underline-offset-2 hover:underline"
-          onclick={async () => (refused = !(await signOut()))}>Sign out</button
+          onclick={async () => (isSignOutRefused = !(await signOut()))}>Sign out</button
         >
-        {#if refused}
+        {#if isSignOutRefused}
           <span class="text-destructive w-full" role="alert">Couldn't sign out.</span>
         {/if}
       </footer>
@@ -275,12 +275,12 @@
   test: Test,
 )}
   {@const stub = h.stubCourses()}
-  {@const leaving = { count: 0 }}
+  {@const signOutCalls = { count: 0 }}
   <div bind:this={pocket.panel}>
     <OpenFromCoursePage
       account={{ email: "ada@example.edu", administers: false }}
       signOut={async () => {
-        leaving.count++;
+        signOutCalls.count++;
         return true;
       }}
     />
@@ -290,7 +290,7 @@
     expect(stub.count).toBe(1);
     expect(h.textIn("picker-account")).toBe("Signed in as ada@example.edu Sign out");
     await user.click(h.clickable(h.surface("picker-account")!, "Sign out"));
-    expect(leaving.count).toBe(1);
+    expect(signOutCalls.count).toBe(1);
   })}
 {/snippet}
 

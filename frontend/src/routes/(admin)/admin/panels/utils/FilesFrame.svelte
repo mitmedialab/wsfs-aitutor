@@ -6,44 +6,44 @@
   `lib/embedded.ts` says why a frame and not the workspace mounted here.
 
   A different activity or course is a different page in a new frame, so
-  nothing of the last one's is left open. `onchanged` hears, once they have
+  nothing of the last one's is left open. `onchange` hears, once they have
   settled (`settle` ms after the last), that the files changed, by anybody.
   Fills its parent's height.
 -->
 <script lang="ts">
-  import { framedUrl, saysChanged, type Framed } from "$lib/embedded";
+  import { framedUrl, saysChanged, type FramedFiles } from "$lib/embedded";
   import type Self from "./FilesFrame.svelte";
   import type { Test } from "../../../../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "../panel.harness";
 
   interface Props {
     /** Whose files, and which to open first. */
-    framed: Framed;
+    framedFiles: FramedFiles;
     /** What the frame is called, to a screen reader: "The activity's files". */
     title: string;
     /** Told when the files have changed, once they stop changing for `settle` ms. */
-    onchanged?: () => void;
-    /** How long the files must stay unchanged before `onchanged` is told. */
+    onchange?: () => void;
+    /** How long the files must stay unchanged before `onchange` is told. */
     settle?: number;
   }
 
-  let { framed, title, onchanged, settle = 2000 }: Props = $props();
+  let { framedFiles, title, onchange, settle = 2000 }: Props = $props();
 
-  const src = $derived(framedUrl(framed));
+  const src = $derived(framedUrl(framedFiles));
 
   let frame = $state<HTMLIFrameElement>();
 
   $effect(() => {
-    let waiting: ReturnType<typeof setTimeout> | undefined;
-    const heard = (message: MessageEvent) => {
+    let settleTimer: ReturnType<typeof setTimeout> | undefined;
+    const onMessage = (message: MessageEvent) => {
       if (!saysChanged(message, frame)) return;
-      clearTimeout(waiting);
-      waiting = setTimeout(() => onchanged?.(), settle);
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => onchange?.(), settle);
     };
-    window.addEventListener("message", heard);
+    window.addEventListener("message", onMessage);
     return () => {
-      window.removeEventListener("message", heard);
-      clearTimeout(waiting);
+      window.removeEventListener("message", onMessage);
+      clearTimeout(settleTimer);
     };
   });
 </script>
@@ -81,10 +81,10 @@
   {@const heard = [] as string[]}
   <div bind:this={pocket.el} style="height: 20rem">
     <FilesFrame
-      framed={{ files: "activity", activity: "E1", open: "settings.json" }}
+      framedFiles={{ files: "activity", activity: "E1", open: "settings.json" }}
       title="The activity's files"
       settle={20}
-      onchanged={() => heard.push("changed")}
+      onchange={() => heard.push("changed")}
     />
   </div>
   {test(async ({ expect }) => {

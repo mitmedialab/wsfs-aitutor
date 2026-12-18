@@ -44,7 +44,7 @@
 
   {#if courseID && activityID}
     <SettingsAndFiles
-      framed={{ files: "activity", activity: activityID, open: "settings.json" }}
+      framedFiles={{ files: "activity", activity: activityID, open: "settings.json" }}
       title="The activity's files"
     />
   {:else}
@@ -67,10 +67,10 @@
   {test(async ({ expect, user }) => {
     const server = h.serve({
       coursesList: () => h.COURSES,
-      activitiesForCourse: () => [h.listed("E1", "Week 1")],
-      tutorInstructionsPreview: () => h.TAUGHT,
+      activitiesForCourse: () => [h.createListedActivity("E1", "Week 1")],
+      tutorInstructionsPreview: () => h.INSTRUCTION_PREVIEW,
     });
-    const panel = h.mounted(Panel);
+    const panel = h.mountPanel(Panel);
     try {
       await h.sleep(10);
       expect(panel.root.querySelector('[data-region="files-frame"]')).toBeNull();
@@ -86,13 +86,13 @@
       expect(server.to("tutorInstructionsPreview").map(({ args }) => args.requestBody)).toEqual([
         { activity_id: "E1" },
       ]);
-      expect(h.taught(panel.root)).toEqual({
+      expect(h.readInstructions(panel.root)).toEqual({
         parts: ["The default teaching · 48 characters", "/activity/TUTOR.md · 28 characters"],
         characters: "76 characters in all, in 2 parts.",
         skipped: ["/course/TUTOR.md"],
       });
     } finally {
-      panel.done();
+      panel.cleanUp();
       server.restore();
     }
   })}
@@ -106,10 +106,10 @@
   {test(async ({ expect, user }) => {
     const server = h.serve({
       coursesList: () => ({ courses: [...h.COURSES.courses, { id: "K2", name: "Data Structures" }] }),
-      activitiesForCourse: () => [h.listed("E1", "Week 1")],
-      tutorInstructionsPreview: () => h.TAUGHT,
+      activitiesForCourse: () => [h.createListedActivity("E1", "Week 1")],
+      tutorInstructionsPreview: () => h.INSTRUCTION_PREVIEW,
     });
-    const panel = h.mounted(Panel);
+    const panel = h.mountPanel(Panel);
     const asked = () => server.to("tutorInstructionsPreview").length;
     try {
       await h.sleep(10);
@@ -126,7 +126,7 @@
       expect(asked()).toBe(2);
 
       const frame = panel.root.querySelector<HTMLIFrameElement>('[data-region="files-frame"]')!;
-      h.saidFrom(frame);
+      h.postFilesChangeFrom(frame);
       await h.sleep(100);
       expect(asked()).toBe(2);
       await h.sleep(2100);
@@ -138,7 +138,7 @@
       expect(panel.root.querySelector('[data-region="files-frame"]')).toBeNull();
       expect(panel.root.querySelector('[data-region="activity-files-pick"]')).not.toBeNull();
     } finally {
-      panel.done();
+      panel.cleanUp();
       server.restore();
     }
   })}
@@ -149,12 +149,12 @@
   {test(async ({ expect, user }) => {
     const server = h.serve({
       coursesList: () => h.COURSES,
-      activitiesForCourse: () => [h.listed("E1", "Week 1")],
+      activitiesForCourse: () => [h.createListedActivity("E1", "Week 1")],
       tutorInstructionsPreview: () => {
         throw h.refusal(403, "You may not administer this course.");
       },
     });
-    const panel = h.mounted(Panel);
+    const panel = h.mountPanel(Panel);
     try {
       await h.sleep(10);
       await user.click(panel.combobox("Course"));
@@ -167,7 +167,7 @@
         "You may not administer this course.",
       );
     } finally {
-      panel.done();
+      panel.cleanUp();
       server.restore();
     }
   })}

@@ -69,9 +69,9 @@ export const fake = (
     courses: async () => courses,
     save: (entry) =>
       answer(["save", entry], () => {
-        const saved = { ...entry, id: entry.id ?? `P${state.platforms.length + 1}` };
-        state.platforms = [...state.platforms.filter((p) => p.id !== saved.id), saved];
-        return saved;
+        const savedEntry = { ...entry, id: entry.id ?? `P${state.platforms.length + 1}` };
+        state.platforms = [...state.platforms.filter((p) => p.id !== savedEntry.id), savedEntry];
+        return savedEntry;
       }),
     remove: (id) =>
       answer(["remove", id], () => {

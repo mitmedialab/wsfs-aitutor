@@ -25,7 +25,7 @@
   <CourseSelect bind:courseID />
 
   {#if courseID}
-    <SettingsAndFiles framed={{ files: "course", course: courseID, open: "settings.json" }} title="The course's files" />
+    <SettingsAndFiles framedFiles={{ files: "course", course: courseID, open: "settings.json" }} title="The course's files" />
   {:else}
     <p class="text-sm opacity-70" data-region="course-files-pick">
       Pick a course to open its files with its settings first.
@@ -50,7 +50,7 @@
         skipped: [],
       }),
     });
-    const panel = h.mounted(Panel);
+    const panel = h.mountPanel(Panel);
     try {
       await h.sleep(10);
       expect(panel.root.querySelector('[data-region="files-frame"]')).toBeNull();
@@ -61,13 +61,13 @@
       const frame = panel.root.querySelector<HTMLIFrameElement>('[data-region="files-frame"]')!;
       expect(frame.getAttribute("src")).toBe("/app/embed/?files=course&course=K1&open=settings.json");
       expect(server.to("tutorInstructionsPreview").map(({ args }) => args.requestBody)).toEqual([{ course_id: "K1" }]);
-      expect(h.taught(panel.root)).toEqual({
+      expect(h.readInstructions(panel.root)).toEqual({
         parts: ["/course/TUTOR.md · 20 characters"],
         characters: "20 characters in all, in 1 part.",
         skipped: [],
       });
     } finally {
-      panel.done();
+      panel.cleanUp();
       server.restore();
     }
   })}

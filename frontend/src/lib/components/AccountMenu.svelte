@@ -10,7 +10,7 @@
   <AccountMenu account={{ email: "ada@example.edu", administers: false }} />
   ```
 
-  The host finds the account (`signedIn()` in `$lib/account`) and draws this
+  The host finds the account (`fetchAccount()` in `$lib/account`) and draws this
   once it has one. Signing out ends every session of the person's, on every
   device, as the server does; if the server refuses (an AI agent's session
   may not sign out), the menu says so and stays open.
@@ -22,7 +22,7 @@
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import { Button } from "./ui/button";
   import * as DropdownMenu from "./ui/dropdown-menu";
-  import { shownAs, signOut as endSessions, type Account } from "../account";
+  import { displayNameOf, signOut as endSessions, type Account } from "../account";
   import type Self from "./AccountMenu.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./AccountMenu.harness";
@@ -40,8 +40,8 @@
     signOut?: () => Promise<boolean>;
   } = $props();
 
-  let leaving = $state(false);
-  let refused = $state(false);
+  let isLeaving = $state(false);
+  let isSignOutRefused = $state(false);
 </script>
 
 <DropdownMenu.Root>
@@ -56,7 +56,7 @@
     <DropdownMenu.Label class="font-normal">
       Signed in as
       <span class="text-foreground block truncate font-medium" data-region="account-email">
-        {shownAs(account)}
+        {displayNameOf(account)}
       </span>
       {#if account.guest}
         <span class="text-muted-foreground block text-xs" data-region="account-guest">
@@ -91,17 +91,17 @@
     <DropdownMenu.Separator />
     <DropdownMenu.Item
       closeOnSelect={false}
-      disabled={leaving}
+      disabled={isLeaving}
       onSelect={async () => {
-        leaving = true;
-        refused = !(await signOut());
-        leaving = false;
+        isLeaving = true;
+        isSignOutRefused = !(await signOut());
+        isLeaving = false;
       }}
     >
       <LogOutIcon />
-      {leaving ? "Signing out…" : "Sign out"}
+      {isLeaving ? "Signing out…" : "Sign out"}
     </DropdownMenu.Item>
-    {#if refused}
+    {#if isSignOutRefused}
       <p class="text-destructive px-2 pb-1.5 text-xs" role="alert">
         Couldn't sign out. An AI agent's session can't sign out.
       </p>

@@ -7,7 +7,7 @@
  * `user`'s), or one of the file systems that go with it (`files`): the
  * activity's or the course's own files, or the tutor's notes. See
  * `backend/routes/filesystems.py`. Each is asked for by its own route, and
- * every answer has the same shape (`Opened`).
+ * every answer has the same shape (`OpenResponse`).
  */
 import { request } from "$lib/api";
 import {
@@ -38,7 +38,7 @@ export type Target = {
 };
 
 /** The server's answer for a target: the same shape, whichever route gave it. */
-export type Opened =
+export type OpenResponse =
   | routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response
   | routes__workspace__endpoints__DefaultWorkspaceForActivity__Response
   | routes__workspace__files__OpenFiles__Response;
@@ -49,7 +49,7 @@ export type Opened =
  * somebody else's work (`GET /workspace/default/owner`), or the viewer's own
  * (`GET /workspace/default`). Rejects as the route refuses.
  */
-export const load = ({ activity, course, user, files }: Target): Promise<Opened> =>
+export const load = ({ activity, course, user, files }: Target): Promise<OpenResponse> =>
   files
     ? request("workspaceFiles", "query", { kind: files, activity, course, user })
     : user
@@ -90,9 +90,9 @@ export const load = ({ activity, course, user, files }: Target): Promise<Opened>
  * Drawn as answered, like the rest: a page that decided it too would be a
  * second rule to keep in step.
  */
-export const shown = (
-  opened: Pick<
-    Opened,
+export const readPaneSettings = (
+  response: Pick<
+    OpenResponse,
     | "tutor"
     | "model"
     | "thinking"
@@ -114,13 +114,13 @@ export const shown = (
   chat: ChatText;
   layout: Layout;
 } => ({
-  readonly: opened.readonly ?? false,
-  tutor: opened.tutor,
-  tutorModel: opened.model ?? undefined,
-  tutorThinking: opened.thinking ?? undefined,
-  tutorChanges: opened.tutor_changes ?? undefined,
-  chat: { title: opened.chat_title, description: opened.chat_description, placeholder: opened.chat_placeholder },
-  layout: { kind: opened.layout ?? "full", file: opened.layout_file },
+  readonly: response.readonly ?? false,
+  tutor: response.tutor,
+  tutorModel: response.model ?? undefined,
+  tutorThinking: response.thinking ?? undefined,
+  tutorChanges: response.tutor_changes ?? undefined,
+  chat: { title: response.chat_title, description: response.chat_description, placeholder: response.chat_placeholder },
+  layout: { kind: response.layout ?? "full", file: response.layout_file },
 });
 
 /**
@@ -130,7 +130,7 @@ export const shown = (
  * file), so the workspace itself has nothing to learn. A path that never
  * turns up is left alone.
  */
-export const openedAtStart = (path: string): WorkspaceAddOn => ({
+export const openAtStart = (path: string): WorkspaceAddOn => ({
   attach: (workspace) => {
     void workspace.open(path).catch(() => undefined);
     return () => {};
@@ -138,7 +138,7 @@ export const openedAtStart = (path: string): WorkspaceAddOn => ({
 });
 
 /** Why something failed, as a person reads it: the server's own words when it gave some. */
-export const said = (reason: unknown): string =>
+export const describeFailure = (reason: unknown): string =>
   reason instanceof ApiError && typeof reason.body?.detail === "string"
     ? reason.body.detail
     : reason instanceof Error
@@ -148,13 +148,13 @@ export const said = (reason: unknown): string =>
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 
-declare namespace shown {
+declare namespace readPaneSettings {
   /** a person's work is shown as the activity's settings say: here, one file beside the tutor, which says what the settings say */
   export type WorkInItsLayout = Expect<
     Invoke<
-      typeof shown,
+      typeof readPaneSettings,
       [
-        opened: {
+        response: {
           tutor: true;
           model: "a-model";
           thinking: ["low", "high"];
@@ -181,9 +181,9 @@ declare namespace shown {
   /** an activity's own files, which the server answers `full` for, are shown whole, and read-only when the answer says so */
   export type FilesWhole = Expect<
     Invoke<
-      typeof shown,
+      typeof readPaneSettings,
       [
-        opened: {
+        response: {
           tutor: true;
           model: "a-model";
           thinking: ["low"];
@@ -215,9 +215,9 @@ declare namespace shown {
   /** somebody the tutor does not answer has none, and the one file the layout shows, alone, as the server answered */
   export type NoTutor = Expect<
     Invoke<
-      typeof shown,
+      typeof readPaneSettings,
       [
-        opened: {
+        response: {
           tutor: false;
           model: "a-model";
           thinking: [];

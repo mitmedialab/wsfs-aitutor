@@ -70,7 +70,7 @@
   /** The token just issued: shown here once, until dismissed. */
   let issuedToken = $state<IssuedAgentToken>();
   /** The token whose Revoke was pressed once, awaiting the second press. */
-  let revoking = $state<string | null>(null);
+  let pendingRevokeId = $state<string | null>(null);
 
   const load = async () => {
     try {
@@ -102,7 +102,7 @@
   };
 
   const revoke = async (token: AgentTokenEntry) => {
-    revoking = null;
+    pendingRevokeId = null;
     busy = true;
     failure = undefined;
     try {
@@ -201,13 +201,13 @@
                 <td>{now === "revoked" ? `revoked ${when(token.revoked_at)}` : now}</td>
                 <td class="flex gap-1">
                   {#if now === "active"}
-                    {#if revoking === token.id}
+                    {#if pendingRevokeId === token.id}
                       <button class="btn btn-xs btn-error" disabled={busy} onclick={() => revoke(token)}>
                         Revoke: it stops signing in
                       </button>
-                      <button class="btn btn-xs" onclick={() => (revoking = null)}>Keep</button>
+                      <button class="btn btn-xs" onclick={() => (pendingRevokeId = null)}>Keep</button>
                     {:else}
-                      <button class="btn btn-xs" disabled={busy} onclick={() => (revoking = token.id)}>
+                      <button class="btn btn-xs" disabled={busy} onclick={() => (pendingRevokeId = token.id)}>
                         Revoke
                       </button>
                     {/if}
@@ -356,14 +356,14 @@
       await user.click(button("Revoke: it stops signing in"));
       await h.sleep(10);
 
-      const keptLines = page.kept();
+      const keptLines = page.readHistory();
       expect(keptLines).toContain("Agent token -- issue nightly checks");
       expect(keptLines).toContain("Agent token -- revoke nightly checks");
       expect(keptLines).not.toContain(h.TOKEN);
       expect(keptLines).not.toContain("wsfs_agent_");
       expect(page.root.querySelector("#jsontree")?.textContent).not.toContain(h.TOKEN);
     } finally {
-      page.done();
+      page.cleanUp();
     }
   })}
 {/snippet}

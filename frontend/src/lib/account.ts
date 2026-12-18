@@ -24,7 +24,7 @@ export type Account = {
 };
 
 /** Who the chrome says is signed in: a guest's made-up email is no name. */
-export const shownAs = (account: Account): string =>
+export const displayNameOf = (account: Account): string =>
   account.guest ? "Guest" : account.email;
 
 /**
@@ -33,7 +33,7 @@ export const shownAs = (account: Account): string =>
  * Also null when the server can't be asked: the chrome then offers "Sign in",
  * which is the right thing to offer somebody whose session can't be checked.
  */
-export const signedIn = async (): Promise<Account | null> => {
+export const fetchAccount = async (): Promise<Account | null> => {
   // The token this tab already holds (or is getting), else a first one.
   if (!(await fresh()) && !(await authorize())) return null;
   try {
@@ -73,17 +73,17 @@ export const signOut = async (then = "/"): Promise<boolean> => {
 // with every other type from a build.
 import type { Expect, Invoke } from "../../suede.nests/dsl.import.meta.vitest.ts";
 
-declare namespace shownAs {
+declare namespace displayNameOf {
   /** a person is shown by their email */
   export type Person = Expect<
-    Invoke<typeof shownAs, [{ email: "ada@example.edu"; administers: false }]>,
+    Invoke<typeof displayNameOf, [{ email: "ada@example.edu"; administers: false }]>,
     "=",
     "ada@example.edu"
   >;
 
   /** a guest is shown as a guest, never by their made-up email */
   export type AGuest = Expect<
-    Invoke<typeof shownAs, [{ email: "made-up"; administers: false; guest: true }]>,
+    Invoke<typeof displayNameOf, [{ email: "made-up"; administers: false; guest: true }]>,
     "=",
     "Guest"
   >;

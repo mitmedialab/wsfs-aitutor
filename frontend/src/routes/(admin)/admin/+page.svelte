@@ -9,7 +9,7 @@
   let { data }: PageProps = $props();
 
   let addHistory: AddHistory | undefined = undefined;
-  let refused = $state(false);
+  let isSignOutRefused = $state(false);
 </script>
 
 <!--
@@ -32,10 +32,10 @@
     <nav class="ml-auto flex items-center gap-3 text-sm" aria-label="Account">
       <a class="link link-hover" href="/app/">Your courses</a>
       <span class="text-base-content/70" data-region="signed-in-as">{data.email}</span>
-      <button type="button" class="btn btn-ghost btn-sm" onclick={async () => (refused = !(await signOut()))}>
+      <button type="button" class="btn btn-ghost btn-sm" onclick={async () => (isSignOutRefused = !(await signOut()))}>
         Sign out
       </button>
-      {#if refused}
+      {#if isSignOutRefused}
         <span class="text-error" role="alert">Couldn't sign out.</span>
       {/if}
     </nav>

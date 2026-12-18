@@ -75,13 +75,13 @@ export const guestSecret = (hash: string): string | undefined =>
  * workspaces says nothing; it is an ENTRY IN THE SUBSCRIPTION LIST and never
  * anything else, so it is spelled that way here.
  */
-export type Subscribed = Workspace;
+export type Subscription = Workspace;
 
 /** Grouped by course name, which is the order they are drawn in. */
-export type SubscribedByCourse = Record<string, Subscribed[]>;
+export type SubscriptionsByCourse = Record<string, Subscription[]>;
 
 /** Every workspace this user is subscribed to, keyed by course. */
-export const subscribedWorkspaces = async (): Promise<SubscribedByCourse> =>
+export const subscribedWorkspaces = async (): Promise<SubscriptionsByCourse> =>
   (await request("workspaceSubscribed", "query", {})).byCourse ?? {};
 
 /** Makes this workspace reachable by anyone holding its link. */
@@ -127,7 +127,7 @@ import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta
 
 declare namespace workspaceUrl {
   /** a link is built from the activity and the owner */
-  export type Owned = Expect<
+  export type OwnerLink = Expect<
     Invoke<typeof workspaceUrl, [{ activity: "inclass-week-1"; user: "ENCODED" }]>,
     "=",
     "/app/?activity=inclass-week-1&user=ENCODED"
@@ -177,7 +177,7 @@ declare namespace guestSecret {
 }
 
 declare namespace filesNamed {
-  export type Named = Table<
+  export type Kinds = Table<
     typeof filesNamed,
     [
       [["course"], "course"],

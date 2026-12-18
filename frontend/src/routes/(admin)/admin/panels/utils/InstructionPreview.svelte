@@ -25,11 +25,11 @@
   let { activityID, courseID }: Props = $props();
 
   let preview = $state<Preview>();
-  let asking = $state(false);
+  let isAsking = $state(false);
   let failure = $state<string>();
 
   /** Why it failed: the server's own words when it gave some. */
-  const said = (reason: unknown) =>
+  const describeFailure = (reason: unknown) =>
     reason instanceof ApiError && typeof reason.body?.detail === "string"
       ? reason.body.detail
       : reason instanceof Error
@@ -37,23 +37,23 @@
         : String(reason);
 
   /** A counter, so a slow answer for an earlier question never lands over a later one. */
-  let asked = 0;
+  let requestCount = 0;
 
   /** Asks again, for the activity or course given now. */
   export const refresh = async () => {
     const which = activityID ? { activity_id: activityID } : courseID ? { course_id: courseID } : undefined;
     if (!which) return;
-    const mine = ++asked;
-    asking = true;
+    const mine = ++requestCount;
+    isAsking = true;
     try {
       const answer = await request("tutorInstructionsPreview", "body", which);
-      if (mine !== asked) return;
+      if (mine !== requestCount) return;
       preview = answer;
       failure = undefined;
     } catch (reason) {
-      if (mine === asked) failure = said(reason);
+      if (mine === requestCount) failure = describeFailure(reason);
     } finally {
-      if (mine === asked) asking = false;
+      if (mine === requestCount) isAsking = false;
     }
   };
 
@@ -65,14 +65,14 @@
     void refresh();
   });
 
-  const counted = (count: number) => `${count.toLocaleString("en-US")} character${count === 1 ? "" : "s"}`;
+  const formatCharacterCount = (count: number) => `${count.toLocaleString("en-US")} character${count === 1 ? "" : "s"}`;
 </script>
 
 <section class="flex flex-col gap-2" aria-labelledby="instruction-preview-heading" data-region="instruction-preview">
   <div class="flex items-center justify-between gap-2">
     <h3 id="instruction-preview-heading" class="font-semibold">What the tutor is told about teaching</h3>
-    <button type="button" class="btn btn-sm" data-region="instruction-refresh" disabled={asking} onclick={refresh}>
-      {#if asking}<span class="loading loading-spinner loading-xs"></span>{/if}
+    <button type="button" class="btn btn-sm" data-region="instruction-refresh" disabled={isAsking} onclick={refresh}>
+      {#if isAsking}<span class="loading loading-spinner loading-xs"></span>{/if}
       Refresh
     </button>
   </div>
@@ -86,9 +86,9 @@
   {/if}
 
   {#if preview}
-    <div class="flex flex-col gap-2" class:opacity-60={asking}>
+    <div class="flex flex-col gap-2" class:opacity-60={isAsking}>
       <p class="text-sm" data-region="instruction-characters">
-        {counted(preview.characters)} in all, in {preview.parts.length}
+        {formatCharacterCount(preview.characters)} in all, in {preview.parts.length}
         {preview.parts.length === 1 ? "part" : "parts"}.
       </p>
       <ol class="flex flex-col gap-1">
@@ -101,7 +101,7 @@
                 {:else}
                   <code class="break-all">{part.path}</code>
                 {/if}
-                <span class="shrink-0 text-xs opacity-60">{counted(part.text.length)}</span>
+                <span class="shrink-0 text-xs opacity-60">{formatCharacterCount(part.text.length)}</span>
               </summary>
               <pre class="max-h-80 overflow-auto border-t border-base-300 px-3 py-2 text-xs whitespace-pre-wrap">{part.text}</pre>
             </details>
@@ -123,7 +123,7 @@
         </div>
       {/if}
     </div>
-  {:else if asking}
+  {:else if isAsking}
     <span class="loading loading-dots loading-sm"></span>
   {/if}
 </section>

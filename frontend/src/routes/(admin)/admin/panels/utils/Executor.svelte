@@ -30,18 +30,18 @@
 
     const addHistory = getAddHistory();
 
-    let executing = $state(false);
+    let isExecuting = $state(false);
     let error: string | null = $state(null);
 
     const fire = () => {
-        executing = true;
+        isExecuting = true;
         error = null;
         execute(addHistory)
             .then(() => {
-                executing = false;
+                isExecuting = false;
             })
             .catch((e) => {
-                executing = false;
+                isExecuting = false;
                 error = e;
             });
     };
@@ -62,7 +62,7 @@
         {#if error}
             <div class="alert alert-error">{error}</div>
         {/if}
-        {#if executing}
+        {#if isExecuting}
             <span class="loading loading-bars loading-lg w-1/2 h-1/2"></span>
         {/if}
     </div>
