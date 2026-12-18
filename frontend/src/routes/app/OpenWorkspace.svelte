@@ -133,7 +133,7 @@
       at("workspace");
       const opened = await load(target);
       onopened?.(opened);
-      const shows = shown(target, opened);
+      const shows = shown(opened);
       readonly = shows.readonly;
       tutorModel = shows.tutorModel;
       tutorThinking = shows.tutorThinking;

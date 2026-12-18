@@ -52,7 +52,6 @@ list everything.
 | Notebooks | `@jupyterlab/nbformat`, `@lumino/*` | BSD-3-Clause |
 | Math | `katex` | MIT |
 | Markdown | `streamdown-svelte`, `@streamdown-svelte/math`, `ai` | Apache-2.0 |
-| Forms | `@sjsf/form` | MIT and Apache-2.0 |
 | File trees | `@pierre/trees`, `@pierre/theme` | Apache-2.0 |
 | Zip files | `jszip` | MIT or GPL-3.0-or-later (used under MIT) |
 | Interface | `bits-ui`, `shadcn-svelte`, `tailwindcss`, `daisyui` | MIT |

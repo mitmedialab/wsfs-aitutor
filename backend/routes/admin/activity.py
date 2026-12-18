@@ -408,8 +408,9 @@ async def get_workspace_config_schema() -> dict[str, Any]:
     schema = with_models(WorkspaceConfig.model_json_schema(), list(TUTOR.offered))
     schema["title"] = "Workspace settings for the activity"
     schema["description"] = (
-        "Settings for every student's workspace in this activity. The tutor's settings here "
-        "hold over the course's (Course tutor settings)."
+        "Settings for every student's workspace in this activity, as the activity's "
+        "settings.json holds them. The tutor's settings here hold over the course's "
+        "(the course's settings.json)."
     )
     return schema
 

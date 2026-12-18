@@ -55,9 +55,6 @@ export const load = ({ activity, course, user, files }: Target): Promise<Opened>
       ? request("activityDefaultGetOwner", "query", { owner: user, slugOrActivityId: activity! })
       : request("activityDefaultGet", "query", { slugOrActivityId: activity! });
 
-/** The whole workspace: what a layout is when none applies. */
-const WHOLE: Layout = { kind: "full" };
-
 /**
  * What the workspace pane is given, from the answer.
  *
@@ -71,14 +68,16 @@ const WHOLE: Layout = { kind: "full" };
  * WHAT THE TUTOR MAY DO HERE, as the activity's and the course's tutor
  * settings say (`routes/tutor_settings.py`).
  *
- * THE LAYOUT IS FOR WORK. An activity's settings say what a STUDENT is shown
- * of their work (`layout` in `/activity/settings.json`): one file beside the
- * tutor, say, or the tutor alone. The activity's own files, the course's and
- * the tutor's notes are opened to read and change them, so they are shown
- * whole, whatever students are shown.
+ * THE LAYOUT IS FOR WORK, and the server is what says so. An activity's
+ * settings say what a STUDENT is shown of their work (`layout` in
+ * `/activity/settings.json`): one file beside the tutor, say, or the tutor
+ * alone. The activity's own files, the course's and the tutor's notes are
+ * opened to read and change them, so the server answers `full` for those
+ * (`tutor_settings`), and the tutor asked there is not limited either. Drawn
+ * as answered, like the rest: a page that decided it too would be a second
+ * rule to keep in step.
  */
 export const shown = (
-  target: Pick<Target, "files">,
   opened: Pick<Opened, "model" | "thinking" | "tutor_changes" | "layout" | "layout_file"> & {
     readonly?: boolean | null;
   },
@@ -93,7 +92,7 @@ export const shown = (
   tutorModel: opened.model ?? undefined,
   tutorThinking: opened.thinking ?? undefined,
   tutorChanges: opened.tutor_changes ?? undefined,
-  layout: target.files ? WHOLE : { kind: opened.layout ?? "full", file: opened.layout_file },
+  layout: { kind: opened.layout ?? "full", file: opened.layout_file },
 });
 
 /**
@@ -127,7 +126,6 @@ declare namespace shown {
     Invoke<
       typeof shown,
       [
-        target: {},
         opened: {
           model: "a-model";
           thinking: ["low", "high"];
@@ -146,17 +144,16 @@ declare namespace shown {
       layout: { kind: "file_and_chat"; file: "main.py" };
     }
   >;
-  /** an activity's own files are shown whole, whatever students are shown, and read-only when the answer says so */
+  /** an activity's own files, which the server answers `full` for, are shown whole, and read-only when the answer says so */
   export type FilesWhole = Expect<
     Invoke<
       typeof shown,
       [
-        target: { files: "activity" },
         opened: {
           model: "a-model";
           thinking: ["low"];
           tutor_changes: "never";
-          layout: "chat";
+          layout: "full";
           layout_file: null;
           readonly: true;
         },
@@ -168,7 +165,7 @@ declare namespace shown {
       tutorModel: "a-model";
       tutorThinking: ["low"];
       tutorChanges: "never";
-      layout: { kind: "full" };
+      layout: { kind: "full"; file: null };
     }
   >;
 }
