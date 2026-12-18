@@ -9,12 +9,13 @@ import json
 from typing import Any
 from uuid import UUID
 
-from fastapi import status
+import pytest
+from fastapi import HTTPException, status
 from sqlmodel import col, select
 
 from conftest import TestClient, TestSession
 from database.models.course import Course
-from database.models.course_activity import ActivitySlug, CourseActivity
+from database.models.course_activity import ONE_NAME_PER_COURSE, ActivitySlug, CourseActivity
 from database.models.file_system import GivenStarterFile, StarterFile, StarterFileMetaData, StarterFilePlacement
 from database.sqlmodel_utils.management import create_tables_for_models
 from routes import filesystems, settings_files
@@ -171,6 +172,40 @@ async def test_a_version_with_a_problem_changes_nothing_and_says_where(
     state = await _state(workspace)
     assert state.in_effect == state.current and state.problems == []
     assert (await _row(test_session, activity_id)).peer_to_peer is True
+
+
+async def test_a_name_taken_between_the_check_and_the_write_is_the_same_problem(
+    test_client: TestClient, test_session: TestSession, monkeypatch: pytest.MonkeyPatch
+):
+    """Another write takes the name after this version's check looked: the
+    database refuses the write, and the version is refused with the problem
+    the check gives -- in the editor, and from a route that writes the file
+    (a 422, not a 500)."""
+    course, _, staff, header = await _course(test_session)
+    await _made(test_client, header, course, "Recursion")
+    activity_id = decode_uuid((await _made(test_client, header, course, "Loops"))["id"])
+    workspace = await _files_of(test_session, activity_id)
+    in_effect = (await _state(workspace)).in_effect
+
+    async def a_moment_too_soon(*_: object) -> None:
+        return None
+
+    monkeypatch.setattr(settings_files, "_namesake", a_moment_too_soon)
+    await _changed(workspace, staff, name="Recursion", peer_to_peer=True)
+
+    state = await _state(workspace)
+    taken = settings_files.TAKEN[ONE_NAME_PER_COURSE]
+    assert state.in_effect == in_effect
+    assert [(problem.where, problem.what, problem.blocks) for problem in state.problems] == [
+        ("/name", "Another activity in this course has this name.", True)
+    ] == [(taken.where, taken.what, taken.blocks)]
+    row = await _row(test_session, activity_id)
+    assert (row.name, row.peer_to_peer) == ("Loops", False)
+
+    with pytest.raises(HTTPException) as refused:
+        await settings_files.edit("activity", activity_id, staff, lambda data: data.update(name="Recursion"))
+    assert refused.value.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert [problem["where"] for problem in refused.value.detail] == ["/name"]
 
 
 async def test_what_the_file_cant_be_is_said_at_its_place(test_client: TestClient, test_session: TestSession):

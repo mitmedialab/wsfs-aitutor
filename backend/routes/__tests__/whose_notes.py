@@ -1,8 +1,8 @@
 """Whose work, and whose notes beside it (`filesystems.work_of`, `filesystems.learner`).
 
-- a person's work in an activity is the same one every time, for every
-  route that finds it, even where there are several;
-- two first opens at once make one workspace, and one subscription to it;
+- a person's work in an activity is the one every route finds;
+- two first opens at once make one workspace, and one subscription to it,
+  and answer it to both, even when the lock is passed by;
 - whose tutor's notes go with a person's work: the owner's when course staff
   look at it, each person's own otherwise;
 - the files route opens those same notes: staff naming a student get the
@@ -16,6 +16,7 @@ in `llms/tutor/__tests__/folders.py`. Every name here is made up.
 import asyncio
 from uuid import uuid4
 
+import pytest
 from fastapi import status
 from sqlmodel import col, select
 
@@ -27,6 +28,7 @@ from database.sqlmodel_utils.management import create_tables_for_models
 from routes import filesystems
 from routes.__tests__.filesystems import a_course, someone, tables, work_of
 from routes.__tests__.roles import course_with_events
+from routes.workspace import endpoints
 from utils.base58 import decode_uuid, encode_uuid
 
 
@@ -35,12 +37,12 @@ async def _tables(session: TestSession):
     await create_tables_for_models(session, StarterFile, StarterFileMetaData, StarterFilePlacement)
 
 
-async def test_a_persons_work_is_the_same_one_every_time(test_session: TestSession, test_client: TestClient):
+async def test_a_persons_work_is_the_one_every_route_finds(test_session: TestSession, test_client: TestClient):
     await _tables(test_session)
     course, event, _ = await a_course(test_session)
     student, students = await someone(test_session, (course, "student"))
     _, instructors = await someone(test_session, (course, "instructor"))
-    works = sorted([(await work_of(test_session, student, event)).id for _ in range(3)])
+    works = [(await work_of(test_session, student, event)).id]
     activity = encode_uuid(event.id)
 
     assert await filesystems.work_of(test_session, student.id, event.id) == works[0]
@@ -52,8 +54,7 @@ async def test_a_persons_work_is_the_same_one_every_time(test_session: TestSessi
     assert default.status_code == status.HTTP_200_OK, default.text
     assert (default.json()["raw_workspace_id"], default.json()["new"]) == (str(works[0]), False)
 
-    # Staff are shown the same one once it is shared: not a 500 for there
-    # being three, and not another of them.
+    # Staff are shown the same one once it is shared.
     share_response = await test_client.post(
         "/workspace/share", headers=students, json={"workspace_id": encode_uuid(works[0])}
     )
@@ -81,7 +82,19 @@ async def test_a_persons_work_is_the_same_one_every_time(test_session: TestSessi
     assert work_id == works[0]
 
 
-async def test_two_first_opens_at_once_make_one_workspace(test_session: TestSession, test_client: TestClient):
+@pytest.mark.parametrize("locked", [True, False], ids=["under the lock", "with the lock passed by"])
+async def test_two_first_opens_at_once_make_one_workspace(
+    locked: bool, test_session: TestSession, test_client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    """The lock keeps the second open from trying to make one at all;
+    without it, the database's rule does, and the second answers the
+    first's rather than a 500."""
+    if not locked:
+
+        async def passed_by(*_: object) -> None:
+            pass
+
+        monkeypatch.setattr(endpoints, "one_at_a_time", passed_by)
     await _tables(test_session)
     course, event, _ = await a_course(test_session)
     student, students = await someone(test_session, (course, "student"))

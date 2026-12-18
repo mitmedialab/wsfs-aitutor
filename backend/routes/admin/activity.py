@@ -26,6 +26,7 @@ from database.models.course import Course, with_models
 from database.models.course_enrollment import COURSE_ROLES
 from database.models.user import User
 from database.models.course_activity import (
+    ONE_NAME_PER_COURSE,
     CourseActivity,
     ActivityRoleAccessBlock,
     ActivityUserAccessBlock,
@@ -33,7 +34,7 @@ from database.models.course_activity import (
     ActivitySlug,
 )
 from database.models.relationships import ActivityAssociation
-from database.sqlmodel_utils.locks import one_at_a_time
+from database.sqlmodel_utils.locks import one_at_a_time, violated
 from routes.admin.auth import admin_prefix
 from routes.activity import (
     ActivityEntry,
@@ -56,7 +57,9 @@ from wsfs.main import clone, place
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import select, col
+from sqlmodel.ext.asyncio.session import AsyncSession
 from slugify import slugify
 
 
@@ -79,6 +82,39 @@ def release_from(release_local: str | None, time_zone: str) -> tuple[datetime, s
         return wall_clock_to_instant(release_local, zone), zone
     except ValueError as reason:
         raise HTTPException(status_code=422, detail=str(reason))
+
+
+async def namesake(db: AsyncSession, course_id: UUID, name: str) -> CourseActivity | None:
+    """The course's activity of this name, if it has one. Names compare
+    exactly as written, as the database's rule does (`ONE_NAME_PER_COURSE`)."""
+    return (
+        await CourseActivity.Get(
+            db,
+            lambda cls: cls.course_id == course_id,
+            lambda cls: cls.name == name,
+        )
+    ).one_or_none()
+
+
+async def made(db: AsyncSession, activity: CourseActivity) -> bool:
+    """Insert and commit `activity`; False, with nothing made, if another
+    activity in its course took its name first.
+
+    The caller has looked for a namesake under the name's lock, so this is
+    the rare race with a write that takes no such lock: a settings file
+    renaming another activity, say. The database refuses the second
+    (`ONE_NAME_PER_COURSE`), and the caller answers as if its own look had
+    found the first."""
+    db.add(activity)
+    try:
+        await db.commit()
+    except IntegrityError as error:
+        await db.rollback()
+        if violated(error) != ONE_NAME_PER_COURSE:
+            raise
+        return False
+    await db.refresh(activity)
+    return True
 
 
 class CreateActivity:
@@ -169,49 +205,47 @@ async def create_activity(
 ) -> CreateActivity.Response:
     """A new activity in a course, released when `release_local` says, with
     a slug made from its name (see `assign_slug`). 422 for a release that
-    can't be read (see the top of this module)."""
+    can't be read (see the top of this module). A name the course has
+    already is answered as `error_on_duplicate` says, even when another
+    write took it a moment before (`made`)."""
     course_id = decode_uuid(request.course_id)
     await roles.require_course(db, user_id, course_id)
     released_at, time_zone = release_from(request.release_local, request.time_zone)
     # Two of the same name at once would both find none: one at a time, until
     # the activity is committed.
     await one_at_a_time(db, "activity-name", course_id, request.name)
-    existing = (
-        await CourseActivity.Get(
-            db,
-            lambda cls: cls.course_id == course_id,
-            lambda cls: cls.name == request.name,
+    existing = await namesake(db, course_id, request.name)
+
+    if existing is None:
+        activity = CourseActivity(
+            course_id=course_id,
+            name=request.name,
+            chat_endpoint=request.chat_endpoint,
+            released_at=released_at,
+            time_zone=time_zone,
         )
-    ).one_or_none()
-
-    if existing:
-        if not request.error_on_duplicate:
-            maybe_slug = (
-                await db.exec(
-                    select(ActivitySlug.slug).where(
-                        ActivitySlug.activity_id == existing.id
-                    )
-                )
-            ).one_or_none()
+        if await made(db, activity):
+            slug = await assign_slug(db, activity)
+            await settings_files.ensure("activity", activity.id, user_id)
             return CreateActivity.Response(
-                id=encode_uuid(existing.id), slug=maybe_slug, **release_of(existing)
+                id=encode_uuid(activity.id), slug=slug, **release_of(activity)
             )
-        raise HTTPException(status_code=409, detail="Activity already exists")
+        existing = await namesake(db, course_id, request.name)
 
-    activity = await CourseActivity(
-        course_id=course_id,
-        name=request.name,
-        chat_endpoint=request.chat_endpoint,
-        released_at=released_at,
-        time_zone=time_zone,
-    ).create(db)
+    if existing is not None and not request.error_on_duplicate:
+        maybe_slug = (
+            await db.exec(
+                select(ActivitySlug.slug).where(ActivitySlug.activity_id == existing.id)
+            )
+        ).one_or_none()
+        return CreateActivity.Response(
+            id=encode_uuid(existing.id), slug=maybe_slug, **release_of(existing)
+        )
+    raise HTTPException(status_code=409, detail="Activity already exists")
 
-    slug = await assign_slug(db, activity)
-    await settings_files.ensure("activity", activity.id, user_id)
 
-    return CreateActivity.Response(
-        id=encode_uuid(activity.id), slug=slug, **release_of(activity)
-    )
+NAME_TAKEN = "That course already has an activity of that name"
+"""The 409 for copying an activity under a name the course has."""
 
 
 class CloneActivity:
@@ -281,17 +315,8 @@ async def clone_activity(
         raise HTTPException(status_code=404, detail="Course not found")
 
     await one_at_a_time(db, "activity-name", course_id, name)
-    namesake = (
-        await CourseActivity.Get(
-            db,
-            lambda cls: cls.course_id == course_id,
-            lambda cls: cls.name == name,
-        )
-    ).one_or_none()
-    if namesake is not None:
-        raise HTTPException(
-            status_code=409, detail="That course already has an activity of that name"
-        )
+    if await namesake(db, course_id, name) is not None:
+        raise HTTPException(status_code=409, detail=NAME_TAKEN)
 
     config = (
         None
@@ -299,7 +324,7 @@ async def clone_activity(
         else WorkspaceConfig(**source.workspace_config.model_dump())
     )
 
-    copy = await CourseActivity(
+    copy = CourseActivity(
         course_id=course_id,
         name=name,
         chat_endpoint=source.chat_endpoint,
@@ -307,7 +332,9 @@ async def clone_activity(
         workspace_config=config,
         released_at=released_at,
         time_zone=time_zone,
-    ).create(db)
+    )
+    if not await made(db, copy):
+        raise HTTPException(status_code=409, detail=NAME_TAKEN)
 
     slug = await assign_slug(db, copy)
     copy_files = await filesystems.made(db, "activity", activity_id=copy.id)

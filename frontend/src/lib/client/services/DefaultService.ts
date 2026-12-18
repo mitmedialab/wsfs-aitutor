@@ -73,8 +73,6 @@ import type { routes__admin__user__EnrollUser__Request } from '../models/routes_
 import type { routes__admin__user__EnrollUser__Response } from '../models/routes__admin__user__EnrollUser__Response';
 import type { routes__auth__AccessToken__Response } from '../models/routes__auth__AccessToken__Response';
 import type { routes__user__UserInfo__Response } from '../models/routes__user__UserInfo__Response';
-import type { routes__workspace__endpoints__CreateWorkspace__Request } from '../models/routes__workspace__endpoints__CreateWorkspace__Request';
-import type { routes__workspace__endpoints__CreateWorkspace__Response } from '../models/routes__workspace__endpoints__CreateWorkspace__Response';
 import type { routes__workspace__endpoints__DefaultWorkspaceForActivity__Response } from '../models/routes__workspace__endpoints__DefaultWorkspaceForActivity__Response';
 import type { routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response } from '../models/routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response';
 import type { routes__workspace__endpoints__GetWorkspace__Response } from '../models/routes__workspace__endpoints__GetWorkspace__Response';
@@ -594,7 +592,9 @@ export class DefaultService {
      * Create Activity
      * A new activity in a course, released when `release_local` says, with
      * a slug made from its name (see `assign_slug`). 422 for a release that
-     * can't be read (see the top of this module).
+     * can't be read (see the top of this module). A name the course has
+     * already is answered as `error_on_duplicate` says, even when another
+     * write took it a moment before (`made`).
      * @returns routes__admin__activity__CreateActivity__Response Successful Response
      * @throws ApiError
      */
@@ -1647,37 +1647,6 @@ export class DefaultService {
                 'workspace_id': workspaceId,
                 'autoconnect': autoconnect,
             },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Create Workspace
-     * A new workspace for the caller in an activity, and their subscription to it.
-     *
-     * 403 unless they may open the activity (`roles.require_may_open`: enrolled,
-     * not blocked, and for a student, once its date has passed). Nothing stops
-     * a second workspace in the same activity; `/workspace/default` opens the
-     * one `filesystems.work_of` finds, the same one every time.
-     * @returns routes__workspace__endpoints__CreateWorkspace__Response Successful Response
-     * @throws ApiError
-     */
-    public static workspaceCreate({
-        requestBody,
-        autoconnect,
-    }: {
-        requestBody: routes__workspace__endpoints__CreateWorkspace__Request,
-        autoconnect?: any,
-    }): CancelablePromise<routes__workspace__endpoints__CreateWorkspace__Response> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/workspace/create',
-            query: {
-                'autoconnect': autoconnect,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

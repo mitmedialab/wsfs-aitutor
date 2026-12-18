@@ -147,7 +147,11 @@ async def populate_for_development():
                 course_id=course.id,
                 chat_endpoint="",
                 peer_to_peer=True,
-            ).get_or_create(session, lambda cls: cls.name == event.name)
+            ).get_or_create(
+                session,
+                lambda cls: cls.course_id == course.id,
+                lambda cls: cls.name == event.name,
+            )
             for event in data.activities
         ]
 
@@ -156,6 +160,8 @@ async def populate_for_development():
                 activity_id=event.id, slug=activity.slug
             ).get_or_create(session, lambda cls: cls.slug == activity.slug)
 
+        # A person's work in an activity, which they have one of at most:
+        # found by whose and where, whatever it was named when made.
         workspaces = [
             await Workspace(
                 shared=False,
@@ -164,9 +170,9 @@ async def populate_for_development():
                 name="My workspace",
             ).get_or_create(
                 session,
+                lambda cls: cls.kind == "work",
                 lambda cls: cls.activity_id == event.id,
                 lambda cls: cls.user_id == users[i % len(users)].id,
-                lambda cls: cls.name == "My workspace",
             )
             for i, event in enumerate(activities)
         ]

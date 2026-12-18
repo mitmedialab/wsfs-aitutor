@@ -653,7 +653,9 @@ caught it; it fails without the fix often but not always.
   `/workspace/create` will make a second, and `e2e/clients/setup.py` does: each
   person's own workspace plus the shared one in the same activity. Checked by asking
   for the first `setup.py` user's link. The route is the source's, unchanged.
-  `usage.mjs` uses its own users, so it isn't affected.
+  `usage.mjs` uses its own users, so it isn't affected. Since then a person has one
+  work per activity, which the database holds them to, `/workspace/create` is gone,
+  and `setup.py`'s shared workspace is one more user's.
 - **Running Python writes an empty `__init__.py`** into the workspace, and the file
   tree shows it. The kernel's `add_to_sys_path` does this, and it is the same in the
   source.

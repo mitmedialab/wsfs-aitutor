@@ -9,12 +9,14 @@ from utils.time import now
 
 import pydantic
 from pydantic import BaseModel
+from sqlalchemy import UniqueConstraint
+from sqlalchemy.schema import SchemaItem
 from sqlmodel import Field, SQLModel, TIMESTAMP, and_, select, Column
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from abc import ABC as IsAbstractClass
 from datetime import datetime
-from typing import Annotated, Literal, Optional
+from typing import ClassVar, Literal, Optional
 
 
 class WorkspaceConfig(BaseModel):
@@ -78,6 +80,12 @@ class WorkspaceConfig(BaseModel):
     """The one file `file_and_chat` shows: a starter file's path."""
 
 
+ONE_NAME_PER_COURSE = "course_activities_course_id_name_key"
+"""The unique constraint on an activity's course and name. A write that
+breaks it lost a race to another that took the name first, and is answered
+as the check before it would have been (`database.sqlmodel_utils.locks.violated`)."""
+
+
 class CourseActivity(
     WithCourseReference,
     WithTime,
@@ -89,7 +97,13 @@ class CourseActivity(
     gets a workspace in. Students may open it from `released_at` on
     (`is_released`); staff may open it at any time (`routes.roles`). Its
     `timestamp` is only when it was made. Its name is unique within its
-    course only by the admin routes' choice; the database doesn't insist."""
+    course, exactly as written (`ONE_NAME_PER_COURSE`): the admin routes
+    and its settings file check first, and the database holds every row to
+    it."""
+
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
+        UniqueConstraint("course_id", "name", name=ONE_NAME_PER_COURSE),
+    )
 
     name: str = Field(nullable=False, description="The name of the activity.")
 

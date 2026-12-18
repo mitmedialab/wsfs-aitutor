@@ -103,8 +103,6 @@ export type { routes__admin__user__EnrollUser__Request } from './models/routes__
 export type { routes__admin__user__EnrollUser__Response } from './models/routes__admin__user__EnrollUser__Response';
 export type { routes__auth__AccessToken__Response } from './models/routes__auth__AccessToken__Response';
 export type { routes__user__UserInfo__Response } from './models/routes__user__UserInfo__Response';
-export type { routes__workspace__endpoints__CreateWorkspace__Request } from './models/routes__workspace__endpoints__CreateWorkspace__Request';
-export type { routes__workspace__endpoints__CreateWorkspace__Response } from './models/routes__workspace__endpoints__CreateWorkspace__Response';
 export type { routes__workspace__endpoints__DefaultWorkspaceForActivity__Response } from './models/routes__workspace__endpoints__DefaultWorkspaceForActivity__Response';
 export type { routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response } from './models/routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response';
 export type { routes__workspace__endpoints__GetWorkspace__Response } from './models/routes__workspace__endpoints__GetWorkspace__Response';

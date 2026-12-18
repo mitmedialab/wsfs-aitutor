@@ -721,7 +721,6 @@ async def test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to(
     )
     assert write_response.status_code == status.HTTP_200_OK, write_response.text
     course_files = await filesystems.made(test_session, "course", course_id=sitting.course.id)
-    activity = encode_uuid(sitting.event.id)
 
     async def ask(method: str, path: str, **options) -> int:
         return (await browser.request(method, path, headers=guest, **options)).status_code
@@ -759,9 +758,6 @@ async def test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to(
     refused = {
         ("GET", "/workspace/default"): await ask(
             "GET", "/workspace/default", params={"slug_or_activity_id": sitting.slug}
-        ),
-        ("POST", "/workspace/create"): await ask(
-            "POST", "/workspace/create", json={"activity_id": activity, "name": "mine"}
         ),
         ("POST", "/workspace/share"): await ask("POST", "/workspace/share", json={"workspace_id": invited}),
         ("POST", "/workspace/set-readonly"): await ask(

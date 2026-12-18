@@ -16,12 +16,14 @@ from database.models.workspace import Workspace
 from database.models.relationships import ActivityAssociation
 from database.sqlmodel_utils.management import create_tables_for_models
 from routes import filesystems
+from routes.admin import activity as admin_activity
 from routes.admin.activity import CloneActivity
 from utils.base58 import encode_uuid, decode_uuid
 from wsfs import models as wsfs
 from wsfs import place as placing
 from wsfs.backend import get_backend
 
+import pytest
 from sqlmodel import select
 
 from datetime import datetime, timezone
@@ -239,6 +241,38 @@ async def test_clone_refuses_what_it_cannot_do(
     assert await status(name=source.name) == 409
     assert await status(name="   ") == 422
 
+    count = (
+        await test_session.exec(
+            select(CourseActivity).where(CourseActivity.course_id == test_course.id)
+        )
+    ).all()
+    assert len(count) == 2  # the source and its supporting event, nothing more
+
+
+async def test_a_copy_that_loses_its_name_a_moment_before_is_refused_as_its_look_would(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_admin_header: TestAdminHeader,
+    test_course: TestCourse,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Another write takes the copy's name between the look and the insert:
+    the database refuses the insert, and the answer is the look's 409, with
+    nothing made -- not a 500."""
+    await tables(test_session)
+    source = await source_event(test_session, test_course)
+    taken = source.name
+
+    async def a_moment_too_soon(*_):
+        return None
+
+    monkeypatch.setattr(admin_activity, "namesake", a_moment_too_soon)
+    refused = await clone(
+        test_client,
+        test_admin_header,
+        CloneActivity.Request(activity_id=encode_uuid(source.id), name=taken),
+    )
+    assert (refused.status_code, refused.json()["detail"]) == (409, admin_activity.NAME_TAKEN)
     count = (
         await test_session.exec(
             select(CourseActivity).where(CourseActivity.course_id == test_course.id)

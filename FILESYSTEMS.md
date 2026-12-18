@@ -20,7 +20,7 @@ course ─────────────── course files          (staf
 
 | `kind` | belongs to (its scope) | one per | made |
 | --- | --- | --- | --- |
-| `work` | `activity_id`, `user_id` | in practice: `/workspace/default` makes one, one open at a time, and every route finds it by `filesystems.work_of`; `/workspace/create` can make another | on the person's first open |
+| `work` | `activity_id`, `user_id` | activity and person: `/workspace/default` makes it, one open at a time, and every route finds it by `filesystems.work_of` | on the person's first open |
 | `course` | `course_id` | course | when somebody first opens it |
 | `activity` | `activity_id` | activity | when somebody first opens it |
 | `tutor` | `for_workspace_id` (the work), `user_id` (the learner: see below) | work and person | on the tutor's first write, or when opened |
@@ -29,10 +29,15 @@ course ─────────────── course files          (staf
 The database holds each kind to its scope. A check constraint
 (`workspaces_scope_check`) lets each kind set its own scope columns and no
 others. Partial unique indexes (`ix_workspaces_one_<kind>`) allow one per
-scope. `routes/filesystems.made` inserts with `ON CONFLICT DO NOTHING` and
-reads the row back, so two requests that make the same one at once get the
-same workspace. The model is `backend/database/models/workspace.py` and the
-migration is `backend/alembic/versions/workspace_kinds.py`.
+scope, a person's work in an activity included. `routes/filesystems.made`
+inserts with `ON CONFLICT DO NOTHING` and reads the row back, so two
+requests that make the same one at once get the same workspace. A person's
+first open makes their work under a lock, so a second open at the same
+moment waits and finds it; were anything to pass the lock by, the insert
+does nothing on the index, and both get the one there is. The model is
+`backend/database/models/workspace.py`, and the migrations are
+`backend/alembic/versions/workspace_kinds.py` and, for `work`,
+`one_work_and_activity_name.py`.
 
 Every existing workspace is `work`. Its scope columns kept their names, so
 nothing that reads a person's work changed. Routes that only make sense for
@@ -254,7 +259,12 @@ and the editor draws them as a form from their schema.
   schema: a name another activity in the course has, a link name any
   activity has, a model the server doesn't offer, a release that isn't a
   time. Any of them, and nothing of that version takes effect. The
-  database's unique index on slugs is the last word.
+  database has the last word on names and slugs: its unique constraints
+  hold an activity's name to its course, compared exactly as written, a
+  slug to the platform, and a course's name to the platform. A version
+  whose check passed, but whose name or slug another write took a moment
+  later, is refused by the database, with the same problem the check gives
+  (`settings_files.TAKEN`).
 - **Paths** in the settings name files in `/course/` or `/activity/`. A
   path to a file that isn't there yet is a note, and skipped until it is
   there; the rest of the version takes effect.

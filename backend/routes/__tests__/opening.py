@@ -2,10 +2,9 @@
 
 `/activity/all` lists the activities of a person's courses, minus those
 blocked for them, and marks those a student must wait for (released later:
-see `routes/__tests__/release.py`). Opening one by
-link -- `/workspace/default` and `/workspace/create` -- follows the same rule
-(`routes.roles.require_may_open`), so a link can't reach what the list hides
-or what isn't open yet.
+see `routes/__tests__/release.py`). Opening one by link (`/workspace/default`)
+follows the same rule (`routes.roles.require_may_open`), so a link can't
+reach what the list hides or what isn't open yet.
 """
 
 import pytest
@@ -31,12 +30,6 @@ async def tables(session: TestSession):
 async def _open(test_client: TestClient, header, event):
     return await test_client.get(
         "/workspace/default", params={"slug_or_activity_id": encode_uuid(event.id)}, headers=header
-    )
-
-
-async def _create(test_client: TestClient, header, event):
-    return await test_client.post(
-        "/workspace/create", json={"activity_id": encode_uuid(event.id), "name": "default"}, headers=header
     )
 
 
@@ -75,12 +68,12 @@ async def test_a_link_opens_exactly_what_the_list_offers(case: str, test_client:
     if is_listed:
         assert entries[key].available is opens
 
-    for answer in (await _create(test_client, header, event), await _open(test_client, header, event)):
-        if opens:
-            assert answer.status_code == status.HTTP_200_OK, answer.text
-        else:
-            assert answer.status_code == status.HTTP_403_FORBIDDEN
-            assert refusal in answer.json()["detail"]
+    answer = await _open(test_client, header, event)
+    if opens:
+        assert answer.status_code == status.HTTP_200_OK, answer.text
+    else:
+        assert answer.status_code == status.HTTP_403_FORBIDDEN
+        assert refusal in answer.json()["detail"]
 
 
 async def test_a_block_holds_for_a_workspace_made_before_it(test_client: TestClient, test_session: TestSession):
