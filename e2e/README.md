@@ -418,11 +418,13 @@ node e2e/browser/tutor-config.mjs
 `browser/layouts.mjs` is an activity's layout: what a student sees of their
 work. It makes a new activity with two starter files and sets its layout
 through the admin route, which writes it into the activity's
-`settings.json`. A new student then sees everything under `full`; `main.py`
-open beside the tutor and no explorer under `file_and_chat`; and the tutor
-alone, the width of the page, under `chat`. The student makes a guest link,
-and a browser with no account opens it: the guest has no tutor panel at all,
-and the files reach the page's right edge where it would have been, with
+`settings.json`. A new student then sees everything under `full`, with the
+empty chat saying the defaults ("Ask the tutor"); `main.py` open beside the
+tutor and no explorer under `file_and_chat`; and the tutor alone, the width
+of the page, under `chat`, saying the words the activity's settings set
+(`tutor.chat_title` and the rest). The student makes a guest link, and a
+browser with no account opens it: the guest has no tutor panel at all, and
+the files reach the page's right edge where it would have been, with
 `main.py` alone under `file_and_chat` and the explorer and files under
 `chat`. Staff opening the activity's own files see all of them whatever its
 layout, because a layout shapes only a student's work. A layout naming a

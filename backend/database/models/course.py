@@ -33,15 +33,35 @@ def _choice(value: str | bool | None, title: str) -> dict:
     return {"type": kind, "enum": [value], "title": title}
 
 
+def _text(title: str, description: str) -> dict:
+    """A line of text a form may leave unset: drawn as a text field, opted in
+    and out (see `frontend/suede.schemer/README.md`)."""
+    return {
+        "title": title,
+        "description": description,
+        "anyOf": [{"type": "string"}, {"type": "null"}],
+        "default": None,
+    }
+
+
+# What the chat says when nobody has set it (`TutorConfig.chat_title`,
+# `chat_description` and `chat_placeholder`): the empty chat's title and the
+# line under it, and the empty question box's hint. Words that hold in every
+# layout, the tutor alone with no file on screen included.
+CHAT_TITLE = "Ask the tutor"
+CHAT_DESCRIPTION = "It can read your files in this activity."
+CHAT_PLACEHOLDER = "Ask a question…"
+
+
 class TutorConfig(BaseModel):
-    """How the tutor behaves, set for a course and for each activity. An
-    activity's setting holds over its course's, and a course's over the
-    default; a setting left unset (None, or no levels) is not set there.
-    Resolved for a workspace by `routes/tutor_settings.py`.
+    """How the tutor behaves, and what its chat says, set for a course and
+    for each activity. An activity's setting holds over its course's, and a
+    course's over the default; a setting left unset (None, or no levels) is
+    not set there. Resolved for a workspace by `routes/tutor_settings.py`.
 
     How the tutor TEACHES is not here: that is prose, in the course's and the
     activity's `TUTOR.md` files (`llms/tutor/briefing.py`). These are the
-    switches.
+    switches, and the few words the chat shows a student before they ask.
 
     Each field's JSON schema is written out (`WithJsonSchema`) so the admin
     form draws a choice for it, "not set" included, rather than a nullable
@@ -167,6 +187,41 @@ class TutorConfig(BaseModel):
     """The paths of the files the tutor is taught by, in order (`briefing.
     instructions`); None is not set. Checked when a settings file is saved
     (`routes/settings_files.py`)."""
+
+    chat_title: Annotated[
+        Optional[str],
+        WithJsonSchema(
+            _text(
+                "Empty chat's title",
+                f'What the chat says before the first question is asked. "{CHAT_TITLE}" by default.',
+            )
+        ),
+    ] = None
+    """The empty chat's title; None is not set (`CHAT_TITLE`)."""
+
+    chat_description: Annotated[
+        Optional[str],
+        WithJsonSchema(
+            _text(
+                "Empty chat's description",
+                f'The line under that title. "{CHAT_DESCRIPTION}" by default.',
+            )
+        ),
+    ] = None
+    """The line under the empty chat's title; None is not set
+    (`CHAT_DESCRIPTION`)."""
+
+    chat_placeholder: Annotated[
+        Optional[str],
+        WithJsonSchema(
+            _text(
+                "Question box's hint",
+                f'What the box a question is typed in says while it is empty. "{CHAT_PLACEHOLDER}" by default.',
+            )
+        ),
+    ] = None
+    """What the empty question box says; None is not set
+    (`CHAT_PLACEHOLDER`)."""
 
     @field_validator("thinking")
     @classmethod

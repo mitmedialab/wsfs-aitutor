@@ -19,6 +19,7 @@ import {
 import type { WorkspaceAddOn } from "$lib/addons";
 import type { Layout } from "$lib/workspace/Workspace.svelte";
 import type { Changes } from "$lib/tutor/consent.svelte";
+import type { ChatText } from "$lib/tutor/Assistant.svelte";
 import type { Files } from "./sharing";
 
 /** What a page opens. */
@@ -74,6 +75,10 @@ export const load = ({ activity, course, user, files }: Target): Promise<Opened>
  * the person seems to be: the server is the one that answers questions, and
  * the one that says whom it answers.
  *
+ * WHAT THE CHAT SAYS before the first question: the settings' words
+ * (`chat_title` and the rest under `tutor` in `settings.json`), resolved by
+ * the server.
+ *
  * THE LAYOUT IS FOR WORK, and the server is what says so. An activity's
  * settings say what a STUDENT is shown of their work (`layout` in
  * `/activity/settings.json`): one file beside the tutor, say, or the tutor
@@ -86,7 +91,18 @@ export const load = ({ activity, course, user, files }: Target): Promise<Opened>
  * second rule to keep in step.
  */
 export const shown = (
-  opened: Pick<Opened, "tutor" | "model" | "thinking" | "tutor_changes" | "layout" | "layout_file"> & {
+  opened: Pick<
+    Opened,
+    | "tutor"
+    | "model"
+    | "thinking"
+    | "tutor_changes"
+    | "chat_title"
+    | "chat_description"
+    | "chat_placeholder"
+    | "layout"
+    | "layout_file"
+  > & {
     readonly?: boolean | null;
   },
 ): {
@@ -95,6 +111,7 @@ export const shown = (
   tutorModel: string | undefined;
   tutorThinking: string[] | undefined;
   tutorChanges: Changes | undefined;
+  chat: ChatText;
   layout: Layout;
 } => ({
   readonly: opened.readonly ?? false,
@@ -102,6 +119,7 @@ export const shown = (
   tutorModel: opened.model ?? undefined,
   tutorThinking: opened.thinking ?? undefined,
   tutorChanges: opened.tutor_changes ?? undefined,
+  chat: { title: opened.chat_title, description: opened.chat_description, placeholder: opened.chat_placeholder },
   layout: { kind: opened.layout ?? "full", file: opened.layout_file },
 });
 
@@ -131,7 +149,7 @@ export const said = (reason: unknown): string =>
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 
 declare namespace shown {
-  /** a person's work is shown as the activity's settings say: here, one file beside the tutor */
+  /** a person's work is shown as the activity's settings say: here, one file beside the tutor, which says what the settings say */
   export type WorkInItsLayout = Expect<
     Invoke<
       typeof shown,
@@ -141,6 +159,9 @@ declare namespace shown {
           model: "a-model";
           thinking: ["low", "high"];
           tutor_changes: "offer";
+          chat_title: "Ask Ada";
+          chat_description: "She reads main.py.";
+          chat_placeholder: "Type here";
           layout: "file_and_chat";
           layout_file: "main.py";
         },
@@ -153,6 +174,7 @@ declare namespace shown {
       tutorModel: "a-model";
       tutorThinking: ["low", "high"];
       tutorChanges: "offer";
+      chat: { title: "Ask Ada"; description: "She reads main.py."; placeholder: "Type here" };
       layout: { kind: "file_and_chat"; file: "main.py" };
     }
   >;
@@ -166,6 +188,9 @@ declare namespace shown {
           model: "a-model";
           thinking: ["low"];
           tutor_changes: "never";
+          chat_title: "Ask the tutor";
+          chat_description: "It can read your files in this activity.";
+          chat_placeholder: "Ask a question…";
           layout: "full";
           layout_file: null;
           readonly: true;
@@ -179,6 +204,11 @@ declare namespace shown {
       tutorModel: "a-model";
       tutorThinking: ["low"];
       tutorChanges: "never";
+      chat: {
+        title: "Ask the tutor";
+        description: "It can read your files in this activity.";
+        placeholder: "Ask a question…";
+      };
       layout: { kind: "full"; file: null };
     }
   >;
@@ -192,6 +222,9 @@ declare namespace shown {
           model: "a-model";
           thinking: [];
           tutor_changes: "offer_or_apply";
+          chat_title: "Ask the tutor";
+          chat_description: "It can read your files in this activity.";
+          chat_placeholder: "Ask a question…";
           layout: "file";
           layout_file: "main.py";
         },
@@ -204,6 +237,11 @@ declare namespace shown {
       tutorModel: "a-model";
       tutorThinking: [];
       tutorChanges: "offer_or_apply";
+      chat: {
+        title: "Ask the tutor";
+        description: "It can read your files in this activity.";
+        placeholder: "Ask a question…";
+      };
       layout: { kind: "file"; file: "main.py" };
     }
   >;

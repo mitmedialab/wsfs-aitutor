@@ -323,13 +323,17 @@ workspace's load says so (`tutor: false`), and their page has no chat. A
 question they send anyway is refused, with no model asked.
 
 **Tutor settings** (`TutorConfig`, `routes/tutor_settings.py`). The switches
-for how the tutor behaves, set for a course and for an activity, the
-activity's over the course's over the default:
+for how the tutor behaves, and the words its chat shows, set for a course
+and for an activity, the activity's over the course's over the default,
+one setting at a time:
 - **changes**: `never`, `offer` (always a card), or `offer_or_apply` (the
   default: a card, or made at once if the student allows);
 - **notes**: whether it keeps `/tutor` and `/memory`;
 - **runs code**: whether it may run Python of its own;
-- **model** and **thinking levels**. Only staff may name another model.
+- **model** and **thinking levels**. Only staff may name another model;
+- **the chat's words**: the empty chat's title and the line under it, and
+  the question box's hint (`chat_title`, `chat_description`,
+  `chat_placeholder`).
 
 **Conversation.** One person's questions and the tutor's answers in one
 workspace, kept on the server. Each question carries:

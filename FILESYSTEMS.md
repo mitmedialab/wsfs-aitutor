@@ -245,7 +245,12 @@ and the editor draws them as a form from their schema.
 - **What is in them.** For a course: its name and its tutor settings. For an
   activity: its name, its link name (slug), when it opens (a wall-clock time
   and an IANA time zone), peer-to-peer, guest links, its starter files, its
-  layout, and its tutor settings, with whether the tutor answers there.
+  layout, and its tutor settings, with whether the tutor answers there. The
+  tutor settings include the words its empty chat shows: `chat_title`,
+  `chat_description` and `chat_placeholder`, the activity's over the
+  course's over the defaults, each on its own ("Ask the tutor", "It can
+  read your files in this activity.", "Ask a question…"; see
+  [TUTOR.md](TUTOR.md#how-a-course-sets-its-tutor-up)).
 - **What isn't.** Who is in the course, blocks, LTI and platform admins are
   about people, and stay in the admin page's panels.
 - **One direction.** The file is projected into the course's or the

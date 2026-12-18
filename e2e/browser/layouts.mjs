@@ -10,9 +10,11 @@
  * which writes it into the activity's `settings.json`
  * (`backend/routes/settings_files.py`). A new student then opens it:
  *
- *   full           the explorer, the open files and the tutor;
+ *   full           the explorer, the open files and the tutor, whose empty
+ *                  chat says the defaults ("Ask the tutor");
  *   file_and_chat  `main.py` open beside the tutor, and no explorer;
- *   chat           the tutor alone.
+ *   chat           the tutor alone, saying what the activity's settings
+ *                  set (`tutor.chat_title` and the rest).
  *
  * The student also makes a guest link, and a browser with no account opens
  * it: the guest has no tutor at all, and the files take the room it would
@@ -79,6 +81,10 @@ const shown = (page) =>
       tutorShare: tutor ? Math.round((tutor.getBoundingClientRect().width / window.innerWidth) * 100) / 100 : 0,
       /* Whether the files reach the workspace's right edge: no gap where a tutor would be. */
       filesToTheEdge: shell !== undefined && documents !== undefined && Math.abs(shell.right - documents.right) < 4,
+      /* What the empty chat says. */
+      title: document.querySelector('[data-region="chat-empty"] h3')?.textContent?.trim() ?? null,
+      description: document.querySelector('[data-region="chat-empty"] p')?.textContent?.trim() ?? null,
+      placeholder: tutor?.getAttribute("placeholder") ?? null,
     };
   });
 
@@ -108,12 +114,17 @@ try {
   });
   check("its starter files are set", placed.status === 200, JSON.stringify(placed));
 
-  const layout = async (kind, file = null) => {
+  const layout = async (kind, file = null, tutor = {}) => {
     const config = (await api(admin, "GET", `/admin/workspace/config?activity_id=${made.body.id}`)).body;
     return api(admin, "POST", "/admin/workspace/config", {
       activity_id: made.body.id,
-      config: { ...config, guest_links: true, layout: kind, layout_file: file },
+      config: { ...config, guest_links: true, layout: kind, layout_file: file, tutor: { ...config.tutor, ...tutor } },
     });
+  };
+  const said = {
+    chat_title: `Ask about layouts ${stamp}`,
+    chat_description: "Only the tutor, here.",
+    chat_placeholder: "Your question for the tutor…",
   };
 
   const email = `layouts-${stamp}@example.edu`;
@@ -122,6 +133,13 @@ try {
   await student.waitForTimeout(3_000);
   const full = await shown(student);
   check("full: the explorer and the tutor", full.explorer && full.tutor, JSON.stringify(full));
+  check(
+    "full: the empty chat says the defaults",
+    full.title === "Ask the tutor" &&
+      full.description === "It can read your files in this activity." &&
+      full.placeholder === "Ask a question…",
+    JSON.stringify(full),
+  );
   if (process.env.SHOTS) await student.screenshot({ path: `${process.env.SHOTS}/layout-full.png` });
 
   const notAStarter = await layout("file_and_chat", "/activity/settings.json");
@@ -167,7 +185,7 @@ try {
   );
   if (process.env.SHOTS) await guest.screenshot({ path: `${process.env.SHOTS}/layout-file-guest.png` });
 
-  const chatOnly = await layout("chat");
+  const chatOnly = await layout("chat", null, said);
   check("the layout is set to the tutor alone", chatOnly.status === 200 && chatOnly.body?.layout === "chat", JSON.stringify(chatOnly).slice(0, 200));
   await student.reload({ waitUntil: "domcontentloaded", timeout: 90_000 });
   await student.waitForFunction(() => [...document.querySelectorAll("textarea")].some((t) => t.getBoundingClientRect().width > 0), undefined, {
@@ -177,6 +195,11 @@ try {
   const chat = await shown(student);
   check("chat: the tutor alone", !chat.explorer && !chat.editor && chat.tutor, JSON.stringify(chat));
   check("chat: the tutor takes the page's width", chat.tutorShare > 0.8, JSON.stringify(chat));
+  check(
+    "chat: the empty chat says what the activity's settings say",
+    chat.title === said.chat_title && chat.description === said.chat_description && chat.placeholder === said.chat_placeholder,
+    JSON.stringify(chat),
+  );
   if (process.env.SHOTS) await student.screenshot({ path: `${process.env.SHOTS}/layout-chat.png` });
 
   await guest.reload({ waitUntil: "domcontentloaded", timeout: 90_000 });
@@ -191,7 +214,11 @@ try {
   if (process.env.SHOTS) await guest.screenshot({ path: `${process.env.SHOTS}/layout-full-guest.png` });
 
   const settings = await api(admin, "GET", `/admin/workspace/config?activity_id=${made.body.id}`);
-  check("what the route set is what the settings hold", settings.body?.layout === "chat", JSON.stringify(settings.body));
+  check(
+    "what the route set is what the settings hold",
+    settings.body?.layout === "chat" && settings.body?.tutor?.chat_title === said.chat_title,
+    JSON.stringify(settings.body),
+  );
 
   // The layout is the student's work only: the activity's own files, under
   // the same `chat`, still open whole for the people editing them.

@@ -89,9 +89,18 @@ activity's setting holds over its course's, and a course's over the default.
 | The tutor runs code | on | off: no `run_python`. It never runs the student's own code either way |
 | Model | the server's | which model answers. A student cannot name another (`?model=` is refused, 403); staff and platform admins may, to try one |
 | Thinking levels offered | every level the model has | which levels the student's slider offers, of those the model has |
+| Empty chat's title (`chat_title`) | "Ask the tutor" | what the chat says before the first question |
+| Empty chat's description (`chat_description`) | "It can read your files in this activity." | the line under that title |
+| Question box's hint (`chat_placeholder`) | "Ask a question…" | what the box a question is typed in says while it is empty |
 
 `enabled` (whether the tutor answers at all) is the activity's
 `tutor.answers`, stored as `tutor_enabled`.
+
+The chat's three lines are words, not switches, and follow the same rule
+one field at a time: an activity that sets only `chat_title` keeps the
+course's description. Set to `""`, a line says nothing. The defaults read
+right in every layout, the tutor alone with no file on screen included
+(`CHAT_TITLE` and the rest in `database/models/course.py`).
 
 **The layout limits what it may change.** An activity's `layout` says what
 the student sees. In `file_and_chat`, one starter file beside the chat
@@ -102,8 +111,9 @@ chat alone, it is offered nothing that changes the work. A layout is about
 a student's work only: asked in `/activity` or `/course`, the tutor is never
 limited by one, and those files always open whole. The workspace's load
 answers with what was resolved for whoever opened it (`tutor`, `model`,
-`thinking`, `tutor_changes`, `tutor_notes`, `layout`, `layout_file`), and
-the browser draws from that.
+`thinking`, `tutor_changes`, `tutor_notes`, `chat_title`,
+`chat_description`, `chat_placeholder`, `layout`, `layout_file`), and the
+browser draws from that.
 
 ## What a question carries
 
@@ -267,7 +277,7 @@ Tests: `backend/llms/tutor/__tests__/briefing.py` (the one tutor: settings,
 kits by what is open and by the switches, the course's and the activity's
 instructions, staff and guests), `backend/routes/__tests__/tutor_settings.py`
 (the routes: the load, `?model=`, the admin settings, who is answered and
-the layout without the tutor),
+the layout without the tutor, what the chat says),
 `backend/llms/tutor/__tests__/workspace_tools.py` (the reads),
 `folders.py` (the tutor's own folders), `tool_rounds.py` (the loop, against
 every provider's fake, and a browser call the server prepares), `replayed.py`

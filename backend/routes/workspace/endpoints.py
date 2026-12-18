@@ -47,8 +47,8 @@ async def tutor_shown(
     (`routes/tutor_settings.py`): whether the tutor is there for `viewer` at
     all, which model answers -- the configured one, or `model` when the
     viewer may choose it -- its levels, what the tutor may change and
-    whether it keeps notes, and the layout the page draws, for this
-    viewer. Refuses (422, 403) a model the viewer may not
+    whether it keeps notes, what the chat says, and the layout the page
+    draws, for this viewer. Refuses (422, 403) a model the viewer may not
     have, as a question naming it would be.
 
     THE ONE PLACE THE PAGE LEARNS WHETHER IT HAS A TUTOR. Every route that
@@ -64,6 +64,9 @@ async def tutor_shown(
         "thinking": list(thinking_for(settings, chosen)),
         "tutor_changes": settings.changes,
         "tutor_notes": settings.notes,
+        "chat_title": settings.chat_title,
+        "chat_description": settings.chat_description,
+        "chat_placeholder": settings.chat_placeholder,
         "layout": layout_for(settings, answered),
         "layout_file": settings.layout_file,
     }
@@ -540,6 +543,16 @@ class DefaultWorkspaceForActivity:
         Not whether the activity's tutor is switched on: one switched off
         (`tutor.answers` false in its settings) is still drawn, and says it
         is unavailable when asked."""
+
+        chat_title: str
+        """What the empty chat says, before the first question: the activity's
+        `tutor.chat_title`, else the course's, else "Ask the tutor"."""
+
+        chat_description: str
+        """The line under `chat_title`, resolved the same way."""
+
+        chat_placeholder: str
+        """What the empty question box says, resolved the same way."""
 
         layout: Literal["full", "file", "file_and_chat", "chat"] = "full"
         """What the page shows (`WorkspaceConfig.layout`): the files and

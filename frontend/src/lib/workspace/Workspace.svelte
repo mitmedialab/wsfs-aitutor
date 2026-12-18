@@ -79,7 +79,7 @@
   import TextSizeSlider from "./shell/TextSizeSlider.svelte";
   import { TextSizes } from "./textsize.svelte";
   import { RunHistory } from "./runs.svelte";
-  import Assistant from "../tutor/Assistant.svelte";
+  import Assistant, { type ChatText } from "../tutor/Assistant.svelte";
   import { consent, type Changes } from "../tutor/consent.svelte";
   import { Thinking } from "../tutor/thinking.svelte";
   import { Conversation } from "../tutor/conversation.svelte";
@@ -107,6 +107,7 @@
     oneFileAtATime = false,
     layout = { kind: "full" },
     tutor = true,
+    chat,
     tutorModel,
     tutorChanges,
     tutorThinking,
@@ -169,6 +170,8 @@
      * add-on's own panel (`aside`) is still drawn there.
      */
     tutor?: boolean;
+    /** What the chat says before anything is asked. See `Assistant.svelte`. */
+    chat?: ChatText;
     /**
      * Which model answers questions here, by the name its provider gives it.
      *
@@ -699,6 +702,7 @@
     {:else}
     <Assistant
       {conversation}
+      {chat}
       thinking={tutorThinking === undefined ? undefined : thinking}
       textSize={textSizes.assistant}
       onAsk={ask}
