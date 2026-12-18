@@ -42,7 +42,7 @@ KINDS = _Kinds()
 
 class _People:
     """A person as the app's chrome shows them: by their email, and a guest,
-    whose email is made up, as a guest (`lib/account.ts`, `shownAs`)."""
+    whose email is made up, as a guest (`lib/account.ts`, `displayNameOf`)."""
 
     async def describe_people(self, session: AsyncSession, users: Collection[UUID]) -> dict[UUID, str]:
         if not users:

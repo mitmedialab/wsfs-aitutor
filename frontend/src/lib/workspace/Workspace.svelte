@@ -340,7 +340,7 @@
      * One registry for the whole workspace, and therefore ONE subscription to
      * the stream feeding every room. A room that subscribed for itself would
      * have to be open before it could hear anything -- which is exactly the
-     * case `rooms.opening` exists to cover, and would leave every file that
+     * case `Rooms.open` catches up on (`rooms.ts`), and would leave every file that
      * was ever closed and reopened quietly behind.
      */
     const rooms = new Rooms(

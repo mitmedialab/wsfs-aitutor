@@ -29,7 +29,7 @@ course ─────────────── course files          (staf
 The database holds each kind to its scope. A check constraint
 (`workspaces_scope_check`) lets each kind set its own scope columns and no
 others. Partial unique indexes (`ix_workspaces_one_<kind>`) allow one per
-scope, a person's work in an activity included. `routes/filesystems.made`
+scope, a person's work in an activity included. `routes/filesystems.ensure_workspace`
 inserts with `ON CONFLICT DO NOTHING` and reads the row back, so two
 requests that make the same one at once get the same workspace. A person's
 first open makes their work under a lock, so a second open at the same
