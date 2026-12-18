@@ -367,8 +367,8 @@ try {
   check(unknown.status === 422, "a model the server does not offer is refused", unknown.status);
   // The models offered are the choices the course's settings form draws,
   // from its settings.json's schema.
-  const courseFiles = await api(admin, "GET", `/workspace/files?kind=course&course=${courseId}`);
-  const watched = await api(admin, "GET", `/wsfs/workspaces/${courseFiles.body?.raw_workspace_id}/watched`);
+  const courseSettings = await api(admin, "GET", `/workspace/files?kind=course&course=${courseId}`);
+  const watched = await api(admin, "GET", `/wsfs/workspaces/${courseSettings.body?.raw_workspace_id}/watched`);
   const schema = (watched.body ?? []).find((one) => one.name === "settings.json")?.schema;
   const modelChoices = schema?.$defs?.TutorConfig?.properties?.model?.oneOf;
   check(Array.isArray(modelChoices), "the course's settings say which models are offered", watched);
