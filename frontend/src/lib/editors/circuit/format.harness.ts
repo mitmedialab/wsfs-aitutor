@@ -4,14 +4,14 @@ import * as Y from "yjs";
 import { random } from "../../json/parse.harness";
 import { JsonDocument, layout, type DocEdit } from "../../json/document";
 import { valueOf, type Json } from "../../json/parse";
-import { CIRCUIT, KINDS, fieldNow, placeOf, reading, type Circuit, type Kind, type Point, type Written } from "./format";
+import { CIRCUIT, KINDS, fieldNow, placeOf, reading, type Circuit, type Kind, type Point, type WrittenCircuit } from "./format";
 import { describe } from "./describe";
 import { glow, solve } from "./solve";
 
 // ── the solver, against circuits worked by hand ─────────────────────────────
 
-type Laid = [id: string, kind: Kind, from: Point, to: Point, value?: number, closed?: boolean];
-const circuitOf = (parts: Laid[]): Circuit =>
+type LaidPart = [id: string, kind: Kind, from: Point, to: Point, value?: number, closed?: boolean];
+const circuitOf = (parts: LaidPart[]): Circuit =>
   CIRCUIT.read({
     title: "",
     notes: "",
@@ -19,7 +19,7 @@ const circuitOf = (parts: Laid[]): Circuit =>
   } as unknown as Json);
 
 /** A loop: battery up the left, wire across the top, `middle` down the right, wire back along the bottom. */
-const loop = (volts: number, ...middle: Laid[]): Laid[] => [
+const loop = (volts: number, ...middle: LaidPart[]): LaidPart[] => [
   ["bat", "battery", [0, 6], [0, 0], volts],
   ["top", "wire", [0, 0], [6, 0]],
   ...middle,
@@ -27,7 +27,7 @@ const loop = (volts: number, ...middle: Laid[]): Laid[] => [
 ];
 
 /** Each part's current (amps, 3 significant figures), and the circuit's problems by kind. */
-export const solved = (parts: Laid[]) => {
+export const solveLaid = (parts: LaidPart[]) => {
   const circuit = circuitOf(parts);
   const solution = solve(circuit.parts);
   return {
@@ -47,16 +47,16 @@ export const CIRCUITS = {
     ["top2", "wire", [6, 0], [9, 0]],
     ["R2", "resistor", [9, 0], [9, 6], 20],
     ["bottom2", "wire", [9, 6], [6, 6]],
-  ] as Laid[],
+  ] as LaidPart[],
   /** an open switch: nothing flows, and the battery says why */
   open: loop(9, ["sw", "switch", [6, 0], [6, 3], 0, false], ["L", "bulb", [6, 3], [6, 6], 10]),
   /** a wire straight across the battery: a short circuit */
-  short: [...loop(9, ["L", "bulb", [6, 0], [6, 6], 10]), ["across", "wire", [0, 0], [0, 6]]] as Laid[],
+  short: [...loop(9, ["L", "bulb", [6, 0], [6, 6], 10]), ["across", "wire", [0, 0], [0, 6]]] as LaidPart[],
   /** a wire across one of two bulbs: that bulb goes dark, the other gets all 9 V */
   bypassed: [
     ...loop(9, ["L1", "bulb", [6, 0], [6, 3], 10], ["L2", "bulb", [6, 3], [6, 6], 10]),
     ["jump", "wire", [6, 3], [6, 6]],
-  ] as Laid[],
+  ] as LaidPart[],
   /** an ammeter reads the current through it; a voltmeter takes none */
   meters: loop(12, ["A", "ammeter", [6, 0], [6, 2]], ["R", "resistor", [6, 2], [6, 6], 4], ["V", "voltmeter", [6, 6], [6, 2]]),
   /** two batteries in series add: 9 + 3 = 12 V across 6 Ω is 2 A */
@@ -66,7 +66,7 @@ export const CIRCUITS = {
     ["top", "wire", [0, 0], [6, 0]],
     ["R", "resistor", [6, 0], [6, 6], 6],
     ["bottom", "wire", [6, 6], [0, 6]],
-  ] as Laid[],
+  ] as LaidPart[],
   /**
    * two wires meeting at one point, laid out so that a node named by
    * whichever point joined first would be numbered differently when the
@@ -77,9 +77,9 @@ export const CIRCUITS = {
     ["w1", "wire", [1, 1], [5, 5]],
     ["w2", "wire", [2, 2], [5, 5]],
     ["R", "resistor", [5, 5], [1, 8], 10],
-  ] as Laid[],
+  ] as LaidPart[],
   /** two batteries side by side: no one answer -- the second is left out */
-  sideBySide: [...loop(9, ["R", "resistor", [6, 0], [6, 6], 10]), ["b2", "battery", [0, 6], [0, 0], 6]] as Laid[],
+  sideBySide: [...loop(9, ["R", "resistor", [6, 0], [6, 6], 10]), ["b2", "battery", [0, 6], [0, 0], 6]] as LaidPart[],
 };
 
 /**
@@ -87,7 +87,7 @@ export const CIRCUITS = {
  * every point is in the same numbered node either way, and every part
  * carries the same current.
  */
-export const solvedBothWays = (parts: Laid[]) => {
+export const solveBothWays = (parts: LaidPart[]) => {
   const circuit = circuitOf(parts);
   const forwards = solve(circuit.parts);
   const backwards = solve([...circuit.parts].reverse());
@@ -97,7 +97,7 @@ export const solvedBothWays = (parts: Laid[]) => {
 };
 
 /** The voltage at each end of the first battery: what a meter clipped to its negative end reads. */
-export const grounded = (parts: Laid[]) => {
+export const measureBattery = (parts: LaidPart[]) => {
   const circuit = circuitOf(parts);
   const solution = solve(circuit.parts);
   const battery = circuit.parts.find((part) => part.kind === "battery")!;
@@ -106,7 +106,7 @@ export const grounded = (parts: Laid[]) => {
 };
 
 /** What a voltmeter and an ammeter read, and a bulb's glow, in a circuit. */
-export const metered = () => {
+export const readMeters = () => {
   const circuit = circuitOf(CIRCUITS.meters);
   const solution = solve(circuit.parts);
   const bright = circuitOf(loop(9, ["L", "bulb", [6, 0], [6, 6], 10]));
@@ -125,7 +125,7 @@ export const metered = () => {
 // ── the file, and people working in it ──────────────────────────────────────
 
 /** A small circuit with ids that do not change, as a file holds it. */
-export const BEGIN: Written = {
+export const BEGIN: WrittenCircuit = {
   title: "Bulb",
   notes: "Why does it light?",
   parts: [
@@ -160,15 +160,15 @@ const exchange = (from: Y.Doc, to: Y.Doc) => Y.applyUpdate(to, Y.encodeStateAsUp
 
 /** Everybody hears everybody and settles, until nothing more happens. */
 const settleAll = (all: Person[]) => {
-  let repaired = false;
+  let hasRepaired = false;
   for (let round = 0; round < 8; round++) {
     for (const a of all) for (const b of all) if (a !== b) exchange(a.doc, b.doc);
     const before = all.map((one) => one.text.toString()).join("\u0000");
     for (const one of all) one.circuit.flush();
     if (all.map((one) => one.text.toString()).join("\u0000") === before) {
       // Quiet: what the last resort waits for, once.
-      if (repaired) return;
-      repaired = true;
+      if (hasRepaired) return;
+      hasRepaired = true;
       for (const one of all) one.circuit.repair();
     }
   }
@@ -227,16 +227,16 @@ export type Ledger = {
 };
 
 /** Whether `doc` has heard everything `client` wrote up to `clock`. */
-const heard = (doc: Y.Doc, client: number, clock: number) => (Y.decodeStateVector(Y.encodeStateVector(doc)).get(client) ?? 0) >= clock;
+const hasHeard = (doc: Y.Doc, client: number, clock: number) => (Y.decodeStateVector(Y.encodeStateVector(doc)).get(client) ?? 0) >= clock;
 
 
-const tracked = (ledger: Ledger | undefined, doc: Y.Doc, chars: string, where: { part?: string; field: string }) => {
+const track = (ledger: Ledger | undefined, doc: Y.Doc, chars: string, where: { part?: string; field: string }) => {
   if (!ledger) return;
   for (const char of chars) {
     if (char.charCodeAt(0) < 0x4e00) continue;
     ledger.typed.set(char, where);
     // Typed into the old place of a part somebody has moved, unheard: it went with the old place.
-    if (ledger.moves.some((move) => move.part === where.part && !heard(doc, move.client, move.clock))) ledger.moved.add(char);
+    if (ledger.moves.some((move) => move.part === where.part && !hasHeard(doc, move.client, move.clock))) ledger.moved.add(char);
   }
 };
 
@@ -289,7 +289,7 @@ export const perform = (person: Person, act: Act, ledger?: Ledger): boolean => {
       const was = fieldNow(doc, path, one ? one.label : now(person)[(act as { field: TextField }).field]);
       const where = Math.min(at, was.length);
       if (!doc.type(path, was.slice(0, where) + char + was.slice(where)).ok) return false;
-      tracked(ledger, person.doc, char, one ? { part: one.id, field: "label" } : { field: (act as { field: TextField }).field });
+      track(ledger, person.doc, char, one ? { part: one.id, field: "label" } : { field: (act as { field: TextField }).field });
       at = where + 1;
     }
     return true;
@@ -308,9 +308,9 @@ export const perform = (person: Person, act: Act, ledger?: Ledger): boolean => {
     if (ledger)
       for (const [char, where] of ledger.typed)
         if (where.part === one.id && !text.toString().includes(char)) ledger.moved.add(char);
-    const done = doc.edit([{ op: "move", path: ["parts"], from: one.at, to: one.at + act.by }]).ok;
-    if (done && ledger) ledger.moves.push({ part: one.id, client: person.doc.clientID, clock: Y.decodeStateVector(Y.encodeStateVector(person.doc)).get(person.doc.clientID) ?? 0 });
-    return done;
+    const ok = doc.edit([{ op: "move", path: ["parts"], from: one.at, to: one.at + act.by }]).ok;
+    if (ok && ledger) ledger.moves.push({ part: one.id, client: person.doc.clientID, clock: Y.decodeStateVector(Y.encodeStateVector(person.doc)).get(person.doc.clientID) ?? 0 });
+    return ok;
   }
   if ("tutor" in act) return doc.edit(act.tutor, "tutor").ok;
   // Typing into the file's text, as Monaco would: after the first occurrence of `at`, a key at a time.
@@ -392,16 +392,16 @@ export const tutorUndo = () => {
 };
 
 /** An empty file begins as the starter: a lit bulb, every part one line of the file. */
-export const begun = () => {
+export const beginEmpty = () => {
   const [one] = people(1, "");
-  const began = one.circuit.begin();
+  const hasBegun = one.circuit.begin();
   one.circuit.flush();
   const text = one.text.toString();
   const circuit = one.circuit.value;
   const solution = solve(circuit.parts);
   const bulb = circuit.parts.find((part) => part.kind === "bulb")!;
   return {
-    began,
+    hasBegun,
     valid: valid(text) ?? true,
     kinds: circuit.parts.map((part) => part.kind).join(","),
     lit: glow(bulb, solution).brightness === 1,
@@ -410,7 +410,7 @@ export const begun = () => {
 };
 
 /** What the tutor reads of `BEGIN`. */
-export const described = () => {
+export const describeStarter = () => {
   const [one] = people(1);
   return describe(one.circuit.value);
 };
@@ -454,20 +454,20 @@ export const everyPair = () => {
 };
 
 /** A random act on whatever the circuit says now. Typed letters are each new, for the ledger. */
-const randomAct = (person: Person, next: () => number, made: () => string, letter: () => string, reorder = false): Act => {
+const randomAct = (person: Person, next: () => number, makeId: () => string, letter: () => string, reorder = false): Act => {
   const parts = now(person).parts;
   const point = (): Point => [Math.floor(next() * 12), Math.floor(next() * 8)];
   if (parts.length === 0 || next() < 0.06) {
     const from = point();
-    return { add: (["wire", "resistor", "bulb", "battery", "switch"] as const)[Math.floor(next() * 5)], id: made(), from, to: [from[0] + 1 + Math.floor(next() * 3), from[1]] };
+    return { add: (["wire", "resistor", "bulb", "battery", "switch"] as const)[Math.floor(next() * 5)], id: makeId(), from, to: [from[0] + 1 + Math.floor(next() * 3), from[1]] };
   }
   const part = parts[Math.floor(next() * parts.length)];
   const roll = next();
   if (roll < 0.3) {
-    const typed = [letter(), letter() + letter(), `"${letter()}"`, ` ${letter()}`][Math.floor(next() * 4)];
+    const typedText = [letter(), letter() + letter(), `"${letter()}"`, ` ${letter()}`][Math.floor(next() * 4)];
     return next() < 0.75
-      ? { label: part.id, type: typed, at: Math.floor(next() * (part.label.length + 1)) }
-      : { field: next() < 0.5 ? "title" : "notes", type: typed, at: Math.floor(next() * 6) };
+      ? { label: part.id, type: typedText, at: Math.floor(next() * (part.label.length + 1)) }
+      : { field: next() < 0.5 ? "title" : "notes", type: typedText, at: Math.floor(next() * 6) };
   }
   if (roll < 0.36) return { erase: part.id, at: Math.floor(next() * Math.max(1, part.label.length)) };
   if (roll < 0.46) return { shift: part.id, by: [Math.floor(next() * 3) - 1, Math.floor(next() * 3) - 1] };
@@ -492,7 +492,7 @@ const randomAct = (person: Person, next: () => number, made: () => string, lette
 };
 
 /** How a soak session ended. */
-type Ending = { seed: number; diverged: boolean; why?: string; text: string };
+type Ending = { seed: number; hasDiverged: boolean; why?: string; text: string };
 
 /**
  * THE PROPERTY: `crowd` people working in one circuit for `rounds` rounds,
@@ -502,17 +502,17 @@ type Ending = { seed: number; diverged: boolean; why?: string; text: string };
  */
 export const soak = (seeds: number, rounds: number, hear: number, crowd: number, reorder = false) => {
   const endings: Ending[] = [];
-  const lost = { typed: 0, kept: 0, erased: 0, removed: 0, moved: 0, unexplained: 0, misplaced: 0 };
+  const account = { typed: 0, kept: 0, erased: 0, removed: 0, moved: 0, unexplained: 0, misplaced: 0 };
   for (let seed = 1; seed <= seeds; seed++) {
     const next = random(seed * 7919);
-    let made = 0;
+    let nextId = 0;
     let letters = 0x4e00 + seed * 1000;
     const ledger: Ledger = { typed: new Map(), erased: new Set(), removed: new Set(), moved: new Set(), moves: [] };
     const all = people(crowd);
     for (let round = 0; round < rounds; round++) {
       for (const person of all) {
         if (next() < 0.3) continue;
-        perform(person, randomAct(person, next, () => `p${seed}-${made++}`, () => String.fromCharCode(letters++), reorder), ledger);
+        perform(person, randomAct(person, next, () => `p${seed}-${nextId++}`, () => String.fromCharCode(letters++), reorder), ledger);
       }
       for (const from of all)
         for (const to of all) {
@@ -524,7 +524,7 @@ export const soak = (seeds: number, rounds: number, hear: number, crowd: number,
     settleAll(all);
     const texts = all.map((one) => one.text.toString());
     const why = valid(texts[0]);
-    endings.push({ seed, diverged: new Set(texts).size !== 1, why, text: texts[0] });
+    endings.push({ seed, hasDiverged: new Set(texts).size !== 1, why, text: texts[0] });
     // The account: only of sessions that ended as a circuit -- a broken ending is counted as that.
     if (why !== undefined) continue;
     const final = now(all[0]);
@@ -533,24 +533,24 @@ export const soak = (seeds: number, rounds: number, hear: number, crowd: number,
         ? final[where.field as TextField].includes(char)
         : (final.parts.find((one) => one.id === where.part)?.label.includes(char) ?? false);
     for (const [char, where] of ledger.typed) {
-      lost.typed++;
-      if (holds(where, char)) lost.kept++;
-      else if (ledger.erased.has(char)) lost.erased++;
-      else if (where.part !== undefined && ledger.removed.has(where.part)) lost.removed++;
-      else if (ledger.moved.has(char)) lost.moved++;
-      else if (texts[0].includes(char)) lost.misplaced++;
-      else lost.unexplained++;
+      account.typed++;
+      if (holds(where, char)) account.kept++;
+      else if (ledger.erased.has(char)) account.erased++;
+      else if (where.part !== undefined && ledger.removed.has(where.part)) account.removed++;
+      else if (ledger.moved.has(char)) account.moved++;
+      else if (texts[0].includes(char)) account.misplaced++;
+      else account.unexplained++;
     }
   }
-  return { endings, lost };
+  return { endings, account };
 };
 
 /** How a soak ends: none diverged, no more than `most` sessions invalid, and nothing typed lost without a reason. */
 export const holdsUp = (seeds: number, rounds: number, hear: number, most: number, crowd: number, lose?: number) => {
-  const { endings, lost } = soak(seeds, rounds, hear, crowd);
-  const unexplained = lost.unexplained + lost.misplaced;
+  const { endings, account } = soak(seeds, rounds, hear, crowd);
+  const unexplained = account.unexplained + account.misplaced;
   return {
-    diverged: endings.filter((one) => one.diverged).length,
+    diverged: endings.filter((one) => one.hasDiverged).length,
     fewInvalid: endings.filter((one) => one.why !== undefined).length <= most,
     /** How many characters went with no reason -- or, given `lose`, whether no more than that many. */
     unexplained: lose === undefined ? unexplained : unexplained <= lose,
@@ -559,11 +559,11 @@ export const holdsUp = (seeds: number, rounds: number, hear: number, most: numbe
 
 /** A soak's account, for looking at: its invalid endings and its ledger totals. */
 export const soakReport = (seeds: number, rounds: number, hear: number, crowd: number, reorder = false) => {
-  const { endings, lost } = soak(seeds, rounds, hear, crowd, reorder);
+  const { endings, account } = soak(seeds, rounds, hear, crowd, reorder);
   return {
-    diverged: endings.filter((one) => one.diverged).map((one) => one.seed),
+    divergedSeeds: endings.filter((one) => one.hasDiverged).map((one) => one.seed),
     invalid: endings.filter((one) => one.why !== undefined).map((one) => `seed ${one.seed}: ${one.why}`),
-    lost,
+    account,
   };
 };
 
@@ -574,33 +574,33 @@ export const soakReport = (seeds: number, rounds: number, hear: number, crowd: n
  */
 export const traceLoss = (seed: number, rounds: number, hear: number, crowd: number, reorder = false) => {
   const next = random(seed * 7919);
-  let made = 0;
+  let nextId = 0;
   let letters = 0x4e00 + seed * 1000;
   const ledger: Ledger = { typed: new Map(), erased: new Set(), removed: new Set(), moved: new Set(), moves: [] };
   const all = people(crowd);
-  const gone = new Map<string, string>();
+  const lossSteps = new Map<string, string>();
   const log: string[] = [];
-  const merged = () => {
+  const mergeAll = () => {
     const doc = new Y.Doc();
     for (const one of all) Y.applyUpdate(doc, Y.encodeStateAsUpdate(one.doc));
     return doc.getText("content").toString();
   };
-  let before = merged();
+  let before = mergeAll();
   const check = (step: string) => {
-    const after = merged();
+    const after = mergeAll();
     for (const char of ledger.typed.keys())
-      if (!gone.has(char) && before.includes(char) && !after.includes(char)) {
+      if (!lossSteps.has(char) && before.includes(char) && !after.includes(char)) {
         const at = before.indexOf(char);
-        gone.set(char, `${step}\n    before: ${JSON.stringify(before.slice(Math.max(0, at - 160), at + 60))}`);
+        lossSteps.set(char, `${step}\n    before: ${JSON.stringify(before.slice(Math.max(0, at - 160), at + 60))}`);
       }
     before = after;
   };
   for (let round = 0; round < rounds; round++) {
     for (const [n, person] of all.entries()) {
       if (next() < 0.3) continue;
-      const act = randomAct(person, next, () => `p${seed}-${made++}`, () => String.fromCharCode(letters++), reorder);
-      const done = perform(person, act, ledger);
-      log.push(`round ${round}: ${n + 1} ${JSON.stringify(act)}${done ? "" : " (refused)"}`);
+      const act = randomAct(person, next, () => `p${seed}-${nextId++}`, () => String.fromCharCode(letters++), reorder);
+      const ok = perform(person, act, ledger);
+      log.push(`round ${round}: ${n + 1} ${JSON.stringify(act)}${ok ? "" : " (refused)"}`);
       check(`round ${round}: ${n + 1} ${JSON.stringify(act)}`);
     }
     for (const from of all)
@@ -618,7 +618,7 @@ export const traceLoss = (seed: number, rounds: number, hear: number, crowd: num
   for (const [char, where] of ledger.typed) {
     const kept = where.part === undefined ? final[where.field as TextField].includes(char) : (final.parts.find((one) => one.id === where.part)?.label.includes(char) ?? false);
     if (kept || ledger.erased.has(char) || (where.part && ledger.removed.has(where.part)) || ledger.moved.has(char)) continue;
-    out.push(`${char} (${where.part ?? where.field}): ${gone.get(char) ?? "still in the text, elsewhere"}`);
+    out.push(`${char} (${where.part ?? where.field}): ${lossSteps.get(char) ?? "still in the text, elsewhere"}`);
     if (where.part) out.push(...log.filter((line) => line.includes(`"${where.part}"`) || line.includes(char)).map((line) => `      ${line}`));
   }
   return out;
@@ -641,30 +641,30 @@ export const phases = (crowd: number, ...steps: (Act | null)[][]) => {
 };
 
 /** Like `phases`, but the last phase's merged text before anybody settles, for looking at. */
-export const mergedOf = (crowd: number, ...steps: (Act | null)[][]) => {
+export const mergeLastPhase = (crowd: number, ...steps: (Act | null)[][]) => {
   const all = people(crowd);
   steps.forEach((step, k) => {
     step.forEach((act, n) => act && perform(all[n], act));
     if (k < steps.length - 1) settleAll(all);
   });
-  const merged = new Y.Doc();
-  for (const one of all) Y.applyUpdate(merged, Y.encodeStateAsUpdate(one.doc));
-  return [...all.map((one) => one.text.toString()), merged.getText("content").toString()];
+  const mergedDoc = new Y.Doc();
+  for (const one of all) Y.applyUpdate(mergedDoc, Y.encodeStateAsUpdate(one.doc));
+  return [...all.map((one) => one.text.toString()), mergedDoc.getText("content").toString()];
 };
 
 /** `phases`, telling each client's text after every settling step of the last phase: for looking at. */
-export const phasesTold = (crowd: number, ...steps: (Act | null)[][]) => {
+export const tracePhases = (crowd: number, ...steps: (Act | null)[][]) => {
   const all = people(crowd);
-  const told: string[] = [];
+  const lines: string[] = [];
   steps.forEach((step, k) => {
     step.forEach((act, n) => act && perform(all[n], act));
     if (k < steps.length - 1) return settleAll(all);
     for (let round = 0; round < 4; round++) {
       for (const a of all) for (const b of all) if (a !== b) exchange(a.doc, b.doc);
-      told.push(`round ${round} heard: ${all.map((one) => one.text.toString().match(/"id": "n"[\s\S]*?"to": [^\n]*/)?.[0].replace(/\s+/g, " ")).join(" | ")}`);
+      lines.push(`round ${round} heard: ${all.map((one) => one.text.toString().match(/"id": "n"[\s\S]*?"to": [^\n]*/)?.[0].replace(/\s+/g, " ")).join(" | ")}`);
       for (const one of all) one.circuit.flush();
-      told.push(`round ${round} settled: ${all.map((one) => one.text.toString().match(/"id": "n"[\s\S]*?"to": [^\n]*/)?.[0].replace(/\s+/g, " ")).join(" | ")}`);
+      lines.push(`round ${round} settled: ${all.map((one) => one.text.toString().match(/"id": "n"[\s\S]*?"to": [^\n]*/)?.[0].replace(/\s+/g, " ")).join(" | ")}`);
     }
   });
-  return told;
+  return lines;
 };

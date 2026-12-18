@@ -55,9 +55,9 @@ export const describe = (circuit: Circuit, solution: Solution = solve(circuit.pa
     if (part.kind === "voltmeter") what = `reads ${reading(solution.across.get(part.id) ?? 0, "V")} (+ end minus - end)`;
     if (part.kind === "ammeter") what = `reads ${reading(solution.current.get(part.id) ?? 0, "A")}`;
     if (part.kind === "resistor" || part.kind === "bulb") {
-      const lit = glow(part, solution);
-      what += `, ${reading(Math.abs(solution.across.get(part.id) ?? 0), "V")} across it, ${reading(lit.watts, "W")}`;
-      if (part.kind === "bulb") what += lit.brightness === 0 ? ", dark" : `, glowing at ${Math.round(lit.brightness * 100)}%`;
+      const power = glow(part, solution);
+      what += `, ${reading(Math.abs(solution.across.get(part.id) ?? 0), "V")} across it, ${reading(power.watts, "W")}`;
+      if (part.kind === "bulb") what += power.brightness === 0 ? ", dark" : `, glowing at ${Math.round(power.brightness * 100)}%`;
     }
     lines.push(`[${part.at}] ${name}${value}, ${ends}: ${what}`);
   }

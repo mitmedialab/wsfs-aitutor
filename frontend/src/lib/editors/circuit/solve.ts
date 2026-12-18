@@ -86,7 +86,7 @@ export const gauss = (a: number[][], b: number[]): number[] | undefined => {
   return x;
 };
 
-class Joined {
+class DisjointSets {
   #parent = new Map<string, string>();
   find(at: string): string {
     let root = at;
@@ -126,90 +126,90 @@ export const solve = (parts: Part[]): Solution => {
   for (const part of parts) for (const end of [part.from, part.to]) points.set(key(end), end);
 
   // ── nodes: points joined by perfect conductors ─────────────────────────────
-  const joined = new Joined();
-  for (const name of points.keys()) joined.find(name);
-  for (const part of parts) if (conducts(part)) joined.join(key(part.from), key(part.to));
-  const roots = [...new Set([...points.keys()].map((name) => joined.find(name)))].sort();
+  const nodeSets = new DisjointSets();
+  for (const name of points.keys()) nodeSets.find(name);
+  for (const part of parts) if (conducts(part)) nodeSets.join(key(part.from), key(part.to));
+  const roots = [...new Set([...points.keys()].map((name) => nodeSets.find(name)))].sort();
   const nodeOf = new Map(roots.map((root, n) => [root, n]));
-  const node = new Map([...points.keys()].map((name) => [name, nodeOf.get(joined.find(name))!]));
+  const node = new Map([...points.keys()].map((name) => [name, nodeOf.get(nodeSets.find(name))!]));
   const at = (point: Point) => node.get(key(point))!;
 
   // ── loose ends ────────────────────────────────────────────────────────────
-  const touching = new Map<string, number>();
-  for (const part of parts) for (const end of [part.from, part.to]) touching.set(key(end), (touching.get(key(end)) ?? 0) + 1);
-  const loose = parts.filter((part) => part.kind !== "voltmeter" && [part.from, part.to].some((end) => touching.get(key(end)) === 1));
+  const endCounts = new Map<string, number>();
+  for (const part of parts) for (const end of [part.from, part.to]) endCounts.set(key(end), (endCounts.get(key(end)) ?? 0) + 1);
+  const loose = parts.filter((part) => part.kind !== "voltmeter" && [part.from, part.to].some((end) => endCounts.get(key(end)) === 1));
   if (loose.length > 0)
     issues.push({ kind: "loose", parts: loose.map((part) => part.id), message: "an end that connects to nothing" });
 
-  const folded = parts.filter((part) => samePoint(part.from, part.to));
-  if (folded.length > 0)
-    issues.push({ kind: "loose", parts: folded.map((part) => part.id), message: "both ends on one point: drag one end away" });
+  const foldedParts = parts.filter((part) => samePoint(part.from, part.to));
+  if (foldedParts.length > 0)
+    issues.push({ kind: "loose", parts: foldedParts.map((part) => part.id), message: "both ends on one point: drag one end away" });
 
   // ── what goes into the nodal solve ────────────────────────────────────────
   const current = new Map<string, number>();
-  const shorted = parts.filter((part) => part.kind === "battery" && at(part.from) === at(part.to) && part.value !== 0);
-  if (shorted.length > 0)
+  const shortedBatteries = parts.filter((part) => part.kind === "battery" && at(part.from) === at(part.to) && part.value !== 0);
+  if (shortedBatteries.length > 0)
     issues.push({
       kind: "short",
-      parts: shorted.map((part) => part.id),
+      parts: shortedBatteries.map((part) => part.id),
       message: "a short circuit: the battery's two ends are joined by wire alone, with nothing to limit the current",
     });
-  for (const part of shorted) current.set(part.id, Infinity);
-  const bypassed = parts.filter((part) => resists(part) && at(part.from) === at(part.to));
-  if (bypassed.length > 0)
+  for (const part of shortedBatteries) current.set(part.id, Infinity);
+  const bypassedParts = parts.filter((part) => resists(part) && at(part.from) === at(part.to));
+  if (bypassedParts.length > 0)
     issues.push({
       kind: "bypassed",
-      parts: bypassed.map((part) => part.id),
+      parts: bypassedParts.map((part) => part.id),
       message: "bypassed: a wire joins its two ends, so the current goes round it instead",
     });
 
   // Batteries in a loop of batteries alone: the later of each such loop is left out.
-  const sources = new Joined();
+  const sources = new DisjointSets();
   const batteries: Part[] = [];
-  const conflicting: Part[] = [];
+  const conflictingBatteries: Part[] = [];
   for (const part of parts) {
     if (part.kind !== "battery" || at(part.from) === at(part.to)) continue;
     if (sources.join(String(at(part.from)), String(at(part.to)))) batteries.push(part);
-    else conflicting.push(part);
+    else conflictingBatteries.push(part);
   }
-  if (conflicting.length > 0)
+  if (conflictingBatteries.length > 0)
     issues.push({
       kind: "conflict",
-      parts: conflicting.map((part) => part.id),
+      parts: conflictingBatteries.map((part) => part.id),
       message: "batteries joined directly side by side (or in a loop with nothing between them): there is no one answer, so this one is left out",
     });
   const resistors = parts.filter((part) => resists(part) && at(part.from) !== at(part.to));
 
   // ── ground: one node per connected piece ──────────────────────────────────
-  const pieces = new Joined();
+  const pieces = new DisjointSets();
   for (const part of [...resistors, ...batteries]) pieces.join(String(at(part.from)), String(at(part.to)));
-  const grounded = new Set<string>();
+  const groundedPieces = new Set<string>();
   const ground = new Set<number>();
   // The negative end of each piece's first battery; otherwise its lowest node.
   for (const part of batteries) {
     const piece = pieces.find(String(at(part.from)));
-    if (!grounded.has(piece)) {
-      grounded.add(piece);
+    if (!groundedPieces.has(piece)) {
+      groundedPieces.add(piece);
       ground.add(at(part.from));
     }
   }
   for (let n = 0; n < roots.length; n++) {
     const piece = pieces.find(String(n));
-    if (!grounded.has(piece)) {
-      grounded.add(piece);
+    if (!groundedPieces.has(piece)) {
+      groundedPieces.add(piece);
       ground.add(n);
     }
   }
 
   // ── modified nodal analysis ───────────────────────────────────────────────
-  const unknown = new Map<number, number>();
-  for (let n = 0; n < roots.length; n++) if (!ground.has(n)) unknown.set(n, unknown.size);
-  const size = unknown.size + batteries.length;
+  const unknownIndex = new Map<number, number>();
+  for (let n = 0; n < roots.length; n++) if (!ground.has(n)) unknownIndex.set(n, unknownIndex.size);
+  const size = unknownIndex.size + batteries.length;
   const a = Array.from({ length: size }, () => new Array<number>(size).fill(0));
   const b = new Array<number>(size).fill(0);
   for (const part of resistors) {
     const g = 1 / part.value;
-    const [i, j] = [unknown.get(at(part.from)), unknown.get(at(part.to))];
+    const [i, j] = [unknownIndex.get(at(part.from)), unknownIndex.get(at(part.to))];
     if (i !== undefined) a[i][i] += g;
     if (j !== undefined) a[j][j] += g;
     if (i !== undefined && j !== undefined) {
@@ -219,8 +219,8 @@ export const solve = (parts: Part[]): Solution => {
   }
   batteries.forEach((part, n) => {
     // V(to) - V(from) = volts; the battery's current (from -> to inside it) leaves at `to`.
-    const row = unknown.size + n;
-    const [minus, plus] = [unknown.get(at(part.from)), unknown.get(at(part.to))];
+    const row = unknownIndex.size + n;
+    const [minus, plus] = [unknownIndex.get(at(part.from)), unknownIndex.get(at(part.to))];
     if (plus !== undefined) {
       a[row][plus] += 1;
       a[plus][row] -= 1;
@@ -232,13 +232,13 @@ export const solve = (parts: Part[]): Solution => {
     b[row] = part.value;
   });
   const x = size === 0 ? [] : gauss(a, b);
-  const nodeVoltage = (n: number) => (x && unknown.has(n) ? clean(x[unknown.get(n)!]) : 0);
+  const nodeVoltage = (n: number) => (x && unknownIndex.has(n) ? clean(x[unknownIndex.get(n)!]) : 0);
   if (size > 0 && x === undefined)
     issues.push({ kind: "conflict", parts: batteries.map((part) => part.id), message: "this circuit has no single answer" });
 
   for (const part of resistors) current.set(part.id, clean((nodeVoltage(at(part.from)) - nodeVoltage(at(part.to))) / part.value));
-  batteries.forEach((part, n) => current.set(part.id, x ? clean(x[unknown.size + n]) : 0));
-  for (const part of [...bypassed, ...conflicting]) current.set(part.id, 0);
+  batteries.forEach((part, n) => current.set(part.id, x ? clean(x[unknownIndex.size + n]) : 0));
+  for (const part of [...bypassedParts, ...conflictingBatteries]) current.set(part.id, 0);
   for (const part of parts) if (!current.has(part.id) && !conducts(part)) current.set(part.id, 0);
 
   const open = batteries.filter((part) => current.get(part.id) === 0 && part.value !== 0);
@@ -247,7 +247,7 @@ export const solve = (parts: Part[]): Solution => {
 
   // ── currents in wires: what each point's parts take in has to arrive by wire ──
   const demand = new Map<string, number>();
-  const shortNodes = new Set(shorted.map((part) => at(part.from)));
+  const shortNodes = new Set(shortedBatteries.map((part) => at(part.from)));
   for (const part of parts) {
     if (conducts(part)) continue;
     const flow = current.get(part.id) ?? 0;
@@ -297,12 +297,12 @@ export { samePoint };
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { CIRCUITS, grounded, solvedBothWays } from "./format.harness";
+import type { CIRCUITS, measureBattery, solveBothWays } from "./format.harness";
 
 declare namespace solve {
   /** the order parts are listed in changes nothing: the same nodes, the same currents */
   export type SameEitherWay = Table<
-    typeof solvedBothWays,
+    typeof solveBothWays,
     [
       [args: [(typeof CIRCUITS)["series"]], expected: { sameNodes: true; sameCurrents: true }],
       [args: [(typeof CIRCUITS)["parallel"]], expected: { sameNodes: true; sameCurrents: true }],
@@ -312,8 +312,8 @@ declare namespace solve {
   >;
 
   /** voltages are measured from the first battery's negative end, so its positive end reads the battery's volts */
-  export type Grounded = Table<
-    typeof grounded,
+  export type GroundVoltages = Table<
+    typeof measureBattery,
     [
       [args: [(typeof CIRCUITS)["ohm"]], expected: { negative: "0 V"; positive: "9 V" }],
       [args: [(typeof CIRCUITS)["meters"]], expected: { negative: "0 V"; positive: "12 V" }],

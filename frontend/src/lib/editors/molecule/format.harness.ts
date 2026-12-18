@@ -6,7 +6,7 @@ import { JsonDocument, layout, type DocEdit } from "../../json/document";
 import { valueOf, type Json } from "../../json/parse";
 import { formula, recognize } from "./chemistry";
 import { bondAtoms, changeCharge, cycleBond, fillHydrogens, moveAtom, placeAtom, removeAtom, setElement, unbond } from "./actions";
-import { MOLECULE, current, describe, newAtom, newBond, pairOf, starter, type Molecule, type Written } from "./format";
+import { MOLECULE, current, describe, newAtom, newBond, pairOf, starter, type Molecule, type WrittenMolecule } from "./format";
 import { Tidier, untidyCount } from "./tidy";
 
 export const START = `${layout(starter() as unknown as Json)}\n`;
@@ -38,20 +38,20 @@ const look = (person: Person) => {
 
 /** Everybody hears everybody and settles; once quiet, the last resorts (repair, tidy) once, as their timers would. */
 const settleAll = (all: Person[], lastResorts = true) => {
-  let repaired = !lastResorts;
+  let hasRepaired = !lastResorts;
   for (let round = 0; round < 12; round++) {
     for (const a of all) for (const b of all) if (a !== b) exchange(a.doc, b.doc);
     const before = all.map((one) => one.text.toString()).join("\u0000");
     for (const one of all) look(one);
     if (all.map((one) => one.text.toString()).join("\u0000") === before) {
       // Quiet: the repair's timer fires once; the tidier's each time it is quiet, until there is nothing to tidy.
-      let wrote = false;
-      if (!repaired) {
-        repaired = true;
-        for (const one of all) wrote = one.mol.repair() || wrote;
+      let hasWritten = false;
+      if (!hasRepaired) {
+        hasRepaired = true;
+        for (const one of all) hasWritten = one.mol.repair() || hasWritten;
       }
-      for (const one of all) wrote = one.tidier.tidy() || wrote;
-      if (!wrote) return;
+      for (const one of all) hasWritten = one.tidier.tidy() || hasWritten;
+      if (!hasWritten) return;
     }
   }
   for (const a of all) for (const b of all) if (a !== b) exchange(a.doc, b.doc);
@@ -101,7 +101,7 @@ export const ledger = (): Ledger => ({
 });
 
 /** A character made for a soak, each typed once: one of these missing at the end is a loss. */
-const tracked = (char: string) => char.codePointAt(0)! >= 0x4e00;
+const isTracked = (char: string) => char.codePointAt(0)! >= 0x4e00;
 
 /** The molecule as the person's view reads it now: from the text when it reads cleanly, as the view's fields are kept. */
 const now = (person: Person): Molecule => current(person.mol);
@@ -115,7 +115,7 @@ export const perform = (person: Person, act: Act, book?: Ledger): boolean => {
     const result = placeAtom(mol, act.place, act.x, act.y, { id: act.id, bondTo: act.bondTo });
     if (result.ok) {
       book?.atoms.add(result.id);
-      if (result.bonded) book?.pairs.add(pairOf(result.id, result.bonded));
+      if (result.bondedTo) book?.pairs.add(pairOf(result.id, result.bondedTo));
     }
     if (result.ok && act.fill) return perform(person, { fill: true }, book);
     return result.ok;
@@ -128,7 +128,7 @@ export const perform = (person: Person, act: Act, book?: Ledger): boolean => {
   if ("drag" in act) return moveAtom(mol, act.drag, act.x, act.y).ok;
   if ("bond" in act) {
     const result = bondAtoms(mol, act.bond[0], act.bond[1], act.id);
-    if (result.made) book?.pairs.add(pairOf(act.bond[0], act.bond[1]));
+    if (result.newBondId) book?.pairs.add(pairOf(act.bond[0], act.bond[1]));
     return result.ok;
   }
   if ("unbond" in act) {
@@ -148,7 +148,7 @@ export const perform = (person: Person, act: Act, book?: Ledger): boolean => {
       const was = now(person)[key];
       const where = Math.min(at, was.length);
       if (!mol.type([key], was.slice(0, where) + char + was.slice(where)).ok) return false;
-      if (tracked(char)) book?.typed.add(char);
+      if (isTracked(char)) book?.typed.add(char);
       at = where + 1;
     }
     return true;
@@ -175,7 +175,7 @@ export const perform = (person: Person, act: Act, book?: Ledger): boolean => {
     if (ok)
       for (const edit of act.tutor)
         if (edit.op === "set" && edit.path === "notes" && typeof edit.value === "string") {
-          for (const char of edit.value) if (tracked(char) && !view.notes.includes(char)) book?.typed.add(char);
+          for (const char of edit.value) if (isTracked(char) && !view.notes.includes(char)) book?.typed.add(char);
         } else if (edit.op === "insert" && edit.value !== null && typeof edit.value === "object" && !Array.isArray(edit.value)) {
           const value = edit.value as Record<string, Json>;
           if (String(edit.path).startsWith("atoms")) book?.atoms.add(String(value.id));
@@ -190,7 +190,7 @@ export const perform = (person: Person, act: Act, book?: Ledger): boolean => {
   while (offset >= 0 && act.at.endsWith(": ") && !/[1-9]/.test(whole[offset + act.at.length] ?? "")) offset = whole.indexOf(act.at, offset + 1);
   if (offset < 0) return false;
   for (let n = 0; n < act.raw.length; n++) text.insert(offset + act.at.length + n, act.raw[n]);
-  if (act.at === '"name": "') for (const char of act.raw) if (tracked(char)) book?.typed.add(char);
+  if (act.at === '"name": "') for (const char of act.raw) if (isTracked(char)) book?.typed.add(char);
   return true;
 };
 
@@ -249,7 +249,7 @@ export const together = (...acts: Act[]) => {
 };
 
 /** Five people: one removes the oxygen while four each add an atom bonded to it. */
-export const raced = () => {
+export const race = () => {
   const all = people(5);
   perform(all[0], { remove: "o1" });
   ["C", "N", "F", "Cl"].forEach((element, n) => perform(all[n + 1], { place: element, id: `p${n}`, x: 100 + 80 * n, y: 320, bondTo: "o1" }));
@@ -267,7 +267,7 @@ export const raced = () => {
 };
 
 /** Two fill in hydrogens on a bare carbon at once. */
-export const filledTogether = () => {
+export const fillTogether = () => {
   const bare = `${layout({ name: "", notes: "", atoms: [newAtom("C", 300, 200, "c")], bonds: [] } as unknown as Json)}\n`;
   const all = people(2, bare);
   perform(all[0], { fill: true });
@@ -290,16 +290,16 @@ export const tutorUndo = () => {
 };
 
 /** An empty file begins as water. */
-export const begun = () => {
+export const beginEmpty = () => {
   const [one] = people(1, "");
-  const began = one.mol.begin();
+  const hasBegun = one.mol.begin();
   look(one);
-  return { began, valid: valid(one.text.toString()) ?? true, formula: formula(one.mol.value), name: recognize(one.mol.value) };
+  return { hasBegun, valid: valid(one.text.toString()) ?? true, formula: formula(one.mol.value), name: recognize(one.mol.value) };
 };
 
 /** A methane one hydrogen short, as the tutor reads it. */
-export const described = () => {
-  const molecule: Written = {
+export const describeSample = () => {
+  const molecule: WrittenMolecule = {
     name: "Methane, nearly",
     notes: "one hydrogen short",
     atoms: [newAtom("C", 300, 200, "c"), newAtom("H", 300, 150, "h1"), newAtom("H", 250, 200, "h2"), newAtom("H", 350, 200, "h3")],
@@ -352,7 +352,7 @@ const randomAct = (person: Person, next: () => number, nextId: () => string, fre
   look(person);
   const view = now(person);
   const pick = <T>(list: T[]) => list[Math.floor(next() * list.length)];
-  const typing = () => (next() < 0.15 ? pick(['"', "\n", "é"]) + fresh() : fresh() + (next() < 0.3 ? fresh() : ""));
+  const randomText = () => (next() < 0.15 ? pick(['"', "\n", "é"]) + fresh() : fresh() + (next() < 0.3 ? fresh() : ""));
   const roll = next();
   if (view.atoms.length === 0 || roll < 0.15) {
     const bondTo = view.atoms.length > 0 && next() < 0.6 ? pick(view.atoms).id : undefined;
@@ -366,8 +366,8 @@ const randomAct = (person: Person, next: () => number, nextId: () => string, fre
   if (roll < 0.56 && view.bonds.length) return { cycle: pick(view.bonds).id };
   if (roll < 0.61) return { element: atom.id, to: pick(["C", "H", "O", "N", "Cl", "S"]) };
   if (roll < 0.65) return { charge: atom.id, by: next() < 0.5 ? 1 : -1 };
-  if (roll < 0.72) return { name: typing(), at: Math.floor(next() * (view.name.length + 1)) };
-  if (roll < 0.78) return { notes: typing(), at: Math.floor(next() * (view.notes.length + 1)) };
+  if (roll < 0.72) return { name: randomText(), at: Math.floor(next() * (view.name.length + 1)) };
+  if (roll < 0.78) return { notes: randomText(), at: Math.floor(next() * (view.notes.length + 1)) };
   if (roll < 0.82) {
     const key = next() < 0.5 ? "name" : "notes";
     return { erase: key, at: Math.floor(next() * Math.max(1, view[key].length)), count: 1 + Math.floor(next() * 2) };
@@ -383,15 +383,15 @@ const randomAct = (person: Person, next: () => number, nextId: () => string, fre
 };
 
 /** What `book` says was done and is not in `text` without anybody having undone it. */
-const lost = (text: string, book: Ledger) => {
+const findLosses = (text: string, book: Ledger) => {
   const final = JSON.parse(text) as { name: string; notes: string; atoms: { id: string }[]; bonds: { a: string; b: string }[] };
   const keptText = final.name + final.notes;
   const lostChars = [...book.typed].filter((one) => !keptText.includes(one) && !book.erased.has(one));
   const present = new Set(final.atoms.map((one) => one.id));
   const lostAtoms = [...book.atoms].filter((one) => !present.has(one) && !book.removed.has(one));
-  const bonded = new Set(final.bonds.map((one) => pairOf(one.a, one.b)));
+  const bondedPairs = new Set(final.bonds.map((one) => pairOf(one.a, one.b)));
   const lostPairs = [...book.pairs].filter((pair) => {
-    if (bonded.has(pair) || book.unbonded.has(pair)) return false;
+    if (bondedPairs.has(pair) || book.unbonded.has(pair)) return false;
     return !pair.split("\u0000").some((id) => book.removed.has(id));
   });
   return { lostChars, lostAtoms, lostPairs };
@@ -409,7 +409,7 @@ export const firstLoss = (
   hear: number,
   crowd: number,
   lastResorts = true,
-  watch?: (round: number, from: number, to: number, merged: string, settled: string, update: Uint8Array) => void,
+  watch?: (round: number, from: number, to: number, mergedText: string, settledText: string, update: Uint8Array) => void,
 ) => {
   const next = random(seed * 7919);
   let nextId = 0;
@@ -430,14 +430,14 @@ export const firstLoss = (
         if (from === to || next() >= hear) continue;
         const prior = Y.encodeStateAsUpdate(to.doc);
         exchange(from.doc, to.doc);
-        const merged = to.text.toString();
+        const mergedText = to.text.toString();
         look(to);
-        watch?.(round, from.doc.clientID, to.doc.clientID, merged, to.text.toString(), Y.mergeUpdates([prior, Y.encodeStateAsUpdate(from.doc)]));
+        watch?.(round, from.doc.clientID, to.doc.clientID, mergedText, to.text.toString(), Y.mergeUpdates([prior, Y.encodeStateAsUpdate(from.doc)]));
       }
-    let tidied = "";
+    let tidyNote = "";
     if (next() < 0.15) {
       const n = Math.floor(next() * all.length);
-      tidied = `${n + 1} tidied: ${all[n].tidier.tidy()}`;
+      tidyNote = `${n + 1} tidied: ${all[n].tidier.tidy()}`;
     }
     const clones = all.map((one) => {
       const doc = new Y.Doc();
@@ -451,9 +451,9 @@ export const firstLoss = (
     settleAll(clones, lastResorts);
     const ending = clones[0].text.toString();
     if (valid(ending) !== undefined) continue;
-    const losses = lost(ending, book);
+    const losses = findLosses(ending, book);
     if (losses.lostChars.length || losses.lostAtoms.length || losses.lostPairs.length)
-      return { round, acts, tidied, found: losses, before, states, acted: all.map((one) => Y.encodeStateAsUpdate(one.doc)), after: all.map((one) => one.text.toString()), ending };
+      return { round, acts, tidyNote, losses, before, states, afterStates: all.map((one) => Y.encodeStateAsUpdate(one.doc)), after: all.map((one) => one.text.toString()), ending };
   }
   return undefined;
 };
@@ -519,7 +519,7 @@ export const soak = (seeds: number, rounds: number, hear: number, crowd: number,
       continue;
     }
     out.untidy += untidyCount(texts[0]);
-    const { lostChars, lostAtoms, lostPairs } = lost(texts[0], book);
+    const { lostChars, lostAtoms, lostPairs } = findLosses(texts[0], book);
     out.typed += book.typed.size;
     out.lostTyping += lostChars.length;
     out.atoms += book.atoms.size;

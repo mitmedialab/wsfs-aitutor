@@ -41,7 +41,7 @@
     pieces,
     problems as chemistryProblems,
     recognize,
-    signed,
+    formatCharge,
   } from "./chemistry";
   import { HEIGHT, MOLECULE, WIDTH, current, describe, type Atom, type Molecule } from "./format";
   import { bondAtoms, changeCharge, cycleBond, fillHydrogens, moveAtom, placeAtom, removeAtom, setElement, unbond } from "./actions";
@@ -58,7 +58,7 @@
     onWrite: () => wrote?.(),
     schedule: (callback) => requestAnimationFrame(callback),
   });
-  const tidier = new Tidier(doc, { wrote: () => wrote?.() });
+  const tidier = new Tidier(doc, { onWrite: () => wrote?.() });
 
   let molecule = $state.raw<Molecule>(doc.value);
   let textProblems = $state.raw(doc.problems);
@@ -70,11 +70,11 @@
   let element = $state("C");
   let tool = $state<"build" | "move" | "erase">("build");
   let lewis = $state(true);
-  let selected = $state<string | undefined>(undefined);
+  let selectedId = $state<string | undefined>(undefined);
 
   /** A gesture under way: an atom being dragged, or a bond being drawn out of one. */
   type Gesture =
-    | { kind: "move"; id: string; x: number; y: number; moved: boolean }
+    | { kind: "move"; id: string; x: number; y: number; hasMoved: boolean }
     | { kind: "bond"; from: string; x: number; y: number; startX: number; startY: number }
     | { kind: "place"; x: number; y: number };
   let gesture = $state<Gesture | undefined>(undefined);
@@ -84,12 +84,12 @@
   const sync = (node: HTMLInputElement | HTMLTextAreaElement, value: string) => {
     if (node.value === value) return;
     const change = characterEdit(0, node.value, value);
-    const moved = (at: number) =>
+    const moveCaret = (at: number) =>
       at <= change.offset ? at : at >= change.offset + change.length ? at + change.content.length - change.length : change.offset + change.content.length;
     const focused = document.activeElement === node;
     const [start, stop] = [node.selectionStart ?? 0, node.selectionEnd ?? 0];
     node.value = value;
-    if (focused) node.setSelectionRange(moved(start), moved(stop));
+    if (focused) node.setSelectionRange(moveCaret(start), moveCaret(stop));
   };
   const syncFields = () => {
     if (fields.size === 0) return;
@@ -103,7 +103,7 @@
     molecule = doc.value;
     textProblems = doc.problems;
     canUndoTutor = doc.canUndoTutor;
-    if (selected && !doc.value.atoms.some((atom) => atom.id === selected)) selected = undefined;
+    if (selectedId && !doc.value.atoms.some((atom) => atom.id === selectedId)) selectedId = undefined;
     syncFields();
   });
 
@@ -196,7 +196,7 @@
       removeAtom(doc, atom.id);
       return;
     }
-    if (tool === "move" || event.shiftKey) gesture = { kind: "move", id: atom.id, x: atom.x, y: atom.y, moved: false };
+    if (tool === "move" || event.shiftKey) gesture = { kind: "move", id: atom.id, x: atom.x, y: atom.y, hasMoved: false };
     else gesture = { kind: "bond", from: atom.id, x: at.x, y: at.y, startX: at.x, startY: at.y };
   };
 
@@ -209,17 +209,17 @@
 
   const downOnCanvas = (event: PointerEvent) => {
     if (event.button !== 0) return;
-    selected = undefined;
+    selectedId = undefined;
     if (readonly || tool !== "build") return;
     svg?.setPointerCapture(event.pointerId);
     const at = point(event);
     gesture = { kind: "place", x: at.x, y: at.y };
   };
 
-  const moving = (event: PointerEvent) => {
+  const onPointerMove = (event: PointerEvent) => {
     if (!gesture) return;
     const at = point(event);
-    if (gesture.kind === "move") gesture = { ...gesture, x: at.x, y: at.y, moved: true };
+    if (gesture.kind === "move") gesture = { ...gesture, x: at.x, y: at.y, hasMoved: true };
     else if (gesture.kind === "bond") gesture = { ...gesture, x: at.x, y: at.y };
   };
 
@@ -229,29 +229,29 @@
     if (!active) return;
     const at = point(event);
     if (active.kind === "move") {
-      if (active.moved) moveAtom(doc, active.id, at.x, at.y);
-      else selected = active.id;
+      if (active.hasMoved) moveAtom(doc, active.id, at.x, at.y);
+      else selectedId = active.id;
     } else if (active.kind === "bond") {
       const target = atomAt(at.x, at.y, active.from);
       if (target) bondAtoms(doc, active.from, target.id);
       else if (Math.hypot(at.x - active.startX, at.y - active.startY) > 22) placeAtom(doc, element, at.x, at.y, { bondTo: active.from });
-      else selected = active.from;
+      else selectedId = active.from;
     } else if (active.kind === "place") {
       const placement = placeAtom(doc, element, at.x, at.y);
-      if (placement.ok) selected = placement.id;
+      if (placement.ok) selectedId = placement.id;
     }
   };
 
-  const keyed = (event: KeyboardEvent) => {
-    if (readonly || !selected) return;
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (readonly || !selectedId) return;
     if (event.key === "Delete" || event.key === "Backspace") {
-      removeAtom(doc, selected);
-      selected = undefined;
+      removeAtom(doc, selectedId);
+      selectedId = undefined;
       event.preventDefault();
     }
   };
 
-  const selectedAtom = $derived(selected ? byId.get(selected) : undefined);
+  const selectedAtom = $derived(selectedId ? byId.get(selectedId) : undefined);
 
   /** Two short lines either side of a bond's line, or three, for a double or a triple. */
   const lines = (a: { x: number; y: number }, b: { x: number; y: number }, order: number) => {
@@ -347,10 +347,10 @@
         role="application"
         aria-label="Molecule canvas"
         onpointerdown={downOnCanvas}
-        onpointermove={moving}
+        onpointermove={onPointerMove}
         onpointerup={up}
         onpointercancel={() => (gesture = undefined)}
-        onkeydown={keyed}
+        onkeydown={onKeyDown}
         data-region="molecule-canvas"
       >
         {#each molecule.bonds as bond (bond.id)}
@@ -375,20 +375,20 @@
           {@const problem = wrongBy.get(atom.id)}
           <g
             class="atom"
-            class:selected={selected === atom.id}
+            class:selected={selectedId === atom.id}
             data-region="atom"
             data-id={atom.id}
             data-element={atom.element}
             data-problem={problem?.state ?? ""}
             onpointerdown={(event) => downOnAtom(event, atom)}
           >
-            <title>{problem ? problem.message : `${elementInfo.name}${atom.charge ? `, charge ${signed(atom.charge)}` : ""}`}</title>
+            <title>{problem ? problem.message : `${elementInfo.name}${atom.charge ? `, charge ${formatCharge(atom.charge)}` : ""}`}</title>
             {#if problem}<circle cx={at.x} cy={at.y} r={radius(atom.element) + 5} class="wrong" />{/if}
             {#if atom.by === "tutor"}<circle cx={at.x} cy={at.y} r={radius(atom.element) + 3} class="tutor-ring" data-region="tutor-badge" />{/if}
             <circle cx={at.x} cy={at.y} r={radius(atom.element)} fill={elementInfo.color} class="ball" />
             <text x={at.x} y={at.y} fill={elementInfo.ink} class="symbol">{atom.element}</text>
             {#if atom.charge}
-              <text x={at.x + radius(atom.element) + 2} y={at.y - radius(atom.element) + 2} class="charge">{signed(atom.charge)}</text>
+              <text x={at.x + radius(atom.element) + 2} y={at.y - radius(atom.element) + 2} class="charge">{formatCharge(atom.charge)}</text>
             {/if}
           </g>
           {#each dots(atom) as dot, n (n)}
@@ -399,11 +399,11 @@
     </div>
 
     <aside class="facts" data-region="molecule-facts">
-      <div class="formula" data-region="formula" data-formula={parts.map(({ symbol, count }) => `${symbol}${count === 1 ? "" : count}`).join("") + (total ? signed(total) : "")}>
+      <div class="formula" data-region="formula" data-formula={parts.map(({ symbol, count }) => `${symbol}${count === 1 ? "" : count}`).join("") + (total ? formatCharge(total) : "")}>
         {#if parts.length === 0}
           <span class="muted">No atoms yet</span>
         {:else}
-          {#each parts as { symbol, count } (symbol)}{symbol}{#if count > 1}<sub>{count}</sub>{/if}{/each}{#if total}<sup>{signed(total)}</sup>{/if}
+          {#each parts as { symbol, count } (symbol)}{symbol}{#if count > 1}<sub>{count}</sub>{/if}{/each}{#if total}<sup>{formatCharge(total)}</sup>{/if}
         {/if}
       </div>
       <div class="muted" data-region="molar-mass">{molarMass(molecule)} g/mol · {molecule.atoms.length} atoms{groups > 1 ? ` · ${groups} separate pieces` : ""}</div>
@@ -414,7 +414,7 @@
         <ul class="wrongs" data-region="valence-problems">
           {#each wrong as one (one.atom)}
             <li>
-              <button type="button" onclick={() => (selected = one.atom)} data-region="valence-problem" data-atom={one.atom}>
+              <button type="button" onclick={() => (selectedId = one.atom)} data-region="valence-problem" data-atom={one.atom}>
                 <span class="tag" style={`--fill: ${ELEMENTS[one.element].color}; --ink: ${ELEMENTS[one.element].ink}`}>{one.element}</span>
                 {one.message}
               </button>
@@ -430,12 +430,12 @@
         <section class="chosen" data-region="selected-atom" data-id={selectedAtom.id}>
           <div class="row">
             <strong>{ELEMENTS[selectedAtom.element].name}</strong>
-            <span class="muted">{count.bonds} of {count.wants} bonds · {count.lonePairs} lone pair{count.lonePairs === 1 ? "" : "s"}</span>
+            <span class="muted">{count.bonds} of {count.usualBonds} bonds · {count.lonePairs} lone pair{count.lonePairs === 1 ? "" : "s"}</span>
           </div>
           <div class="row">
             <span class="muted">Charge</span>
             <Button size="icon-xs" variant="outline" onclick={() => changeCharge(doc, selectedAtom.id, -1)} data-region="charge-down" title="One more electron">−</Button>
-            <span data-region="charge">{selectedAtom.charge === 0 ? "0" : signed(selectedAtom.charge)}</span>
+            <span data-region="charge">{selectedAtom.charge === 0 ? "0" : formatCharge(selectedAtom.charge)}</span>
             <Button size="icon-xs" variant="outline" onclick={() => changeCharge(doc, selectedAtom.id, 1)} data-region="charge-up" title="One fewer electron">+</Button>
             <span class="grow"></span>
             <Button size="icon-xs" variant="ghost" onclick={() => removeAtom(doc, selectedAtom.id)} data-region="atom-delete" title="Remove this atom and its bonds"><Trash /></Button>
@@ -455,7 +455,7 @@
 
       <textarea class="notes" placeholder="Notes -- what is this molecule, what did you notice?" rows="3" disabled={readonly} use:textField={"notes"} data-region="molecule-notes" aria-label="Notes"></textarea>
       <p class="hint muted">
-        Drag from one atom to another to bond them -- or into empty space for a new atom. Click a bond for double or triple. Shift-drag moves an atom; Delete removes the selected one.
+        Drag from one atom to another to bond them -- or into empty space for a new atom. Click a bond for double or triple. Shift-drag moves an atom; Delete removes the selectedId one.
       </p>
     </aside>
   </div>

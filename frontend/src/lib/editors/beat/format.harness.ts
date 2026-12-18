@@ -4,11 +4,11 @@ import * as Y from "yjs";
 import { random } from "../../json/parse.harness";
 import { JsonDocument, layout } from "../../json/document";
 import type { Json } from "../../json/parse";
-import { BEAT, describe, newTrack, setStep, type Beat, type Sound, type Written } from "./format";
+import { BEAT, describe, newTrack, setStep, type Beat, type Sound, type WrittenBeat } from "./format";
 import { Ledger, countLost, total, type Account, type Cause } from "../../json/ledger.harness";
 
 /** A small beat with ids that do not change, as a file holds it. */
-export const BEGIN: Written = {
+export const BEGIN: WrittenBeat = {
   title: "Groove",
   tempo: 100,
   length: 8,
@@ -47,7 +47,7 @@ const exchange = (from: Y.Doc, to: Y.Doc) => Y.applyUpdate(to, Y.encodeStateAsUp
 
 /** Everybody hears everybody and settles, until nothing more happens. */
 const settleAll = (all: Person[], ledger?: Ledger) => {
-  let repaired = false;
+  let hasRepaired = false;
   const as = (cause: Cause) => ledger && (ledger.cause = cause);
   for (let round = 0; round < 8; round++) {
     for (const a of all) for (const b of all) if (a !== b) exchange(a.doc, b.doc);
@@ -56,8 +56,8 @@ const settleAll = (all: Person[], ledger?: Ledger) => {
     for (const one of all) one.beat.flush();
     if (all.map((one) => one.text.toString()).join("\u0000") === before) {
       // Quiet: what the last resort waits for, once.
-      if (repaired) return;
-      repaired = true;
+      if (hasRepaired) return;
+      hasRepaired = true;
       as("repair");
       for (const one of all) one.beat.repair();
     }
@@ -74,7 +74,7 @@ export type Act =
   | { name: string; type: string; at: number }
   | { erase: string; at: number }
   | { tempo: number }
-  | { over: "tempo"; typed: string }
+  | { over: "tempo"; typedText: string }
   | { remove: string }
   | { move: string; by: -1 | 1 }
   | { add: Sound; id: string }
@@ -119,7 +119,7 @@ export const perform = (person: Person, act: Act): boolean => {
     if (node?.kind !== "number") return false;
     Y.transact(person.doc, () => text.delete(node.offset, node.length));
     let at = node.offset;
-    for (const char of act.typed) text.insert(at++, char);
+    for (const char of act.typedText) text.insert(at++, char);
     return true;
   }
   if ("remove" in act) {
@@ -190,19 +190,19 @@ export const together = (a: Act, b: Act) => {
 };
 
 /** The starter, as the view begins an empty file: what a person sees first, as the tutor reads it. */
-export const described = () => {
+export const describeStarter = () => {
   const [one] = people(1);
   return describe(one.beat.value);
 };
 
 /** An empty file begins as the starter: a readable beat, its steps one line a track. */
-export const begun = () => {
+export const beginEmpty = () => {
   const [one] = people(1, "");
-  const began = one.beat.begin();
+  const hasBegun = one.beat.begin();
   one.beat.flush();
   const text = one.text.toString();
   return {
-    began,
+    hasBegun,
     valid: valid(text) ?? true,
     tracks: one.beat.value.tracks.map((track) => track.sound).join(","),
     oneLineSteps: text.split("\n").filter((line) => line.includes('"steps"')).every((line) => line.trim().endsWith("],") || line.trim().endsWith("]")),
@@ -214,9 +214,9 @@ export const pastTheEnd = () => {
   const short = START.replace("[1, 0, 0, 0, 1, 0, 0, 0]", "[1, 0]");
   const [one] = people(1, short);
   one.beat.flush();
-  const performed = setStep(one.beat, 0, 5, 1).ok;
+  const ok = setStep(one.beat, 0, 5, 1).ok;
   one.beat.flush();
-  return { done: performed, kick: JSON.parse(one.text.toString()).tracks[0].steps, read: one.beat.value.tracks[0].steps.join("") };
+  return { ok, kick: JSON.parse(one.text.toString()).tracks[0].steps, readBack: one.beat.value.tracks[0].steps.join("") };
 };
 
 /** The things people do, for every pair of them at once. */
@@ -229,7 +229,7 @@ const ACTS: Act[] = [
   { name: "k", type: "!", at: 4 },
   { erase: "k", at: 1 },
   { tempo: 120 },
-  { over: "tempo", typed: "96" },
+  { over: "tempo", typedText: "96" },
   { remove: "k" },
   { remove: "b" },
   { move: "b", by: -1 },
@@ -265,7 +265,7 @@ const randomAct = (person: Person, next: () => number, nextId: () => string): Ac
   if (roll < 0.6) return { name: track.id, type: ["a", "bc", " ", "é"][Math.floor(next() * 4)], at: Math.floor(next() * (track.name.length + 1)) };
   if (roll < 0.65) return { erase: track.id, at: Math.floor(next() * Math.max(1, track.name.length)) };
   if (roll < 0.7) return { tempo: 60 + Math.floor(next() * 120) };
-  if (roll < 0.73) return { over: "tempo", typed: String(60 + Math.floor(next() * 120)) };
+  if (roll < 0.73) return { over: "tempo", typedText: String(60 + Math.floor(next() * 120)) };
   if (roll < 0.78) return { remove: track.id };
   if (roll < 0.85) return { move: track.id, by: next() < 0.5 ? -1 : 1 };
   if (roll < 0.92) return { add: (["kick", "hat", "lead", "pluck"] as const)[Math.floor(next() * 4)], id: nextId() };
@@ -344,22 +344,22 @@ export const firstLoss = (seed: number, rounds: number, hear: number, crowd: num
   let states: string[] = [];
   for (let round = 0; round < rounds; round++) {
     states = all.map((one) => Buffer.from(Y.encodeStateAsUpdate(one.doc)).toString("base64"));
-    const performed: string[] = [];
+    const performedActs: string[] = [];
     for (const [n, person] of all.entries()) {
       if (next() < 0.3) continue;
       const act = randomAct(person, next, () => `t${seed}-${nextId++}`);
-      if (act !== undefined) performed.push(`${n + 1}: ${JSON.stringify(act)} -> ${perform(person, act)}`);
+      if (act !== undefined) performedActs.push(`${n + 1}: ${JSON.stringify(act)} -> ${perform(person, act)}`);
     }
-    const heard: string[] = [];
+    const deliveries: string[] = [];
     for (const from of all)
       for (const to of all) {
         if (from === to || next() >= hear) continue;
         exchange(from.doc, to.doc);
         to.beat.flush();
-        heard.push(`${from.doc.clientID}->${to.doc.clientID}`);
+        deliveries.push(`${from.doc.clientID}->${to.doc.clientID}`);
       }
     const ending = settledCopy();
-    if (valid(ending) !== undefined) return { round, done: performed, heard, before, after: all.map((one) => one.text.toString()), ending, states, afterStates: all.map((one) => Buffer.from(Y.encodeStateAsUpdate(one.doc)).toString("base64")) };
+    if (valid(ending) !== undefined) return { round, acts: performedActs, deliveries, before, after: all.map((one) => one.text.toString()), ending, states, afterStates: all.map((one) => Buffer.from(Y.encodeStateAsUpdate(one.doc)).toString("base64")) };
     before = all.map((one) => one.text.toString());
   }
   return undefined;
@@ -391,10 +391,10 @@ export const lossesIn = (
       if (next() < 0.3) continue;
       const act = randomAct(person, next, () => `t${seed}-${nextId++}`);
       if (act === undefined) continue;
-      let performed: Act = act;
+      let performedAct: Act = act;
       if ("name" in act) {
         ledger.cause = "type";
-        perform(person, (performed = { ...act, type: ledger.freshen(act.type, act.name) }));
+        perform(person, (performedAct = { ...act, type: ledger.freshen(act.type, act.name) }));
       } else {
         ledger.cause = "erase" in act ? "erase" : "remove" in act ? "remove" : "move" in act ? "move" : "tutor" in act ? "tutor" : "other";
         // What they had seen when they did it -- if they could: moving the top one up does nothing.
@@ -404,7 +404,7 @@ export const lossesIn = (
           if ("move" in act) ledger.recordDestruction(act.move, "move", stateVector);
         }
       }
-      watch?.(`${round} c${person.doc.clientID} ${JSON.stringify(performed)}`, texts());
+      watch?.(`${round} c${person.doc.clientID} ${JSON.stringify(performedAct)}`, texts());
     }
     for (const from of all)
       for (const to of all) {

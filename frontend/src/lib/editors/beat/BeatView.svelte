@@ -39,7 +39,7 @@
     SCALE_NAMES,
     SCALES,
     SOUNDS,
-    converted,
+    convertSteps,
     describe,
     isDrum,
     newTrack,
@@ -70,8 +70,8 @@
   let playhead = $state<number | undefined>(undefined);
   let playing = $state(false);
   /** The tempo while its slider is held: written when it is let go. */
-  let dragging = $state<number | undefined>(undefined);
-  let adding = $state<Sound>("lead");
+  let draggedTempo = $state<number | undefined>(undefined);
+  let newSound = $state<Sound>("lead");
   let root = $state<HTMLElement>();
   let grid = $state<HTMLElement>();
 
@@ -104,7 +104,7 @@
     lastShown.set(node, value);
     if (node.value === value) return;
     const change = characterEdit(0, node.value, value);
-    const moved = (at: number) =>
+    const moveCaret = (at: number) =>
       at <= change.offset
         ? at
         : at >= change.offset + change.length
@@ -113,7 +113,7 @@
     const focused = document.activeElement === node;
     const [start, stop] = [node.selectionStart ?? 0, node.selectionEnd ?? 0];
     node.value = value;
-    if (focused) node.setSelectionRange(moved(start), moved(stop));
+    if (focused) node.setSelectionRange(moveCaret(start), moveCaret(stop));
   };
 
   /**
@@ -235,14 +235,14 @@
     const edits = [{ op: "set" as const, path: ["tracks", track.at, "sound"], value: sound }];
     // Across drums and melodies a step means something else: hits keep their places.
     if (isDrum(sound) !== isDrum(track.sound))
-      edits.push({ op: "set" as const, path: ["tracks", track.at, "steps"], value: converted(track.steps, sound) as never });
+      edits.push({ op: "set" as const, path: ["tracks", track.at, "steps"], value: convertSteps(track.steps, sound) as never });
     doc.edit(edits);
   };
 
   const addTrack = () => {
     if (readonly) return;
     const list = doc.node(["tracks"]);
-    doc.edit([{ op: "insert", path: ["tracks"], index: list?.children.length ?? 0, value: newTrack(adding, beat.length) }]);
+    doc.edit([{ op: "insert", path: ["tracks"], index: list?.children.length ?? 0, value: newTrack(newSound, beat.length) }]);
   };
 
   const move = (gridTrack: Track, by: -1 | 1) => {
@@ -261,7 +261,7 @@
     }
   };
 
-  const tempo = $derived(dragging ?? beat.tempo);
+  const tempo = $derived(draggedTempo ?? beat.tempo);
   const melodic = (track: Track) => !isDrum(track.sound);
   const degrees = Array.from({ length: DEGREES }, (_, n) => DEGREES - 1 - n);
 </script>
@@ -312,10 +312,10 @@
           max="220"
           value={tempo}
           disabled={readonly}
-          oninput={(event) => (dragging = Number(event.currentTarget.value))}
+          oninput={(event) => (draggedTempo = Number(event.currentTarget.value))}
           onchange={(event) => {
             set(["tempo"], Number(event.currentTarget.value));
-            dragging = undefined;
+            draggedTempo = undefined;
           }}
           data-region="tempo"
         />
@@ -471,7 +471,7 @@
     </div>
     {#if !readonly}
       <div class="adder">
-        <select bind:value={adding} data-region="add-track-sound" aria-label="Sound for the new track">
+        <select bind:value={newSound} data-region="add-track-sound" aria-label="Sound for the new track">
           {#each SOUNDS as sound (sound)}
             <option value={sound}>{sound}</option>
           {/each}

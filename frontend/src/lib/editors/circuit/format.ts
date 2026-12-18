@@ -72,7 +72,7 @@ export type Part = {
 export type Circuit = { title: string; notes: string; parts: Part[] };
 
 /** A circuit as it is written: parts without their places in a list. */
-export type Written = Omit<Circuit, "parts"> & { parts: Omit<Part, "at">[] };
+export type WrittenCircuit = Omit<Circuit, "parts"> & { parts: Omit<Part, "at">[] };
 
 /** A short random id for a new part. */
 export const newId = () => Math.random().toString(36).slice(2, 8);
@@ -108,7 +108,7 @@ export const newPart = (kind: Kind, from: Point, to: Point, value?: number): Omi
 });
 
 /** What a new circuit starts as: one battery and one bulb, lit -- something working to change. */
-export const starter = (): Written => ({
+export const starter = (): WrittenCircuit => ({
   title: "My circuit",
   notes: "",
   parts: [
@@ -188,8 +188,8 @@ export const reading = (value: number, unit: string) => {
   const size = Math.abs(value);
   if (size !== 0 && size < 0.01) return `${(value * 1000).toPrecision(3).replace(/\.?0+$/, "")} m${unit}`;
   if (size >= 1000) return `${(value / 1000).toPrecision(3).replace(/\.?0+$/, "")} k${unit}`;
-  const rounded = Number(value.toPrecision(3));
-  return `${Object.is(rounded, -0) ? 0 : rounded} ${unit}`;
+  const roundedValue = Number(value.toPrecision(3));
+  return `${Object.is(roundedValue, -0) ? 0 : roundedValue} ${unit}`;
 };
 
 /**
@@ -227,12 +227,12 @@ export const fieldNow = (doc: JsonDocument<Circuit>, path: Segment[], otherwise:
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Configure, Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { CIRCUITS, begun, described, everyPair, holdsUp, metered, solved, together, tutorUndo } from "./format.harness";
+import type { CIRCUITS, beginEmpty, describeStarter, everyPair, holdsUp, readMeters, solveLaid, together, tutorUndo } from "./format.harness";
 
 declare namespace CircuitFile {
   /** the solver, against circuits worked by hand: every part's current, and what is wrong */
-  export type Solved = Table<
-    typeof solved,
+  export type Solutions = Table<
+    typeof solveLaid,
     [
       /** Ohm's law: 9 V across 10 Ω is 0.9 A, the same all the way round */
       [args: [(typeof CIRCUITS)["ohm"]], expected: { amps: { bat: "0.9 A"; top: "0.9 A"; R: "0.9 A"; bottom: "0.9 A" }; issues: [] }],
@@ -265,18 +265,18 @@ declare namespace CircuitFile {
   >;
 
   /** meters read what they should, and a bulb in series with another glows half as bright (a quarter of the power) */
-  export type Metered = Expect<Invoke<typeof metered, []>, "=", { ammeter: "3 A"; voltmeter: "12 V"; glow: [1, 0.5] }>;
+  export type Meters = Expect<Invoke<typeof readMeters, []>, "=", { ammeter: "3 A"; voltmeter: "12 V"; glow: [1, 0.5] }>;
 
   /** an empty file begins as a lit bulb, every point on one line */
-  export type Begun = Expect<
-    Invoke<typeof begun, []>,
+  export type Start = Expect<
+    Invoke<typeof beginEmpty, []>,
     "=",
-    { began: true; valid: true; kinds: "battery,wire,bulb,wire"; lit: true; pointsOnOneLine: true }
+    { hasBegun: true; valid: true; kinds: "battery,wire,bulb,wire"; lit: true; pointsOnOneLine: true }
   >;
 
   /** what the tutor reads: the parts, the nodes they join, and what every one carries */
-  export type Described = Expect<
-    Invoke<typeof described, []>,
+  export type Description = Expect<
+    Invoke<typeof describeStarter, []>,
     "=",
     "Circuit: Bulb\nNotes: Why does it light?\n4 parts on a grid of points [column, row], in the file as parts[i]. Points joined by wire (or a closed switch, or an ammeter) are one NODE; node voltages are measured from a battery's negative end.\nNodes: A at 9 V: [1,2] [6,2]; B at 0 V: [1,6] [6,6]\n[0] battery (id b) 9 V, - end [1,6] (node B), + end [1,2] (node A): 0.9 A flowing [1,6] -> [1,2]\n[1] wire (id w), [1,2] (node A) to [6,2] (node A): 0.9 A flowing [1,2] -> [6,2]\n[2] bulb (id L, \"Lamp\") 10 Ω, [6,2] (node A) to [6,6] (node B): 0.9 A flowing [6,2] -> [6,6], 9 V across it, 8.1 W, glowing at 100%\n[3] switch (id s), [6,6] (node B) to [1,6] (node B): closed, 0.9 A flowing [6,6] -> [1,6]"
   >;
