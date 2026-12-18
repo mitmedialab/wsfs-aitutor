@@ -170,13 +170,13 @@ def with_models(schema: dict, offered: list[str]) -> dict:
 
 class Course(Factory, tablename("plural"), table=True):
     """A course: people are enrolled in it (`CourseEnrollment`) and its
-    activities are `CourseEvent`s. Its name is unique."""
+    activities are `CourseActivity`s. Its name is unique."""
 
     name: str = Field(
         unique=True,
         index=True,
         nullable=False,
-        description="Human readble / display name of the course.",
+        description="Human readable / display name of the course.",
     )
 
     description: Optional[str] = Field(description="A description of the course.")

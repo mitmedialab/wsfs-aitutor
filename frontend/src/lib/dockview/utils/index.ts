@@ -105,7 +105,7 @@ export type AddedPanelByView<T extends ViewKey = ViewKey> = {
   split: ISplitviewPanel;
 }[T];
 
-/** A collection of svelte components (v5 / "runes mode" and/or v4 / "legacy mode") that can be used as panel componets (their props are restricted according to the view type) */
+/** A collection of svelte components (v5 / "runes mode" and/or v4 / "legacy mode") that can be used as panel components (their props are restricted according to the view type) */
 export type ComponentsConstraint<ViewType extends ViewKey> = Record<
   string,
   Exclude<
@@ -117,7 +117,7 @@ export type ComponentsConstraint<ViewType extends ViewKey> = Record<
 export type CustomComponentConstraint<Props extends Record<string, any>> =
   Record<string, Component<Props, Record<string, any>, any>>;
 
-/** A collection of snippets that can be used as panel componets (their props are restricted according to the view type) */
+/** A collection of snippets that can be used as panel components (their props are restricted according to the view type) */
 export type SnippetsConstraint<ViewType extends ViewKey> = Record<
   string,
   Snippet<[PanelComponentProps<ViewType>]>
@@ -143,7 +143,7 @@ type SnippetOrComponentTuple<TProps extends Record<string, any>> =
 
 /**
  * What a tab context menu is rendered with. Deliberately the argument shape
- * upstream's `IContextMenuItemComponentProps` carries, so a later licence
+ * upstream's `IContextMenuItemComponentProps` carries, so a later license
  * purchase is a swap rather than a rewrite.
  */
 export type ITabContextMenuProps = {
@@ -354,7 +354,7 @@ type CustomizedViewProps<
   Additional extends AdditionalAddPanelOptions<ViewType> = never
 > = {
   /**
-   * CAUTION: Snippets with no arguments (like the one below) do unfortunately satisfy the `components` type costraint, but must be provided within the `snippets` object
+   * CAUTION: Snippets with no arguments (like the one below) do unfortunately satisfy the `components` type constraint, but must be provided within the `snippets` object
    * @example
    * ```ts
    * {#snippet snippetWithNoArguments()}

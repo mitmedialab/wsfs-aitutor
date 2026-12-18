@@ -23,7 +23,7 @@ class User(Factory, tablename("plural"), table=True):
         sa_column_kwargs={"server_default": "false"},
         description=(
             "Administers every course and the platform itself. The only role"
-            " a user has outside a course; course roles are on enrolments."
+            " a user has outside a course; course roles are on enrollments."
         ),
     )
     guest: bool = Field(

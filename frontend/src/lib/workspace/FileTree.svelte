@@ -202,7 +202,7 @@
 
      THE MAKING PAIR IS AT THE TOP because it is the only half of this panel
      nothing else announces. Download and Upload are about a workspace that
-     already exists and can wait to be found; a student who has not learnt
+     already exists and can wait to be found; a student who has not learned
      that a right click offers anything has no way to make their first file,
      and an explorer they cannot put a file into is not an explorer. The
      right click still does everything these do, and more precisely -- these
@@ -212,7 +212,7 @@
        so it keeps its size while the tree grows.
 
        GONE ENTIRELY when the panel is read-only, rather than disabled in
-       place. Two greyed buttons at the top of a panel are a promise that
+       place. Two grayed buttons at the top of a panel are a promise that
        something elsewhere will turn them on, and nothing will; the strip
        under the tree says why they are not there. -->
   {#if !readonly}
@@ -255,7 +255,7 @@
       THE ONE PANEL THAT IS SCALED RATHER THAN RESIZED, and it has to be.
 
       Everywhere else, `--wsfs-text-scale` moves font sizes and leaves the
-      layout alone. The tree cannot be asked that: it is virtualised, so its
+      layout alone. The tree cannot be asked that: it is virtualized, so its
       row positions are computed in JavaScript from an item height fixed when
       the model was built, and a stylesheet that grows the type without
       growing the rows gets text in 30px slots -- clipped, and overlapping the
@@ -282,7 +282,7 @@
       <MenuLayer anchor={menu.context.anchorRect}>
         <!--
           The tree's palette, on a menu that is not inside the tree: it reads
-          `--trees-*` for its colours, and would otherwise wear the neutral
+          `--trees-*` for its colors, and would otherwise wear the neutral
           fallbacks while everything around it wore the theme. Its SIZE comes
           from the panel -- see the stylesheet below.
         -->
@@ -430,7 +430,7 @@
 <!--
   The regression this replaces: a chain of custom properties that resolved to
   nothing at all, leaving the rows behind the menu legible through it. A
-  computed colour, so it needs the real stylesheet in a real browser.
+  computed color, so it needs the real stylesheet in a real browser.
 -->
 {#snippet menuIsASurface(
   FileTree: typeof Self,
@@ -649,7 +649,7 @@
   moment the menu opens -- and it must not be painted for it. Lighting it on
   `:focus` left every mouse-opened menu with its first action looking
   hovered, and a second one lit beside it once the pointer moved. Computed
-  colours, so a real browser.
+  colors, so a real browser.
 -->
 {#snippet menuLightsNothingUntilAsked(
   FileTree: typeof Self,
@@ -1017,7 +1017,7 @@
    * tree's own component, which names its size in `--trees-*` and has never
    * heard of any of that. So it is told here, in the one declaration it does
    * read -- and told a MULTIPLE of the size it already was, so a panel nobody
-   * has touched is unchanged. An explorer turned up for a lecture theatre
+   * has touched is unchanged. An explorer turned up for a lecture theater
    * whose menu still whispers is half a feature.
    *
    * The size and the surface. The padding and the corners are the same as
@@ -1032,7 +1032,7 @@
     --trees-menu-font-size: calc(0.875rem * var(--wsfs-text-scale, 1));
 
     /*
-     * AND THE COLOURS, WHICH THE MENU CANNOT REACH ON ITS OWN.
+     * AND THE COLORS, WHICH THE MENU CANNOT REACH ON ITS OWN.
      *
      * The menu asks for `--trees-search-bg` and the tree's other resolved
      * variables, and the note above its own rule says why: it expects to be a
@@ -1046,7 +1046,7 @@
      * `theme` on this element carries the `--trees-theme-*` half of the
      * palette, which is the half a consumer CAN see. So the chains the tree
      * would have resolved are resolved here instead, from those, ending on
-     * the app's own popover colours so a menu opened before the theme's fetch
+     * the app's own popover colors so a menu opened before the theme's fetch
      * lands is still a surface rather than a hole.
      */
     --trees-menu-bg: var(

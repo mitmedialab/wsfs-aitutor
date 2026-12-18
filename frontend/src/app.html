@@ -41,14 +41,14 @@
 			 * HERE RATHER THAN IN A COMPONENT, and that is the whole point of it.
 			 * Anything written in Svelte can only appear once the bundle has been
 			 * fetched, parsed and hydrated -- which is precisely the stretch this
-			 * is meant to cover. A spinner that needs the thing it is apologising
+			 * is meant to cover. A spinner that needs the thing it is apologizing
 			 * for is no spinner at all. This is markup and CSS in the document, so
 			 * the browser paints it on the first frame, before a byte of the app
 			 * has arrived.
 			 *
-			 * WHICH IS WHY THE COLOURS ARE COPIED RATHER THAN REFERENCED. The
+			 * WHICH IS WHY THE COLORS ARE COPIED RATHER THAN REFERENCED. The
 			 * `--background` and `--foreground` tokens live in the stylesheet the
-			 * app loads; naming them here would mean this had no colours until
+			 * app loads; naming them here would mean this had no colors until
 			 * that arrived. They are the same `oklch` values as `app.css`, so
 			 * nothing shifts when the real stylesheet lands -- if those are ever
 			 * changed, change them here too.
@@ -210,7 +210,7 @@
 				<p id="starting-title">Opening your workspace</p>
 				<!--
 					`>>>` is the Python prompt, which is what this whole application
-					is for -- a student who has met the shell recognises it before
+					is for -- a student who has met the shell recognizes it before
 					they have read a word. It costs one line and nothing loaded.
 				-->
 				<p id="starting-said">

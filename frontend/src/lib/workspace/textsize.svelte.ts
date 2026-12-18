@@ -51,7 +51,7 @@ export const USUAL = 1;
  *
  * Two things cannot be reached that way and are told instead: monaco, which
  * measures its own lines and takes a number (`px` below), and the tree, which
- * is virtualised and is scaled rather than restyled (see `FileTree.svelte`).
+ * is virtualized and is scaled rather than restyled (see `FileTree.svelte`).
  */
 
 const KEY = "wsfs:text-size:";

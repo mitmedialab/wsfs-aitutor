@@ -35,7 +35,7 @@ const parsed = async () => {
   }
 };
 const formulaIn = (page) => page.locator('[data-region="formula"]:visible').getAttribute("data-formula").catch(() => undefined);
-const namedIn = (page) => page.locator('[data-region="recognised"]:visible').innerText().catch(() => "");
+const namedIn = (page) => page.locator('[data-region="recognized"]:visible').innerText().catch(() => "");
 const atomsIn = (page) =>
   page.evaluate(() => [...document.querySelectorAll('[data-region="atom"]')].map((one) => `${one.getAttribute("data-id")}:${one.getAttribute("data-element")}`));
 const bondsIn = (page) =>
@@ -50,7 +50,7 @@ const screenAt = (page, x, y) =>
     },
     { x, y },
   );
-const atomCentre = async (page, id) => {
+const atomCenter = async (page, id) => {
   const box = await page.locator(`[data-region="atom"][data-id="${id}"] .ball`).boundingBox();
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 };
@@ -111,7 +111,7 @@ try {
   // ── 2 ───────────────────────────────────────────────────────────────────
   console.log("\nbuilding ethanol by mouse");
   await palette(a, "C");
-  await drag(a, await atomCentre(a, "o1"), await screenAt(a, 430, 140));
+  await drag(a, await atomCenter(a, "o1"), await screenAt(a, 430, 140));
   check(await until(a, async () => (await atomsIn(a)).length === 4), "dragging out of the oxygen into space makes a carbon bonded to it");
   check(
     await until(a, async () => (await a.locator('[data-region="valence-problem"][data-atom="o1"]').count()) === 1),
@@ -123,7 +123,7 @@ try {
     "in the other tab too",
   );
   const carbon = (await atomsIn(a)).find((one) => one.endsWith(":C")).split(":")[0];
-  await drag(a, await atomCentre(a, carbon), await screenAt(a, 500, 200));
+  await drag(a, await atomCenter(a, carbon), await screenAt(a, 500, 200));
   check(await until(a, async () => (await atomsIn(a)).filter((one) => one.endsWith(":C")).length === 2), "and out of the carbon, a second carbon");
   await tool(a, "erase");
   await a.locator('[data-region="atom"][data-id="h2"] .ball').click();
@@ -167,7 +167,7 @@ try {
   const bond = (await bondsIn(b)).find((one) => one.startsWith(`${carbon}b:`))?.split(":")[0];
   const bondBox = await b.locator(`[data-region="bond"][data-id="${bond}"] .hit`).boundingBox();
   await Promise.all([
-    drag(a, await atomCentre(a, carbon), await screenAt(a, before.x - 10, before.y - 60)),
+    drag(a, await atomCenter(a, carbon), await screenAt(a, before.x - 10, before.y - 60)),
     b.mouse.click(bondBox.x + bondBox.width / 2, bondBox.y + bondBox.height / 2),
   ]);
   check(
@@ -203,7 +203,7 @@ try {
   const chlorine = ids.find((one) => one.endsWith(":Cl")).split(":")[0];
   await tool(a, "erase");
   // By mouse, at once...
-  const [from, to, target] = [await atomCentre(b, chlorine), await atomCentre(b, nitrogen), a.locator(`[data-region="atom"][data-id="${nitrogen}"] .ball`)];
+  const [from, to, target] = [await atomCenter(b, chlorine), await atomCenter(b, nitrogen), a.locator(`[data-region="atom"][data-id="${nitrogen}"] .ball`)];
   await Promise.all([target.click(), drag(b, from, to)]);
   // ...and, to be sure they truly overlap, by the document's own handles in the same instant: one removes, one bonds.
   await tool(a, "build");

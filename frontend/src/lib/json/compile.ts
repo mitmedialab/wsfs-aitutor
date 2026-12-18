@@ -127,7 +127,7 @@ const FLAT = new RegExp(String.raw`\[\n\s*${SCALAR}(?:,\n\s*${SCALAR})*\n\s*\]`,
  * sample file (see `shared.harness.ts`, and the design document). Taking the
  * comma BEFORE breaks the file less often (removing the last two entries at
  * once leaves a dangling comma under this rule), but it lets a value changed
- * while somebody removes its entry merge silently into its neighbour --
+ * while somebody removes its entry merge silently into its neighbor --
  * `[1, 2, 3]` to `[17, 3]` -- in a way no structure can tell from a person
  * deleting `, ` on purpose. A broken file is seen and fixed; a wrong number
  * is not, so this is the rule.

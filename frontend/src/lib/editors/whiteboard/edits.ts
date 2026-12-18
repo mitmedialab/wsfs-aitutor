@@ -163,9 +163,9 @@ export const entriesChanged = (before: unknown, after: unknown): boolean => {
  * WHY NOT ALIGN TOKENS HERE TOO. Inside a record, an object of near-identical
  * entries -- empty steps are `{"index": …, "text": "", "why": {"text": ""}}`
  * apart from their index -- aligns to a shortest token diff that crosses
- * entries: removing one step can come out as rewriting its neighbour's index
- * and text into it and removing the neighbour. Alone that is the same text;
- * merged with somebody typing into the neighbour, their typing lands in
+ * entries: removing one step can come out as rewriting its neighbor's index
+ * and text into it and removing the neighbor. Alone that is the same text;
+ * merged with somebody typing into the neighbor, their typing lands in
  * what was taken out. Entry by entry, a removal touches only what it removes.
  */
 export const structuralEdits = (text: string, node: Node, next: unknown, underText: boolean): Edit[] | undefined => {
@@ -240,11 +240,11 @@ export const structuralEdits = (text: string, node: Node, next: unknown, underTe
  * Entries removed from and added to one object, as edits of its text.
  *
  * REMOVAL TAKES THE COMMA BEFORE an entry (the one after, only for the first
- * entry, which has none before it), and a run of neighbours goes as one edit.
- * Two people removing neighbouring records at once then delete separate
+ * entry, which has none before it), and a run of neighbors goes as one edit.
+ * Two people removing neighboring records at once then delete separate
  * commas, and the file stays valid. The JSON editor takes the comma AFTER
  * instead (`compile.ts`, `removal`), because with that rule a number edited
- * while its entry was removed cannot merge silently into its neighbour; a
+ * while its entry was removed cannot merge silently into its neighbor; a
  * board's entries are whole records, and the remains of an edit to a
  * removed record never parse as one, so they are found and dropped
  * (`strayed`, in `settling.ts`). What does cost a board is the other rule's failure: two

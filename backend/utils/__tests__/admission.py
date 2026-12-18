@@ -1,6 +1,6 @@
 """What the gate admits, what it refuses, and what it never queues.
 
-Over a bare Starlette app rather than the real one: the behaviour under test
+Over a bare Starlette app rather than the real one: the behavior under test
 is the middleware's, and a route that sleeps on command says more about a
 concurrency limit than a route that talks to a database.
 """
@@ -117,7 +117,7 @@ async def test_a_shed_request_does_not_cost_a_slot():
     """
     app, running = _app(limit=2, wait_seconds=0.05, held=0.3)
     async with _client(app) as client:
-        # Six of these are shed. Every one of those cancelled an `acquire`.
+        # Six of these are shed. Every one of those canceled an `acquire`.
         _ = await asyncio.gather(*(client.get("/slow") for _ in range(8)))
         answers = await asyncio.gather(*(client.get("/slow") for _ in range(2)))
 

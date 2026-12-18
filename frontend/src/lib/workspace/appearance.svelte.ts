@@ -24,7 +24,7 @@ export const appearance = {
     return appearance.dark ? "githubDark" : "githubLight";
   },
 
-  /** The tree wears its own catalogue, matched to the dock's. */
+  /** The tree wears its own catalog, matched to the dock's. */
   get treeTheme(): TreeTheme {
     return appearance.dark ? "github-dark" : "github-light";
   },

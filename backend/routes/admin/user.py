@@ -24,7 +24,7 @@ class CreateUser:
         platform_admin: bool | None = None
         """Make (True) or unmake (False) a platform admin. Left out, a new
         user isn't one and an existing user stays as they are -- so a roster
-        import can't demote anybody. Course roles are given on enrolment."""
+        import can't demote anybody. Course roles are given on enrollment."""
 
     class Response(BaseModel):
         id: str
@@ -73,13 +73,13 @@ class EnrollUser:
 
     class Response(BaseModel):
         id: str
-        """The enrolment's encoded id."""
+        """The enrollment's encoded id."""
 
 
 async def enrolled(
     db: AsyncSession, user_id: str, course_id: str, role: CourseRole
 ) -> CourseEnrollment:
-    """Enrol, or change the role of an enrolment there already is. 400 for
+    """Enroll, or change the role of an enrollment there already is. 400 for
     a guest (`User.guest`), who is enrolled nowhere."""
     user = decode_uuid(user_id)
     course = decode_uuid(course_id)
@@ -103,7 +103,7 @@ async def enrolled(
 async def enroll_user(
     request: EnrollUser.Request, db: DBSessionDependency, user_id: PlatformAdminIDDependency
 ) -> EnrollUser.Response:
-    """Enrol a user in a course with a role, or change the role they have
+    """Enroll a user in a course with a role, or change the role they have
     there. Platform admins only."""
     enrollment = await enrolled(db, request.user_id, request.course_id, request.role)
     return EnrollUser.Response(id=encode_uuid(enrollment.id))
@@ -121,7 +121,7 @@ class DropUser:
 async def drop_user(
     request: DropUser.Request, db: DBSessionDependency, user_id: PlatformAdminIDDependency
 ) -> EnrollUser.Response:
-    """Take a user out of a course; the answer names the enrolment that went.
+    """Take a user out of a course; the answer names the enrollment that went.
     Their workspaces stay. 404 if they were not enrolled. Platform admins
     only."""
     user_id = decode_uuid(request.user_id)

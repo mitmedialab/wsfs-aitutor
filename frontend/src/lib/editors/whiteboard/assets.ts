@@ -8,7 +8,7 @@
  * (`asset:` because tldraw validates an asset's src as a URL and accepts only
  * http, https, data and asset.)
  *
- * Reading them back needs the workspace's authorisation, which an `<img src>`
+ * Reading them back needs the workspace's authorization, which an `<img src>`
  * cannot carry, so `resolve` fetches them and hands tldraw an object URL,
  * cached per hash (a hash never changes what it names).
  */

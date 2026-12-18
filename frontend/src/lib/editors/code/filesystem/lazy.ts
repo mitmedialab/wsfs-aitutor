@@ -14,7 +14,7 @@ const asText = (content: string | Uint8Array) =>
 /**
  * A file whose bytes never live in the editor's filesystem: every read is
  * delegated back to the {@link FileProvider} that owns the path. The most
- * recent read is memoised so that the stat-then-read pair the file service
+ * recent read is memoized so that the stat-then-read pair the file service
  * performs when opening a document costs a single fetch.
  */
 export class LazyFile extends RegisteredFile {

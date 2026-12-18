@@ -156,7 +156,7 @@ export class Structured {
       return { ok: false, why: "that has already been settled" };
     /**
      * An orphan has one run, and keeping it means typing it again where it
-     * stands: a fresh insertion between live neighbours, which nothing will
+     * stands: a fresh insertion between live neighbors, which nothing will
      * call an orphan. Everything else keeps one run by dropping the others.
      */
     const edits =

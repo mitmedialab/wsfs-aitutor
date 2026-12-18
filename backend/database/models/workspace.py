@@ -1,6 +1,6 @@
 from database.models.course import Course
 from database.models.user import User
-from database.models.course_event import CourseEvent
+from database.models.course_activity import CourseActivity
 from database.sqlmodel_utils.associations import ID, ForeignKeyField
 from database.sqlmodel_utils.tablenames import tablename
 from database.sqlmodel_utils.factory import Factory
@@ -17,10 +17,10 @@ from typing import ClassVar, Literal, get_args
 WorkspaceKind = Literal["work", "course", "activity", "tutor", "memory"]
 """What a workspace's files are for, which is what it belongs to.
 
-- `work`: one person's work in one activity (`course_event_id`, `user_id`).
+- `work`: one person's work in one activity (`activity_id`, `user_id`).
   The only kind that existed before, and the only kind people share and join.
 - `course`: the course's own files, a syllabus or a guide (`course_id`).
-- `activity`: one activity's own files (`course_event_id`).
+- `activity`: one activity's own files (`activity_id`).
 - `tutor`: the tutor's own files beside one person's conversation in one
   workspace (`for_workspace_id`, `user_id`): its notes and scratch work there.
 - `memory`: notes every tutor of one person keeps across a course
@@ -31,16 +31,16 @@ Who may read or write each is `routes/filesystems.py`, and nowhere else."""
 WORKSPACE_KINDS: tuple[WorkspaceKind, ...] = get_args(WorkspaceKind)
 
 SCOPES: dict[WorkspaceKind, frozenset[str]] = {
-    "work": frozenset({"course_event_id", "user_id"}),
+    "work": frozenset({"activity_id", "user_id"}),
     "course": frozenset({"course_id"}),
-    "activity": frozenset({"course_event_id"}),
+    "activity": frozenset({"activity_id"}),
     "tutor": frozenset({"for_workspace_id", "user_id"}),
     "memory": frozenset({"course_id", "user_id"}),
 }
 """Which of the four scope columns each kind sets; the others are null. The
 database holds every row to this (`workspaces_scope_check`)."""
 
-SCOPE_COLUMNS = ("course_id", "course_event_id", "for_workspace_id", "user_id")
+SCOPE_COLUMNS = ("course_id", "activity_id", "for_workspace_id", "user_id")
 
 
 def _scope_rule() -> str:
@@ -84,7 +84,7 @@ class Workspace(
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         CheckConstraint(_scope_rule(), name="scope"),
         _one_per("course", "course_id"),
-        _one_per("activity", "course_event_id"),
+        _one_per("activity", "activity_id"),
         _one_per("tutor", "for_workspace_id", "user_id"),
         _one_per("memory", "course_id", "user_id"),
     )
@@ -102,8 +102,8 @@ class Workspace(
         description="The course, for a `course` or `memory` workspace.",
     )
 
-    course_event_id: ID | None = ForeignKeyField(
-        CourseEvent,
+    activity_id: ID | None = ForeignKeyField(
+        CourseActivity,
         nullable=True,
         description="The activity, for a `work` or `activity` workspace.",
     )
@@ -177,9 +177,9 @@ class Workspace(
         return and_(cls.user_id == User.id)
 
     @classmethod
-    def MatchToCourseEvent(cls):
-        """The join condition to `CourseEvent`."""
-        return and_(cls.course_event_id == CourseEvent.id)
+    def MatchToActivity(cls):
+        """The join condition to `CourseActivity`."""
+        return and_(cls.activity_id == CourseActivity.id)
 
 
 class WithWorkspaceReference(SQLModel, IsAbstractClass):

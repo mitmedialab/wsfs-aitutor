@@ -6,7 +6,7 @@ import type { ChainedDocuments } from "./protocol";
 export type ChainedFile = Pick<EditableFile, "path" | "source">;
 
 /**
- * An ordered list of files analysed as one shared namespace, the way the cells
+ * An ordered list of files analyzed as one shared namespace, the way the cells
  * of a notebook are. It is read on every query rather than copied, so whatever
  * already holds the ordering can be handed over as-is.
  */
@@ -50,7 +50,7 @@ export class Chains {
   };
 
   /**
-   * A file's analysed document contains every earlier file in its chain, so
+   * A file's analyzed document contains every earlier file in its chain, so
    * editing one invalidates all of the files that follow it.
    */
   resyncAfter = (chain: Chain, file: ChainedFile, client: Notifier) =>

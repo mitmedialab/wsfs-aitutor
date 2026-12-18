@@ -233,13 +233,13 @@ export class WithEvents<Payloads extends PayloadsConstraint> {
           }
         }
 
-        const ubsubscribeKey = (key: CallbackKey) => {
+        const unsubscribeKey = (key: CallbackKey) => {
           for (let index = 0; index < unsubscribers[key].length; index++)
             unsubscribers[key][index]();
         };
 
         const unsubscribeAll = () => {
-          for (const key of keys) ubsubscribeKey(key);
+          for (const key of keys) unsubscribeKey(key);
         };
 
         unsubscriber?.(unsubscribeAll);
@@ -247,7 +247,7 @@ export class WithEvents<Payloads extends PayloadsConstraint> {
         return Object.assign(
           unsubscribeAll,
           keys.reduce((acc, key) => {
-            acc[key as CallbackKey] = () => ubsubscribeKey(key);
+            acc[key as CallbackKey] = () => unsubscribeKey(key);
             return acc;
           }, {} as Record<CallbackKey, () => void>)
         );

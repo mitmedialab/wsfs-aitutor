@@ -132,15 +132,15 @@ try {
   // ── 1 ───────────────────────────────────────────────────────────────────
   console.log("\nstaff allow guest links in the activity");
   const staff = await visit(await newContext(browser), STAFF, `/app/?activity=${ACTIVITY}`);
-  const courses = await call(staff.page, staff.seen, "GET", "/course-event/all");
+  const courses = await call(staff.page, staff.seen, "GET", "/activity/all");
   const event = courses.body?.courses
     ?.flatMap((course) => course.activities ?? [])
     .find((one) => one.slug === ACTIVITY);
   check(event !== undefined, `the activity ${ACTIVITY} is listed`, JSON.stringify(courses.body).slice(0, 200));
-  const before = await call(staff.page, staff.seen, "GET", `/admin/workspace/config?course_event_id=${event.id}`);
+  const before = await call(staff.page, staff.seen, "GET", `/admin/workspace/config?activity_id=${event.id}`);
   restore = { page: staff.page, seen: staff.seen, id: event.id, config: before.body };
   const allowed = await call(staff.page, staff.seen, "POST", "/admin/workspace/config", {
-    course_event_id: event.id,
+    activity_id: event.id,
     config: { ...before.body, guest_links: true },
   });
   check(allowed.status === 200 && allowed.body?.guest_links === true, "guest links are on", String(allowed.status));
@@ -207,13 +207,13 @@ try {
 
   // ── 5 ───────────────────────────────────────────────────────────────────
   console.log("\nthe guest reaches nothing else");
-  const theirCourses = await call(guestPage, guest.seen, "GET", "/course-event/all");
+  const theirCourses = await call(guestPage, guest.seen, "GET", "/activity/all");
   check(
     theirCourses.status !== 200 || (theirCourses.body?.courses ?? []).length === 0,
     "no course's activities",
     `${theirCourses.status} ${JSON.stringify(theirCourses.body).slice(0, 120)}`,
   );
-  const config = await call(guestPage, guest.seen, "GET", `/admin/workspace/config?course_event_id=${event.id}`);
+  const config = await call(guestPage, guest.seen, "GET", `/admin/workspace/config?activity_id=${event.id}`);
   check(config.status === 401 || config.status === 403, "no admin route", String(config.status));
   const courseFiles = await call(guestPage, guest.seen, "GET", `/workspace/default?activity=${ACTIVITY}&files=course`);
   check(courseFiles.status >= 400, "no course files", String(courseFiles.status));
@@ -257,7 +257,7 @@ try {
 } finally {
   if (restore?.config)
     await call(restore.page, restore.seen, "POST", "/admin/workspace/config", {
-      course_event_id: restore.id,
+      activity_id: restore.id,
       config: restore.config,
     }).catch(() => undefined);
   await browser.close();

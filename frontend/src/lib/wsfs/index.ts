@@ -45,7 +45,7 @@ export type { Authorized, Transport } from "./transport";
 export { mint, session } from "./identity";
 export {
   mintedAt,
-  localised,
+  localized,
   accepted,
   offset,
   reading,

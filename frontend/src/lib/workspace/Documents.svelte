@@ -45,7 +45,7 @@
   it -- the file's toolbar carries the button that does advertise it, and the
   two drive the same object. Wrapping the library's tab rather than writing
   one keeps the close button, the title that follows a rename, and the drag
-  behaviour that makes two files sit side by side.
+  behavior that makes two files sit side by side.
 -->
 {#snippet fileTab(props: AuxiliaryDockPanelProps["tab"])}
   <DefaultDockTab {...props} ondblclick={maximized.toggle} />

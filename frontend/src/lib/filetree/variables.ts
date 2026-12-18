@@ -13,7 +13,7 @@
  * and `itemHeight` in the options are how you move them.
  *
  * The two `--trees-root-drop-*` are the exception: the sheet has never heard
- * of them, because the drop zone they colour is this wrapper's own.
+ * of them, because the drop zone they color is this wrapper's own.
  */
 export type Variables = Partial<{
   // Surface and text
@@ -71,7 +71,7 @@ export type Variables = Partial<{
   "--trees-scrollbar-gutter-override": string;
   "--trees-scrollbar-thumb-override": string;
 
-  // Git status — `status-*` colours the letter, `git-*-color` colours the row
+  // Git status — `status-*` colors the letter, `git-*-color` colors the row
   "--trees-status-added-override": string;
   "--trees-status-deleted-override": string;
   "--trees-status-ignored-override": string;
@@ -85,7 +85,7 @@ export type Variables = Partial<{
   "--trees-git-renamed-color-override": string;
   "--trees-git-untracked-color-override": string;
 
-  // Icons — one colour for every file icon, plus the two the palette misses
+  // Icons — one color for every file icon, plus the two the palette misses
   "--trees-file-icon-color": string;
   "--trees-file-icon-cyan": string;
   "--trees-file-icon-vermilion": string;
@@ -144,7 +144,7 @@ const cssProperty = (key: string): string =>
     ? key
     : key.replace(/[A-Z]/g, (upper) => `-${upper.toLowerCase()}`);
 
-/** A `themeToTreeStyles` result as a `style` attribute, host colours included. */
+/** A `themeToTreeStyles` result as a `style` attribute, host colors included. */
 export const asDeclarations = (styles: Record<string, string>): string =>
   Object.entries(styles)
     .filter(([, value]) => value !== "")

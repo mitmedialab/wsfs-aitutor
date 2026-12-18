@@ -86,7 +86,7 @@ class Reporter:
             report.nodeid, {"outcome": "passed", "duration": 0.0, "output": ""}
         )
         test["duration"] += report.duration
-        # Labelled, as pytest labels them ("Captured stdout call", "Captured
+        # Labeled, as pytest labels them ("Captured stdout call", "Captured
         # log setup", ...): output from a fixture's setup is not the test's.
         for name, content in report.sections:
             block = f"----- {name} -----\n{content.rstrip()}\n"

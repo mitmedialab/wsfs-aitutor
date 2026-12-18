@@ -71,7 +71,7 @@ export const prepare = async (source: string, fallback: string) => {
  * nothing else. Separate from {@link prepare} because it waits on a client
  * that cannot exist until an editor has opened.
  */
-export const analyse = async (source: string, text?: string) => {
+export const analyze = async (source: string, text?: string) => {
   const { imports, client } = workspace;
   const path = relative(source);
   // The editor opens the document; this makes the path exist in the server's

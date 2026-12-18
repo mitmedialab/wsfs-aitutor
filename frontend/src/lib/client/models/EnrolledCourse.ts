@@ -2,7 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { CourseEventEntry } from './CourseEventEntry';
+import type { ActivityEntry } from './ActivityEntry';
 /**
  * A course the asker is enrolled in, and what they see of it.
  */
@@ -11,6 +11,6 @@ export type EnrolledCourse = {
     name: string;
     role: 'student' | 'assistant' | 'instructor';
     administers: boolean;
-    activities: Array<CourseEventEntry>;
+    activities: Array<ActivityEntry>;
 };
 

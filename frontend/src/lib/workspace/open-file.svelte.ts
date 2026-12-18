@@ -99,7 +99,7 @@ export class OpenFile {
 }
 
 /** The folder an editor's model says it sits in, followed through moves. */
-class PsuedoParent {
+class PseudoParent {
   path: string;
 
   constructor(path: string) {
@@ -133,7 +133,7 @@ export class SharedTextFile {
   readonly id: Id;
   readonly workspace: Workspace;
   readonly file: Editor.Model;
-  readonly parent: PsuedoParent;
+  readonly parent: PseudoParent;
   readonly props: EditorHooks;
   readonly initialContent: string;
 
@@ -203,7 +203,7 @@ export class SharedTextFile {
     this.id = id;
     this.initialContent = content;
     this.workspace = workspace;
-    this.parent = new PsuedoParent(holderOf(path));
+    this.parent = new PseudoParent(holderOf(path));
     this.file = new Editor.Model({
       name: nameOf(path),
       parent: this.parent,
@@ -218,7 +218,7 @@ export class SharedTextFile {
      * reconciled against what the server holds. Binding before that is not a
      * cosmetic race: `MonacoBinding` makes the model say whatever the
      * `Y.Text` says the moment it is constructed, so binding an
-     * unsynchronised document does not show an empty file, it MAKES one --
+     * unsynchronized document does not show an empty file, it MAKES one --
      * and the next store writes that over the real content.
      *
      * This is what the old `subscribe("status")` wiring got wrong. Liveblocks

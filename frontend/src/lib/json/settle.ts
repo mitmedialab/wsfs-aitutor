@@ -328,7 +328,7 @@ export const documentJudge = (
       return spans;
     },
     /**
-     * An insertion with both of its neighbours removed is an edit of
+     * An insertion with both of its neighbors removed is an edit of
      * something that is gone -- removing a thing beats changing it. Dropped
      * when it is a whole property (it would otherwise land one level up,
      * valid and in the wrong place) or when it does not parse where it
@@ -379,8 +379,8 @@ const strayedOne = (
   if (looksLikeEntry(stray.runs[0].text)) return true;
   /**
    * A whole value where a value goes is somebody's new value -- typed
-   * over the old one, whose own characters are its left neighbour and
-   * deleted, beside a neighbour on the right that somebody else removed.
+   * over the old one, whose own characters are its left neighbor and
+   * deleted, beside a neighbor on the right that somebody else removed.
    * It looks stranded, and it is the one thing there that is current.
    */
   if (inPlace(blank(projection.text, blanked), stray)) return false;

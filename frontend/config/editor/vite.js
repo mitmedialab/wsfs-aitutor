@@ -141,7 +141,7 @@ const UMD_BUNDLES = /vscode-(textmate|oniguruma)[\\/]release[\\/]main\.js$/;
  * CommonJS first and fall back to hanging themselves off the file's top-level
  * `this`. Served straight to the tokenizer's worker as a module, that `this`
  * is `undefined` and each throws on load — inside a worker, where nothing
- * surfaces it, so documents render and simply never colour.
+ * surfaces it, so documents render and simply never color.
  *
  * Pre-bundling hands them the CommonJS they want; a worker's import does not,
  * so this does. Their consumer reads `module.default ?? module`, which is why

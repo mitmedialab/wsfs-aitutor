@@ -124,7 +124,7 @@ export const isWrite = (request: Submitted): request is Write =>
  *
  * They are transactions so that the outbox delivers them, and they change no
  * entry -- so anything reasoning about what a file HOLDS has to be able to
- * pass over them rather than treating an id it does not recognise as content.
+ * pass over them rather than treating an id it does not recognize as content.
  */
 export const changesNothing = (request: Submitted): boolean =>
   request.op === "snapshot" || request.op === "execute";

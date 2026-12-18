@@ -252,7 +252,7 @@ const bodied = (body: RequestInit["body"]) =>
 /**
  * What one call put on the wire, whole: the method (fetch's own default,
  * GET, when it named none), the URL, every header -- the caller's
- * authorisation among them -- the body, and whether it was asked to outlive
+ * authorization among them -- the body, and whether it was asked to outlive
  * the page.
  */
 export const onTheWire = async (call: Called) => {
@@ -301,7 +301,7 @@ const spelled = (got: unknown): unknown =>
 /**
  * How a call reads the answers it is given, in order: how many requests it
  * sent, and what it resolved to or the message it threw. `reauthorizes` is
- * what a re-authorisation reports when asked; absent, there is none to ask.
+ * what a re-authorization reports when asked; absent, there is none to ask.
  */
 export const answeredWith = async (call: Called, script: Scripted[], reauthorizes?: boolean) => {
   const requests = answering(...script.map(scripted));

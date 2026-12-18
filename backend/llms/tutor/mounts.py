@@ -57,7 +57,7 @@ from uuid import UUID
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from database.models.course_event import CourseEvent, CourseEventSlug
+from database.models.course_activity import CourseActivity, ActivitySlug
 from database.models.workspace import Workspace, WorkspaceKind
 from llms.providers.base import Tool
 from routes import filesystems, roles
@@ -133,9 +133,9 @@ async def mounts_for(
     if course is not None and here.kind != "course":
         candidates.append(("course", {"course_id": course}))
     if here.kind == "work":
-        assert here.course_event_id is not None and here.user_id is not None
+        assert here.activity_id is not None and here.user_id is not None
         learner = await filesystems.learner(session, asker, here.user_id, course)
-        candidates.append(("activity", {"course_event_id": here.course_event_id}))
+        candidates.append(("activity", {"activity_id": here.activity_id}))
         if notes:
             candidates.append(("tutor", {"for_workspace_id": here.id, "user_id": learner}))
             if course is not None:
@@ -156,8 +156,8 @@ async def mounts_for(
             )
         )
     if here.kind == "work" and course is not None:
-        assert here.course_event_id is not None
-        mounts.extend(await _other_activities(session, asker, learner, course, here.course_event_id))
+        assert here.activity_id is not None
+        mounts.extend(await _other_activities(session, asker, learner, course, here.activity_id))
     return mounts
 
 
@@ -186,14 +186,14 @@ async def _other_activities(
     (everybody reads what their tutor reads): the student's notes, and the
     student's work only where they are in it -- shared and joined. Work they
     are not in is left out, not shown as empty."""
-    query = select(CourseEvent.id, CourseEvent.name).where(
-        CourseEvent.course_id == course, CourseEvent.id != current
+    query = select(CourseActivity.id, CourseActivity.name).where(
+        CourseActivity.course_id == course, CourseActivity.id != current
     )
     if not await roles.may_administer_course(session, asker, course):
-        query = query.where(col(CourseEvent.released_at) <= now())
+        query = query.where(col(CourseActivity.released_at) <= now())
     events = (
         await session.exec(
-            query.order_by(col(CourseEvent.released_at).desc(), col(CourseEvent.name)).limit(
+            query.order_by(col(CourseActivity.released_at).desc(), col(CourseActivity.name)).limit(
                 MOST_OTHER_ACTIVITIES
             )
         )
@@ -204,20 +204,20 @@ async def _other_activities(
     slugs: dict[UUID, str] = {}
     for event_id, slug in (
         await session.exec(
-            select(CourseEventSlug.course_event_id, CourseEventSlug.slug)
-            .where(col(CourseEventSlug.course_event_id).in_(event_ids))
-            .order_by(col(CourseEventSlug.slug))
+            select(ActivitySlug.activity_id, ActivitySlug.slug)
+            .where(col(ActivitySlug.activity_id).in_(event_ids))
+            .order_by(col(ActivitySlug.slug))
         )
     ).all():
         slugs.setdefault(event_id, slug)
     works: dict[UUID, UUID] = {}
     for work_id, event_id in (
         await session.exec(
-            select(Workspace.id, Workspace.course_event_id)
+            select(Workspace.id, Workspace.activity_id)
             .where(
                 Workspace.kind == "work",
                 Workspace.user_id == learner,
-                col(Workspace.course_event_id).in_(event_ids),
+                col(Workspace.activity_id).in_(event_ids),
             )
             # The lowest id first, so each is the one `filesystems.work_of` finds.
             .order_by(col(Workspace.id))
@@ -228,8 +228,8 @@ async def _other_activities(
     activity_files: dict[UUID, UUID] = {}
     for files_id, event_id in (
         await session.exec(
-            select(Workspace.id, Workspace.course_event_id).where(
-                Workspace.kind == "activity", col(Workspace.course_event_id).in_(event_ids)
+            select(Workspace.id, Workspace.activity_id).where(
+                Workspace.kind == "activity", col(Workspace.activity_id).in_(event_ids)
             )
         )
     ).all():
@@ -253,7 +253,7 @@ async def _other_activities(
     for event_id, title in events:
         # One rule for every activity: the asker may read these three only if
         # they may open the activity itself (enrolled, not blocked, released).
-        probe = Workspace(kind="activity", name="", course_event_id=event_id)
+        probe = Workspace(kind="activity", name="", activity_id=event_id)
         if await filesystems.access_to(session, asker, probe) is None:
             continue
         name = _folder_name(slugs.get(event_id) or encode_uuid(event_id))
@@ -264,7 +264,7 @@ async def _other_activities(
                 Mount(
                     at=f"{base}/work",
                     kind="work",
-                    scope={"course_event_id": event_id, "user_id": learner},
+                    scope={"activity_id": event_id, "user_id": learner},
                     writable=False,
                     about=f"their work in “{title}” (read only)",
                     workspace=work,
@@ -276,7 +276,7 @@ async def _other_activities(
             Mount(
                 at=f"{base}/activity",
                 kind="activity",
-                scope={"course_event_id": event_id},
+                scope={"activity_id": event_id},
                 writable=False,
                 about=f"the files of “{title}”, from its staff (read only)",
                 workspace=activity_files.get(event_id),

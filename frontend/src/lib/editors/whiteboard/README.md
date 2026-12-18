@@ -30,7 +30,7 @@ Conflicts are settled by the rules every JSON document here shares
 (`lib/json/settle.ts`): merge as deep as both sides agree, and below that
 one side wins. On a board only a label's text (`richText` leaves, under
 `"text"`) is text: tldraw writes it a keystroke at a time, so two people
-typing into one label keep both. Everything else -- colours, positions,
+typing into one label keep both. Everything else -- colors, positions,
 kinds -- is written a whole token at a time, and two people changing one
 leave the higher client's.
 
@@ -39,7 +39,7 @@ these were added for the math shapes and apply to every record):
 
 - **Entries, not tokens.** When a change adds or removes object entries,
   it is written entry by entry (`structuralEdits`). A token diff could
-  match a new step against a neighbouring step that looks almost the same,
+  match a new step against a neighboring step that looks almost the same,
   and edit across both.
 - **Whole entries added at once never collide.** Two people adding
   different keys at one place both keep theirs. Duplicate keys still count

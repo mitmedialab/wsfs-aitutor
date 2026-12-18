@@ -40,7 +40,7 @@
     openAngles,
     pieces,
     problems as chemistryProblems,
-    recognise,
+    recognize,
     signed,
   } from "./chemistry";
   import { HEIGHT, MOLECULE, WIDTH, current, describe, type Atom, type Molecule } from "./format";
@@ -152,7 +152,7 @@
   const counts = $derived(bondCounts(molecule));
   const wrong = $derived(chemistryProblems(molecule));
   const wrongBy = $derived(new Map(wrong.map((one) => [one.atom, one])));
-  const name = $derived(recognise(molecule));
+  const name = $derived(recognize(molecule));
   const parts = $derived(formulaParts(molecule));
   const total = $derived(netCharge(molecule));
   const groups = $derived(pieces(molecule).length);
@@ -408,7 +408,7 @@
       </div>
       <div class="muted" data-region="molar-mass">{molarMass(molecule)} g/mol · {molecule.atoms.length} atoms{groups > 1 ? ` · ${groups} separate pieces` : ""}</div>
       {#if name}
-        <div class="named" data-region="recognised"><Check class="size-3.5" /> This is {name}</div>
+        <div class="named" data-region="recognized"><Check class="size-3.5" /> This is {name}</div>
       {/if}
       {#if wrong.length > 0}
         <ul class="wrongs" data-region="valence-problems">

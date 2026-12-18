@@ -1,0 +1,220 @@
+from database.models.user import WithUserReference
+from database.models.course import TutorConfig, WithCourseReference
+from database.sqlmodel_utils.associations import ID, ForeignKeyField, WithTime
+from database.sqlmodel_utils.tablenames import tablename
+from database.sqlmodel_utils.factory import Factory
+from database.sqlmodel_utils.columns import PydanticAsJSONColumn
+
+from utils.time import now
+
+import pydantic
+from pydantic import BaseModel
+from sqlmodel import Field, SQLModel, TIMESTAMP, and_, select, Column
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from abc import ABC as IsAbstractClass
+from datetime import datetime
+from typing import Annotated, Optional
+
+
+class WorkspaceConfig(BaseModel):
+    """Settings an instructor sets per activity, stored as JSON.
+
+    Add a field here for anything an experiment needs to switch per activity:
+    a new field with a default needs no migration, since rows written before it
+    existed read back with the default.
+    """
+
+    tutor_enabled: bool = pydantic.Field(
+        default=True,
+        title="The tutor answers",
+        description="Off, a question to the tutor is answered with a short refusal instead: for an exam, say.",
+    )
+    """Whether the tutor answers in this activity's workspaces. Off, a question
+    is answered with a short refusal instead (see `routes/tutor_settings.py`)
+    -- for an exam, say."""
+
+    guest_links: bool = pydantic.Field(
+        default=False,
+        title="Guest links",
+        description=(
+            "Lets the owner of each workspace in this activity make a guest link. Anyone "
+            "holding the link gets into that one workspace with no account, and so does "
+            "anyone signed in who opens it, even if they are not in the course, are blocked "
+            "from this activity, or could not join because it isn't peer-to-peer. Turning "
+            "this off ends every guest link in the activity."
+        ),
+    )
+    """Whether the owner of a workspace in this activity may make a guest
+    link: one that lets somebody in without an account or an enrollment, to
+    that one workspace (see `routes/workspace/guest_links.py`). The link is
+    the permission, so it lets in whoever holds it, past every rule of the
+    course: enrollment, blocks, peer-to-peer. Turning it off ends every guest
+    link in the activity, and the access of everybody who came in by one.
+    The description is what the admin page's form shows."""
+
+    tutor: TutorConfig = pydantic.Field(
+        default_factory=TutorConfig,
+        title="Tutor",
+        description=(
+            "How the tutor behaves in this activity. A setting left unset here is the "
+            "course's. How it teaches is in the activity's TUTOR.md file, and the course's."
+        ),
+    )
+    """How the tutor behaves in this activity, over its course's
+    (`Course.tutor_config`). See `routes/tutor_settings.py`."""
+
+
+class CourseActivity(
+    WithCourseReference,
+    WithTime,
+    Factory,
+    tablename("plural"),
+    table=True,
+):
+    """An activity in a course: what a link opens, and what each student
+    gets a workspace in. Students may open it from `released_at` on
+    (`is_released`); staff may open it at any time (`routes.roles`). Its
+    `timestamp` is only when it was made. Its name is unique within its
+    course only by the admin routes' choice; the database doesn't insist."""
+
+    name: str = Field(nullable=False, description="The name of the activity.")
+
+    released_at: datetime = Field(
+        sa_type=TIMESTAMP(timezone=True),  # pyright: ignore[reportArgumentType]
+        nullable=False,
+        index=True,
+        default_factory=now,
+        description="When students may open it.",
+    )
+    """The instant it opens to students. Staff set it as a wall-clock time
+    in `time_zone`, and the admin routes convert it
+    (`utils.time.wall_clock_to_instant`). Defaults to the moment the row is
+    made: open at once."""
+
+    time_zone: str = Field(
+        default="UTC",
+        nullable=False,
+        sa_column_kwargs={"server_default": "UTC"},
+        description="The IANA time zone its release was set in, and is shown in.",
+    )
+    """The IANA name of the zone staff set the release in
+    (`America/New_York`). It doesn't change when it opens, which
+    `released_at` holds; it says how to show and edit that instant: `09:00
+    EST`, not `14:00 UTC`."""
+
+    chat_endpoint: str = Field(
+        nullable=False,
+        description="The endpoint for the chat associated with the activity.",
+    )
+    """
+    @deprecated thought that it would be used to specify different chat endpoints for different activities, 
+    but that seems now better suited for the workspace config (if that is even necessary)
+    """
+
+    peer_to_peer: bool = Field(
+        default=False,
+        description="Whether the activity can be shared peer-to-peer or not.",
+    )
+
+    workspace_config: Optional[WorkspaceConfig] = Field(
+        default=None,
+        sa_column=Column(PydanticAsJSONColumn(WorkspaceConfig, none_as_null=False), nullable=True),
+    )
+    """The activity's settings; None for the defaults. Stored as a JSON
+    `null` rather than SQL NULL (`none_as_null=False`), so `IS NULL` does not
+    find an activity without settings."""
+
+    @classmethod
+    async def Supports_Peer_to_Peer(cls, db_session: AsyncSession, activity_id: ID):
+        """The activity's `peer_to_peer`. `Exception` if there is no such activity.
+
+        Read from the database each time, so a change holds from the next
+        request (`test_turning_peer_to_peer_on_holds_from_the_next_request`).
+        """
+        peer_to_peer = (
+            await db_session.exec(select(cls.peer_to_peer).where(cls.id == activity_id))
+        ).one_or_none()
+        if peer_to_peer is None:
+            raise Exception(f"Activity with id {activity_id} not found.")
+        return peer_to_peer
+
+    @classmethod
+    async def Get_Config(
+        cls, db_session: AsyncSession, activity_id: ID
+    ) -> Optional[WorkspaceConfig]:
+        """The activity's settings; None for the defaults. `Exception` if
+        there is no such activity."""
+        activity = (
+            await db_session.exec(select(cls).where(cls.id == activity_id))
+        ).one_or_none()
+        if not activity:
+            raise Exception(f"Activity with id {activity_id} not found.")
+        return activity.workspace_config
+
+
+def is_released(activity: CourseActivity, current: datetime) -> bool:
+    """Whether students may open `activity` as of `current`: from its
+    `released_at` on, that instant included. Whoever administers its course
+    doesn't wait (`routes.roles.require_may_open`)."""
+    return activity.released_at <= current
+
+
+class WithActivityReference(SQLModel, IsAbstractClass):
+    """A base class for models that have a reference to an activity."""
+
+    activity_id: ID = ForeignKeyField(
+        CourseActivity,
+        nullable=False,
+        description="The id of the associated activity.",
+    )
+    """The id of the associated activity."""
+
+    @classmethod
+    def MatchToActivity(cls):
+        """The join condition to `CourseActivity`."""
+        return and_(cls.activity_id == CourseActivity.id)
+
+
+class ActivityRoleAccessBlock(
+    WithActivityReference,
+    Factory,
+    tablename("plural"),
+    table=True,
+):
+    """Hides an activity from the list everybody with this role in its
+    course sees (`/activity/all`). A platform admin is judged by their
+    role there too."""
+
+    role: str = Field(
+        nullable=False,
+        description="A role that is restricted from accessing the activity.",
+    )
+
+
+class ActivityUserAccessBlock(
+    WithActivityReference,
+    WithUserReference,
+    Factory,
+    tablename("plural"),
+    table=True,
+):
+    """Hides an activity from one user, in the list they see
+    (`/activity/all`)."""
+
+
+class ActivitySlug(
+    WithActivityReference,
+    Factory,
+    tablename("plural"),
+    table=True,
+):
+    """The name an activity's links open it by (`/app/?activity=<slug>`),
+    unique across every course."""
+
+    slug: str = Field(
+        nullable=False,
+        unique=True,
+        description="The slug for the activity.",
+        index=True,
+    )

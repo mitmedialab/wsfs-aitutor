@@ -1,6 +1,6 @@
 <!--
   @component
-  Edits a course event's workspace settings (`WorkspaceConfig`, such as
+  Edits an activity's workspace settings (`WorkspaceConfig`, such as
   whether the tutor answers), as a form drawn from the server's schema. The
   form's own button saves them, once they are valid, and says whether it did.
 
@@ -12,7 +12,7 @@
   import { request } from "$lib/api";
   import type { WorkspaceConfig } from "$lib/client";
   import { getAddHistory } from "..";
-  import CourseEventSelect from "./utils/CourseEventSelect.svelte";
+  import ActivitySelect from "./utils/ActivitySelect.svelte";
   import CourseSelect from "./utils/CourseSelect.svelte";
   import { type Schema } from "@sjsf/form";
   import type Self from "./UpdateWorkspaceConfig.svelte";
@@ -22,15 +22,15 @@
   import Form from "./utils/form/Form.svelte";
 
   let courseID: string = $state("");
-  let courseEventID: string = $state("");
+  let activityID: string = $state("");
 
   const addHistory = getAddHistory();
 
   const schemaPromise: Promise<Schema> = request("workspaceConfigSchema");
   const configPromise: Promise<WorkspaceConfig | null> | undefined = $derived(
-    courseEventID
+    activityID
       ? request("workspaceConfigGet", "query", {
-          courseEventId: courseEventID,
+          activityId: activityID,
         }).catch((e) => {
           console.error(e);
           return null;
@@ -43,15 +43,15 @@
   let notice: { ok: boolean; text: string } | undefined = $state();
 
   const save = async (config: WorkspaceConfig) => {
-    if (!courseEventID) {
+    if (!activityID) {
       notice = { ok: false, text: "Choose an activity first." };
       return;
     }
     saving = true;
     notice = undefined;
     try {
-      await request("workspaceConfigSet", "body", { course_event_id: courseEventID, config });
-      addHistory?.("Workspace settings saved", { course_event_id: courseEventID, config });
+      await request("workspaceConfigSet", "body", { activity_id: activityID, config });
+      addHistory?.("Workspace settings saved", { activity_id: activityID, config });
       notice = { ok: true, text: "Saved." };
     } catch (e) {
       const text = `Couldn't save: ${e instanceof Error ? e.message : String(e)}`;
@@ -66,7 +66,7 @@
 <div class="w-full h-full flex flex-col">
   {#await Promise.all( [schemaPromise, configPromise] ) then [schema, initialValue]}
     <CourseSelect bind:courseID />
-    <CourseEventSelect {courseID} bind:courseEventID />
+    <ActivitySelect {courseID} bind:activityID />
     <div class="p-1">
       <Form
         {schema}
@@ -98,7 +98,7 @@
     const server = h.serve({
       workspaceConfigSchema: () => ({ type: "object", properties: { tutor: { type: "boolean", title: "Tutor" } } }),
       coursesList: () => h.COURSES,
-      courseEventsForCourse: () => [{ id: "E1", name: "Week 1" }],
+      activitiesForCourse: () => [{ id: "E1", name: "Week 1" }],
       workspaceConfigGet: () => ({ tutor: true }),
       workspaceConfigSet: () => ({}),
     });
@@ -108,14 +108,14 @@
       await user.click(panel.combobox("Course"));
       await user.click(panel.option("Intro to Programming"));
       await h.sleep(10);
-      await user.click(panel.combobox("Course event"));
+      await user.click(panel.combobox("Activity"));
       await user.click(panel.option("Week 1"));
       await h.sleep(50);
       await user.click(panel.button("Save settings"));
       await h.sleep(50);
 
       expect(server.to("workspaceConfigSet").map(({ args }) => args.requestBody)).toEqual([
-        { course_event_id: "E1", config: { tutor: true } },
+        { activity_id: "E1", config: { tutor: true } },
       ]);
       expect(panel.root.querySelector('[data-region="saved"]')?.textContent?.trim()).toBe("Saved.");
       expect(panel.history.map(({ title }) => title)).toEqual(["Workspace settings saved"]);
@@ -146,7 +146,7 @@
         },
       }),
       coursesList: () => h.COURSES,
-      courseEventsForCourse: () => [{ id: "E1", name: "Week 1" }],
+      activitiesForCourse: () => [{ id: "E1", name: "Week 1" }],
       workspaceConfigGet: () => ({ guest_links: false }),
     });
     const panel = h.mounted(Panel);
@@ -155,7 +155,7 @@
       await user.click(panel.combobox("Course"));
       await user.click(panel.option("Intro to Programming"));
       await h.sleep(10);
-      await user.click(panel.combobox("Course event"));
+      await user.click(panel.combobox("Activity"));
       await user.click(panel.option("Week 1"));
       await h.sleep(50);
       const text = panel.root.textContent ?? "";
@@ -175,7 +175,7 @@
     const server = h.serve({
       workspaceConfigSchema: () => ({ type: "object", properties: { tutor: { type: "boolean", title: "Tutor" } } }),
       coursesList: () => h.COURSES,
-      courseEventsForCourse: () => [{ id: "E1", name: "Week 1" }],
+      activitiesForCourse: () => [{ id: "E1", name: "Week 1" }],
       workspaceConfigGet: () => ({ tutor: false }),
       workspaceConfigSet: () => {
         throw h.refusal(403, "Not yours");
@@ -187,7 +187,7 @@
       await user.click(panel.combobox("Course"));
       await user.click(panel.option("Intro to Programming"));
       await h.sleep(10);
-      await user.click(panel.combobox("Course event"));
+      await user.click(panel.combobox("Activity"));
       await user.click(panel.option("Week 1"));
       await h.sleep(50);
       await user.click(panel.button("Save settings"));

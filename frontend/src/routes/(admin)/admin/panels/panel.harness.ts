@@ -119,10 +119,9 @@ export const writes = (server: { calls: Call[] }) =>
   server.calls
     .filter(({ name }) =>
       [
-        "courseEventCreate",
-        "courseEventReleaseSet",
-        "courseEventSlugSet",
-        "courseEventDescriptionPost",
+        "activityCreate",
+        "activityReleaseSet",
+        "activitySlugSet",
         "postAdminFsStarter",
       ].includes(name),
     )

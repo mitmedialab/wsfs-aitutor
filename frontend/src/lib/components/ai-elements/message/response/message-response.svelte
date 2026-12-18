@@ -40,10 +40,10 @@
 	 * the guard escapes it as `\$`.
 	 *
 	 * Bad LaTeX does not throw: `Math.svelte` renders with `throwOnError:
-	 * false`, so a mistyped expression shows in the error colour and the rest
+	 * false`, so a mistyped expression shows in the error color and the rest
 	 * of the answer still draws.
 	 *
-	 * THE ERROR COLOUR IS SET HERE because it cannot be set anywhere else.
+	 * THE ERROR COLOR IS SET HERE because it cannot be set anywhere else.
 	 * KaTeX writes it as an inline `style` on the failed span, which no
 	 * stylesheet outranks without `!important`, and its default `#cc0000` is a
 	 * red chosen against white -- on the dark theme it goes muddy against the

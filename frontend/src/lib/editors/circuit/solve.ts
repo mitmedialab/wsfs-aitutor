@@ -26,7 +26,7 @@
  *   loose      a part's end that touches nothing
  *
  * Pure: a list of parts in, numbers out. The view draws it; the tutor reads
- * it (`describe` in `format.ts`'s neighbour).
+ * it (`describe` in `format.ts`'s neighbor).
  */
 import { samePoint, type Part, type Point } from "./format";
 

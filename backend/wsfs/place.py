@@ -98,7 +98,7 @@ class Unusable(ValueError):
 
 
 def segments(path: str) -> Segments:
-    """One path, taken apart and normalised -- or `Unusable`.
+    """One path, taken apart and normalized -- or `Unusable`.
 
     NFC HERE, at the door, exactly as `contract.to_nfc` does it for a name
     arriving over the wire. A macOS caller's NFD `café/notes.md` and a Linux
@@ -124,7 +124,7 @@ def parsed(files: Mapping[str, str]) -> dict[Segments, str]:
     """Every path the caller gave, taken apart, with what it should hold.
 
     Two checks that a single path cannot fail on its own. Two spellings of one
-    path -- which normalisation and separator trimming both make possible --
+    path -- which normalization and separator trimming both make possible --
     would be one file the caller believes it said two things about. And a path
     that is also a PREFIX of another is a caller asking for one entry to be
     both a file and the folder above one, which no filesystem can do.

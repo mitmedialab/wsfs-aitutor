@@ -7,7 +7,7 @@ from pytest import raises
 
 
 def test_a_plural_table_is_the_class_name_snake_cased_with_an_s():
-    assert compute_tablename("CourseEvent", parts_from_setting("plural")) == "course_events"
+    assert compute_tablename("CourseEnrollment", parts_from_setting("plural")) == "course_enrollments"
 
 
 def test_a_class_ending_in_y_names_a_plural_table_ending_in_ies():

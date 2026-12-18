@@ -438,7 +438,7 @@ async def warmed(backend: Backend, entries: Sequence[UUID]) -> None:
     is already committed; a room this could not settle is settled on the next
     open instead. Turning a collaboration server's bad minute into a failed
     clone would be trading something durable for something that is only ever
-    an optimisation.
+    an optimization.
     """
     async def fill(entry: UUID) -> None:
         async with WARMING_GATE:
@@ -468,7 +468,7 @@ def worth_warming_ahead(placement: Placed, files: Mapping[str, str]) -> list[UUI
     """`placement.files`, less those too large to fill rooms for speculatively.
 
     Sized from the request rather than read back: the caller already said what
-    each path holds, and `PlacedEntry.path` is the same normalised spelling
+    each path holds, and `PlacedEntry.path` is the same normalized spelling
     `place.parsed` keys by, so the two meet exactly.
     """
     sizes = {placing.joined(path): len(text) for path, text in placing.parsed(files).items()}
@@ -679,7 +679,7 @@ async def follow(
 # work behind a route. A consumer in this process -- an assistant assembling
 # the files a user can see, a job writing a file on somebody's behalf -- calls
 # the function instead of making an HTTP request to itself, which is the same
-# work without the serialisation, the socket, or a second copy of its own auth.
+# work without the serialization, the socket, or a second copy of its own auth.
 #
 # THE ONE DIFFERENCE from calling over HTTP is who says which user. Over the
 # wire that is `authorize_workspace_access`, run by FastAPI from the request;
@@ -755,7 +755,7 @@ async def clone(
     if warm:
         # Outside the controller: the workspace's writes are done, and
         # holding its one writer for a couple of seconds per file would
-        # stall everybody else in it for the sake of an optimisation.
+        # stall everybody else in it for the sake of an optimization.
         await warmed(backend, clone_result.files)
     return clone_result
 

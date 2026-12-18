@@ -59,7 +59,7 @@ const shown = async (page, waitFor, within = 12_000) => {
     /**
      * Monaco renders a space as a NON-BREAKING space, so text that is plainly
      * there on screen fails `includes` against the string that was typed.
-     * Normalising is the difference between this reporting a save and
+     * Normalizing is the difference between this reporting a save and
      * reporting it lost -- which it did, three runs in a row.
      */
     const text = all.join("\n").replace(/\u00a0/g, " ");

@@ -12,7 +12,7 @@ from uuid import UUID
 
 from conftest import (
     TestClient,
-    TestCourseEvent,
+    TestActivity,
     TestSession,
     TestStudent,
     TestStudentHeader,
@@ -110,7 +110,7 @@ async def test_a_snapshot_may_name_what_the_server_kept_but_did_not_apply(
     test_student: TestStudent,
     test_student_header: TestStudentHeader,
     test_workspace: TestWorkspace,
-    test_course_event: TestCourseEvent,
+    test_activity: TestActivity,
 ):
     await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
     me = await _student_in(
@@ -161,7 +161,7 @@ async def test_a_snapshot_may_name_what_the_server_kept_but_did_not_apply(
     elsewhere = await Workspace(
         name=f"elsewhere {mint()}",
         user_id=test_student.id,
-        course_event_id=test_course_event.id,
+        activity_id=test_activity.id,
     ).create(test_session)
     them = await _student_in(
         test_session, test_client, test_student, test_student_header, elsewhere.id

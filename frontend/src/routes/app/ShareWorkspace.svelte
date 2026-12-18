@@ -4,7 +4,7 @@
   it, and -- where the activity allows it -- a guest link.
 
   TWO LINKS, TWO AUDIENCES. The ordinary link opens the workspace to people
-  in its course, and only them: the server checks the enrolment of whoever
+  in its course, and only them: the server checks the enrollment of whoever
   follows it. A GUEST LINK, offered only when the activity's staff allow guest
   links (`guestLinks`), opens it to anybody holding it, with no account --
   somebody a researcher invites in for a session. Its secret is shown once,
@@ -49,14 +49,14 @@
   let {
     /** This workspace, spelled the way the endpoints expect it. */
     workspaceId,
-    /** The course event in the URL, which is half of the link. */
+    /** The activity in the URL, which is half of the link. */
     activity,
     /** The owner's encoded id, which is the other half. */
     user,
     /** Whether it is currently read-only for everyone but the owner. */
     readonly = false,
     /**
-     * Whether this course event lets students open each other's workspaces.
+     * Whether this activity lets students open each other's workspaces.
      *
      * The link is the same either way -- what changes is who it opens for.
      * With this off, a classmate following it is turned away, and the only
@@ -281,7 +281,7 @@
           <Popover.Trigger>
             {#snippet child({ props: trigger })}
               <!--
-                LABELLED, and the label is why the size changed with it.
+                LABELED, and the label is why the size changed with it.
 
                 Both of these were icon-only with a tooltip, which is a
                 control you have to already know is there: a tooltip answers
@@ -485,7 +485,7 @@
 
 <!--
   TESTS, against the backend stubbed where the generated client sits (see
-  `backend.harness.ts`). The popover is portalled into the top layer, so what
+  `backend.harness.ts`). The popover is portaled into the top layer, so what
   it says is looked for in the document rather than under the snippet.
 -->
 

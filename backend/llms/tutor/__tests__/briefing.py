@@ -5,7 +5,7 @@
   model's levels narrowed to those offered;
 - the kits a question gets, by what is open and by the settings;
 - how to teach: the course's TUTOR.md or the default, then the activity's
-  TUTOR.md or its description, then where it is asked and who asks.
+  TUTOR.md if it has one, then where it is asked and who asks.
 
 A stand-in catalog of models (`_Catalog`) keeps model names and levels
 the test's own. Every name and text here is made up for the test.
@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from conftest import TestSession
 from database.models.course import Course, TutorConfig
-from database.models.course_event import CourseEvent, WorkspaceConfig
+from database.models.course_activity import CourseActivity, WorkspaceConfig
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
 from llms.tutor import board, briefing, document, mounts, scratch
@@ -57,7 +57,7 @@ async def _set(session: TestSession, here: _Here, course: TutorConfig | None = N
         assert row is not None
         row.tutor_config = course
     if activity is not None:
-        event = await session.get(CourseEvent, here.event.id)
+        event = await session.get(CourseActivity, here.event.id)
         assert event is not None
         event.workspace_config = WorkspaceConfig(tutor=activity)
     await session.commit()
@@ -123,7 +123,7 @@ async def test_unset_everywhere_is_the_default(test_session: TestSession):
     settings = await _settings(test_session, here.work)
     assert (settings.enabled, settings.changes, settings.notes, settings.runs_code) == (True, "offer_or_apply", True, True)
     assert (settings.model, settings.thinking) == ("plain", ("off", "low", "medium", "high"))
-    assert (settings.course_id, settings.course_event_id) == (here.course.id, here.event.id)
+    assert (settings.course_id, settings.activity_id) == (here.course.id, here.event.id)
 
 
 async def test_the_activitys_settings_hold_over_the_courses(test_session: TestSession):
@@ -142,7 +142,7 @@ async def test_the_activitys_settings_hold_over_the_courses(test_session: TestSe
     course_files = await test_session.get(Workspace, here.course_files)
     assert course_files is not None
     in_course_files = await _settings(test_session, course_files)
-    assert (in_course_files.notes, in_course_files.runs_code, in_course_files.course_event_id) == (False, True, None)
+    assert (in_course_files.notes, in_course_files.runs_code, in_course_files.activity_id) == (False, True, None)
 
 
 async def test_a_model_the_server_no_longer_offers_is_the_servers_own(test_session: TestSession):
@@ -237,38 +237,34 @@ async def test_the_courses_then_the_activitys_instructions_are_said_last(test_se
     await wsfs.place(
         workspace=here.course_files, files={"TUTOR.md": "Answer in haiku.\n"}, user=here.staff.id, warm=False
     )
-    event = await test_session.get(CourseEvent, here.event.id)
-    assert event is not None
-    event.description = "Week one: go gently."
-    await test_session.commit()
 
+    # No /activity/TUTOR.md: nothing from the activity.
     systems = _systems(await _briefed(test_session, here))
     assert briefing.DEFAULT_TEACHING not in systems
-    course_said, activity_said = systems[-2:]
-    assert course_said.startswith("THE COURSE'S INSTRUCTIONS") and "Answer in haiku." in course_said
-    assert activity_said.startswith("THIS ACTIVITY'S INSTRUCTIONS, from its staff (its description)")
-    assert "Week one: go gently." in activity_said
+    assert systems[-1].startswith("THE COURSE'S INSTRUCTIONS") and "Answer in haiku." in systems[-1]
+    assert not any(text.startswith("THIS ACTIVITY'S INSTRUCTIONS") for text in systems)
 
-    # The activity's own TUTOR.md, once there is one, instead of its description.
-    activity_files = await filesystems.made(test_session, "activity", course_event_id=here.event.id)
+    # The activity's own TUTOR.md, once there is one, after the course's.
+    activity_files = await filesystems.made(test_session, "activity", activity_id=here.event.id)
     await wsfs.place(
         workspace=activity_files, files={"TUTOR.md": "Ask about loops first.\n"}, user=here.staff.id, warm=False
     )
     systems = _systems(await _briefed(test_session, here))
-    assert systems[-1].startswith("THIS ACTIVITY'S INSTRUCTIONS, from its staff (/activity/TUTOR.md)")
-    assert "Ask about loops first." in systems[-1]
-    assert not any("go gently" in text for text in systems)
+    course_said, activity_said = systems[-2:]
+    assert course_said.startswith("THE COURSE'S INSTRUCTIONS") and "Answer in haiku." in course_said
+    assert activity_said.startswith("THIS ACTIVITY'S INSTRUCTIONS, from its staff (/activity/TUTOR.md)")
+    assert "Ask about loops first." in activity_said
 
 
 async def test_someone_who_may_not_open_the_courses_files_is_not_taught_by_them(test_session: TestSession):
     """A guest -- in the work by a guest link, enrolled nowhere -- is taught
     by the default: not the course's or the activity's TUTOR.md, which they
-    may not open, nor the description, which they are not sent."""
+    may not open."""
     here = await _Here.made(test_session)
     await wsfs.place(
         workspace=here.course_files, files={"TUTOR.md": "Made-up course rule.\n"}, user=here.staff.id, warm=False
     )
-    activity_files = await filesystems.made(test_session, "activity", course_event_id=here.event.id)
+    activity_files = await filesystems.made(test_session, "activity", activity_id=here.event.id)
     await wsfs.place(
         workspace=activity_files, files={"TUTOR.md": "Made-up activity rule.\n"}, user=here.staff.id, warm=False
     )
@@ -278,17 +274,6 @@ async def test_someone_who_may_not_open_the_courses_files_is_not_taught_by_them(
     systems = _systems(await _briefed(test_session, here, asker=guest))
     assert systems[-1] == briefing.DEFAULT_TEACHING
     assert not any("Made-up" in text for text in systems)
-
-    # The description too, with no TUTOR.md of the activity's in front of it.
-    await wsfs.place(workspace=activity_files, files={"TUTOR.md": ""}, user=here.staff.id, warm=False)
-    event = await test_session.get(CourseEvent, here.event.id)
-    assert event is not None
-    event.description = "Made-up description."
-    await test_session.commit()
-    systems = _systems(await _briefed(test_session, here, asker=guest))
-    assert systems[-1] == briefing.DEFAULT_TEACHING
-    student_systems = _systems(await _briefed(test_session, here))
-    assert "Made-up description." in student_systems[-1]
 
 
 async def test_a_long_tutor_md_is_cut_and_says_so(test_session: TestSession):

@@ -345,7 +345,7 @@ export const pump = (wiring: Wiring): Pump => {
    * leaving -- so it is written out whole while the bytes it needs are still
    * there, and whatever that frees is handed back to the store.
    */
-  const materialised = async (item: Entry, ahead: Entry | undefined) => {
+  const materialized = async (item: Entry, ahead: Entry | undefined) => {
     const request = item.request as Write;
     let body: Body = request.content;
 
@@ -447,7 +447,7 @@ export const pump = (wiring: Wiring): Pump => {
 
         let outgoing: Submitted;
         try {
-          outgoing = await materialised(item, chain[at - 1]);
+          outgoing = await materialized(item, chain[at - 1]);
         } catch (error) {
           /**
            * Bytes that are GONE, rather than a store that refused. Retrying
@@ -470,7 +470,7 @@ export const pump = (wiring: Wiring): Pump => {
           }
           /**
            * Never left this machine, and nothing about the item changed:
-           * `materialised` writes the whole text down before it re-points the
+           * `materialized` writes the whole text down before it re-points the
            * row at it, so a store that refused leaves the delta that was
            * already there. Still queued, still readable, tried again shortly
            * (`retryLater`). This entry stops here so nothing behind it

@@ -121,7 +121,7 @@ stack_down() {
 }
 
 # BY TREE, not by the pid we started. Each of these is an `npm` or a `bash`
-# with the process that does the actual work underneath it, and signalling
+# with the process that does the actual work underneath it, and signaling
 # only the top of that leaves a vite server orphaned on a port -- which the
 # next run discovers as `strictPort` failing for no visible reason. Children
 # first, so nothing gets a chance to notice its parent died and print about it.
@@ -335,7 +335,7 @@ start() {
     (
         cd "$dir" || { echo "dev.sh: no such directory: $dir" >&2; exit 1; }
 
-        # THE SUBSHELL'S OWN VOICE, MUTED -- not the command's. Signalled out
+        # THE SUBSHELL'S OWN VOICE, MUTED -- not the command's. Signaled out
         # of a foreground pipeline, bash announces the fact as a bare
         # `Terminated` on a line of its own, and two of those at the end of a
         # shutdown you asked for read as though something had gone wrong with

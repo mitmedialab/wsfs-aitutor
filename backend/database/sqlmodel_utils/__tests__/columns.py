@@ -18,7 +18,7 @@ class Point(BaseModel):
     y: int
 
 
-class Colour(enum.Enum):
+class Color(enum.Enum):
     RED = "red-as-stored"
 
 
@@ -42,13 +42,13 @@ async def test_an_enum_is_stored_by_value_not_by_name(test_session: TestSession)
     """So renaming a member is a change to code only."""
 
     class Row(DummyWithID, tablename("uuid"), table=True):
-        colour: Colour = EnumField(Colour, native_enum=False)
+        color: Color = EnumField(Color, native_enum=False)
 
     await create_tables_for_models(test_session, Row)
-    test_session.add(Row(colour=Colour.RED))
+    test_session.add(Row(color=Color.RED))
     await test_session.commit()
 
-    raw_value = (await test_session.exec(text(f'SELECT colour FROM "{Row.Get_Tablename()}"'))).one()
+    raw_value = (await test_session.exec(text(f'SELECT color FROM "{Row.Get_Tablename()}"'))).one()
     assert raw_value == ("red-as-stored",)
 
 
@@ -57,7 +57,7 @@ def test_a_field_declared_on_a_shared_base_serves_every_table():
     table only."""
 
     class Shared(SQLModel):
-        colour: Colour = EnumField(Colour, native_enum=False)
+        color: Color = EnumField(Color, native_enum=False)
         point: Point | None = PydanticJSONField(Point, nullable=True)
 
     class First(Shared, DummyWithID, tablename("uuid"), table=True):
@@ -68,5 +68,5 @@ def test_a_field_declared_on_a_shared_base_serves_every_table():
 
     for model in (First, Second):
         table = model.__table__  # pyright: ignore[reportAttributeAccessIssue]
-        assert {"colour", "point"} <= set(table.columns.keys())
-    assert First.__table__.c.colour is not Second.__table__.c.colour  # pyright: ignore
+        assert {"color", "point"} <= set(table.columns.keys())
+    assert First.__table__.c.color is not Second.__table__.c.color  # pyright: ignore

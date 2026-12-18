@@ -185,10 +185,10 @@ class Factory(WithID, IsAbstractClass):
         await self.Delete(db_session, self)
 
     async def try_create(
-        self, db_session: AsyncSession, max_attemps=DEFAULT_TRY_CREATE_MAX_ATTEMPTS
+        self, db_session: AsyncSession, max_attempts=DEFAULT_TRY_CREATE_MAX_ATTEMPTS
     ) -> Self | None:
         """Insert this instance; None if it could not be made."""
-        return await self.Try_Create(db_session, self, max_attemps)
+        return await self.Try_Create(db_session, self, max_attempts)
 
     async def create(
         self, db_session: AsyncSession, max_attempts=DEFAULT_TRY_CREATE_MAX_ATTEMPTS

@@ -2,14 +2,14 @@
 
 Staff set a release as a wall clock reads it, `release_local`, in a time
 zone, `time_zone`, and the server works out the instant, `released_at`
-(`routes/admin/course_event.py`). Until then a student sees the activity
+(`routes/admin/activity.py`). Until then a student sees the activity
 listed with its release, shown in that zone, and is refused it; staff open
 it at any time. `timestamp` is only when the activity was made.
 """
 
 from conftest import TestClient, TestSession
 from database.models.course import Course
-from database.models.course_event import CourseEvent
+from database.models.course_activity import CourseActivity
 from routes.__tests__.opening import _open, tables
 from routes.__tests__.roles import listed, someone
 from utils.base58 import decode_uuid, encode_uuid
@@ -34,12 +34,11 @@ async def a_course(session: TestSession):
 
 async def create(test_client: TestClient, header, course: Course, **release):
     return await test_client.post(
-        "/admin/course_event/create",
+        "/admin/activity/create",
         headers=header,
         json={
             "course_id": encode_uuid(course.id),
             "name": f"Week {uuid4().hex[:8]}",
-            "description": "",
             "chat_endpoint": "",
             "error_on_duplicate": True,
             **release,
@@ -47,9 +46,9 @@ async def create(test_client: TestClient, header, course: Course, **release):
     )
 
 
-async def stored(session: TestSession, encoded_id: str) -> CourseEvent:
+async def stored(session: TestSession, encoded_id: str) -> CourseActivity:
     return (
-        await session.exec(select(CourseEvent).where(CourseEvent.id == decode_uuid(encoded_id)))
+        await session.exec(select(CourseActivity).where(CourseActivity.id == decode_uuid(encoded_id)))
     ).one()
 
 
@@ -236,7 +235,7 @@ async def test_staff_change_a_release_with_the_details_or_alone(
     event_id = creation.json()["id"]
 
     details = await test_client.get(
-        "/admin/course_event/update", params={"course_event_id_str": event_id}, headers=staff
+        "/admin/activity/update", params={"activity_id_str": event_id}, headers=staff
     )
     assert {key: details.json()[key] for key in ("release_local", "time_zone", "released_at")} == {
         "release_local": "2099-01-05T09:00",
@@ -245,11 +244,11 @@ async def test_staff_change_a_release_with_the_details_or_alone(
     }
 
     update = await test_client.post(
-        "/admin/course_event/update",
+        "/admin/activity/update",
         headers=staff,
         json={
             **details.json(),
-            "course_event_id": event_id,
+            "activity_id": event_id,
             "release_local": "2099-06-01T08:00",
             "time_zone": "Europe/Berlin",
         },
@@ -258,9 +257,9 @@ async def test_staff_change_a_release_with_the_details_or_alone(
     assert update.json()["released_at"] == "2099-06-01T08:00:00+02:00"
 
     alone = await test_client.post(
-        "/admin/course_event/release",
+        "/admin/activity/release",
         headers=staff,
-        json={"course_event_id": event_id, "release_local": wall_clock(now() - timedelta(minutes=1)), "time_zone": "UTC"},
+        json={"activity_id": event_id, "release_local": wall_clock(now() - timedelta(minutes=1)), "time_zone": "UTC"},
     )
     assert alone.status_code == 200, alone.text
     event = await stored(test_session, event_id)
@@ -268,9 +267,9 @@ async def test_staff_change_a_release_with_the_details_or_alone(
     assert (await listed(test_client, student, course))[event_id].available is True
 
     refusal = await test_client.post(
-        "/admin/course_event/release",
+        "/admin/activity/release",
         headers=student,
-        json={"course_event_id": event_id, "release_local": "2099-01-05T09:00", "time_zone": "UTC"},
+        json={"activity_id": event_id, "release_local": "2099-01-05T09:00", "time_zone": "UTC"},
     )
     assert refusal.status_code == status.HTTP_403_FORBIDDEN
 
@@ -286,9 +285,9 @@ async def test_a_copy_reads_its_release_in_the_originals_zone_unless_told(
 
     async def copy(**release):
         response = await test_client.post(
-            "/admin/course_event/clone",
+            "/admin/activity/clone",
             headers=staff,
-            json={"course_event_id": creation.json()["id"], "name": f"Copy {uuid4().hex[:8]}", **release},
+            json={"activity_id": creation.json()["id"], "name": f"Copy {uuid4().hex[:8]}", **release},
         )
         assert response.status_code == 200, response.text
         return response.json()
@@ -308,7 +307,7 @@ async def test_the_list_goes_by_release_not_by_when_each_was_made(
     second = await create(test_client, staff, course, release_local="2027-02-01T09:00", time_zone="UTC")
     first = await create(test_client, staff, course, release_local="2027-01-01T09:00", time_zone="UTC")
 
-    response = await test_client.get("/course-event/all", headers=staff)
+    response = await test_client.get("/activity/all", headers=staff)
     [listed_course] = [c for c in response.json()["courses"] if c["id"] == encode_uuid(course.id)]
     assert [a["id"] for a in listed_course["activities"]] == [first.json()["id"], second.json()["id"]]
 
@@ -345,7 +344,7 @@ async def test_activities_made_at_once_each_get_their_own_slug_and_name(
     one the activity's own; in one course, one name makes one activity."""
     import asyncio
 
-    from database.models.course_event import CourseEventSlug
+    from database.models.course_activity import ActivitySlug
 
     await tables(test_session)
     courses = [await a_course(test_session) for _ in range(4)]
@@ -353,12 +352,11 @@ async def test_activities_made_at_once_each_get_their_own_slug_and_name(
 
     async def create_named(course, staff):
         return await test_client.post(
-            "/admin/course_event/create",
+            "/admin/activity/create",
             headers=staff,
             json={
                 "course_id": encode_uuid(course.id),
                 "name": name,
-                "description": "",
                 "chat_endpoint": "",
                 "error_on_duplicate": True,
             },
@@ -371,8 +369,8 @@ async def test_activities_made_at_once_each_get_their_own_slug_and_name(
     for answer in answers:
         slug_rows = (
             await test_session.exec(
-                select(CourseEventSlug.slug).where(
-                    CourseEventSlug.course_event_id == decode_uuid(answer.json()["id"])
+                select(ActivitySlug.slug).where(
+                    ActivitySlug.activity_id == decode_uuid(answer.json()["id"])
                 )
             )
         ).all()

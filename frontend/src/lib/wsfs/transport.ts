@@ -62,7 +62,7 @@ export type Subscription = { close: () => void };
 
 /**
  * Every request the workspace client makes, scoped by workspace and
- * authorised alike. {@link http} is the one implementation that talks to a
+ * authorized alike. {@link http} is the one implementation that talks to a
  * server; a test hands `connect` a fake of its own.
  *
  * `submit` answers a refusal (409) as a rejected `Response` rather than
@@ -80,7 +80,7 @@ export type Transport = {
   initialize: (workspace: Id, outbox: Submitted[]) => Promise<Snapshot>;
   /**
    * `keepalive` is for the last write of a session, made as the page is going
-   * away. An ordinary fetch is cancelled along with the document that made
+   * away. An ordinary fetch is canceled along with the document that made
    * it, so the work a person typed in the seconds before they closed the tab
    * never leaves the machine -- see `Workspace.rescue`. Bodies are capped at
    * 64KB across all in-flight keepalive requests, which is why it is the
@@ -133,7 +133,7 @@ export type Transport = {
    * ON THE TRANSPORT, with everything else that talks to the server. These
    * were bare `fetch` calls to a path built by hand, which is how they went
    * on calling routes that had moved -- and, once found, how they went on
-   * calling them without the caller's authorisation. One door, one base URL,
+   * calling them without the caller's authorization. One door, one base URL,
    * one auth story.
    *
    * Makes the room exist and fills it if it has to. Resolves to the version
@@ -227,7 +227,7 @@ const TRANSIENT = new Set([408, 425, 429, 502, 503, 504]);
  * because most of the ones here happen to be replayable and one is not:
  * asking the tutor twice starts answering twice. Opting in per route is what
  * makes that a decision somebody made rather than one they inherited -- and a
- * route added later gets the safe behaviour by not thinking about it.
+ * route added later gets the safe behavior by not thinking about it.
  */
 const REPLAYABLE_BY_METHOD = new Set(["GET", "HEAD", "PUT"]);
 
@@ -477,7 +477,7 @@ export const http = (
       }
       if (response && !TRANSIENT.has(response.status)) throw refused();
 
-      // Nothing will read this body. Cancelling it hands the connection back
+      // Nothing will read this body. Canceling it hands the connection back
       // now rather than whenever the collector gets to it, which matters
       // most in exactly the case that produced it: a server short of them.
       void response?.body?.cancel().catch(() => undefined);
@@ -495,8 +495,8 @@ export const http = (
        * The server's number is a FLOOR, and the jitter goes above it.
        *
        * Jittering the way the backoff is jittered would return 50-100% of it,
-       * so `Retry-After: 2` would be honoured by coming back after one second
-       * -- which is not honouring it, and the gate that sent it is still
+       * so `Retry-After: 2` would be honored by coming back after one second
+       * -- which is not honoring it, and the gate that sent it is still
        * draining. Spreading is still wanted, so it is added rather than
        * multiplied: the wait is never shorter than asked and never identical
        * across clients.
@@ -714,7 +714,7 @@ export const http = (
           /**
            * The stream is not sent through `send`: a 401 here is not retried
            * in place, because the token in the URL was minted by an
-           * Initialize that has already happened. Re-authorising is still
+           * Initialize that has already happened. Re-authorizing is still
            * worth doing -- the loop comes round to Initialize in a moment,
            * and it should find a live token when it gets there.
            */
@@ -779,7 +779,7 @@ declare namespace http {
 
   /**
    * A rescue write is made to outlive the document. Without it the last
-   * write of a session is cancelled along with the page that made it, which
+   * write of a session is canceled along with the page that made it, which
    * is how typing into a new file and reloading ended with an empty file and
    * no version to recover.
    */
@@ -848,7 +848,7 @@ declare namespace http {
 
   /**
    * A lapsed token is refreshed without spending the retry budget: three
-   * requests -- the refused one, the one after re-authorising, and the retry
+   * requests -- the refused one, the one after re-authorizing, and the retry
    * of the 503. The re-auth must not eat an attempt the busy server still
    * needs.
    */
@@ -893,7 +893,7 @@ declare namespace http {
     ]
   >;
 
-  /** the caller's authorisation goes on every request, under its own headers */
+  /** the caller's authorization goes on every request, under its own headers */
   export type Authorized = Expect<
     Invoke<typeof authorized, []>,
     "=",
@@ -1066,7 +1066,7 @@ declare namespace http {
       ],
       /**
        * The event stream is a GET at `/stream`, the single-use token in the
-       * query. The authorisation goes too, though the route does not read it:
+       * query. The authorization goes too, though the route does not read it:
        * the token is the credential there, because `EventSource` -- which the
        * route was shaped for -- cannot carry a header.
        */
@@ -1266,7 +1266,7 @@ declare namespace http {
   >;
 
   /**
-   * A refused token, and the stream: re-authorising is once, and outside the
+   * A refused token, and the stream: re-authorizing is once, and outside the
    * retry budget, whatever the method.
    */
   export type Reauthorizing = Table<
@@ -1306,15 +1306,15 @@ declare namespace http {
       [args: [call: "follow", script: [404]], expected: { sent: 1; got: { failed: "stream: 404" } }],
       /** ...and the same when it never reached a server */
       [args: [call: "follow", script: ["unreachable"]], expected: { sent: 1; got: { failed: "Failed to fetch" } }],
-      /** a refused stream token, with no new authorisation to be had, fails the same way */
+      /** a refused stream token, with no new authorization to be had, fails the same way */
       [args: [call: "follow", script: [401], reauthorizes: false], expected: { sent: 1; got: { failed: "stream: 401" } }],
       /**
-       * Re-authorised, the stream is OPENED AGAIN WITH THE SAME TOKEN. LOOKS
-       * WRONG: the route reads no authorisation at all -- its only 401 is
+       * Re-authorized, the stream is OPENED AGAIN WITH THE SAME TOKEN. LOOKS
+       * WRONG: the route reads no authorization at all -- its only 401 is
        * `claim_token` refusing an invalid or spent stream token -- so the
        * second request presents the token that was just refused and is
        * refused again. The comment above `follow`'s 401 handling says it is
-       * "not retried in place"; the code does retry it. Re-authorising is
+       * "not retried in place"; the code does retry it. Re-authorizing is
        * still worth doing for the Initialize that follows; the second open is
        * not. Pinned as it is; reported.
        */

@@ -88,7 +88,7 @@ export const persisting: Persist = (entry, doc) => {
  * Everything a room asks of this host.
  *
  * Taken FROM THE CLIENT rather than built from a path and a bare `fetch`.
- * These endpoints are scoped by workspace and authorised like every other,
+ * These endpoints are scoped by workspace and authorized like every other,
  * and a hand-built path had nowhere to keep either -- which is how they went
  * on calling routes that had moved, and then calling them unauthenticated.
  */

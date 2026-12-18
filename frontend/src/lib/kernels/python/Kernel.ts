@@ -49,7 +49,7 @@ export namespace Run {
     start: [];
     /**
      * Every output of the run, once it is over -- also after an error, an
-     * interrupt, or a run cancelled before it started (then empty).
+     * interrupt, or a run canceled before it started (then empty).
      */
     complete: [outputs: Output.Specific[]];
     /** One output, as it arrives. */
@@ -150,7 +150,7 @@ const handleMessages = ({ worker, bridge, callbacks }: PythonKernel) => {
  * Python, running in a Pyodide worker, reading and writing the page's files
  * through `environment.fs` and asking the page for `input()`.
  *
- * Work is SERIALISED: `load` and `run` calls each wait for the one before to
+ * Work is SERIALIZED: `load` and `run` calls each wait for the one before to
  * finish, in the order they were made. A kernel that has been `kill`ed
  * answers every later run with an error.
  *

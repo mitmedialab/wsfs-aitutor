@@ -7,7 +7,7 @@ import database.models.metadata
 from database.models.agent_token import AgentToken  # noqa: F401
 from database.models.auth import *
 from database.models.course_enrollment import *
-from database.models.course_event import *
+from database.models.course_activity import *
 from database.models.course import *
 from database.models.file_system import *
 from database.models.relationships import *

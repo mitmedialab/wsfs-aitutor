@@ -4,7 +4,7 @@
 
 from database.models.user import User
 from database.models.course import Course
-from database.models.course_event import CourseEvent, CourseEventSlug
+from database.models.course_activity import CourseActivity, ActivitySlug
 from database.models.course_enrollment import CourseEnrollment, CourseRole
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
@@ -86,7 +86,7 @@ async def populate_for_development():
 
     class DevData(BaseModel):
         course_name: str
-        course_events: list[DevActivity]
+        activities: list[DevActivity]
         user_roles: dict[str, CourseRole]
         platform_admins: set[str]
 
@@ -94,7 +94,7 @@ async def populate_for_development():
         course_name=COURSE_NAME,
         user_roles=USER_ROLES,
         platform_admins=PLATFORM_ADMINS,
-        course_events=[
+        activities=[
             DevActivity(
                 name="Week 1: Hello, Python",
                 slug="week-1-python",
@@ -140,44 +140,43 @@ async def populate_for_development():
 
         # Peer-to-peer, so that one student can share a workspace with another
         # (the Share button) -- which is how collaboration is tried out here.
-        course_events = [
-            await CourseEvent(
+        activities = [
+            await CourseActivity(
                 name=event.name,
-                description="",
                 course_id=course.id,
                 chat_endpoint="",
                 peer_to_peer=True,
             ).get_or_create(session, lambda cls: cls.name == event.name)
-            for event in data.course_events
+            for event in data.activities
         ]
 
-        for event, activity in zip(course_events, data.course_events):
-            await CourseEventSlug(
-                course_event_id=event.id, slug=activity.slug
+        for event, activity in zip(activities, data.activities):
+            await ActivitySlug(
+                activity_id=event.id, slug=activity.slug
             ).get_or_create(session, lambda cls: cls.slug == activity.slug)
             await StarterFile(
-                course_event_id=event.id,
+                activity_id=event.id,
                 path=activity.starter_path,
                 content=activity.starter,
             ).get_or_create(
                 session,
-                lambda cls: cls.course_event_id == event.id,
+                lambda cls: cls.activity_id == event.id,
                 lambda cls: cls.path == activity.starter_path,
             )
 
         workspaces = [
             await Workspace(
                 shared=False,
-                course_event_id=event.id,
+                activity_id=event.id,
                 user_id=users[i % len(users)].id,
                 name="My workspace",
             ).get_or_create(
                 session,
-                lambda cls: cls.course_event_id == event.id,
+                lambda cls: cls.activity_id == event.id,
                 lambda cls: cls.user_id == users[i % len(users)].id,
                 lambda cls: cls.name == "My workspace",
             )
-            for i, event in enumerate(course_events)
+            for i, event in enumerate(activities)
         ]
 
         # One subscription per owner, however often this runs: nothing makes

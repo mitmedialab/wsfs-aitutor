@@ -11,7 +11,7 @@ import { is, make, type Output } from "../output";
  * display and machine this is, while a program that prints a line a second
  * never waits at all.
  *
- * The acknowledgement is read from shared memory at every push, because the
+ * The acknowledgment is read from shared memory at every push, because the
  * worker's event loop does not run while Python has the thread. When Python
  * does yield (`await`, a sleep, the end of the run), the page's `shown`
  * message reaches the worker and releases anything held.

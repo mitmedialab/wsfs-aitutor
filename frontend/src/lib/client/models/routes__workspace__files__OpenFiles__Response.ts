@@ -12,11 +12,10 @@ export type routes__workspace__files__OpenFiles__Response = {
     workspace_id: string;
     raw_workspace_id: string;
     course_name: string;
-    course_event_name: string;
+    activity_name: string;
     workspace: routes__workspace__endpoints__GetWorkspace__Response;
     new: boolean;
     starter_files: Array<StarterFile>;
-    course_event_description: string;
     encoded_user_id: string;
     model?: (string | null);
     thinking?: (Array<string> | null);

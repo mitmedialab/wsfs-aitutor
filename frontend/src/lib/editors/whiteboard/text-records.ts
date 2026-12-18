@@ -608,8 +608,8 @@ declare namespace TextRecords {
 
   /**
    * two people typing into one label at once keep both their typing --
-   * text, merged a character at a time -- while two recolouring it at once
-   * leave one colour: atomic, the higher client's
+   * text, merged a character at a time -- while two recoloring it at once
+   * leave one color: atomic, the higher client's
    */
   export type Labels = Expect<
     Invoke<typeof labelsMerge, []>,
@@ -620,7 +620,7 @@ declare namespace TextRecords {
   /** a change made to a value that then lost goes with it */
   export type BuiltOn = Expect<Invoke<typeof threeOnOneValue, []>, "=", { same: true; clean: true; meta: { note: "from b" } }>;
 
-  /** every pair of things two people can do at once, to one record and to its neighbours, ends on one clean board */
+  /** every pair of things two people can do at once, to one record and to its neighbors, ends on one clean board */
   export type EveryPair = Expect<Invoke<typeof everyPair, []>, "=", { tried: 225; bad: [] }>;
 
   /**

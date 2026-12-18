@@ -165,7 +165,7 @@ async def verify_admin_page_user(user_id: UserIDDependency, db_session: DBSessio
 
 CourseAdminIDDependency = Annotated[ID, Depends(verify_admin_page_user)]
 """A platform admin, or somebody who staffs a course. Only the gate: a route
-that touches a course also asks `roles.require_course` (or `require_event`)
+that touches a course also asks `roles.require_course` (or `require_activity`)
 whether this user administers THAT one."""
 
 

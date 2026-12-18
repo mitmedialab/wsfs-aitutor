@@ -13,7 +13,7 @@ allows it (`routes/workspace/guest_links.py`).
 """
 
 from database.models.course import Course
-from database.models.course_event import CourseEvent, CourseEventSlug, WorkspaceConfig
+from database.models.course_activity import CourseActivity, ActivitySlug, WorkspaceConfig
 from database.models.file_system import (
     StarterFile,
     StarterFileMetaData,
@@ -83,7 +83,7 @@ class GetWorkspace:
         """Whether its owner has shared it, so others may join."""
         peer_to_peer: bool
         """Whether its activity lets students join one another's workspaces
-        (`CourseEvent.peer_to_peer`)."""
+        (`CourseActivity.peer_to_peer`)."""
         public: str
         """The workspace's encoded id, the same for everybody in it."""
         private: str
@@ -135,17 +135,17 @@ async def get_workspace(
         )
 
     workspace, subscription_id = tuple
-    assert workspace.course_event_id is not None and workspace.user_id is not None
+    assert workspace.activity_id is not None and workspace.user_id is not None
     if await filesystems.access_to(db_session, user_id, workspace) is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have permission to access this resource, or it does not exist.",
         )
 
-    peer_to_peer = await CourseEvent.Supports_Peer_to_Peer(
-        db_session, workspace.course_event_id
+    peer_to_peer = await CourseActivity.Supports_Peer_to_Peer(
+        db_session, workspace.activity_id
     )
-    config = await CourseEvent.Get_Config(db_session, workspace.course_event_id)
+    config = await CourseActivity.Get_Config(db_session, workspace.activity_id)
 
     public = encode_uuid(workspace.id)
     private = encode_uuid(subscription_id)
@@ -172,7 +172,7 @@ async def get_workspace(
 
 class CreateWorkspace:
     class Request(BaseModel):
-        course_event_id: str
+        activity_id: str
         """The activity's encoded id."""
         name: str
 
@@ -193,14 +193,14 @@ async def create_workspace(
     a second workspace in the same activity; `/workspace/default` opens the
     one `filesystems.work_of` finds, the same one every time.
     """
-    course_event_id = decode_uuid(request.course_event_id)
-    await roles.require_may_open(db_session, user_id, course_event_id)
+    activity_id = decode_uuid(request.activity_id)
+    await roles.require_may_open(db_session, user_id, activity_id)
 
     workspace = await Workspace.Try_Create(
         db_session,
         Workspace(
             user_id=user_id,
-            course_event_id=course_event_id,
+            activity_id=activity_id,
             name=request.name,
         ),
     )
@@ -231,8 +231,8 @@ async def create_workspace(
             detail="Failed to create workspace subscription.",
         )
 
-    peer_to_peer = await CourseEvent.Supports_Peer_to_Peer(db_session, course_event_id)
-    config = await CourseEvent.Get_Config(db_session, course_event_id)
+    peer_to_peer = await CourseActivity.Supports_Peer_to_Peer(db_session, activity_id)
+    config = await CourseActivity.Get_Config(db_session, activity_id)
 
     return CreateWorkspace.Response(
         shared=is_shared,
@@ -291,7 +291,7 @@ async def subscribe_to_workspace(
         )
 
     _work_only(result)
-    assert result.course_event_id is not None and result.user_id is not None
+    assert result.activity_id is not None and result.user_id is not None
 
     if result.user_id == user_id:
         raise HTTPException(
@@ -299,10 +299,10 @@ async def subscribe_to_workspace(
             detail="Cannot subscribe to your own workspace. This should've happened on workspace creation.",
         )
 
-    supports_peer_to_peer = await CourseEvent.Supports_Peer_to_Peer(
-        db_session, result.course_event_id
+    supports_peer_to_peer = await CourseActivity.Supports_Peer_to_Peer(
+        db_session, result.activity_id
     )
-    config = await CourseEvent.Get_Config(db_session, result.course_event_id)
+    config = await CourseActivity.Get_Config(db_session, result.activity_id)
 
     subscription = (
         await db_session.exec(
@@ -354,7 +354,7 @@ async def _require_may_join(db_session: AsyncSession, user_id: UUID, workspace: 
     """Refuse unless the caller may join this workspace by its ordinary
     link: it is shared (400), they may open its activity or are a platform
     admin (403), and the peer-to-peer rule lets them (400)."""
-    assert workspace.course_event_id is not None and workspace.user_id is not None
+    assert workspace.activity_id is not None and workspace.user_id is not None
     if not await Workspace.Is_Shared(db_session, workspace.id):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -363,7 +363,7 @@ async def _require_may_join(db_session: AsyncSession, user_id: UUID, workspace: 
 
     if not await roles.is_platform_admin(db_session, user_id):
         # Refuses with why: not enrolled, blocked, or not open yet.
-        await roles.require_may_open(db_session, user_id, workspace.course_event_id)
+        await roles.require_may_open(db_session, user_id, workspace.activity_id)
 
     # Students relative to THIS course: staffing another one changes nothing.
     if await filesystems.students_kept_apart(db_session, user_id, workspace):
@@ -409,30 +409,30 @@ async def share_workspace(
         await workspace.share(db_session)
 
 
-class DefaultWorkspaceForCourseEvent:
+class DefaultWorkspaceForActivity:
     @classmethod
-    async def ExtractCourseEventIDorThrow(
+    async def ExtractActivityIDorThrow(
         cls,
-        slug_or_course_event_id: str,
+        slug_or_activity_id: str,
         db_session: AsyncSession,
     ):
-        """The course event a slug names, or else the one an encoded id names.
+        """The activity a slug names, or else the one an encoded id names.
 
         A slug wins over an id that happens to spell the same. 404 when it is
         neither; an id is not checked to exist.
         """
-        from_slug = await CourseEventSlug.Try_Get_Single(
-            db_session, lambda cls: cls.slug == slug_or_course_event_id
+        from_slug = await ActivitySlug.Try_Get_Single(
+            db_session, lambda cls: cls.slug == slug_or_activity_id
         )
 
         try:
             return (
-                from_slug.course_event_id
+                from_slug.activity_id
                 if from_slug != None
-                else decode_uuid(slug_or_course_event_id)
+                else decode_uuid(slug_or_activity_id)
             )
         except ValueError:
-            raise HTTPException(status_code=404, detail="Invalid course event ID.")
+            raise HTTPException(status_code=404, detail="Invalid activity ID.")
 
     class Response(BaseModel):
         class StarterFile(BaseModel):
@@ -451,7 +451,7 @@ class DefaultWorkspaceForCourseEvent:
             @classmethod
             async def FromQuery(
                 cls,
-                course_event_id: UUID,
+                activity_id: UUID,
                 db_session: AsyncSession,
             ):
                 """The activity's starter files' paths, each with its metadata."""
@@ -463,7 +463,7 @@ class DefaultWorkspaceForCourseEvent:
                             StarterFileMetaData.MatchToStarterFile(),
                             isouter=True,
                         )
-                        .where(col(StarterFile.course_event_id) == course_event_id)
+                        .where(col(StarterFile.activity_id) == activity_id)
                     )
                 ).all()
 
@@ -477,15 +477,11 @@ class DefaultWorkspaceForCourseEvent:
         raw_workspace_id: UUID
         """The same id, as a UUID."""
         course_name: str
-        course_event_name: str
+        activity_name: str
         workspace: GetWorkspace.Response
         new: bool
         """Whether this request made the workspace."""
-        starter_files: list["DefaultWorkspaceForCourseEvent.Response.StarterFile"]
-        course_event_description: str
-        """The activity's description. The tutor is told it, by the server,
-        where the activity has no `TUTOR.md` of its own
-        (`llms/tutor/briefing.py`)."""
+        starter_files: list["DefaultWorkspaceForActivity.Response.StarterFile"]
         encoded_user_id: str
         """The workspace owner's encoded id."""
 
@@ -527,14 +523,14 @@ class DefaultWorkspaceForCourseEvent:
         whether the Files menu offers them. Null from an older server: on."""
 
 
-@router.get("/default", operation_id="course_event.default.get")
-async def get_course_event_default(
-    slug_or_course_event_id: str,
+@router.get("/default", operation_id="activity.default.get")
+async def get_activity_default(
+    slug_or_activity_id: str,
     db_session: DBSessionDependency,
     user_id: UserIDDependency,
     model: str | None = None,
-) -> DefaultWorkspaceForCourseEvent.Response:
-    """This user's workspace for a course event, making one if they have none.
+) -> DefaultWorkspaceForActivity.Response:
+    """This user's workspace for an activity, making one if they have none.
 
     403 unless they may open the activity (`roles.require_may_open`), even
     when they already have a workspace there: a block or a later date holds
@@ -563,19 +559,19 @@ async def get_course_event_default(
     `routes/tutor_settings.py`.
     """
     return await _default_workspace(
-        slug_or_course_event_id, db_session, user_id, model, give_starter_files=True, viewer=user_id
+        slug_or_activity_id, db_session, user_id, model, give_starter_files=True, viewer=user_id
     )
 
 
 async def _default_workspace(
-    slug_or_course_event_id: str,
+    slug_or_activity_id: str,
     db_session: AsyncSession,
     user_id: UUID,
     model: str | None,
     *,
     give_starter_files: bool,
     viewer: UUID,
-) -> DefaultWorkspaceForCourseEvent.Response:
+) -> DefaultWorkspaceForActivity.Response:
     """`/workspace/default` for `user_id`, the workspace's owner, as `viewer`
     sees it: the tutor's model is the one `viewer` may have.
 
@@ -583,59 +579,58 @@ async def _default_workspace(
     workspace (`/workspace/default/owner`): only the owner's own open places
     starter files.
     """
-    course_event_id = await DefaultWorkspaceForCourseEvent.ExtractCourseEventIDorThrow(
-        slug_or_course_event_id, db_session
+    activity_id = await DefaultWorkspaceForActivity.ExtractActivityIDorThrow(
+        slug_or_activity_id, db_session
     )
-    await roles.require_may_open(db_session, user_id, course_event_id)
+    await roles.require_may_open(db_session, user_id, activity_id)
 
-    [course_name, course_event_name, course_event_description] = (
+    [course_name, activity_name] = (
         await db_session.exec(
-            select(Course.name, CourseEvent.name, CourseEvent.description)
-            .join(CourseEvent, CourseEvent.MatchToCourse())
-            .where(CourseEvent.id == course_event_id)
+            select(Course.name, CourseActivity.name)
+            .join(CourseActivity, CourseActivity.MatchToCourse())
+            .where(CourseActivity.id == activity_id)
         )
     ).one()
-    starter_files = await DefaultWorkspaceForCourseEvent.Response.StarterFile.FromQuery(
-        course_event_id, db_session
+    starter_files = await DefaultWorkspaceForActivity.Response.StarterFile.FromQuery(
+        activity_id, db_session
     )
 
     tutor = await tutor_shown(
-        db_session, viewer, Workspace(kind="work", name="", course_event_id=course_event_id), model
+        db_session, viewer, Workspace(kind="work", name="", activity_id=activity_id), model
     )
     """Decided here rather than by the panel that draws the control, and
     before any workspace is made, so a model refused makes nothing.
 
     Which levels a model has is settled long before anybody opens a workspace,
-    and the load that already carries the starter files' headers and the course
-    description can carry it too -- which is what spares the client a second
-    round trip to find out. See `tutor_shown`.
+    and the load that already carries the starter files' headers can carry it
+    too -- which is what spares the client a second round trip to find out.
+    See `tutor_shown`.
     """
 
-    workspace_id, new = await _work_for(db_session, user_id, course_event_id)
+    workspace_id, new = await _work_for(db_session, user_id, activity_id)
     if give_starter_files:
-        await _give(db_session, workspace_id, course_event_id, user_id)
+        await _give(db_session, workspace_id, activity_id, user_id)
     workspace_id_str = encode_uuid(workspace_id)
     workspace = await get_workspace(
         GetWorkspace.Request(workspace_id=workspace_id_str),
         db_session=db_session,
         user_id=user_id,
     )
-    return DefaultWorkspaceForCourseEvent.Response(
+    return DefaultWorkspaceForActivity.Response(
         workspace_id=workspace_id_str,
         workspace=workspace,
         course_name=course_name,
-        course_event_name=course_event_name,
+        activity_name=activity_name,
         raw_workspace_id=workspace_id,
         new=new,
         starter_files=starter_files,
-        course_event_description=course_event_description,
         encoded_user_id=encode_uuid(user_id),
         **tutor,
     )
 
 
 async def _work_for(
-    db_session: AsyncSession, user_id: UUID, course_event_id: UUID
+    db_session: AsyncSession, user_id: UUID, activity_id: UUID
 ) -> tuple[UUID, bool]:
     """The person's work in the activity (`filesystems.work_of`), made with
     their subscription to it if they have none; and whether this made it.
@@ -648,15 +643,15 @@ async def _work_for(
     the second request, let through, finds both. An open that finds its
     workspace, which is every open but the first, takes no lock.
     """
-    existing = await filesystems.work_of(db_session, user_id, course_event_id)
+    existing = await filesystems.work_of(db_session, user_id, activity_id)
     if existing is not None:
         return existing, False
-    await one_at_a_time(db_session, "work", user_id, course_event_id)
-    existing = await filesystems.work_of(db_session, user_id, course_event_id)
+    await one_at_a_time(db_session, "work", user_id, activity_id)
+    existing = await filesystems.work_of(db_session, user_id, activity_id)
     if existing is not None:
         await db_session.commit()
         return existing, False
-    workspace = Workspace(user_id=user_id, course_event_id=course_event_id, name="default")
+    workspace = Workspace(user_id=user_id, activity_id=activity_id, name="default")
     workspace_id = workspace.id
     db_session.add(workspace)
     await db_session.flush()
@@ -666,7 +661,7 @@ async def _work_for(
 
 
 async def _give(
-    db_session: AsyncSession, workspace_id: UUID, course_event_id: UUID, owner_id: UUID
+    db_session: AsyncSession, workspace_id: UUID, activity_id: UUID, owner_id: UUID
 ) -> None:
     """`starter_files.give`, which never stops the workspace opening.
 
@@ -678,7 +673,7 @@ async def _give(
         await starter_files.give(
             db_session,
             workspace_id=workspace_id,
-            course_event_id=course_event_id,
+            activity_id=activity_id,
             owner_id=owner_id,
         )
     except Exception:
@@ -686,8 +681,8 @@ async def _give(
         await db_session.rollback()
 
 
-class DefaultWorkspaceForCourseEventOfUser:
-    class Response(DefaultWorkspaceForCourseEvent.Response):
+class DefaultWorkspaceForActivityOfUser:
+    class Response(DefaultWorkspaceForActivity.Response):
         """`/workspace/default`'s answer, for somebody else's workspace."""
 
         email: str | None = None
@@ -703,15 +698,14 @@ class DefaultWorkspaceForCourseEventOfUser:
             cls,
             email: str | None,
             readonly: bool,
-            response: DefaultWorkspaceForCourseEvent.Response,
+            response: DefaultWorkspaceForActivity.Response,
         ):
-            return DefaultWorkspaceForCourseEventOfUser.Response(
+            return DefaultWorkspaceForActivityOfUser.Response(
                 ## begin -- specific to subscribed workspace
                 email=email,
                 readonly=readonly,
                 ## end
-                course_event_name=response.course_event_name,
-                course_event_description=response.course_event_description,
+                activity_name=response.activity_name,
                 model=response.model,
                 thinking=response.thinking,
                 course_name=response.course_name,
@@ -724,14 +718,14 @@ class DefaultWorkspaceForCourseEventOfUser:
             )
 
 
-@router.get("/default/owner", operation_id="course_event.default.get.owner")
-async def get_course_event_default_for_owner(
+@router.get("/default/owner", operation_id="activity.default.get.owner")
+async def get_activity_default_for_owner(
     owner: str,
-    slug_or_course_event_id: str,
+    slug_or_activity_id: str,
     db_session: DBSessionDependency,
     user_id: UserIDDependency,
     model: str | None = None,
-) -> DefaultWorkspaceForCourseEventOfUser.Response:
+) -> DefaultWorkspaceForActivityOfUser.Response:
     """`owner`'s workspace in an activity, joined if the caller is not in it yet.
 
     `owner` is an encoded user id; when it is the caller's own, this is
@@ -750,29 +744,28 @@ async def get_course_event_default_for_owner(
     `require_may_open`: a workspace whose owner may not open it opens for
     nobody.
 
-    SOMEBODY LET IN BY A GUEST LINK is not told the owner's email, nor the
-    activity's description, which may say more than a visitor should read:
-    both come back empty. Their tutor is still told the activity's
-    instructions, by the server (`llms/tutor/briefing.py`).
+    SOMEBODY LET IN BY A GUEST LINK is not told the owner's email: it comes
+    back empty. Their tutor is still told the activity's instructions, by the
+    server (`llms/tutor/briefing.py`).
     """
     owner_id = decode_uuid(owner)
     if owner_id == user_id:
-        return DefaultWorkspaceForCourseEventOfUser.Response.FromDefaultWorkspace(
+        return DefaultWorkspaceForActivityOfUser.Response.FromDefaultWorkspace(
             None,
             False,
-            await get_course_event_default(
-                slug_or_course_event_id,
+            await get_activity_default(
+                slug_or_activity_id,
                 db_session,
                 user_id,
                 model,
             ),
         )
 
-    course_event_id = await DefaultWorkspaceForCourseEvent.ExtractCourseEventIDorThrow(
-        slug_or_course_event_id, db_session
+    activity_id = await DefaultWorkspaceForActivity.ExtractActivityIDorThrow(
+        slug_or_activity_id, db_session
     )
 
-    workspace_id = await filesystems.work_of(db_session, owner_id, course_event_id)
+    workspace_id = await filesystems.work_of(db_session, owner_id, activity_id)
     if workspace_id is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -797,13 +790,12 @@ async def get_course_event_default_for_owner(
     ).one()
 
     default = await _default_workspace(
-        slug_or_course_event_id, db_session, owner_id, model, give_starter_files=False, viewer=user_id
+        slug_or_activity_id, db_session, owner_id, model, give_starter_files=False, viewer=user_id
     )
     if by_guest_link:
         owner_email = None
-        default.course_event_description = ""
 
-    return DefaultWorkspaceForCourseEventOfUser.Response.FromDefaultWorkspace(
+    return DefaultWorkspaceForActivityOfUser.Response.FromDefaultWorkspace(
         owner_email, response.readonly_filesystem, default
     )
 
@@ -851,7 +843,7 @@ class Subscribed:
         is_owner: bool
         """Whether the caller owns it."""
         owner_encoded_id: str
-        course_event_slug: str
+        activity_slug: str
         """Its activity's slug: with `owner_encoded_id`, what
         `/workspace/default/owner` opens it by."""
 
@@ -873,13 +865,13 @@ async def get_subscribed_workspaces(
         await db_session.exec(
             select(
                 Course.name,
-                CourseEventSlug.slug,
+                ActivitySlug.slug,
                 User,
                 Workspace,
             )
-            .join(CourseEvent, CourseEvent.MatchToCourse())
-            .join(CourseEventSlug, CourseEventSlug.MatchToCourseEvent())
-            .join(Workspace, Workspace.MatchToCourseEvent())
+            .join(CourseActivity, CourseActivity.MatchToCourse())
+            .join(ActivitySlug, ActivitySlug.MatchToActivity())
+            .join(Workspace, Workspace.MatchToActivity())
             # NOTE: joined to the workspace's OWNER, not the subscriber (who is
             # always `user_id` and so would be the same on every row).
             .join(User, Workspace.MatchToUser())
@@ -898,7 +890,7 @@ async def get_subscribed_workspaces(
                 owner_email=owner.email,
                 is_owner=owner.id == user_id,
                 owner_encoded_id=encode_uuid(owner.id),
-                course_event_slug=slug,
+                activity_slug=slug,
             )
         )
 

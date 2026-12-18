@@ -41,7 +41,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 import mode
 from database.models.course import Changes, Course, ThinkingLevel, TutorConfig
-from database.models.course_event import CourseEvent
+from database.models.course_activity import CourseActivity
 from database.models.workspace import Workspace
 from llms.tutor.deployed import TUTOR
 from routes import filesystems, roles
@@ -89,7 +89,7 @@ class TutorSettings:
     model has no say, and no control is drawn."""
 
     course_id: UUID | None
-    course_event_id: UUID | None
+    activity_id: UUID | None
 
 
 def merged(*configs: TutorConfig | None) -> TutorConfig:
@@ -120,16 +120,16 @@ def offered_levels(
     return chosen or levels
 
 
-async def event_of(session: AsyncSession, workspace: Workspace) -> UUID | None:
+async def activity_of(session: AsyncSession, workspace: Workspace) -> UUID | None:
     """The activity a workspace belongs to: its own, or the one of the work a
     `tutor` workspace is beside. None for a course's or a person's course-wide
     (`memory`) files."""
-    if workspace.course_event_id is not None:
-        return workspace.course_event_id
+    if workspace.activity_id is not None:
+        return workspace.activity_id
     if workspace.for_workspace_id is not None:
         return (
             await session.exec(
-                select(Workspace.course_event_id).where(col(Workspace.id) == workspace.for_workspace_id)
+                select(Workspace.activity_id).where(col(Workspace.id) == workspace.for_workspace_id)
             )
         ).one_or_none()
     return None
@@ -141,13 +141,13 @@ async def tutor_settings(
     """How the tutor behaves in `workspace`, from the database now."""
     catalog = catalog or TUTOR
     course_id = await filesystems.course_of(session, workspace)
-    event_id = await event_of(session, workspace)
+    event_id = await activity_of(session, workspace)
     course_config = None
     if course_id is not None:
         course_config = (
             await session.exec(select(Course.tutor_config).where(col(Course.id) == course_id))
         ).one_or_none()
-    event_config = await CourseEvent.Get_Config(session, event_id) if event_id is not None else None
+    event_config = await CourseActivity.Get_Config(session, event_id) if event_id is not None else None
     resolved = merged(DEFAULTS, course_config, None if event_config is None else event_config.tutor)
     model = resolved.model if resolved.model in catalog.offered else catalog.model
     """A model the server no longer offers is the server's own, rather than
@@ -161,7 +161,7 @@ async def tutor_settings(
         model=model,
         thinking=offered_levels(model, resolved.thinking, catalog),
         course_id=course_id,
-        course_event_id=event_id,
+        activity_id=event_id,
     )
 
 

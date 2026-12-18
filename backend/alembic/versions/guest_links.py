@@ -18,7 +18,7 @@ back with its default, off.
 
 Downgrading drops the columns, and with them every guest link; guests' accounts
 and subscriptions stay, as ordinary ones that reach nothing without an
-enrolment.
+enrollment.
 """
 from typing import Sequence, Union
 

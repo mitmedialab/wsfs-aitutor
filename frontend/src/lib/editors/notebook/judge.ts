@@ -95,7 +95,7 @@ export const notebookJudge = (
     strayed: (stray, all) => {
       /**
        * A notebook that parses has no debris in it: cells moved and moved
-       * again leave pieces of their text with both old neighbours deleted,
+       * again leave pieces of their text with both old neighbors deleted,
        * and those pieces are the cells -- one spanning two of them can even
        * look like a property.
        */
@@ -199,7 +199,7 @@ const laterCopies = (text: string, units: Span[]): Edit[] => {
 
 /**
  * Commas in the wrong number between cells: before the first, after the
- * last, or two between neighbours -- what removing and moving cells at
+ * last, or two between neighbors -- what removing and moving cells at
  * once leaves behind. The first comma between two cells stays; every other
  * comma in that gap goes.
  */

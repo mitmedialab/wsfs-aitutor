@@ -3,7 +3,7 @@
 Bytes are named by their sha256, which is what makes `Store` idempotent:
 re-uploading the same bytes is a no-op, a mismatched hash is refused before
 anything is written, and a cached blob can never be stale -- only pointers to
-it can. Any store that can honour those three answers will do.
+it can. Any store that can honor those three answers will do.
 """
 
 from __future__ import annotations

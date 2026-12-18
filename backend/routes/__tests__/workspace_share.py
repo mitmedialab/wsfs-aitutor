@@ -3,7 +3,7 @@
 from conftest import TestClient, TestSession
 from database.models.course import Course
 from database.models.course_enrollment import CourseEnrollment
-from database.models.course_event import CourseEvent
+from database.models.course_activity import CourseActivity
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.sqlmodel_utils.management import create_tables_for_models
@@ -18,15 +18,15 @@ from uuid import uuid4
 
 async def unshared_workspace(session: TestSession):
     await create_tables_for_models(
-        session, User, Course, CourseEnrollment, CourseEvent, Workspace
+        session, User, Course, CourseEnrollment, CourseActivity, Workspace
     )
     owner, header = await add_user_and_get_auth_header(session, f"owner-{uuid4().hex}")
     course = await Course(name=f"Course {uuid4().hex}", description="").create(session)
-    event = await CourseEvent(
-        name="Event", course_id=course.id, description="", chat_endpoint=""
+    event = await CourseActivity(
+        name="Event", course_id=course.id, chat_endpoint=""
     ).create(session)
     workspace = await Workspace(
-        name="w", user_id=owner.id, course_event_id=event.id
+        name="w", user_id=owner.id, activity_id=event.id
     ).create(session)
     return workspace, header
 
@@ -63,8 +63,8 @@ async def test_nobody_else_can_share_it(
     workspace, _ = await unshared_workspace(test_session)
     course_id = (
         await test_session.exec(
-            select(CourseEvent.course_id).where(
-                CourseEvent.id == workspace.course_event_id
+            select(CourseActivity.course_id).where(
+                CourseActivity.id == workspace.activity_id
             )
         )
     ).one()

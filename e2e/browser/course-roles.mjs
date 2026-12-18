@@ -2,7 +2,7 @@
  * A role belongs to a course. Two new courses, A and B, and real browsers for
  * the people in them:
  *
- *   - the platform admin makes both courses and enrols everybody, through the
+ *   - the platform admin makes both courses and enrolls everybody, through the
  *     admin page's own panels (CreateCourse, BatchCreateEnrollUsers);
  *   - an instructor of A, who is a STUDENT in B, gets A's course and activity
  *     panels and none of the platform's; their course picker lists A alone;
@@ -102,7 +102,7 @@ const choose = async (page, picker, label) => {
 /** A panel's one button, whatever it says ("Create course", "Copy"): `Executor.svelte`. */
 const ACTION = '[data-region="panel-action"]';
 
-/** The panels listed down the side, by the name `?panel=` takes (`catalogue.ts`). */
+/** The panels listed down the side, by the name `?panel=` takes (`catalog.ts`). */
 const panelsOffered = async (page) => {
   await page.locator("[data-panel]").first().waitFor({ timeout: 30_000 });
   return page.locator("[data-panel]").evaluateAll((buttons) => buttons.map((button) => button.dataset.panel));
@@ -187,10 +187,9 @@ try {
   check(Boolean(idOf[A] && idOf[B]), "both courses exist", Object.keys(idOf));
 
   // An activity in B for the instructor to be refused, made by the admin.
-  const inB = await api(admin, "POST", "/admin/course_event/create", {
+  const inB = await api(admin, "POST", "/admin/activity/create", {
     course_id: idOf[B],
     name: `B work ${RUN}`,
-    description: "",
     chat_endpoint: "",
     release_local: new Date(Date.now() - 86_400_000).toISOString().slice(0, 16),
     time_zone: "UTC",
@@ -198,7 +197,7 @@ try {
   check(inB.status === 200, "a platform admin makes an activity in any course", inB);
   // A file in it, so that opening its workspace has a tree to show.
   await api(admin, "POST", "/admin/fs/starter_files", {
-    course_event_id: inB.body?.id,
+    activity_id: inB.body?.id,
     starter_files: { "notes.md": { content: "# B\n" } },
   });
 
@@ -207,12 +206,12 @@ try {
   await openAdmin(instructor);
   const staffPanels = await panelsOffered(instructor);
   check(
-    !PLATFORM_ONLY.some((name) => staffPanels.includes(name)) && staffPanels.includes("CourseEventSetup"),
+    !PLATFORM_ONLY.some((name) => staffPanels.includes(name)) && staffPanels.includes("ActivitySetup"),
     "an instructor is offered the course and activity panels and none of the platform's",
     staffPanels,
   );
 
-  await choosePanel(instructor, "CreateCourseEvent");
+  await choosePanel(instructor, "CreateActivity");
   const theirs = await optionsOf(instructor, coursePicker(instructor));
   check(theirs.length === 1 && theirs[0] === A, "an instructor's course picker lists the course they teach, alone", theirs);
   await shot(instructor, "instructor");
@@ -224,41 +223,38 @@ try {
     listed,
   );
 
-  const later = await api(instructor, "POST", "/admin/course_event/create", {
+  const later = await api(instructor, "POST", "/admin/activity/create", {
     course_id: idOf[A],
     name: `Later ${RUN}`,
-    description: "",
     chat_endpoint: "",
     release_local: new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 16),
     time_zone: "UTC",
   });
   check(later.status === 200, "an instructor makes an activity in their course", later);
 
-  const open = await api(instructor, "POST", "/admin/course_event/create", {
+  const open = await api(instructor, "POST", "/admin/activity/create", {
     course_id: idOf[A],
     name: `Open ${RUN}`,
-    description: "",
     chat_endpoint: "",
     release_local: new Date(Date.now() - 86_400_000).toISOString().slice(0, 16),
     time_zone: "UTC",
   });
   const starter = await api(instructor, "POST", "/admin/fs/starter_files", {
-    course_event_id: open.body?.id,
+    activity_id: open.body?.id,
     starter_files: { "main.py": { content: 'print("hello")\n' } },
   });
   check(open.status === 200 && starter.status === 200, "...and gives it starter files", { open, starter });
 
-  const refused = await api(instructor, "POST", "/admin/course_event/create", {
+  const refused = await api(instructor, "POST", "/admin/activity/create", {
     course_id: idOf[B],
     name: `Not mine ${RUN}`,
-    description: "",
     chat_endpoint: "",
     release_local: new Date().toISOString().slice(0, 16),
     time_zone: "UTC",
   });
   check(refused.status === 403, "an instructor is refused an activity in a course where they are a student", refused);
 
-  const notTheirs = await api(instructor, "GET", `/admin/fs/starter_files?course_event_id=${inB.body?.id}`);
+  const notTheirs = await api(instructor, "GET", `/admin/fs/starter_files?activity_id=${inB.body?.id}`);
   check(notTheirs.status === 403, "...and the starter files of that course's activity", notTheirs);
 
   const platform = await api(instructor, "POST", "/admin/course/create", { name: `Nope ${RUN}` });
@@ -272,7 +268,7 @@ try {
   // ---- Staff of both courses administer both. ----
   const both = await as(BOTH);
   await openAdmin(both);
-  await choosePanel(both, "CreateCourseEvent");
+  await choosePanel(both, "CreateActivity");
   const bothPicks = await optionsOf(both, coursePicker(both));
   check(
     [...bothPicks].sort().join() === [A, B].sort().join(),
@@ -311,7 +307,7 @@ try {
   // ---- Who waits for an activity's release. ----
   const student = await as(STUDENT);
   const seen = async (page) =>
-    (await api(page, "GET", "/course-event/all")).body.courses.find((course) => course.name === A)?.activities ?? [];
+    (await api(page, "GET", "/activity/all")).body.courses.find((course) => course.name === A)?.activities ?? [];
   const entry = (events, name) => events.find((e) => e.name === name);
   const byInstructor = await seen(instructor);
   const byStudent = await seen(student);

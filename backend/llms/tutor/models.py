@@ -193,7 +193,7 @@ class ChatTiming(WithID, WithTime, named("chat_timings"), table=True):
     client sees honest, and leaves somewhere obvious for the next measurement
     to go without touching what a transcript means.
 
-    The cost is a join for anybody analysing it, which is the right way round:
+    The cost is a join for anybody analyzing it, which is the right way round:
     the study reads this occasionally and deliberately, the panel reads the
     transcript constantly.
 

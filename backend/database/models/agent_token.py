@@ -32,7 +32,7 @@ _WHEN = cast(type[TypeEngine[Any]], TIMESTAMP(timezone=True))
 
 PREFIX = "wsfs_agent_"
 """Every token starts with this, so a secret scanner (this repository's own
-`scripts/scan.py` included) can recognise one that leaked."""
+`scripts/scan.py` included) can recognize one that leaked."""
 
 
 def mint() -> str:

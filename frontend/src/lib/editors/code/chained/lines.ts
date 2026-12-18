@@ -22,7 +22,7 @@ const linkContaining = (preceding: Link[], line: number): Origin | undefined => 
 };
 
 /**
- * A chained document is analysed as its own text prefixed with every earlier
+ * A chained document is analyzed as its own text prefixed with every earlier
  * file in the chain, which is how a name bound in one becomes visible in the
  * next. Everything the prefix shifts is expressed here as line arithmetic.
  */

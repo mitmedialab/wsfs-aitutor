@@ -28,6 +28,6 @@ server only serves static files.
   a `throw` (including `vector::at` out of range) ends the program with g++'s
   "terminate called after throwing…" message.
 - `long` and `size_t` are 32-bit (WebAssembly), unlike g++ on 64-bit Linux.
-- Uninitialised locals read as 0 rather than garbage.
+- Uninitialized locals read as 0 rather than garbage.
 - No threads, sockets or subprocesses (WASI).
 - A program that exits with a non-zero status is reported as an error run.

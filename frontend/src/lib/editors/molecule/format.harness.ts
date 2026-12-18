@@ -4,7 +4,7 @@ import * as Y from "yjs";
 import { random } from "../../json/parse.harness";
 import { JsonDocument, layout, type DocEdit } from "../../json/document";
 import { valueOf, type Json } from "../../json/parse";
-import { formula, recognise } from "./chemistry";
+import { formula, recognize } from "./chemistry";
 import { bondAtoms, changeCharge, cycleBond, fillHydrogens, moveAtom, placeAtom, removeAtom, setElement, unbond } from "./actions";
 import { MOLECULE, current, describe, newAtom, newBond, pairOf, starter, type Molecule, type Written } from "./format";
 import { Tidier, untidyCount } from "./tidy";
@@ -274,7 +274,7 @@ export const filledTogether = () => {
   perform(all[1], { fill: true });
   settleAll(all);
   const value = all[0].mol.value;
-  return { same: all[0].text.toString() === all[1].text.toString(), formula: formula(value), name: recognise(value) };
+  return { same: all[0].text.toString() === all[1].text.toString(), formula: formula(value), name: recognize(value) };
 };
 
 /** The tutor's change taken back on its own. */
@@ -294,7 +294,7 @@ export const begun = () => {
   const [one] = people(1, "");
   const began = one.mol.begin();
   look(one);
-  return { began, valid: valid(one.text.toString()) ?? true, formula: formula(one.mol.value), name: recognise(one.mol.value) };
+  return { began, valid: valid(one.text.toString()) ?? true, formula: formula(one.mol.value), name: recognize(one.mol.value) };
 };
 
 /** A methane one hydrogen short, as the tutor reads it. */

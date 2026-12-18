@@ -1,6 +1,6 @@
 <!--
   @component
-  Edits a course event's starter files. Each has a path, its content and
+  Edits an activity's starter files. Each has a path, its content and
   optional metadata. The server gives each workspace each starter file once,
   when its owner next opens it (`backend/routes/workspace/starter_files.py`);
   the panel says what that means beside the files.
@@ -14,14 +14,14 @@
 <script lang="ts">
   import { request } from "$lib/api";
   import Executor from "./utils/Executor.svelte";
-  import CourseEventSelect from "./utils/CourseEventSelect.svelte";
+  import ActivitySelect from "./utils/ActivitySelect.svelte";
   import type { AddHistory } from "..";
   import CourseSelect from "./utils/CourseSelect.svelte";
   import Input from "./utils/Input.svelte";
   import TextArea from "./utils/TextArea.svelte";
 
   let courseID = $state("");
-  let courseEventID = $state("");
+  let activityID = $state("");
 
   class File {
     path = $state("");
@@ -32,10 +32,10 @@
   let files = $state<File[]>([]);
 
   $effect(() => {
-    if (courseEventID && courseID) {
+    if (activityID && courseID) {
       files.length = 0;
       request("getAdminFsStarter", "query", {
-        courseEventId: courseEventID,
+        activityId: activityID,
       }).then((response) => {
         for (const file in response) {
           const f = new File();
@@ -51,12 +51,12 @@
   const hasMetadata = (file: File) => file.metadata.trim().length > 0;
 
   const execute = async (addHistory: AddHistory) => {
-    if (!courseEventID) {
+    if (!activityID) {
       return addHistory("error", "Invalid input");
     }
 
     request("postAdminFsStarter", "body", {
-      course_event_id: courseEventID,
+      activity_id: activityID,
       starter_files: Object.fromEntries(
         files.map((f) => [
           f.path,
@@ -94,7 +94,7 @@
 <Executor {execute} action="Save starter files">
   Existing:
   <CourseSelect bind:courseID />
-  <CourseEventSelect {courseID} bind:courseEventID />
+  <ActivitySelect {courseID} bind:activityID />
   <button class="btn" onclick={() => files.push(new File())}>Add file</button>
   <p class="text-xs opacity-60">
     Each workspace is given each file once, when its owner next opens it. A file added here reaches

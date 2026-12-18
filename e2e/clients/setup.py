@@ -3,7 +3,7 @@
 Everything that can go over HTTP does: `/dev/login` mints the user and a
 refresh token, `/login/access_token` exchanges it the way the app does, and
 `/workspace/create` makes the workspace through the route the UI calls. The
-database is touched for exactly one thing -- course enrolment -- because
+database is touched for exactly one thing -- course enrollment -- because
 nothing exposes it and `create` refuses without it.
 
 Every row this makes is named with the run id, so cleanup is exact.
@@ -24,7 +24,7 @@ from sqlmodel import select, col  # noqa: E402
 from database.root import db  # noqa: E402
 from database.models.user import User  # noqa: E402
 from database.models.course import Course  # noqa: E402
-from database.models.course_event import CourseEvent, CourseEventSlug  # noqa: E402
+from database.models.course_activity import CourseActivity, ActivitySlug  # noqa: E402
 from database.models.course_enrollment import CourseEnrollment  # noqa: E402
 from utils.base58 import encode_uuid, decode_uuid  # noqa: E402
 
@@ -57,7 +57,7 @@ async def workspace_for(
 ) -> uuid.UUID:
     made = await client.post(
         f"{API}/workspace/create",
-        json={"course_event_id": encode_uuid(event_id), "name": name},
+        json={"activity_id": encode_uuid(event_id), "name": name},
         headers={"Authorization": f"Bearer {token}"},
     )
     made.raise_for_status()
@@ -73,12 +73,12 @@ async def main() -> None:
                 select(Course).where(col(Course.name).contains("Intro to Programming"))
             )
         ).first()
-        assert course is not None, "no course to enrol into"
+        assert course is not None, "no course to enroll into"
         event = (
             await session.exec(
-                select(CourseEvent)
-                .join(CourseEventSlug, CourseEventSlug.course_event_id == CourseEvent.id)
-                .where(CourseEvent.course_id == course.id, CourseEventSlug.slug == ACTIVITY)
+                select(CourseActivity)
+                .join(ActivitySlug, ActivitySlug.activity_id == CourseActivity.id)
+                .where(CourseActivity.course_id == course.id, ActivitySlug.slug == ACTIVITY)
             )
         ).first()
         assert event is not None, f"that course has no activity {ACTIVITY!r}"
@@ -90,7 +90,7 @@ async def main() -> None:
             token = await session_for(client, email)
             people.append({"email": email, "token": token})
 
-        # Enrolment is the one thing with no route. Done in one transaction
+        # Enrollment is the one thing with no route. Done in one transaction
         # after the users exist, rather than per user.
         async with db.session(force_no_expire_on_commit=True) as session:
             for person in people:

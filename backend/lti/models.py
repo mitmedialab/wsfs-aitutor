@@ -86,7 +86,7 @@ class LtiContext(WithID, _named("contexts"), table=True):
     """A course in a platform that has launched this tool, and the course here
     it is connected to, once an administrator connects it.
 
-    Only a connected context enrols the people it launches.
+    Only a connected context enrolls the people it launches.
 
     Per deployment: LTI promises a context's id is unique only within one, and
     a platform that serves several institutions under one registration tells

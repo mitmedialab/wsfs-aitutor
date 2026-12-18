@@ -1,7 +1,7 @@
 <!--
   @component
   The admin panels this person is offered, listed under their headings
-  (`catalogue.ts`), and the one chosen, mounted beside the list with its title
+  (`catalog.ts`), and the one chosen, mounted beside the list with its title
   and what it does.
 
   The first choice comes from the address (`?panel=StarterFiles`), and each
@@ -14,7 +14,7 @@
   import { replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { addHistory as addHistoryContext, type AddHistory, addHistoryContextKey } from ".";
-  import { PANELS, grouped, type PanelName } from "./catalogue";
+  import { PANELS, grouped, type PanelName } from "./catalog";
   import { offered } from "./offered";
 
   interface Props {
@@ -96,10 +96,10 @@
     {:else}
       <div class="text-base-content/80 max-w-prose space-y-2 p-6 text-sm" data-region="no-panel">
         <p>Choose what to do from the list.</p>
-        {#if (names as string[]).includes("CourseEventSetup")}
+        {#if (names as string[]).includes("ActivitySetup")}
           <p>
             To get a piece of coursework ready for students, start with
-            <button type="button" class="link link-primary" onclick={() => choose("CourseEventSetup")}>
+            <button type="button" class="link link-primary" onclick={() => choose("ActivitySetup")}>
               Set up an activity</button
             >.
           </p>

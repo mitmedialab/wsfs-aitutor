@@ -4,7 +4,7 @@
 /* eslint-disable */
 import type { WorkspaceConfig } from './WorkspaceConfig';
 export type SetConfigRequest = {
-    course_event_id: string;
+    activity_id: string;
     config: WorkspaceConfig;
 };
 

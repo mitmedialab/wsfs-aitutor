@@ -155,7 +155,7 @@ async def test_other_files_and_other_kinds_set_nothing_off(
     test_session: TestSession, watcher: Watcher
 ):
     course, staff, _, files = await _course_files(test_session)
-    activity = await filesystems.made(test_session, "activity", course_event_id=(await a_course(test_session))[1].id)
+    activity = await filesystems.made(test_session, "activity", activity_id=(await a_course(test_session))[1].id)
 
     await wsfs.place(workspace=files, files={"notes.md": "# Notes"}, user=staff, warm=False)
     await wsfs.place(workspace=activity, files={"course.json": _said("Elsewhere")}, user=staff, warm=False)

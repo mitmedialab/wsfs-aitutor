@@ -6,7 +6,7 @@ import {
   formula,
   molarMass,
   problems,
-  recognise,
+  recognize,
   type AtomLike,
   type BondLike,
   type Structure,
@@ -47,7 +47,7 @@ export const built = (name: string) => {
     formula: formula(structure),
     mass: molarMass(structure),
     problems: problems(structure).map((one) => one.message),
-    name: recognise(structure),
+    name: recognize(structure),
     lonePairs: structure.atoms.map((atom) => `${atom.element}:${electrons(atom.element, counts.get(atom.id) ?? 0, atom.charge).lonePairs}`).join(" "),
   };
 };
@@ -67,13 +67,13 @@ export const filled = (start: "C" | "CC" | "CO", times = 1) => {
     added.push(...more.atoms.map((atom) => atom.id));
     structure = { atoms: [...structure.atoms, ...more.atoms], bonds: [...structure.bonds, ...more.bonds] };
   }
-  return { formula: formula(structure), name: recognise(structure), ids: added.join(",") };
+  return { formula: formula(structure), name: recognize(structure), ids: added.join(",") };
 };
 
 /** O=O, O-O, O=C=O, and acetic acid, named. */
 export const named = () => [
-  recognise(spelled("a:O b:O", "a=b")),
-  recognise(spelled("a:O b:O", "a-b")),
-  recognise(spelled("a:O c:C b:O", "a=c c=b")),
-  recognise(spelled("c1:C c2:C o1:O o2:O h1:H h2:H h3:H h4:H", "c1-c2 c2=o1 c2-o2 o2-h4 c1-h1 c1-h2 c1-h3")),
+  recognize(spelled("a:O b:O", "a=b")),
+  recognize(spelled("a:O b:O", "a-b")),
+  recognize(spelled("a:O c:C b:O", "a=c c=b")),
+  recognize(spelled("c1:C c2:C o1:O o2:O h1:H h2:H h3:H h4:H", "c1-c2 c2=o1 c2-o2 o2-h4 c1-h1 c1-h2 c1-h3")),
 ];

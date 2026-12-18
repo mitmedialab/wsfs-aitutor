@@ -30,10 +30,10 @@ from sqlmodel import select
 from conftest import TestClient, TestSession
 from database.models.course import Course
 from database.models.course_enrollment import CourseEnrollment
-from database.models.course_event import (
-    CourseEvent,
-    CourseEventSlug,
-    CourseEventUserAccessBlock,
+from database.models.course_activity import (
+    CourseActivity,
+    ActivitySlug,
+    ActivityUserAccessBlock,
     WorkspaceConfig,
 )
 from database.models.file_system import StarterFile, StarterFileMetaData
@@ -70,22 +70,21 @@ class Session:
     """A sitting: a researcher's workspace in an activity that allows guest
     links, and a classmate's beside it in the same activity."""
 
-    def __init__(self, course: Course, event: CourseEvent, slug: str, owner: User, owners, work: Workspace):
+    def __init__(self, course: Course, event: CourseActivity, slug: str, owner: User, owners, work: Workspace):
         self.course, self.event, self.slug = course, event, slug
         self.owner, self.owners, self.work = owner, owners, work
 
 
 async def a_session(session: TestSession, *, guest_links_allowed: bool = True) -> Session:
     course = await Course(name=f"Study {uuid4().hex}", description="").create(session)
-    event = await CourseEvent(
+    event = await CourseActivity(
         name=f"Session {uuid4().hex[:8]}",
         course_id=course.id,
-        description="Made-up tutor instructions, for the course's eyes only.",
         chat_endpoint="",
         workspace_config=WorkspaceConfig(guest_links=guest_links_allowed),
     ).create(session)
     slug = f"session-{uuid4().hex[:8]}"
-    await CourseEventSlug(course_event_id=event.id, slug=slug).create(session)
+    await ActivitySlug(activity_id=event.id, slug=slug).create(session)
     owner, owners = await someone(session, (course, "instructor"))
     work = await work_of(session, owner, event)
     return Session(course, event, slug, owner, owners, work)
@@ -194,7 +193,7 @@ async def test_a_guest_link_lets_somebody_in_without_an_account(
     landing = await browser.get(
         "/workspace/default/owner",
         headers=guest,
-        params={"owner": encode_uuid(sitting.owner.id), "slug_or_course_event_id": sitting.slug},
+        params={"owner": encode_uuid(sitting.owner.id), "slug_or_activity_id": sitting.slug},
     )
     assert landing.status_code == status.HTTP_200_OK, landing.text
     assert landing.json()["workspace_id"] == encode_uuid(sitting.work.id)
@@ -239,9 +238,9 @@ async def test_a_signed_in_person_opens_a_guest_link_as_themselves(
     landing = await browser.get(
         "/workspace/default/owner",
         headers=visitors,
-        params={"owner": encode_uuid(sitting.owner.id), "slug_or_course_event_id": sitting.slug},
+        params={"owner": encode_uuid(sitting.owner.id), "slug_or_activity_id": sitting.slug},
     )
-    assert (landing.json()["email"], landing.json()["course_event_description"]) == (None, "")
+    assert landing.json()["email"] is None
 
     by_cookie = await redeem(browser, secret, carrying(get_refresh_token(other.id, other.refresh_token_version)))
     assert by_cookie.json()["guest"] is False and refresh_cookie(by_cookie) is None
@@ -289,7 +288,7 @@ async def test_a_revoked_guest_link_ends_the_guests_access(
         await browser.get(
             "/workspace/default/owner",
             headers=guest,
-            params={"owner": encode_uuid(sitting.owner.id), "slug_or_course_event_id": sitting.slug},
+            params={"owner": encode_uuid(sitting.owner.id), "slug_or_activity_id": sitting.slug},
         )
     ).status_code == 403
 
@@ -333,7 +332,7 @@ async def test_turning_guest_links_off_ends_them_for_good(browser: TestClient, t
             "/admin/workspace/config",
             headers=sitting.owners,
             json={
-                "course_event_id": encode_uuid(sitting.event.id),
+                "activity_id": encode_uuid(sitting.event.id),
                 "config": {"guest_links": guest_links_allowed},
             },
         )
@@ -376,15 +375,15 @@ async def test_a_guest_link_ends_with_its_owners_standing(
     assert (await redeem(browser, secret, visitors)).status_code == status.HTTP_200_OK
 
     if lost_by == "unenrolled":
-        enrolment = (
+        enrollment = (
             await test_session.exec(
                 select(CourseEnrollment).where(CourseEnrollment.user_id == sitting.owner.id)
             )
         ).one()
-        await test_session.delete(enrolment)
+        await test_session.delete(enrollment)
         await test_session.commit()
     else:
-        await CourseEventUserAccessBlock(course_event_id=sitting.event.id, user_id=sitting.owner.id).create(
+        await ActivityUserAccessBlock(activity_id=sitting.event.id, user_id=sitting.owner.id).create(
             test_session
         )
 
@@ -547,7 +546,7 @@ async def test_turning_guest_links_off_is_one_change(
     guest_id, _, _ = await a_guest(browser, secret)
     event_id, work_id = sitting.event.id, sitting.work.id
 
-    async def broken(session, course_event_id):
+    async def broken(session, activity_id):
         await guest_links.revoke(session, [work_id])
         raise RuntimeError("made up: the database went away part way")
 
@@ -556,7 +555,7 @@ async def test_turning_guest_links_off_is_one_change(
         await browser.post(
             "/admin/workspace/config",
             headers=sitting.owners,
-            json={"course_event_id": encode_uuid(sitting.event.id), "config": {"guest_links": False}},
+            json={"activity_id": encode_uuid(sitting.event.id), "config": {"guest_links": False}},
         )
 
     assert await filesystems.guest_links_allowed(test_session, event_id)
@@ -621,7 +620,7 @@ async def test_a_guest_cannot_be_enrolled_or_made_an_admin(browser: TestClient, 
     guest_id, _, _ = await a_guest(browser, await made(browser, sitting.owners, sitting.work))
     _, admins = await someone(test_session, platform_admin=True)
 
-    enrolment = await browser.post(
+    enrollment = await browser.post(
         "/admin/user/enroll",
         headers=admins,
         json={"user_id": encode_uuid(guest_id), "course_id": encode_uuid(sitting.course.id)},
@@ -631,7 +630,7 @@ async def test_a_guest_cannot_be_enrolled_or_made_an_admin(browser: TestClient, 
         "/admin/user/create", headers=admins, json={"email": guest_email, "platform_admin": True}
     )
 
-    assert enrolment.status_code == status.HTTP_400_BAD_REQUEST
+    assert enrollment.status_code == status.HTTP_400_BAD_REQUEST
     assert (
         await test_session.exec(select(CourseEnrollment.id).where(CourseEnrollment.user_id == guest_id))
     ).first() is None
@@ -735,38 +734,34 @@ async def test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to(
         ("GET", "/workspace/default/owner"): await ask(
             "GET",
             "/workspace/default/owner",
-            params={"owner": encode_uuid(sitting.owner.id), "slug_or_course_event_id": sitting.slug},
+            params={"owner": encode_uuid(sitting.owner.id), "slug_or_activity_id": sitting.slug},
         ),
         ("GET", "/workspace/subscribed"): await ask("GET", "/workspace/subscribed"),
         ("GET", "/call/token"): await ask("GET", "/call/token", params={"workspace": invited}),
         ("GET", "/collaboration/token"): await ask("GET", "/collaboration/token"),
-        ("GET", "/course-event/all"): await ask("GET", "/course-event/all"),
+        ("GET", "/activity/all"): await ask("GET", "/activity/all"),
     }
     assert allowed == {key: 200 for key in allowed}
-    # Landing, a guest is not told who the owner is, nor the tutor's
-    # instructions; somebody in the course joining by the ordinary link is.
-    owners_workspace = {"owner": encode_uuid(sitting.owner.id), "slug_or_course_event_id": sitting.slug}
+    # Landing, a guest is not told who the owner is; somebody in the course
+    # joining by the ordinary link is.
+    owners_workspace = {"owner": encode_uuid(sitting.owner.id), "slug_or_activity_id": sitting.slug}
     landing = (await browser.get("/workspace/default/owner", headers=guest, params=owners_workspace)).json()
-    assert (landing["email"], landing["course_event_description"]) == (None, "")
+    assert landing["email"] is None
     join_response = (await browser.get("/workspace/default/owner", headers=classmates, params=owners_workspace)).json()
     assert join_response["email"] == sitting.owner.email
-    assert join_response["course_event_description"] == "Made-up tutor instructions, for the course's eyes only."
     listing = (await browser.get("/workspace/subscribed", headers=guest)).json()["byCourse"]
     assert [[one["owner_encoded_id"] for one in workspaces] for workspaces in listing.values()] == [
         [encode_uuid(sitting.owner.id)]
     ]
-    assert (await browser.get("/course-event/all", headers=guest)).json()["courses"] == []
+    assert (await browser.get("/activity/all", headers=guest)).json()["courses"] == []
 
     # What a guest is refused, route by route.
     refused = {
-        ("GET", "/course-event/description"): await ask(
-            "GET", "/course-event/description", params={"course_event_id": activity}
-        ),
         ("GET", "/workspace/default"): await ask(
-            "GET", "/workspace/default", params={"slug_or_course_event_id": sitting.slug}
+            "GET", "/workspace/default", params={"slug_or_activity_id": sitting.slug}
         ),
         ("POST", "/workspace/create"): await ask(
-            "POST", "/workspace/create", json={"course_event_id": activity, "name": "mine"}
+            "POST", "/workspace/create", json={"activity_id": activity, "name": "mine"}
         ),
         ("POST", "/workspace/share"): await ask("POST", "/workspace/share", json={"workspace_id": invited}),
         ("POST", "/workspace/set-readonly"): await ask(
@@ -804,7 +799,7 @@ async def test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to(
         "open it by owner": await ask(
             "GET",
             "/workspace/default/owner",
-            params={"owner": encode_uuid(classmate.id), "slug_or_course_event_id": sitting.slug},
+            params={"owner": encode_uuid(classmate.id), "slug_or_activity_id": sitting.slug},
         ),
         "read it": await ask("GET", "/workspace/", params={"workspace_id": encode_uuid(theirs.id)}),
         "its call": await ask("GET", "/call/token", params={"workspace": encode_uuid(theirs.id)}),

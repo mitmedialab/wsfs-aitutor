@@ -196,3 +196,63 @@ async def test_release_dates_open_each_activity_when_it_opened_before_and_its_do
         await db.execute("UPDATE course_events SET released_at = $1 WHERE id = $2", later, event)
         _alembic(env, "downgrade", "workspace_kinds")
         assert await db.fetchval("SELECT timestamp FROM course_events WHERE id = $1", event) == later
+
+
+async def test_course_activities_renames_in_place_and_its_downgrade_renames_back():
+    """`course_activities` renames the course event tables and their
+    `course_event_id` columns, and drops the description: every row is where
+    it was, under its new name. Its downgrade puts the old names back, with
+    an empty description."""
+    async with _fresh_database() as (env, db):
+        _alembic(env, "upgrade", "tutor_settings")
+
+        user, course, event, other, association, slug, workspace = (uuid.uuid4() for _ in range(7))
+        await db.execute(
+            "INSERT INTO users (id, email, refresh_token_version) VALUES ($1, 'renaming@example.edu', 0)",
+            user,
+        )
+        await db.execute("INSERT INTO courses (id, name) VALUES ($1, 'Renaming')", course)
+        for activity, name in ((event, "Week 1"), (other, "Week 2")):
+            await db.execute(
+                "INSERT INTO course_events (id, timestamp, released_at, course_id, name, description, chat_endpoint, peer_to_peer)"
+                " VALUES ($1, now(), now(), $2, $3, 'Made-up instructions.', '', false)",
+                activity,
+                course,
+                name,
+            )
+        await db.execute(
+            "INSERT INTO cours_event_associations (id, course_event_id, supporting_course_event_id) VALUES ($1, $2, $3)",
+            association,
+            event,
+            other,
+        )
+        await db.execute(
+            "INSERT INTO course_event_slugs (id, course_event_id, slug) VALUES ($1, $2, 'week-1')", slug, event
+        )
+        await db.execute(
+            "INSERT INTO workspaces (id, user_id, course_event_id, shared, name) VALUES ($1, $2, $3, false, 'w')",
+            workspace,
+            user,
+            event,
+        )
+
+        _alembic(env, "upgrade", "course_activities")
+        assert await db.fetchval("SELECT name FROM course_activities WHERE id = $1", event) == "Week 1"
+        assert tuple(
+            await db.fetchrow(
+                "SELECT activity_id, supporting_activity_id FROM activity_associations WHERE id = $1", association
+            )
+        ) == (event, other)
+        assert await db.fetchval("SELECT activity_id FROM activity_slugs WHERE id = $1", slug) == event
+        assert await db.fetchval("SELECT activity_id FROM workspaces WHERE id = $1", workspace) == event
+        assert "description" not in {
+            row["column_name"]
+            for row in await db.fetch(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = 'course_activities'"
+            )
+        }
+
+        _alembic(env, "downgrade", "tutor_settings")
+        assert await db.fetchval("SELECT description FROM course_events WHERE id = $1", event) == ""
+        assert await db.fetchval("SELECT course_event_id FROM course_event_slugs WHERE id = $1", slug) == event
+        assert await db.fetchval("SELECT course_event_id FROM workspaces WHERE id = $1", workspace) == event

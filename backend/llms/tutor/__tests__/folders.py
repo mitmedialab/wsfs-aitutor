@@ -29,7 +29,7 @@ import pytest
 
 from conftest import TestClient, TestSession
 from database.models.course import Course
-from database.models.course_event import CourseEvent
+from database.models.course_activity import CourseActivity
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
@@ -56,8 +56,8 @@ class _Here:
     and the course's own files."""
 
     course: Course
-    event: CourseEvent
-    later: CourseEvent
+    event: CourseActivity
+    later: CourseActivity
     student: User
     student_header: dict[str, str]
     staff: User
@@ -138,7 +138,7 @@ async def test_the_folders_a_question_has_follow_where_it_is_asked_and_who_asks(
 
     # Asked in the course's own files: nothing beside them, nothing to write.
     assert await mounts.mounts_for(test_session, here.staff.id, here.course_files) == []
-    activity = await filesystems.made(test_session, "activity", course_event_id=here.event.id)
+    activity = await filesystems.made(test_session, "activity", activity_id=here.event.id)
     assert [m.at for m in await mounts.mounts_for(test_session, here.staff.id, activity)] == ["/course"]
 
     # Only what the asker may open: an activity not released yet is not
@@ -395,14 +395,14 @@ async def test_a_progress_file_changed_in_place_keeps_its_history_for_the_tutor_
 async def test_another_activitys_folders_are_read_only_when_asked_for(test_session: TestSession):
     from datetime import timedelta
 
-    from database.models.course_event import CourseEventSlug
+    from database.models.course_activity import ActivitySlug
     from utils.time import now
 
     here = await _Here.made(test_session)
-    earlier = await CourseEvent(
-        name="Week 0: setup", course_id=here.course.id, description="", chat_endpoint="", released_at=now() - timedelta(days=9)
+    earlier = await CourseActivity(
+        name="Week 0: setup", course_id=here.course.id, chat_endpoint="", released_at=now() - timedelta(days=9)
     ).create(test_session)
-    await CourseEventSlug(course_event_id=earlier.id, slug="week-0").create(test_session)
+    await ActivitySlug(activity_id=earlier.id, slug="week-0").create(test_session)
     work = await work_of(test_session, here.student, earlier)
     await wsfs.place(workspace=work.id, files={"hello.py": "print('hi')\n"}, user=here.student.id, warm=False)
     notes = await filesystems.made(test_session, "tutor", for_workspace_id=work.id, user_id=here.student.id)

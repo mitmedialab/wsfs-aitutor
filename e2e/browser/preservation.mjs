@@ -8,7 +8,7 @@
  *   ROUNDS=3 node e2e/browser/preservation.mjs         # every scenario, 3 times
  *   ONLY=reload,offline node e2e/browser/preservation.mjs
  *
- * Expects the dev app on :5173 (`./dev.sh`); enrols a fresh user per scenario.
+ * Expects the dev app on :5173 (`./dev.sh`); enrolls a fresh user per scenario.
  */
 import { launch, newContext, enroll, enter, openFile, editorText, APP } from "./agent.mjs";
 

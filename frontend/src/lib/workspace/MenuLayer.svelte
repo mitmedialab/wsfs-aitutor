@@ -46,7 +46,7 @@
    * root's -- and light dismissal would close it from underneath them.
    *
    * IT STAYS WHERE IT IS IN THE DOM, which is the reason for a popover rather
-   * than a portal: the menu's colours are inherited custom properties the
+   * than a portal: the menu's colors are inherited custom properties the
    * tree declares on its own host, and moving the element would leave it
    * wearing the neutral fallbacks instead of the theme.
    */

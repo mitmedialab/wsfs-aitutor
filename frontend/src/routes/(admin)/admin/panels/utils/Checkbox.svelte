@@ -1,6 +1,6 @@
 <!--
   @component
-  A labelled checkbox, for the admin panels.
+  A labeled checkbox, for the admin panels.
 -->
 <script lang="ts">
     interface Props {

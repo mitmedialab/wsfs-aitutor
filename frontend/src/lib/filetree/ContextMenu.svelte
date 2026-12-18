@@ -195,7 +195,7 @@
 
 <style>
   /*
-   * EVERY COLOUR IS RESOLVED HERE, NOT INHERITED.
+   * EVERY COLOR IS RESOLVED HERE, NOT INHERITED.
    *
    * The tree resolves its palette on `:host` -- `--trees-search-bg` and the
    * rest -- and a menu that is a light-DOM child of that host inherits the
@@ -221,7 +221,7 @@
    * drifts.
    *
    * A menu is a raised surface, which is why it borrows the tree's input
-   * colours rather than its page background -- the one variable a palette is
+   * colors rather than its page background -- the one variable a palette is
    * free to make transparent.
    */
   div {
@@ -298,7 +298,7 @@
      * The obvious chain -- `--trees-fg-muted`, then the theme's
      * `sideBarSectionHeader.foreground` -- was the first thing here and it
      * does not work: a theme is free to give its section headers the same
-     * colour as its body text, and several do (GitHub Light spells both
+     * color as its body text, and several do (GitHub Light spells both
      * `#2f363d`), so a note meant to sit back sat at exactly the weight of
      * the item under it. Relative to whatever the menu is actually wearing,
      * it always reads as the quieter of the two.

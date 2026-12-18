@@ -68,7 +68,7 @@
  */
 
 [data-streamdown-inline-math] .katex {
-  /* Down from 1.21em, not to 1em. Maths glyphs read smaller than the UI face
+  /* Down from 1.21em, not to 1em. Math glyphs read smaller than the UI face
      beside them, so some of that bump is real; all of it is too much. */
   font-size: 1.1em;
 }
@@ -84,12 +84,12 @@
 }
 
 /**
- * The scroller streamdown puts around a display equation, taught to centre.
+ * The scroller streamdown puts around a display equation, taught to center.
  *
  * `safe` is the whole point. A plain `center` looks right until the equation
- * is wider than the panel, and then it centres the overflow too -- the left
+ * is wider than the panel, and then it centers the overflow too -- the left
  * end goes out past the edge where no amount of scrolling reaches it, because
- * scrolling only ever moves toward the right. `safe center` centres while it
+ * scrolling only ever moves toward the right. `safe center` centers while it
  * fits and falls back to flush-left the moment it does not, which is the one
  * case where being able to read the start of the line matters most.
  *

@@ -69,7 +69,7 @@ not to think. See `Offer.default` in `llm.py`.
 ONE VOCABULARY FOR ALL OF THEM, and it is deliberately not any provider's. No
 two of the models this can be pointed at agree on what the levels are called or
 how many there are -- see `llm.py`, which is where each of these becomes an
-argument somebody's API recognises. Here it is four words, ordered least to
+argument somebody's API recognizes. Here it is four words, ordered least to
 most, because that is what a person is choosing between: how long they are
 willing to wait.
 

@@ -152,7 +152,7 @@ export class TerminalSplit {
     });
 
     /** The floor follows the text size, or a terminal turned up for a lecture
-     *  theatre is shut to a height its own buttons no longer fit in. */
+     *  theater is shut to a height its own buttons no longer fit in. */
     $effect(() => {
       const floor = this.shut;
       const panel = this.terminal;

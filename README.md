@@ -6,7 +6,7 @@
 
 ## Concepts
 
-Every term, its behaviour and how it relates to the rest is in
+Every term, its behavior and how it relates to the rest is in
 [CONCEPTS.md](CONCEPTS.md). In short:
 
 - **Users** sign in through an outside provider (GitHub, Microsoft, any
@@ -14,7 +14,7 @@ Every term, its behaviour and how it relates to the rest is in
   token an admin issued ([AGENT-LOGIN.md](AGENT-LOGIN.md)).
 - **Courses** have people enrolled as students, assistants or instructors;
   the last two, and platform admins, are the course's staff.
-- **Activities** (course events) are the pieces of work in a course. Each
+- **Activities** are the pieces of work in a course. Each
   opens to students at its release: a date, a time and a time zone, set by
   the course's staff, who may open it at any time.
 - **Workspaces** are file systems with full history. Each is one of five

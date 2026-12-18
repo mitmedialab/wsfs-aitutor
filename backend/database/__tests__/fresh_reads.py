@@ -11,8 +11,8 @@ import uuid
 
 from sqlmodel import update
 
-from conftest import TestCourseEvent, TestSession, TestWorkspace
-from database.models.course_event import CourseEvent
+from conftest import TestActivity, TestSession, TestWorkspace
+from database.models.course_activity import CourseActivity
 from database.models.user import User
 from database.models.workspace import Workspace
 
@@ -28,15 +28,15 @@ async def test_a_share_made_elsewhere_counts_at_once(test_session: TestSession, 
 
 
 async def test_peer_to_peer_turned_on_elsewhere_counts_at_once(
-    test_session: TestSession, test_course_event: TestCourseEvent
+    test_session: TestSession, test_activity: TestActivity
 ):
-    event_id = test_course_event.id
-    assert not await CourseEvent.Supports_Peer_to_Peer(test_session, event_id)
+    event_id = test_activity.id
+    assert not await CourseActivity.Supports_Peer_to_Peer(test_session, event_id)
 
-    await test_session.exec(update(CourseEvent).where(CourseEvent.id == event_id).values(peer_to_peer=True))  # type: ignore[call-overload]
+    await test_session.exec(update(CourseActivity).where(CourseActivity.id == event_id).values(peer_to_peer=True))  # type: ignore[call-overload]
     await test_session.commit()
 
-    assert await CourseEvent.Supports_Peer_to_Peer(test_session, event_id)
+    assert await CourseActivity.Supports_Peer_to_Peer(test_session, event_id)
 
 
 async def test_an_email_changed_elsewhere_reads_as_changed(test_session: TestSession):

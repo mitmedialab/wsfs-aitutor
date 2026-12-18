@@ -1,0 +1,26 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { routes__workspace__endpoints__GetWorkspace__Response } from './routes__workspace__endpoints__GetWorkspace__Response';
+import type { StarterFile } from './StarterFile';
+/**
+ * `/workspace/default`'s answer, for somebody else's workspace.
+ */
+export type routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response = {
+    workspace_id: string;
+    raw_workspace_id: string;
+    course_name: string;
+    activity_name: string;
+    workspace: routes__workspace__endpoints__GetWorkspace__Response;
+    new: boolean;
+    starter_files: Array<StarterFile>;
+    encoded_user_id: string;
+    model?: (string | null);
+    thinking?: (Array<string> | null);
+    tutor_changes?: ('never' | 'offer' | 'offer_or_apply' | null);
+    tutor_notes?: (boolean | null);
+    email?: (string | null);
+    readonly?: boolean;
+};
+

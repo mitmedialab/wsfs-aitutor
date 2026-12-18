@@ -20,9 +20,9 @@ course ─────────────── course files          (staf
 
 | `kind` | belongs to (its scope) | one per | made |
 | --- | --- | --- | --- |
-| `work` | `course_event_id`, `user_id` | in practice: `/workspace/default` makes one, one open at a time, and every route finds it by `filesystems.work_of`; `/workspace/create` can make another | on the person's first open |
+| `work` | `activity_id`, `user_id` | in practice: `/workspace/default` makes one, one open at a time, and every route finds it by `filesystems.work_of`; `/workspace/create` can make another | on the person's first open |
 | `course` | `course_id` | course | when somebody first opens it |
-| `activity` | `course_event_id` | activity | when somebody first opens it |
+| `activity` | `activity_id` | activity | when somebody first opens it |
 | `tutor` | `for_workspace_id` (the work), `user_id` (the learner: see below) | work and person | on the tutor's first write, or when opened |
 | `memory` | `course_id`, `user_id` | course and person | on the tutor's first write, or when opened |
 
@@ -129,11 +129,10 @@ refuses them: other workspaces, course and activity files, course lists,
 the admin pages, making or sharing a workspace. A test calls every route as
 a guest to keep it so (`backend/routes/__tests__/guest_links.py`). Opening
 the workspace, somebody who came by a guest link is not told the owner's
-email or the activity's description (the tutor's instructions). A guest has
-the tutor panel where the activity has the tutor, with no folders beside
-the workspace, because they may open none, but the tutor answers only the
-course's own people: anybody who came by a link from outside the course is
-told so, and no model is asked (`answers` in
+email. A guest has the tutor panel where the activity has the tutor, with no
+folders beside the workspace, because they may open none, but the tutor
+answers only the course's own people: anybody who came by a link from
+outside the course is told so, and no model is asked (`answers` in
 `backend/routes/tutor_settings.py`).
 
 **Turning it off.** The owner's "Turn off" (`DELETE /workspace/guest-link`)
@@ -141,7 +140,7 @@ deletes every subscription the link made, and ends the session of every
 guest left with nowhere to be (their `refresh_token_version` moves on). An
 owner who has lost the workspace may still turn their link off. Switching
 `guest_links` off for the activity does the same to every link in it, in
-the same transaction, and `access` stops honouring guest-link subscriptions
+the same transaction, and `access` stops honoring guest-link subscriptions
 there from the next request. Somebody who loses the workspace also loses:
 
 - its file stream, at the stream's next heartbeat (15 seconds);

@@ -3,7 +3,7 @@
  *
  * Not a request generator: each of these is `connect()` from the shipped
  * client, with its outbox, its sync loop, its content cache and its retry
- * behaviour. What is being tested is the guarantee the client makes -- that
+ * behavior. What is being tested is the guarantee the client makes -- that
  * work either lands or is refused out loud, and never quietly disappears --
  * under the concurrency the server is being asked to survive.
  */
@@ -190,7 +190,7 @@ const main = async () => {
   const started = Date.now();
 
   // Everyone works at once. In the shared scenario they are all writing into
-  // one workspace, which is the case the per-workspace controller serialises.
+  // one workspace, which is the case the per-workspace controller serializes.
   await Promise.all(
     runs.map((r, i) =>
       worked(r, scenario === "shared" ? `${r.who.split("@")[0]}` : `file-${i}`),

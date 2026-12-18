@@ -2,7 +2,7 @@
  * What `minted.ts`'s tests call: its functions, with times in and out as ISO
  * strings, which a test can write down. Imported by `minted.ts` as a type only.
  */
-import { accepted, localised, mintedAt, offset, reading } from "./minted";
+import { accepted, localized, mintedAt, offset, reading } from "./minted";
 
 export const mintedIso = (id: string) => mintedAt(id)?.toISOString();
 
@@ -24,8 +24,8 @@ export const readingOf = (instant: string, minutes: number | null) => {
   };
 };
 
-export const localisedStamp = (minted: string | null, offset: number) =>
-  localised({ minted, offset, accepted: null })?.stamp;
+export const localizedStamp = (minted: string | null, offset: number) =>
+  localized({ minted, offset, accepted: null })?.stamp;
 
 export const acceptedIso = (at: string | null) =>
   accepted({ minted: null, offset: null, accepted: at })?.toISOString();

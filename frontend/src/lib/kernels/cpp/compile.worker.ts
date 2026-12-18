@@ -59,7 +59,7 @@ const compile = async ({
       [
         cpp ? "clang++" : "clang",
         cpp ? "-std=c++20" : "-std=c17",
-        // Unoptimized, like the book: no undefined behaviour surprises (signed
+        // Unoptimized, like the book: no undefined behavior surprises (signed
         // overflow wraps, an unused loop is still a loop) and a quicker compile.
         "-O0",
         "-g0",

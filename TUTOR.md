@@ -45,7 +45,7 @@ other file (the Files menu, "Course files" and "Activity files"). The tutor
 reads the course's, then the activity's, and follows the activity's where
 they differ. A course with no `TUTOR.md` gets `DEFAULT_TEACHING`: hint first,
 point at what is off, do not hand over the solution, be brief. An activity
-with no `TUTOR.md` falls back to its description. Each file is cut at 20,000
+with no `TUTOR.md` adds nothing to the course's. Each file is cut at 20,000
 characters (`MOST_INSTRUCTIONS`), and the tutor is told so.
 
 Students may open both folders, so staff should write nothing in them they

@@ -28,7 +28,7 @@ overrides a variable that is already set, even to "".
 
 Runs are one at a time, because they share one database (`DB_NAME`, fixed
 before the app is imported: `database.config` reads it at import). A client
-that disconnects mid-run (Ctrl-C, a cancelled run in the editor) has its run
+that disconnects mid-run (Ctrl-C, a canceled run in the editor) has its run
 killed.
 
 Forking is only safe because importing the app starts no threads, opens no
@@ -394,14 +394,14 @@ def supervise(pid: int, conn: socket.socket) -> str:
     poller = selectors.DefaultSelector()
     poller.register(pidfd, selectors.EVENT_READ)
     poller.register(conn, selectors.EVENT_READ)
-    was_cancelled = False
+    was_canceled = False
     try:
         while True:
             for key, _ in poller.select():
                 if key.fd == pidfd:
                     os.waitpid(pid, 0)
-                    return "cancelled" if was_cancelled else "done"
-                if not was_cancelled:
+                    return "canceled" if was_canceled else "done"
+                if not was_canceled:
                     try:
                         client_gone = (
                             conn.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) == b""
@@ -414,11 +414,11 @@ def supervise(pid: int, conn: socket.socket) -> str:
                         poller.unregister(conn)
                         # A client hangs up as soon as it has the `exit`
                         # event, which is a moment before the RUN is gone;
-                        # only one still going after that was cancelled.
+                        # only one still going after that was canceled.
                         exit_watch = selectors.DefaultSelector()
                         exit_watch.register(pidfd, selectors.EVENT_READ)
                         if not exit_watch.select(timeout=0.3):
-                            was_cancelled = True
+                            was_canceled = True
                             try:
                                 os.killpg(pid, signal.SIGKILL)
                             except ProcessLookupError:

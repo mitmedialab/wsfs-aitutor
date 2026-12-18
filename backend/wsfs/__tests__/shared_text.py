@@ -17,7 +17,7 @@ from sqlmodel import col, select
 
 from conftest import (
     TestClient,
-    TestCourseEvent,
+    TestActivity,
     TestSession,
     TestStudent,
     TestStudentHeader,
@@ -71,12 +71,12 @@ async def _cached(session: TestSession, entry: UUID) -> wsfs.TextContentCache | 
     ).first()
 
 
-async def _workspaces(session: TestSession, event: TestCourseEvent, count: int) -> list[Workspace]:
+async def _workspaces(session: TestSession, event: TestActivity, count: int) -> list[Workspace]:
     workspaces: list[Workspace] = []
     for _ in range(count):
         owner = await User(email=f"shared-text-{uuid4().hex}@example.edu").create(session)
         workspaces.append(
-            await Workspace(name="default", user_id=owner.id, course_event_id=event.id).create(session)
+            await Workspace(name="default", user_id=owner.id, activity_id=event.id).create(session)
         )
     return workspaces
 
@@ -85,7 +85,7 @@ WORKSPACES = 50
 
 
 async def test_workspaces_given_the_same_starter_text_store_it_once(
-    test_session: TestSession, test_course_event: TestCourseEvent
+    test_session: TestSession, test_activity: TestActivity
 ):
     """And no text cache row either, until a student writes to the file.
 
@@ -96,7 +96,7 @@ async def test_workspaces_given_the_same_starter_text_store_it_once(
     """
     await create_tables_for_models(test_session, User, Workspace, *wsfs.TABLES)
     starter = _starter()
-    spaces = await _workspaces(test_session, test_course_event, WORKSPACES)
+    spaces = await _workspaces(test_session, test_activity, WORKSPACES)
     entries: list[UUID] = []
     for space in spaces:
         placement = await place(
@@ -207,7 +207,7 @@ async def test_a_clone_of_a_seeded_file_reads_correctly(
     test_student: TestStudent,
     test_student_header: TestStudentHeader,
     test_workspace: TestWorkspace,
-    test_course_event: TestCourseEvent,
+    test_activity: TestActivity,
 ):
     """And names the same stored text: a clone is a create like any other."""
     await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
@@ -217,7 +217,7 @@ async def test_a_clone_of_a_seeded_file_reads_correctly(
         workspace=test_workspace.id, files={"main.py": starter}, user=test_student.id, warm=False
     )
     target = await Workspace(
-        name="copy", user_id=test_student.id, course_event_id=test_course_event.id
+        name="copy", user_id=test_student.id, activity_id=test_activity.id
     ).create(test_session)
     copy = await _student_in(test_session, test_client, test_student, test_student_header, target.id)
 

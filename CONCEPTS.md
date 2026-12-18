@@ -48,14 +48,14 @@ and under what names, is decided each time somebody looks (`mounts_for`).
 - The email is stored as given.
 - `User.is_admin` makes a **platform admin**.
 
-**Platform admin.** A user who may make courses and users, enrol people, and
+**Platform admin.** A user who may make courses and users, enroll people, and
 staff every course. It is set in the database, not through the app.
 
 **Course.** A class: its people (**enrollments**), its **activities**, its
 own **course workspace**, and its **tutor settings** (`tutor_config`), which
 its activities' hold over.
 
-**Enrolment** (`CourseUser`). One user in one course, with a **role**:
+**Enrollment** (`CourseUser`). One user in one course, with a **role**:
 
 - `student`;
 - `assistant` or `instructor`: **course staff**.
@@ -72,8 +72,7 @@ instructors, and platform admins. Staff:
 - write the course's and its activities' files;
 - may join any student's **work**.
 
-**Activity**, also **course event** (`CourseEvent`; the code says "course
-event", people say "activity"). One piece of work in a course: a lab, a
+**Activity** (`CourseActivity`). One piece of work in a course: a lab, a
 reading, a problem set.
 
 - It has a name and a **slug**. These are unique within the course by the
@@ -97,7 +96,7 @@ in place of its encoded id.
   are never kept out.
 - `timestamp`, which every table has, is only when the row was made.
 
-**Block** (`CourseEventRoleAccessBlock`, `CourseEventUserAccessBlock`).
+**Block** (`ActivityRoleAccessBlock`, `ActivityUserAccessBlock`).
 Keeps one role, or one user, out of one activity, whatever its release.
 
 **Starter files** (`StarterFile`). Files that every workspace in an activity
@@ -297,9 +296,8 @@ A kit says what its tools do, and never how to teach.
 **Instructions** (`TUTOR.md`). How the tutor teaches, written by staff as a
 file: `/course/TUTOR.md` for the course, then `/activity/TUTOR.md` for an
 activity, which holds where they differ. A course with none gets the default
-(hint first); an activity with none falls back to its description. They are
-read as the asker could read them: students can open both, and a guest
-cannot.
+(hint first); an activity with none adds nothing. They are read as the asker
+could read them: students can open both, and a guest cannot.
 
 **Who the tutor answers** (`answers`, `routes/tutor_settings.py`). The
 course's own people: enrolled in it in any role, or a platform admin.
@@ -390,7 +388,7 @@ settings**.
 
 **LTI launch** ([LTI.md](LTI.md)). Opening an activity from a course in an
 LMS (Canvas, Moodle, …) by LTI 1.3. The LMS vouches for the person, and the
-launch signs them in and enrols them.
+launch signs them in and enrolls them.
 
 **Agent login** ([AGENT-LOGIN.md](AGENT-LOGIN.md)). An AI agent signing in to
 a running server with a token an admin issued, as a user the token names.

@@ -25,4 +25,4 @@ from llms.tutor.llm import Tutor
 
 TUTOR = Tutor(model=os.getenv("TUTOR_MODEL") or None)
 """Cheap to hold: the provider clients underneath it are module-level and
-shared, so this is a catalogue and a default, not a connection."""
+shared, so this is a catalog and a default, not a connection."""

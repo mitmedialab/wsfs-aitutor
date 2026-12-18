@@ -7,12 +7,12 @@
   /**
    * The part of `Workspace.svelte`'s layout that "maximize the editor" is
    * built out of, and nothing else: three columns with the dock in the
-   * middle, the tree and the tutor standing in as coloured boxes, and the
+   * middle, the tree and the tutor standing in as colored boxes, and the
    * dock's tab drawn by our own `DefaultDockTab` so a double-click on it
    * reaches `maximized.toggle`.
    *
    * IT EXISTS FOR ITS TESTS, below. Nothing in the app imports it, so it is
-   * never built; it is here because the two library behaviours it proves are
+   * never built; it is here because the two library behaviors it proves are
    * only meaningful against a real arrangement:
    *
    * NEITHER IS OURS. Hiding a grid panel is dockview's `api.setVisible`, and a
@@ -159,7 +159,7 @@
 
 <!--
   And the half that does: a double-click on the tab takes the workspace, and
-  gives it back -- the neighbours go to zero width, the documents take what
+  gives it back -- the neighbors go to zero width, the documents take what
   they gave up, and come back at exactly the size they were.
 -->
 {#snippet takesTheWorkspaceAndGivesItBack(

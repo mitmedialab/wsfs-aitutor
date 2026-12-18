@@ -122,7 +122,7 @@
       : undefined;
 
   /**
-   * The chip labelling a tab group, and the ghost that follows the cursor
+   * The chip labeling a tab group, and the ghost that follows the cursor
    * while a group is dragged. Both are dockview *options* rather than
    * framework options, which is why they are built here instead of forwarded.
    */

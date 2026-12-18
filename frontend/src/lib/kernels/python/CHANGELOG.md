@@ -1,7 +1,7 @@
 # Changelog
 
 `release/` is consumed as a git subrepo rather than by version, so breaking
-changes are listed here rather than signalled by a version bump.
+changes are listed here rather than signaled by a version bump.
 
 ## Unreleased
 
@@ -40,7 +40,7 @@ changes are listed here rather than signalled by a version bump.
 
   A program that only plots and calls `plt.show()` produces the same images
   as before, byte for byte, with these exceptions, all of them cases where
-  the old behaviour was not what a desktop does:
+  the old behavior was not what a desktop does:
   - `plt.show()` shows EVERY open figure, in the order they were created; it
     used to show (and close) only the current one.
   - `plt.show()` with nothing open shows nothing; it used to emit an empty

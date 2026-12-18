@@ -1,7 +1,7 @@
 <!--
   @component
   The frame every simple admin panel sits in: the panel's fields, then one
-  button, labelled with what the panel does (`action`).
+  button, labeled with what the panel does (`action`).
 
   The button calls `execute` with the History's `addHistory`, and shows a
   spinner until it settles. A rejection is shown over the panel, as the

@@ -1,5 +1,5 @@
 /**
- * The admin's CloneCourseEvent panel, end to end.
+ * The admin's CloneActivity panel, end to end.
  *
  *   node browser/admin-clone.mjs
  *
@@ -38,7 +38,7 @@ try {
   const page = await admin.newPage();
   page.on("pageerror", (e) => console.log("  pageerror:", e.message));
   await page.goto(
-    `${APP}/backend/dev/session?email=${encodeURIComponent("admin@example.edu")}&route=${encodeURIComponent("/admin?panel=CloneCourseEvent")}`,
+    `${APP}/backend/dev/session?email=${encodeURIComponent("admin@example.edu")}&route=${encodeURIComponent("/admin?panel=CloneActivity")}`,
     { waitUntil: "domcontentloaded", timeout: 90_000 },
   );
   const panel = page.getByRole("region", { name: "Panels" });
@@ -48,7 +48,7 @@ try {
   await boxes.nth(0).waitFor({ timeout: 60_000 });
   check(
     "the panel is listed and opens",
-    (await panel.locator('[data-panel="CloneCourseEvent"][aria-current="true"]').count()) === 1 &&
+    (await panel.locator('[data-panel="CloneActivity"][aria-current="true"]').count()) === 1 &&
       (await panel.locator('[data-region="panel-heading"] h2').textContent())?.trim() === "Copy an activity",
   );
 
@@ -58,7 +58,7 @@ try {
   await boxes.nth(1).fill("hello PYTHON");
   const narrowed = await shownOptions(page);
   check(
-    "typing narrows the course events",
+    "typing narrows the activities",
     narrowed.length > 0 && narrowed.every((text) => /hello/i.test(text) && /python/i.test(text)) && !narrowed.some((text) => text.includes("C++")),
     JSON.stringify(narrowed.slice(0, 3)),
   );
@@ -81,7 +81,7 @@ try {
   await panel.getByRole("button", { name: "Copy", exact: true }).click();
   await page.waitForFunction((n) => JSON.parse(localStorage.getItem("admin-history") ?? "[]").length > n, before, { timeout: 30_000 });
   const entry = (await history()).at(-1);
-  check("the history shows the clone", entry.title === `Clone Course Event -- ${name}`, entry.title);
+  check("the history shows the clone", entry.title === `Clone Activity -- ${name}`, entry.title);
   check("one starter file copied", entry.content?.starter_files === 1, JSON.stringify(entry.content));
   const slug = entry.content?.slug;
   check("the copy has its own slug", typeof slug === "string" && slug.startsWith("week-1-hello-python-copy-"), slug);
@@ -109,7 +109,7 @@ try {
   await panel.getByRole("button", { name: "Copy", exact: true }).click();
   await page.waitForFunction((n) => JSON.parse(localStorage.getItem("admin-history") ?? "[]").length > n, n2, { timeout: 30_000 });
   const cpp = (await history()).at(-1);
-  check("a course chosen explicitly works too", cpp.title === `Clone Course Event -- ${cppName}` && cpp.content?.starter_files === 1, JSON.stringify(cpp.content));
+  check("a course chosen explicitly works too", cpp.title === `Clone Activity -- ${cppName}` && cpp.content?.starter_files === 1, JSON.stringify(cpp.content));
 
   // a new student opens the copy, and the original, and finds the same starter
   const email = `clone-check-${stamp}@example.edu`;

@@ -35,7 +35,7 @@ be peer-to-peer (`students_kept_apart`). So somebody taken out of the course,
 or blocked from the activity, loses the workspace from the next request, its
 owner included, and a classmate loses it when staff turn peer-to-peer off. The one
 exception is a subscription made by opening a GUEST LINK (`by_guest_link`):
-the link was the permission, so it needs no enrolment, only that the activity
+the link was the permission, so it needs no enrollment, only that the activity
 still allows guest links and that the workspace's owner may still be in it
 -- a link lends its owner's standing, and ends with it. Revoking the link
 deletes those subscriptions (`routes/workspace/guest_links.py`).
@@ -63,7 +63,7 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from database.models.course import Course
-from database.models.course_event import CourseEvent
+from database.models.course_activity import CourseActivity
 from database.models.workspace import SCOPES, Workspace, WorkspaceKind
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.associations import ID, get_id
@@ -125,7 +125,7 @@ async def access_to(session: AsyncSession, user_id: ID, workspace: Workspace) ->
     """`access`, for a workspace already read."""
     kind = workspace.kind
     if kind == "work":
-        assert workspace.course_event_id is not None
+        assert workspace.activity_id is not None
         subscription = (
             await session.exec(
                 select(WorkspaceSubscription.id, WorkspaceSubscription.by_guest_link)
@@ -139,11 +139,11 @@ async def access_to(session: AsyncSession, user_id: ID, workspace: Workspace) ->
         if by_guest_link:
             # The link lends the owner's standing: it ends with theirs.
             assert workspace.user_id is not None
-            if not await guest_links_allowed(session, workspace.course_event_id):
+            if not await guest_links_allowed(session, workspace.activity_id):
                 return None
-            if not await may_open_work(session, workspace.user_id, workspace.course_event_id):
+            if not await may_open_work(session, workspace.user_id, workspace.activity_id):
                 return None
-        elif not await may_open_work(session, user_id, workspace.course_event_id):
+        elif not await may_open_work(session, user_id, workspace.activity_id):
             return None
         elif workspace.user_id != user_id and await students_kept_apart(session, user_id, workspace):
             return None
@@ -161,8 +161,8 @@ async def access_to(session: AsyncSession, user_id: ID, workspace: Workspace) ->
         role = await roles.role_in_course(session, user_id, course_id)
         return "read" if role is not None else None
     if kind == "activity":
-        assert workspace.course_event_id is not None
-        return "read" if await may_open(session, user_id, workspace.course_event_id) else None
+        assert workspace.activity_id is not None
+        return "read" if await may_open(session, user_id, workspace.activity_id) else None
     # `tutor` and `memory`: the person they are for, while in the course.
     if workspace.user_id != user_id:
         return None
@@ -174,15 +174,15 @@ async def students_kept_apart(session: AsyncSession, user_id: ID, workspace: Wor
     """Whether the PEER-TO-PEER RULE keeps `user_id` out of somebody else's
     work: both are students in its course ("student" by `roles.is_student_in`,
     so staff and platform admins never are), and its activity does not let
-    students into each other's work (`CourseEvent.peer_to_peer`).
+    students into each other's work (`CourseActivity.peer_to_peer`).
 
     Asked when somebody joins (`/workspace/subscribe`) and on every request
     after (`access_to`), so a classmate who joined while the activity allowed
     it is out from the next request after staff turn it off."""
-    assert workspace.course_event_id is not None and workspace.user_id is not None
-    if await CourseEvent.Supports_Peer_to_Peer(session, workspace.course_event_id):
+    assert workspace.activity_id is not None and workspace.user_id is not None
+    if await CourseActivity.Supports_Peer_to_Peer(session, workspace.activity_id):
         return False
-    course_id = await roles.course_of_event(session, workspace.course_event_id)
+    course_id = await roles.course_of_activity(session, workspace.activity_id)
     if course_id is None:
         return True
     return await roles.is_student_in(session, user_id, course_id) and await roles.is_student_in(
@@ -190,28 +190,28 @@ async def students_kept_apart(session: AsyncSession, user_id: ID, workspace: Wor
     )
 
 
-async def may_open(session: AsyncSession, user_id: ID, course_event_id: ID) -> bool:
+async def may_open(session: AsyncSession, user_id: ID, activity_id: ID) -> bool:
     """`roles.require_may_open`, as a yes or no."""
     try:
-        await roles.require_may_open(session, user_id, course_event_id)
+        await roles.require_may_open(session, user_id, activity_id)
     except HTTPException:
         return False
     return True
 
 
-async def may_open_work(session: AsyncSession, user_id: ID, course_event_id: ID) -> bool:
+async def may_open_work(session: AsyncSession, user_id: ID, activity_id: ID) -> bool:
     """Whether somebody may be in a person's work in this activity, by the
     course: they may open the activity, or they are a platform admin (who
     administers every course, enrolled or not)."""
-    if await may_open(session, user_id, course_event_id):
+    if await may_open(session, user_id, activity_id):
         return True
     return await roles.is_platform_admin(session, user_id)
 
 
-async def guest_links_allowed(session: AsyncSession, course_event_id: ID) -> bool:
+async def guest_links_allowed(session: AsyncSession, activity_id: ID) -> bool:
     """The activity's `WorkspaceConfig.guest_links`; False for no such activity."""
     config = (
-        await session.exec(select(CourseEvent.workspace_config).where(CourseEvent.id == course_event_id))
+        await session.exec(select(CourseActivity.workspace_config).where(CourseActivity.id == activity_id))
     ).one_or_none()
     return config is not None and config.guest_links
 
@@ -221,8 +221,8 @@ async def course_of(session: AsyncSession, workspace: Workspace) -> ID | None:
     belongs to has gone."""
     if workspace.course_id is not None:
         return workspace.course_id
-    if workspace.course_event_id is not None:
-        return await roles.course_of_event(session, workspace.course_event_id)
+    if workspace.activity_id is not None:
+        return await roles.course_of_activity(session, workspace.activity_id)
     if workspace.for_workspace_id is not None:
         beside = (
             await session.exec(select(Workspace).where(Workspace.id == workspace.for_workspace_id))
@@ -253,7 +253,7 @@ async def find(session: AsyncSession, kind: WorkspaceKind, **scope: ID) -> ID | 
     return (await session.exec(query)).one_or_none()
 
 
-async def work_of(session: AsyncSession, user_id: ID, course_event_id: ID) -> ID | None:
+async def work_of(session: AsyncSession, user_id: ID, activity_id: ID) -> ID | None:
     """A person's work in an activity, if they have any: the one
     `/workspace/default` opens, staff are shown, and the tutor reads from
     another activity. Every one of those finds it here, so they agree.
@@ -271,7 +271,7 @@ async def work_of(session: AsyncSession, user_id: ID, course_event_id: ID) -> ID
         await session.exec(
             select(Workspace.id)
             .where(Workspace.kind == "work")
-            .where(Workspace.course_event_id == course_event_id)
+            .where(Workspace.activity_id == activity_id)
             .where(Workspace.user_id == user_id)
             .order_by(col(Workspace.id))
             .limit(1)
@@ -333,8 +333,8 @@ async def course_named(session: AsyncSession, course_id: ID) -> str | None:
     return (await session.exec(select(Course.name).where(Course.id == course_id))).one_or_none()
 
 
-async def event_named(session: AsyncSession, course_event_id: ID) -> str | None:
+async def event_named(session: AsyncSession, activity_id: ID) -> str | None:
     """An activity's name; None for no such activity."""
     return (
-        await session.exec(select(CourseEvent.name).where(CourseEvent.id == course_event_id))
+        await session.exec(select(CourseActivity.name).where(CourseActivity.id == activity_id))
     ).one_or_none()

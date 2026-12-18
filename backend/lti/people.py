@@ -23,24 +23,24 @@ in to from a course, nor enrolled by a launch: it is anybody's who held
 the link, and is meant to reach that one workspace and nothing else.
 
 WHAT ROLE. None that the launch names. A new account is no platform admin,
-and an enrolment a launch makes is as a `student`, whatever roles the LMS
+and an enrollment a launch makes is as a `student`, whatever roles the LMS
 sends: an LMS's Instructor is not trusted to be one here, and staff of a
 course may see its activities early and join its students' workspaces. An
 administrator gives course roles, as for any account. A launch never changes
-a role: not an account's platform-admin flag, nor an enrolment's role
+a role: not an account's platform-admin flag, nor an enrollment's role
 (`test_a_launch_never_changes_a_role`).
 
 WHERE. The launch's course in the platform (its *context*, in the launch's
 deployment) is remembered,
-and enrols people only once an administrator has connected it to a course
+and enrolls people only once an administrator has connected it to a course
 here. The link's custom parameter `activity` (or an `activity` in the URL the
-link targets) names the course event to open.
+link targets) names the activity to open.
 
 TWO AT ONCE -- a class clicking a new link together, or a double click -- take
-turns: what each would make (an account, a course, an enrolment) is decided
+turns: what each would make (an account, a course, an enrollment) is decided
 under a lock on its name, held until the transaction ends, so the second
-finds what the first made. Enrolments have no unique constraint to fall back
-on, and a second enrolment breaks the course for that person.
+finds what the first made. Enrollments have no unique constraint to fall back
+on, and a second enrollment breaks the course for that person.
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from database.models.course_enrollment import CourseEnrollment
-from database.models.course_event import CourseEvent, CourseEventSlug
+from database.models.course_activity import CourseActivity, ActivitySlug
 from database.models.user import User
 from database.sqlmodel_utils.associations import ID
 from database.sqlmodel_utils.locks import one_at_a_time
@@ -164,14 +164,14 @@ async def context(session: AsyncSession, platform: LtiPlatform, launch: Launch) 
     return lti_context
 
 
-async def enrol(session: AsyncSession, user: User, course_id: ID) -> None:
-    """Enrol the user in the course as a `student`, unless they are enrolled
+async def enroll(session: AsyncSession, user: User, course_id: ID) -> None:
+    """Enroll the user in the course as a `student`, unless they are enrolled
     there already, in whatever role. Commits. Refuses a guest, who is
     enrolled nowhere (403)."""
     if user.guest:
         raise Refused(GUEST_REFUSED, 403)
     user_id = user.id
-    await one_at_a_time(session, "enrol", user_id, course_id)
+    await one_at_a_time(session, "enroll", user_id, course_id)
     enrollment = (
         await session.exec(
             select(CourseEnrollment.id)
@@ -185,7 +185,7 @@ async def enrol(session: AsyncSession, user: User, course_id: ID) -> None:
 
 
 def activity_of(launch: Launch) -> str | None:
-    """The course event the link names: its `activity` custom parameter, or
+    """The activity the link names: its `activity` custom parameter, or
     an `activity` in the URL it targets."""
     activity = launch.custom.get("activity", "").strip()
     if activity:
@@ -215,9 +215,9 @@ async def landing(
         return ("go", "/")
     event = (
         await session.exec(
-            select(CourseEvent)
-            .join(CourseEventSlug, col(CourseEventSlug.course_event_id) == col(CourseEvent.id))
-            .where(col(CourseEventSlug.slug) == activity)
+            select(CourseActivity)
+            .join(ActivitySlug, col(ActivitySlug.activity_id) == col(CourseActivity.id))
+            .where(col(ActivitySlug.slug) == activity)
         )
     ).first()
     if event is None:

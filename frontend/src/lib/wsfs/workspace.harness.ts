@@ -298,7 +298,7 @@ export const recovering = async () => {
   note("THEIRS", "mine", 3); // moved on, to something else
   note("BROKEN", "unreadable", 4); // moved on, and the server cannot say to what
   note("GONE", "orphan", 5); // no such entry
-  note("STALE", "a fortnight ago", STALE_MS + 1); // nobody has written since, but long ago
+  note("STALE", "two weeks ago", STALE_MS + 1); // nobody has written since, but long ago
 
   const moved = { content_version: "V-2" };
   const { workspace, requests } = await connected({

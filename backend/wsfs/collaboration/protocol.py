@@ -54,7 +54,7 @@ class ICollaboration(Protocol):
         """This room's whole Yjs document, as an update.
 
         A ROOM NOBODY HAS WRITTEN TO ANSWERS EMPTY, not an error. That is the
-        one behaviour here worth stating twice, because the difference between
+        one behavior here worth stating twice, because the difference between
         "no such room" and "a room holding nothing" is invisible from a
         client -- it is precisely the ambiguity that made seeding a race no
         browser could settle -- and an implementation that raised for the

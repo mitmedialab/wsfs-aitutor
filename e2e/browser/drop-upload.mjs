@@ -48,7 +48,7 @@ const api = (method, path, body) =>
     { method, path, body },
   );
 
-const opened = await api("GET", `/workspace/default?slug_or_course_event_id=${ACTIVITY}`);
+const opened = await api("GET", `/workspace/default?slug_or_activity_id=${ACTIVITY}`);
 const workspace = opened.body?.raw_workspace_id;
 
 /** What the server holds, by path: a folder's ends in `/` and holds `null`, a file holds its text. */

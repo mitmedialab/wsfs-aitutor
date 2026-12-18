@@ -2,7 +2,7 @@
   @component
   What somebody sees when they reach the workspace without naming an
   activity: every course they are enrolled in, each with the activities they
-  may open, as `GET /course-event/all` lists them.
+  may open, as `GET /activity/all` lists them.
 
   A WORKSPACE IS ALWAYS ABOUT SOMETHING. Each one is opened for one piece of
   coursework, which decides its starter files, its problem text and the
@@ -78,7 +78,7 @@
     signOut?: () => Promise<boolean>;
   } = $props();
 
-  const listing = request("courseEventsAll").then(({ courses }) => courses);
+  const listing = request("activitiesAll").then(({ courses }) => courses);
   let refused = $state(false);
 </script>
 
@@ -109,7 +109,7 @@
         <p class="text-sm" data-region="no-courses">
           You aren't in any course yet. Follow the link your course gives you:
           one from your course's learning platform signs you up as you arrive.
-          Otherwise, ask your instructor to enrol you.
+          Otherwise, ask your instructor to enroll you.
         </p>
       {/if}
 
@@ -202,7 +202,7 @@
 
 <!--
   TESTS, against the backend stubbed where the generated client sits (see
-  `backend.harness.ts`). The dialog is portalled out of the snippet, so it is
+  `backend.harness.ts`). The dialog is portaled out of the snippet, so it is
   looked for in the document.
 -->
 

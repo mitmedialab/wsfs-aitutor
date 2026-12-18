@@ -4,7 +4,7 @@
  * UUIDv7, from `uuid` -- the package rather than a hand-rolled one, for two
  * reasons that are not "it is fewer lines".
  *
- * It is monotonic WITHIN a millisecond. A hand-rolled v7 re-randomises the
+ * It is monotonic WITHIN a millisecond. A hand-rolled v7 re-randomizes the
  * tail on every call, so two ids minted in the same tick have no order between
  * them; `uuid` carries a sequence counter, so a queue read back in id order is
  * the order it was written. That is a property this client leans on rather

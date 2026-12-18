@@ -1,30 +1,30 @@
 <!--
   @component
-  Draws a course event's associations as a graph, following them out as far as
+  Draws an activity's associations as a graph, following them out as far as
   "Depth" says: each step fetches one more event's associations. The elements
   drawn also go to the History.
 
-  **Calls** `GET /admin/for_course` once, and `GET /admin/course_event/associations`
+  **Calls** `GET /admin/for_course` once, and `GET /admin/activity/associations`
   once per event visited.
   **For** platform admins, and a course's assistants and instructors for that course's events.
 -->
 <script lang="ts">
   import { request } from "$lib/api";
   import Executor from "./utils/Executor.svelte";
-  import CourseEventSelect from "./utils/CourseEventSelect.svelte";
+  import ActivitySelect from "./utils/ActivitySelect.svelte";
   import type { AddHistory } from "..";
   import CourseSelect from "./utils/CourseSelect.svelte";
   import cytoscape from "cytoscape";
 
   let courseID = $state("");
-  let courseEventID = $state("");
+  let activityID = $state("");
 
-  interface CourseEventAssociation {
+  interface ActivityAssociation {
     name: string;
-    course_event_id: string;
+    activity_id: string;
   }
 
-  interface CourseEvent {
+  interface CourseActivity {
     id: string;
     name: string;
     released_at: string;
@@ -32,35 +32,35 @@
     available: boolean;
   }
 
-  let total_responses: Array<CourseEventAssociation>;
+  let total_responses: Array<ActivityAssociation>;
 
   let event_mapping: Map<string, string> = new Map();
 
   let depth = $state(1);
 
   async function getAssociatedItems(
-    courseEventID: string
-  ): Promise<CourseEventAssociation[]> {
-    const total_responses: Array<CourseEventAssociation> =
+    activityID: string
+  ): Promise<ActivityAssociation[]> {
+    const total_responses: Array<ActivityAssociation> =
       [];
-    const associate_course_events = await request(
-      "courseEventAssociations",
+    const associate_activities = await request(
+      "activityAssociations",
       "query",
       {
-        courseEventIdStr: courseEventID,
+        activityIdStr: activityID,
       }
     );
 
-    const associate_course_events_json = JSON.stringify(
-      associate_course_events
+    const associate_activities_json = JSON.stringify(
+      associate_activities
     );
-    const parsed_associate_course_events = JSON.parse(
-      associate_course_events_json
+    const parsed_associate_activities = JSON.parse(
+      associate_activities_json
     );
-    const course_event_associations: CourseEventAssociation[] =
-      parsed_associate_course_events.associations;
+    const activity_associations: ActivityAssociation[] =
+      parsed_associate_activities.associations;
 
-    total_responses.push(...course_event_associations);
+    total_responses.push(...activity_associations);
 
     return total_responses;
   }
@@ -79,46 +79,46 @@
     "#FF3333",
   ];
 
-  const COURSE_EVENT_COLOR = "#a8a032";
+  const ACTIVITY_COLOR = "#a8a032";
 
   let color_ind = 0;
 
   function createNodesAndEdges(
-    src: CourseEventAssociation,
-    neighbors: Array<CourseEventAssociation>
+    src: ActivityAssociation,
+    neighbors: Array<ActivityAssociation>
   ): any[] {
     const data = [];
 
     const color = colors[color_ind];
     color_ind = (color_ind + 1) % colors.length;
 
-    if (!nodes.has(src.course_event_id)) {
-      nodes.add(src.course_event_id);
+    if (!nodes.has(src.activity_id)) {
+      nodes.add(src.activity_id);
       data.push({
         data: {
-          id: src.course_event_id,
+          id: src.activity_id,
           label: src.name,
-          color: COURSE_EVENT_COLOR,
+          color: ACTIVITY_COLOR,
         },
       });
     }
 
     neighbors.map((neighbor) => {
-      if (!nodes.has(neighbor.course_event_id)) {
-        nodes.add(neighbor.course_event_id);
+      if (!nodes.has(neighbor.activity_id)) {
+        nodes.add(neighbor.activity_id);
         data.push({
           data: {
-            id: neighbor.course_event_id,
+            id: neighbor.activity_id,
             label: neighbor.name,
-            color: COURSE_EVENT_COLOR,
+            color: ACTIVITY_COLOR,
           },
         });
       }
       data.push({
         data: {
-          id: `${neighbor.course_event_id}-${src.course_event_id}`,
-          source: neighbor.course_event_id,
-          target: src.course_event_id,
+          id: `${neighbor.activity_id}-${src.activity_id}`,
+          source: neighbor.activity_id,
+          target: src.activity_id,
           color: color,
         },
       });
@@ -132,17 +132,17 @@
     event_mapping = new Map();
     nodes = new Set();
 
-    const courses = await request("courseEventsForCourse", "query", {
+    const courses = await request("activitiesForCourse", "query", {
       courseIdStr: courseID,
     });
 
     const courses_json = JSON.stringify(courses);
     const parsed_courses = JSON.parse(courses_json);
-    parsed_courses.forEach((course: CourseEvent) => {
+    parsed_courses.forEach((course: CourseActivity) => {
       event_mapping.set(course.id, course.name);
     });
 
-    const q: string[] = [courseEventID];
+    const q: string[] = [activityID];
     const seenIds: Set<string> = new Set();
 
     let total_graph: any[] = [];
@@ -153,39 +153,39 @@
       if (iterations >= depth) {
         break;
       }
-      const courseEventID = q.shift();
+      const activityID = q.shift();
       iterations += 1;
-      if (courseEventID === undefined) {
+      if (activityID === undefined) {
         break;
       }
 
-      if (seenIds.has(courseEventID)) {
+      if (seenIds.has(activityID)) {
         continue;
       }
-      seenIds.add(courseEventID);
+      seenIds.add(activityID);
 
-      const total_responses = await getAssociatedItems(courseEventID);
+      const total_responses = await getAssociatedItems(activityID);
 
-      let course_name: string = courseEventID;
-      if (event_mapping.get(courseEventID) !== undefined) {
-        course_name = event_mapping.get(courseEventID)!;
+      let course_name: string = activityID;
+      if (event_mapping.get(activityID) !== undefined) {
+        course_name = event_mapping.get(activityID)!;
       }
 
       const graphElements = createNodesAndEdges(
-        { name: course_name, course_event_id: courseEventID },
+        { name: course_name, activity_id: activityID },
         total_responses
       );
 
       total_graph.push(...graphElements);
 
       total_responses.forEach((response) => {
-        if ("course_event_id" in response) {
-          q.push(response.course_event_id);
+        if ("activity_id" in response) {
+          q.push(response.activity_id);
         }
       });
     }
 
-    add(`Graph for course event ${courseEventID}`, total_graph);
+    add(`Graph for activity ${activityID}`, total_graph);
 
     const cy = cytoscape({
       container: document.getElementById("cy"), // container to render in
@@ -241,7 +241,7 @@
 <Executor {execute} action="Draw">
   <div class="p-2">
     <CourseSelect bind:courseID />
-    <CourseEventSelect {courseID} bind:courseEventID />
+    <ActivitySelect {courseID} bind:activityID />
     <div>
       <label for="range" class="text-xs">Depth: {depth}</label>
       <input

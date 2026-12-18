@@ -10,7 +10,7 @@ from sqlmodel import Field
 from typing import ClassVar, Literal, get_args
 
 CourseRole = Literal["student", "assistant", "instructor"]
-"""What somebody is in one course. Kept on their enrolment, so being enrolled
+"""What somebody is in one course. Kept on their enrollment, so being enrolled
 always means having a role there, and a role never reaches past its course.
 `routes/roles.py` is where these are read."""
 

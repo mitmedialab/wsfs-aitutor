@@ -24,7 +24,7 @@ OPENING ONE (`POST /workspace/guest-link/redeem`) lets the opener in:
 
 Either way the subscription remembers it came by a guest link
 (`WorkspaceSubscription.by_guest_link`), which is what lets
-`routes/filesystems.access_to` let them in without an enrolment, and nothing
+`routes/filesystems.access_to` let them in without an enrollment, and nothing
 else does. A guest is enrolled nowhere, so every other door refuses them: other
 workspaces, course lists, the admin pages, sharing, making a workspace of
 their own (`test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to`).
@@ -58,7 +58,7 @@ from sqlalchemy import delete, update
 from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from database.models.course_event import CourseEventSlug
+from database.models.course_activity import ActivitySlug
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
@@ -173,8 +173,8 @@ async def guest_link_standing(
     """Whether the owner may make a guest link for this workspace, and
     whether one is live. Its owner only (403)."""
     workspace = await _owned(db_session, user_id, workspace_id)
-    assert workspace.course_event_id is not None
-    is_allowed = await filesystems.guest_links_allowed(db_session, workspace.course_event_id)
+    assert workspace.activity_id is not None
+    is_allowed = await filesystems.guest_links_allowed(db_session, workspace.activity_id)
     return GuestLinkStanding(
         allowed=is_allowed and not await _is_guest(db_session, user_id),
         exists=is_allowed and workspace.guest_link_hash is not None,
@@ -197,10 +197,10 @@ async def make_guest_link(
     guest links. Refused to an agent's session, since a link is a
     credential of its own (`refuse_agent_sessions`)."""
     workspace = await _owned(db_session, user_id, request.workspace_id, lock=True)
-    assert workspace.course_event_id is not None
+    assert workspace.activity_id is not None
     if await _is_guest(db_session, user_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="A guest can't make guest links.")
-    if not await filesystems.guest_links_allowed(db_session, workspace.course_event_id):
+    if not await filesystems.guest_links_allowed(db_session, workspace.activity_id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="This activity doesn't allow guest links."
         )
@@ -262,14 +262,14 @@ async def revoke(session: AsyncSession, workspace_ids: list[ID]) -> None:
         )
 
 
-async def revoke_in_activity(session: AsyncSession, course_event_id: ID) -> None:
+async def revoke_in_activity(session: AsyncSession, activity_id: ID) -> None:
     """`revoke` every guest link in an activity: what turning its switch
     off does. The caller commits."""
     workspace_ids = (
         await session.exec(
             select(Workspace.id)
             .where(Workspace.kind == "work")
-            .where(Workspace.course_event_id == course_event_id)
+            .where(Workspace.activity_id == activity_id)
         )
     ).all()
     await revoke(session, list(workspace_ids))
@@ -325,9 +325,9 @@ async def redeem_guest_link(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="This guest link has been turned off, or replaced by a newer one.",
         )
-    assert workspace.course_event_id is not None and workspace.user_id is not None
-    workspace_id, owner_id, course_event_id = workspace.id, workspace.user_id, workspace.course_event_id
-    if not await filesystems.guest_links_allowed(db_session, course_event_id):
+    assert workspace.activity_id is not None and workspace.user_id is not None
+    workspace_id, owner_id, activity_id = workspace.id, workspace.user_id, workspace.activity_id
+    if not await filesystems.guest_links_allowed(db_session, activity_id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="This activity no longer allows guest links."
         )
@@ -374,11 +374,11 @@ async def redeem_guest_link(
 
     slug = (
         await db_session.exec(
-            select(CourseEventSlug.slug).where(CourseEventSlug.course_event_id == course_event_id)
+            select(ActivitySlug.slug).where(ActivitySlug.activity_id == activity_id)
         )
     ).first()
     return GuestLinkLanding(
-        activity=slug or encode_uuid(course_event_id),
+        activity=slug or encode_uuid(activity_id),
         owner=encode_uuid(owner_id),
         workspace_id=encode_uuid(workspace_id),
         guest=is_new_guest,

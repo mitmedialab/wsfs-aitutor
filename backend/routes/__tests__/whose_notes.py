@@ -47,7 +47,7 @@ async def test_a_persons_work_is_the_same_one_every_time(test_session: TestSessi
     assert await filesystems.work_of(test_session, student.id, uuid4()) is None
 
     default = await test_client.get(
-        "/workspace/default", headers=students, params={"slug_or_course_event_id": activity}
+        "/workspace/default", headers=students, params={"slug_or_activity_id": activity}
     )
     assert default.status_code == status.HTTP_200_OK, default.text
     assert (default.json()["raw_workspace_id"], default.json()["new"]) == (str(works[0]), False)
@@ -61,7 +61,7 @@ async def test_a_persons_work_is_the_same_one_every_time(test_session: TestSessi
     owner_view = await test_client.get(
         "/workspace/default/owner",
         headers=instructors,
-        params={"owner": encode_uuid(student.id), "slug_or_course_event_id": activity},
+        params={"owner": encode_uuid(student.id), "slug_or_activity_id": activity},
     )
     assert owner_view.status_code == status.HTTP_200_OK, owner_view.text
     assert owner_view.json()["raw_workspace_id"] == str(works[0])
@@ -89,7 +89,7 @@ async def test_two_first_opens_at_once_make_one_workspace(test_session: TestSess
     answers = await asyncio.gather(
         *(
             test_client.get(
-                "/workspace/default", headers=students, params={"slug_or_course_event_id": encode_uuid(event.id)}
+                "/workspace/default", headers=students, params={"slug_or_activity_id": encode_uuid(event.id)}
             )
             for _ in range(6)
         )

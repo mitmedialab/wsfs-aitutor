@@ -1,6 +1,6 @@
 <!--
   @component
-  A labelled one-line text field, for the admin panels.
+  A labeled one-line text field, for the admin panels.
 -->
 <script lang="ts">
     interface Props {
