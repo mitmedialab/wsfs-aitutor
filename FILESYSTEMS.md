@@ -210,6 +210,20 @@ Schema when an editor can draw it as a form.
   (`Refusal.PINNED`), because its name at the root is how it is found. Its
   text can still be written.
 
+**Editing one.** In the workspace, a file at the root that the watched list
+names with a schema opens as a form drawn from that schema
+(`frontend/src/lib/editors/settings/`), with its text beside it on request.
+The list decides, not the name: a `settings.json` deeper in, or in a
+workspace of another kind, is just text. The form writes into the file's
+shared text through the JSON engine, one field's change as the smallest edit,
+so it merges with whoever else is editing the file, in the form or in the
+text. Its top says whether the version the file holds is in effect ("In
+effect: the version of" a time), or not yet and why; each problem is shown
+at its field, its JSON pointer read as the form's path, and a problem at ""
+at the top. After a write it asks again, a second or so later and then every
+second, until `looked_at` is `current`. A file the person may not write is a
+form they can read and not change.
+
 ## The tutor's folders
 
 A question to the tutor reads the workspace it was asked in. Beside it are

@@ -30,6 +30,7 @@
     opened,
     visual,
     opensIn = undefined,
+    form = false,
     board = false,
     dialect = undefined,
     textSize,
@@ -44,6 +45,8 @@
     visual: boolean;
     /** That editor, if it has one. */
     opensIn?: DocumentView;
+    /** A file the app acts on, drawn as a form (`lib/editors/settings`). */
+    form?: boolean;
     /** A whiteboard, which names its text differently. */
     board?: boolean;
     /** A JSON file whose structure can be shown beside its text. */
@@ -130,19 +133,23 @@
       <ListTree />
     </Button>
   {/if}
-  {#if opensIn && opened.sharedText}
+  {#if (opensIn || form) && opened.sharedText}
     <Button
       size="icon-xs"
       variant="ghost"
       class="shrink-0"
       aria-pressed={showingText}
-      title={!board
+      title={board
         ? showingText
-          ? `Hide this ${opensIn.name}'s text`
-          : `Show this ${opensIn.name}'s text beside it -- the JSON it is`
-        : showingText
           ? "Hide this board's text"
-          : "Show this board's text beside it -- the JSON the drawing is made of"}
+          : "Show this board's text beside it -- the JSON the drawing is made of"
+        : !opensIn
+          ? showingText
+            ? "Hide this file's text"
+            : "Show this file's text beside the form -- the JSON it is"
+          : showingText
+            ? `Hide this ${opensIn.name}'s text`
+            : `Show this ${opensIn.name}'s text beside it -- the JSON it is`}
       onclick={() => (showingText = !showingText)}
       data-region="board-text-toggle"
     >

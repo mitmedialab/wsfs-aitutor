@@ -22,6 +22,8 @@ import { Editor } from "../editors/code";
 import { Maximized } from "./maximized.svelte";
 import { RunHistory } from "./runs.svelte";
 import { TextSize } from "./textsize.svelte";
+import type { WatchedState } from "../client";
+import { stateOf, textOf, watchedWith } from "../editors/settings/SettingsView.harness";
 
 export { frames, needsRealLayout, sleep } from "$lib/harness";
 
@@ -63,17 +65,27 @@ const SOURCE = [
 class Shared {
   readonly props = {};
   readonly file: Editor.Model;
-  readonly source = SOURCE;
+  readonly source: string;
   readonly id = "entry-1";
   /** `$state` because the terminal reads it to draw. */
   executions = $state<unknown[]>([]);
-  constructor(name: string) {
+  /**
+   * The file's room, when the test gives the file one: ready, and holding
+   * `source` as its text. A structured editor draws only from a room.
+   */
+  readonly shared:
+    | { ready: true; attached: true; speaks: true; text: ReturnType<typeof textOf> }
+    | undefined;
+  constructor(name: string, source = SOURCE, room = false) {
+    this.source = source;
     this.file = new Editor.Model({
       name,
       parent: { path: "/home/pyodide" },
-      source: SOURCE,
+      source,
     });
+    this.shared = room ? { ready: true, attached: true, speaks: true, text: textOf(source) } : undefined;
   }
+  wrote() {}
 }
 
 class Opened {
@@ -81,13 +93,22 @@ class Opened {
   path = $state("/home/pyodide/exercise.py");
   sharedText: Shared;
 
-  constructor(name: string) {
-    this.path = `/home/pyodide/${name}`;
-    this.sharedText = new Shared(name);
+  constructor(name: string, { path, source, room }: Opening = {}) {
+    this.path = path ?? `/home/pyodide/${name}`;
+    this.sharedText = new Shared(name, source, room);
   }
 
   share() {}
 }
+
+/** Where the file is and what it holds, when not a `.py` under `/home/pyodide`. */
+type Opening = {
+  /** Its path in the workspace: `settings.json` is at its root. */
+  path?: string;
+  source?: string;
+  /** Give it a ready room holding `source`. */
+  room?: boolean;
+};
 
 /**
  * The panel's props, for a file called `name` (a `.txt` has nothing to run,
@@ -98,6 +119,7 @@ class Opened {
 export const panel = (
   name: string,
   hidden: (to: boolean) => void = () => {},
+  { watched, ...opening }: Opening & { watched?: WatchedState[] } = {},
 ) => {
   const maximized = new Maximized();
   maximized.apply = hidden;
@@ -105,7 +127,8 @@ export const panel = (
     maximized,
     props: {
       params: {
-        opened: new Opened(name) as never,
+        opened: new Opened(name, opening) as never,
+        ...(watched && { watched: watchedWith(watched).watched }),
         workspace,
         kernelPool,
         textSize: new TextSize("documents", { remember: false }),
@@ -143,3 +166,7 @@ export const sashesIn = (panel: HTMLElement) => [
  * anything else on this page and is what the editor half is made of.
  */
 export const settled = () => new Promise<void>((done) => setTimeout(done, 1500));
+
+/** A made-up activity's `settings.json`, and the watched list that names it with its schema. */
+export const SETTINGS_TEXT = textOf().toString();
+export const WATCHED = [stateOf()];

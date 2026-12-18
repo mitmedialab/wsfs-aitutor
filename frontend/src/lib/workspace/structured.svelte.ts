@@ -85,12 +85,12 @@ export const storingLocalWrites = ({
 }: {
   /** The file the panel shows, read afresh each time. */
   opened: () => OpenFile;
-  /** Whether the file is drawn by an editor of its own. Nothing happens if not. */
-  visual: boolean;
+  /** Whether the file is drawn by an editor of its own, read afresh each time. Nothing happens if not. */
+  visual: () => boolean;
 }) => {
   $effect(() => {
     const room = opened().sharedText?.shared;
-    if (!visual || !room?.ready || opened().readonly) return;
+    if (!visual() || !room?.ready || opened().readonly) return;
     const text = room.text;
     const stored = (_event: unknown, transaction: { local: boolean }) => {
       if (transaction.local) opened().sharedText?.wrote();
