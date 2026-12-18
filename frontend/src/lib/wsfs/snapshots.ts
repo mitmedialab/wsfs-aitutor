@@ -1,13 +1,13 @@
 /**
  * What the workspace looked like, and what running it produced: a snapshot
- * (`Workspace.snapshot`), a run recorded against one (`Workspace.executed`),
+ * (`Workspace.snapshot`), a run recorded against one (`Workspace.recordExecution`),
  * and which transactions a snapshot names that only this client holds
  * (`Workspace.unsettled`).
  *
  * `connect` (`workspace.ts`) lends these its state as `Wiring` and hands
  * them out on the `Workspace` it returns.
  */
-import type { Confirmed } from "./confirmed";
+import type { ConfirmedView } from "./confirmed";
 import type { Id, Metadata, Response, Submitted, Transaction } from "./contract";
 import type * as effective from "./effective";
 import { mint } from "./identity";
@@ -16,7 +16,7 @@ import type { Options, Workspace } from "./types";
 import type { Answers } from "./waiting";
 
 /** How long a snapshot waits for the writes it names. See `snapshot`. */
-const SNAPSHOT_WAITS = 15_000;
+const SNAPSHOT_WAIT_MS = 15_000;
 
 /**
  * What a kernel produced, reduced to what can actually be stored.
@@ -33,7 +33,7 @@ const SNAPSHOT_WAITS = 15_000;
  * to be kept anyway. Doing it HERE means the queue only ever holds what the
  * wire and the disk can both take.
  */
-const plainly = (outputs: unknown[]): unknown[] => {
+const makeStorable = (outputs: unknown[]): unknown[] => {
   try {
     return JSON.parse(JSON.stringify(outputs)) as unknown[];
   } catch {
@@ -47,36 +47,36 @@ const plainly = (outputs: unknown[]): unknown[] => {
 /** What snapshots read and send through, lent by `connect`. */
 export type Wiring = {
   /** What the server has confirmed, as it stands at the moment of asking. */
-  confirmed: () => Confirmed;
+  confirmedView: () => ConfirmedView;
   /** What this client shows at the moment of asking: confirmed, with queued work laid over. */
   view: () => effective.View;
   queue: outbox.Queue;
   /** See `Answers.recorded`. */
-  recorded: Answers["recorded"];
-  heard: Answers["heard"];
+  recordedTransactions: Answers["recorded"];
+  waitUntilHeard: Answers["heard"];
   /** Queue a transaction and send it: `submit` in `mutations.ts`. */
   submit: (request: Submitted) => Promise<Response>;
-  /** What `connect` was given: `snapshotWaits` is read from it for each snapshot. */
+  /** What `connect` was given: `snapshotWaitMs` is read from it for each snapshot. */
   options: Options;
 };
 
 /** Snapshots, runs and what is unsettled, over what `connect` lends. */
-export const recording = (
+export const createRecorder = (
   wiring: Wiring,
-): Pick<Workspace, "snapshot" | "executed" | "unsettled"> => {
-  const { confirmed, view, queue, recorded, heard, submit, options } = wiring;
+): Pick<Workspace, "snapshot" | "recordExecution" | "unsettled"> => {
+  const { confirmedView, view, queue, recordedTransactions, waitUntilHeard, submit, options } = wiring;
 
   return {
-    snapshot: (entries, { stored = new Map(), confirmedOnly = false } = {}) => {
+    snapshot: (entries, { storedTransactions = new Map(), confirmedOnly = false } = {}) => {
       const transaction = mint();
-      const ours = new Set<string>(stored.values());
+      const ours = new Set<string>(storedTransactions.values());
       /** The newest write this client has made for an entry, if any. */
       const onScreen = (id: Id) =>
         confirmedOnly
           ? undefined
-          : (stored.get(id) ?? queue.chain(id).at(-1)?.request.transaction);
+          : (storedTransactions.get(id) ?? queue.chain(id).at(-1)?.request.transaction);
       const seenVersions = entries
-        .map((id) => (confirmedOnly ? confirmed().get(id) : (confirmed().get(id) ?? view().get(id))))
+        .map((id) => (confirmedOnly ? confirmedView().get(id) : (confirmedView().get(id) ?? view().get(id))))
         .filter((metadata): metadata is Metadata => metadata !== undefined)
         .map((metadata) => ({
           id: metadata.id,
@@ -85,9 +85,9 @@ export const recording = (
           deleted_version: metadata.deleted_version,
           content_version: onScreen(metadata.id) ?? metadata.content_version ?? null,
         }));
-      type Seen = (typeof seenVersions)[number];
+      type SeenVersion = (typeof seenVersions)[number];
 
-      const sent = (versions: Seen[]) =>
+      const sendSnapshot = (versions: SeenVersion[]) =>
         submit({
           op: "snapshot",
           transaction,
@@ -102,7 +102,7 @@ export const recording = (
         } as Submitted);
 
       /** This client's own work, named here, that the server has not answered. */
-      const waiting = [
+      const unansweredVersions = [
         ...new Set(
           seenVersions
             .flatMap((one) => [
@@ -114,43 +114,43 @@ export const recording = (
             .filter(
               (version): version is string =>
                 version !== null &&
-                !recorded.has(version) &&
+                !recordedTransactions.has(version) &&
                 (ours.has(version) || queue.find(version) !== undefined),
             ),
         ),
       ];
       // Nothing to wait for goes into the outbox at once, as it always did.
-      if (waiting.length === 0) return { transaction, settled: sent(seenVersions) };
+      if (unansweredVersions.length === 0) return { transaction, settled: sendSnapshot(seenVersions) };
 
-      const within = options.snapshotWaits ?? SNAPSHOT_WAITS;
+      const within = options.snapshotWaitMs ?? SNAPSHOT_WAIT_MS;
       const settled = (async () => {
         const late = new Set<string>();
         await Promise.all(
-          waiting.map(async (version) => {
-            if (!(await heard(version, within))) late.add(version);
+          unansweredVersions.map(async (version) => {
+            if (!(await waitUntilHeard(version, within))) late.add(version);
           }),
         );
-        const knownVersions = seenVersions.flatMap((one): Seen[] => {
+        const knownVersions = seenVersions.flatMap((one): SeenVersion[] => {
           const where = [one.name_version, one.parent_version, one.deleted_version];
           // An entry the server has not heard of at all: nothing to name.
           if (where.some((version) => late.has(version))) return [];
           if (one.content_version !== null && late.has(one.content_version))
-            return [{ ...one, content_version: confirmed().get(one.id)?.content_version ?? null }];
+            return [{ ...one, content_version: confirmedView().get(one.id)?.content_version ?? null }];
           return [one];
         });
-        return sent(knownVersions);
+        return sendSnapshot(knownVersions);
       })();
       return { transaction, settled };
     },
 
-    executed: (entry, snapshot, outputs, ok) => {
+    recordExecution: (entry, snapshot, outputs, ok) => {
       const transaction = mint();
       const settled = submit({
         op: "execute",
         transaction,
         id: entry,
         snapshot,
-        outputs: plainly(outputs),
+        outputs: makeStorable(outputs),
         ok,
       } as Submitted);
       return { transaction, settled };
@@ -172,17 +172,17 @@ export const recording = (
      * past.
      */
     unsettled: (transactions) => {
-      const settled = currentVersions();
-      for (const transaction of recorded) settled.add(transaction);
+      const settledTransactions = currentVersions();
+      for (const transaction of recordedTransactions) settledTransactions.add(transaction);
       return [...transactions].filter(
-        (transaction) => !settled.has(transaction),
+        (transaction) => !settledTransactions.has(transaction),
       );
     },
   };
 
   function currentVersions(): Set<Transaction> {
     const confirmedTransactions = new Set<Transaction>();
-    for (const entry of confirmed().values()) {
+    for (const entry of confirmedView().values()) {
       confirmedTransactions.add(entry.name_version);
       confirmedTransactions.add(entry.parent_version);
       confirmedTransactions.add(entry.deleted_version);
@@ -222,19 +222,19 @@ declare namespace connect.snapshot {
   export type BehindAWrite = Expect<
     Invoke<typeof snapshotBehindAWrite, ["accepted"]>,
     "=",
-    { beforeTheAnswer: ["write"]; after: ["write", "snapshot"]; named: "the write"; rejected: false }
+    { beforeTheAnswer: ["write"]; after: ["write", "snapshot"]; namedVersion: "the write"; rejected: false }
   >;
   export type BehindARefusedWrite = Expect<
     Invoke<typeof snapshotBehindAWrite, ["refused"]>,
     "=",
-    { beforeTheAnswer: ["write"]; after: ["write", "snapshot"]; named: "the write"; rejected: false }
+    { beforeTheAnswer: ["write"]; after: ["write", "snapshot"]; namedVersion: "the write"; rejected: false }
   >;
 
   /** What the caller just sent -- here a draft -- is named, and waited for. */
-  export type Stored = Expect<
+  export type StoredDraft = Expect<
     Invoke<typeof snapshotOfStored, []>,
     "=",
-    { beforeTheAnswer: ["write"]; named: "the draft" }
+    { beforeTheAnswer: ["write"]; namedVersion: "the draft" }
   >;
 
   /** Nothing of this client's own unanswered: it goes into the outbox at once. */
@@ -245,7 +245,7 @@ declare namespace connect.snapshot {
   >;
 
   /** The fallback: what the server has confirmed, sent without waiting. */
-  export type ConfirmedOnly = Expect<
+  export type Fallback = Expect<
     Invoke<typeof snapshotConfirmedOnly, []>,
     "=",
     { op: "snapshot"; content: "V-1"; entries: ["MAIN"] }
@@ -259,6 +259,6 @@ declare namespace connect.snapshot {
   export type GivesUpWaiting = Expect<
     Invoke<typeof snapshotGivesUpWaiting, []>,
     "=",
-    { waited: true; op: "snapshot"; content: "V-1"; entries: ["MAIN"] }
+    { hasWaited: true; op: "snapshot"; content: "V-1"; entries: ["MAIN"] }
   >;
 }

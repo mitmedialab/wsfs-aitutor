@@ -17,18 +17,18 @@ export type { Recovery } from "./workspace";
  */
 export { anythingUnsaved } from "./unsaved";
 export type {
-  Changed,
-  Creating,
+  ChangeListener,
+  Creation,
   Options,
   Submission,
   Workspace,
 } from "./workspace";
 
 /** What a `watch` listener is handed: one entry, one thing about it, and who. */
-export type { Change, Watching } from "./changes";
+export type { Change, Watcher } from "./changes";
 
-/** What a `watched` listener is handed: where one of the files the app acts on stands. */
-export type { Watched } from "./contract";
+/** What a `followWatchedFiles` listener is handed: where one of the files the app acts on stands. */
+export type { WatchedState } from "./contract";
 
 /** The tutor's half of the wire, for a panel that draws a conversation. */
 export type {
@@ -44,7 +44,7 @@ export type {
 } from "./contract";
 
 export { http } from "./transport";
-export type { Authorized, Transport } from "./transport";
+export type { Authorizer, Transport } from "./transport";
 
 export { mint, session } from "./identity";
 export {
@@ -80,7 +80,7 @@ export {
  */
 export { CROWDED, crowded, headroom } from "./reclaim";
 export type { Headroom, Reclamation } from "./reclaim";
-export type { Persistence as Keeping } from "./indexed";
+export type { Persistence } from "./indexed";
 export { nothing, nowhere, remembering } from "./kept";
 export type { Faltering, Kept, Restored } from "./kept";
 export type { Unreadable } from "./outbox";
@@ -95,7 +95,7 @@ export { deltaBetween, applyDelta, invertDelta, editsFor } from "./delta";
 export type { Delta, Operation, Edit } from "./delta";
 export type { Digest, Store } from "./bytes";
 
-export type { Payload as Held } from "./content";
+export type { Payload } from "./content";
 export type { Path, Index } from "./paths";
 export type { View } from "./effective";
 

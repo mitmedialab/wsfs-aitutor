@@ -472,7 +472,7 @@ export class SharedTextFile {
    * document is on its way and writing around one is refused. So it goes
    * the way the document itself would have sent it: this panel is, at this
    * instant, the only thing holding the file's text, which is exactly what
-   * `shares` is for.
+   * `writeShared` is for.
    *
    * Not awaited, because a closing panel has nothing to wait with. It does
    * not need to: the transaction is in the durable outbox before this
@@ -483,7 +483,7 @@ export class SharedTextFile {
     if (this.shared !== undefined) return void this.store();
     const editorText = this.editor?.getModel()?.getValue();
     if (editorText === undefined || editorText === this.initialContent) return;
-    void this.workspace.shares(this.id, editorText).settled.catch(() => undefined);
+    void this.workspace.writeShared(this.id, editorText).settled.catch(() => undefined);
     /**
      * No longer holding anything nobody else has. The transaction is in the
      * outbox, which is a better place than this model -- and saying so

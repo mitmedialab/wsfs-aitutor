@@ -2,7 +2,7 @@
  * What `thinking.svelte.ts`'s tests call. Imported by it as a type only.
  * `null` stands for no level, where the class says `undefined`.
  */
-import type { Thinking as Level } from "../wsfs/contract";
+import type { ThinkingLevel as Level } from "../wsfs/contract";
 import { Thinking } from "./thinking.svelte";
 
 /** Told what a model offers, by name: what it then offers and has chosen. */

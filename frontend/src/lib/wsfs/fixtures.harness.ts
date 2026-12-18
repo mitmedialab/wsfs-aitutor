@@ -28,20 +28,20 @@ export const folder = (id: string, name: string, more: Partial<Metadata> = {}) =
   entry(id, name, { type: "folder", content_version: null, ...more });
 
 /** A queued item holding `request` as it was asked for. */
-export const queued = (request: Partial<Submitted> & { op: string; transaction: string }): Entry =>
+export const enqueue = (request: Partial<Submitted> & { op: string; transaction: string }): Entry =>
   ({ session: "S", at: "2026-01-01T00:00:00.000Z", request }) as unknown as Entry;
 
 export const rename = (id: string, name: string, transaction: string) =>
-  queued({ op: "rename", id, name, transaction, name_version: "V-1" } as never);
+  enqueue({ op: "rename", id, name, transaction, name_version: "V-1" } as never);
 
 export const move = (id: string, name: string, parent: string | null, transaction: string) =>
-  queued({ op: "move", id, name, parent, transaction } as never);
+  enqueue({ op: "move", id, name, parent, transaction } as never);
 
 export const remove = (id: string, transaction: string) =>
-  queued({ op: "delete", id, transaction } as never);
+  enqueue({ op: "delete", id, transaction } as never);
 
 export const write = (id: string, transaction: string, text = "typed") =>
-  queued({
+  enqueue({
     op: "write",
     id,
     transaction,
@@ -56,7 +56,7 @@ export const create = (
   transaction: string,
   content: string | null = "",
 ) =>
-  queued({
+  enqueue({
     op: "create",
     id,
     name,

@@ -22,7 +22,7 @@ import type { Entry } from "./outbox";
  * one kind a user can still lose, which makes calling it something it is not
  * the worst available answer.
  */
-export type Told = Omit<Version_, "standing" | "size"> & {
+export type HistoryVersion = Omit<Version_, "standing" | "size"> & {
   standing: Standing | "queued";
   /**
    * Null for queued work. The outbox holds its payload by digest and the
@@ -39,7 +39,7 @@ export type Told = Omit<Version_, "standing" | "size"> & {
  * time here would sort unsent work among work that landed. `minted` is real
  * -- it is when the user acted, which is the only clock an outbox has.
  */
-const fromOutbox = (entry: Entry): Told | undefined => {
+const fromOutbox = (entry: Entry): HistoryVersion | undefined => {
   const request = entry.request as Submitted;
   if (!isWrite(request)) return undefined;
   return {
@@ -64,19 +64,19 @@ const fromOutbox = (entry: Entry): Told | undefined => {
  * moment between an answer and the event that carries it the same write is
  * in both places.
  */
-export const merged = (
+export const mergeHistory = (
   outboxEntries: Entry[],
   entry: Id,
   versions: Version_[],
-): Told[] => {
+): HistoryVersion[] => {
   const answeredTransactions = new Set<Transaction>(versions.map((one) => one.transaction));
   const mine = outboxEntries
     .filter((item) => (item.request as Submitted).id === entry)
     .map(fromOutbox)
-    .filter((one): one is Told => one !== undefined)
+    .filter((one): one is HistoryVersion => one !== undefined)
     .filter((one) => !answeredTransactions.has(one.transaction))
     .reverse();
-  return [...mine, ...versions.map((one): Told => ({ ...one, size: one.size ?? null }))];
+  return [...mine, ...versions.map((one): HistoryVersion => ({ ...one, size: one.size ?? null }))];
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────
@@ -84,9 +84,9 @@ export const merged = (
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { told } from "./history.harness";
+import type { mergeOneFile } from "./history.harness";
 
-declare namespace merged {
+declare namespace mergeHistory {
   /**
    * Queued work first, newest first, as FOUR standings: queued writes are
    * "queued", with no size and no acceptance -- nobody has accepted them, and
@@ -94,7 +94,7 @@ declare namespace merged {
    * real minted time, read from their v7 id. Then the server's, as it said.
    */
   export type QueuedFirst = Expect<
-    Invoke<typeof told, []>,
+    Invoke<typeof mergeOneFile, []>,
     "=",
     [
       { transaction: "01a01976-a101-7000-8000-000000000002"; standing: "queued"; size: null; minted: "2026-08-19T10:00:00.001Z"; accepted: null },
@@ -108,8 +108,8 @@ declare namespace merged {
    * For the moment between an answer and the event that carries it, the same
    * write is in both places -- and shown once, as the server's.
    */
-  export type AnsweredOnce = Expect<
-    Invoke<typeof told, [alsoAnswered: true]>,
+  export type WriteInBothPlaces = Expect<
+    Invoke<typeof mergeOneFile, [alsoAnswered: true]>,
     "matches",
     [{ standing: "queued" }, { transaction: "01a01976-a100-7000-8000-000000000001"; standing: "applied" }, { transaction: "S-2" }, { transaction: "S-1" }]
   >;

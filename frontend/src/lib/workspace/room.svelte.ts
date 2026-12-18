@@ -137,7 +137,7 @@ export class Room {
    *
    * A room that cannot reach the others holds text they have not been given.
    * Storing it makes the server tell them about a write whose content is still
-   * in flight, and nothing good follows from that -- see `rooms.speaking`.
+   * in flight, and nothing good follows from that -- see `rooms.isSpeaking`.
    */
   get speaks(): boolean {
     return this.#withheld === undefined;
@@ -170,7 +170,7 @@ export class Room {
          */
         sayable: false,
       };
-    if (rooms.speaking({ attached: this.attached, behind: this.#missed }))
+    if (rooms.isSpeaking({ attached: this.attached, behind: this.#missed }))
       return undefined;
     return {
       message: this.attached ? "catching up" : "not reaching anybody",

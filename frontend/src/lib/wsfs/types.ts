@@ -1,7 +1,7 @@
 /**
  * What a workspace is to whoever holds one: what `connect` takes
  * (`Options`), the `Workspace` it hands back, and what its calls answer --
- * `Submission`, `Creating`, `Recovery` and the rest. Types only; `connect` is
+ * `Submission`, `Creation`, `Recovery` and the rest. Types only; `connect` is
  * in `workspace.ts`, which re-exports all of these as it always did.
  */
 import type { Store } from "./bytes";
@@ -18,10 +18,10 @@ import type {
   Transaction,
   Transcript,
   Version,
-  Watched,
+  WatchedState,
 } from "./contract";
 import type * as effective from "./effective";
-import type { Told } from "./history";
+import type { HistoryVersion } from "./history";
 import type { Kept, Restored } from "./kept";
 import type * as loop from "./loop";
 import type * as outbox from "./outbox";
@@ -59,14 +59,14 @@ export type Options = {
    * No CRDT is named here. A consumer holding documents is the only party
    * that knows which entries have one.
    */
-  shared?: (entry: Id) => boolean;
+  isShared?: (entry: Id) => boolean;
   /**
    * Where the queue is written down, and what it held when this client last
    * ran. Say nothing and the outbox lives and dies with the page, which loses
    * work and is the default only because a consumer must choose its storage.
    */
-  kept?: Kept;
-  restored?: Restored;
+  outboxStore?: Kept;
+  restoredOutbox?: Restored;
   /**
    * Queued work that can never be sent, because the bytes it named are gone.
    *
@@ -74,24 +74,24 @@ export type Options = {
    * undo, and a user who is told can retype a paragraph. One that is not told
    * finds out much later, from a file that is missing something.
    */
-  lost?: (entries: outbox.Unreadable[]) => void;
+  onLoss?: (entries: outbox.Unreadable[]) => void;
   /**
    * How long a snapshot waits for the writes it names to be answered before
    * naming what the server has confirmed instead. See `snapshot`.
    */
-  snapshotWaits?: number;
+  snapshotWaitMs?: number;
 };
 
 /**
  * What a snapshot names for each entry, beyond what the server has confirmed.
  */
-export type Showing = {
+export type SnapshotBasis = {
   /**
    * Per entry, a write the caller has just sent for it -- applied, kept as a
    * draft, or refused, the server can rebuild any of them. For text that left
    * the editor this instant, which may not have reached the outbox yet.
    */
-  stored?: ReadonlyMap<Id, Transaction>;
+  storedTransactions?: ReadonlyMap<Id, Transaction>;
   /**
    * Name exactly what the server has confirmed, and wait for nothing: what a
    * snapshot was before it named this client's own writes. The fallback for a
@@ -104,7 +104,7 @@ export type Showing = {
  * A listener is handed what changed. Consumers that only need to know THAT
  * something did can keep ignoring the argument.
  */
-export type Changed = changes.Watching;
+export type ChangeListener = changes.Watcher;
 
 /**
  * A submitted transaction: its id, available before anything is announced,
@@ -125,7 +125,7 @@ export type Submission = {
 };
 
 /** A create also names the entry it is bringing into existence. */
-export type Creating = Submission & { entry: Id };
+export type Creation = Submission & { entry: Id };
 
 /**
  * Whether the entry's room already holds the text being written.
@@ -134,7 +134,7 @@ export type Creating = Submission & { entry: Id };
  * with the write, so nothing settling in between carries the text back in.
  * A panel storing text the room has not got yet leaves it false.
  */
-export type Sharing = { inRoom?: boolean };
+export type SharedWriteOptions = { inRoom?: boolean };
 
 /**
  * One workspace, open: its tree, its files, and every way to change them.
@@ -170,7 +170,7 @@ export type Workspace = {
    * Be told when the view changes. Called with what changed, once per
    * recomputation that changed something visible. Returns the unsubscribe.
    */
-  watch: (listener: Changed) => () => void;
+  watch: (listener: ChangeListener) => () => void;
   /**
    * Be told where the workspace's watched files stand -- the files the app
    * acts on, such as a course's `settings.json` (`backend/wsfs/watch.py`) --
@@ -179,7 +179,7 @@ export type Workspace = {
    * opens and again whenever the server checks one, so a listener needs
    * nothing else to stay current. Without `schema`. Returns the unsubscribe.
    */
-  watched: (listener: (state: Watched) => void) => () => void;
+  followWatchedFiles: (listener: (state: WatchedState) => void) => () => void;
 
   /**
    * What the file at `path` holds now, from the cache or the server.
@@ -193,7 +193,7 @@ export type Workspace = {
    * waiting. Undefined when it would have to fetch. Throws if nothing is at
    * `path`.
    */
-  holding: (path: paths.Path) => Payload | undefined;
+  readCached: (path: paths.Path) => Payload | undefined;
   /**
    * What one file held at one version.
    *
@@ -218,8 +218,8 @@ export type Workspace = {
    */
   history: (
     entry: Id,
-    asking?: { before?: string; limit?: number },
-  ) => Promise<{ versions: Told[]; more: boolean; told: boolean }>;
+    page?: { before?: string; limit?: number },
+  ) => Promise<{ versions: HistoryVersion[]; more: boolean; hasServerAnswered: boolean }>;
   /**
    * Put back what this file said at that version.
    *
@@ -256,8 +256,8 @@ export type Workspace = {
     settle: (entry: Id) => Promise<Version | null>;
     /** Have the server fill the room in the background. See `Transport.warmRoom`. */
     warm: (entry: Id) => Promise<void>;
-    /** This room's member just wrote the file at `version`. See `Transport.roomStored`. */
-    stored: (entry: Id, version: Version) => Promise<void>;
+    /** This room's member just wrote the file at `version`. See `Transport.reportRoomStore`. */
+    reportStore: (entry: Id, version: Version) => Promise<void>;
     /** Put this client's own update into the room through the server. See `Transport.handOver`. */
     handOver: (entry: Id, update: Uint8Array) => Promise<void>;
   };
@@ -317,7 +317,7 @@ export type Workspace = {
    * WHAT IS ON SCREEN, NOT WHAT IS CONFIRMED. A snapshot says which code a run
    * executed, or which code the tutor is shown for a question, and both are
    * the text in front of the user. Each entry's content is therefore named as
-   * the newest write this client has made for it -- `stored`, else the newest
+   * the newest write this client has made for it -- `storedTransactions`, else the newest
    * one still in the outbox -- and only failing those as the confirmed
    * version. Naming the confirmed version linked runs to the code before the
    * last few seconds of typing, and showed the tutor code the student had
@@ -328,19 +328,19 @@ export type Workspace = {
    * because writes to a file go out one at a time on their own and a snapshot
    * overtaking one would name a version that does not exist yet. A refused
    * write or a draft is still named: the server keeps both and rebuilds both.
-   * The wait is bounded (`Options.snapshotWaits`); a write still unanswered by
+   * The wait is bounded (`Options.snapshotWaitMs`); a write still unanswered by
    * then is named as the confirmed version, and an entry the server has not
    * heard of at all is left out -- a snapshot that goes late and approximate
    * is worth more than one that never goes.
    */
-  snapshot: (entries: Id[], showing?: Showing) => Submission;
+  snapshot: (entries: Id[], basis?: SnapshotBasis) => Submission;
   /**
    * Record what running a file produced, against a snapshot.
    *
    * Output is only evidence if you can say what it was evidence ABOUT, which
    * is what the snapshot is for.
    */
-  executed: (
+  recordExecution: (
     entry: Id,
     snapshot: Transaction,
     outputs: unknown[],
@@ -352,8 +352,8 @@ export type Workspace = {
    *
    * A path nobody holds is a create (see `create`), under the parent the path
    * names. Throws, without queueing anything, if a shared document speaks
-   * for the file (`Options.shared`): text reaches that file through its
-   * document, or through `shares`.
+   * for the file (`Options.isShared`): text reaches that file through its
+   * document, or through `writeShared`.
    */
   write: (
     path: paths.Path,
@@ -383,11 +383,11 @@ export type Workspace = {
    * one leaves open, and it takes an ENTRY because the document holds an id
    * and the file may have been renamed under it since.
    */
-  shares: (
+  writeShared: (
     entry: Id,
     content: string | Uint8Array,
     mime?: string,
-    options?: Sharing,
+    options?: SharedWriteOptions,
   ) => Submission;
   /**
    * THE LAST ATTEMPT, made as the page goes away.
@@ -425,7 +425,7 @@ export type Workspace = {
    * about what the server currently holds. Answers what it did, so a caller
    * can say so.
    */
-  recovered: () => Promise<Recovery>;
+  recover: () => Promise<Recovery>;
 
   /**
    * These drafts' work has since reached everybody else.
@@ -434,7 +434,7 @@ export type Workspace = {
    * is a machine that never came back, and a note kept only on that machine
    * goes with it.
    */
-  cleared: (transactions: Transaction[]) => Promise<void>;
+  clearDrafts: (transactions: Transaction[]) => Promise<void>;
   /**
    * Make a new file at `path`, under the folder the path names. It shows at
    * once, with a freshly minted id in `entry`; a write to it on the very next
@@ -445,9 +445,9 @@ export type Workspace = {
     path: paths.Path,
     content: string | Uint8Array,
     mime?: string,
-  ) => Creating;
+  ) => Creation;
   /** Make a new, empty folder at `path`. Shows at once, like `create`. */
-  folder: (path: paths.Path) => Creating;
+  folder: (path: paths.Path) => Creation;
   /**
    * Rename and/or reparent the entry at `from` so it is at `to`. Refused by
    * the server if somebody else moved it first. Throws if nothing is at
@@ -488,16 +488,16 @@ export type Workspace = {
 };
 
 /**
- * What became of the notes a previous session left. See `Workspace.recovered`.
+ * What became of the notes a previous session left. See `Workspace.recover`.
  *
- * `replayed` is text that has been put back into the outbox and will arrive;
- * `landed` was already on the server, so the note was only ever a spare copy;
- * `contested` is the one worth telling somebody about -- the entry moved on
+ * `replayedEntries` is text that has been put back into the outbox and will arrive;
+ * `landedEntries` was already on the server, so the note was only ever a spare copy;
+ * `contestedNotes` is the one worth telling somebody about -- the entry moved on
  * without this text, so putting it back would take somebody else's work away,
  * and it has been left where it is instead.
  */
 export type Recovery = {
-  replayed: Id[];
-  landed: Id[];
-  contested: { entry: Id; text: string }[];
+  replayedEntries: Id[];
+  landedEntries: Id[];
+  contestedNotes: { entry: Id; text: string }[];
 };

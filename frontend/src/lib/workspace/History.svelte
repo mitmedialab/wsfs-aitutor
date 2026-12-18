@@ -27,7 +27,7 @@
   import Clock from "@lucide/svelte/icons/clock";
   import Eye from "@lucide/svelte/icons/eye";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
-  import type { Told } from "../wsfs/history";
+  import type { HistoryVersion } from "../wsfs/history";
   import type { Workspace } from "../wsfs";
   import type { Id } from "../wsfs/contract";
   import { Badge } from "../components/ui/badge";
@@ -60,7 +60,7 @@
 
   const PAGE = 10;
 
-  let versions = $state<Told[]>([]);
+  let versions = $state<HistoryVersion[]>([]);
   let more = $state(false);
   /** Whether the server answered. False means this list is the outbox alone. */
   let told = $state(true);
@@ -79,7 +79,7 @@
   let versionText = $state<string | undefined>(undefined);
   let reading_version = $state(false);
 
-  const look = async (version: Told) => {
+  const look = async (version: HistoryVersion) => {
     if (showing === version.transaction) {
       /** Clicking the open one closes it: the list is the thing being used. */
       showing = undefined;
@@ -120,7 +120,7 @@
       const page = await workspace.history(entry, { before, limit: PAGE });
       versions = again ? [...versions, ...page.versions] : page.versions;
       more = page.more;
-      told = page.told;
+      told = page.hasServerAnswered;
     } catch (reason) {
       failure = reason instanceof Error ? reason.message : String(reason);
     } finally {
@@ -142,7 +142,7 @@
     untrack(() => void read(false));
   });
 
-  const restore = async (version: Told) => {
+  const restore = async (version: HistoryVersion) => {
     restoring = version.transaction;
     failure = undefined;
     try {
@@ -168,7 +168,7 @@
    * apart, and the one a person recognizes is the moment they typed it. Falls
    * back to the server's only when the client said nothing.
    */
-  const when = (one: Told) => {
+  const when = (one: HistoryVersion) => {
     const reading = localized(one.at);
     if (reading !== undefined) return reading.local.toUTCString().slice(0, 22);
     return one.at.accepted === null
@@ -176,14 +176,14 @@
       : new Date(one.at.accepted).toUTCString().slice(0, 22);
   };
 
-  const standingLabels: Record<Told["standing"], string> = {
+  const standingLabels: Record<HistoryVersion["standing"], string> = {
     queued: "not sent yet",
     applied: "saved",
     draft: "kept here",
     refused: "not accepted",
   };
 
-  const tone = (standing: Told["standing"]) =>
+  const tone = (standing: HistoryVersion["standing"]) =>
     standing === "applied"
       ? "secondary"
       : standing === "refused"

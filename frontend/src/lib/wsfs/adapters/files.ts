@@ -30,12 +30,12 @@ export type FileProvider = {
 };
 
 const changesBetween = (before: Set<Path>, after: Set<Path>): Change[] => [
-  ...[...after].filter((path) => !before.has(path)).map(added),
-  ...[...before].filter((path) => !after.has(path)).map(removed),
+  ...[...after].filter((path) => !before.has(path)).map(createAddition),
+  ...[...before].filter((path) => !after.has(path)).map(createRemoval),
 ];
 
-const added = (path: Path): Change => ({ path, kind: "added" });
-const removed = (path: Path): Change => ({ path, kind: "removed" });
+const createAddition = (path: Path): Change => ({ path, kind: "added" });
+const createRemoval = (path: Path): Change => ({ path, kind: "removed" });
 
 /**
  * Files only. A folder is implied by what lives in it, and an editor's
@@ -91,7 +91,7 @@ export const provider = (
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
 import type { Expect, Invoke } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { providing } from "./adapters.harness";
+import type { driveProvider } from "./adapters.harness";
 
 declare namespace provider {
   /**
@@ -102,16 +102,16 @@ declare namespace provider {
    * into.
    */
   export type Provides = Expect<
-    Invoke<typeof providing, []>,
+    Invoke<typeof driveProvider, []>,
     "=",
     {
       paths: ["lib/made.py", "main.py"];
       read: "server's MAIN";
       /** the workspace refuses first, so the provider's own "No such file" is not what is said */
       missing: "No such entry: nope.py";
-      sent: ["write", "create"];
-      announced: ["added lib/made.py"];
-      door: { read: "typed, unsaved é"; taken: ["main.py"]; sentThroughIt: 0 };
+      requestOps: ["write", "create"];
+      announcements: ["added lib/made.py"];
+      door: { read: "typed, unsaved é"; takenPaths: ["main.py"]; requestsThroughIt: 0 };
     }
   >;
 }

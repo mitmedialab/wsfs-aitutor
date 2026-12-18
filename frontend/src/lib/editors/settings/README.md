@@ -77,7 +77,7 @@ now.").
 
 **Told, not asked** (`watched.svelte.ts`). The list is fetched once, for the
 schemas. After that the workspace says the rest: its event stream tells each
-check the server makes (an `event: watched`, `Workspace.watched`), and says
+check the server makes (an `event: watched`, `Workspace.followWatchedFiles`), and says
 where every file stands each time it opens, so a page that connects after a
 change still has it. Of two states of one file, the one the server checked
 later (`checked`) stands, whichever arrived last. `current` is the version

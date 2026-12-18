@@ -3,7 +3,7 @@
  * session does with it: the one unacknowledged write made as the page goes
  * (`Workspace.rescue`), beside a note left on this machine (`stash.ts`), and
  * the notes acted on once the next session has its first snapshot
- * (`Workspace.recovered`).
+ * (`Workspace.recover`).
  *
  * `connect` (`workspace.ts`) lends these its state as `Wiring` and hands
  * them out on the `Workspace` it returns.
@@ -25,14 +25,14 @@ export type Wiring = {
   content: Content;
   /** What this client shows at the moment of asking: confirmed, with queued work laid over. */
   view: () => effective.View;
-  /** An ordinary write, through the pump: `written` in `mutations.ts`. */
-  written: Mutations["written"];
+  /** An ordinary write, through the pump: `writeEntry` in `mutations.ts`. */
+  written: Mutations["writeEntry"];
 };
 
 /** The last attempt as a page goes, and the notes it leaves acted on. */
 export const rescueAndRecovery = (
   wiring: Wiring,
-): Pick<Workspace, "rescue" | "recovered"> => {
+): Pick<Workspace, "rescue" | "recover"> => {
   const { workspace, transport, content, view, written } = wiring;
 
   return {
@@ -69,8 +69,8 @@ export const rescueAndRecovery = (
         .catch(() => undefined);
     },
 
-    recovered: async () => {
-      const answer: Recovery = { replayed: [], landed: [], contested: [] };
+    recover: async () => {
+      const answer: Recovery = { replayedEntries: [], landedEntries: [], contestedNotes: [] };
       for (const note of stashed(workspace)) {
         const metadata = view().get(note.entry);
 
@@ -94,7 +94,7 @@ export const rescueAndRecovery = (
         if (metadata.content_version === note.basis) {
           void written(metadata, note.text, TEXT).settled.catch(() => undefined);
           forget(workspace, note.entry);
-          answer.replayed.push(note.entry);
+          answer.replayedEntries.push(note.entry);
           continue;
         }
 
@@ -109,7 +109,7 @@ export const rescueAndRecovery = (
           const now = await content.read(metadata);
           if (now?.kind === "text" && now.text === note.text) {
             forget(workspace, note.entry);
-            answer.landed.push(note.entry);
+            answer.landedEntries.push(note.entry);
             continue;
           }
         } catch {
@@ -121,7 +121,7 @@ export const rescueAndRecovery = (
          * writing the note over it would be this session taking away work it
          * never saw. The note stays where it is so it can be offered.
          */
-        answer.contested.push({ entry: note.entry, text: note.text });
+        answer.contestedNotes.push({ entry: note.entry, text: note.text });
       }
       return answer;
     },
@@ -135,10 +135,10 @@ export const rescueAndRecovery = (
 // Each goes through a whole client, from `connect`: see `workspace.harness.ts`.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
-  recovering,
-  rescuing,
-  rescuingNothing,
-  rescuingOffline,
+  recoverNotes,
+  rescueAsThePageGoes,
+  rescueNothing,
+  rescueOffline,
 } from "./workspace.harness";
 
 declare namespace connect.rescue {
@@ -150,7 +150,7 @@ declare namespace connect.rescue {
    * as a keepalive write against the token the file was showing.
    */
   export type NoteFirst = Expect<
-    Invoke<typeof rescuing, []>,
+    Invoke<typeof rescueAsThePageGoes, []>,
     "=",
     {
       notesWhenAsked: 1;
@@ -166,20 +166,20 @@ declare namespace connect.rescue {
    * content token and an unknown entry has no token at all, and there is no
    * time here to find out what it should have been.
    */
-  export type NothingToFollow = Expect<Invoke<typeof rescuingNothing, []>, "=", { sent: 0; notes: 0 }>;
+  export type NothingToFollow = Expect<Invoke<typeof rescueNothing, []>, "=", { requests: 0; notes: 0 }>;
 
   /**
    * With no network the request fails, and it fails quietly -- a page going
    * away has nobody to tell -- and the note is what the next session finds.
    */
   export type Offline = Expect<
-    Invoke<typeof rescuingOffline, []>,
+    Invoke<typeof rescueOffline, []>,
     "=",
-    { threw: false; notes: ["typed on a train"] }
+    { hasThrown: false; notes: ["typed on a train"] }
   >;
 }
 
-declare namespace connect.recovered {
+declare namespace connect.recover {
   /**
    * Every kind of note, and what the next session does with it.
    *
@@ -193,13 +193,13 @@ declare namespace connect.recovered {
    * (even one nobody has written over), are dropped.
    */
   export type EveryKind = Expect<
-    Invoke<typeof recovering, []>,
+    Invoke<typeof recoverNotes, []>,
     "=",
     {
-      replayed: ["MAIN"];
-      landed: ["SAME"];
-      contested: [{ entry: "THEIRS"; text: "mine" }, { entry: "BROKEN"; text: "unreadable" }];
-      sent: [{ id: "MAIN"; against: "V-1"; text: "typed last"; draft: false }];
+      replayedEntries: ["MAIN"];
+      landedEntries: ["SAME"];
+      contestedNotes: [{ entry: "THEIRS"; text: "mine" }, { entry: "BROKEN"; text: "unreadable" }];
+      requests: [{ id: "MAIN"; against: "V-1"; text: "typed last"; draft: false }];
       notesLeft: ["THEIRS", "BROKEN"];
     }
   >;

@@ -64,9 +64,9 @@ export class Rooms {
   #tell(change: Change) {
     const room = this.byEntry.get(change.entry);
     if (room === undefined) return;
-    if (change.kind === "appeared") return void room.catchUp();
-    if (change.kind === "removed") return void room.standDown(change.by, null);
-    if (change.kind === "written") room.heard(change.by);
+    if (change.kind === "appearance") return void room.catchUp();
+    if (change.kind === "removal") return void room.standDown(change.by, null);
+    if (change.kind === "write") room.heard(change.by);
   }
 
   /** The version the workspace believes this entry's content is at. */

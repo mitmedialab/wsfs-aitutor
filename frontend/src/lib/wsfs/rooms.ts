@@ -45,7 +45,7 @@ export type Reach = {
  * document, is kept as a draft, and is stored properly when the room comes
  * back.
  */
-export const speaking = ({ attached, behind }: Reach) => attached && !behind;
+export const isSpeaking = ({ attached, behind }: Reach) => attached && !behind;
 
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`, and
@@ -53,14 +53,14 @@ export const speaking = ({ attached, behind }: Reach) => attached && !behind;
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
 import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 
-declare namespace speaking {
+declare namespace isSpeaking {
   /**
    * Only a room that is reaching the others AND has caught up may write the
    * file. A lapsed room is not wrong, only unshared -- storing it would
    * publish one member's private state and have it said twice.
    */
   export type Cases = Table<
-    typeof speaking,
+    typeof isSpeaking,
     [
       [args: [reach: { attached: true; behind: false }], expected: true],
       [args: [reach: { attached: true; behind: true }], expected: false],

@@ -28,7 +28,7 @@
  * now. Within a sitting it stays put, which is the part somebody notices.
  */
 
-import { THINKING, type Thinking as Level } from "../wsfs/contract";
+import { THINKING_LEVELS, type ThinkingLevel as Level } from "../wsfs/contract";
 
 /**
  * The thinking levels one model offers, and the one chosen for the next
@@ -53,7 +53,7 @@ export class Thinking {
   /**
    * What this model offers, as the server named them.
    *
-   * FILTERED THROUGH `THINKING` RATHER THAN TAKEN AS GIVEN, which does two
+   * FILTERED THROUGH `THINKING_LEVELS` RATHER THAN TAKEN AS GIVEN, which does two
    * jobs at once: it puts them in the order a slider has to draw them in
    * whatever order they arrived, and it drops a word this client does not
    * know -- a level added on a server that has been deployed ahead of this
@@ -64,7 +64,7 @@ export class Thinking {
    * least one offered. See the tests under `Thinking` below.
    */
   told(names: readonly string[]) {
-    const levels = THINKING.filter((one) => names.includes(one));
+    const levels = THINKING_LEVELS.filter((one) => names.includes(one));
     this.levels = levels;
     // Somebody who chose `high` is not dropped to the default because the
     // list was set again with `high` still in it.
@@ -99,7 +99,7 @@ import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta
 import type { offered, retold, slid } from "./thinking.harness";
 
 declare namespace Thinking {
-  /** what is offered is in THINKING's order, without words this client does not know, and the least is chosen */
+  /** what is offered is in THINKING_LEVELS's order, without words this client does not know, and the least is chosen */
   export type Offered = Table<
     typeof offered,
     [

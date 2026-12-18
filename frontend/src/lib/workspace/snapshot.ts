@@ -218,7 +218,7 @@ export const submitSnapshot = (
 ): { snapshot: Snapshot; files: Id[]; submission: Submission } => {
   const snapshot = takeSnapshot({ resolveDirty: true });
   const files = snapshot.entries.map((one) => one.entry);
-  const submission = workspace.snapshot(files, { stored: collectStoredWrites(snapshot) });
+  const submission = workspace.snapshot(files, { storedTransactions: collectStoredWrites(snapshot) });
   return { snapshot, files, submission };
 };
 

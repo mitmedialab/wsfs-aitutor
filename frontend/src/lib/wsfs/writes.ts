@@ -29,7 +29,7 @@
 import { digestOf, type Digest, type Store } from "./bytes";
 import type { Payload } from "./content";
 import {
-  kept,
+  isKept,
   UNSOUND,
   type Body,
   type Id,
@@ -502,7 +502,7 @@ export const pump = (wiring: Wiring): Pump => {
         resolvers.delete(transaction);
         rejecters.delete(transaction);
 
-        if (kept(answer)) {
+        if (isKept(answer)) {
           /**
            * Kept, not applied. It leaves the queue like a refusal -- no event
            * will follow it either -- but it is not a failure and the writes

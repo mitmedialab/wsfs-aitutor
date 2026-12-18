@@ -1,19 +1,19 @@
 /**
- * Every way to change a workspace's files -- `write`, `keep`, `shares`,
+ * Every way to change a workspace's files -- `write`, `keep`, `writeShared`,
  * `restore`, `create`, `folder`, `move` and `remove` -- each minted, queued
  * in the outbox and sent (`submit`). A write to a file's content goes through
  * the pump instead (`flight`, see `writes.ts`), behind any write of this
  * client's own still in front of it.
  *
  * `connect` (`workspace.ts`) lends these its state as `Wiring`, hands the
- * operations out on the `Workspace` it returns, and uses `submit`, `written`
+ * operations out on the `Workspace` it returns, and uses `submit`, `writeEntry`
  * and `flight` itself.
  */
 import { digestOf, type Store } from "./bytes";
-import type { Confirmed } from "./confirmed";
+import type { ConfirmedView } from "./confirmed";
 import type { Content } from "./content";
 import {
-  settledHere,
+  isSettledHere,
   UNSOUND,
   type Body,
   type Id,
@@ -28,7 +28,7 @@ import { offset } from "./minted";
 import type * as outbox from "./outbox";
 import * as paths from "./paths";
 import type { Transport } from "./transport";
-import type { Creating, Options, Submission, Workspace } from "./types";
+import type { Creation, Options, Submission, Workspace } from "./types";
 import type { Answers } from "./waiting";
 import * as writes from "./writes";
 import { heldAs } from "./writes";
@@ -43,13 +43,13 @@ const isText = (content: string | Uint8Array): content is string =>
 export type Wiring = {
   workspace: Id;
   transport: Transport;
-  /** What `connect` was given: `shared` is asked before every write by path, and `lost` handed to the pump. */
+  /** What `connect` was given: `isShared` is asked before every write by path, and `onLoss` handed to the pump. */
   options: Options;
   queue: outbox.Queue;
   bytes: Store;
   content: Content;
   /** What the server has confirmed, as it stands at the moment of asking. */
-  confirmed: () => Confirmed;
+  confirmedView: () => ConfirmedView;
   /** What this client shows at the moment of asking: confirmed, with queued work laid over. */
   view: () => effective.View;
   /** Paths over `view`, as they stand at the moment of asking. */
@@ -57,8 +57,8 @@ export type Wiring = {
   /** The entry at `path`. Throws if nothing is there. */
   entryAt: (path: paths.Path) => Metadata;
   /** The view worked out again, and what changed announced: `connect`'s one door. */
-  recomputed: () => void;
-  answered: Answers["answered"];
+  recompute: () => void;
+  recordAnswer: Answers["answered"];
   /** Go back through Initialize now: the sync loop's `nudge`. */
   nudge: () => void;
 };
@@ -66,7 +66,7 @@ export type Wiring = {
 /** What `mutations` hands back: the operations, and what `connect` itself sends through. */
 export type Mutations = Pick<
   Workspace,
-  "restore" | "write" | "keep" | "shares" | "create" | "folder" | "move" | "remove"
+  "restore" | "write" | "keep" | "writeShared" | "create" | "folder" | "move" | "remove"
 > & {
   /** Queue a transaction, announce what it changes, and send it. Content writes go through `flight` instead. */
   submit: (
@@ -77,9 +77,9 @@ export type Mutations = Pick<
   /**
    * A write to an entry's content, sent through `flight`. `draft` records it
    * without making it the content (`keep`); `shared` says the room already
-   * holds it (`shares`).
+   * holds it (`writeShared`).
    */
-  written: (
+  writeEntry: (
     entry: Metadata,
     payload: string | Uint8Array,
     mime: string,
@@ -99,12 +99,12 @@ export const mutations = (wiring: Wiring): Mutations => {
     queue,
     bytes,
     content,
-    confirmed,
+    confirmedView,
     view,
     index,
     entryAt,
-    recomputed,
-    answered,
+    recompute,
+    recordAnswer,
     nudge,
   } = wiring;
 
@@ -140,13 +140,13 @@ export const mutations = (wiring: Wiring): Mutations => {
     if (payload !== undefined) await bytes.put(payload, digest);
     if (payload !== undefined)
       content.remember(request.transaction, heldAs(payload, mime));
-    recomputed();
+    recompute();
     const response = await transport.submit(workspace, request);
-    answered(request.transaction);
-    if (settledHere(response)) {
+    recordAnswer(request.transaction);
+    if (isSettledHere(response)) {
       if (response.rejected && response.reason === UNSOUND) nudge();
       bytes.forget(queue.evict([request.transaction]));
-      recomputed();
+      recompute();
     }
     return response;
   };
@@ -155,7 +155,7 @@ export const mutations = (wiring: Wiring): Mutations => {
    * A write names bytes by hash, so the bytes have to be stored before the
    * write that names them -- and storing is idempotent, so a retry is free.
    */
-  const staged = async (
+  const stage = async (
     payload: string | Uint8Array,
     mime: string,
   ): Promise<Body> => {
@@ -182,26 +182,26 @@ export const mutations = (wiring: Wiring): Mutations => {
    * soon as they are minted -- so this is the only thing that knows a write
    * has a create in front of it. See `Wiring.landed`.
    */
-  const creating = new Map<Id, Promise<unknown>>();
+  const pendingCreates = new Map<Id, Promise<unknown>>();
 
   const flight = writes.pump({
     queue,
     bytes,
     send: (request) => transport.submit(workspace, request),
-    announced: recomputed,
+    announced: recompute,
     remembered: content.remember,
-    token: (entry) => confirmed().get(entry)?.content_version ?? null,
+    token: (entry) => confirmedView().get(entry)?.content_version ?? null,
     unsound: () => nudge(),
     /**
      * The same door Initialize reports through. Which path FINDS the loss is
      * an accident of whether the stream happened to drop, so a consumer that
      * implements one has implemented both.
      */
-    lost: options.lost,
-    landed: (entry) => creating.get(entry),
+    lost: options.onLoss,
+    landed: (entry) => pendingCreates.get(entry),
   });
 
-  const written = (
+  const writeEntry = (
     entry: Metadata,
     payload: string | Uint8Array,
     mime: string,
@@ -225,14 +225,14 @@ export const mutations = (wiring: Wiring): Mutations => {
           transaction,
           id: entry.id,
           content_version: version,
-          content: await staged(payload, mime),
+          content: await stage(payload, mime),
           draft,
           shared,
         } as Write,
         payload,
         mime,
       );
-      answered(transaction);
+      recordAnswer(transaction);
       return answer;
     })();
     return { transaction, settled: outcome };
@@ -240,7 +240,7 @@ export const mutations = (wiring: Wiring): Mutations => {
 
   return {
     submit,
-    written,
+    writeEntry,
     flight,
 
     restore: async (entry, version) => {
@@ -260,22 +260,22 @@ export const mutations = (wiring: Wiring): Mutations => {
        * write is -- and the room hears about it the same way, by the server
        * carrying it in.
        */
-      return written(heldEntry(entry), payload.text, TEXT);
+      return writeEntry(heldEntry(entry), payload.text, TEXT);
     },
 
     write: (path, payload, mime = TEXT) => {
       const entry = index().at(path);
-      if (entry === undefined) return created(path, payload, mime);
+      if (entry === undefined) return createFile(path, payload, mime);
       refuseIfShared(entry.id, path);
-      return written(entry, payload, mime);
+      return writeEntry(entry, payload, mime);
     },
 
-    keep: (entry, payload, mime = TEXT) => written(heldEntry(entry), payload, mime, true),
+    keep: (entry, payload, mime = TEXT) => writeEntry(heldEntry(entry), payload, mime, true),
 
-    shares: (entry, payload, mime = TEXT, { inRoom = false } = {}) =>
-      written(heldEntry(entry), payload, mime, false, inRoom),
+    writeShared: (entry, payload, mime = TEXT, { inRoom = false } = {}) =>
+      writeEntry(heldEntry(entry), payload, mime, false, inRoom),
 
-    create: (path, payload, mime = TEXT) => created(path, payload, mime),
+    create: (path, payload, mime = TEXT) => createFile(path, payload, mime),
 
     folder: (path) => {
       const entry = mint();
@@ -337,10 +337,10 @@ export const mutations = (wiring: Wiring): Mutations => {
    * not obvious.
    */
   function refuseIfShared(entry: Id, path: paths.Path): void {
-    if (options.shared?.(entry) !== true) return;
+    if (options.isShared?.(entry) !== true) return;
     throw new Error(
       `${path} has a shared document open, so its text reaches the file ` +
-        "through that document. Type into it, or call `shares` if you ARE " +
+        "through that document. Type into it, or call `writeShared` if you ARE " +
         "it. Writing text around it would say the same work twice.",
     );
   }
@@ -350,11 +350,11 @@ export const mutations = (wiring: Wiring): Mutations => {
     return holder === "" ? null : entryAt(holder).id;
   }
 
-  function created(
+  function createFile(
     path: paths.Path,
     payload: string | Uint8Array,
     mime: string,
-  ): Creating {
+  ): Creation {
     const entry = mint();
     const transaction = mint();
     const parent = parentOf(path);
@@ -367,7 +367,7 @@ export const mutations = (wiring: Wiring): Mutations => {
           type: "file",
           name: paths.base(path),
           parent,
-          content: await staged(payload, mime),
+          content: await stage(payload, mime),
         },
         payload,
         mime,
@@ -387,9 +387,9 @@ export const mutations = (wiring: Wiring): Mutations => {
       () => undefined,
       () => undefined,
     );
-    creating.set(entry, there);
+    pendingCreates.set(entry, there);
     void there.then(() => {
-      if (creating.get(entry) === there) creating.delete(entry);
+      if (pendingCreates.get(entry) === there) pendingCreates.delete(entry);
     });
 
     return { entry, transaction, settled: outcome };
@@ -404,14 +404,14 @@ export const mutations = (wiring: Wiring): Mutations => {
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
   foldersAndDeletes,
-  keeping,
-  keepingADeletedFile,
-  restoring,
-  restoringBytes,
-  sharing,
-  writingANewPath,
-  writingOnTheNextLine,
-  writingWhileCreating,
+  keepThenShare,
+  keepADeletedFile,
+  restoreOldVersion,
+  restoreBytes,
+  writeSharedAfterARename,
+  writeANewPath,
+  writeOnTheNextLine,
+  writeWhileCreating,
 } from "./workspace.harness";
 
 declare namespace connect.restore {
@@ -423,7 +423,7 @@ declare namespace connect.restore {
    * server's own history.
    */
   export type NewWrite = Expect<
-    Invoke<typeof restoring, []>,
+    Invoke<typeof restoreOldVersion, []>,
     "=",
     {
       request: { op: "write"; id: "MAIN"; against: "V-1"; text: "what it said then"; draft: false };
@@ -434,9 +434,9 @@ declare namespace connect.restore {
 
   /** putting bytes back is a copy rather than a write: refused, and nothing sent */
   export type Bytes = Expect<
-    Invoke<typeof restoringBytes, []>,
+    Invoke<typeof restoreBytes, []>,
     "=",
-    { refused: "Version PIC of this file is image/png"; sent: 0 }
+    { refusal: "Version PIC of this file is image/png"; requests: 0 }
   >;
 }
 
@@ -449,12 +449,12 @@ declare namespace connect.keep {
    * one rather than one the server never issued.
    */
   export type Draft = Expect<
-    Invoke<typeof keeping, []>,
+    Invoke<typeof keepThenShare, []>,
     "=",
     {
       answer: { rejected: false; draft: true };
-      queuedAfterDraft: 0;
-      recorded: true;
+      queueAfterDraft: 0;
+      isRecorded: true;
       read: "server's MAIN";
       wire: [
         { id: "MAIN"; against: "V-1"; text: "reached nobody"; draft: true },
@@ -468,10 +468,10 @@ declare namespace connect.keep {
    * deleted underneath somebody has no path left to name, and that is
    * exactly when their unstored work needs keeping.
    */
-  export type DeletedUnderneath = Expect<
-    Invoke<typeof keepingADeletedFile, []>,
+  export type FileDeletedUnderneath = Expect<
+    Invoke<typeof keepADeletedFile, []>,
     "=",
-    { pathGone: true; kept: { id: "MAIN"; against: "V-1"; text: "unstored work"; draft: true } }
+    { pathGone: true; keptRequest: { id: "MAIN"; against: "V-1"; text: "unstored work"; draft: true } }
   >;
 }
 
@@ -485,29 +485,29 @@ declare namespace connect.write {
    * name the file's content has yet.
    */
   export type AfterItsCreate = Expect<
-    Invoke<typeof writingWhileCreating, []>,
+    Invoke<typeof writeWhileCreating, []>,
     "=",
     { beforeTheAnswer: ["create"]; afterTheAnswer: ["create", "write"]; against: "the create" }
   >;
 
   /**
    * LOOKS WRONG, pinned as it is. A file made and written BY PATH on the very
-   * next line -- the case `created` says it registers its barrier early for
+   * next line -- the case `createFile` says it registers its barrier early for
    * -- is not found: the create is only captured into the outbox after its
    * payload has been hashed, so the path is not in the index yet, and `write`
    * makes a SECOND create for a new entry with the same name. The text goes
    * to that one, not to the file the caller is holding. (By entry it is no
-   * better: `shares(made.entry)` throws `No such entry` in the same gap.)
+   * better: `writeShared(made.entry)` throws `No such entry` in the same gap.)
    */
   export type OnTheNextLine = Expect<
-    Invoke<typeof writingOnTheNextLine, []>,
+    Invoke<typeof writeOnTheNextLine, []>,
     "=",
     [{ op: "create"; entry: "another" }, { op: "create"; entry: "the one made" }]
   >;
 
   /** a path nobody holds is a create, under the parent the path names, and shows at once */
   export type NewPath = Expect<
-    Invoke<typeof writingANewPath, []>,
+    Invoke<typeof writeANewPath, []>,
     "=",
     { op: "create"; type: "file"; name: "fresh.py"; parent: "LIB"; paths: ["lib", "lib/fresh.py", "main.py"] }
   >;
@@ -517,7 +517,7 @@ declare namespace connect.write {
     Invoke<typeof foldersAndDeletes, []>,
     "=",
     {
-      shown: ["lib", "lib/sub", "main.py"];
+      paths: ["lib", "lib/sub", "main.py"];
       create: { op: "create"; type: "folder"; name: "sub"; parent: "LIB"; content: null };
       remove: {
         op: "delete";
@@ -528,13 +528,13 @@ declare namespace connect.write {
   >;
 
   /**
-   * `shares` is the route rule one leaves open, and it takes an ENTRY: the
+   * `writeShared` is the route rule one leaves open, and it takes an ENTRY: the
    * document holds an id, and the file has been renamed under it. Only the
    * room itself says the text is already in the room; a panel storing text
    * the room has not got leaves it false.
    */
-  export type Shares = Expect<
-    Invoke<typeof sharing, []>,
+  export type SharedWrite = Expect<
+    Invoke<typeof writeSharedAfterARename, []>,
     "=",
     {
       paths: ["lib", "renamed.py"];

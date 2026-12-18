@@ -24,7 +24,7 @@ const DIRECTORY = { directory: true } as const;
  */
 const OPAQUE = "application/octet-stream";
 
-const sized = (contents: Contents) =>
+const measureSize = (contents: Contents) =>
   typeof contents === "string"
     ? new TextEncoder().encode(contents).byteLength
     : contents.byteLength;
@@ -79,13 +79,13 @@ export const filesystem = (
 
       const override = fileOverride?.get(path);
       if (override !== undefined)
-        return { size: sized(override), directory: false };
+        return { size: measureSize(override), directory: false };
 
-      const payload = workspace.holding(path);
+      const payload = workspace.readCached(path);
       return payload === undefined
         ? undefined
         : {
-            size: sized(payload.kind === "text" ? payload.text : payload.bytes),
+            size: measureSize(payload.kind === "text" ? payload.text : payload.bytes),
             directory: false,
           };
     },
@@ -103,11 +103,11 @@ export const filesystem = (
        * a file that has moved on, and it is the one case a client can fix at
        * the source rather than repair afterwards.
        */
-      const taken =
+      const isTaken =
         typeof value === "string"
           ? await fileOverride?.put(path, value)
-          : await fileOverride?.replaced?.(path, value, OPAQUE);
-      if (taken) return;
+          : await fileOverride?.replace?.(path, value, OPAQUE);
+      if (isTaken) return;
       await workspace.write(path, value).settled;
     },
 
@@ -144,8 +144,8 @@ declare namespace filesystem {
       statFolder: { size: 0; directory: true };
       statFile: { size: 13; directory: false };
       statOpen: { size: 17; directory: false };
-      sent: ["create"];
-      taken: ["main.py"];
+      requestOps: ["create"];
+      takenPaths: ["main.py"];
     }
   >;
 }
