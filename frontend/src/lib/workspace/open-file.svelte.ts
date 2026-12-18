@@ -11,6 +11,8 @@
  */
 import type { Output } from "../kernels/python";
 import { Editor } from "../editors/code";
+import type { Awareness } from "../editors/code/presence";
+import { chosenName } from "../call/name.svelte";
 import { nameOf, holderOf } from "./paths";
 import { MappedDebouncer, type Workspace } from "../wsfs";
 import {
@@ -234,6 +236,15 @@ export class SharedTextFile {
         this.#carryInWhatWasTypedWhileOpening(room);
         this.shared = room;
         this.file.sourceSync = room.text;
+        // Getters, so the editor follows a reconnect's new awareness, and a name given later.
+        this.file.presence = {
+          get awareness() {
+            return room.awareness as Awareness | undefined;
+          },
+          get name() {
+            return chosenName.value;
+          },
+        };
         this.userEdits?.attach(room.text);
         /**
          * And store it, because the store it already asked for was refused.

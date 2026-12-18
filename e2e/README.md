@@ -162,6 +162,19 @@ needs `ZOOM_VIDEO_SDK_KEY` and `ZOOM_VIDEO_SDK_SECRET` in `backend/.env`. Then:
 SECRET=<the secret> node e2e/browser/call.mjs   # checked absent from all the browsers received
 ```
 
+`browser/code-cursors.mjs` opens one Python file in two tabs, one of them
+named as the call remembers a name, and checks that each tab draws the
+other's caret: at once, before anybody has moved; with the selection shaded
+and the name beside the caret, in one color; following the caret to another
+line, and down when a line is added above it; and gone when its tab closes.
+The tab that gave no name is drawn by its color alone. Under
+`COLLABORATION=none`, which carries no cursors, it checks that nobody's caret
+is drawn and that typing still reaches the other tab.
+
+```bash
+node e2e/browser/code-cursors.mjs
+```
+
 `browser/json-dual-editing.mjs` opens one `.tree.json` file in two tabs -- two
 Yjs clients in its room -- and checks the structured editor end to end: a
 structured edit reaches the text and is stored, typing in one tab updates the

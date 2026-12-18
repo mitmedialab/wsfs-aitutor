@@ -14,7 +14,8 @@ COLLABORATION=none        # or y-sweet, or liveblocks
 |---|---|---|---|
 | Runs | nothing extra | one container | a hosted service |
 | Typing reaches others | at once (the backend tells each tab) | at once | at once |
-| Cursors on the whiteboard | no | yes | yes |
+| Others' carets and selections in code | no | yes | yes |
+| Others' cursors on the whiteboard | no | yes | yes |
 | For | development, trying it out | self-hosted deployments | hosted deployments |
 
 The backend reads the setting in one place, `backend/wsfs/collaboration/__init__.py`.
@@ -233,6 +234,39 @@ outside the room code:
   `Y.UndoManager` that tracks only the editor's own binding
   (`frontend/src/lib/editors/code/undo.ts`). Nobody else's edit, and no tidy or
   settle, is undone by it, and what a tidy took out never comes back by it.
+
+## Who else is in a file: carets and cursors
+
+Under `y-sweet` and `liveblocks`, everybody with a file open sees where the
+others are in it. In the code editor that is each other person's caret, and
+what they have selected, in their color; the name they gave is beside the
+caret. On the whiteboard it is their cursor. Under `none` there is neither,
+since nothing carries them.
+
+They travel in the room's Yjs **awareness**, which the provider keeps and
+nothing stores. A code editor (`frontend/src/lib/editors/code/presence.ts`)
+puts two fields in it, the ones y-monaco and y-codemirror use. `selection` is
+the caret and the selection's start as Yjs relative positions, so a caret
+stays by its character whatever anybody types before it. `user` is
+`{ name, color }`. The board puts in a field of its own
+(`whiteboard/binding.ts`). A person's color comes from their Yjs client id in
+the room (`frontend/src/lib/editors/people.ts`), so every member draws them
+in the same one, on the board and in its text alike.
+
+**The name is the one the person gave**, not their account's. The call asks
+for one before joining, and this browser remembers it
+(`frontend/src/lib/call/name.svelte.ts`). Until somebody gives one, their
+caret is drawn by its color alone. An email is never sent: it would reach
+everybody in the room, a guest included, whom the owner's email is kept from
+(see [FILESYSTEMS.md](FILESYSTEMS.md)). It would also pass through the
+collaboration service, which is told nothing about who anybody is.
+
+A reconnect brings a new awareness, and the editor follows it without binding
+its text again. Somebody who closes the file, or whose tab closes, is gone
+from everybody's editor at once, under either service. A tab that crashes
+instead is gone once the service notices: under Y-Sweet, within the thirty
+seconds an awareness waits. `e2e/browser/code-cursors.mjs` checks this
+in two tabs, and the tests in `presence.ts` the rest.
 
 ## Another Yjs server (Hocuspocus, y-websocket, …)
 
