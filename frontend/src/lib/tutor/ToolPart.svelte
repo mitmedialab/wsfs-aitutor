@@ -14,7 +14,8 @@
   - any other tool -- the board's, the document's, the workspace's reads,
     its writes in its own folders: a short line saying what it did.
 
-  "Add to board" shows only while a board is open.
+  "Add to board" shows only while a board is open, and adds to the one last
+  worked on.
 -->
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
@@ -35,9 +36,9 @@
     /** Where a `run_python` call's figures are stored. Without it they are not shown. */
     workspace?: Workspace;
     /** Told what the person did with a change offered as a card, to keep it with the transcript. */
-    chose?: (choice: Choice) => void;
+    recordChoice?: (choice: Choice) => void;
   };
-  let { part, workspace, chose }: Props = $props();
+  let { part, workspace, recordChoice }: Props = $props();
 
   const PALETTE = ["#c74440", "#2d70b3", "#388c46", "#6042a6", "#fa7e19", "#000000"];
 
@@ -277,9 +278,9 @@
     </details>
   </div>
 {:else if part.name === "propose_edit" || part.name === "create_file"}
-  <ProposedChange {part} {chose} />
+  <ProposedChange {part} {recordChoice} />
 {:else if CHANGE_TOOLS.has(part.name)}
-  <ProposedAction {part} {chose} />
+  <ProposedAction {part} {recordChoice} />
 {:else if part.name === "show_lines"}
   <p class="text-muted-foreground my-1 flex items-center gap-1.5 text-xs" data-region="tool-lines">
     <span aria-hidden="true">☞</span>
@@ -331,12 +332,12 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const talk = h.talking()}
+  {@const talk = h.makeConversation()}
   <div bind:this={pocket.panel}>
     {#each talk.conversation.turns as turn (turn.id)}
       {#each turn.parts ?? [] as part, i (part.type === "tool" ? part.id : `text-${i}`)}
         {#if part.type === "tool"}
-          <ToolPart {part} chose={(choice) => talk.conversation.chose(turn.id, part.id, choice)} />
+          <ToolPart {part} recordChoice={(choice) => talk.conversation.recordChoice(turn.id, part.id, choice)} />
         {/if}
       {/each}
     {/each}
@@ -348,7 +349,7 @@
     h.press(pocket.panel, 1, "proposal-dismiss");
     await h.sleep(10);
     expect(h.cards(pocket.panel)).toEqual(["applied", "dismissed"]);
-    expect(talk.kept).toEqual([{ message: "M-1", call: "c2", choice: "dismissed" }]);
+    expect(talk.kept).toEqual([{ message_id: "M-1", call: "c2", choice: "dismissed" }]);
   })}
 {/snippet}
 
@@ -358,13 +359,13 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const answer = h.answering()}
-  {@const talk = h.talking(answer.heard)}
+  {@const answer = h.makeAnswer()}
+  {@const talk = h.makeConversation(answer.stream)}
   <div bind:this={pocket.panel}>
     {#each talk.conversation.turns as turn (turn.id)}
       {#each turn.parts ?? [] as part, i (part.type === "tool" ? part.id : `text-${i}`)}
         {#if part.type === "tool"}
-          <ToolPart {part} chose={(choice) => talk.conversation.chose(turn.id, part.id, choice)} />
+          <ToolPart {part} recordChoice={(choice) => talk.conversation.recordChoice(turn.id, part.id, choice)} />
         {/if}
       {/each}
     {/each}
@@ -373,18 +374,18 @@
     h.hands();
     talk.attach();
     await h.sleep(50);
-    const asking = talk.conversation.ask("fix it", []);
+    const pending = talk.conversation.ask("fix it", { filesOnScreen: [] });
     await h.sleep(50);
     expect(h.cards(pocket.panel)).toEqual(["applied", "offered", "offered"]);
     h.press(pocket.panel, 2, "proposal-apply");
     await h.sleep(10);
     answer.more();
-    await asking;
+    await pending;
     await h.sleep(10);
     expect(h.cards(pocket.panel)).toEqual(["applied", "offered", "applied"]);
     expect(talk.conversation.turns.at(-1)?.parts?.find((part) => part.type === "tool")).toMatchObject({
       choice: "applied",
     });
-    expect(talk.kept).toEqual([{ message: "M-2", call: "c3", choice: "applied" }]);
+    expect(talk.kept).toEqual([{ message_id: "M-2", call: "c3", choice: "applied" }]);
   })}
 {/snippet}

@@ -4,8 +4,8 @@
  * items of each kind -- and, the board being small, every item on it, as
  * `read_board` gives them; with handwriting on it, the picture of the board
  * taken when the person asked, the only place handwriting can be read
- * (`chosen` in `backend/llms/tutor/screen.py`). A large board would be the
- * line alone, read with `read_board`.
+ * (`select_up_front` in `backend/llms/tutor/screen.py`). A large board would
+ * be the line alone, read with `read_board`.
  *
  *   1. worked steps with a wrong line: asked which line is wrong, it names
  *      it, from the checker's marks in the board's items

@@ -78,7 +78,7 @@ def test_importing_the_routers_builds_nothing():
             "-c",
             "import main, wsfs.backend as b, llms.tutor.routes as t;"
             " assert not b.built(), 'backend built at import';"
-            " assert t.get_answering.cache_info().currsize == 0, 'tutor built at import'",
+            " assert t.get_generations.cache_info().currsize == 0, 'tutor built at import'",
         ],
         cwd=BACKEND,
         env={**os.environ, "ENVIRONMENT": "test"},

@@ -6,7 +6,7 @@
  * Imported by the component as a type only, so it never reaches a build.
  */
 import { onTestFinished } from "vitest";
-import type { Answering, Turn as Told, Workspace } from "../wsfs/";
+import type { AnswerEvent, Turn as TurnRecord, Workspace } from "../wsfs/";
 import { code } from "./code.svelte";
 import { Conversation, type Part } from "./conversation.svelte";
 
@@ -21,11 +21,11 @@ const offered = (id: string, find: string): Part => ({
 });
 
 /** One question, answered with words and two offered changes: the first applied on an earlier visit. */
-const EXCHANGE: Told = {
-  message: "M-1",
+const EXCHANGE: TurnRecord = {
+  message_id: "M-1",
   at: { minted: null, offset: null, accepted: "2026-12-18T10:00:00Z" },
   text: "can you fix it?",
-  attached: [],
+  files_on_screen: [],
   answer: "Here are two fixes.",
   parts: [{ type: "text", text: "Here are two fixes." }, offered("c1", "a = 1"), offered("c2", "b = 2")],
   choices: { c1: "applied" },
@@ -34,16 +34,16 @@ const EXCHANGE: Told = {
 /**
  * A conversation not yet attached, and the stand-in workspace it is to be
  * attached to (`attach`, in the test): its transcript is `EXCHANGE`, its one
- * new answer is `heard`, and it keeps every choice it is told in `kept`.
+ * new answer is `stream`, and it keeps every choice it is told in `kept`.
  */
-export const talking = (heard: () => AsyncIterable<Answering> = async function* () {}) => {
+export const makeConversation = (stream: () => AsyncIterable<AnswerEvent> = async function* () {}) => {
   const kept: unknown[] = [];
   const workspace = {
     tutor: {
       transcript: async () => ({ turns: [EXCHANGE], more: false }),
-      chose: async (choosing: unknown) => void kept.push(choosing),
-      ask: async () => ({ message: "M-2", token: "K" }),
-      hear: heard,
+      chose: async (cardChoice: unknown) => void kept.push(cardChoice),
+      ask: async () => ({ message_id: "M-2", token: "K" }),
+      hear: stream,
       toolAnswered: async () => undefined,
     },
   } as unknown as Workspace;
@@ -55,11 +55,11 @@ export const talking = (heard: () => AsyncIterable<Answering> = async function* 
  * An answer that offers a change, then waits for `more()` before its last
  * words: a card can be pressed while it is still arriving.
  */
-export const answering = () => {
+export const makeAnswer = () => {
   let more!: () => void;
   const after = new Promise<void>((go) => (more = go));
-  const line = (type: Answering["type"], more: Partial<Answering>): Answering => ({ type, delta: "", text: "", ...more });
-  async function* heard() {
+  const line = (type: AnswerEvent["type"], more: Partial<AnswerEvent>): AnswerEvent => ({ type, delta: "", text: "", ...more });
+  async function* stream() {
     const input = { path: "main.py", find: "c = 3", replace: "c = 3  # fixed", why: "" };
     yield line("tool", { tool: { id: "c3", name: "propose_edit", input, client: false } });
     yield line("tool_result", { tool: { id: "c3", ok: true, text: "Offered.", images: [], data: { status: "proposed" } } });
@@ -67,7 +67,7 @@ export const answering = () => {
     yield line("delta", { delta: "Press Apply." });
     yield line("ended", { text: "Press Apply." });
   }
-  return { heard, more: () => more() };
+  return { stream, more: () => more() };
 };
 
 /** The workspace's hands for the cards' Apply, for this test: every apply works. */

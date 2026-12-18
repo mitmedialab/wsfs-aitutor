@@ -233,14 +233,14 @@ const CALLS = {
   warmRoom: (wire) => wire.warmRoom("WS-1", "E-1"),
   roomStored: (wire) => wire.roomStored("WS-1", "E-1", "V-1"),
   handOver: (wire) => wire.handOver("WS-1", "E-1", new Uint8Array([7, 8, 9])),
-  ask: (wire) => wire.ask("WS-1", { message: "M-1", text: "why?" }),
+  ask: (wire) => wire.ask("WS-1", { message_id: "M-1", text: "why?" }),
   hear: async (wire) => {
     const result: string[] = [];
     for await (const one of wire.hear("WS-1", "TOKEN")) result.push(one.type);
     return result;
   },
   toolAnswered: (wire) => wire.toolAnswered("WS-1", "T/1 &", "C-1", { ok: true, text: "ran" }),
-  chose: (wire) => wire.chose("WS-1", { message: "M-1", call: "C-1", choice: "applied" }),
+  chose: (wire) => wire.chose("WS-1", { message_id: "M-1", call: "C-1", choice: "applied" }),
   follow: (wire) =>
     new Promise((done) =>
       wire.follow("WS-1", "TOKEN", {

@@ -136,24 +136,23 @@ export const isWrite = (request: Submitted): request is Write =>
 export const changesNothing = (request: Submitted): boolean =>
   request.op === "snapshot" || request.op === "execute";
 
-export type Asking = Schemas["Asking"];
-export type Asked = Schemas["Asked"];
-export type Answering = Schemas["Answering"];
+export type UserQuery = Schemas["UserQuery"];
+export type QueryReceipt = Schemas["QueryReceipt"];
+export type AnswerEvent = Schemas["AnswerEvent"];
 export type ToolAnswer = Schemas["ToolAnswer"];
-export type BoardShown = Schemas["BoardShown"];
-export type DocumentShown = Schemas["DocumentShown"];
-export type Attaching = Schemas["Attaching"];
-export type Attached = Schemas["Attached"];
+export type ScreenFile = Schemas["ScreenFile"];
+export type EditorView = Schemas["EditorView"];
+export type ScreenFileRecord = Schemas["ScreenFileRecord"];
 export type Turn = Schemas["Turn"];
 export type Transcript = Schemas["Transcript"];
-export type Choosing = Schemas["Choosing"];
+export type CardChoice = Schemas["CardChoice"];
 
 /**
  * How hard the model is asked to think, least first.
  *
  * DECLARED HERE RATHER THAN GENERATED, because the wire carries a plain
  * string: the server holds these as a union but the field it sends them in is
- * open, deliberately -- see `Asking.thinking` -- so that a level added on the
+ * open, deliberately -- see `UserQuery.thinking` -- so that a level added on the
  * server reaches a client that has not been rebuilt.
  *
  * WHICH OF THESE A MODEL ACTUALLY HAS IS NOT KNOWABLE HERE, and this client

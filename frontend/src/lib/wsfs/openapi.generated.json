@@ -1042,7 +1042,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Asking"
+                "$ref": "#/components/schemas/UserQuery"
               }
             }
           }
@@ -1053,7 +1053,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Asked"
+                  "$ref": "#/components/schemas/QueryReceipt"
                 }
               }
             }
@@ -1139,9 +1139,9 @@
     },
     "/wsfs/workspaces/{workspace_id}/chat/tools": {
       "post": {
-        "summary": "Tool Answered",
+        "summary": "Post Tool Answer",
         "description": "The browser, reporting on a tool the tutor asked it to use.",
-        "operationId": "tool_answered_wsfs_workspaces__workspace_id__chat_tools_post",
+        "operationId": "post_tool_answer_wsfs_workspaces__workspace_id__chat_tools_post",
         "parameters": [
           {
             "name": "workspace_id",
@@ -1206,9 +1206,9 @@
     },
     "/wsfs/workspaces/{workspace_id}/chat/choices": {
       "post": {
-        "summary": "Chose",
+        "summary": "Record Choice",
         "description": "The person applied, or dismissed, a change the tutor offered them.\n\nKept so the card reads back as it was left (`Turn.choices`). 404 for a\nquestion that is not theirs in this workspace: a transcript is its\nasker's own. Saying it again is answered the same way, so a client may\nresend it.",
-        "operationId": "chose_wsfs_workspaces__workspace_id__chat_choices_post",
+        "operationId": "record_choice_wsfs_workspaces__workspace_id__chat_choices_post",
         "parameters": [
           {
             "name": "workspace_id",
@@ -1226,7 +1226,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Choosing"
+                "$ref": "#/components/schemas/CardChoice"
               }
             }
           }
@@ -1281,7 +1281,7 @@
               "text/event-stream": {},
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Answering"
+                  "$ref": "#/components/schemas/AnswerEvent"
                 }
               }
             }
@@ -1302,7 +1302,7 @@
   },
   "components": {
     "schemas": {
-      "Answering": {
+      "AnswerEvent": {
         "properties": {
           "type": {
             "type": "string",
@@ -1352,241 +1352,8 @@
         "required": [
           "type"
         ],
-        "title": "Answering",
+        "title": "AnswerEvent",
         "description": "One line of the answer stream.\n\nTWO KINDS, and the second is not a courtesy. A delta is a piece; `ended`\ncarries the whole text and whatever went wrong, so a client that joined\nlate, missed a frame, or wants to check what it assembled has the answer\nitself rather than only the pieces of it."
-      },
-      "Asked": {
-        "properties": {
-          "message": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Message"
-          },
-          "token": {
-            "type": "string",
-            "title": "Token"
-          }
-        },
-        "type": "object",
-        "required": [
-          "message",
-          "token"
-        ],
-        "title": "Asked",
-        "description": "Where to listen for the answer.\n\nThe message id comes back too, though the client minted it: a client that\nasked twice is told which question this is the answer to, rather than\nhaving to assume."
-      },
-      "Asking": {
-        "properties": {
-          "message": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Message"
-          },
-          "text": {
-            "type": "string",
-            "maxLength": 32000,
-            "minLength": 1,
-            "title": "Text"
-          },
-          "snapshot": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Snapshot"
-          },
-          "attached": {
-            "items": {
-              "$ref": "#/components/schemas/Attaching"
-            },
-            "type": "array",
-            "maxItems": 50,
-            "title": "Attached"
-          },
-          "front": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 1000
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Front"
-          },
-          "open_behind": {
-            "items": {
-              "type": "string",
-              "maxLength": 1000
-            },
-            "type": "array",
-            "maxItems": 100,
-            "title": "Open Behind"
-          },
-          "offset": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Offset"
-          },
-          "system": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 32000,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "System"
-          },
-          "context": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 32000,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Context"
-          },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model"
-          },
-          "board": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/BoardShown"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "document": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DocumentShown"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "thinking": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Thinking"
-          }
-        },
-        "type": "object",
-        "required": [
-          "message",
-          "text"
-        ],
-        "title": "Asking",
-        "description": "A question, and everything needed to answer it in context."
-      },
-      "Attached": {
-        "properties": {
-          "entry": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Entry"
-          },
-          "executions": {
-            "items": {
-              "$ref": "#/components/schemas/Executed"
-            },
-            "type": "array",
-            "title": "Executions"
-          }
-        },
-        "type": "object",
-        "required": [
-          "entry"
-        ],
-        "title": "Attached"
-      },
-      "Attaching": {
-        "properties": {
-          "entry": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Entry"
-          },
-          "executions": {
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "type": "array",
-            "maxItems": 50,
-            "title": "Executions"
-          },
-          "path": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 1000
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Path"
-          },
-          "seen": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 500
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Seen"
-          }
-        },
-        "type": "object",
-        "required": [
-          "entry"
-        ],
-        "title": "Attaching",
-        "description": "One file put in front of the tutor, and which of its runs came too."
       },
       "BinaryBody": {
         "properties": {
@@ -1618,65 +1385,12 @@
         "title": "BinaryBody",
         "description": "A file's content as a blob, uploaded first and named by its hash."
       },
-      "BoardShown": {
+      "CardChoice": {
         "properties": {
-          "entry": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Entry"
-          },
-          "path": {
-            "type": "string",
-            "maxLength": 1000,
-            "title": "Path",
-            "default": ""
-          },
-          "summary": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Summary"
-          },
-          "picture": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 64
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Picture"
-          }
-        },
-        "type": "object",
-        "title": "BoardShown",
-        "description": "A whiteboard the person had open when they asked: a short description\nof every shape on it, and a picture of it, both as they were then.\n\nSENT WHOLE ONLY WHEN SMALL. The question tells the tutor what the board\nis and how many items of each kind it holds, and carries the items of a\nsmall board, and the picture of one with handwriting on it; the tutor\nreads the rest with `read_board` (`screen.py`), which answers from this.\n\nPRESENT ONLY WHEN A BOARD IS OPEN, and its presence is what turns on the\nboard's tools (graphs, figures, editing the board), beside the workspace\ntools every question is offered (`workspace.py`)."
-      },
-      "Change": {
-        "type": "string",
-        "enum": [
-          "created",
-          "written",
-          "unchanged",
-          "deleted"
-        ],
-        "title": "Change",
-        "description": "What one path needed doing to it.\n\nUNCHANGED is the one worth having a word for. It is not a failure and not\na no-op the caller should ignore -- it is this function's whole claim to\nbeing safe to run repeatedly, and a caller watching for churn wants to see\nthat the second run was all of these."
-      },
-      "Choosing": {
-        "properties": {
-          "message": {
+          "message_id": {
             "type": "string",
             "format": "uuid",
-            "title": "Message"
+            "title": "Message Id"
           },
           "call": {
             "type": "string",
@@ -1695,12 +1409,23 @@
         },
         "type": "object",
         "required": [
-          "message",
+          "message_id",
           "call",
           "choice"
         ],
-        "title": "Choosing",
+        "title": "CardChoice",
         "description": "The person pressed Apply (and it worked) or Dismiss on a card the\ntutor offered. See `ChatChoice`."
+      },
+      "Change": {
+        "type": "string",
+        "enum": [
+          "created",
+          "written",
+          "unchanged",
+          "deleted"
+        ],
+        "title": "Change",
+        "description": "What one path needed doing to it.\n\nUNCHANGED is the one worth having a word for. It is not a failure and not\na no-op the caller should ignore -- it is this function's whole claim to\nbeing safe to run repeatedly, and a caller watching for churn wants to see\nthat the second run was all of these."
       },
       "Clearing": {
         "properties": {
@@ -1851,45 +1576,59 @@
         "title": "Delete",
         "description": "Delete an entry, if it is still the one `seen` describes."
       },
-      "DocumentShown": {
+      "EditorView": {
         "properties": {
-          "entry": {
+          "kind": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Kind"
+          },
+          "visible_region": {
             "anyOf": [
               {
                 "type": "string",
-                "format": "uuid"
+                "maxLength": 500
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Entry"
+            "title": "Visible Region"
           },
-          "path": {
-            "type": "string",
-            "maxLength": 1000,
-            "title": "Path",
-            "default": ""
+          "execution_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Execution Ids"
           },
-          "format": {
-            "type": "string",
-            "maxLength": 40,
-            "title": "Format",
-            "default": "json"
-          },
-          "text": {
-            "type": "string",
-            "maxLength": 400000,
-            "title": "Text",
-            "default": ""
+          "model_text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Text"
           },
           "description": {
-            "type": "string",
-            "maxLength": 100000,
-            "title": "Description",
-            "default": ""
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
           },
-          "picture": {
+          "picture_sha256": {
             "anyOf": [
               {
                 "type": "string",
@@ -1899,12 +1638,15 @@
                 "type": "null"
               }
             ],
-            "title": "Picture"
+            "title": "Picture Sha256"
           }
         },
         "type": "object",
-        "title": "DocumentShown",
-        "description": "A structured document the person had on screen when they asked -- a\nflashcard deck, a beat, a notebook, a JSON file: the file's own JSON\ntext, what it says in words, and a picture of the editor the person is\nlooking at, all as they were then.\n\nTHE SAME DOCUMENT, TWO WAYS. A person works in an editor made for the\nformat; the tutor works on the text underneath, which models read and\nwrite well, and looks at the picture to see what the person sees.\n\nSENT WHOLE ONLY WHEN SMALL. The question tells the tutor what the\ndocument is and how big, and carries a small one in words and as its\ntext; the tutor reads the rest, and sees the picture, with\n`read_document` (`screen.py`), which answers from this.\n\nPRESENT ONLY WHEN SUCH A DOCUMENT IS OPEN (and no board is), and its\npresence is what brings the document kit. See `document.py`."
+        "required": [
+          "kind"
+        ],
+        "title": "EditorView",
+        "description": "What one file's editor showed when the person asked, as the tutor is\ntold it.\n\nONE SHAPE FOR EVERY EDITOR. A text editor says where the person is in\nthe file and leaves the file to be read at the snapshot; a whiteboard\nor a structured document -- a flashcard deck, a beat, a notebook, a JSON\nfile -- carries its own content, as it was on screen, because its\neditor holds more than the file says yet (unsaved typing) or says it\nanother way (a board's items). Both are on screen the same way, side by\nside included, and the tutor is told about each."
       },
       "Event": {
         "type": "string",
@@ -2502,6 +2244,26 @@
         "title": "Problem",
         "description": "One thing wrong with a version of a watched file."
       },
+      "QueryReceipt": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Message Id"
+          },
+          "token": {
+            "type": "string",
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id",
+          "token"
+        ],
+        "title": "QueryReceipt",
+        "description": "Where to listen for the answer.\n\nThe message id comes back too, though the client minted it: a client that\nasked twice is told which question this is the answer to, rather than\nhaving to assume."
+      },
       "Reconstructed": {
         "properties": {
           "id": {
@@ -2832,6 +2594,53 @@
         ],
         "title": "Saved",
         "description": "One version of a watched file, as the file's history has it."
+      },
+      "ScreenFile": {
+        "properties": {
+          "entry": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Entry"
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Path"
+          },
+          "editor": {
+            "$ref": "#/components/schemas/EditorView"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entry",
+          "path",
+          "editor"
+        ],
+        "title": "ScreenFile",
+        "description": "One file on the person's screen as they asked, and what its editor\nshowed. Every panel showing one counts, side by side included; a file\nshown twice is here once."
+      },
+      "ScreenFileRecord": {
+        "properties": {
+          "entry": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Entry"
+          },
+          "executions": {
+            "items": {
+              "$ref": "#/components/schemas/Executed"
+            },
+            "type": "array",
+            "title": "Executions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entry"
+        ],
+        "title": "ScreenFileRecord",
+        "description": "A file that was on screen with an earlier question, and the runs its\nterminal showed, as the transcript reads them back (`ChatAttachment`)."
       },
       "Seen": {
         "properties": {
@@ -3238,10 +3047,10 @@
       },
       "Turn": {
         "properties": {
-          "message": {
+          "message_id": {
             "type": "string",
             "format": "uuid",
-            "title": "Message"
+            "title": "Message Id"
           },
           "at": {
             "$ref": "#/components/schemas/Occurrence"
@@ -3250,7 +3059,7 @@
             "type": "string",
             "title": "Text"
           },
-          "snapshot": {
+          "workspace_snapshot_id": {
             "anyOf": [
               {
                 "type": "string",
@@ -3260,14 +3069,14 @@
                 "type": "null"
               }
             ],
-            "title": "Snapshot"
+            "title": "Workspace Snapshot Id"
           },
-          "attached": {
+          "files_on_screen": {
             "items": {
-              "$ref": "#/components/schemas/Attached"
+              "$ref": "#/components/schemas/ScreenFileRecord"
             },
             "type": "array",
-            "title": "Attached"
+            "title": "Files On Screen"
           },
           "answer": {
             "anyOf": [
@@ -3342,7 +3151,7 @@
         },
         "type": "object",
         "required": [
-          "message",
+          "message_id",
           "at",
           "text"
         ],
@@ -3356,6 +3165,130 @@
           "folder"
         ],
         "title": "Type"
+      },
+      "UserQuery": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Message Id"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 32000,
+            "minLength": 1,
+            "title": "Text"
+          },
+          "workspace_snapshot_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Snapshot Id"
+          },
+          "files_on_screen": {
+            "items": {
+              "$ref": "#/components/schemas/ScreenFile"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Files On Screen"
+          },
+          "focused_path": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focused Path"
+          },
+          "background_tab_paths": {
+            "items": {
+              "type": "string",
+              "maxLength": 1000
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Background Tab Paths"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "thinking": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thinking"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id",
+          "text"
+        ],
+        "title": "UserQuery",
+        "description": "A question, and everything needed to answer it in context."
       },
       "ValidationError": {
         "properties": {

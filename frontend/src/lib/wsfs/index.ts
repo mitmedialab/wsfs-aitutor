@@ -32,14 +32,15 @@ export type { Watched } from "./contract";
 
 /** The tutor's half of the wire, for a panel that draws a conversation. */
 export type {
-  Answering,
-  Asked,
-  Asking,
-  Attached,
-  Attaching,
+  AnswerEvent,
+  EditorView,
   Id,
+  QueryReceipt,
+  ScreenFile,
+  ScreenFileRecord,
   Transcript,
   Turn,
+  UserQuery,
 } from "./contract";
 
 export { http } from "./transport";

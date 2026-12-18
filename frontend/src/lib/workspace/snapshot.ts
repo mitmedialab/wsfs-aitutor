@@ -4,11 +4,11 @@
  * through `onSnapshot`.
  *
  * `snapshotTaker` builds the one function that takes them, over the open
- * files of one workspace (`open-file.svelte.ts`); `submitted` is the step
- * every sender shares: store what is on screen, then name it on the server.
- * `recording.ts` and `tutor-question.ts` are its two senders. `whereFrom`
- * reads from one what a question says besides: the file in front, and the
- * ones open behind.
+ * files of one workspace (`open-file.svelte.ts`); `submitSnapshot` is the
+ * step every sender shares: store what is on screen, then name it on the
+ * server. `recording.ts` and `tutor-question.ts` are its two senders.
+ * `describeTabs` reads from one what a question says besides: the file in
+ * focus, and the ones open in tabs behind.
  */
 import type { Submitting, Workspace } from "../wsfs";
 import type { Id } from "./tree-model";
@@ -77,7 +77,7 @@ export type Snapshot = {
   visible: EntrySnapshot[];
 };
 
-export type Taking = {
+export type SnapshotOptions = {
   /**
    * Submit every dirty editor first, in ONE pass, and record what was
    * submitted.
@@ -118,7 +118,7 @@ export const snapshotTaker = ({
    * it. Undefined for a file the workspace cannot write -- one just deleted,
    * say.
    */
-  const keptAsDraft = (entry: Id, text: string | undefined) => {
+  const keepAsDraft = (entry: Id, text: string | undefined) => {
     if (text === undefined) return undefined;
     try {
       return workspace.keep(entry, text).transaction;
@@ -127,7 +127,7 @@ export const snapshotTaker = ({
     }
   };
 
-  const snapshot = ({ resolveDirty = false }: Taking = {}): Snapshot => {
+  const snapshot = ({ resolveDirty = false }: SnapshotOptions = {}): Snapshot => {
     // One pass, before anything is read, so every entry below is described
     // as of the same moment.
     const storedTransactions = new Map<Id, string>();
@@ -148,7 +148,7 @@ export const snapshotTaker = ({
          * too; the entry stays dirty, because that text still has to reach
          * the file once the room opens.
          */
-        const transaction = sharedText.storing() ?? keptAsDraft(entry, sharedText.source);
+        const transaction = sharedText.storing() ?? keepAsDraft(entry, sharedText.source);
         if (transaction !== undefined) storedTransactions.set(entry, transaction);
       }
 
@@ -196,7 +196,7 @@ export const snapshotTaker = ({
 };
 
 /** Each entry's write a snapshot sent, for `workspace.snapshot` to name. */
-const storedIn = (snapshot: Snapshot) =>
+const collectStoredWrites = (snapshot: Snapshot) =>
   new Map(
     snapshot.entries.flatMap((one) =>
       one.stored === undefined ? [] : [[one.entry, one.stored] as const],
@@ -212,49 +212,52 @@ const storedIn = (snapshot: Snapshot) =>
  * draft the text went into if it could not be shared. Writes already on
  * their way are named by `workspace.snapshot` itself.
  */
-export const submitted = (
+export const submitSnapshot = (
   workspace: Pick<Workspace, "snapshot">,
-  takeSnapshot: (options?: Taking) => Snapshot,
+  takeSnapshot: (options?: SnapshotOptions) => Snapshot,
 ): { snapshot: Snapshot; files: Id[]; submission: Submitting } => {
   const snapshot = takeSnapshot({ resolveDirty: true });
   const files = snapshot.entries.map((one) => one.entry);
-  const submission = workspace.snapshot(files, { stored: storedIn(snapshot) });
+  const submission = workspace.snapshot(files, { stored: collectStoredWrites(snapshot) });
   return { snapshot, files, submission };
 };
 
 /**
- * WHERE THEY ARE, besides what is on screen: the path of the file in front
+ * WHERE THEY ARE, besides what is on screen: the path of the file in focus
  * (the dock's active panel), and the paths open in tabs behind the ones on
  * screen. Named only: the tutor reads one if it needs it.
  */
-export const whereFrom = (
+export const describeTabs = (
   entries: readonly Pick<EntrySnapshot, "entry" | "path" | "open" | "visible">[],
-  front: Id | undefined,
-): { front?: string; behind: string[] } => ({
-  front: entries.find((one) => one.entry === front)?.path,
-  behind: entries.filter((one) => one.open && !one.visible).map((one) => one.path),
+  focusedEntry: Id | undefined,
+): { focusedPath?: string; backgroundTabPaths: string[] } => ({
+  focusedPath: entries.find((one) => one.entry === focusedEntry)?.path,
+  backgroundTabPaths: entries.filter((one) => one.open && !one.visible).map((one) => one.path),
 });
 
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `snapshot.harness.ts`.
 import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { whereOf } from "./snapshot.harness";
+import type { describeTabsOf } from "./snapshot.harness";
 
-declare namespace whereFrom {
+declare namespace describeTabs {
   /**
-   * The file in front by its path, a board or a document included; the
-   * files open but not on screen; nothing in front when no panel is active.
+   * The file in focus by its path, a board or a document included; the
+   * files open but not on screen; nothing in focus when no panel is active.
    */
-  export type Said = Table<
-    typeof whereOf,
+  export type Tabs = Table<
+    typeof describeTabsOf,
     [
       [
-        args: [front: "b", entries: [["a", "main.py", "on screen"], ["b", "deck.cards", "on screen"], ["c", "notes.md", "behind"], ["d", "data.csv", "closed"]]],
-        expected: { front: "deck.cards"; behind: ["notes.md"] },
+        args: [focused: "b", entries: [["a", "main.py", "on screen"], ["b", "deck.cards", "on screen"], ["c", "notes.md", "behind"], ["d", "data.csv", "closed"]]],
+        expected: { focusedPath: "deck.cards"; backgroundTabPaths: ["notes.md"] },
       ],
-      [args: [front: null, entries: [["a", "main.py", "behind"], ["c", "notes.md", "behind"]]], expected: { front: null; behind: ["main.py", "notes.md"] }],
-      [args: [front: "gone", entries: [["a", "main.py", "on screen"]]], expected: { front: null; behind: [] }],
+      [
+        args: [focused: null, entries: [["a", "main.py", "behind"], ["c", "notes.md", "behind"]]],
+        expected: { focusedPath: null; backgroundTabPaths: ["main.py", "notes.md"] },
+      ],
+      [args: [focused: "gone", entries: [["a", "main.py", "on screen"]]], expected: { focusedPath: null; backgroundTabPaths: [] }],
     ]
   >;
 }

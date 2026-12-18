@@ -29,7 +29,7 @@
    */
   export { OpenFile, SharedTextFile } from "./open-file.svelte";
   export type { EditorHooks, Execution, NonModelEditorProps } from "./open-file.svelte";
-  export type { EntrySnapshot, Snapshot, Taking } from "./snapshot";
+  export type { EntrySnapshot, Snapshot, SnapshotOptions } from "./snapshot";
   export type { CppRunner, KernelPool } from "./kernels";
   export type { Studying } from "./handles";
   export { Model } from "./recording";
@@ -88,12 +88,12 @@
   import { Events, type WorkspaceAddOn, type WorkspaceEvents, type WorkspaceHandle } from "../addons";
   import { cleaner } from "./utils";
   import type { EditorHooks, NonModelEditorProps, OpenFile } from "./open-file.svelte";
-  import { snapshotTaker, type Snapshot, type Taking } from "./snapshot";
+  import { snapshotTaker, type Snapshot, type SnapshotOptions } from "./snapshot";
   import { openFilesOverride } from "./override";
   import { cppRunnerFor, kernelPoolFor } from "./kernels";
   import { addonHandle, codeHands, reaching } from "./handles";
   import { recordingRuns, type Model } from "./recording";
-  import { questionsToTheTutor } from "./tutor-question";
+  import { createTutorAsker } from "./tutor-question";
   import { keepingOnLeaving } from "./leaving";
   import { fileTabs } from "./tabs";
   import { Activity } from "./activity";
@@ -133,7 +133,7 @@
     onEditor?: NonModelEditorProps["onEditor"];
     /** Handed the snapshot taker once there is one, for anything outside
      *  this component that needs to describe what the user is looking at. */
-    onSnapshot?: (take: (options?: Taking) => Snapshot) => void;
+    onSnapshot?: (take: (options?: SnapshotOptions) => Snapshot) => void;
     /**
      * One file open at a time: opening a second closes the first.
      *
@@ -378,8 +378,8 @@
     let workspaceChanged = $state(0);
     cleanup.add(workspace.watch(() => workspaceChanged++));
 
-    /** What the assistant panel lists as going with the next question. */
-    const attachmentsShown = () => {
+    /** What the assistant panel lists as going with the next question: every file on screen. */
+    const listFilesOnScreen = () => {
       void workspaceChanged;
       const current = snapshot();
       return current.visible.map(({ entry, path, executions }) => ({
@@ -423,7 +423,7 @@
             {
               snapshot,
               /** Lazy for the same reason `ask` below is. */
-              attachments: () => attachmentsShown(),
+              filesOnScreen: () => listFilesOnScreen(),
               conversation,
               /**
                * Lazy on purpose: the panel exists before the function that
@@ -551,7 +551,7 @@
     const onCodeExecution = recordingRuns({ workspace, snapshot, openFiles, model, acted });
 
     /** A question, sent with what the person is looking at. See `tutor-question.ts`. */
-    const askTheTutor = questionsToTheTutor({
+    const askTheTutor = createTutorAsker({
       workspace,
       snapshot,
       openFiles,
@@ -560,7 +560,7 @@
       acted,
       settings: () => ({ model: tutorModel, thinking: thinking.level }),
       /** The dock's active panel: the file the person last worked in. */
-      front: () => tabsAPI.activePanel?.id,
+      focusedEntry: () => tabsAPI.activePanel?.id,
     });
 
     const editorProps: EditorHooks = {
@@ -687,12 +687,12 @@
 {/snippet}
 
 {#snippet assistant({
-  params: { snapshot, attachments, conversation, ask, typed },
+  params: { snapshot, filesOnScreen, conversation, ask, typed },
 }: PanelProps<
   "grid",
   {
     snapshot: () => Snapshot;
-    attachments: () => { entry: Id; path: string; executions: number }[];
+    filesOnScreen: () => { entry: Id; path: string; executions: number }[];
     conversation: Conversation;
     ask: (text: string) => void;
     typed: (length: number) => void;
@@ -713,7 +713,7 @@
           (event.currentTarget as HTMLTextAreaElement | null)?.value.length ??
             0,
         )}
-      attached={attachments()}
+      filesOnScreen={filesOnScreen()}
     />
     {/if}
   </div>

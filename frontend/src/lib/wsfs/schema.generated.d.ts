@@ -549,10 +549,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Tool Answered
+         * Post Tool Answer
          * @description The browser, reporting on a tool the tutor asked it to use.
          */
-        post: operations["tool_answered_wsfs_workspaces__workspace_id__chat_tools_post"];
+        post: operations["post_tool_answer_wsfs_workspaces__workspace_id__chat_tools_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -569,7 +569,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Chose
+         * Record Choice
          * @description The person applied, or dismissed, a change the tutor offered them.
          *
          *     Kept so the card reads back as it was left (`Turn.choices`). 404 for a
@@ -577,7 +577,7 @@ export interface paths {
          *     asker's own. Saying it again is answered the same way, so a client may
          *     resend it.
          */
-        post: operations["chose_wsfs_workspaces__workspace_id__chat_choices_post"];
+        post: operations["record_choice_wsfs_workspaces__workspace_id__chat_choices_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -614,7 +614,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
-         * Answering
+         * AnswerEvent
          * @description One line of the answer stream.
          *
          *     TWO KINDS, and the second is not a courtesy. A delta is a piece; `ended`
@@ -622,7 +622,7 @@ export interface components {
          *     late, missed a frame, or wants to check what it assembled has the answer
          *     itself rather than only the pieces of it.
          */
-        Answering: {
+        AnswerEvent: {
             /**
              * Type
              * @enum {string}
@@ -646,83 +646,6 @@ export interface components {
             } | null;
         };
         /**
-         * Asked
-         * @description Where to listen for the answer.
-         *
-         *     The message id comes back too, though the client minted it: a client that
-         *     asked twice is told which question this is the answer to, rather than
-         *     having to assume.
-         */
-        Asked: {
-            /**
-             * Message
-             * Format: uuid
-             */
-            message: string;
-            /** Token */
-            token: string;
-        };
-        /**
-         * Asking
-         * @description A question, and everything needed to answer it in context.
-         */
-        Asking: {
-            /**
-             * Message
-             * Format: uuid
-             */
-            message: string;
-            /** Text */
-            text: string;
-            /** Snapshot */
-            snapshot?: string | null;
-            /** Attached */
-            attached?: components["schemas"]["Attaching"][];
-            /** Front */
-            front?: string | null;
-            /** Open Behind */
-            open_behind?: string[];
-            /** Offset */
-            offset?: number | null;
-            /** System */
-            system?: string | null;
-            /** Context */
-            context?: string | null;
-            /** Model */
-            model?: string | null;
-            board?: components["schemas"]["BoardShown"] | null;
-            document?: components["schemas"]["DocumentShown"] | null;
-            /** Thinking */
-            thinking?: string | null;
-        };
-        /** Attached */
-        Attached: {
-            /**
-             * Entry
-             * Format: uuid
-             */
-            entry: string;
-            /** Executions */
-            executions?: components["schemas"]["Executed"][];
-        };
-        /**
-         * Attaching
-         * @description One file put in front of the tutor, and which of its runs came too.
-         */
-        Attaching: {
-            /**
-             * Entry
-             * Format: uuid
-             */
-            entry: string;
-            /** Executions */
-            executions?: string[];
-            /** Path */
-            path?: string | null;
-            /** Seen */
-            seen?: string | null;
-        };
-        /**
          * BinaryBody
          * @description A file's content as a blob, uploaded first and named by its hash.
          */
@@ -740,33 +663,23 @@ export interface components {
             mime: string;
         };
         /**
-         * BoardShown
-         * @description A whiteboard the person had open when they asked: a short description
-         *     of every shape on it, and a picture of it, both as they were then.
-         *
-         *     SENT WHOLE ONLY WHEN SMALL. The question tells the tutor what the board
-         *     is and how many items of each kind it holds, and carries the items of a
-         *     small board, and the picture of one with handwriting on it; the tutor
-         *     reads the rest with `read_board` (`screen.py`), which answers from this.
-         *
-         *     PRESENT ONLY WHEN A BOARD IS OPEN, and its presence is what turns on the
-         *     board's tools (graphs, figures, editing the board), beside the workspace
-         *     tools every question is offered (`workspace.py`).
+         * CardChoice
+         * @description The person pressed Apply (and it worked) or Dismiss on a card the
+         *     tutor offered. See `ChatChoice`.
          */
-        BoardShown: {
-            /** Entry */
-            entry?: string | null;
+        CardChoice: {
             /**
-             * Path
-             * @default
+             * Message Id
+             * Format: uuid
              */
-            path: string;
-            /** Summary */
-            summary?: {
-                [key: string]: unknown;
-            };
-            /** Picture */
-            picture?: string | null;
+            message_id: string;
+            /** Call */
+            call: string;
+            /**
+             * Choice
+             * @enum {string}
+             */
+            choice: "applied" | "dismissed";
         };
         /**
          * Change
@@ -779,25 +692,6 @@ export interface components {
          * @enum {string}
          */
         Change: "created" | "written" | "unchanged" | "deleted";
-        /**
-         * Choosing
-         * @description The person pressed Apply (and it worked) or Dismiss on a card the
-         *     tutor offered. See `ChatChoice`.
-         */
-        Choosing: {
-            /**
-             * Message
-             * Format: uuid
-             */
-            message: string;
-            /** Call */
-            call: string;
-            /**
-             * Choice
-             * @enum {string}
-             */
-            choice: "applied" | "dismissed";
-        };
         /**
          * Clearing
          * @description Drafts whose work has since reached everybody else.
@@ -863,49 +757,31 @@ export interface components {
             seen: components["schemas"]["Seen"];
         };
         /**
-         * DocumentShown
-         * @description A structured document the person had on screen when they asked -- a
-         *     flashcard deck, a beat, a notebook, a JSON file: the file's own JSON
-         *     text, what it says in words, and a picture of the editor the person is
-         *     looking at, all as they were then.
+         * EditorView
+         * @description What one file's editor showed when the person asked, as the tutor is
+         *     told it.
          *
-         *     THE SAME DOCUMENT, TWO WAYS. A person works in an editor made for the
-         *     format; the tutor works on the text underneath, which models read and
-         *     write well, and looks at the picture to see what the person sees.
-         *
-         *     SENT WHOLE ONLY WHEN SMALL. The question tells the tutor what the
-         *     document is and how big, and carries a small one in words and as its
-         *     text; the tutor reads the rest, and sees the picture, with
-         *     `read_document` (`screen.py`), which answers from this.
-         *
-         *     PRESENT ONLY WHEN SUCH A DOCUMENT IS OPEN (and no board is), and its
-         *     presence is what brings the document kit. See `document.py`.
+         *     ONE SHAPE FOR EVERY EDITOR. A text editor says where the person is in
+         *     the file and leaves the file to be read at the snapshot; a whiteboard
+         *     or a structured document -- a flashcard deck, a beat, a notebook, a JSON
+         *     file -- carries its own content, as it was on screen, because its
+         *     editor holds more than the file says yet (unsaved typing) or says it
+         *     another way (a board's items). Both are on screen the same way, side by
+         *     side included, and the tutor is told about each.
          */
-        DocumentShown: {
-            /** Entry */
-            entry?: string | null;
-            /**
-             * Path
-             * @default
-             */
-            path: string;
-            /**
-             * Format
-             * @default json
-             */
-            format: string;
-            /**
-             * Text
-             * @default
-             */
-            text: string;
-            /**
-             * Description
-             * @default
-             */
-            description: string;
-            /** Picture */
-            picture?: string | null;
+        EditorView: {
+            /** Kind */
+            kind: string;
+            /** Visible Region */
+            visible_region?: string | null;
+            /** Execution Ids */
+            execution_ids?: string[];
+            /** Model Text */
+            model_text?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Picture Sha256 */
+            picture_sha256?: string | null;
         };
         /**
          * Event
@@ -1192,6 +1068,23 @@ export interface components {
             blocks: boolean;
         };
         /**
+         * QueryReceipt
+         * @description Where to listen for the answer.
+         *
+         *     The message id comes back too, though the client minted it: a client that
+         *     asked twice is told which question this is the answer to, rather than
+         *     having to assume.
+         */
+        QueryReceipt: {
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+            /** Token */
+            token: string;
+        };
+        /**
          * Reconstructed
          * @description What those transactions said -- whichever way each of them went.
          *
@@ -1340,6 +1233,36 @@ export interface components {
             saved_at: string | null;
             /** Saved By */
             saved_by: string | null;
+        };
+        /**
+         * ScreenFile
+         * @description One file on the person's screen as they asked, and what its editor
+         *     showed. Every panel showing one counts, side by side included; a file
+         *     shown twice is here once.
+         */
+        ScreenFile: {
+            /**
+             * Entry
+             * Format: uuid
+             */
+            entry: string;
+            /** Path */
+            path: string;
+            editor: components["schemas"]["EditorView"];
+        };
+        /**
+         * ScreenFileRecord
+         * @description A file that was on screen with an earlier question, and the runs its
+         *     terminal showed, as the transcript reads them back (`ChatAttachment`).
+         */
+        ScreenFileRecord: {
+            /**
+             * Entry
+             * Format: uuid
+             */
+            entry: string;
+            /** Executions */
+            executions?: components["schemas"]["Executed"][];
         };
         /**
          * Seen
@@ -1592,17 +1515,17 @@ export interface components {
          */
         Turn: {
             /**
-             * Message
+             * Message Id
              * Format: uuid
              */
-            message: string;
+            message_id: string;
             at: components["schemas"]["Occurrence"];
             /** Text */
             text: string;
-            /** Snapshot */
-            snapshot?: string | null;
-            /** Attached */
-            attached?: components["schemas"]["Attached"][];
+            /** Workspace Snapshot Id */
+            workspace_snapshot_id?: string | null;
+            /** Files On Screen */
+            files_on_screen?: components["schemas"]["ScreenFileRecord"][];
             /** Answer */
             answer?: string | null;
             /** Failure */
@@ -1625,6 +1548,37 @@ export interface components {
          * @enum {string}
          */
         Type: "file" | "folder";
+        /**
+         * UserQuery
+         * @description A question, and everything needed to answer it in context.
+         */
+        UserQuery: {
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+            /** Text */
+            text: string;
+            /** Workspace Snapshot Id */
+            workspace_snapshot_id?: string | null;
+            /** Files On Screen */
+            files_on_screen?: components["schemas"]["ScreenFile"][];
+            /** Focused Path */
+            focused_path?: string | null;
+            /** Background Tab Paths */
+            background_tab_paths?: string[];
+            /** Offset */
+            offset?: number | null;
+            /** System */
+            system?: string | null;
+            /** Context */
+            context?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Thinking */
+            thinking?: string | null;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -2434,7 +2388,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Asking"];
+                "application/json": components["schemas"]["UserQuery"];
             };
         };
         responses: {
@@ -2444,7 +2398,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Asked"];
+                    "application/json": components["schemas"]["QueryReceipt"];
                 };
             };
             /** @description Validation Error */
@@ -2458,7 +2412,7 @@ export interface operations {
             };
         };
     };
-    tool_answered_wsfs_workspaces__workspace_id__chat_tools_post: {
+    post_tool_answer_wsfs_workspaces__workspace_id__chat_tools_post: {
         parameters: {
             query: {
                 token: string;
@@ -2496,7 +2450,7 @@ export interface operations {
             };
         };
     };
-    chose_wsfs_workspaces__workspace_id__chat_choices_post: {
+    record_choice_wsfs_workspaces__workspace_id__chat_choices_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -2507,7 +2461,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Choosing"];
+                "application/json": components["schemas"]["CardChoice"];
             };
         };
         responses: {
@@ -2549,7 +2503,7 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": unknown;
-                    "application/json": components["schemas"]["Answering"];
+                    "application/json": components["schemas"]["AnswerEvent"];
                 };
             };
             /** @description Validation Error */

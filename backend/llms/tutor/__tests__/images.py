@@ -1,5 +1,5 @@
 """Pictures handed to the tutor: which go as they are, which are shrunk to
-what a provider takes (`fitted`), and where they go in the message the model
+what a provider takes (`fit_image`), and where they go in the message the model
 is given (`_messages`).
 """
 
@@ -9,7 +9,7 @@ import io
 from PIL import Image as Pillow
 
 from llms.tutor.llm import _messages
-from llms.tutor.tutor import MOST_IMAGE_BYTES, Image, Said, fitted
+from llms.tutor.tutor import MOST_IMAGE_BYTES, Image, ChatMessage, fit_image
 
 
 def png(width: int, height: int) -> bytes:
@@ -20,13 +20,13 @@ def png(width: int, height: int) -> bytes:
 
 def test_small_image_goes_as_it_is() -> None:
     data = png(64, 64)
-    image = fitted("plot.png", "image/png", data)
+    image = fit_image("plot.png", "image/png", data)
     assert image == Image(name="plot.png", mime="image/png", data=data)
 
 
 def test_non_image_is_not_an_image() -> None:
-    assert fitted("notes.pdf", "application/pdf", b"%PDF") is None
-    assert fitted("photo.png", "image/png", b"not really a png") is None
+    assert fit_image("notes.pdf", "application/pdf", b"%PDF") is None
+    assert fit_image("photo.png", "image/png", b"not really a png") is None
 
 
 def test_wide_but_small_image_is_shrunk_too() -> None:
@@ -34,7 +34,7 @@ def test_wide_but_small_image_is_shrunk_too() -> None:
     Pillow.new("RGB", (6000, 200), "white").save(out, format="PNG")
     data = out.getvalue()
     assert len(data) < MOST_IMAGE_BYTES
-    image = fitted("banner.png", "image/png", data)
+    image = fit_image("banner.png", "image/png", data)
     assert image is not None and image.mime == "image/jpeg"
     with Pillow.open(io.BytesIO(image.data)) as shrunk:
         assert shrunk.size[0] <= 1568
@@ -43,7 +43,7 @@ def test_wide_but_small_image_is_shrunk_too() -> None:
 def test_transparent_background_becomes_white() -> None:
     out = io.BytesIO()
     Pillow.new("RGBA", (2000, 2000), (0, 0, 0, 0)).save(out, format="PNG")
-    image = fitted("plot.png", "image/png", out.getvalue())
+    image = fit_image("plot.png", "image/png", out.getvalue())
     assert image is not None
     with Pillow.open(io.BytesIO(image.data)) as flat:
         assert flat.getpixel((10, 10)) == (255, 255, 255)
@@ -52,7 +52,7 @@ def test_transparent_background_becomes_white() -> None:
 def test_big_image_is_shrunk() -> None:
     data = png(3000, 2200)
     assert len(data) > MOST_IMAGE_BYTES
-    image = fitted("photo.png", "image/png", data)
+    image = fit_image("photo.png", "image/png", data)
     assert image is not None
     assert image.mime == "image/jpeg"
     assert len(image.data) <= MOST_IMAGE_BYTES
@@ -61,16 +61,16 @@ def test_big_image_is_shrunk() -> None:
 
 
 def test_unreadable_big_image_is_dropped() -> None:
-    assert fitted("photo.png", "image/png", b"x" * (MOST_IMAGE_BYTES + 1)) is None
+    assert fit_image("photo.png", "image/png", b"x" * (MOST_IMAGE_BYTES + 1)) is None
 
 
 def test_text_only_message_stays_a_string() -> None:
-    assert _messages([Said(role="user", text="hi")]) == [{"role": "user", "content": "hi"}]
+    assert _messages([ChatMessage(role="user", text="hi")]) == [{"role": "user", "content": "hi"}]
 
 
 def test_images_become_parts_before_the_text() -> None:
     picture = Image(name="plot.png", mime="image/png", data=b"\x89PNG")
-    [message] = _messages([Said(role="user", text="what is this?", images=(picture,))])
+    [message] = _messages([ChatMessage(role="user", text="what is this?", images=(picture,))])
     assert message["role"] == "user"
     parts = message["content"]
     assert [part["type"] for part in parts] == ["text", "image_url", "text"]

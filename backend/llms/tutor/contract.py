@@ -1,4 +1,4 @@
-"""The tutor's wire shapes: asking, hearing, and the transcript.
+"""The tutor's wire shapes: a question, its answer, and the transcript.
 
 Split out of `wsfs/contract.py`, which keeps the file system's. The client's
 types are still generated from both (`wsfs/generate_client.py`
@@ -18,80 +18,66 @@ from wsfs.contract import Executed, Occurrence
 # -- the tutor ------------------------------------------------------------------------
 
 
-class Attaching(BaseModel):
-    """One file put in front of the tutor, and which of its runs came too."""
+class EditorView(BaseModel):
+    """What one file's editor showed when the person asked, as the tutor is
+    told it.
+
+    ONE SHAPE FOR EVERY EDITOR. A text editor says where the person is in
+    the file and leaves the file to be read at the snapshot; a whiteboard
+    or a structured document -- a flashcard deck, a beat, a notebook, a JSON
+    file -- carries its own content, as it was on screen, because its
+    editor holds more than the file says yet (unsaved typing) or says it
+    another way (a board's items). Both are on screen the same way, side by
+    side included, and the tutor is told about each.
+    """
+
+    kind: str = Field(max_length=40)
+    """`code` for the text editor; `board` for a whiteboard; otherwise the
+    structured document's format: `cards`, `beat`, `circuit`, `molecule`,
+    `reading`, `notebook`, `json`, `settings`. A board brings the board's
+    kit, any other structured document the document kit (`briefing.py`)."""
+
+    visible_region: str | None = Field(default=None, max_length=500)
+    """What the editor shows of the file, in a few words: the lines in
+    view, where the cursor is, what is selected. Given by a text editor, so
+    the tutor knows where the person is looking without a picture."""
+
+    execution_ids: list[UUID] = Field(default_factory=list, max_length=50)
+    """The runs the file's terminal shows, by id: named individually rather
+    than "the last few", because what matters is what the person was looking
+    at, and only they know that. Each run was recorded on its own when it
+    ran (`frontend/src/lib/workspace/recording.ts`); this names them."""
+
+    model_text: str | None = Field(default=None, max_length=1_000_000)
+    """The editor's content as the model reads it: a structured document's
+    JSON text as it is on screen, unsaved typing included; a board's items
+    (`BoardSummary` from `frontend/src/lib/editors/whiteboard/operations.ts`)
+    as JSON. Absent for the text editor: the server reads the file at the
+    snapshot."""
+
+    description: str | None = Field(default=None, max_length=100_000)
+    """A structured document in words, as its editor shows it."""
+
+    picture_sha256: str | None = Field(default=None, max_length=64)
+    """The sha256 of a PNG of the board or the editor, taken and stored as
+    one of the workspace's loose blobs as they asked. Null when none could be
+    taken, or the board is empty. The model is shown a board's with the
+    question when the board holds handwriting, and otherwise only when it
+    asks for it (`screen.py`)."""
+
+
+class ScreenFile(BaseModel):
+    """One file on the person's screen as they asked, and what its editor
+    showed. Every panel showing one counts, side by side included; a file
+    shown twice is here once."""
 
     entry: UUID
-    executions: list[UUID] = Field(default_factory=list, max_length=50)
-    """Named individually rather than "the last few", because what matters is
-    what the person was looking at, and only they know that."""
+    path: str = Field(max_length=1_000)
+    """The file's path as the person sees it, to name it by. The tutor's
+    reads find files by path, at the snapshot; its board and document tools
+    take it as `file_path`."""
 
-    path: str | None = Field(default=None, max_length=1_000)
-    """The file's path as the person sees it, to name it by. A label only:
-    the tutor's reads find files by path themselves, at the snapshot."""
-
-    seen: str | None = Field(default=None, max_length=500)
-    """What the file's editor shows of it, in a few words: the lines in view,
-    where the cursor is, what is selected. Given by the editor, so the tutor
-    knows where the person is looking without a picture."""
-
-
-class BoardShown(BaseModel):
-    """A whiteboard the person had open when they asked: a short description
-    of every shape on it, and a picture of it, both as they were then.
-
-    SENT WHOLE ONLY WHEN SMALL. The question tells the tutor what the board
-    is and how many items of each kind it holds, and carries the items of a
-    small board, and the picture of one with handwriting on it; the tutor
-    reads the rest with `read_board` (`screen.py`), which answers from this.
-
-    PRESENT ONLY WHEN A BOARD IS OPEN, and its presence is what turns on the
-    board's tools (graphs, figures, editing the board), beside the workspace
-    tools every question is offered (`workspace.py`).
-    """
-
-    entry: UUID | None = None
-    path: str = Field(default="", max_length=1_000)
-    summary: dict[str, Any] = Field(default_factory=dict)
-    """`BoardSummary` from `frontend/src/lib/editors/whiteboard/operations.ts`."""
-    picture: str | None = Field(default=None, max_length=64)
-    """The sha256 of a PNG of the board, taken and stored as one of the
-    workspace's loose blobs as they asked. Null for an empty board. The
-    model is shown it with the question when the board holds handwriting,
-    and otherwise only when it asks for it."""
-
-
-class DocumentShown(BaseModel):
-    """A structured document the person had on screen when they asked -- a
-    flashcard deck, a beat, a notebook, a JSON file: the file's own JSON
-    text, what it says in words, and a picture of the editor the person is
-    looking at, all as they were then.
-
-    THE SAME DOCUMENT, TWO WAYS. A person works in an editor made for the
-    format; the tutor works on the text underneath, which models read and
-    write well, and looks at the picture to see what the person sees.
-
-    SENT WHOLE ONLY WHEN SMALL. The question tells the tutor what the
-    document is and how big, and carries a small one in words and as its
-    text; the tutor reads the rest, and sees the picture, with
-    `read_document` (`screen.py`), which answers from this.
-
-    PRESENT ONLY WHEN SUCH A DOCUMENT IS OPEN (and no board is), and its
-    presence is what brings the document kit. See `document.py`.
-    """
-
-    entry: UUID | None = None
-    path: str = Field(default="", max_length=1_000)
-    format: str = Field(default="json", max_length=40)
-    """`cards`, `beat`, `notebook` or `json`."""
-    text: str = Field(default="", max_length=400_000)
-    """The file's JSON text as it is on screen, unsaved typing included."""
-    description: str = Field(default="", max_length=100_000)
-    """The document in words, as its editor shows it."""
-    picture: str | None = Field(default=None, max_length=64)
-    """The sha256 of a PNG of the editor, taken and stored as one of the
-    workspace's loose blobs as they asked. Null when none could be taken.
-    The model is shown it only when it asks for it."""
+    editor: EditorView
 
 
 class ToolAnswer(BaseModel):
@@ -108,32 +94,37 @@ class ToolAnswer(BaseModel):
     """Anything structured worth keeping beside the call: ids made, and so on."""
 
 
-class Asking(BaseModel):
+class UserQuery(BaseModel):
     """A question, and everything needed to answer it in context."""
 
-    message: UUID
+    message_id: UUID
     """Minted by the client, so asking twice is answered rather than asked
     twice -- the same reason every other id here is."""
 
     text: str = Field(min_length=1, max_length=32_000)
 
-    snapshot: UUID | None = None
-    """The workspace as it stood when this was asked.
+    workspace_snapshot_id: UUID | None = None
+    """The id of ONE snapshot of the whole workspace, as it stood when this
+    was asked: every file's version, unsaved typing included.
 
     Nullable because a snapshot is a transaction like any other and can be
-    refused, or never sent at all. See `ChatAskedRow.snapshot`.
+    refused, or never sent at all. See `ChatQuestion.snapshot`. Without one,
+    the text editors' files are not on screen for the tutor: nothing names
+    what they held.
     """
 
-    attached: list[Attaching] = Field(default_factory=list, max_length=50)
-    """The files on screen: every panel showing one, side by side. Not a
-    board or a document, which go as `board` and `document`."""
+    files_on_screen: list[ScreenFile] = Field(default_factory=list, max_length=50)
+    """Every file visible on the person's screen, side-by-side panels
+    included, each once, with what its editor showed: text files, boards and
+    structured documents alike. See `ScreenFile`."""
 
-    front: str | None = Field(default=None, max_length=1_000)
-    """The path of the file in front: the panel the person last worked in.
-    One of those on screen, a board's or a document's included. A label, as
-    `Attaching.path` is: the tutor is told which one it is."""
+    focused_path: str | None = Field(default=None, max_length=1_000)
+    """The path of the panel the person last worked in: one of the files on
+    screen. A label, as `ScreenFile.path` is: the tutor is told which one it
+    is, and it is the board or the document a tool means when it names none
+    and more than one of its kind is on screen (`screen.resolve_file_path`)."""
 
-    open_behind: list[Annotated[str, Field(max_length=1_000)]] = Field(default_factory=list, max_length=100)
+    background_tab_paths: list[Annotated[str, Field(max_length=1_000)]] = Field(default_factory=list, max_length=100)
     """The paths of the other files open in tabs, behind the ones on screen.
     Named only: the tutor reads one if it needs to."""
 
@@ -155,7 +146,7 @@ class Asking(BaseModel):
     NOT WRITTEN DOWN, deliberately. What a transcript holds is what was said
     to and by the tutor, and instructions nobody uttered are neither. A caller
     that wants the same standing instructions on the next question sends them
-    again, exactly as it sends the files again -- see `screen.where` for
+    again, exactly as it sends the files again -- see `screen.describe_screen` for
     the same rule and the same reason: the copy carried forward is the one
     that is out of date.
     """
@@ -186,16 +177,9 @@ class Asking(BaseModel):
 
     WRITTEN DOWN, unlike `system` above, and the difference is not
     inconsistency: an instruction is something a caller said, while this is
-    what said the answer. `ChatAnsweredRow.model` is where it lands, which is
+    what said the answer. `ChatAnswer.model` is where it lands, which is
     what makes two answers to the same question tellable apart afterwards.
     """
-
-    board: BoardShown | None = None
-    """The whiteboard on screen, if any. See `BoardShown`."""
-
-    document: DocumentShown | None = None
-    """The structured document on screen, if any and no board is. See
-    `DocumentShown`."""
 
     thinking: str | None = None
     """How hard the model should think before answering this one.
@@ -218,7 +202,7 @@ class Asking(BaseModel):
     """
 
 
-class Asked(BaseModel):
+class QueryReceipt(BaseModel):
     """Where to listen for the answer.
 
     The message id comes back too, though the client minted it: a client that
@@ -226,11 +210,14 @@ class Asked(BaseModel):
     having to assume.
     """
 
-    message: UUID
+    message_id: UUID
     token: str
 
 
-class Attached(BaseModel):
+class ScreenFileRecord(BaseModel):
+    """A file that was on screen with an earlier question, and the runs its
+    terminal showed, as the transcript reads them back (`ChatAttachment`)."""
+
     entry: UUID
     executions: list[Executed] = Field(default_factory=list)
 
@@ -242,31 +229,31 @@ Choice = Literal["applied", "dismissed"]
 class Turn(BaseModel):
     """One exchange, as the panel reads it back."""
 
-    message: UUID
+    message_id: UUID
     at: Occurrence
     text: str
-    snapshot: UUID | None = None
-    attached: list[Attached] = Field(default_factory=list)
+    workspace_snapshot_id: UUID | None = None
+    files_on_screen: list[ScreenFileRecord] = Field(default_factory=list)
     answer: str | None = None
     """What the tutor said, or null if it never finished saying it."""
     failure: str | None = None
     model: str | None = None
     thinking: str | None = None
     """How hard that model was asked to think, or null if nobody said -- see
-    `ChatAnsweredRow.thinking` for why those nulls are not all one thing."""
+    `ChatAnswer.thinking` for why those nulls are not all one thing."""
     parts: list[dict[str, Any]] | None = None
-    """The answer in order, when it used tools. See `ChatAnsweredRow.parts`."""
+    """The answer in order, when it used tools. See `ChatAnswer.parts`."""
     choices: dict[str, Choice] = Field(default_factory=dict)
     """What the person did with each change the answer offered, by the
     tool call's `id` among `parts`: applied or dismissed. A change they have
     done neither with is not here. See `ChatChoice`."""
 
 
-class Choosing(BaseModel):
+class CardChoice(BaseModel):
     """The person pressed Apply (and it worked) or Dismiss on a card the
     tutor offered. See `ChatChoice`."""
 
-    message: UUID
+    message_id: UUID
     """The question whose answer offered the change."""
     call: str = Field(min_length=1, max_length=200)
     """The tool call the card is for: its `id` among the answer's parts."""
@@ -281,7 +268,7 @@ class Transcript(BaseModel):
     """Whether there is anything older. See `History.more`."""
 
 
-class Answering(BaseModel):
+class AnswerEvent(BaseModel):
     """One line of the answer stream.
 
     TWO KINDS, and the second is not a courtesy. A delta is a piece; `ended`

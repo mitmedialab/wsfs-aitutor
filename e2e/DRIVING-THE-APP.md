@@ -294,8 +294,9 @@ newest that exists. `CHROME=/path/to/chrome` overrides.
 
 **`data-region` is the stable selector vocabulary.** The workspace labels its
 structure: `explorer`, `tree`, `file`, `file-toolbar`, `runner`, `run`, `clear`,
-`run-history`, `outputs`, `execution`, `assistant`, `attached-files`,
-`attached-runs`, `problem-header`, `workspace-identity`, `header`, `shell`.
+`run-history`, `outputs`, `execution`, `assistant`, `files-on-screen`,
+`screen-file-runs`, `no-files-on-screen`, `problem-header`,
+`workspace-identity`, `header`, `shell`.
 Prefer these over class names.
 
 ### Known noise, and which of it is real

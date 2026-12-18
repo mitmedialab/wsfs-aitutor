@@ -304,15 +304,17 @@ workspace, through Zoom's Video SDK. It is optional, and off without keys.
 It answers in a **conversation**, using **tools**.
 
 **One tutor** (`llms/tutor/briefing.py`). There is one tutor, whatever is
-open. Each question is briefed in the same order: what every tutor is, its
+on screen. Each question is briefed in the same order: what every tutor is, its
 **kits**, what it may do to the student's work, how to teach (the
 **instructions**), and who is asking. What is on screen decides only which
 kits. How the tutor behaves is the course's and the activity's to set, never
 the editor's.
 
 **Kit** (`llms/tutor/kit.py`). A few paragraphs and the tools that go with
-them, given to a question because of what is open or what the tutor may do:
-- the board's or a document's, when one is open;
+them, given to a question because of what is on screen or what the tutor
+may do:
+- the board's, when any board is on screen, and the documents', when any
+  structured document is; both, when both are;
 - the workspace's (reading files, offering changes);
 - its own Python's (`run_python`), when it runs code;
 - the folders' (`/course`, `/activity`, and `/tutor` and `/memory` when it
@@ -351,19 +353,21 @@ workspace, kept on the server. Each question carries:
 
 - the question;
 - the **snapshot**;
-- the names of the files on screen, with what each editor shows of its file
-  (the lines in view, the cursor, a selection), which one is in front, and
-  which are open behind;
-- for an open whiteboard or document, a line saying what it is and how big,
-  and a picture of it, stored as a blob and named by its hash;
-- a small whiteboard's items, or a small document's words and text, whole,
-  and the picture of a whiteboard with handwriting on it.
+- every file on screen, each panel of a split dock included, with what each
+  editor shows of its file (the lines in view, the cursor, a selection),
+  which one is focused, and which are open in tabs behind;
+- for each whiteboard or document on screen, a line saying what it is and
+  how big, and a picture of it, stored as a blob and named by its hash;
+- small whiteboards' items, or small documents' words and text, whole,
+  within one budget for them all, and the pictures of whiteboards with
+  handwriting on them.
 
 The files themselves are not sent, and neither is a large board's or
 document's content, nor any other picture. The tutor reads what it needs
 with its tools, as it all was when the question was asked: `read_file` (an
 image file comes back as the picture), `read_board` and `read_document`
-(with `picture: true`, the picture too). See
+(with `picture: true`, the picture too). With more than one board or
+document on screen, a tool names the one it means (`file_path`). See
 [TUTOR.md](TUTOR.md#what-a-question-carries).
 
 **Tool.** Something the tutor can do while answering. There are two kinds:
@@ -371,13 +375,13 @@ image file comes back as the picture), `read_board` and `read_document`
 - A **server tool** runs on the server:
   - `list_files`, `read_file` (any version), `search_files`;
   - `read_board`, `read_document` (as they were when the question was
-    asked);
+    asked; `file_path` names which, when more than one is on screen);
   - `file_history`, `read_run_output`;
   - `write_file`, `edit_file`, `delete_file` (in its own folders only).
 - A **browser tool** runs in the person's tab:
   - `run_python`, `run_file`;
   - `propose_edit`, `create_file`, `show_lines`;
-  - the document and board tools.
+  - the document and board tools, each on the file its `file_path` names.
 
 A browser tool's result comes back to the server, and then to the model.
 

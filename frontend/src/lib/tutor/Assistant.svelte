@@ -54,7 +54,7 @@
   //import { Suggestion, Suggestions } from "../components/ai-elements/suggestion";
   import PanelHeading from "../workspace/shell/PanelHeading.svelte";
   import TextSizeSlider from "../workspace/shell/TextSizeSlider.svelte";
-  import AttachedFiles from "./AttachedFiles.svelte";
+  import FilesOnScreen from "./FilesOnScreen.svelte";
   import ConsentToggle from "./ConsentToggle.svelte";
   import ToolPart from "./ToolPart.svelte";
   import ThinkingSlider from "./ThinkingSlider.svelte";
@@ -66,7 +66,7 @@
 
   let {
     conversation,
-    attached,
+    filesOnScreen,
     thinking,
     oninput,
     onAsk,
@@ -75,8 +75,8 @@
   }: {
     /** The transcript shown, and where a question asked here goes. */
     conversation: Conversation;
-    /** What goes with the next question, and how much goes with each. */
-    attached: { entry: Id; path: string; executions: number }[];
+    /** The files on screen that go with the next question, and how many runs with each. */
+    filesOnScreen: { entry: Id; path: string; executions: number }[];
     /**
      * How hard the tutor is asked to think, and what this model allows.
      *
@@ -121,15 +121,15 @@
    * reason the version history uses one: it fires once when the top comes into
    * view instead of on every pixel of every scroll.
    */
-  let earlier = $state<HTMLElement | undefined>(undefined);
+  let earlierSentinel = $state<HTMLElement | undefined>(undefined);
   $effect(() => {
-    const sentinel = earlier;
+    const sentinel = earlierSentinel;
     if (sentinel === undefined || !conversation.more) return;
-    const watching = new IntersectionObserver((entries) => {
-      if (entries.some((one) => one.isIntersecting)) void conversation.earlier();
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((one) => one.isIntersecting)) void conversation.loadEarlier();
     });
-    watching.observe(sentinel);
-    return () => watching.disconnect();
+    observer.observe(sentinel);
+    return () => observer.disconnect();
   });
 </script>
 
@@ -177,13 +177,13 @@
         <!-- Seeing this is asking for the page before it; the button is for
              a browser that never fires the observer, and for somebody who
              would rather click than scroll. -->
-        <div bind:this={earlier} class="flex justify-center">
+        <div bind:this={earlierSentinel} class="flex justify-center">
           <Button
             variant="outline"
             size="sm"
             data-region="earlier"
             disabled={conversation.reading}
-            onclick={() => conversation.earlier()}
+            onclick={() => conversation.loadEarlier()}
           >
             {conversation.reading ? "Loading…" : "Earlier questions"}
           </Button>
@@ -207,7 +207,7 @@
                   <ToolPart
                     {part}
                     workspace={conversation.workspace}
-                    chose={(choice) => conversation.chose(turn.id, part.id, choice)}
+                    recordChoice={(choice) => conversation.recordChoice(turn.id, part.id, choice)}
                   />
                 {/if}
               {/each}
@@ -256,7 +256,7 @@
     {/if} -->
     <PromptInput onSubmit={(message: PromptInputMessage) => ask(message.text)}>
       <PromptInputHeader class="border-b px-3 py-2">
-        <AttachedFiles {attached} />
+        <FilesOnScreen files={filesOnScreen} />
       </PromptInputHeader>
       <PromptInputBody>
         <PromptInputTextarea placeholder={chat.placeholder} {oninput} />

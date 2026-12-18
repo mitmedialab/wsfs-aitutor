@@ -1,6 +1,6 @@
 """The tutor's tool loop, over every provider, with the vendor faked.
 
-`Tutoring.start_with_tools` asks, runs the calls the model made, sends the
+`Generations.start_with_tools` asks, runs the calls the model made, sends the
 results back and asks again. These run that loop end to end for each provider
 -- a call, its result, then an answer that uses it -- with the same streams
 the provider tests use (see `llms/providers/__tests__`), and check the second
@@ -23,10 +23,10 @@ from llms.providers.google import GoogleProvider
 from llms.providers.openai import OpenAIProvider
 from llms.providers.openrouter import OpenRouterProvider
 from llms.tutor.llm import Tutor
-from llms.tutor.tutor import Finished, Said, Tutoring
+from llms.tutor.tutor import AnswerRecord, ChatMessage, Generations
 
 
-def anthropic_answered(request: dict[str, Any]) -> bool:
+def has_anthropic_result(request: dict[str, Any]) -> bool:
     """The turn's blocks, then the result as a `tool_result` block. (The
     tutor asks for prefix caching, so the call's block also carries the
     cache mark.)"""
@@ -40,7 +40,7 @@ def anthropic_answered(request: dict[str, Any]) -> bool:
     )
 
 
-def openai_answered(request: dict[str, Any]) -> bool:
+def has_openai_result(request: dict[str, Any]) -> bool:
     """The turn's items, then the result as a `function_call_output`."""
     call_message, result_message = request["input"][-2:]
     return call_message == openai_tools.CALL and result_message == {
@@ -50,7 +50,7 @@ def openai_answered(request: dict[str, Any]) -> bool:
     }
 
 
-def gemini_answered(request: dict[str, Any]) -> bool:
+def has_gemini_result(request: dict[str, Any]) -> bool:
     """The model's signed call, then the result as a `function_response`."""
     call_message, result_message = request["contents"][-2:]
     [call] = [part for part in call_message.parts if part.function_call]
@@ -62,7 +62,7 @@ def gemini_answered(request: dict[str, Any]) -> bool:
     )
 
 
-def openrouter_answered(request: dict[str, Any]) -> bool:
+def has_openrouter_result(request: dict[str, Any]) -> bool:
     """`tool_calls` and the reasoning, then the result as a `tool` message."""
     call_message, result_message = request["messages"][-2:]
     return (
@@ -73,10 +73,10 @@ def openrouter_answered(request: dict[str, Any]) -> bool:
 
 
 CASES = {
-    "anthropic": (anthropic, AnthropicProvider, anthropic_tools, anthropic_tools.THINKS_THEN_CALLS, anthropic_answered),
-    "openai": (openai, OpenAIProvider, openai_tools, openai_tools.ONE_CALL, openai_answered),
-    "gemini": (google, GoogleProvider, gemini_tools, gemini_tools.SIGNED_CALL, gemini_answered),
-    "openrouter": (openrouter, OpenRouterProvider, openrouter_tools, openrouter_tools.KIMI_CALLS, openrouter_answered),
+    "anthropic": (anthropic, AnthropicProvider, anthropic_tools, anthropic_tools.THINKS_THEN_CALLS, has_anthropic_result),
+    "openai": (openai, OpenAIProvider, openai_tools, openai_tools.ONE_CALL, has_openai_result),
+    "gemini": (google, GoogleProvider, gemini_tools, gemini_tools.SIGNED_CALL, has_gemini_result),
+    "openrouter": (openrouter, OpenRouterProvider, openrouter_tools, openrouter_tools.KIMI_CALLS, has_openrouter_result),
 }
 """Per provider: its module, its class, its tests (for `MODEL` and `ANSWER`),
 the stream in which the model calls `weather` for Paris, and how to tell the
@@ -85,7 +85,7 @@ follow-up request carried the result."""
 
 @pytest.mark.parametrize("name", CASES)
 async def test_a_call_is_run_and_its_result_answered(monkeypatch, name):
-    module, Provider, script, calls, answered = CASES[name]
+    module, Provider, script, calls, has_result = CASES[name]
     install(monkeypatch, module, vendor := Vendor(calls, script.ANSWER))
     result = await _run(Tutor(model=script.MODEL, providers=(Provider(),), fallback=None))
 
@@ -95,14 +95,14 @@ async def test_a_call_is_run_and_its_result_answered(monkeypatch, name):
     assert (tool["name"], tool["input"]) == ("weather", {"city": "Paris"})
     assert tool["result"]["text"] == "sunny in Paris"
     assert len(vendor.requests) == 2
-    assert answered(vendor.last)
+    assert has_result(vendor.last)
 
 
 @pytest.mark.parametrize("name", CASES)
 async def test_a_tool_that_has_to_wait_is_awaited_and_its_result_answered(monkeypatch, name):
     """A server tool may be a coroutine -- one bound to its question, like the
     workspace reads in `workspace.py` -- and the loop waits for it."""
-    module, Provider, script, calls, answered = CASES[name]
+    module, Provider, script, calls, has_result = CASES[name]
     install(monkeypatch, module, vendor := Vendor(calls, script.ANSWER))
     inputs: list[dict[str, Any]] = []
 
@@ -117,20 +117,20 @@ async def test_a_tool_that_has_to_wait_is_awaited_and_its_result_answered(monkey
 
     assert result.failure is None
     assert inputs == [{"city": "Paris"}]
-    assert answered(vendor.last)
+    assert has_result(vendor.last)
 
 
-async def _run(tutor: Tutor, server: dict[str, Any] | None = None) -> Finished:
-    outcome: asyncio.Future[Finished] = asyncio.get_running_loop().create_future()
+async def _run(tutor: Tutor, server: dict[str, Any] | None = None) -> AnswerRecord:
+    outcome: asyncio.Future[AnswerRecord] = asyncio.get_running_loop().create_future()
 
-    async def record(result: Finished) -> None:
+    async def record(result: AnswerRecord) -> None:
         outcome.set_result(result)
 
     async def pictures(_: Any) -> list[dict[str, Any]]:
         return []
 
-    Tutoring(tutor, now=lambda: datetime.now(timezone.utc)).start_with_tools(
-        [Said(role="user", text="Weather in Paris?")],
+    Generations(tutor, now=lambda: datetime.now(timezone.utc)).start_with_tools(
+        [ChatMessage(role="user", text="Weather in Paris?")],
         record,
         None,
         None,
@@ -149,81 +149,81 @@ def _text(chunks: list[Any], module: ModuleType) -> str:
 # -- a browser call the server prepares ------------------------------------------------
 
 
-async def _prepared_run(
-    monkeypatch: pytest.MonkeyPatch, preparing: Any, browser: dict[str, Any] | None = None
-) -> tuple[Finished, list[dict[str, Any]], Vendor]:
-    """`weather` as a browser tool with `preparing` for it: what finished,
+async def _run_prepared_call(
+    monkeypatch: pytest.MonkeyPatch, preparer: Any, browser: dict[str, Any] | None = None
+) -> tuple[AnswerRecord, list[dict[str, Any]], Vendor]:
+    """`weather` as a browser tool with `preparer` for it: what finished,
     the tool events the stream said, and the vendor. `browser`, if given, is
     what the browser answers once it is asked."""
     install(monkeypatch, anthropic, vendor := Vendor(anthropic_tools.THINKS_THEN_CALLS, anthropic_tools.ANSWER))
-    outcome: asyncio.Future[Finished] = asyncio.get_running_loop().create_future()
+    outcome: asyncio.Future[AnswerRecord] = asyncio.get_running_loop().create_future()
 
-    async def record(result: Finished) -> None:
+    async def record(result: AnswerRecord) -> None:
         outcome.set_result(result)
 
     async def pictures(_: Any) -> list[dict[str, Any]]:
         return []
 
-    tutoring = Tutoring(
+    tutoring = Generations(
         Tutor(model=anthropic_tools.MODEL, providers=(AnthropicProvider(),), fallback=None),
         now=lambda: datetime.now(timezone.utc),
     )
     token = tutoring.start_with_tools(
-        [Said(role="user", text="Weather in Paris?")],
+        [ChatMessage(role="user", text="Weather in Paris?")],
         record,
         None,
         None,
         [WEATHER],
         {},
         pictures,
-        {"weather": preparing},
+        {"weather": preparer},
     )
     generation = tutoring.claim(token)
     assert generation is not None
     if browser is not None:
-        while not generation.waiting:
+        while not generation.pending_calls:
             await asyncio.sleep(0.01)
-        [call] = generation.waiting
-        assert generation.answered(call, browser)
+        [call] = generation.pending_calls
+        assert generation.deliver_result(call, browser)
     answer = await asyncio.wait_for(outcome, 5)
     events = [piece for piece in generation.pieces if isinstance(piece, dict)]
     return answer, events, vendor
 
 
 async def test_a_browser_call_is_sent_what_the_server_adds_and_recorded_as_the_model_made_it(monkeypatch):
-    async def preparing(tool_input: dict[str, Any]) -> dict[str, Any]:
+    async def preparer(tool_input: dict[str, Any]) -> dict[str, Any]:
         return {"input": {**tool_input, "forecast": [1, 2, 3]}}
 
-    result, events, vendor = await _prepared_run(
-        monkeypatch, preparing, {"ok": True, "text": "sunny in Paris"}
+    result, events, vendor = await _run_prepared_call(
+        monkeypatch, preparer, {"ok": True, "text": "sunny in Paris"}
     )
 
     [call_event] = [event for event in events if event["type"] == "tool"]
     assert (call_event["input"], call_event["client"]) == ({"city": "Paris", "forecast": [1, 2, 3]}, True)
     [tool] = [part for part in result.parts or [] if part["type"] == "tool"]
     assert tool["input"] == {"city": "Paris"}
-    assert anthropic_answered(vendor.last)
+    assert has_anthropic_result(vendor.last)
 
 
 async def test_a_browser_call_the_server_can_answer_never_reaches_the_browser(monkeypatch):
-    async def preparing(tool_input: dict[str, Any]) -> dict[str, Any]:
+    async def preparer(tool_input: dict[str, Any]) -> dict[str, Any]:
         return {"result": {"ok": True, "text": f"sunny in {tool_input['city']}"}}
 
-    result, events, vendor = await _prepared_run(monkeypatch, preparing)
+    result, events, vendor = await _run_prepared_call(monkeypatch, preparer)
 
     [call_event] = [event for event in events if event["type"] == "tool"]
     assert call_event["client"] is False
     [answer] = [event for event in events if event["type"] == "tool_result"]
     assert (answer["ok"], answer["text"]) == (True, "sunny in Paris")
     assert result.failure is None
-    assert anthropic_answered(vendor.last)
+    assert has_anthropic_result(vendor.last)
 
 
 async def test_a_preparation_that_fails_answers_the_call_as_failed(monkeypatch):
-    async def preparing(tool_input: dict[str, Any]) -> dict[str, Any]:
+    async def preparer(tool_input: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeError("no forecast")
 
-    result, events, _ = await _prepared_run(monkeypatch, preparing)
+    result, events, _ = await _run_prepared_call(monkeypatch, preparer)
 
     [answer] = [event for event in events if event["type"] == "tool_result"]
     assert answer["ok"] is False
@@ -235,11 +235,11 @@ async def test_a_browser_result_is_finished_on_the_server_before_the_model_hears
     async def finish(result: dict[str, Any]) -> dict[str, Any]:
         return {**result, "text": result["text"] + " (kept)", "data": {"kept": ["a"]}}
 
-    async def preparing(tool_input: dict[str, Any]) -> dict[str, Any]:
+    async def preparer(tool_input: dict[str, Any]) -> dict[str, Any]:
         return {"input": tool_input, "finish": finish}
 
-    answer_record, events, vendor = await _prepared_run(
-        monkeypatch, preparing, {"ok": True, "text": "sunny", "data": {"written": {"a": "big"}}}
+    answer_record, events, vendor = await _run_prepared_call(
+        monkeypatch, preparer, {"ok": True, "text": "sunny", "data": {"written": {"a": "big"}}}
     )
 
     [answer] = [event for event in events if event["type"] == "tool_result"]
@@ -253,10 +253,10 @@ async def test_a_finish_that_fails_still_tells_the_model_what_the_browser_said(m
     async def finish(result: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeError("disk full")
 
-    async def preparing(tool_input: dict[str, Any]) -> dict[str, Any]:
+    async def preparer(tool_input: dict[str, Any]) -> dict[str, Any]:
         return {"input": tool_input, "finish": finish}
 
-    _, events, _ = await _prepared_run(monkeypatch, preparing, {"ok": True, "text": "sunny"})
+    _, events, _ = await _run_prepared_call(monkeypatch, preparer, {"ok": True, "text": "sunny"})
 
     [answer] = [event for event in events if event["type"] == "tool_result"]
     assert answer["ok"] is True

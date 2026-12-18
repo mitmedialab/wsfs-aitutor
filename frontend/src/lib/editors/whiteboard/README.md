@@ -17,7 +17,7 @@
 | `numberline.ts`, `shapes/numberline.tsx` | **Number line**: open or closed points with labels, and bounded or unbounded intervals, each written as an inequality and in interval notation. You can drag points and interval ends, and they snap to the ticks (Shift snaps to tenths). Points and intervals are keyed by id like steps. |
 | `shapes/merged-input.tsx` | The text field both shapes use, for text that other people type into too: it keeps your caret in place when their characters arrive. |
 | `operations.ts` | What the tutor can do: summarize, picture, add / update / remove, and edit a graph. The tutor reads steps with each line's verdict and number lines with each interval's reading. It edits them by id, the same way a person would: it types into a line, so a student typing in that line at the same moment keeps their text. |
-| `registry.svelte.ts` | Which boards are open (for the tutor). |
+| `registry.svelte.ts` | Which boards are open (for the tutor), each by its path: a question names every board on screen, and a board tool acts on the one its `file_path` names (`lib/tutor/screen-files.ts`), not the focused one. |
 | `Whiteboard.tsx`, `BoardView.svelte` | The React whiteboard and its Svelte host. |
 
 A board is a text file. It lives in the file's ordinary room, so the server

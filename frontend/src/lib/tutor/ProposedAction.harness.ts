@@ -4,7 +4,7 @@
  * Imported by the component as a type only, so it never reaches a build.
  */
 import type { Choice, Part } from "./conversation.svelte";
-import type { Changed } from "./tools";
+import type { ChangeOutcome } from "./tools";
 
 export { offers, press, settled, stateOf, statusOf } from "./ProposedChange.harness";
 
@@ -54,13 +54,13 @@ export const DISMISSED: ToolPart = { ...EDIT, id: "a5", choice: "dismissed" };
 
 /**
  * A `make` that keeps each call's tool and path, answering each with
- * `answer`, and `chose`, which keeps what the card said the student did.
+ * `answer`, and `recordChoice`, which keeps what the card said the student did.
  */
-export const recording = (answer: Changed = { ok: true, text: "Done." }) => {
+export const makeRecorder = (answer: ChangeOutcome = { ok: true, text: "Done." }) => {
   const calls: unknown[][] = [];
-  const chosen: Choice[] = [];
+  const choices: Choice[] = [];
   const make = async (name: string, _input: Record<string, any>, path: string) => (calls.push([name, path]), answer);
-  return { make, calls, chose: (choice: Choice) => void chosen.push(choice), chosen };
+  return { make, calls, recordChoice: (choice: Choice) => void choices.push(choice), choices };
 };
 
 /** The changes the card lists, a line each. */

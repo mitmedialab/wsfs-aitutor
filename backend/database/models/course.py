@@ -16,7 +16,7 @@ what it would change), offer each change as a card the student applies, or
 also make it at once for a student who has switched on letting it."""
 
 ThinkingLevel = Literal["off", "low", "medium", "high"]
-"""A thinking level a course may offer: `Thinking` in `llms/tutor/tutor.py`,
+"""A thinking level a course may offer: `ThinkingEffort` in `llms/tutor/tutor.py`,
 without `default`, which is nobody's choice."""
 
 NOT_SET = "Not set here"

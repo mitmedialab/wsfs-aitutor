@@ -1,8 +1,8 @@
 """The tutor in the student's workspace: what it can look at, and what it can offer.
 
 The workspace's KIT (`kit.py`): every question to a tutor that can use tools
-is offered these (`briefing.py`), after the board's or the document's own
-tools when one of those is open -- the reads always, and `propose_edit` and
+is offered these (`briefing.py`), after the boards' and the documents' own
+tools when any is on screen -- the reads always, and `propose_edit` and
 `create_file` (`CHANGE_TOOLS`) unless the activity says the tutor changes
 nothing (`TutorSettings.changes`). The same list every time for each kind of
 question, so a provider can serve the prompt's start from its cache.
@@ -286,13 +286,13 @@ def only_edits(path: str) -> Callable[[dict[str, Any]], Awaitable[dict[str, Any]
     any file but `path` itself, without the browser: the server's half of
     the `file_and_chat` layout's rule, which the prompt alone can't keep."""
 
-    async def prepared(tool_input: dict[str, Any]) -> dict[str, Any]:
-        asked = str(tool_input.get("path", "")).strip().lstrip("/")
-        if asked != path:
+    async def prepare(tool_input: dict[str, Any]) -> dict[str, Any]:
+        named_path = str(tool_input.get("path", "")).strip().lstrip("/")
+        if named_path != path:
             return {"result": {"ok": False, "text": f"Not changed: the only file you may change here is {path}."}}
         return {"input": tool_input}
 
-    return prepared
+    return prepare
 
 SERVER_TOOLS = ("list_files", "read_file", "search_files", "file_history", "read_run_output")
 """The ones carried out here; the rest go to the browser."""
@@ -321,7 +321,7 @@ MOST_RUNS = 5
 """How many runs one `read_run_output` answers with at most."""
 
 MOST_OUTPUT_SHOWN = 6_000
-"""Characters of each run's output shown, middle removed. See `_abridged`."""
+"""Characters of each run's output shown, middle removed. See `_abridge`."""
 
 MOST_LISTED = 300
 """How many paths one `list_files` answers with at most."""
@@ -405,7 +405,7 @@ def _ok(text: str, **data: Any) -> dict[str, Any]:
     return {"ok": True, "text": text, "images": [], "data": data or None}
 
 
-def _refused(text: str) -> dict[str, Any]:
+def _refuse(text: str) -> dict[str, Any]:
     return {"ok": False, "text": text, "images": [], "data": None}
 
 
@@ -443,7 +443,8 @@ class TutorView:
     backend: Backend
     workspace_id: UUID
     user_id: UUID
-    snapshot: UUID | None
+    workspace_snapshot_id: UUID | None
+    """The snapshot the question was asked at (`UserQuery.workspace_snapshot_id`)."""
     authorize: Callable[[UUID, UUID], Awaitable[Any]]
     """The routes' own rule for who may read a workspace
     (`authorize_workspace_access`): raises when the person may not. Asked
@@ -464,7 +465,7 @@ class TutorView:
     """The lazy folders a tool has asked into, by where they are."""
     _texts: dict[str, str | None] = field(default_factory=dict, init=False, repr=False)
 
-    async def _allowed(self) -> bool:
+    async def _may_read(self) -> bool:
         try:
             await self.authorize(self.workspace_id, self.user_id)
         except Exception:  # noqa: BLE001 -- any refusal is a refusal
@@ -477,8 +478,8 @@ class TutorView:
         if self._student_files is None:
             async with self.backend.database.session() as session:
                 self._student_files = await _files_at_snapshot(
-                    session, self.backend.schema, self.workspace_id, self.user_id, self.snapshot
-                ) or await _current_files(session, self.backend.schema, self.workspace_id, self.snapshot)
+                    session, self.backend.schema, self.workspace_id, self.user_id, self.workspace_snapshot_id
+                ) or await _current_files(session, self.backend.schema, self.workspace_id, self.workspace_snapshot_id)
         return self._student_files
 
     async def folder_files(self) -> dict[str, _File]:
@@ -503,7 +504,7 @@ class TutorView:
         `/activities/week-2/work/main.py` opens `/activities/week-2/work`, and
         `/activities/week-2` opens all three of that activity's."""
         target = "/" + path.strip().strip("/")
-        newly = {
+        to_open = {
             folder.at
             for folder in self.folders
             if folder.lazy
@@ -511,8 +512,8 @@ class TutorView:
             and (target == folder.at or target.startswith(folder.at + "/") or folder.at.startswith(target + "/"))
             and target != "/" + folder.at.strip("/").split("/")[0]
         }
-        if newly:
-            self._open_folders |= newly
+        if to_open:
+            self._open_folders |= to_open
             self._folder_files = None
 
     @property
@@ -555,7 +556,7 @@ class TutorView:
             )
         return one.content.content if isinstance(one.content, TextBody) else None
 
-    async def _resolved(self, path: Any) -> tuple[_FileSet, _File | str]:
+    async def _find_file(self, path: Any) -> tuple[_FileSet, _File | str]:
         """Every file, and the one a model's path names or why there is none
         -- having opened the lazy folder it is in."""
         self.open(str(path or ""))
@@ -568,11 +569,11 @@ class TutorView:
         """`list_files`: every path, with its kind and size -- the student's
         workspace, then each of the tutor's other folders. With a path, the
         files in that folder only."""
-        if not await self._allowed():
-            return _refused(NOT_ALLOWED)
+        if not await self._may_read():
+            return _refuse(NO_ACCESS)
         folder = str(tool_input.get("path") or "").strip()
         if folder and folder.strip("/.") != "":
-            return await self._listed_folder(folder)
+            return await self._list_folder(folder)
         student = await self.student_files()
         paths = sorted(student.files)
         lines = [_listing_line(student.files[path]) for path in paths[:MOST_LISTED]]
@@ -602,7 +603,7 @@ class TutorView:
                 )
         return _ok(answer)
 
-    async def _listed_folder(self, raw_path: str) -> dict[str, Any]:
+    async def _list_folder(self, raw_path: str) -> dict[str, Any]:
         """The files under one folder, or the folders under a lazy one's
         parent (`/activities`)."""
         folder = unicodedata.normalize("NFC", raw_path).strip()
@@ -617,8 +618,8 @@ class TutorView:
         lazy_here = [one for one in self.folders if one.lazy and one.at.startswith(folder + "/")]
         if not inside and not lazy_here:
             if folder in files.files:
-                return _refused(f"{folder} is a file, not a folder. Read it with read_file.")
-            return _refused(f"There is no folder {folder}.")
+                return _refuse(f"{folder} is a file, not a folder. Read it with read_file.")
+            return _refuse(f"There is no folder {folder}.")
         lines = [_listing_line(files.files[path]) for path in inside[:MOST_LISTED]]
         if lazy_here and not inside:
             lines = [f"{one.at}  -- {one.about}" for one in lazy_here]
@@ -628,13 +629,13 @@ class TutorView:
 
     async def read_file(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         """`read_file`: numbered lines, a part at a time."""
-        if not await self._allowed():
-            return _refused(NOT_ALLOWED)
-        files, file = await self._resolved(tool_input.get("path"))
+        if not await self._may_read():
+            return _refuse(NO_ACCESS)
+        files, file = await self._find_file(tool_input.get("path"))
         if isinstance(file, str):
-            return _refused(file)
+            return _refuse(file)
         if file.content is None:
-            return _refused(f"{file.path}'s contents could not be recovered.")
+            return _refuse(f"{file.path}'s contents could not be recovered.")
         as_of = files.as_of
         body: str | None
         if tool_input.get("version") is not None:
@@ -642,14 +643,14 @@ class TutorView:
             number = _as_int(tool_input.get("version"), 0)
             version = next((one for one in versions if one.number == number), None)
             if version is None:
-                return _refused(
+                return _refuse(
                     f"{file.path} has no version {tool_input.get('version')}; "
                     + (f"its versions are 1 to {len(versions)}." if versions else "it has no saved versions.")
                 )
             if version.kind != "text":
-                return _refused(f"Version {number} of {file.path} is not text, so it cannot be read as lines.")
+                return _refuse(f"Version {number} of {file.path} is not text, so it cannot be read as lines.")
             if version.size > MOST_BYTES_READ:
-                return _refused(f"Version {number} of {file.path} is too large to read ({version.size:,} bytes).")
+                return _refuse(f"Version {number} of {file.path} is too large to read ({version.size:,} bytes).")
             body = await self._read(file, version.content_version)
             as_of = f"version {number} of {len(versions)}, saved {_time_before_question(version.saved_at, self.asked_at)}"
         else:
@@ -663,18 +664,18 @@ class TutorView:
                     "data": {"path": file.path},
                 }
             if file.content.kind != "text":
-                return _refused(
+                return _refuse(
                     f"{file.path} is not text ({file.content.mime}, {file.content.size:,} bytes),"
                     " so it cannot be read as lines."
                 )
             if file.content.size > MOST_BYTES_READ:
-                return _refused(
+                return _refuse(
                     f"{file.path} is too large to read ({file.content.size:,} bytes). Use"
                     " search_files to find the lines you need in it."
                 )
             body = await self.text(file)
         if body is None:
-            return _refused(f"{file.path}'s contents could not be recovered.")
+            return _refuse(f"{file.path}'s contents could not be recovered.")
         lines = body.split("\n")
         if lines and lines[-1] == "" and len(lines) > 1:
             lines.pop()
@@ -684,7 +685,7 @@ class TutorView:
         if total == 0 or body == "":
             return _ok(f"{file.path} is empty, {as_of}.", path=file.path, lines=0)
         if start > total:
-            return _refused(f"{file.path} has only {_count(total, 'line')}.")
+            return _refuse(f"{file.path} has only {_count(total, 'line')}.")
         width = len(str(end))
         numbered_lines: list[str] = []
         characters = 0
@@ -706,16 +707,16 @@ class TutorView:
 
     async def search_files(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         """`search_files`: path:line: text for each matching line."""
-        if not await self._allowed():
-            return _refused(NOT_ALLOWED)
+        if not await self._may_read():
+            return _refuse(NO_ACCESS)
         pattern = str(tool_input.get("pattern") or "")
         if pattern == "":
-            return _refused("Give a pattern to search for.")
+            return _refuse("Give a pattern to search for.")
         flags = re.IGNORECASE if tool_input.get("ignore_case") else 0
         try:
             matcher = re.compile(pattern if tool_input.get("regex") else re.escape(pattern), flags)
         except re.error as reason:
-            return _refused(f"That is not a regular expression Python can read: {reason}.")
+            return _refuse(f"That is not a regular expression Python can read: {reason}.")
         glob = str(tool_input.get("path_glob") or "").strip()
         if glob.startswith("/"):
             # Up to the first wildcard: `/activities/week-2/*` opens that activity.
@@ -758,18 +759,18 @@ class TutorView:
 
     async def file_history(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         """`file_history`: a file's saved versions, newest first."""
-        if not await self._allowed():
-            return _refused(NOT_ALLOWED)
-        _, file = await self._resolved(tool_input.get("path"))
+        if not await self._may_read():
+            return _refuse(NO_ACCESS)
+        _, file = await self._find_file(tool_input.get("path"))
         if isinstance(file, str):
-            return _refused(file)
+            return _refuse(file)
         versions = await self._versions(file)
         if not versions:
             return _ok(f"{file.path} has no saved versions yet: it has never been saved.", versions=0)
         before = _as_int(tool_input.get("before_version"), len(versions) + 1)
         page = [one for one in reversed(versions) if one.number < before][:MOST_VERSIONS_LISTED]
         if not page:
-            return _refused(f"{file.path} has no versions before version {before}.")
+            return _refuse(f"{file.path} has no versions before version {before}.")
         authors: dict[UUID, str] = {}
         lines: list[str] = []
         for version in page:
@@ -806,8 +807,8 @@ class TutorView:
 
     async def read_run_output(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         """`read_run_output`: the latest recorded runs, newest first."""
-        if not await self._allowed():
-            return _refused(NOT_ALLOWED)
+        if not await self._may_read():
+            return _refuse(NO_ACCESS)
         student = await self.student_files()
         run_count = max(1, min(MOST_RUNS, _as_int(tool_input.get("runs"), 1)))
         path = tool_input.get("path")
@@ -817,13 +818,13 @@ class TutorView:
         if path:
             file = _resolve(student, path, ())
             if isinstance(file, str):
-                return _refused(file)
+                return _refuse(file)
             query = query.where(col(Execution.entry_id) == file.entry)
         async with self.backend.database.session() as session:
             rows = (
                 await session.exec(query.order_by(col(Execution.timestamp).desc()).limit(run_count))
             ).all()
-            versions_run = await _versions_run(session, self.workspace_id, rows)
+            run_versions = await _read_run_versions(session, self.workspace_id, rows)
 
         if not rows:
             where = f" of {path}" if path else ""
@@ -834,28 +835,28 @@ class TutorView:
             name = file.path if file else "a file no longer in the workspace"
             when = _time_before_question(row.timestamp, self.asked_at)
             outcome = "ran without error" if row.ok else "raised an error"
-            version = versions_run.get((row.snapshot, row.entry_id), "unknown")
+            version = run_versions.get((row.snapshot, row.entry_id), "unknown")
             difference = (
                 f" It ran a different version of {name} than the one the student asked about."
                 if file and version != "unknown" and version != file.content_version
                 else ""
             )
-            output = tutoring._abridged(  # pyright: ignore[reportPrivateUsage]
+            output = tutoring._abridge(  # pyright: ignore[reportPrivateUsage]
                 _output_text(row.outputs), f"the output of {name}", MOST_OUTPUT_SHOWN
             )
             blocks.append(
                 f"Run {number}: {name}, {when}; it {outcome}.{difference}\n"
-                + (tutoring._fenced("", output) if output else "(no output)")  # pyright: ignore[reportPrivateUsage]
+                + (tutoring._fence("", output) if output else "(no output)")  # pyright: ignore[reportPrivateUsage]
             )
         return _ok("Newest first.\n\n" + "\n\n".join(blocks), runs=len(rows))
 
 
-NOT_ALLOWED = "The student may no longer read this workspace, so nothing in it can be read."
+NO_ACCESS = "The student may no longer read this workspace, so nothing in it can be read."
 
 
 def server_tools(view: TutorView) -> Mapping[str, ServerTool]:
     """The read tools, bound to one question's `TutorView`, by name -- what
-    `Tutoring.start_with_tools` takes as `server`."""
+    `Generations.start_with_tools` takes as `server`."""
     return {
         "list_files": view.list_files,
         "read_file": view.read_file,
@@ -1041,7 +1042,7 @@ async def _content_infos(
     return infos
 
 
-async def _versions_run(
+async def _read_run_versions(
     session: AsyncSession, workspace_id: UUID, runs: Any
 ) -> dict[tuple[UUID, UUID], UUID | None]:
     """For each run, the content version of the file it ran, by (snapshot, entry)."""

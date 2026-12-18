@@ -6,8 +6,8 @@
  * The person pressed Apply (and it worked) or Dismiss on a card the
  * tutor offered. See `ChatChoice`.
  */
-export type Choosing = {
-    message: string;
+export type CardChoice = {
+    message_id: string;
     call: string;
     choice: 'applied' | 'dismissed';
 };

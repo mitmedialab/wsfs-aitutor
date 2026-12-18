@@ -119,16 +119,16 @@ async def test_a_student_may_not_name_another_model_and_staff_may(
 async def test_asking_with_another_model_is_refused_for_a_student_before_anything_is_written(
     test_session: TestSession, test_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ):
-    from llms.tutor.__tests__.routes import _answering, _tutor_with
+    from llms.tutor.__tests__.routes import _answer_with, _tutor_with
 
     course, event, student, students, _, _ = await _sitting(test_session)
     work = await work_of(test_session, student, event)
-    with _answering(_tutor_with(monkeypatch, CLAUDE_API_KEY="k", GEMINI_API_KEY="k")):
+    with _answer_with(_tutor_with(monkeypatch, CLAUDE_API_KEY="k", GEMINI_API_KEY="k")):
         at = f"/wsfs/workspaces/{work.id}"
         response = await test_client.post(
             f"{at}/chat",
             headers=students,
-            json={"message": str(uuid4()), "text": "hello?", "model": "gemini-3.8-flash"},
+            json={"message_id": str(uuid4()), "text": "hello?", "model": "gemini-3.8-flash"},
         )
         assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
         transcript = await test_client.get(f"{at}/chat", headers=students)
@@ -199,7 +199,7 @@ async def test_somebody_outside_the_course_is_not_answered_and_its_people_are(
     """A guest link lets a visitor into a student's work, and the course's own
     people are the only ones the tutor answers: the visitor hears why, and no
     model is asked (its key here is not a real one)."""
-    from llms.tutor.__tests__.routes import _answering, _tutor_with
+    from llms.tutor.__tests__.routes import _answer_with, _tutor_with
 
     course, event, student, _, staff, _ = await _sitting(test_session)
     row = await test_session.get(CourseActivity, event.id)
@@ -213,10 +213,10 @@ async def test_somebody_outside_the_course_is_not_answered_and_its_people_are(
     settings = await tutor_settings.tutor_settings_of(test_session, work.id)
     assert settings is not None
 
-    with _answering(_tutor_with(monkeypatch, CLAUDE_API_KEY="k")):
+    with _answer_with(_tutor_with(monkeypatch, CLAUDE_API_KEY="k")):
         at = f"/wsfs/workspaces/{work.id}"
         asked = await test_client.post(
-            f"{at}/chat", headers=visitors, json={"message": str(uuid4()), "text": "hello?"}
+            f"{at}/chat", headers=visitors, json={"message_id": str(uuid4()), "text": "hello?"}
         )
         assert asked.status_code == status.HTTP_200_OK, asked.text
         heard = await test_client.get(

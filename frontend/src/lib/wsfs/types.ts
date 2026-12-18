@@ -8,11 +8,11 @@ import type { Store } from "./bytes";
 import type * as changes from "./changes";
 import type { Payload } from "./content";
 import type {
-  Answering,
+  AnswerEvent,
   ToolAnswer,
-  Asked,
-  Asking,
-  Choosing,
+  QueryReceipt,
+  UserQuery,
+  CardChoice,
   Id,
   Response,
   Transaction,
@@ -273,7 +273,7 @@ export type Workspace = {
      * `system`, if sent, is standing instructions for this question -- said
      * after the tutor's own system prompt and before any of the conversation.
      * Per-question and never written down, so a caller that wants it on the
-     * next question sends it again. See `Asking.system` on the server. The
+     * next question sends it again. See `UserQuery.system` on the server. The
      * app sends none: how the tutor teaches is the course's and the
      * activity's `TUTOR.md`, which the server reads itself.
      *
@@ -282,7 +282,7 @@ export type Workspace = {
      * short list rather than anything a provider has. Omitted or null means
      * the server's default, which is what every caller sent before this
      * existed. Unlike `system` it IS written down, so a transcript says what
-     * answered each turn. See `Asking.model` on the server.
+     * answered each turn. See `UserQuery.model` on the server.
      *
      * `thinking`, if sent, is how hard that model should think -- and it must
      * be one of the levels THAT model offers, which is a different set for
@@ -292,9 +292,9 @@ export type Workspace = {
      * fastest it has, so a caller that never heard of levels asks exactly
      * what it always asked.
      */
-    ask: (asking: Omit<Asking, "message"> & { message?: Id }) => Promise<Asked>;
+    ask: (query: Omit<UserQuery, "message_id"> & { message_id?: Id }) => Promise<QueryReceipt>;
     /** The answer `ask` started, delta by delta; ends after the `ended` delta. */
-    hear: (token: string) => AsyncIterable<Answering>;
+    hear: (token: string) => AsyncIterable<AnswerEvent>;
     /** Report on a tool the tutor asked this page to use. */
     toolAnswered: (token: string, call: string, answer: ToolAnswer) => Promise<void>;
     /**
@@ -302,9 +302,9 @@ export type Workspace = {
      * applied or dismissed. The transcript gives it back (`Turn.choices`), so
      * a reload shows the card as it was left. Saying it again is harmless.
      */
-    chose: (choosing: Choosing) => Promise<void>;
+    chose: (cardChoice: CardChoice) => Promise<void>;
     /** This person's conversation in this workspace, newest first, a page at a time. */
-    transcript: (asking: { before?: string; limit?: number }) => Promise<Transcript>;
+    transcript: (page: { before?: string; limit?: number }) => Promise<Transcript>;
   };
   /**
    * Record that the workspace looked like this.

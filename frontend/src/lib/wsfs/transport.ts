@@ -16,11 +16,11 @@ import type {
   Submitted,
   Transaction,
   Version,
-  Answering,
+  AnswerEvent,
   ToolAnswer,
-  Asked,
-  Asking,
-  Choosing,
+  QueryReceipt,
+  UserQuery,
+  CardChoice,
   Transcript,
   Watched,
 } from "./contract";
@@ -181,7 +181,7 @@ export type Transport = {
    */
   follow: (workspace: Id, token: string, reading: Reading) => Subscription;
   /** Put a question to the tutor, and be told where to hear the answer. */
-  ask: (workspace: Id, asking: Asking) => Promise<Asked>;
+  ask: (workspace: Id, query: UserQuery) => Promise<QueryReceipt>;
   /**
    * The answer, delta by delta, until it ends.
    *
@@ -191,7 +191,7 @@ export type Transport = {
    * for one more: `EventSource` reconnects on its own, and a reconnect here
    * would replay an answer somebody has already read.
    */
-  hear: (workspace: Id, token: string) => AsyncIterable<Answering>;
+  hear: (workspace: Id, token: string) => AsyncIterable<AnswerEvent>;
   /** The browser's result for a tool the tutor asked it to use. */
   toolAnswered: (
     workspace: Id,
@@ -200,7 +200,7 @@ export type Transport = {
     answer: ToolAnswer,
   ) => Promise<void>;
   /** What the person did with a change the tutor offered: applied or dismissed. */
-  chose: (workspace: Id, choosing: Choosing) => Promise<void>;
+  chose: (workspace: Id, cardChoice: CardChoice) => Promise<void>;
   /** This person's conversation here, newest first. */
   conversation: (
     workspace: Id,
@@ -609,8 +609,8 @@ export const http = (
       });
     },
 
-    ask: async (workspace, asking) =>
-      json<Asked>(await posted(`${workspaces(workspace)}/chat`, asking)),
+    ask: async (workspace, query) =>
+      json<QueryReceipt>(await posted(`${workspaces(workspace)}/chat`, query)),
 
     hear: async function* (workspace, token) {
       const response = await send(
@@ -628,7 +628,7 @@ export const http = (
         pending = lines.pop() ?? "";
         for (const line of lines) {
           if (!line.startsWith("data: ")) continue;
-          const event = JSON.parse(line.slice("data: ".length)) as Answering;
+          const event = JSON.parse(line.slice("data: ".length)) as AnswerEvent;
           yield event;
           /**
            * Read no further once it has ended. Nothing follows it, and
@@ -707,8 +707,8 @@ export const http = (
      * per card and answers the same one again the same way, so a resend can
      * only say what was already said.
      */
-    chose: async (workspace, choosing) => {
-      await posted(`${workspaces(workspace)}/chat/choices`, choosing, { replayable: true });
+    chose: async (workspace, cardChoice) => {
+      await posted(`${workspaces(workspace)}/chat/choices`, cardChoice, { replayable: true });
     },
 
     storeAsset: async (workspace, digest, bytes, mime, purpose) => {
@@ -1081,8 +1081,8 @@ declare namespace http {
           keepalive: false;
         },
       ],
-      /** A question is the `Asking` it was given, verbatim, at `/chat`. */
-      [args: [call: "ask"], expected: Json<"/wsfs/workspaces/WS-1/chat", { message: "M-1"; text: "why?" }>],
+      /** A question is the `UserQuery` it was given, verbatim, at `/chat`. */
+      [args: [call: "ask"], expected: Json<"/wsfs/workspaces/WS-1/chat", { message_id: "M-1"; text: "why?" }>],
       /** The answer is heard with a GET at `/chat/stream`, the token in the query. */
       [args: [call: "hear"], expected: Got<"/wsfs/workspaces/WS-1/chat/stream?token=TOKEN">],
       /**
@@ -1094,10 +1094,10 @@ declare namespace http {
         args: [call: "toolAnswered"],
         expected: Json<"/wsfs/workspaces/WS-1/chat/tools?token=T%2F1%20%26&call=C-1", { ok: true; text: "ran" }>,
       ],
-      /** What the person did with an offered change is its `Choosing`, verbatim, at `/chat/choices`. */
+      /** What the person did with an offered change is its `CardChoice`, verbatim, at `/chat/choices`. */
       [
         args: [call: "chose"],
-        expected: Json<"/wsfs/workspaces/WS-1/chat/choices", { message: "M-1"; call: "C-1"; choice: "applied" }>,
+        expected: Json<"/wsfs/workspaces/WS-1/chat/choices", { message_id: "M-1"; call: "C-1"; choice: "applied" }>,
       ],
       /**
        * The event stream is a GET at `/stream`, the single-use token in the
@@ -1329,8 +1329,8 @@ declare namespace http {
        * anything, so the second cannot start a second answer.
        */
       [
-        args: [call: "ask", script: [401, { status: 200; json: { message: "M-1"; token: "TOKEN" } }], reauthorizes: true],
-        expected: { sent: 2; got: { message: "M-1"; token: "TOKEN" } },
+        args: [call: "ask", script: [401, { status: 200; json: { message_id: "M-1"; token: "TOKEN" } }], reauthorizes: true],
+        expected: { sent: 2; got: { message_id: "M-1"; token: "TOKEN" } },
       ],
       /** and Initialize, which is not retried here for anything else */
       [

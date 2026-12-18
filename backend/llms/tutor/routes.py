@@ -40,14 +40,14 @@ from wsfs.main import sent
 from . import briefing
 from . import tutor as tutoring
 from .contract import (
-    Answering,
-    Asked,
-    Asking,
-    Choosing,
+    AnswerEvent,
+    QueryReceipt,
+    UserQuery,
+    CardChoice,
     ToolAnswer,
     Transcript,
 )
-from .models import ChatAnswered, ChatTiming, ChatUsage
+from .models import ChatAnswer, ChatTiming, ChatUsage
 
 
 NOT_CONFIGURED = (
@@ -58,7 +58,7 @@ NOT_CONFIGURED = (
 
 
 @functools.cache
-def get_answering() -> tutoring.Tutoring:
+def get_generations() -> tutoring.Generations:
     """The tutor and the generations it has under way: one per process.
 
     BUILT ON FIRST USE, and imported there too. `llm` builds the provider
@@ -67,13 +67,13 @@ def get_answering() -> tutoring.Tutoring:
     """
     from .deployed import TUTOR
 
-    return tutoring.Tutoring(TUTOR, now)
+    return tutoring.Generations(TUTOR, now)
 
 
-async def answering_dependency() -> tutoring.Tutoring:
-    """`get_answering`, as the routes' dependency: a coroutine, so FastAPI
+async def generations_dependency() -> tutoring.Generations:
+    """`get_generations`, as the routes' dependency: a coroutine, so FastAPI
     calls it on the event loop rather than in a worker thread."""
-    return get_answering()
+    return get_generations()
 
 
 router = APIRouter(prefix="/wsfs")
@@ -85,11 +85,11 @@ router = APIRouter(prefix="/wsfs")
 @router.post("/workspaces/{workspace_id}/chat")
 async def ask(
     workspace_id: Annotated[UUID, APIPath()],
-    request: Asking,
+    query: UserQuery,
     user: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
-    answering: tutoring.Tutoring = Depends(answering_dependency),
-) -> Asked:
+    generations: tutoring.Generations = Depends(generations_dependency),
+) -> QueryReceipt:
     """Put a question to the tutor, and say where to hear the answer.
 
     TWO CALLS, NOT ONE. Answering takes seconds and a request should not,
@@ -121,8 +121,8 @@ async def ask(
     """
     # A server with no model provider's key offers nothing, so every name and
     # level would be refused here; it answers instead, saying why (below).
-    is_configured = getattr(answering.tutor, "configured", True)
-    catalog = answering.tutor
+    is_configured = getattr(generations.tutor, "configured", True)
+    catalog = generations.tutor
     async with backend.database.session() as session:
         settings = await tutor_settings_of(session, workspace_id, catalog)
         if settings is None:
@@ -131,18 +131,18 @@ async def ask(
         A question may name another model only when the asker may choose one
         -- staff trying models out -- and a level only of those offered."""
         model = (
-            await require_model(session, user, settings, request.model, catalog)
+            await require_model(session, user, settings, query.model, catalog)
             if is_configured
-            else request.model
+            else query.model
         )
         member = await answers(session, user, settings)
     levels = thinking_for(settings, model, catalog) if model is not None else ()
-    if is_configured and request.thinking is not None and request.thinking not in levels:
+    if is_configured and query.thinking is not None and query.thinking not in levels:
         raise HTTPException(
             422,
             f"no such thinking level for"
             f" {model}:"
-            f" {request.thinking}."
+            f" {query.thinking}."
             + (
                 f" Offered: {', '.join(levels)}"
                 if levels
@@ -150,20 +150,29 @@ async def ask(
             ),
         )
     thinking = (
-        level_for(settings, model, request.thinking, catalog)
+        level_for(settings, model, query.thinking, catalog)
         if is_configured and model is not None
-        else request.thinking
+        else query.thinking
     )
 
     async with backend.database.session() as session:
-        conversation = await tutoring.prompt(session, workspace_id, user, request, until=now())
-        starter_metadata = await starter_files.metadata_in_work(session, workspace_id) if request.attached else None
-        if not await tutoring.already_asked(session, request.message):
-            for row in tutoring.rows_for(workspace_id, user, request):
-                session.add(row)
+        conversation = await tutoring.prompt(session, workspace_id, user, query, until=now())
+        starter_metadata = (
+            await starter_files.metadata_in_work(session, workspace_id)
+            if any(file.editor.kind == "code" for file in query.files_on_screen)
+            else None
+        )
+        if not await tutoring.has_question(session, query.message_id):
+            question, *screen_files = tutoring.build_question_rows(workspace_id, user, query)
+            # The question first, on its own: its files name it, and with no
+            # relationship between them the ORM orders one flush's inserts
+            # by class name, not by foreign key.
+            session.add(question)
+            await session.flush()
+            session.add_all(screen_files)
             await session.commit()
 
-    async def record(result: tutoring.Finished) -> None:
+    async def record(result: tutoring.AnswerRecord) -> None:
         """Written in a session of its own.
 
         The request's is long closed by the time an answer finishes -- that
@@ -178,9 +187,9 @@ async def ask(
         than by the database, so both are known here and neither has to be
         flushed before the other is built.
         """
-        async with backend.database.session() as writing:
-            answer = ChatAnswered(
-                message_id=request.message,
+        async with backend.database.session() as answer_session:
+            answer = ChatAnswer(
+                message_id=query.message_id,
                 workspace_id=workspace_id,
                 user_id=user,
                 text=result.text,
@@ -189,8 +198,8 @@ async def ask(
                 failure=result.failure,
                 parts=result.parts,
             )
-            writing.add(answer)
-            writing.add(
+            answer_session.add(answer)
+            answer_session.add(
                 ChatTiming(
                     answer_id=answer.id,
                     first_ms=result.first_ms,
@@ -198,7 +207,7 @@ async def ask(
                 )
             )
             if result.usage is not None:
-                writing.add(
+                answer_session.add(
                     ChatUsage(
                         answer_id=answer.id,
                         input_tokens=result.usage.input_tokens,
@@ -207,7 +216,7 @@ async def ask(
                         cache_write_tokens=result.usage.cache_write_tokens,
                     )
                 )
-            await writing.commit()
+            await answer_session.commit()
 
     # Asked (user, workspace) before each question. A string is a refusal to
     # show the student instead of an answer; None lets the question through.
@@ -225,19 +234,19 @@ async def ask(
         else None
     )
     if refusal:
-        return Asked(
-            message=request.message,
-            token=answering.canned(refusal, record),
+        return QueryReceipt(
+            message_id=query.message_id,
+            token=generations.answer_with(refusal, record),
         )
 
-    if not hasattr(answering.tutor, "converse"):
+    if not hasattr(generations.tutor, "converse"):
         """A TUTOR THAT CANNOT USE TOOLS answers in words alone, from what
         was asked: where the person is goes with the tools that read it
         (`briefing.py`). Every tutor in `llm.py` can use them; a stand-in in
         a test may not."""
-        return Asked(
-            message=request.message,
-            token=answering.start(
+        return QueryReceipt(
+            message_id=query.message_id,
+            token=generations.start(
                 conversation,
                 record,
                 model,
@@ -246,46 +255,46 @@ async def ask(
         )
 
     """ONE TUTOR (`briefing.py`): the same for every question, given the kits
-    what is open calls for, and set up as the course and the activity say."""
-    briefed = await briefing.briefing_for(
-        backend, conversation, request, user, workspace_id, settings, starter_metadata
+    what is on screen calls for, and set up as the course and the activity say."""
+    tutor_briefing = await briefing.brief_tutor(
+        backend, conversation, query, user, workspace_id, settings, starter_metadata
     )
 
-    return Asked(
-        message=request.message,
-        token=answering.start_with_tools(
-            briefed.conversation,
+    return QueryReceipt(
+        message_id=query.message_id,
+        token=generations.start_with_tools(
+            tutor_briefing.conversation,
             record,
             model,
             cast(Any, thinking),
-            briefed.tools,
-            briefed.server,
-            briefed.pictures,
-            briefed.preparers,
+            tutor_briefing.tools,
+            tutor_briefing.server,
+            tutor_briefing.pictures,
+            tutor_briefing.preparers,
         ),
     )
 
 
 @router.post("/workspaces/{workspace_id}/chat/tools")
-async def tool_answered(
+async def post_tool_answer(
     workspace_id: Annotated[UUID, APIPath()],
     token: str,
     call: str,
     answer: ToolAnswer,
     _: UUID = Depends(authorize_workspace_access),
-    answering: tutoring.Tutoring = Depends(answering_dependency),
+    generations: tutoring.Generations = Depends(generations_dependency),
 ) -> Response:
     """The browser, reporting on a tool the tutor asked it to use."""
-    generation = answering.claim(token)
-    if generation is None or not generation.answered(call, answer.model_dump()):
+    generation = generations.claim(token)
+    if generation is None or not generation.deliver_result(call, answer.model_dump()):
         raise HTTPException(404, "nothing is waiting for that")
     return JSONResponse({"ok": True})
 
 
 @router.post("/workspaces/{workspace_id}/chat/choices", status_code=204)
-async def chose(
+async def record_choice(
     workspace_id: Annotated[UUID, APIPath()],
-    choosing: Choosing,
+    card_choice: CardChoice,
     user: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
 ) -> Response:
@@ -297,7 +306,7 @@ async def chose(
     resend it.
     """
     async with backend.database.session() as session:
-        if not await tutoring.chose(session, workspace_id, user, choosing):
+        if not await tutoring.record_choice(session, workspace_id, user, card_choice):
             raise HTTPException(404, "no such question")
     return Response(status_code=204)
 
@@ -307,7 +316,7 @@ async def chose(
     response_class=StreamingResponse,
     responses={
         200: {
-            "model": Answering,
+            "model": AnswerEvent,
             "content": {"text/event-stream": {}},
             "description": (
                 "One `data:` line per delta, then one saying it ended."
@@ -320,7 +329,7 @@ async def hear(
     workspace_id: Annotated[UUID, APIPath()],
     token: str,
     _: UUID = Depends(authorize_workspace_access),
-    answering: tutoring.Tutoring = Depends(answering_dependency),
+    generations: tutoring.Generations = Depends(generations_dependency),
 ) -> StreamingResponse:
     """The answer, as it is written.
 
@@ -329,20 +338,20 @@ async def hear(
     mid-answer picks the same one up again. What retires it is the answer
     being old, not somebody having heard it.
     """
-    generation = answering.claim(token)
+    generation = generations.claim(token)
     if generation is None:
         raise HTTPException(404, "nothing is being answered under that token")
 
-    async def written() -> AsyncIterator[str]:
+    async def stream_events() -> AsyncIterator[str]:
         async for delta in generation.follow():
             if isinstance(delta, dict):
                 yield sent(
-                    Answering(type=delta["type"], tool=delta).model_dump(mode="json")
+                    AnswerEvent(type=delta["type"], tool=delta).model_dump(mode="json")
                 )
                 continue
-            yield sent(Answering(type="delta", delta=delta).model_dump(mode="json"))
+            yield sent(AnswerEvent(type="delta", delta=delta).model_dump(mode="json"))
         yield sent(
-            Answering(
+            AnswerEvent(
                 type="ended",
                 text=generation.text,
                 failure=generation.failure,
@@ -350,7 +359,7 @@ async def hear(
         )
 
     return StreamingResponse(
-        written(),
+        stream_events(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

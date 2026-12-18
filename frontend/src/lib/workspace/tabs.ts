@@ -20,7 +20,7 @@ import type { Maximized } from "./maximized.svelte";
 import { OpenFile, type EditorHooks } from "./open-file.svelte";
 import { nameOf } from "./paths";
 import type { Rooms } from "./rooms";
-import type { Snapshot, Taking } from "./snapshot";
+import type { Snapshot, SnapshotOptions } from "./snapshot";
 
 /** The dock, as a workspace fills it: every panel is a `FileView`. */
 export type TabsAPI = ViewAPI<"dock", { file: typeof FileView }>;
@@ -58,7 +58,7 @@ export const fileTabs = ({
   inView: InView;
   /** Undone when the last tab closes. See `Maximized`. */
   maximized: Maximized;
-  snapshot: (options?: Taking) => Snapshot;
+  snapshot: (options?: SnapshotOptions) => Snapshot;
   /** What the add-ons hear: `opened`, from here. */
   events: Events<WorkspaceEvents>;
   /** Said to the add-ons as `acted`. */

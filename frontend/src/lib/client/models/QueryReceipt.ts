@@ -9,8 +9,8 @@
  * asked twice is told which question this is the answer to, rather than
  * having to assume.
  */
-export type Asked = {
-    message: string;
+export type QueryReceipt = {
+    message_id: string;
     token: string;
 };
 

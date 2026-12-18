@@ -1,24 +1,31 @@
 """The whiteboard kit: its tools, and how to read the board.
 
-Offered with a question that arrives with a board (`Asking.board`), beside
-every other kit (`briefing.py`). It says how to use the board and read what
-is on it -- never how to teach, or what the subject is: those are the
-course's to say.
+Offered with a question that has a board among its files on screen
+(`UserQuery.files_on_screen`, `EditorView.kind` "board"), beside every other
+kit (`briefing.py`) -- the document kit too, when a structured document is
+on screen beside it. It says how to use a board and read what is on it --
+never how to teach, or what the subject is: those are the course's to say.
 
-The question says what is on the board, by kind (`brief`), and carries a
-small board's items whole, and the picture of a board with handwriting on
+The question says what is on each board, by kind (`brief`), and carries
+small boards' items whole, and the picture of a board with handwriting on
 it. The tutor reads the rest with `read_board` (`describe_board`, and the
 picture taken when the person asked): see `screen.py`.
+
+MORE THAN ONE BOARD CAN BE ON SCREEN, side by side. Every tool here that
+acts on a board takes the board's path as `file_path`; without one, it means
+the only board on screen, else the focused one, and otherwise it fails,
+naming the boards it could mean (`screen.resolve_file_path`, and the same
+rule in the browser).
 
 The tools are carried out in two places:
 
   SERVER   `show_graph` -- nothing to do but say it was shown; the browser
-           draws the graph from the call itself. `read_board` -- the board
-           as the question carried it (`screen.Carried`).
+           draws the graph from the call itself. `read_board` -- a board as
+           the question carried it (`screen.ScreenContents`).
   BROWSER  everything else -- the board lives in the browser (tldraw, synced
            through its collaboration room). The call goes to the browser in
            the answer stream, and the answer waits for the browser to post the
-           result back. See `Tutoring.start_with_tools`.
+           result back. See `Generations.start_with_tools`.
 
 The tools that change the board (`CHANGE_TOOLS`) are offered only when the
 tutor may change the student's work (`TutorSettings.changes`).
@@ -36,14 +43,16 @@ from .kit import Kit
 SERVER_TOOLS = {"show_graph", "read_board"}
 
 SYSTEM = """\
-A WHITEBOARD IS OPEN. It is a shared canvas: the student writes and draws on \
-it by hand, and it can hold typeset math, sticky notes, live Desmos graphs, \
-WORKED STEPS (lines of math, each checked automatically against the line \
-before) and NUMBER LINES (points and intervals, each interval also written as \
-an inequality and in interval notation). \
-Each question says how many items of each kind are on the board. A small \
-board's items come with it, as read_board gives them, and so does the picture \
-of a board with handwriting: do not read again what came with the question.
+A WHITEBOARD IS ON THEIR SCREEN. It is a shared canvas: the student writes and \
+draws on it by hand, and it can hold typeset math, sticky notes, live Desmos \
+graphs, WORKED STEPS (lines of math, each checked automatically against the \
+line before) and NUMBER LINES (points and intervals, each interval also \
+written as an inequality and in interval notation). \
+Each question lists the files on their screen, and says how many items of each \
+kind are on each board. A small board's items come with it, as read_board \
+gives them, and so does the picture of a board with handwriting: do not read \
+again what came with the question. When more than one board is on their \
+screen, name the one you mean with file_path in every board tool.
 - read_board: the board as it was when they asked -- a description of every \
 item on it (JSON, with each item's id, kind, position and content); with \
 picture: true, also the picture of the board taken then. Handwriting (kind \
@@ -71,7 +80,7 @@ it says -- it checks each step numerically, against the line before only.
 - A "numberline" item shows points (open = not included) and intervals \
 (from/to, null for a ray running off that end).\
 """
-"""What a tutor is told about the board, with every question that has one."""
+"""What a tutor is told about boards, with every question that has one on screen."""
 
 CHANGES_SYSTEM = """\
 To change the board:
@@ -171,6 +180,14 @@ _INTERVALS = {
     },
 }
 
+_FILE_PATH = {
+    "file_path": {
+        "type": "string",
+        "description": "The board's path, as the question lists it. Needed when more than one board is on their screen.",
+    },
+}
+"""Which board a tool means: optional, so an earlier call without it, replayed, is still a call."""
+
 _PLACE = {
     "near": {"type": "string", "description": "Id of a board item to put this next to."},
     "side": {"type": "string", "enum": ["right", "below", "left", "above"]},
@@ -202,6 +219,7 @@ TOOLS: list[Tool] = [
         input_schema={
             "type": "object",
             "properties": {
+                **_FILE_PATH,
                 "picture": {
                     "type": "boolean",
                     "description": "Also the picture of the board taken when they asked. Default false.",
@@ -212,7 +230,7 @@ TOOLS: list[Tool] = [
     Tool(
         name="view_board",
         description="Look at the board as it is now, after you or they changed it: the description of every item, and a fresh picture.",
-        input_schema={"type": "object", "properties": {}},
+        input_schema={"type": "object", "properties": {**_FILE_PATH}},
     ),
     Tool(
         name="add_to_board",
@@ -227,6 +245,7 @@ TOOLS: list[Tool] = [
         input_schema={
             "type": "object",
             "properties": {
+                **_FILE_PATH,
                 "items": {
                     "type": "array",
                     "items": {
@@ -277,6 +296,7 @@ TOOLS: list[Tool] = [
         input_schema={
             "type": "object",
             "properties": {
+                **_FILE_PATH,
                 "changes": {
                     "type": "array",
                     "items": {
@@ -314,7 +334,7 @@ TOOLS: list[Tool] = [
         ),
         input_schema={
             "type": "object",
-            "properties": {"ids": {"type": "array", "items": {"type": "string"}}},
+            "properties": {**_FILE_PATH, "ids": {"type": "array", "items": {"type": "string"}}},
             "required": ["ids"],
         },
     ),
@@ -328,6 +348,7 @@ TOOLS: list[Tool] = [
         input_schema={
             "type": "object",
             "properties": {
+                **_FILE_PATH,
                 "id": {"type": "string", "description": "The graph's board item id."},
                 "expressions": {"type": "array", "items": _EXPRESSION},
                 "remove": {"type": "array", "items": {"type": "string"}},
@@ -348,19 +369,19 @@ def kit(changes: bool) -> Kit:
     return Kit(system=SYSTEM, tools=tuple(tool for tool in TOOLS if tool.name not in CHANGE_TOOLS))
 
 
-MOST_DESCRIBED = 40_000
+MOST_BOARD_CHARACTERS = 40_000
 """How much of the board's items `read_board` answers with, in characters."""
 
 
 def describe_board(path: str, summary: dict[str, Any]) -> str:
     """What `read_board` answers with: every item on the board, as the
-    question carried it."""
-    name = path.rsplit("/", 1)[-1] or "the board"
+    question carried it. Named by its whole path, as the question lists it:
+    two boards on screen may share a name."""
     body = json.dumps(summary, ensure_ascii=False, separators=(",", ":"))
-    if len(body) > MOST_DESCRIBED:
-        body = body[:MOST_DESCRIBED] + "…(cut)"
+    if len(body) > MOST_BOARD_CHARACTERS:
+        body = body[:MOST_BOARD_CHARACTERS] + "…(cut)"
     return (
-        f"The whiteboard `{name}` as it was when they asked. "
+        f"The whiteboard `{path or 'the board'}` as it was when they asked. "
         f"Everything on it (viewport = what they were looking at):\n"
         f"```json\n{body}\n```"
     )
@@ -378,14 +399,14 @@ def brief(summary: dict[str, Any]) -> str:
     if not kinds:
         return "empty"
     total = sum(kinds.values())
-    counted = ", ".join(
+    counts = ", ".join(
         f"{count} {kind}" + (" (handwriting: only the picture shows it)" if kind == "ink" else "")
         for kind, count in sorted(kinds.items(), key=lambda one: (-one[1], one[0]))
     )
-    return f"{total} item{'' if total == 1 else 's'}: {counted}"
+    return f"{total} item{'' if total == 1 else 's'}: {counts}"
 
 
-def shown_graph(arguments: dict[str, Any]) -> dict[str, Any]:
+def show_graph(arguments: dict[str, Any]) -> dict[str, Any]:
     """`show_graph`, done: there is nothing to do but say so."""
     return {
         "ok": True,

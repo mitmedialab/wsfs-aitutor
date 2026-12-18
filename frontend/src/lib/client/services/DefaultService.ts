@@ -6,12 +6,10 @@ import type { ActivityDetails } from '../models/ActivityDetails';
 import type { ActivityEntry } from '../models/ActivityEntry';
 import type { AgentTokenEntry } from '../models/AgentTokenEntry';
 import type { AgentTokens } from '../models/AgentTokens';
-import type { Answering } from '../models/Answering';
-import type { Asked } from '../models/Asked';
-import type { Asking } from '../models/Asking';
+import type { AnswerEvent } from '../models/AnswerEvent';
 import type { CallAvailable } from '../models/CallAvailable';
 import type { CallToken } from '../models/CallToken';
-import type { Choosing } from '../models/Choosing';
+import type { CardChoice } from '../models/CardChoice';
 import type { Clearing } from '../models/Clearing';
 import type { CollaborationToken } from '../models/CollaborationToken';
 import type { ConnectContext } from '../models/ConnectContext';
@@ -35,6 +33,7 @@ import type { LtiPlatformEntry } from '../models/LtiPlatformEntry';
 import type { Move } from '../models/Move';
 import type { Placed } from '../models/Placed';
 import type { PlacementRequest } from '../models/PlacementRequest';
+import type { QueryReceipt } from '../models/QueryReceipt';
 import type { ReconstructionRequest } from '../models/ReconstructionRequest';
 import type { ReconstructionResponse } from '../models/ReconstructionResponse';
 import type { Release } from '../models/Release';
@@ -87,6 +86,7 @@ import type { StreamEvent } from '../models/StreamEvent';
 import type { ToolAnswer } from '../models/ToolAnswer';
 import type { Transcript } from '../models/Transcript';
 import type { TutorConfig } from '../models/TutorConfig';
+import type { UserQuery } from '../models/UserQuery';
 import type { WatchedState } from '../models/WatchedState';
 import type { WorkspaceConfig } from '../models/WorkspaceConfig';
 import type { Write } from '../models/Write';
@@ -716,7 +716,7 @@ export class DefaultService {
     /**
      * Preview Instructions
      * How the tutor is told to teach in an activity (or across a course,
-     * where no activity says otherwise): what `llms/tutor/briefing.teaching`
+     * where no activity says otherwise): what `llms/tutor/briefing.read_instruction_files`
      * makes of the list, for the settings editor to show beside it. 422 unless
      * exactly one of `activity_id` and `course_id` is given; 404 for an
      * activity there isn't.
@@ -2472,7 +2472,7 @@ export class DefaultService {
      * the nearest one there BEFORE it is sent. What reaches here is
      * therefore always somebody's actual choice, and a wrong one is worth
      * saying out loud rather than quietly answering differently.
-     * @returns Asked Successful Response
+     * @returns QueryReceipt Successful Response
      * @throws ApiError
      */
     public static askWsfsWorkspacesWorkspaceIdChatPost({
@@ -2480,8 +2480,8 @@ export class DefaultService {
         requestBody,
     }: {
         workspaceId: string,
-        requestBody: Asking,
-    }): CancelablePromise<Asked> {
+        requestBody: UserQuery,
+    }): CancelablePromise<QueryReceipt> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/wsfs/workspaces/{workspace_id}/chat',
@@ -2529,12 +2529,12 @@ export class DefaultService {
         });
     }
     /**
-     * Tool Answered
+     * Post Tool Answer
      * The browser, reporting on a tool the tutor asked it to use.
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static toolAnsweredWsfsWorkspacesWorkspaceIdChatToolsPost({
+    public static postToolAnswerWsfsWorkspacesWorkspaceIdChatToolsPost({
         workspaceId,
         token,
         call,
@@ -2563,7 +2563,7 @@ export class DefaultService {
         });
     }
     /**
-     * Chose
+     * Record Choice
      * The person applied, or dismissed, a change the tutor offered them.
      *
      * Kept so the card reads back as it was left (`Turn.choices`). 404 for a
@@ -2573,12 +2573,12 @@ export class DefaultService {
      * @returns void
      * @throws ApiError
      */
-    public static choseWsfsWorkspacesWorkspaceIdChatChoicesPost({
+    public static recordChoiceWsfsWorkspacesWorkspaceIdChatChoicesPost({
         workspaceId,
         requestBody,
     }: {
         workspaceId: string,
-        requestBody: Choosing,
+        requestBody: CardChoice,
     }): CancelablePromise<void> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -2601,7 +2601,7 @@ export class DefaultService {
      * durable fact, so it is not spent by being read: a page that reloaded
      * mid-answer picks the same one up again. What retires it is the answer
      * being old, not somebody having heard it.
-     * @returns Answering One `data:` line per delta, then one saying it ended. Declared so a client can be generated against it.
+     * @returns AnswerEvent One `data:` line per delta, then one saying it ended. Declared so a client can be generated against it.
      * @throws ApiError
      */
     public static hearWsfsWorkspacesWorkspaceIdChatStreamGet({
@@ -2610,7 +2610,7 @@ export class DefaultService {
     }: {
         workspaceId: string,
         token: string,
-    }): CancelablePromise<Answering> {
+    }): CancelablePromise<AnswerEvent> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/wsfs/workspaces/{workspace_id}/chat/stream',

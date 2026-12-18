@@ -65,7 +65,7 @@ class _Here:
     course_files: UUID
 
     @classmethod
-    async def made(cls, session: TestSession) -> "_Here":
+    async def create(cls, session: TestSession) -> "_Here":
         await tables(session)
         from database.sqlmodel_utils.management import create_tables_for_models
 
@@ -85,7 +85,7 @@ class _Here:
         await wsfs.place(workspace=here.work.id, files={"main.py": MAIN}, user=here.student.id, warm=False)
         return here
 
-    async def asked(self, session: TestSession, asker: User | None = None, workspace: UUID | None = None):
+    async def prepare_question(self, session: TestSession, asker: User | None = None, workspace: UUID | None = None):
         """A question's view and writer, as `routes.ask` builds them."""
         asker = asker or self.student
         workspace = workspace or self.work.id
@@ -95,7 +95,7 @@ class _Here:
             backend=backend,
             workspace_id=workspace,
             user_id=asker.id,
-            snapshot=None,
+            workspace_snapshot_id=None,
             authorize=authorize_workspace_access,
             folders=folders,
             author_label=mounts.author_label(backend.database.session, asker.id, workspace, folders),
@@ -114,7 +114,7 @@ async def _text(view: workspace_kit.TutorView, path: str) -> str | None:
 
 
 async def test_the_folders_a_question_has_follow_where_it_is_asked_and_who_asks(test_session: TestSession):
-    here = await _Here.made(test_session)
+    here = await _Here.create(test_session)
 
     folders = await mounts.mounts_for(test_session, here.student.id, here.work.id)
     assert [(m.at, m.writable) for m in folders if not m.lazy] == [
@@ -151,8 +151,8 @@ async def test_the_folders_a_question_has_follow_where_it_is_asked_and_who_asks(
 
 
 async def test_the_read_tools_read_the_folders_by_their_whole_path(test_session: TestSession):
-    here = await _Here.made(test_session)
-    view, _ = await here.asked(test_session)
+    here = await _Here.create(test_session)
+    view, _ = await here.prepare_question(test_session)
     tools = workspace_kit.server_tools(view)
 
     listing = (await tools["list_files"]({}))["text"]
@@ -180,8 +180,8 @@ async def test_the_read_tools_read_the_folders_by_their_whole_path(test_session:
 
 
 async def test_the_tutor_writes_its_own_folders_made_on_its_first_write(test_session: TestSession):
-    here = await _Here.made(test_session)
-    view, writer = await here.asked(test_session)
+    here = await _Here.create(test_session)
+    view, writer = await here.prepare_question(test_session)
 
     write_result = await writer.write_file({"path": "/tutor/progress.md", "content": "- 12/17 (I saw) divides by len\n"})
     assert write_result == {"ok": True, "text": "Wrote /tutor/progress.md (31 characters)."}, len("- 12/17 (I saw) divides by len\n")
@@ -201,8 +201,8 @@ async def test_the_tutor_writes_its_own_folders_made_on_its_first_write(test_ses
 
 
 async def test_the_tutor_is_refused_what_it_may_not_write(test_session: TestSession, monkeypatch):
-    here = await _Here.made(test_session)
-    view, writer = await here.asked(test_session)
+    here = await _Here.create(test_session)
+    view, writer = await here.prepare_question(test_session)
     await writer.write_file({"path": "/tutor/progress.md", "content": "a\na\nb\n"})
 
     async def refused(tool: str, **tool_input: Any) -> str:
@@ -230,13 +230,13 @@ async def test_the_tutor_is_refused_what_it_may_not_write(test_session: TestSess
     assert (await writer.write_file({"path": "/tutor/check.py", "content": "print(2)\n"}))["ok"]
 
     # Asked in the course's own files there is nothing to write.
-    _, staffs = await here.asked(test_session, here.staff, here.course_files)
+    _, staffs = await here.prepare_question(test_session, here.staff, here.course_files)
     assert "nothing to write here" in (await staffs.write_file({"path": "/tutor/x.md", "content": "x"}))["text"]
 
 
 async def test_deleting_a_folder_takes_everything_in_it(test_session: TestSession):
-    here = await _Here.made(test_session)
-    view, writer = await here.asked(test_session)
+    here = await _Here.create(test_session)
+    view, writer = await here.prepare_question(test_session)
     for name in ("checks/a.py", "checks/deeper/b.py", "progress.md"):
         assert (await writer.write_file({"path": f"/tutor/{name}", "content": "x = 1\n"}))["ok"]
 
@@ -248,7 +248,7 @@ async def test_deleting_a_folder_takes_everything_in_it(test_session: TestSessio
 async def test_changes_that_come_at_once_all_land(test_session: TestSession):
     """`revise` reads and writes inside the workspace's controller, so no
     change is made to text another has already replaced."""
-    here = await _Here.made(test_session)
+    here = await _Here.create(test_session)
     notes = await filesystems.made(test_session, "tutor", for_workspace_id=here.work.id, user_id=here.student.id)
 
     def appended(line: str):
@@ -257,7 +257,7 @@ async def test_changes_that_come_at_once_all_land(test_session: TestSession):
     await asyncio.gather(
         *(wsfs.revise(workspace=notes, path="progress.md", edit=appended(f"line {i}"), user=here.student.id) for i in range(8))
     )
-    view, _ = await here.asked(test_session)
+    view, _ = await here.prepare_question(test_session)
     lines = (await _text(view, "/tutor/progress.md") or "").splitlines()
     assert sorted(lines) == sorted(f"line {i}" for i in range(8))
 
@@ -275,8 +275,8 @@ async def test_changes_that_come_at_once_all_land(test_session: TestSession):
 
 
 async def test_a_run_is_sent_every_folder_and_a_copy_of_the_students_files(test_session: TestSession, monkeypatch):
-    here = await _Here.made(test_session)
-    _, writer = await here.asked(test_session)
+    here = await _Here.create(test_session)
+    _, writer = await here.prepare_question(test_session)
 
     assert "Write one first" in (await writer.prepare_run({"path": "main.py"}))["result"]["text"]
     assert "/tutor is empty" in (await writer.prepare_run({"path": "/tutor/check.py"}))["result"]["text"]
@@ -305,7 +305,7 @@ async def test_a_run_is_sent_every_folder_and_a_copy_of_the_students_files(test_
     # then the student's largest -- and the run is told which, by whole path.
     # The tutor's own go first.
     await wsfs.place(workspace=here.work.id, files={"data.csv": "1,2\n" * 50}, user=here.student.id, warm=False)
-    _, writer = await here.asked(test_session)
+    _, writer = await here.prepare_question(test_session)
     monkeypatch.setattr(mounts, "MOST_BYTES_RUN_WITH", len(check) + 22 + len(MAIN))
     run_input = (await writer.prepare_run({"path": "/tutor/check.py"}))["input"]
     assert (sorted(run_input["folders"]["/tutor"]), sorted(run_input["workspace"]), sorted(run_input["left_out"])) == (
@@ -316,8 +316,8 @@ async def test_a_run_is_sent_every_folder_and_a_copy_of_the_students_files(test_
 
 
 async def test_what_a_run_writes_in_the_tutors_folders_is_kept_and_nothing_else(test_session: TestSession):
-    here = await _Here.made(test_session)
-    view, writer = await here.asked(test_session)
+    here = await _Here.create(test_session)
+    view, writer = await here.prepare_question(test_session)
     await writer.write_file({"path": "/tutor/old.txt", "content": "gone soon\n"})
 
     result = await writer.finish_run(
@@ -354,8 +354,8 @@ async def test_what_a_run_writes_in_the_tutors_folders_is_kept_and_nothing_else(
 
 
 async def test_a_progress_file_changed_in_place_keeps_its_history_for_the_tutor_to_read(test_session: TestSession):
-    here = await _Here.made(test_session)
-    view, writer = await here.asked(test_session)
+    here = await _Here.create(test_session)
+    view, writer = await here.prepare_question(test_session)
     tools = workspace_kit.server_tools(view)
     first = "2026-12-15\nStill shaky: empty lists (I saw)\n"
     await writer.write_file({"path": "/tutor/progress.md", "content": first})
@@ -383,7 +383,7 @@ async def test_a_progress_file_changed_in_place_keeps_its_history_for_the_tutor_
 
     # The student's own file: saved by the student, then by staff.
     await wsfs.place(workspace=here.work.id, files={"main.py": MAIN + "# reviewed\n"}, user=here.staff.id, warm=False)
-    view, _ = await here.asked(test_session)
+    view, _ = await here.prepare_question(test_session)
     theirs = (await workspace_kit.server_tools(view)["file_history"]({"path": "main.py"}))["text"]
     assert "version 2:" in theirs and "by course staff" in theirs.splitlines()[1]
     assert "by the student" in theirs.splitlines()[2]
@@ -398,7 +398,7 @@ async def test_another_activitys_folders_are_read_only_when_asked_for(test_sessi
     from database.models.course_activity import ActivitySlug
     from utils.time import now
 
-    here = await _Here.made(test_session)
+    here = await _Here.create(test_session)
     earlier = await CourseActivity(
         name="Week 0: setup", course_id=here.course.id, released_at=now() - timedelta(days=9)
     ).create(test_session)
@@ -408,7 +408,7 @@ async def test_another_activitys_folders_are_read_only_when_asked_for(test_sessi
     notes = await filesystems.made(test_session, "tutor", for_workspace_id=work.id, user_id=here.student.id)
     await wsfs.place(workspace=notes, files={"progress.md": "Can do: print (I saw)\n"}, user=here.student.id, warm=False)
 
-    view, writer = await here.asked(test_session)
+    view, writer = await here.prepare_question(test_session)
     lazy = [m.at for m in view.folders if m.lazy]  # pyright: ignore[reportAttributeAccessIssue]
     # The activity whose date hasn't come isn't the student's to read.
     assert lazy == ["/activities/week-0/work", "/activities/week-0/activity", "/activities/week-0/tutor"]
@@ -440,7 +440,7 @@ async def test_another_activitys_folders_are_read_only_when_asked_for(test_sessi
     # the student's work only where staff are in it. Asking in this one,
     # they joined it.
     await WorkspaceSubscription(user_id=here.staff.id, workspace_id=here.work.id).create(test_session)
-    staff_view, _ = await here.asked(test_session, here.staff)
+    staff_view, _ = await here.prepare_question(test_session, here.staff)
     staff_lazy = {m.at.split("/")[2] for m in staff_view.folders if m.lazy}  # pyright: ignore[reportAttributeAccessIssue]
     assert "week-0" in staff_lazy and len(staff_lazy) == 2
     week_0 = [m for m in staff_view.folders if m.at.startswith("/activities/week-0/")]  # pyright: ignore[reportAttributeAccessIssue]
@@ -455,17 +455,17 @@ async def test_another_activitys_folders_are_read_only_when_asked_for(test_sessi
     test_session.add(work)
     await test_session.commit()
     await WorkspaceSubscription(user_id=here.staff.id, workspace_id=work.id).create(test_session)
-    joined_view, _ = await here.asked(test_session, here.staff)
+    joined_view, _ = await here.prepare_question(test_session, here.staff)
     assert "/activities/week-0/work" in [m.at for m in joined_view.folders]  # pyright: ignore[reportAttributeAccessIssue]
 
 
 async def test_staff_asking_in_a_students_work_read_the_students_notes_and_write_none(test_session: TestSession):
-    here = await _Here.made(test_session)
+    here = await _Here.create(test_session)
     await WorkspaceSubscription(user_id=here.staff.id, workspace_id=here.work.id).create(test_session)
-    student_view, student_writer = await here.asked(test_session)
+    student_view, student_writer = await here.prepare_question(test_session)
     assert (await student_writer.write_file({"path": "/tutor/progress.md", "content": "Working on: averages (I saw)\n"}))["ok"]
 
-    view, writer = await here.asked(test_session, here.staff)
+    view, writer = await here.prepare_question(test_session, here.staff)
     by = {m.at: m for m in view.folders}  # pyright: ignore[reportAttributeAccessIssue]
     assert by["/tutor"].scope == {"for_workspace_id": here.work.id, "user_id": here.student.id}
     assert by["/tutor"].workspace is not None and not by["/tutor"].writable
@@ -500,10 +500,10 @@ async def test_staff_asking_in_a_students_work_read_the_students_notes_and_write
 async def test_the_listing_writes_out_the_readmes_and_notes_and_describes_the_rest(
     test_session: TestSession, monkeypatch
 ):
-    here = await _Here.made(test_session)
-    view, writer = await here.asked(test_session)
+    here = await _Here.create(test_session)
+    view, writer = await here.prepare_question(test_session)
     await writer.write_file({"path": "/tutor/progress.md", "content": "- (I saw) divides by len\n"})
-    view, _ = await here.asked(test_session)
+    view, _ = await here.prepare_question(test_session)
 
     listing = await mounts.listing(view, view.folders)  # pyright: ignore[reportArgumentType]
     assert listing.splitlines()[0] == "[Your other folders, as this question was asked.]"
@@ -518,13 +518,13 @@ async def test_the_listing_writes_out_the_readmes_and_notes_and_describes_the_re
     assert "/memory -- what every tutor" in listing and listing.rstrip().endswith(": empty")
 
     # Past the budget, a README is described like everything else.
-    monkeypatch.setattr(mounts, "WRITTEN_OUT_WITH_A_QUESTION", 10)
+    monkeypatch.setattr(mounts, "FOLDER_TEXT_BUDGET", 10)
     short = await mounts.listing(view, view.folders)  # pyright: ignore[reportArgumentType]
     assert "    |" not in short and "README.md (" in short and "-- Data structures, fall" in short
 
 
 @pytest.mark.parametrize(
-    ("text", "described"),
+    ("text", "description"),
     [
         (SKILL, "How to give a hint without giving the answer away."),
         ("---\nname: x\n---\n\n# Title here\n", "Title here"),
@@ -534,8 +534,8 @@ async def test_the_listing_writes_out_the_readmes_and_notes_and_describes_the_re
         ("y" * 200, "y" * 159 + "…"),
     ],
 )
-def test_a_file_is_described_by_what_it_says_it_is(text: str, described: str):
-    assert mounts.described(text) == described
+def test_a_file_is_described_by_what_it_says_it_is(text: str, description: str):
+    assert mounts.describe_file(text) == description
 
 
 # -- a question, through the route ----------------------------------------------------------
@@ -551,9 +551,9 @@ async def test_a_question_carries_the_folders_and_the_tutors_note_lands(
     from llms.providers.__tests__.anthropic_tools import delta, event, started
     from llms.providers.__tests__.fakes import Vendor, install
     from llms.providers.anthropic import AnthropicProvider
-    from llms.tutor.__tests__.routes import _answering  # pyright: ignore[reportPrivateUsage]
+    from llms.tutor.__tests__.routes import _answer_with  # pyright: ignore[reportPrivateUsage]
     from llms.tutor.llm import Tutor
-    here = await _Here.made(test_session)
+    here = await _Here.create(test_session)
     header = here.student_header
     note = "- (I saw) average([]) divides by zero; they had not met empty lists\n"
     writes = [
@@ -570,10 +570,10 @@ async def test_a_question_carries_the_folders_and_the_tutors_note_lands(
     ]
     install(monkeypatch, anthropic, vendor := Vendor(writes, anthropic_tools.ANSWER))
 
-    with _answering(Tutor(model=anthropic_tools.MODEL, providers=(AnthropicProvider(),), fallback=None)):
+    with _answer_with(Tutor(model=anthropic_tools.MODEL, providers=(AnthropicProvider(),), fallback=None)):
         at = f"/wsfs/workspaces/{here.work.id}"
         response = await test_client.post(
-            f"{at}/chat", headers=header, json={"message": str(uuid4()), "text": "why does it crash?"}
+            f"{at}/chat", headers=header, json={"message_id": str(uuid4()), "text": "why does it crash?"}
         )
         assert response.status_code == 200, response.text
         heard = await test_client.get(f"{at}/chat/stream", params={"token": response.json()["token"]}, headers=header)
@@ -586,5 +586,5 @@ async def test_a_question_carries_the_folders_and_the_tutors_note_lands(
     assert {tool["name"] for tool in vendor.requests[0]["tools"]} >= {"write_file", "edit_file", "delete_file", "run_file"}
     assert "Wrote /tutor/progress.md" in json.dumps(vendor.requests[1])
 
-    view, _ = await here.asked(test_session)
+    view, _ = await here.prepare_question(test_session)
     assert await _text(view, "/tutor/progress.md") == note

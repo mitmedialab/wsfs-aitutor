@@ -9,8 +9,8 @@
   takes it back. The card checks the file again when Apply is pressed: if
   the student has changed those lines since, it says so and changes nothing.
 
-  What the student pressed is told to `chose`, which keeps it with the
-  transcript (`Conversation.chose`). Read back after a reload (`part.choice`),
+  What the student pressed is told to `recordChoice`, which keeps it with the
+  transcript (`Conversation.recordChoice`). Read back after a reload (`part.choice`),
   the card is as they left it: applied or dismissed, with no buttons.
 
   When the student lets the tutor change their files without asking
@@ -30,9 +30,9 @@
     /** What applies it. The open workspace's ({@link code}) when not given. */
     hands?: CodeHands;
     /** Told when the student applies it (and it worked) or dismisses it. */
-    chose?: (choice: Choice) => void;
+    recordChoice?: (choice: Choice) => void;
   };
-  let { part, hands, chose }: Props = $props();
+  let { part, hands, recordChoice }: Props = $props();
 
   /** Lines of a new file shown before the rest is folded away. */
   const PREVIEW_LINES = 40;
@@ -86,7 +86,7 @@
     }
     if (outcome.ok) {
       choice = "applied";
-      chose?.("applied");
+      recordChoice?.("applied");
     } else {
       choice = "failed";
       failure = outcome.why;
@@ -95,7 +95,7 @@
 
   const dismiss = () => {
     choice = "dismissed";
-    chose?.("dismissed");
+    recordChoice?.("dismissed");
   };
 
   const stageLabels: Record<Stage, string> = {
@@ -204,9 +204,9 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const hands = h.recording()}
+  {@const hands = h.makeRecorder()}
   <div bind:this={pocket.card}>
-    <ProposedChange part={h.EDIT} hands={hands.hands} chose={hands.chose} />
+    <ProposedChange part={h.EDIT} hands={hands.hands} recordChoice={hands.recordChoice} />
   </div>
   {test(async ({ expect }) => {
     expect(hands.calls).toEqual([]);
@@ -216,7 +216,7 @@
     expect(hands.calls).toEqual([["apply", "main.py", "    return sum(xs) / len(xs)", "    return sum(xs) / max(len(xs), 1)"]]);
     expect(h.stateOf(pocket.card)).toBe("applied");
     expect(h.statusOf(pocket.card)).toBe("Applied. Ctrl+Z in the editor takes it back.");
-    expect(hands.chosen).toEqual(["applied"]);
+    expect(hands.choices).toEqual(["applied"]);
   })}
 {/snippet}
 
@@ -226,9 +226,9 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const hands = h.recording()}
+  {@const hands = h.makeRecorder()}
   <div bind:this={pocket.card}>
-    <ProposedChange part={h.EDIT} hands={hands.hands} chose={hands.chose} />
+    <ProposedChange part={h.EDIT} hands={hands.hands} recordChoice={hands.recordChoice} />
   </div>
   {test(async ({ expect }) => {
     h.press(pocket.card, "proposal-dismiss");
@@ -236,7 +236,7 @@
     expect(hands.calls).toEqual([]);
     expect(h.stateOf(pocket.card)).toBe("dismissed");
     expect(pocket.card.querySelector('[data-region="proposal-apply"]')).toBe(null);
-    expect(hands.chosen).toEqual(["dismissed"]);
+    expect(hands.choices).toEqual(["dismissed"]);
   })}
 {/snippet}
 
@@ -246,16 +246,16 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const hands = h.recording({ ok: false, why: "those lines have changed since" })}
+  {@const hands = h.makeRecorder({ ok: false, why: "those lines have changed since" })}
   <div bind:this={pocket.card}>
-    <ProposedChange part={h.EDIT} hands={hands.hands} chose={hands.chose} />
+    <ProposedChange part={h.EDIT} hands={hands.hands} recordChoice={hands.recordChoice} />
   </div>
   {test(async ({ expect }) => {
     h.press(pocket.card, "proposal-apply");
     await h.settled();
     expect(h.stateOf(pocket.card)).toBe("failed");
     expect(h.statusOf(pocket.card)).toBe("Not applied: those lines have changed since");
-    expect(hands.chosen).toEqual([]);
+    expect(hands.choices).toEqual([]);
   })}
 {/snippet}
 
@@ -265,7 +265,7 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const hands = h.recording()}
+  {@const hands = h.makeRecorder()}
   <div bind:this={pocket.card}>
     <ProposedChange part={h.REFUSED} hands={hands.hands} />
   </div>
@@ -282,7 +282,7 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const hands = h.recording()}
+  {@const hands = h.makeRecorder()}
   <div bind:this={pocket.card}>
     <ProposedChange part={h.CREATE} hands={hands.hands} />
   </div>
@@ -301,7 +301,7 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const hands = h.recording()}
+  {@const hands = h.makeRecorder()}
   <div bind:this={pocket.card}>
     <ProposedChange part={h.MADE} hands={hands.hands} />
   </div>
@@ -324,15 +324,15 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const hands = h.recording()}
+  {@const hands = h.makeRecorder()}
   <div bind:this={pocket.card}>
-    <ProposedChange part={h.APPLIED} hands={hands.hands} chose={hands.chose} />
+    <ProposedChange part={h.APPLIED} hands={hands.hands} recordChoice={hands.recordChoice} />
   </div>
   {test(async ({ expect }) => {
     expect(h.stateOf(pocket.card)).toBe("applied");
     expect(h.offers(pocket.card)).toBe(false);
     expect(h.statusOf(pocket.card)).toBe("Applied.");
-    expect([hands.calls, hands.chosen]).toEqual([[], []]);
+    expect([hands.calls, hands.choices]).toEqual([[], []]);
   })}
 {/snippet}
 
@@ -342,9 +342,9 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const hands = h.recording()}
+  {@const hands = h.makeRecorder()}
   <div bind:this={pocket.card}>
-    <ProposedChange part={h.DISMISSED} hands={hands.hands} chose={hands.chose} />
+    <ProposedChange part={h.DISMISSED} hands={hands.hands} recordChoice={hands.recordChoice} />
   </div>
   {test(async ({ expect }) => {
     expect(h.stateOf(pocket.card)).toBe("dismissed");
@@ -359,7 +359,7 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const hands = h.recording()}
+  {@const hands = h.makeRecorder()}
   <div bind:this={pocket.card}>
     <ProposedChange part={h.CREATED} hands={hands.hands} />
   </div>

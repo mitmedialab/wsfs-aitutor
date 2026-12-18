@@ -51,19 +51,25 @@ keeps work through a lost network is in `lib/workspace/room.svelte.ts`.
   for a `JsonDocument`, can be taken back on their own ("Undo the tutor's
   change").
 
-A question asked with such a document on screen (and no board) carries all
-three as `Asking.document`, the picture stored as a blob and named by its
-hash. The tutor is told what the document is and how big, and is sent a
-small one whole, in words and as its text (`backend/llms/tutor/screen.py`).
-It reads a larger one with `read_document`, as the document was when they
-asked, and with `picture: true` sees the picture.
+A question asked with such a document on screen carries all three in the
+document's `EditorView` (`model_text`, `description`, `picture_sha256`;
+`lib/tutor/screen-files.ts` builds them), the picture stored as a blob and
+named by its hash. Every document on screen goes, side by side or beside a
+board. The tutor is told what each is and how big, and is sent small ones
+whole, in words and as their text, within one budget for them all
+(`backend/llms/tutor/screen.py`). It reads a larger one with
+`read_document`, as the document was when they asked, and with
+`picture: true` sees the picture.
 It is also offered `view_document` (as it is now, with a fresh picture) and
 `edit_document` (the document's kit, `backend/llms/tutor/document.py`). Those
-two are carried out in the browser by `lib/tutor/tools.ts`. The whiteboard does the
-same with its own kit (`board.py`), and is where this design started. Either
-way it is the same tutor ([TUTOR.md](../../../../TUTOR.md#one-tutor)): what is
-open decides only which tools it has. `edit_document` is left out where the
-activity says the tutor changes nothing.
+two are carried out in the browser by `lib/tutor/tools.ts`, on the open
+document their `file_path` names: with none, the only document on screen,
+else the focused one (`resolveFilePath` in `lib/tutor/screen-files.ts`, the
+server's rule word for word). The whiteboard does the same with its own kit
+(`board.py`), and is where this design started. Either way it is the same
+tutor ([TUTOR.md](../../../../TUTOR.md#one-tutor)): what is on screen decides
+only which tools it has. `edit_document` is left out where the activity says
+the tutor changes nothing.
 
 ## A new format
 

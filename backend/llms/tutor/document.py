@@ -8,14 +8,18 @@ are good at exactly that text, so the tutor is given the same document twice:
 the JSON itself, to read and change by path, and what the person sees -- the
 document in words, and a picture of the editor.
 
-Offered with a question that arrives with a document (`Asking.document`) and
-no board, beside every other kit (`briefing.py`). It says how to read and
-change each format -- never how to teach, or what the subject is.
+Offered with a question that has a structured document among its files on
+screen (`UserQuery.files_on_screen`, `EditorView.kind` its format), beside
+every other kit (`briefing.py`) -- the board's too, when a board is on screen
+beside it. It says how to read and change each format -- never how to teach,
+or what the subject is.
 
-The question says what the document is and how big (`brief`), and carries a
-small one whole. The tutor reads the rest with `read_document`
+The question says what each document is and how big (`brief`), and carries
+small ones whole. The tutor reads the rest with `read_document`
 (`describe_document`, and the picture taken when the person asked), carried
-out on the server from what the question carried: see `screen.py`. Every
+out on the server from what the question carried: see `screen.py`. When
+more than one document is on screen, each tool here takes the one it means
+as `file_path`, as the board's do (`screen.resolve_file_path`). Every
 other tool here is carried out in the browser, through the document's own
 model, so a change the tutor makes merges with the person's typing exactly
 as a second person's would, appears in their editor as it is made, and can
@@ -31,9 +35,11 @@ from llms.providers.base import Tool
 from .kit import Kit
 
 SYSTEM = """\
-A STRUCTURED DOCUMENT IS OPEN, in an editor made for it. Each question says \
-which it is and how big; a small one comes with it whole, as read_document \
-gives it: do not read it again.
+A STRUCTURED DOCUMENT IS ON THEIR SCREEN, in an editor made for it. Each \
+question lists the files on their screen, and says which each document is and \
+how big; a small one comes with it whole, as read_document gives it: do not \
+read it again. When more than one document is on their screen, name the one \
+you mean with file_path in every document tool.
 - read_document: the document as it was when they asked -- described in words \
 the way its editor shows it, and the file's JSON text (which is the document \
 -- the editor only draws it); with picture: true, also the picture of the \
@@ -90,7 +96,7 @@ description lists each exercise with its answer and whether it is right. An \
 exercise's answer is the student's: never fill one in.
 - json: any JSON; edit what they ask about, keep its shape.\
 """
-"""What a tutor is told about the document, with every question that has one."""
+"""What a tutor is told about documents, with every question that has one on screen."""
 
 CHANGES_SYSTEM = """\
 To change the document:
@@ -111,6 +117,14 @@ Change a little at a time, and say what you changed in a sentence.\
 CHANGE_TOOLS = ("edit_document",)
 """The tool that changes the student's document."""
 
+_FILE_PATH = {
+    "file_path": {
+        "type": "string",
+        "description": "The document's path, as the question lists it. Needed when more than one document is on their screen.",
+    },
+}
+"""Which document a tool means: optional, so an earlier call without it, replayed, is still a call."""
+
 _PATH = {
     "description": "A JSON path: `cards[2].back`, `tracks[0].steps[4]`, or a list of keys and indexes.",
     "anyOf": [
@@ -123,13 +137,14 @@ TOOLS: list[Tool] = [
     Tool(
         name="read_document",
         description=(
-            "The open document as it was when the student asked: the document in words, as their "
+            "A document on their screen as it was when the student asked: the document in words, as their "
             "editor showed it, and its JSON text. With picture: true, also the picture of their "
             "editor taken then."
         ),
         input_schema={
             "type": "object",
             "properties": {
+                **_FILE_PATH,
                 "picture": {
                     "type": "boolean",
                     "description": "Also the picture of their editor taken when they asked. Default false.",
@@ -140,15 +155,15 @@ TOOLS: list[Tool] = [
     Tool(
         name="view_document",
         description=(
-            "Look at the open document as it is now, after you or they changed it: its JSON text, "
+            "Look at a document on their screen as it is now, after you or they changed it: its JSON text, "
             "the document in words, and a fresh picture of the editor the student sees."
         ),
-        input_schema={"type": "object", "properties": {}},
+        input_schema={"type": "object", "properties": {**_FILE_PATH}},
     ),
     Tool(
         name="edit_document",
         description=(
-            "Change the open document by JSON path, through the student's own editor: the edits "
+            "Change a document on their screen by JSON path, through the student's own editor: the edits "
             "are applied in order, each the smallest change there is, and merge with their typing. "
             "Offered to the student to apply, unless they let you change their files without asking: "
             "the result says which, and once made, what each edit did and the document as it now is."
@@ -156,6 +171,7 @@ TOOLS: list[Tool] = [
         input_schema={
             "type": "object",
             "properties": {
+                **_FILE_PATH,
                 "edits": {
                     "type": "array",
                     "items": {
@@ -198,12 +214,12 @@ MOST_WORDS = 20_000
 
 def describe_document(path: str, format: str, text: str, description: str) -> str:
     """What `read_document` answers with: the document in words and as its
-    JSON text, as the question carried it."""
-    name = path.rsplit("/", 1)[-1] or "the document"
+    JSON text, as the question carried it. Named by its whole path, as the
+    question lists it: two documents on screen may share a name."""
     body = text if len(text) <= MOST_TEXT else text[:MOST_TEXT] + "\n…(cut)"
     editor_view = description.strip()
     return (
-        f"`{name}` ({format}) as it was when they asked.\n"
+        f"`{path or 'the document'}` ({format}) as it was when they asked.\n"
         + (f"As their editor showed it:\n```\n{editor_view[:MOST_WORDS]}\n```\n" if editor_view else "")
         + f"The file's JSON text:\n```json\n{body}\n```"
     )
@@ -214,5 +230,5 @@ def brief(format: str, text: str, description: str) -> str:
     first lines of its description, which say what it holds ("Deck: Cell
     biology; 3 cards; in boxes 1-5: 1, 0, 1, 1, 0")."""
     heading = [line.strip() for line in description.splitlines() if line.strip()][:2]
-    said = "; ".join(line if len(line) <= 160 else line[:159] + "…" for line in heading)
-    return f"a structured document ({format}), {len(text):,} characters of JSON" + (f" -- {said}" if said else "")
+    summary = "; ".join(line if len(line) <= 160 else line[:159] + "…" for line in heading)
+    return f"a structured document ({format}), {len(text):,} characters of JSON" + (f" -- {summary}" if summary else "")

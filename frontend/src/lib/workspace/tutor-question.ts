@@ -1,15 +1,16 @@
 /**
  * A question put to the tutor, with where the person is.
  *
- * What goes with it: a snapshot naming the files (`snapshot.ts`), the ones
- * on screen with what each editor shows and the runs their terminals are
- * showing, which one is in front and which are open behind, and a
- * whiteboard or structured document on screen as itself rather than as a
- * file -- with a picture of it, stored and named by its hash. The tutor is
- * told where the person is, and is sent a small board or document whole
- * (and the picture of a board with handwriting); it fetches the rest with
+ * What goes with it: a snapshot naming the files (`snapshot.ts`), every
+ * file on screen -- side-by-side panels included, each once -- with what
+ * its editor shows and the runs its terminal is showing, which one is in
+ * focus and which are open in tabs behind. A whiteboard or a structured
+ * document on screen goes as itself rather than as a file, with a picture
+ * of it, stored and named by its hash (`tutor/screen-files.ts`). The tutor
+ * is told where the person is, and is sent small boards and documents whole
+ * (and the pictures of boards with handwriting); it fetches the rest with
  * its tools when it needs it: the files from the snapshot, a larger board
- * or document, and the picture, as they were when the question was asked
+ * or document, and a picture, as they were when the question was asked
  * (`screen.py` in `backend/llms/tutor/`). What is shown above a starter
  * file is not sent: the server names its path to the tutor, which reads it.
  * The conversation it joins is `tutor/conversation.svelte.ts`; the assistant
@@ -18,13 +19,13 @@
 import { editorView } from "./editor-view";
 import type { Workspace } from "../wsfs";
 import { boards, isBoard } from "../editors/whiteboard";
-import { boardShown, documentShown } from "../tutor/tools";
 import { documents } from "../documents/registry.svelte";
 import type { Conversation } from "../tutor/conversation.svelte";
+import { buildFilesOnScreen, CODE } from "../tutor/screen-files";
 import type { Id } from "./tree-model";
 import type { OpenFile } from "./open-file.svelte";
 import type { RunHistory } from "./runs.svelte";
-import { submitted, whereFrom, type Snapshot, type Taking } from "./snapshot";
+import { describeTabs, submitSnapshot, type Snapshot, type SnapshotOptions } from "./snapshot";
 
 /**
  * Put a question to the tutor, with what the person is looking at.
@@ -42,11 +43,13 @@ import { submitted, whereFrom, type Snapshot, type Taking } from "./snapshot";
  *
  * A REFUSED SNAPSHOT IS NOT A REFUSED QUESTION. It names a version this
  * server never issued, which happens when work has not arrived; the
- * question still goes, with nothing attached, and the tutor answers from
- * what was asked. A person waiting on an answer should not be given an
- * error about bookkeeping.
+ * question still goes, without the text files it would have named -- the
+ * tutor could not read them -- but with the boards and documents on
+ * screen, which carry themselves, and the tutor answers from what was
+ * asked. A person waiting on an answer should not be given an error about
+ * bookkeeping.
  */
-export const questionsToTheTutor = ({
+export const createTutorAsker = ({
   workspace,
   snapshot,
   openFiles,
@@ -54,14 +57,14 @@ export const questionsToTheTutor = ({
   conversation,
   acted,
   settings,
-  front = () => undefined,
+  focusedEntry = () => undefined,
 }: {
   workspace: Workspace;
-  snapshot: (options?: Taking) => Snapshot;
+  snapshot: (options?: SnapshotOptions) => Snapshot;
   /** The files open in the dock, by entry. */
   openFiles: ReadonlyMap<Id, OpenFile>;
-  /** The file in front: the dock's active panel, the one last worked in. */
-  front?: () => Id | undefined;
+  /** The file in focus: the dock's active panel, the one last worked in. */
+  focusedEntry?: () => Id | undefined;
   /** Which runs each terminal is showing: the ones that go along. */
   runs: RunHistory;
   conversation: Conversation;
@@ -77,7 +80,7 @@ export const questionsToTheTutor = ({
    */
   settings: () => { model: string | undefined; thinking: string | undefined };
 }) =>
-  async (text: string, extra: { context?: string; message?: string } = {}) => {
+  async (text: string, extra: { context?: string; messageId?: string } = {}) => {
     /**
      * SENDING is acting, and it is not covered by typing.
      *
@@ -86,22 +89,31 @@ export const questionsToTheTutor = ({
      * room. This used to be reachable only through the chat box's `oninput`.
      */
     acted("asked", { length: text.length });
-    const { snapshot: current, submission } = submitted(workspace, snapshot);
-    const attachments = current.visible.map((one) => ({
-      entry: one.entry,
-      path: one.path,
+    const { snapshot: current, submission } = submitSnapshot(workspace, snapshot);
+    /**
+     * EVERY FILE ON SCREEN, each as its editor has it, read now -- before
+     * the snapshot is awaited -- so it is what was on screen as they asked.
+     * A board's or a document's picture is taken and stored meanwhile.
+     */
+    const screenFiles = buildFilesOnScreen(current.visible, {
+      boardOf: (entry) => boards.all.find((one) => one.entry === entry),
+      documentOf: (entry) => documents.all.find((one) => one.entry === entry),
+      isBoardPath: isBoard,
       /** Where they are in it: the lines in view, the cursor, a selection.
        *  The tutor is told this rather than sent the file, and reads from
        *  there. See `editor-view.ts`. */
-      seen: editorView(openFiles.get(one.entry)?.sharedText?.editor),
+      visibleRegionOf: (entry) => editorView(openFiles.get(entry)?.sharedText?.editor),
       /** THROUGH THE SAME FILTER THE TERMINAL DRAWS THROUGH. A run that
        *  has been hidden is a run the student is not talking about, and
-       *  attaching it anyway would answer a question they did not ask. */
-      executions: runs
-        .shown(openFiles.get(one.entry)?.sharedText?.executions ?? [])
-        .map((run) => run.transaction)
-        .filter((transaction): transaction is string => transaction !== undefined),
-    }));
+       *  naming it anyway would answer a question they did not ask. */
+      executionIdsOf: (entry) =>
+        runs
+          .shown(openFiles.get(entry)?.sharedText?.executions ?? [])
+          .map((run) => run.transaction)
+          .filter((transaction): transaction is string => transaction !== undefined),
+      storePicture: async (picture, purpose) =>
+        workspace.assets.put(new Uint8Array(await picture.arrayBuffer()), "image/png", purpose),
+    });
 
     let snapshotTransaction: string | undefined;
     try {
@@ -110,46 +122,18 @@ export const questionsToTheTutor = ({
     } catch {
       /** Unsent. The question goes without it -- see above. */
     }
-    /**
-     * A WHITEBOARD ON SCREEN goes along as itself -- a description and a
-     * picture, taken now and stored -- rather than as a file. The tutor is
-     * told what is on it in a line, and sent its items when they are few
-     * and the picture when it holds handwriting; it reads the rest when it
-     * asks. Only when one is in view: a board in a background tab is not
-     * what they are asking about. Its presence also offers the tutor the
-     * board's tools.
-     */
-    const onScreen = new Set(current.visible.map((one) => one.entry));
-    const board =
-      boards.current && onScreen.has(boards.current.entry)
-        ? await boardShown(workspace).catch(() => undefined)
-        : undefined;
-    /**
-     * A STRUCTURED DOCUMENT ON SCREEN -- a deck, a beat, a notebook, a
-     * JSON file -- goes along as its text, its description and a picture
-     * of its editor, when no board does; and not again as a file. The tutor
-     * is told what it is and how big, and sent it whole when it is small;
-     * it reads the rest when it asks.
-     */
-    const shownDocument =
-      !board && documents.current && onScreen.has(documents.current.entry)
-        ? await documentShown(workspace).catch(() => undefined)
-        : undefined;
-    const files = (snapshotTransaction === undefined ? [] : attachments).filter(
-      (one) => !isBoard(one.path) && one.entry !== shownDocument?.entry,
-    );
-    const where = whereFrom(current.entries, front());
+    const files = await screenFiles;
+    const { focusedPath, backgroundTabPaths } = describeTabs(current.entries, focusedEntry());
     const { model, thinking } = settings();
-    await conversation.ask(
-      text,
-      files,
-      snapshotTransaction,
+    await conversation.ask(text, {
+      filesOnScreen:
+        snapshotTransaction === undefined ? files.filter((one) => one.editor.kind !== CODE) : files,
+      workspaceSnapshotId: snapshotTransaction,
+      focusedPath,
+      backgroundTabPaths,
       model,
       thinking,
-      extra.context || undefined,
-      extra.message,
-      board,
-      shownDocument,
-      where,
-    );
+      context: extra.context || undefined,
+      messageId: extra.messageId,
+    });
   };

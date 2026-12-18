@@ -25,7 +25,7 @@ PART = {
     "input": {"path": "main.py", "find": "len(xs)", "replace": "max(len(xs), 1)", "why": "no zero"},
     "result": {"ok": True, "text": "Offered.", "images": [], "data": {"status": "proposed", "path": "main.py", "line": 2}},
 }
-"""One edit the tutor offered, as `ChatAnswered.parts` records it."""
+"""One edit the tutor offered, as `ChatAnswer.parts` records it."""
 
 
 async def _subscribed(session: TestSession, student: TestStudent, workspace: TestWorkspace) -> str:
@@ -42,27 +42,27 @@ async def _subscribed(session: TestSession, student: TestStudent, workspace: Tes
     return f"/wsfs/workspaces/{workspace.id}"
 
 
-async def _asked(session: TestSession, user: UUID, workspace: TestWorkspace) -> UUID:
+async def _record_question(session: TestSession, user: UUID, workspace: TestWorkspace) -> UUID:
     """A question, not yet answered."""
-    message = uuid4()
-    session.add(tutor.ChatAsked(id=message, workspace_id=workspace.id, user_id=user, text="can you fix it?"))
+    message_id = uuid4()
+    session.add(tutor.ChatQuestion(id=message_id, workspace_id=workspace.id, user_id=user, text="can you fix it?"))
     await session.commit()
-    return message
+    return message_id
 
 
-async def _answered(session: TestSession, message: UUID, user: UUID, workspace: TestWorkspace) -> None:
+async def _record_answer(session: TestSession, message_id: UUID, user: UUID, workspace: TestWorkspace) -> None:
     """Its answer, offering `PART`, written as an answer is when it ends."""
     session.add(
-        tutor.ChatAnswered(
-            message_id=message, workspace_id=workspace.id, user_id=user, text="Here is a fix.", parts=[PART]
+        tutor.ChatAnswer(
+            message_id=message_id, workspace_id=workspace.id, user_id=user, text="Here is a fix.", parts=[PART]
         )
     )
     await session.commit()
 
 
-async def _choose(client: TestClient, at: str, header: tuple[str, str], message: UUID, choice: str, call: str = "call_1"):
+async def _choose(client: TestClient, at: str, header: tuple[str, str], message_id: UUID, choice: str, call: str = "call_1"):
     return await client.post(
-        f"{at}/chat/choices", json={"message": str(message), "call": call, "choice": choice}, headers=[header]
+        f"{at}/chat/choices", json={"message_id": str(message_id), "call": call, "choice": choice}, headers=[header]
     )
 
 
@@ -81,11 +81,11 @@ async def test_an_applied_change_reads_back_applied(
     test_workspace: TestWorkspace,
 ):
     at = await _subscribed(test_session, test_student, test_workspace)
-    message = await _asked(test_session, test_student.id, test_workspace)
-    await _answered(test_session, message, test_student.id, test_workspace)
+    message_id = await _record_question(test_session, test_student.id, test_workspace)
+    await _record_answer(test_session, message_id, test_student.id, test_workspace)
     assert (await _turn(test_client, at, test_student_header))["choices"] == {}
 
-    response = await _choose(test_client, at, test_student_header, message, "applied")
+    response = await _choose(test_client, at, test_student_header, message_id, "applied")
     assert response.status_code == 204, response.text
 
     turn = await _turn(test_client, at, test_student_header)
@@ -101,14 +101,14 @@ async def test_a_card_pressed_before_its_answer_ends_is_kept(
     test_workspace: TestWorkspace,
 ):
     at = await _subscribed(test_session, test_student, test_workspace)
-    message = await _asked(test_session, test_student.id, test_workspace)
+    message_id = await _record_question(test_session, test_student.id, test_workspace)
 
-    response = await _choose(test_client, at, test_student_header, message, "dismissed")
+    response = await _choose(test_client, at, test_student_header, message_id, "dismissed")
     assert response.status_code == 204, response.text
     turn = await _turn(test_client, at, test_student_header)
     assert (turn["answer"], turn["choices"]) == (None, {"call_1": "dismissed"})
 
-    await _answered(test_session, message, test_student.id, test_workspace)
+    await _record_answer(test_session, message_id, test_student.id, test_workspace)
     turn = await _turn(test_client, at, test_student_header)
     assert (turn["answer"], turn["choices"]) == ("Here is a fix.", {"call_1": "dismissed"})
 
@@ -124,11 +124,11 @@ async def test_an_applied_change_stays_applied(
     changed. Applied and then dismissed is still applied, for the same
     reason. Saying the same thing twice is answered the same way."""
     at = await _subscribed(test_session, test_student, test_workspace)
-    message = await _asked(test_session, test_student.id, test_workspace)
-    await _answered(test_session, message, test_student.id, test_workspace)
+    message_id = await _record_question(test_session, test_student.id, test_workspace)
+    await _record_answer(test_session, message_id, test_student.id, test_workspace)
 
     for choice, now in [("dismissed", "dismissed"), ("applied", "applied"), ("dismissed", "applied"), ("applied", "applied")]:
-        response = await _choose(test_client, at, test_student_header, message, choice)
+        response = await _choose(test_client, at, test_student_header, message_id, choice)
         assert response.status_code == 204, (choice, response.text)
         assert (await _turn(test_client, at, test_student_header))["choices"] == {"call_1": now}, choice
 
@@ -144,13 +144,13 @@ async def test_only_the_asker_says_what_they_did(
     question -- or one nobody asked -- is not found."""
     at = await _subscribed(test_session, test_student, test_workspace)
     partner = await User(email=f"choices-partner-{uuid4().hex}@example.edu").create(test_session)
-    theirs = await _asked(test_session, partner.id, test_workspace)
-    await _answered(test_session, theirs, partner.id, test_workspace)
+    theirs = await _record_question(test_session, partner.id, test_workspace)
+    await _record_answer(test_session, theirs, partner.id, test_workspace)
 
-    for message in (theirs, uuid4()):
-        response = await _choose(test_client, at, test_student_header, message, "applied")
+    for message_id in (theirs, uuid4()):
+        response = await _choose(test_client, at, test_student_header, message_id, "applied")
         assert response.status_code == 404, response.text
 
-    mine = await _asked(test_session, test_student.id, test_workspace)
+    mine = await _record_question(test_session, test_student.id, test_workspace)
     response = await _choose(test_client, at, test_student_header, mine, "maybe")
     assert response.status_code == 422, response.text

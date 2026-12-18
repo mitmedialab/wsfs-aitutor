@@ -2,13 +2,13 @@
 
 The one file in `llms/tutor` that imports the providers (`llms.providers`),
 and the only one that knows a model exists. The deployment builds one (`TUTOR`,
-in `deployed.py`) and the tutor's router holds it inside a `Tutoring`;
+in `deployed.py`) and the tutor's router holds it inside a `Generations`;
 everything else here takes `ITutor` and never learns which of them it has.
 
 WHY A MODEL IN THIS TIER. Tutoring is a conversation, and a conversation that
 pauses for a minute is not one. So the choice is the fastest model that can
 still read code and be right about it, thinking as little as it is asked to --
-see `THINKING`. Keeping the reply short is `SYSTEM`'s job rather than a token
+see `THINKING_LEVELS`. Keeping the reply short is `SYSTEM`'s job rather than a token
 cap's -- a tutor that answers a two-line question with two pages has misjudged
 the room, and the instruction not to is the one control that reads the same to
 every model. What `MOST_TOKENS` is for is stopping a runaway, identically
@@ -17,10 +17,10 @@ everywhere; see it for why that distinction is worth the paragraph.
 MORE THAN ONE MODEL, because a question may name the one it wants, and more
 than one THINKING LEVEL, because a person waiting on an answer is the only one
 who knows whether they would rather have it now or have it better. Both are
-recorded -- `ChatAnswered.model` and `.thinking` -- which is what makes two
+recorded -- `ChatAnswer.model` and `.thinking` -- which is what makes two
 answers to the same question tellable apart afterwards.
 
-WHAT A QUESTION MAY NOT DO IS NAME ANYTHING AT ALL. `OFFERED` is the whole
+WHAT A QUESTION MAY NOT DO IS NAME ANYTHING AT ALL. `OFFERS` is the whole
 list, `routes.py` refuses the rest, and a caller that says nothing gets `MODEL`
 at that model's own default level -- exactly what it got before any of this.
 """
@@ -39,9 +39,9 @@ from llms.providers.google import GoogleProvider
 from llms.providers.openai import OpenAIProvider
 from llms.providers.openrouter import OpenRouterProvider
 
-from .tutor import ITutor, Said, Thinking, Usage
+from .tutor import ITutor, ChatMessage, ThinkingEffort, Usage
 
-THINKING: tuple[Thinking, ...] = ("off", "low", "medium", "high")
+THINKING_LEVELS: tuple[ThinkingEffort, ...] = ("off", "low", "medium", "high")
 """Every thinking level, LEAST FIRST -- and the order is load-bearing.
 
 It is what the panel draws its slider along, and what `nearest` walks when a
@@ -105,7 +105,7 @@ with it, no level of any model gets near even the old number, so all the ladder
 did was make one vendor's cap vary with an experimental condition.
 """
 
-CAPPED: Mapping[type, str] = {
+CAP_FIELDS: Mapping[type, str] = {
     AnthropicProvider.ModelMetadata: "max_tokens",
     GoogleProvider.ModelMetadata: "max_output_tokens",
     OpenAIProvider.ModelMetadata: "max_completion_tokens",
@@ -118,7 +118,7 @@ them without anything above here knowing that Google says `max_output_tokens`
 and Anthropic says `max_tokens`.
 """
 
-CACHED: Mapping[type, Mapping[str, Any]] = {
+CACHE_SETTINGS: Mapping[type, Mapping[str, Any]] = {
     AnthropicProvider.ModelMetadata: {"cache_prefix": True},
 }
 """What each provider is told about caching the prompt's prefix.
@@ -135,7 +135,7 @@ in `tutor.py` keeps everything that changes per question out of both.
 class Offer:
     """One model a question may name, and how to ask it to think.
 
-    KEYED BY OUR WORD, VALUED IN THEIRS. `levels` maps a level from `THINKING`
+    KEYED BY OUR WORD, VALUED IN THEIRS. `levels` maps a level from `THINKING_LEVELS`
     onto the arguments that mean it to whichever provider serves this model --
     and a level a model cannot do is simply ABSENT, which is the whole of how
     a subset is expressed. Gemini has no `off` row because that API has no way
@@ -149,8 +149,8 @@ class Offer:
     `test_kimi_offers_no_level_at_which_it_stops_using_its_tools`.
     """
 
-    levels: Mapping[Thinking, tuple[ModelMetadata, ...]]
-    default: Thinking = "off"
+    levels: Mapping[ThinkingEffort, tuple[ModelMetadata, ...]]
+    default: ThinkingEffort = "off"
     """What this model answers at when a question names no level.
 
     WHAT IT GOT BEFORE LEVELS EXISTED, for every model here, so that a
@@ -168,34 +168,34 @@ class Offer:
     """
 
     @property
-    def offered(self) -> tuple[Thinking, ...]:
+    def levels_least_first(self) -> tuple[ThinkingEffort, ...]:
         """Its levels, least first. What the panel draws, and nothing else."""
-        return tuple(one for one in THINKING if one in self.levels)
+        return tuple(one for one in THINKING_LEVELS if one in self.levels)
 
-    def nearest(self, level: Thinking) -> Thinking:
+    def nearest(self, level: ThinkingEffort) -> ThinkingEffort:
         """The closest level this model actually has to the one asked for.
 
         FOR DEFAULTS, NOT FOR CHOICES. A person picking from the panel can only
-        pick a level the panel drew, and the panel draws `offered` -- so this
+        pick a level the panel drew, and the panel draws `levels_least_first` -- so this
         is here for the level that arrives from somewhere nobody was looking:
         a course configured `off` for a cohort later pointed at Gemini, which
         has no `off`. Clamping answers the question; refusing it would break
         every question in that workspace over a setting nobody can see.
 
-        Nearest by position in `THINKING`, so `off` on Gemini becomes `low`
+        Nearest by position in `THINKING_LEVELS`, so `off` on Gemini becomes `low`
         rather than `high` -- somebody who asked for less gets the least there
         is, not the most.
         """
         if level == "default":
             return self.default
-        mine = self.offered
+        mine = self.levels_least_first
         if not mine or level in self.levels:
             return level if level in self.levels else (mine[0] if mine else level)
-        target_rank = THINKING.index(level)
-        return min(mine, key=lambda one: (abs(THINKING.index(one) - target_rank), one))
+        target_rank = THINKING_LEVELS.index(level)
+        return min(mine, key=lambda one: (abs(THINKING_LEVELS.index(one) - target_rank), one))
 
 
-OFFERED: Mapping[str, Offer] = {
+OFFERS: Mapping[str, Offer] = {
     "claude-sonnet-5": Offer(
         levels={
             "off": (AnthropicProvider.ModelMetadata(thinking=False),),
@@ -264,7 +264,7 @@ class Tutor(ITutor):
 
     ONLY THE PROVIDERS WITH A KEY. A model is offered when the provider that
     serves it has its API key set, and the default is the first offered model
-    in `OFFERED`'s order (Anthropic, Google, OpenAI, OpenRouter) unless `model`
+    in `OFFERS`'s order (Anthropic, Google, OpenAI, OpenRouter) unless `model`
     names one -- `TUTOR_MODEL`, in `deployed.py`. With no key at all the tutor
     is not `configured`: the app runs, and the panel says so instead of asking.
     """
@@ -294,13 +294,13 @@ class Tutor(ITutor):
         self._most_tokens = most_tokens
         self._offers = {
             name: offer
-            for name, offer in (OFFERED if offers is None else offers).items()
-            if self._served(name)
+            for name, offer in (OFFERS if offers is None else offers).items()
+            if self._has_provider(name)
         }
         self._model = model or next(iter(self._offers), MODEL)
-        self._fallback = fallback if fallback and self._served(fallback) else None
+        self._fallback = fallback if fallback and self._has_provider(fallback) else None
 
-    def _served(self, model: str) -> bool:
+    def _has_provider(self, model: str) -> bool:
         return any(
             getattr(provider, "serves", lambda _: True)(model)
             for provider in self._providers
@@ -309,7 +309,7 @@ class Tutor(ITutor):
     @property
     def configured(self) -> bool:
         """Whether any provider can answer the default model."""
-        return self._served(self._model)
+        return self._has_provider(self._model)
 
     @property
     def model(self) -> str:
@@ -327,7 +327,7 @@ class Tutor(ITutor):
             return ()
         return tuple(dict.fromkeys((self._model, *self._offers)))
 
-    def thinking(self, model: str | None = None) -> Sequence[Thinking]:
+    def thinking(self, model: str | None = None) -> Sequence[ThinkingEffort]:
         """Which levels that model has, least first, or none if it has no say.
 
         EMPTY IS A REAL ANSWER and not an error: a host that configured some
@@ -336,23 +336,23 @@ class Tutor(ITutor):
         slider because there is nothing to slide.
         """
         offer = self._offers.get(model or self._model)
-        return () if offer is None else offer.offered
+        return () if offer is None else offer.levels_least_first
 
-    def level(self, model: str | None = None) -> Thinking | None:
+    def level(self, model: str | None = None) -> ThinkingEffort | None:
         """What that model answers at when a question names no level."""
         offer = self._offers.get(model or self._model)
         return None if offer is None else offer.default
 
-    def nearest(self, model: str | None, level: Thinking) -> Thinking:
+    def nearest(self, model: str | None, level: ThinkingEffort) -> ThinkingEffort:
         """The closest level that model has to the one asked for. See `Offer`."""
         offer = self._offers.get(model or self._model)
         return level if offer is None else offer.nearest(level)
 
     async def answer(
         self,
-        conversation: Sequence[Said],
+        conversation: Sequence[ChatMessage],
         model: str | None = None,
-        thinking: Thinking | None = None,
+        thinking: ThinkingEffort | None = None,
     ) -> AsyncIterator[str | Usage]:
         """See `ITutor.answer`. Without tools; `converse` is the same with them.
 
@@ -386,7 +386,7 @@ class Tutor(ITutor):
                 continue  # tool events: none without tools, which `answer` never offers
             yield event.payload.delta
 
-    def messages(self, conversation: Sequence[Said]) -> list[Msg]:
+    def messages(self, conversation: Sequence[ChatMessage]) -> list[Msg]:
         """Ours, in the library's shape -- for a caller about to add tool
         calls and results to them. See `_messages`."""
         return _messages(conversation)
@@ -396,7 +396,7 @@ class Tutor(ITutor):
         messages: list[Msg],
         tools: Sequence[Tool],
         model: str | None = None,
-        thinking: Thinking | None = None,
+        thinking: ThinkingEffort | None = None,
     ) -> AsyncIterator[str | Usage | ToolCall | dict[str, Any]]:
         """`answer`, with tools, over messages already in the library's shape.
 
@@ -448,7 +448,7 @@ class Tutor(ITutor):
             if event.type == "chunk":
                 yield event.payload.delta
 
-    def _metadata(self, offer: Offer | None, level: Thinking) -> list[ModelMetadata]:
+    def _metadata(self, offer: Offer | None, level: ThinkingEffort) -> list[ModelMetadata]:
         """What this level means to whichever provider takes the request.
 
         ONE ENTRY PER PROVIDER, EVERY TIME, each carrying the same cap -- so
@@ -476,13 +476,13 @@ class Tutor(ITutor):
             replace(
                 level_settings.get(kind) or kind(),
                 **{cap_field: self._most_tokens},
-                **CACHED.get(kind, {}),
+                **CACHE_SETTINGS.get(kind, {}),
             )
-            for kind, cap_field in CAPPED.items()
+            for kind, cap_field in CAP_FIELDS.items()
         ]
 
 
-def _messages(conversation: Sequence[Said]) -> list[Msg]:
+def _messages(conversation: Sequence[ChatMessage]) -> list[Msg]:
     """Ours, in the shape the library takes.
 
     The library's `Msg` is OpenAI's message param whichever provider ends up
@@ -496,7 +496,7 @@ def _messages(conversation: Sequence[Said]) -> list[Msg]:
     return [_message(one) for one in conversation]
 
 
-def _message(one: Said) -> Msg:
+def _message(one: ChatMessage) -> Msg:
     """One line. An earlier answer's calls go as `tool_calls` and their
     results as `tool` messages, the shape a provider's own turn takes in the
     tool loop -- so each provider rebuilds them as it rebuilds a turn another
@@ -506,9 +506,9 @@ def _message(one: Said) -> Msg:
             Msg,
             {
                 "role": "tool",
-                "tool_call_id": one.answers,
+                "tool_call_id": one.call_id,
                 "content": one.text,
-                **({"is_error": True} if one.failed else {}),
+                **({"is_error": True} if one.is_error else {}),
             },
         )
     message: dict[str, Any] = {"role": one.role, "content": _content(one)}
@@ -520,7 +520,7 @@ def _message(one: Said) -> Msg:
     return cast(Msg, message)
 
 
-def _content(one: Said) -> str | list[dict[str, Any]]:
+def _content(one: ChatMessage) -> str | list[dict[str, Any]]:
     if not one.images:
         return one.text
     parts: list[dict[str, Any]] = []

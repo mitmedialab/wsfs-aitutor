@@ -17,7 +17,7 @@ import type { Id, Model as FileTreeModel } from "./tree-model";
 import { runOutOfSight, type KernelPool } from "./kernels";
 import type { OpenFile, SharedTextFile } from "./open-file.svelte";
 import { nameOf } from "./paths";
-import type { EntrySnapshot, Snapshot, Taking } from "./snapshot";
+import type { EntrySnapshot, Snapshot, SnapshotOptions } from "./snapshot";
 
 /**
  * What a host's own side panel (an add-on's `aside`) may ask of this
@@ -73,7 +73,7 @@ export const reaching = ({
   openFiles,
   openEntry,
 }: {
-  snapshot: (options?: Taking) => Snapshot;
+  snapshot: (options?: SnapshotOptions) => Snapshot;
   /** The files open in the dock, by entry. */
   openFiles: ReadonlyMap<Id, OpenFile>;
   /** Open an entry in the dock, or bring its tab forward. */
@@ -137,7 +137,7 @@ export const addonHandle = ({
   kernels,
 }: {
   workspace: Pick<Workspace, "read">;
-  snapshot: (options?: Taking) => Snapshot;
+  snapshot: (options?: SnapshotOptions) => Snapshot;
   /** The files open in the dock, by entry. */
   openFiles: ReadonlyMap<Id, OpenFile>;
   reach: Reach;
@@ -214,7 +214,7 @@ export const codeHands = ({
   limits,
 }: {
   workspace: Pick<Workspace, "read" | "index" | "folder" | "create">;
-  snapshot: (options?: Taking) => Snapshot;
+  snapshot: (options?: SnapshotOptions) => Snapshot;
   /** The files open in the dock, by entry. */
   openFiles: ReadonlyMap<Id, OpenFile>;
   reach: Reach;

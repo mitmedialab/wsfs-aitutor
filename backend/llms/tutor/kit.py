@@ -7,8 +7,8 @@ and on the course's settings, and each of those adds a kit:
 | kit | module | when |
 | --- | --- | --- |
 | the student's workspace: read, point, offer changes | `workspace.py` | always |
-| a whiteboard | `board.py` | a board is open |
-| a structured document | `document.py` | a document is open |
+| a whiteboard | `board.py` | a board is on screen |
+| a structured document | `document.py` | a structured document is on screen |
 | Python of its own | `scratch.py` | `TutorSettings.runs_code` |
 | the folders beside the work | `mounts.py` | always; notes and `run_file` by the settings |
 

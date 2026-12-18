@@ -1,11 +1,14 @@
 <!--
   @component
-  Which files the tutor is told are on screen with the next message.
+  Which files the tutor is told are on screen with the next message: every
+  one, side-by-side panels included, a whiteboard or a structured document
+  as much as a text file.
 
   TOLD, NOT SENT. The tutor gets each file's name, its size and where the
-  person is in it (the lines in view, the cursor, a selection), and reads
-  what it needs with its tools, as the files were when the question was
-  asked (`llms/tutor/screen.py`). So this shows what the tutor will know the
+  person is in it (the lines in view, the cursor, a selection), or what a
+  board or document holds and how much, and reads what it needs with its
+  tools, as the files were when the question was asked
+  (`llms/tutor/screen.py`). So this shows what the tutor will know the
   person is looking at, not a parcel of files.
 
   Named rather than counted, and shown against the input rather than in the
@@ -19,19 +22,19 @@
   import { nameOf } from "../workspace/paths";
 
   let {
-    attached,
+    files,
   }: {
     /** Each file on screen as the next message goes, and how many of its runs the terminal shows. */
-    attached: { path: string; executions: number }[];
+    files: { path: string; executions: number }[];
   } = $props();
 </script>
 
 <div
   class="text-muted-foreground flex min-w-0 flex-wrap items-center gap-1 text-xs"
-  data-region="attached-files"
+  data-region="files-on-screen"
 >
   <EyeIcon class="size-3.5 shrink-0" aria-label="On screen for the tutor" />
-  {#each attached as { path, executions } (path)}
+  {#each files as { path, executions } (path)}
     <Tooltip.Provider delayDuration={200}>
       <Tooltip.Root>
         <Tooltip.Trigger>
@@ -46,7 +49,7 @@
               <!-- The runs the terminal shows go too: the tutor is told how
                    the latest ended, and can read what they printed. -->
               {#if executions > 0}
-                <span class="opacity-70" data-region="attached-runs">
+                <span class="opacity-70" data-region="screen-file-runs">
                   · {executions}
                   {executions === 1 ? "run" : "runs"}
                 </span>
@@ -58,6 +61,6 @@
       </Tooltip.Root>
     </Tooltip.Provider>
   {:else}
-    <span data-region="attached-none">no files in view</span>
+    <span data-region="no-files-on-screen">no files in view</span>
   {/each}
 </div>

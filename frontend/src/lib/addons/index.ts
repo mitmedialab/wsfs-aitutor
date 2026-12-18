@@ -53,9 +53,9 @@ export interface WorkspaceHandle extends Studying {
   looking(): Looking | undefined;
   tutor: {
     /**
-     * Put a question to the tutor as if the person had asked it, with the
-     * files on screen attached. `context` travels with the question for the
-     * tutor and is not shown as part of it. Answered in the assistant.
+     * Put a question to the tutor as if the person had asked it, with every
+     * file on screen. `context` travels with the question for the tutor and
+     * is not shown as part of it. Answered in the assistant.
      */
     ask(prompt: string, context?: string): Promise<void>;
   };

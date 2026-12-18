@@ -2,7 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-export type Taught = {
+export type InstructionFile = {
     path: (string | null);
     text: string;
 };

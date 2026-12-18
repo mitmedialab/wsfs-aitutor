@@ -716,16 +716,16 @@ export const tutoring = async () => {
   const { workspace, calls } = await connected();
   await workspace.tutor.ask({ text: "why?" } as never);
   await workspace.tutor.ask({ text: "why?" } as never);
-  await workspace.tutor.ask({ text: "again", message: "M-1", offset: 61 } as never);
+  await workspace.tutor.ask({ text: "again", message_id: "M-1", offset: 61 } as never);
   workspace.tutor.hear("K");
   await workspace.tutor.toolAnswered("K", "C-1", { ok: true } as never);
-  await workspace.tutor.chose({ message: "M-1", call: "C-1", choice: "dismissed" });
+  await workspace.tutor.chose({ message_id: "M-1", call: "C-1", choice: "dismissed" });
   await workspace.tutor.transcript({ limit: 5 });
-  const [first, second, third] = calls.filter(([method]) => method === "ask").map(([, , asking]) => asking as { message: string });
+  const [first, second, third] = calls.filter(([method]) => method === "ask").map(([, , query]) => query as { message_id: string });
   return {
-    minted: [typeof first?.message, first?.message !== second?.message],
+    minted: [typeof first?.message_id, first?.message_id !== second?.message_id],
     offsets: [offsetOf(first), offsetOf(third)],
-    given: third?.message,
+    given: third?.message_id,
     rest: calls.filter(([method]) => method !== "ask"),
   };
 };

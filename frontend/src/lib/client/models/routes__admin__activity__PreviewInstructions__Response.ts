@@ -2,9 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { Taught } from './Taught';
+import type { InstructionFile } from './InstructionFile';
 export type routes__admin__activity__PreviewInstructions__Response = {
-    parts: Array<Taught>;
+    parts: Array<InstructionFile>;
     characters: number;
     skipped: Array<string>;
 };

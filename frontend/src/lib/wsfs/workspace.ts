@@ -322,19 +322,19 @@ export const connect = (options: Options): Workspace => {
     },
 
     tutor: {
-      ask: (asking) =>
+      ask: (query) =>
         transport.ask(workspace, {
-          ...asking,
-          text: asking.text,
+          ...query,
+          text: query.text,
           /** Minted here when a caller does not, so a retry is free. */
-          message: asking.message ?? mint(),
-          offset: asking.offset ?? offset(),
+          message_id: query.message_id ?? mint(),
+          offset: query.offset ?? offset(),
         }),
       hear: (token) => transport.hear(workspace, token),
       toolAnswered: (token, call, answer) =>
         transport.toolAnswered(workspace, token, call, answer),
-      chose: (choosing) => transport.chose(workspace, choosing),
-      transcript: (asking) => transport.conversation(workspace, asking),
+      chose: (cardChoice) => transport.chose(workspace, cardChoice),
+      transcript: (page) => transport.conversation(workspace, page),
     },
 
     assets: {
@@ -714,7 +714,7 @@ declare namespace connect.forwarded {
       rest: [
         ["hear", "WS-1", "K"],
         ["toolAnswered", "WS-1", "K", "C-1", { ok: true }],
-        ["chose", "WS-1", { message: "M-1"; call: "C-1"; choice: "dismissed" }],
+        ["chose", "WS-1", { message_id: "M-1"; call: "C-1"; choice: "dismissed" }],
         ["conversation", "WS-1", { limit: 5 }],
       ];
     }

@@ -9,9 +9,12 @@
  * for the tools themselves, and `briefing.py` for which a question gets.
  *
  * Every question is offered the workspace tools (`code.svelte.ts`); one
- * asked with a board or a structured document open is offered that one's
- * tools as well. The workspace's reads are carried out on the server and
- * never reach this file.
+ * asked with a board or a structured document on screen is offered that
+ * kind's tools as well, and both kinds' when both are. A board or document
+ * tool names the file it means by `file_path`, resolved against the
+ * question's screen as the server resolves its reads (`screen-files.ts`).
+ * The workspace's reads are carried out on the server and never reach this
+ * file.
  */
 import { boards, type BoardHandle } from "../editors/whiteboard";
 import { documents, type DocumentHandle } from "../documents/registry.svelte";
@@ -21,6 +24,7 @@ import type { Workspace } from "../wsfs/";
 import { CODE_TOOLS, carryOutOnCode, code } from "./code.svelte";
 import { consent } from "./consent.svelte";
 import { changesOf, filesForRun, linkFolders, placeOf, scratch, tutorPaths, type RunFile } from "./scratch";
+import { BOARD_TOOLS, DOCUMENT_TOOLS, findHandle, type QuestionScreen } from "./screen-files";
 
 /** What a tool did, as it goes back to the server and on to the model. */
 export type ToolAnswer = {
@@ -34,10 +38,10 @@ export type ToolAnswer = {
   data?: Record<string, unknown> | null;
 };
 
-const failure = (text: string): ToolAnswer => ({ ok: false, text, images: [] });
+const fail = (text: string): ToolAnswer => ({ ok: false, text, images: [] });
 
 /** Bytes of a data URL. */
-const bytesOf = (url: string) => {
+const decodeDataUrl = (url: string) => {
   const [head, body] = url.split(",", 2);
   const mime = head.match(/data:([^;]+)/)?.[1] ?? "image/png";
   const raw = atob(body);
@@ -54,7 +58,7 @@ const bytesOf = (url: string) => {
  * second figure does not wait for Pyodide again.
  */
 let kernel: Kernel | undefined;
-const tutorKernel = () =>
+const getTutorKernel = () =>
   (kernel ??= new Kernel(Kernel.Environment({ fs: Kernel.ReadWriteFileSystem(scratch(new Map())) })));
 
 /**
@@ -79,7 +83,7 @@ const runOnce = async <T>(files: Map<string, Contents>, work: (kernel: Kernel) =
 const RUN_LIMIT_MS = 90_000;
 
 /** What the tutor's Python did. */
-export type Ran = {
+export type RunOutcome = {
   /** Everything printed, and each result's text. */
   printed: string;
   /** `Name: message` of the exception that stopped it, if one did. */
@@ -105,19 +109,19 @@ export async function runPython(
    * Python to run first in the same kernel (`linkFolders`).
    */
   among?: { path: string; files: Map<string, Contents>; setup?: string },
-): Promise<Ran> {
+): Promise<RunOutcome> {
   if (among)
     return runOnce(among.files, async (once) => {
       if (among.setup) {
-        const setupRun = await ranIn(once, workspace, among.setup, "__setup__.py");
+        const setupRun = await runIn(once, workspace, among.setup, "__setup__.py");
         if (setupRun.error) return { ...setupRun, error: `The run could not be set up: ${setupRun.error}` };
       }
-      return ranIn(once, workspace, code, among.path);
+      return runIn(once, workspace, code, among.path);
     });
-  return ranIn(tutorKernel(), workspace, code, "tutor.py");
+  return runIn(getTutorKernel(), workspace, code, "tutor.py");
 }
 
-async function ranIn(kernel: Kernel, workspace: Workspace, code: string, path: string): Promise<Ran> {
+async function runIn(kernel: Kernel, workspace: Workspace, code: string, path: string): Promise<RunOutcome> {
   const job = kernel.run({ code, path });
   const timer = setTimeout(() => job.interrupt(), RUN_LIMIT_MS);
   let outputs;
@@ -142,14 +146,14 @@ async function ranIn(kernel: Kernel, workspace: Workspace, code: string, path: s
   }
   const figures = [];
   for (const url of pictures) {
-    const { bytes, mime } = bytesOf(url);
+    const { bytes, mime } = decodeDataUrl(url);
     const digest = await workspace.assets.put(bytes, mime, "figure");
     figures.push({ digest, url });
   }
   return { printed: printout, error, figures };
 }
 
-async function lookAt(workspace: Workspace, board: BoardHandle): Promise<ToolAnswer> {
+async function viewBoard(workspace: Workspace, board: BoardHandle): Promise<ToolAnswer> {
   const summary = board.summary();
   const picture = await board.picture();
   const images: string[] = [];
@@ -167,13 +171,16 @@ async function lookAt(workspace: Workspace, board: BoardHandle): Promise<ToolAns
 /**
  * Carry out one tool call the tutor made, against what is open in this tab:
  * `run_python`, the workspace's code tools, the document tools, or the board
- * tools. Never rejects: a tool that fails, or a call with nothing open to act
- * on, answers `ok: false` and says why.
+ * tools. A board or document tool acts on the file its `file_path` names
+ * among those on the question's `screen` (`findHandle`). Never rejects: a
+ * tool that fails, or a call with nothing open to act on, answers `ok:
+ * false` and says why.
  */
 export async function carryOut(
   workspace: Workspace,
   name: string,
   input: Record<string, any>,
+  screen: QuestionScreen,
 ): Promise<ToolAnswer> {
   try {
     if (CODE_TOOLS.has(name))
@@ -186,7 +193,7 @@ export async function carryOut(
       const place = runFiles ? `${placeOf(folder)}/${String(run.path).slice(folder.length + 1)}` : "";
       const source = runFiles?.files.get(place);
       if (runFiles && typeof source !== "string")
-        return failure(`${run.path} was not sent with the call, so it could not run.`);
+        return fail(`${run.path} was not sent with the call, so it could not run.`);
       const outcome = runFiles
         ? await runPython(workspace, source as string, {
             path: place,
@@ -218,46 +225,45 @@ export async function carryOut(
       };
     }
 
-    if (name === "view_document") {
-      const handle = documents.current;
-      return handle ? lookAtDocument(workspace, handle) : failure("No document is open right now.");
-    }
-    if (name === "view_board") {
-      const board = boards.current;
-      return board ? lookAt(workspace, board) : failure("No whiteboard is open right now.");
-    }
-    if (CHANGE_TOOLS.has(name)) {
-      const open = name === "edit_document" ? documents.current : boards.current;
-      if (!open) return failure(`No ${name === "edit_document" ? "document" : "whiteboard"} is open right now.`);
-      const wrong = malformed(name, input);
-      if (wrong) return failure(wrong);
+    if (DOCUMENT_TOOLS.has(name) || BOARD_TOOLS.has(name)) {
+      const found = DOCUMENT_TOOLS.has(name)
+        ? findHandle(screen, name, input, documents.all)
+        : findHandle(screen, name, input, boards.all);
+      if ("why" in found) return fail(found.why);
+      if (name === "view_document") return viewDocument(workspace, found.handle as DocumentHandle);
+      if (name === "view_board") return viewBoard(workspace, found.handle as BoardHandle);
+      if (!CHANGE_TOOLS.has(name)) return fail(`${name} is answered by the server, not this page.`);
+      const wrong = findMalformedInput(name, input);
+      if (wrong) return fail(wrong);
+      /** The card applies the change to this path: the file the call named (`ProposedAction.svelte`). */
+      const path = found.path;
       if (!consent.changesWithoutAsking)
         return {
           ok: true,
           text:
-            `Offered to the student as a card with Apply and Dismiss: nothing in ${open.path} has changed yet. ` +
-            "If they apply it, you will see it in what is open with their next message; until then, do not build on it.",
+            `Offered to the student as a card with Apply and Dismiss: nothing in ${path} has changed yet. ` +
+            "If they apply it, you will see it in what is on their screen with their next message; until then, do not build on it.",
           images: [],
-          data: { status: "proposed", path: open.path },
+          data: { status: "proposed", path },
         };
-      const result = await change(name, input, open.path);
+      const result = await change(name, input, path);
       return {
         ok: result.ok,
         text: result.ok
           ? `${result.text}\n(Made at once: the student lets you change their files without asking.)`
           : result.text,
         images: [],
-        data: { ...result.data, status: "applied", path: open.path },
+        data: { ...result.data, status: "applied", path },
       };
     }
-    return failure(`Unknown tool: ${name}`);
+    return fail(`Unknown tool: ${name}`);
   } catch (reason) {
-    return failure(reason instanceof Error ? reason.message : String(reason));
+    return fail(reason instanceof Error ? reason.message : String(reason));
   }
 }
 
 /**
- * The tools that change the open document or board. Like the code tools,
+ * The tools that change a document or board on screen. Like the code tools,
  * each is offered to the student as a card (`ProposedAction.svelte`) unless
  * they let the tutor change their files without asking (`consent.svelte.ts`).
  */
@@ -270,7 +276,7 @@ export const CHANGE_TOOLS = new Set([
 ]);
 
 /** Why a change tool's input cannot be carried out, before anyone is asked; `undefined` when it can. */
-function malformed(name: string, input: Record<string, any>): string | undefined {
+function findMalformedInput(name: string, input: Record<string, any>): string | undefined {
   const listKey = { edit_document: "edits", add_to_board: "items", update_board_items: "changes", delete_board_items: "ids" }[
     name
   ];
@@ -280,27 +286,28 @@ function malformed(name: string, input: Record<string, any>): string | undefined
 }
 
 /** What a change did: what the tutor is told, and what its card shows. */
-export type Changed = { ok: boolean; text: string; data?: Record<string, unknown> };
+export type ChangeOutcome = { ok: boolean; text: string; data?: Record<string, unknown> };
 
 /**
  * Make a change one of the {@link CHANGE_TOOLS} asks for, in the document or
- * board open here at `path`: at once when the student lets the tutor, or when
- * they press Apply on its card. Never rejects.
+ * board open here at `path` -- whichever of the open ones that is, not the
+ * one in front: at once when the student lets the tutor, or when they press
+ * Apply on its card. Never rejects.
  */
-export async function change(name: string, input: Record<string, any>, path: string): Promise<Changed> {
+export async function change(name: string, input: Record<string, any>, path: string): Promise<ChangeOutcome> {
   try {
     if (name === "edit_document") {
-      const handle = documents.current;
-      if (!handle || handle.path !== path) return { ok: false, text: `${path} is not open here.` };
+      const handle = documents.all.find((one) => one.path === path);
+      if (!handle) return { ok: false, text: `${path} is not open here.` };
       const outcome = await handle.edit(input.edits as DocEdit[]);
       return {
         ok: outcome.ok,
-        text: `${outcome.messages.join("\n")}\n\nThe document now:\n${documentNow(handle)}`,
+        text: `${outcome.messages.join("\n")}\n\nThe document now:\n${describeDocumentNow(handle)}`,
         data: { said: outcome.messages },
       };
     }
-    const board = boards.current;
-    if (!board || board.path !== path) return { ok: false, text: `${path} is not open here.` };
+    const board = boards.all.find((one) => one.path === path);
+    if (!board) return { ok: false, text: `${path} is not open here.` };
     switch (name) {
       case "add_to_board": {
         const newItems = await board.add(input.items);
@@ -330,44 +337,17 @@ export async function change(name: string, input: Record<string, any>, path: str
 }
 
 /** A document's text and description, as the model reads them after a change. */
-const documentNow = (handle: DocumentHandle) => {
+const describeDocumentNow = (handle: DocumentHandle) => {
   const text = handle.text();
   return `${handle.describe()}\n\nJSON:\n${text.length > 30_000 ? `${text.slice(0, 30_000)}\n…(cut)` : text}`;
 };
 
-async function storedPicture(workspace: Workspace, picture: Blob | undefined, purpose: string) {
+async function storePicture(workspace: Workspace, picture: Blob | undefined, purpose: string) {
   if (!picture) return null;
   return workspace.assets.put(new Uint8Array(await picture.arrayBuffer()), "image/png", purpose);
 }
 
-async function lookAtDocument(workspace: Workspace, handle: DocumentHandle): Promise<ToolAnswer> {
-  const digest = await storedPicture(workspace, await handle.picture().catch(() => undefined), "document-view");
-  return { ok: true, text: documentNow(handle), images: digest ? [digest] : [] };
-}
-
-/** What goes along with a question while a structured document -- and no board -- is open. */
-export async function documentShown(workspace: Workspace) {
-  const handle = documents.current;
-  if (!handle) return undefined;
-  const picture = await handle.picture().catch(() => undefined);
-  return {
-    entry: handle.entry,
-    path: handle.path,
-    format: handle.format,
-    text: handle.text().slice(0, 400_000),
-    description: handle.describe().slice(0, 100_000),
-    picture: await storedPicture(workspace, picture, "document-view").catch(() => null),
-  };
-}
-
-/** What goes along with a question while a board is open. */
-export async function boardShown(workspace: Workspace) {
-  const board = boards.current;
-  if (!board) return undefined;
-  const summary = board.summary();
-  const picture = await board.picture().catch(() => undefined);
-  const digest = picture
-    ? await workspace.assets.put(new Uint8Array(await picture.arrayBuffer()), "image/png", "board-view")
-    : null;
-  return { entry: board.entry, path: board.path, summary, picture: digest };
+async function viewDocument(workspace: Workspace, handle: DocumentHandle): Promise<ToolAnswer> {
+  const digest = await storePicture(workspace, await handle.picture().catch(() => undefined), "document-view");
+  return { ok: true, text: describeDocumentNow(handle), images: digest ? [digest] : [] };
 }

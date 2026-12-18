@@ -1,17 +1,19 @@
 <!--
   @component
-  A change to the open document or board the tutor offered, as a card in its
-  answer: `edit_document`, `add_to_board`, `update_board_items`,
+  A change to a document or board on screen the tutor offered, as a card in
+  its answer: `edit_document`, `add_to_board`, `update_board_items`,
   `delete_board_items` or `update_desmos_graph`. It lists what would change, a
-  line each; Apply makes the change in that file, if it is still open here;
-  Dismiss puts the card away. Nothing changes until the student clicks.
+  line each; Apply makes the change in the file the call named (`data.path`,
+  resolved from its `file_path` when it was offered), if that file is still
+  open here, whichever panel is in front; Dismiss puts the card away. Nothing
+  changes until the student clicks.
 
   When the student lets the tutor change their files without asking
   (`consent.svelte.ts`), the change was made as the tutor asked: the card
   says so, with no buttons.
 
-  What the student pressed is told to `chose`, which keeps it with the
-  transcript (`Conversation.chose`). Read back after a reload (`part.choice`),
+  What the student pressed is told to `recordChoice`, which keeps it with the
+  transcript (`Conversation.recordChoice`). Read back after a reload (`part.choice`),
   the card is as they left it: applied or dismissed, with no buttons.
 -->
 <script lang="ts" module>
@@ -68,7 +70,7 @@
 
 <script lang="ts">
   import type { Choice, Part } from "./conversation.svelte";
-  import { change, type Changed } from "./tools";
+  import { change, type ChangeOutcome } from "./tools";
   import type Self from "./ProposedAction.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./ProposedAction.harness";
@@ -76,12 +78,12 @@
   type Props = {
     /** The call, and its result once the tutor has it. */
     part: Extract<Part, { type: "tool" }>;
-    /** What makes the change. The open document's or board's ({@link change}) when not given. */
-    make?: (name: string, input: Record<string, any>, path: string) => Promise<Changed>;
+    /** What makes the change. The named document's or board's, open here ({@link change}), when not given. */
+    make?: (name: string, input: Record<string, any>, path: string) => Promise<ChangeOutcome>;
     /** Told when the student applies it (and it worked) or dismisses it. */
-    chose?: (choice: Choice) => void;
+    recordChoice?: (choice: Choice) => void;
   };
-  let { part, make = change, chose }: Props = $props();
+  let { part, make = change, recordChoice }: Props = $props();
 
   const data = $derived((part.result?.data ?? {}) as { path?: string; status?: string });
   const path = $derived(String(data.path ?? ""));
@@ -105,7 +107,7 @@
     const result = await make(part.name, part.input ?? {}, path);
     if (result.ok) {
       choice = "applied";
-      chose?.("applied");
+      recordChoice?.("applied");
     } else {
       choice = "failed";
       failure = result.text;
@@ -114,7 +116,7 @@
 
   const dismiss = () => {
     choice = "dismissed";
-    chose?.("dismissed");
+    recordChoice?.("dismissed");
   };
 
   const status = $derived(
@@ -202,9 +204,9 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const recorder = h.recording()}
+  {@const recorder = h.makeRecorder()}
   <div bind:this={pocket.card}>
-    <ProposedAction part={h.ADD} make={recorder.make} chose={recorder.chose} />
+    <ProposedAction part={h.ADD} make={recorder.make} recordChoice={recorder.recordChoice} />
   </div>
   {test(async ({ expect }) => {
     expect(recorder.calls).toEqual([]);
@@ -214,7 +216,7 @@
     expect(recorder.calls).toEqual([["add_to_board", "lesson.board"]]);
     expect(h.stateOf(pocket.card)).toBe("applied");
     expect(h.statusOf(pocket.card)).toBe("Applied.");
-    expect(recorder.chosen).toEqual(["applied"]);
+    expect(recorder.choices).toEqual(["applied"]);
   })}
 {/snippet}
 
@@ -224,9 +226,9 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const recorder = h.recording()}
+  {@const recorder = h.makeRecorder()}
   <div bind:this={pocket.card}>
-    <ProposedAction part={h.EDIT} make={recorder.make} chose={recorder.chose} />
+    <ProposedAction part={h.EDIT} make={recorder.make} recordChoice={recorder.recordChoice} />
   </div>
   {test(async ({ expect }) => {
     expect(h.linesOf(pocket.card)).toEqual(["set cards[2].back to “Paris”", "remove cards.4"]);
@@ -234,7 +236,7 @@
     await h.settled();
     expect(recorder.calls).toEqual([]);
     expect(h.stateOf(pocket.card)).toBe("dismissed");
-    expect(recorder.chosen).toEqual(["dismissed"]);
+    expect(recorder.choices).toEqual(["dismissed"]);
   })}
 {/snippet}
 
@@ -244,16 +246,16 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const recorder = h.recording({ ok: false, text: "deck.cards is not open here." })}
+  {@const recorder = h.makeRecorder({ ok: false, text: "deck.cards is not open here." })}
   <div bind:this={pocket.card}>
-    <ProposedAction part={h.EDIT} make={recorder.make} chose={recorder.chose} />
+    <ProposedAction part={h.EDIT} make={recorder.make} recordChoice={recorder.recordChoice} />
   </div>
   {test(async ({ expect }) => {
     h.press(pocket.card, "proposal-apply");
     await h.settled();
     expect(h.stateOf(pocket.card)).toBe("failed");
     expect(h.statusOf(pocket.card)).toBe("Not applied: deck.cards is not open here.");
-    expect(recorder.chosen).toEqual([]);
+    expect(recorder.choices).toEqual([]);
   })}
 {/snippet}
 
@@ -263,7 +265,7 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const recorder = h.recording()}
+  {@const recorder = h.makeRecorder()}
   <div bind:this={pocket.card}>
     <ProposedAction part={h.MADE} make={recorder.make} />
   </div>
@@ -281,15 +283,15 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const recorder = h.recording()}
+  {@const recorder = h.makeRecorder()}
   <div bind:this={pocket.card}>
-    <ProposedAction part={h.APPLIED} make={recorder.make} chose={recorder.chose} />
+    <ProposedAction part={h.APPLIED} make={recorder.make} recordChoice={recorder.recordChoice} />
   </div>
   {test(async ({ expect }) => {
     expect(h.stateOf(pocket.card)).toBe("applied");
     expect(h.offers(pocket.card)).toBe(false);
     expect(h.statusOf(pocket.card)).toBe("Applied.");
-    expect([recorder.calls, recorder.chosen]).toEqual([[], []]);
+    expect([recorder.calls, recorder.choices]).toEqual([[], []]);
   })}
 {/snippet}
 
@@ -299,9 +301,9 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const recorder = h.recording()}
+  {@const recorder = h.makeRecorder()}
   <div bind:this={pocket.card}>
-    <ProposedAction part={h.DISMISSED} make={recorder.make} chose={recorder.chose} />
+    <ProposedAction part={h.DISMISSED} make={recorder.make} recordChoice={recorder.recordChoice} />
   </div>
   {test(async ({ expect }) => {
     expect(h.stateOf(pocket.card)).toBe("dismissed");

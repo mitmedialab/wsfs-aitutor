@@ -79,7 +79,7 @@ New kinds of `acted` may be added, so ignore any kind you do not know.
 | | |
 |---|---|
 | `looking()` | the first file on screen and its current text: `{ entry, path, text }`, or `undefined` |
-| `tutor.ask(prompt, context?)` | ask the tutor as if the person had asked, with the files on screen attached; `context` goes to the tutor but is not shown in the chat |
+| `tutor.ask(prompt, context?)` | ask the tutor as if the person had asked, with every file on screen, as their own question carries them; `context` goes to the tutor but is not shown in the chat |
 | `open(path)` | open a file, or bring its tab forward |
 | `highlight(path, from, to, ms)` | open a file and mark lines `from` to `to` for `ms` milliseconds; resolves to a function that clears the mark early |
 | `run(path, inputs, ms?)` | run a file as it is on screen, without showing the run or recording it; `input()` is answered from `inputs` |

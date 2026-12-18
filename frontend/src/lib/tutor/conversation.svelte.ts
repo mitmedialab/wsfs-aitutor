@@ -13,8 +13,8 @@
  * showing: the transcript has it.
  */
 import type { ChatStatus } from "../components/ai-elements/prompt-input";
-import type { Attaching, Id, Turn as Told, Workspace } from "../wsfs/";
-import type { BoardShown, DocumentShown } from "../wsfs/contract";
+import type { ScreenFile, Turn as TurnRecord, Workspace } from "../wsfs/";
+import { buildQuestionScreen, type QuestionScreen } from "./screen-files";
 import { carryOut, type ToolAnswer } from "./tools";
 
 /** What the person did with a change the tutor offered as a card: Apply (and it worked), or Dismiss. */
@@ -46,42 +46,63 @@ export type Part =
  */
 export type Turn = {
   /**
-   * `<message>:asked` or `<message>:answered`. A question still on its way
-   * is `asking-<n>` until the server names it.
+   * `<message_id>:asked` or `<message_id>:answered`. A question still on
+   * its way is `asking-<n>` until the server names it.
    */
   id: string;
   from: "user" | "assistant";
   /** The question, or the answer so far: markdown. */
   text: string;
-  /** The paths sent along with it. Only ever set on a question. */
-  attachedPaths: string[];
+  /** The paths of the files on screen with it. Only ever set on a question. */
+  screenPaths: string[];
   /** Set on an answer that never finished, so the panel can say so. */
   failure?: string;
   /** Present only for an answer that used tools. */
   parts?: Part[];
 };
 
-/** A file on screen as a question goes: named, with where the person is in it, and its runs shown. */
-export type Attachment = { entry: Id; path: string; executions: string[]; seen?: string };
+/**
+ * What goes with a question besides its text: every file on screen
+ * (`screen-files.ts`), the snapshot they are read at, and where the person
+ * is besides.
+ */
+export type QuestionContext = {
+  /** Every file on screen, each once, side-by-side panels included. */
+  filesOnScreen: ScreenFile[];
+  /** The id of the workspace snapshot taken for this question: the files as they were when it was asked. */
+  workspaceSnapshotId?: string;
+  /** The path of the file in focus: the dock's active panel, the one last worked in. */
+  focusedPath?: string;
+  /** The paths open in tabs behind the ones on screen. */
+  backgroundTabPaths?: string[];
+  /** Which model answers; the server chooses when absent. */
+  model?: string;
+  /** How hard it thinks: a level the model offers. */
+  thinking?: string;
+  /** What goes with this question only (the problem, an open page). */
+  context?: string;
+  /** Minted by the caller when something else needs to name this question. */
+  messageId?: string;
+};
 
 const PAGE = 10;
 
-/** The end of an answer's turn id: `<message>:answered`. */
-const ANSWERED = ":answered";
+/** The end of an answer's turn id: `<message_id>:answered`. */
+const ANSWER_SUFFIX = ":answered";
 
 /** How many goes a transcript read gets before the panel says it failed. */
 const TRIES = 3;
 const BACKOFF_MS = 400;
 
 /** Each tool part with what the person did with it, where `choices` (by call id) says. */
-const chosen = (parts: Part[], choices: Partial<Record<string, Choice>>): Part[] =>
+const applyChoices = (parts: Part[], choices: Partial<Record<string, Choice>>): Part[] =>
   parts.map((part) => {
     const choice = part.type === "tool" ? choices[part.id] : undefined;
     return part.type === "tool" && choice ? { ...part, choice } : part;
   });
 
 /** What was done with each tool part of `parts` that has a choice, by call id. */
-const choicesIn = (parts: Part[] | undefined): Partial<Record<string, Choice>> =>
+const readChoices = (parts: Part[] | undefined): Partial<Record<string, Choice>> =>
   Object.fromEntries(
     (parts ?? []).flatMap((part) => (part.type === "tool" && part.choice ? [[part.id, part.choice]] : [])),
   );
@@ -93,19 +114,19 @@ const choicesIn = (parts: Part[] | undefined): Partial<Record<string, Choice>> =
  * answer per question -- and two bubbles on screen. Splitting here rather than
  * in the panel keeps the panel a list.
  */
-const turnsOf = (exchange: Told, paths: (entry: string) => string): Turn[] => {
-  const attachedPaths = (exchange.attached ?? []).map((one) => paths(one.entry));
+const splitTurn = (exchange: TurnRecord, paths: (entry: string) => string): Turn[] => {
+  const screenPaths = (exchange.files_on_screen ?? []).map((one) => paths(one.entry));
   const turns: Turn[] = [
-    { id: `${exchange.message}:asked`, from: "user", text: exchange.text, attachedPaths },
+    { id: `${exchange.message_id}:asked`, from: "user", text: exchange.text, screenPaths },
   ];
   if (exchange.answer || exchange.failure)
     turns.push({
-      id: `${exchange.message}${ANSWERED}`,
+      id: `${exchange.message_id}${ANSWER_SUFFIX}`,
       from: "assistant",
       text: exchange.answer ?? "",
-      attachedPaths: [],
+      screenPaths: [],
       ...(exchange.failure ? { failure: exchange.failure } : {}),
-      ...(exchange.parts ? { parts: chosen(exchange.parts as Part[], exchange.choices ?? {}) } : {}),
+      ...(exchange.parts ? { parts: applyChoices(exchange.parts as Part[], exchange.choices ?? {}) } : {}),
     });
   return turns;
 };
@@ -145,7 +166,7 @@ export class Conversation {
   #workspace: Workspace | undefined;
   #pathOf: (entry: string) => string = (entry) => entry;
   #oldest: string | undefined;
-  #gone = false;
+  #isDisposed = false;
 
   /**
    * Where the questions go.
@@ -178,13 +199,13 @@ export class Conversation {
       for (let attempt = 0; ; attempt += 1) {
         try {
           const page = await workspace.tutor.transcript({ limit: PAGE });
-          if (this.#gone) return;
-          this.turns = this.#turnsFrom(page.turns);
+          if (this.#isDisposed) return;
+          this.turns = this.#buildTurns(page.turns);
           this.more = page.more;
           this.#oldest = page.turns.at(-1)?.at.accepted ?? undefined;
           return;
         } catch (reason) {
-          if (this.#gone) return;
+          if (this.#isDisposed) return;
           if (attempt >= TRIES - 1) {
             this.failure =
               reason instanceof Error ? reason.message : String(reason);
@@ -193,7 +214,7 @@ export class Conversation {
           await new Promise((carry) =>
             setTimeout(carry, BACKOFF_MS * (attempt + 1)),
           );
-          if (this.#gone) return;
+          if (this.#isDisposed) return;
         }
       }
     } finally {
@@ -202,7 +223,7 @@ export class Conversation {
   }
 
   /** One page further back. What scrolling to the top asks for. */
-  async earlier() {
+  async loadEarlier() {
     const workspace = this.#workspace;
     if (workspace === undefined || this.reading || !this.more) return;
     this.reading = true;
@@ -211,8 +232,8 @@ export class Conversation {
         before: this.#oldest,
         limit: PAGE,
       });
-      if (this.#gone) return;
-      this.turns = [...this.#turnsFrom(page.turns), ...this.turns];
+      if (this.#isDisposed) return;
+      this.turns = [...this.#buildTurns(page.turns), ...this.turns];
       this.more = page.more;
       this.#oldest = page.turns.at(-1)?.at.accepted ?? this.#oldest;
     } catch (reason) {
@@ -233,47 +254,27 @@ export class Conversation {
    * Does nothing for blank text, before {@link attach}, or while another
    * question is in flight. Never rejects: a failure is shown on the answer
    * (`Turn.failure`). Tool calls the answer makes in the browser are carried
-   * out as they arrive (`tools.ts`); every question is offered tools.
-   *
-   * @param attached the files that go with the question, and their runs
-   * @param snapshot the id of the workspace snapshot taken for this question: the files as they were when it was asked
-   * @param model which model answers; the server chooses when absent
-   * @param thinking how hard it thinks: a level the model offers
-   * @param context what goes with this question only (the problem, an open page)
+   * out as they arrive (`tools.ts`), against the files on this question's
+   * screen; every question is offered tools.
    */
-  async ask(
-    text: string,
-    attached: Attachment[],
-    snapshot?: string,
-    model?: string,
-    thinking?: string,
-    context?: string,
-    /** Minted by the caller when something else needs to name this question. */
-    messageId?: string,
-    /** The whiteboard on screen, if any -- which offers the tutor the
-     *  board's tools beside the workspace's. See `tools.ts`. */
-    board?: BoardShown,
-    /** The structured document on screen when no board is -- a deck, a
-     *  beat, a notebook, a JSON file -- which offers the document tools. */
-    document?: DocumentShown,
-    /** Where they are besides: the path of the file in front, and the paths
-     *  open in tabs behind the ones on screen. */
-    where?: { front?: string; behind?: string[] },
-  ) {
-    const question = text.trim();
+  async ask(text: string, question: QuestionContext) {
+    const trimmed = text.trim();
     const workspace = this.#workspace;
-    if (question === "" || this.status !== "ready" || workspace === undefined)
+    if (trimmed === "" || this.status !== "ready" || workspace === undefined)
       return;
 
-    const attachedPaths = attached.map((one) => one.path);
+    const { filesOnScreen, focusedPath, backgroundTabPaths = [] } = question;
+    /** What this question's board and document tools resolve `file_path` against. */
+    const screen = buildQuestionScreen(filesOnScreen, focusedPath);
+    const screenPaths = [...new Set(filesOnScreen.map((one) => one.path))];
     this.status = "submitted";
-    const mine = `asking-${this.turns.length}`;
-    this.turns = [...this.turns, { id: mine, from: "user", text: question, attachedPaths }];
+    const pendingId = `asking-${this.turns.length}`;
+    this.turns = [...this.turns, { id: pendingId, from: "user", text: trimmed, screenPaths }];
 
     try {
-      const { message, token } = await workspace.tutor.ask({
-        ...(messageId === undefined ? {} : { message: messageId }),
-        text: question,
+      const { message_id: messageId, token } = await workspace.tutor.ask({
+        ...(question.messageId === undefined ? {} : { message_id: question.messageId }),
+        text: trimmed,
         /**
          * Which model answers this one, when the caller has an opinion.
          *
@@ -283,7 +284,7 @@ export class Conversation {
          * else. `null` is the server's "you choose", which is what it did
          * before anybody could say.
          */
-        model: model ?? null,
+        model: question.model ?? null,
         /**
          * How hard that model should think about this one.
          *
@@ -294,39 +295,30 @@ export class Conversation {
          * reached the control. The server refuses anything else outright, so
          * an unsupported level is a bug rather than a slower answer.
          */
-        thinking: thinking ?? null,
+        thinking: question.thinking ?? null,
         /**
          * What goes with this question but not ahead of the conversation --
          * the problem, an open page. Kept out of the system prompt so that it
          * reads the same every time, which is what lets a provider cache it.
          */
-        context: context ?? null,
-        snapshot: snapshot ?? null,
-        ...(board ? { board } : {}),
-        ...(document && !board ? { document } : {}),
-        ...(where?.front ? { front: where.front } : {}),
-        ...(where?.behind?.length ? { open_behind: where.behind.slice(0, 100) } : {}),
-        attached: attached.map(
-          ({ entry, executions, path, seen }): Attaching => ({
-            entry,
-            executions,
-            path,
-            seen: seen?.slice(0, 500) ?? null,
-          }),
-        ),
+        context: question.context ?? null,
+        workspace_snapshot_id: question.workspaceSnapshotId ?? null,
+        files_on_screen: filesOnScreen,
+        ...(focusedPath ? { focused_path: focusedPath } : {}),
+        ...(backgroundTabPaths.length ? { background_tab_paths: backgroundTabPaths.slice(0, 100) } : {}),
       });
-      if (this.#gone) return;
-      this.#rename(mine, `${message}:asked`);
-      await this.#hear(workspace, token, message);
+      if (this.#isDisposed) return;
+      this.#rename(pendingId, `${messageId}:asked`);
+      await this.#hear(workspace, token, messageId, screen);
     } catch (reason) {
-      if (this.#gone) return;
-      this.#answered(
+      if (this.#isDisposed) return;
+      this.#showAnswer(
         "asking",
         "",
         reason instanceof Error ? reason.message : String(reason),
       );
     } finally {
-      if (!this.#gone) this.status = "ready";
+      if (!this.#isDisposed) this.status = "ready";
     }
   }
 
@@ -343,14 +335,14 @@ export class Conversation {
    * Never rejects. A choice the server could not keep leaves the card as it
    * is on this page, and offers the change again after a reload.
    */
-  async chose(turn: string, call: string, choice: Choice) {
+  async recordChoice(turn: string, call: string, choice: Choice) {
     this.turns = this.turns.map((one) =>
-      one.id === turn && one.parts ? { ...one, parts: chosen(one.parts, { [call]: choice }) } : one,
+      one.id === turn && one.parts ? { ...one, parts: applyChoices(one.parts, { [call]: choice }) } : one,
     );
     const workspace = this.#workspace;
-    const message = turn.endsWith(ANSWERED) ? turn.slice(0, -ANSWERED.length) : undefined;
-    if (workspace === undefined || message === undefined) return;
-    await workspace.tutor.chose({ message, call, choice }).catch(() => undefined);
+    const messageId = turn.endsWith(ANSWER_SUFFIX) ? turn.slice(0, -ANSWER_SUFFIX.length) : undefined;
+    if (workspace === undefined || messageId === undefined) return;
+    await workspace.tutor.chose({ message_id: messageId, call, choice }).catch(() => undefined);
   }
 
   /** The workspace this conversation is in, once attached. */
@@ -365,11 +357,11 @@ export class Conversation {
 
   /** Stop: nothing that arrives afterwards (a page, a delta, a failure) changes what is held. */
   dispose() {
-    this.#gone = true;
+    this.#isDisposed = true;
   }
 
-  async #hear(workspace: Workspace, token: string, message: string) {
-    const id = `${message}${ANSWERED}`;
+  async #hear(workspace: Workspace, token: string, messageId: string, screen: QuestionScreen) {
+    const id = `${messageId}${ANSWER_SUFFIX}`;
     let text = "";
     /** Undefined until the first tool: a plain answer stays a plain turn. */
     let parts: Part[] | undefined;
@@ -381,12 +373,12 @@ export class Conversation {
       else parts = [...parts, { type: "text", text: delta }];
     };
     for await (const event of workspace.tutor.hear(token)) {
-      if (this.#gone) return;
+      if (this.#isDisposed) return;
       if (event.type === "delta") {
         this.status = "streaming";
         text += event.delta;
         addText(event.delta);
-        this.#answered(id, text, undefined, parts);
+        this.#showAnswer(id, text, undefined, parts);
         continue;
       }
       if (event.type === "tool" && event.tool) {
@@ -401,11 +393,11 @@ export class Conversation {
           { type: "tool", id: tool.id, name: tool.name, input: tool.input },
         ];
         this.status = "streaming";
-        this.#answered(id, text, undefined, parts);
+        this.#showAnswer(id, text, undefined, parts);
         if (tool.client)
           // Not awaited: the stream stays open (and quiet) until the result
           // is posted, because the server is waiting for it.
-          void carryOut(workspace, tool.name, tool.input).then((answer) =>
+          void carryOut(workspace, tool.name, tool.input, screen).then((answer) =>
             workspace.tutor
               .toolAnswered(token, tool.id, answer)
               .catch(() => undefined),
@@ -419,15 +411,15 @@ export class Conversation {
             ? { ...part, result }
             : part,
         );
-        this.#answered(id, text, undefined, parts);
+        this.#showAnswer(id, text, undefined, parts);
         continue;
       }
       if (event.type === "ended")
-        this.#answered(id, event.text, event.failure ?? undefined, parts);
+        this.#showAnswer(id, event.text, event.failure ?? undefined, parts);
     }
   }
 
-  #answered(
+  #showAnswer(
     id: string,
     text: string,
     failure: string | undefined,
@@ -435,14 +427,14 @@ export class Conversation {
   ) {
     const at = this.turns.findIndex((turn) => turn.id === id);
     /** A card pressed while the answer is still arriving stays pressed as the rest of it comes. */
-    const choices = at === -1 ? {} : choicesIn(this.turns[at].parts);
+    const choices = at === -1 ? {} : readChoices(this.turns[at].parts);
     const turn: Turn = {
       id,
       from: "assistant",
       text,
-      attachedPaths: [],
+      screenPaths: [],
       ...(failure ? { failure } : {}),
-      ...(parts ? { parts: chosen(parts, choices) } : {}),
+      ...(parts ? { parts: applyChoices(parts, choices) } : {}),
     };
     this.turns =
       at === -1
@@ -456,8 +448,8 @@ export class Conversation {
     );
   }
 
-  #turnsFrom(exchanges: Told[]): Turn[] {
+  #buildTurns(exchanges: TurnRecord[]): Turn[] {
     /** Newest first on the wire, oldest first on screen. */
-    return [...exchanges].reverse().flatMap((one) => turnsOf(one, this.#pathOf));
+    return [...exchanges].reverse().flatMap((one) => splitTurn(one, this.#pathOf));
   }
 }

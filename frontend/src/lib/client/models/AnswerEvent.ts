@@ -10,7 +10,7 @@
  * late, missed a frame, or wants to check what it assembled has the answer
  * itself rather than only the pieces of it.
  */
-export type Answering = {
+export type AnswerEvent = {
     type: 'delta' | 'ended' | 'tool' | 'tool_result';
     delta?: string;
     text?: string;

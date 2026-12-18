@@ -150,9 +150,9 @@ try {
   );
   if (question) {
     console.log(`        it waited ${question.at - clicked} ms for the save to be answered`);
-    check(question.snapshot != null, "it named a snapshot");
-    if (question.snapshot) {
-      const text = await rebuilt(question.snapshot);
+    check(question.workspace_snapshot_id != null, "it named a snapshot");
+    if (question.workspace_snapshot_id) {
+      const text = await rebuilt(question.workspace_snapshot_id);
       check(text.includes(`asked-${stamp}`), "the tutor would be shown the code on screen", JSON.stringify(text.slice(0, 60)));
     }
   }

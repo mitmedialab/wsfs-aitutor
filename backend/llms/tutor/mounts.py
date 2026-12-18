@@ -469,12 +469,12 @@ MOST_BYTES_RUN_WITH = 1_000_000
 """How much text a run is sent, every folder's and the student's together.
 Past it, the largest are left out and the run is told which."""
 
-WRITTEN_OUT_WITH_A_QUESTION = 8_000
+FOLDER_TEXT_BUDGET = 8_000
 """Characters of folder files written out whole in the listing that goes
 with each question: the READMEs and the progress files, in that order, while
 they fit. Everything else is listed by its first line."""
 
-WRITTEN_OUT_FIRST = (
+PATHS_WRITTEN_OUT_FIRST = (
     "/course/README.md",
     "/activity/README.md",
     "/tutor/progress.md",
@@ -486,7 +486,7 @@ RUN_ORDER: tuple[str, ...] = ("/tutor", "", "/memory", "/activity", "/course")
 tutor's own, the student's (""), then the other folders."""
 
 
-class _Refused(Exception):
+class _Refusal(Exception):
     """A write the tutor asked for and may not make; the message says why."""
 
 
@@ -501,16 +501,16 @@ class FolderWriter:
 
     def _target(self, raw_path: Any) -> tuple[Mount, str]:
         """The writable folder and the path inside it that a tool's `path`
-        names, or `_Refused`."""
+        names, or `_Refusal`."""
         path = str(raw_path or "").strip()
         writable = [mount for mount in self.mounts if mount.writable]
         if not writable:
             if learner_of(self.mounts, self.asker) != self.asker:
-                raise _Refused(
+                raise _Refusal(
                     "/tutor and /memory here are the student's, and you are answering course staff: "
                     "they are not yours to change. Tell the staff member what you would note instead."
                 )
-            raise _Refused("There is nothing to write here: this question has no /tutor or /memory.")
+            raise _Refusal("There is nothing to write here: this question has no /tutor or /memory.")
         for mount in writable:
             if path.startswith(mount.at + "/"):
                 inside = path[len(mount.at) + 1 :].strip("/")
@@ -519,9 +519,9 @@ class FolderWriter:
                 try:
                     place.segments(inside)
                 except place.Unusable as reason:
-                    raise _Refused(f"{path} can't be a path: {reason}.")
+                    raise _Refusal(f"{path} can't be a path: {reason}.")
                 return mount, inside
-        raise _Refused(
+        raise _Refusal(
             f"You can write only under {' and '.join(mount.at + '/' for mount in writable)}, "
             f"like {writable[0].at}/progress.md. The student's own files you can only offer "
             "changes to (propose_edit, create_file)."
@@ -544,25 +544,25 @@ class FolderWriter:
         )
         self.view.reload(mount.at)
         if outcome.refused:
-            raise _Refused(f"{mount.at}/{inside} was not written: {outcome.refused[0].reason}.")
+            raise _Refusal(f"{mount.at}/{inside} was not written: {outcome.refused[0].reason}.")
 
     async def write_file(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         try:
             mount, inside = self._target(tool_input.get("path"))
             content = tool_input.get("content")
             if not isinstance(content, str):
-                raise _Refused("Give the file's whole content as text.")
+                raise _Refusal("Give the file's whole content as text.")
             if len(content) > MOST_CHARACTERS_WRITTEN:
-                raise _Refused(
+                raise _Refusal(
                     f"That is {len(content):,} characters; a file here may be at most "
                     f"{MOST_CHARACTERS_WRITTEN:,}. Keep progress files short, and split code into files."
                 )
             whole = f"{mount.at}/{inside}"
             if whole not in await self.view.folder_files() and await self._file_count(mount) >= MOST_FILES:
-                raise _Refused(f"{mount.at} already holds {MOST_FILES} files. Delete or merge some first.")
+                raise _Refusal(f"{mount.at} already holds {MOST_FILES} files. Delete or merge some first.")
             await self._revise(mount, inside, lambda _current: content)
-        except _Refused as reason:
-            return _refused(str(reason))
+        except _Refusal as reason:
+            return _refuse(str(reason))
         return {"ok": True, "text": f"Wrote {whole} ({len(content):,} characters)."}
 
     async def edit_file(self, tool_input: dict[str, Any]) -> dict[str, Any]:
@@ -570,26 +570,26 @@ class FolderWriter:
             mount, inside = self._target(tool_input.get("path"))
             old, new = tool_input.get("old_text"), tool_input.get("new_text", "")
             if not isinstance(old, str) or old == "" or not isinstance(new, str):
-                raise _Refused("Give old_text, copied exactly from the file, and new_text.")
+                raise _Refusal("Give old_text, copied exactly from the file, and new_text.")
             whole = f"{mount.at}/{inside}"
 
-            def edited(current: str | None) -> str:
+            def edit_text(current: str | None) -> str:
                 if current is None:
-                    raise _Refused(f"There is no file {whole} to edit. Write it with write_file.")
+                    raise _Refusal(f"There is no file {whole} to edit. Write it with write_file.")
                 occurrences = current.count(old)
                 if occurrences != 1:
-                    raise _Refused(
+                    raise _Refusal(
                         f"old_text is in {whole} {occurrences} times; it must be there exactly once. "
                         + ("Copy it from the file exactly." if occurrences == 0 else "Include a neighboring line.")
                     )
                 result = current.replace(old, new, 1)
                 if len(result) > MOST_CHARACTERS_WRITTEN:
-                    raise _Refused(f"That would make {whole} longer than {MOST_CHARACTERS_WRITTEN:,} characters.")
+                    raise _Refusal(f"That would make {whole} longer than {MOST_CHARACTERS_WRITTEN:,} characters.")
                 return result
 
-            await self._revise(mount, inside, edited)
-        except _Refused as reason:
-            return _refused(str(reason))
+            await self._revise(mount, inside, edit_text)
+        except _Refusal as reason:
+            return _refuse(str(reason))
         return {"ok": True, "text": f"Changed {whole}."}
 
     async def delete_file(self, tool_input: dict[str, Any]) -> dict[str, Any]:
@@ -597,13 +597,13 @@ class FolderWriter:
             mount, inside = self._target(tool_input.get("path"))
             whole = f"{mount.at}/{inside}"
             if mount.workspace is None:
-                raise _Refused(f"There is nothing at {whole}: {mount.at} is empty.")
+                raise _Refusal(f"There is nothing at {whole}: {mount.at} is empty.")
             failure = await wsfs.remove(workspace=mount.workspace, path=inside, user=self.asker)
             self.view.reload(mount.at)
             if failure is not None:
-                raise _Refused(f"{whole} was not deleted: {failure}.")
-        except _Refused as reason:
-            return _refused(str(reason))
+                raise _Refusal(f"{whole} was not deleted: {failure}.")
+        except _Refusal as reason:
+            return _refuse(str(reason))
         return {"ok": True, "text": f"Deleted {whole}."}
 
     # -- running ----------------------------------------------------------------------
@@ -616,14 +616,14 @@ class FolderWriter:
         tutor = next((mount for mount in self.mounts if mount.kind == "tutor" and not mount.lazy), None)
         path = str(tool_input.get("path") or "").strip()
         if tutor is None:
-            return {"result": _refused("There is no /tutor here to run a file from.")}
+            return {"result": _refuse("There is no /tutor here to run a file from.")}
         if not path.startswith(tutor.at + "/"):
-            return {"result": _refused(f"run_file runs a file from {tutor.at}, like {tutor.at}/check.py. Write one first.")}
+            return {"result": _refuse(f"run_file runs a file from {tutor.at}, like {tutor.at}/check.py. Write one first.")}
         folder_files = await self.view.folder_files()
         if path not in folder_files:
             in_tutor = sorted(one for one in folder_files if one.startswith(tutor.at + "/"))
             return {
-                "result": _refused(
+                "result": _refuse(
                     f"There is no file {path}."
                     + (f" {tutor.at} holds: {', '.join(in_tutor)}." if in_tutor else f" {tutor.at} is empty.")
                 )
@@ -739,7 +739,7 @@ def server_tools(writer: FolderWriter) -> dict[str, workspace_kit.ServerTool]:
     }
 
 
-def _refused(text: str) -> dict[str, Any]:
+def _refuse(text: str) -> dict[str, Any]:
     return {"ok": False, "text": text}
 
 
@@ -786,7 +786,7 @@ def author_label(
 async def listing(view: workspace_kit.TutorView, mounts: list[Mount]) -> str:
     """Every folder and its files, for the question: the READMEs and the
     progress files written out while they fit, everything else by what it
-    says it is (`described`), and the other activities a line each. Headed by
+    says it is (`describe_file`), and the other activities a line each. Headed by
     the day it was asked, for dating the progress files."""
     folder_files = await view.folder_files()
     texts: dict[str, str] = {}
@@ -795,15 +795,15 @@ async def listing(view: workspace_kit.TutorView, mounts: list[Mount]) -> str:
             body = await view.text(file)
             if body is not None:
                 texts[path] = body
-    paths_in_order = [path for path in WRITTEN_OUT_FIRST if path in texts] + sorted(
+    paths_in_order = [path for path in PATHS_WRITTEN_OUT_FIRST if path in texts] + sorted(
         path
         for path in texts
-        if path not in WRITTEN_OUT_FIRST
+        if path not in PATHS_WRITTEN_OUT_FIRST
         and any(path.startswith(mount.at + "/") for mount in mounts if mount.writable)
         and path.endswith(".md")
     )
     paths_in_full: set[str] = set()
-    budget = WRITTEN_OUT_WITH_A_QUESTION
+    budget = FOLDER_TEXT_BUDGET
     for path in paths_in_order:
         if len(texts[path]) <= budget:
             paths_in_full.add(path)
@@ -833,15 +833,15 @@ async def listing(view: workspace_kit.TutorView, mounts: list[Mount]) -> str:
                 lines.append(f"  {name} ({size:,} bytes):")
                 lines.append("\n".join(f"    | {line}" for line in texts[path].rstrip("\n").split("\n")))
             elif path in texts:
-                lines.append(f"  {name} ({size:,} bytes) -- {described(texts[path])}")
+                lines.append(f"  {name} ({size:,} bytes) -- {describe_file(texts[path])}")
             else:
                 mime = file.content.mime if file.content is not None else "unknown"
                 lines.append(f"  {name} ({mime}, {size:,} bytes, not text)")
-    lines.extend(_other_activities_listed(mounts))
+    lines.extend(_list_other_activities(mounts))
     return "\n".join(lines)
 
 
-def _other_activities_listed(mounts: list[Mount]) -> list[str]:
+def _list_other_activities(mounts: list[Mount]) -> list[str]:
     """A line for each of the student's other activities: its folder, its
     name, and which of its three folders hold anything."""
     by_activity: dict[str, list[Mount]] = {}
@@ -867,7 +867,7 @@ def _other_activities_listed(mounts: list[Mount]) -> list[str]:
 _FRONT_MATTER = re.compile(r"\A---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 
 
-def described(text: str) -> str:
+def describe_file(text: str) -> str:
     """What a file says it is, in a line: its front matter's `description:`
     (as an Agent Skill's SKILL.md gives one), or else its first line that
     isn't blank, cut to 160 characters."""

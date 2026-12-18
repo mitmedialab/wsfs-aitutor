@@ -57,11 +57,11 @@ export const CREATED: ToolPart = { ...CREATE, id: "c7", choice: "applied" };
 
 /**
  * Hands that keep every apply and create, answering each with `answer`, and
- * `chose`, which keeps what the card said the student did.
+ * `recordChoice`, which keeps what the card said the student did.
  */
-export const recording = (answer: Applied = { ok: true }) => {
+export const makeRecorder = (answer: Applied = { ok: true }) => {
   const calls: unknown[][] = [];
-  const chosen: Choice[] = [];
+  const choices: Choice[] = [];
   const hands: CodeHands = {
     files: () => ["main.py"],
     refusal: () => undefined,
@@ -70,7 +70,7 @@ export const recording = (answer: Applied = { ok: true }) => {
     apply: async (...args) => (calls.push(["apply", ...args]), answer),
     create: async (...args) => (calls.push(["create", ...args]), answer),
   };
-  return { hands, calls, chose: (choice: Choice) => void chosen.push(choice), chosen };
+  return { hands, calls, recordChoice: (choice: Choice) => void choices.push(choice), choices };
 };
 
 /** Whether the card offers its buttons. */

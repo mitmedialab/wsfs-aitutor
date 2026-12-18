@@ -417,6 +417,23 @@ printed: neither should need `read_board`. See "What a question carries" in
 node e2e/browser/tutor-board.mjs
 ```
 
+`browser/tutor-side-by-side.mjs` is the tutor with two files side by side,
+for real -- a real model, the dock split as a person splits it, by dragging
+a tab to the edge of a panel. A board beside a flashcard deck, the board
+focused: asked to fix a wrong card, the tutor offers its change to the deck,
+the card names the deck, and Apply changes the deck and not the board. Two
+boards side by side, the right one focused: asked to put a note on the left
+one, the card names the left board and the note lands there. Checks are on
+what each question sent (`files_on_screen`, `focused_path`), where each card
+says its change goes, and what the files hold. Under automation, a drop
+started from a board's own tab stalls over the canvas, so the second split
+drags a plain file's tab and opens the second board in the new panel. See
+"Which file a tool means" in `TUTOR.md`.
+
+```bash
+node e2e/browser/tutor-side-by-side.mjs
+```
+
 `browser/tutor-code.mjs` is the tutor reading and fixing code, for real -- a
 real model through the real chat. `main.py` calls a helper in another file
 that divides by zero on an empty list, and has been run. Asked "why does my
@@ -428,7 +445,7 @@ answered from the traceback alone, which shows the failing line.) Apply
 changes the file on the server, and one Ctrl-Z in the editor puts it back.
 After a reload every card is drawn as it was left, the applied one applied.
 Last, asked what a third file defines -- one nothing opens, imports or
-attaches -- the answer names its function, and the answers show the
+puts on screen -- the answer names its function, and the answers show the
 `read_file` or `search_files` call it came from. With "let the tutor change
 my files without asking" switched on, a change is made with no click and its
 card says so. Checks are on the tool calls shown and on what the files hold. See `frontend/src/lib/tutor/code.svelte.ts`

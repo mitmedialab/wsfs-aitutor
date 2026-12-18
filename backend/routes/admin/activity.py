@@ -46,7 +46,7 @@ from routes.activity import (
 )
 from routes import filesystems, roles, settings_files
 from routes.tutor_settings import require_offered, tutor_settings
-from llms.tutor.briefing import teaching
+from llms.tutor.briefing import read_instruction_files
 from database.models.workspace import Workspace
 from uuid import UUID
 from routes.dependencies import DBSessionDependency, CourseAdminIDDependency
@@ -485,14 +485,14 @@ class PreviewInstructions:
         """Or a course's: its own files only."""
 
     class Response(BaseModel):
-        class Taught(BaseModel):
+        class InstructionFile(BaseModel):
             path: str | None
             """The file, as the list names it; null for the default the
             tutor is taught by when nothing from the course's files is."""
             text: str
             """What the tutor is told, heading and all."""
 
-        parts: list[Taught]
+        parts: list[InstructionFile]
         characters: int
         """How long it all is, as the tutor is told it."""
         skipped: list[str]
@@ -507,7 +507,7 @@ async def preview_instructions(
     user_id: CourseAdminIDDependency,
 ) -> PreviewInstructions.Response:
     """How the tutor is told to teach in an activity (or across a course,
-    where no activity says otherwise): what `llms/tutor/briefing.teaching`
+    where no activity says otherwise): what `llms/tutor/briefing.read_instruction_files`
     makes of the list, for the settings editor to show beside it. 422 unless
     exactly one of `activity_id` and `course_id` is given; 404 for an
     activity there isn't."""
@@ -528,10 +528,10 @@ async def preview_instructions(
         await roles.require_course(db, user_id, course_id)
         probe = Workspace(kind="course", name="", course_id=course_id)
     paths = list((await tutor_settings(db, probe)).instructions)
-    taught = await teaching(get_backend(), paths, course_id, activity_id, user_id)
+    taught = await read_instruction_files(get_backend(), paths, course_id, activity_id, user_id)
     told = {part.path for part in taught}
     return PreviewInstructions.Response(
-        parts=[PreviewInstructions.Response.Taught(path=part.path, text=part.text) for part in taught],
+        parts=[PreviewInstructions.Response.InstructionFile(path=part.path, text=part.text) for part in taught],
         characters=sum(len(part.text) for part in taught),
         skipped=[path for path in paths if path not in told],
     )

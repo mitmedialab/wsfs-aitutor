@@ -30,7 +30,7 @@ from wsfs import place as placing
 from wsfs.backend import get_backend
 from database.models.course_activity import WorkspaceConfig
 from llms.tutor import screen
-from llms.tutor.contract import Asking, Attaching
+from llms.tutor.contract import EditorView, ScreenFile, UserQuery
 from llms.tutor.workspace import TutorView
 from routes.dependencies import authorize_workspace_access
 from routes import settings_files
@@ -481,25 +481,27 @@ async def test_the_tutor_is_told_the_path_of_what_is_shown_above_a_starter_file_
 
     backend = get_backend()
     async with backend.database.session() as session:
-        told = await starter_files.metadata_in_work(session, workspace)
-        assert told == {"main.py": "/activity/INSTRUCTIONS.md"}
+        metadata = await starter_files.metadata_in_work(session, workspace)
+        assert metadata == {"main.py": "/activity/INSTRUCTIONS.md"}
         assert await starter_files.metadata_in_work(session, activity) == {}
-    asking = Asking(
-        message=mint(),
+    query = UserQuery(
+        message_id=mint(),
         text="where do I start?",
-        attached=[
-            Attaching(entry=tree["main.py"].id, path="main.py", seen="lines 1-1 in view"),
-            Attaching(entry=tree["notes.md"].id, path="notes.md"),
+        files_on_screen=[
+            ScreenFile(
+                entry=tree["main.py"].id, path="main.py", editor=EditorView(kind="code", visible_region="lines 1-1 in view")
+            ),
+            ScreenFile(entry=tree["notes.md"].id, path="notes.md", editor=EditorView(kind="code")),
         ],
     )
     view = TutorView(
-        backend=backend, workspace_id=workspace, user_id=learner.id, snapshot=None, authorize=authorize_workspace_access
+        backend=backend, workspace_id=workspace, user_id=learner.id, workspace_snapshot_id=None, authorize=authorize_workspace_access
     )
-    shown = await screen.where(view, asking, told)
+    description = await screen.describe_screen(view, query, metadata)
     # No snapshot: the files as they are now, which the tutor is told.
-    assert shown.splitlines()[-2:] == [
+    assert description.splitlines()[-2:] == [
         "- main.py, 1 line (its metadata, shown above it: /activity/INSTRUCTIONS.md) -- lines 1-1 in view",
         "- notes.md, 1 line",
     ]
-    assert "as it is now (this question was asked without a snapshot of the files)" in shown
-    assert "Count to ten" not in shown
+    assert "as it is now (this question was asked without a snapshot of the files)" in description
+    assert "Count to ten" not in description

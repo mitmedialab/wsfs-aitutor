@@ -12,7 +12,7 @@ import { WithEvents } from "../with-events";
 import type { Id } from "./tree-model";
 import type { OpenFile } from "./open-file.svelte";
 import type { Outcome } from "./Runner.svelte";
-import { submitted, type Snapshot, type Taking } from "./snapshot";
+import { submitSnapshot, type Snapshot, type SnapshotOptions } from "./snapshot";
 
 /**
  * What a workspace tells its host. `executed` fires each time a file has
@@ -53,7 +53,7 @@ export const recordingRuns = ({
   acted,
 }: {
   workspace: Pick<Workspace, "snapshot" | "executed">;
-  snapshot: (options?: Taking) => Snapshot;
+  snapshot: (options?: SnapshotOptions) => Snapshot;
   /** The files open in the dock, by entry. */
   openFiles: ReadonlyMap<Id, OpenFile>;
   /** Where each run is announced as `executed`. */
@@ -71,9 +71,9 @@ export const recordingRuns = ({
     acted("run", { entry });
     /**
      * What ran is what was on screen, so unsaved typing is stored first and
-     * the snapshot names that write. See `submitted`.
+     * the snapshot names that write. See `submitSnapshot`.
      */
-    const { files, submission } = submitted(workspace, snapshot);
+    const { files, submission } = submitSnapshot(workspace, snapshot);
     const outcome = await result;
     const open = openFiles.get(entry)?.sharedText;
     const outputs = open?.executions.at(-1)?.outputs ?? [];
