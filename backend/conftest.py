@@ -63,6 +63,19 @@ async def test_session(test_db: Database):
 TestSession = AsyncSession
 
 
+@fixture(scope="function", autouse=True)
+async def watched_files_settled():
+    """Each test ends once the app has acted on every file it wrote that the
+    app watches (`wsfs/watch.py`). A check still waiting when the test's
+    event loop closed would never run, and would be reported as a task
+    destroyed while pending, in whichever test happened to be running."""
+    yield
+    from wsfs import backend
+
+    if backend.built():
+        await backend.get_backend().watcher.settled()
+
+
 @fixture(scope="session")
 async def test_client():
     """An HTTP client calling `main.app` in-process, at `http://test`.
