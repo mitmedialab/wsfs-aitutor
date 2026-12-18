@@ -257,13 +257,17 @@ export const actions = {
   optOut: (node: RenderNode, model: SchemaModel) => model.remove(node),
   /** appends an item with the item schema's default value */
   push: (node: SpecificNode<"array">, model: SchemaModel) =>
-    model.get(node)?.push(valueForNode(node.itemNode)),
+    model.insert(
+      node,
+      model.get(node)?.length ?? 0,
+      valueForNode(node.itemNode),
+    ),
   /** inserts an item before `index` */
   insert: (node: SpecificNode<"array">, model: SchemaModel, index: number) =>
-    model.get(node)?.splice(index, 0, valueForNode(node.itemNode)),
+    model.insert(node, index, valueForNode(node.itemNode)),
   /** removes the item at `index` */
   splice: (node: SpecificNode<"array">, model: SchemaModel, index: number) =>
-    model.get(node)?.splice(index, 1),
+    model.removeAt(node, index),
 };
 
 export const array = {

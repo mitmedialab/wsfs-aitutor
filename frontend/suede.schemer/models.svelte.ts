@@ -78,6 +78,20 @@ export class SchemaModel<TMode extends Mode = Mode, TData extends Data = Data> {
     delete obj[keys[keys.length - 1]];
   }
 
+  /**
+   * Put `value` into the array at `path`, before `index` (its length appends).
+   * Nothing when there is no array there. The array buttons (push, insert)
+   * come through here, so a model that keeps its data elsewhere can override it.
+   */
+  insert({ path }: Pick<RenderNode, "path">, index: number, value: unknown): void {
+    this.get({ path, kind: "array" })?.splice(index, 0, value);
+  }
+
+  /** Take the item at `index` out of the array at `path` (the splice button). */
+  removeAt({ path }: Pick<RenderNode, "path">, index: number): void {
+    this.get({ path, kind: "array" })?.splice(index, 1);
+  }
+
   applyPartial(partial: Record<string, unknown>, basePath = ""): void {
     for (const [key, value] of Object.entries(partial)) {
       const path = basePath ? `${basePath}.${key}` : key;
