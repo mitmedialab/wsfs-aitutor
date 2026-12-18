@@ -4,17 +4,19 @@
   (`catalog.ts`), and the one chosen, mounted beside the list with its title
   and what it does.
 
-  The first choice comes from the address (`?panel=StarterFiles`), and each
-  choice is written back there, so a panel can be linked to. A panel named
-  there that this person is not offered is not shown. Each panel is mounted
-  with `addHistory` in its context, where `getAddHistory()` finds it.
+  The first choice comes from the address (`?panel=ActivityFiles`), and each
+  choice is written back there, so a panel can be linked to. A retired
+  panel's name opens the one that does its job now (`RETIRED` in
+  `catalog.ts`). A panel named there that this person is not offered is not
+  shown. Each panel is mounted with `addHistory` in its context, where
+  `getAddHistory()` finds it.
 -->
 <script lang="ts">
   import { mount, unmount, type Component } from "svelte";
   import { replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { addHistory as addHistoryContext, type AddHistory, addHistoryContextKey } from ".";
-  import { PANELS, grouped, type PanelName } from "./catalog";
+  import { PANELS, grouped, panelNamed, type PanelName } from "./catalog";
   import { offered } from "./offered";
 
   interface Props {
@@ -32,7 +34,7 @@
 
   let container = $state<HTMLElement>();
 
-  let selected: string | null = $state(page.url.searchParams.get("panel"));
+  let selected: string | null = $state(panelNamed(page.url.searchParams.get("panel")));
 
   /** A panel named in the address but not offered is not shown. */
   const shown = (name: string | null): name is PanelName =>
@@ -96,12 +98,15 @@
     {:else}
       <div class="text-base-content/80 max-w-prose space-y-2 p-6 text-sm" data-region="no-panel">
         <p>Choose what to do from the list.</p>
-        {#if (names as string[]).includes("ActivitySetup")}
-          <p>
-            To get a piece of coursework ready for students, start with
-            <button type="button" class="link link-primary" onclick={() => choose("ActivitySetup")}>
-              Set up an activity</button
-            >.
+        {#if (names as string[]).includes("CreateActivity")}
+          <p data-region="getting-ready">
+            To get a piece of coursework ready for students, make it in
+            <button type="button" class="link link-primary" onclick={() => choose("CreateActivity")}>
+              New activity</button
+            >, then open it in
+            <button type="button" class="link link-primary" onclick={() => choose("ActivityFiles")}>
+              Activity settings and files</button
+            >: its settings, its starter files and how the tutor teaches there.
           </p>
         {/if}
         <p>What each panel answers is kept in History, until you clear it.</p>

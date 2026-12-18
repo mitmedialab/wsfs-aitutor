@@ -114,15 +114,38 @@ export const listed = (id: string, name: string, local = "2026-09-01T09:00", zon
   ...preview({ releaseLocal: local, timeZone: zone }),
 });
 
-/** The calls that change an activity, in order, each with what it sent. */
-export const writes = (server: { calls: Call[] }) =>
-  server.calls
-    .filter(({ name }) =>
-      [
-        "activityCreate",
-        "activityReleaseSet",
-        "activitySlugSet",
-        "postAdminFsStarter",
-      ].includes(name),
-    )
-    .map(({ name, args }) => [name, args.requestBody ?? args]);
+/**
+ * `POST /admin/tutor/instructions/preview` for an activity whose course says
+ * nothing about teaching: the default first, then the activity's own file;
+ * the course's, listed, is not there yet.
+ */
+export const TAUGHT = {
+  parts: [
+    { path: null, text: "Give a hint before an answer, and keep it short." },
+    { path: "/activity/TUTOR.md", text: "# Week 1\n\nTalk about loops.\n" },
+  ],
+  characters: 76,
+  skipped: ["/course/TUTOR.md"],
+};
+
+/** What `InstructionPreview` shows: each part's heading and length, the total, and what is not told. */
+export const taught = (root: Element) => {
+  const text = (node: Element | null) => (node?.textContent ?? "").replace(/\s+/g, " ").trim();
+  return {
+    parts: [...root.querySelectorAll('[data-region="instruction-part"] summary')].map((summary) =>
+      [...summary.children].map(text).join(" · "),
+    ),
+    characters: text(root.querySelector('[data-region="instruction-characters"]')),
+    skipped: [...root.querySelectorAll('[data-region="instruction-skipped"] li')].map(text),
+  };
+};
+
+/** The framed page saying, from inside `frame`, that its files changed (`lib/embedded.ts`). */
+export const saidFrom = (frame: HTMLIFrameElement) =>
+  window.dispatchEvent(
+    new MessageEvent("message", {
+      data: { type: "wsfs-aitutor:files-changed" },
+      origin: window.location.origin,
+      source: frame.contentWindow,
+    }),
+  );
