@@ -3,9 +3,9 @@ import { checkStep, checkSteps, readLine } from "./mathcheck";
 
 /** A line read and evaluated at x = 2, y = 3 (x₁ = 5): the number, or why it could not be read. */
 export const values = (latex: string): number | string => {
-  const read = readLine(latex);
-  if (!read.ok) return read.why;
-  const value = read.line.alternatives[0].parts[0].at({ x: 2, y: 3, x_1: 5 });
+  const outcome = readLine(latex);
+  if (!outcome.ok) return outcome.why;
+  const value = outcome.line.alternatives[0].parts[0].at({ x: 2, y: 3, x_1: 5 });
   return Math.round(value * 1e9) / 1e9;
 };
 

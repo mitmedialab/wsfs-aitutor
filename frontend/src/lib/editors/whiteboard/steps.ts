@@ -14,7 +14,7 @@
  *   KEYED BY ID, not a list. Two people adding a step at once add two keys,
  *     never two items at one position of an array.
  *   REMOVED BY A FLAG. A removed step is `"gone": true` and stays in the
- *     text (`removed`, below, says why).
+ *     text (`removeStep`, below, says why).
  *   ORDER IS A VALUE. Each step's `index` is a fractional index (a string
  *     that sorts between its neighbors'; see ORDER KEYS below): moving a step changes that one token, so two people moving it
  *     at once leave one place for it -- one side wins -- where moving an item
@@ -126,7 +126,7 @@ export const stepsJson = (list: { id?: string; text: string; why?: string }[]): 
  * -- the same object with one thing different, keys in the same order, so
  * the record's text changes in that one place and nowhere else.
  */
-export const typed = (raw: unknown, id: string, field: "text" | "why", value: string): StepsJson => {
+export const setStepText = (raw: unknown, id: string, field: "text" | "why", value: string): StepsJson => {
   const all = (isObject(raw) ? raw : {}) as StepsJson;
   const one = all[id];
   if (!isObject(one)) return all;
@@ -134,7 +134,7 @@ export const typed = (raw: unknown, id: string, field: "text" | "why", value: st
 };
 
 /** A new empty step after `after` (or first, if undefined). Answers the new id too. */
-export const added = (raw: unknown, after: string | undefined, text = "", why = "", id = newStepId()): { steps: StepsJson; id: string } => {
+export const addStep = (raw: unknown, after: string | undefined, text = "", why = "", id = newStepId()): { steps: StepsJson; id: string } => {
   const all = (isObject(raw) ? raw : {}) as StepsJson;
   const order = readSteps(all);
   const at = after === undefined ? -1 : order.findIndex((one) => one.id === after);
@@ -155,7 +155,7 @@ export const added = (raw: unknown, after: string | undefined, text = "", why = 
  * typing into it merges like any typing and is simply never shown. Removing
  * still beats changing; it just does it by a flag.
  */
-export const removed = (raw: unknown, id: string): StepsJson => {
+export const removeStep = (raw: unknown, id: string): StepsJson => {
   const all = (isObject(raw) ? raw : {}) as StepsJson;
   const one = all[id];
   if (!isObject(one) || one.gone === true) return all;
@@ -163,7 +163,7 @@ export const removed = (raw: unknown, id: string): StepsJson => {
 };
 
 /** One step up or down: its index changed to between its new neighbors. */
-export const moved = (raw: unknown, id: string, by: -1 | 1): StepsJson => {
+export const moveStep = (raw: unknown, id: string, by: -1 | 1): StepsJson => {
   const all = (isObject(raw) ? raw : {}) as StepsJson;
   const order = readSteps(all);
   const at = order.findIndex((one) => one.id === id);
@@ -191,17 +191,17 @@ export function stepsAfter(raw: unknown, lines: StepLine[]): StepsJson {
   for (const line of lines) {
     if (line.id && knownIds.has(line.id)) {
       const was = before.find((one) => one.id === line.id)!;
-      if (was.text !== line.latex) steps = typed(steps, line.id, "text", line.latex ?? "");
-      if (line.why !== undefined && was.why !== line.why) steps = typed(steps, line.id, "why", line.why);
+      if (was.text !== line.latex) steps = setStepText(steps, line.id, "text", line.latex ?? "");
+      if (line.why !== undefined && was.why !== line.why) steps = setStepText(steps, line.id, "why", line.why);
       previous = line.id;
     } else {
-      const addition = added(steps, previous, line.latex ?? "", line.why ?? "");
+      const addition = addStep(steps, previous, line.latex ?? "", line.why ?? "");
       steps = addition.steps;
       previous = addition.id;
     }
     wantedIds.push(previous);
   }
-  for (const one of before) if (!wantedIds.includes(one.id)) steps = removed(steps, one.id);
+  for (const one of before) if (!wantedIds.includes(one.id)) steps = removeStep(steps, one.id);
   // The order, if it is not yet the one asked for: every line's index written again, in that order.
   if (readSteps(steps).map((one) => one.id).join() !== wantedIds.join()) {
     let index: string | undefined;

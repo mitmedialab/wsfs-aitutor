@@ -297,8 +297,8 @@ class Reader {
     if (!this.is("sym", "^")) return base;
     this.next();
     const exp = this.script();
-    const raised = binary(base, exp, power);
-    return this.exponent(raised);
+    const raisedBase = binary(base, exp, power);
+    return this.exponent(raisedBase);
   }
 
   /** What follows `^` or `_`: a braced group, or ONE character (`x^23` is x²·3). */
@@ -391,14 +391,14 @@ class Reader {
       if (name === "pi") return num(Math.PI);
       if (GREEK.has(name)) return this.variable(name);
       if (name === "frac" || name === "dfrac" || name === "tfrac") {
-        const top = this.braced();
-        const bottom = this.braced();
+        const top = this.bracedGroup();
+        const bottom = this.bracedGroup();
         return binary(top, bottom, (x, y) => x / y);
       }
       if (name === "sqrt") {
         let index: Expr = num(2);
         if (this.is("sym", "[")) index = this.group("[", "]");
-        const inner = this.braced();
+        const inner = this.bracedGroup();
         return binary(inner, index, (x, n) => power(x, 1 / n));
       }
       if (name === "lvert" || name === "vert") {
@@ -408,14 +408,14 @@ class Reader {
         return { at: (env) => Math.abs(inner.at(env)), vars: inner.vars };
       }
       const f = FUNCTIONS[name];
-      if (f) return this.applied(name, f);
+      if (f) return this.application(name, f);
       throw new Unreadable(`\\${name}`);
     }
     throw new Unreadable(describe(token));
   }
 
   /** `{…}` -- or, as LaTeX allows, one character: `\frac12`. */
-  braced(): Expr {
+  bracedGroup(): Expr {
     if (this.is("sym", "{")) return this.group("{", "}");
     const token = this.next();
     if (token.t === "num") {
@@ -429,16 +429,16 @@ class Reader {
   }
 
   /** A function and its argument: `\sin(x)`, `\sin x`, `\sin 2x`, `\sin^2 x`, `\log_2 x`. */
-  applied(name: string, f: (x: number) => number): Expr {
+  application(name: string, f: (x: number) => number): Expr {
     let base: Expr | undefined;
     if (name === "log" && this.is("sym", "_")) {
       this.next();
       base = this.script();
     }
-    let raised: Expr | undefined;
+    let functionPower: Expr | undefined;
     if (this.is("sym", "^")) {
       this.next();
-      raised = this.script();
+      functionPower = this.script();
     }
     let argument: Expr;
     if (this.is("sym", "(") || this.is("sym", "[")) argument = this.power();
@@ -450,19 +450,19 @@ class Reader {
       }
     }
     const inner = argument;
-    let applied: Expr = base
+    let callExpr: Expr = base
       ? { at: (env) => Math.log(inner.at(env)) / Math.log(base!.at(env)), vars: join(inner, base) }
       : { at: (env) => f(inner.at(env)), vars: inner.vars };
-    if (raised) {
+    if (functionPower) {
       // sin^{-1} is arcsin, not 1/sin.
-      const r = raised;
+      const r = functionPower;
       const probe = r.vars.size === 0 ? r.at({}) : NaN;
       if (probe === -1 && FUNCTIONS[`arc${name}`]) {
         const g = FUNCTIONS[`arc${name}`];
-        applied = { at: (env) => g(inner.at(env)), vars: inner.vars };
-      } else applied = binary(applied, r, power);
+        callExpr = { at: (env) => g(inner.at(env)), vars: inner.vars };
+      } else callExpr = binary(callExpr, r, power);
     }
-    return applied;
+    return callExpr;
   }
 }
 
@@ -536,7 +536,7 @@ const hash = (text: string) => {
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
   return h >>> 0;
 };
-const seeded = (seed: number) => () => {
+const seededRandom = (seed: number) => () => {
   seed = (seed + 0x6d2b79f5) | 0;
   let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
   t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
@@ -546,7 +546,7 @@ const seeded = (seed: number) => () => {
 const close = (a: number, b: number, tolerance = 1e-7) => Math.abs(a - b) <= tolerance * Math.max(1, Math.abs(a), Math.abs(b));
 
 /** A number as a person would write it: 2, -0.5, 1/3, 1.414. */
-export const shown = (n: number): string => {
+export const formatNumber = (n: number): string => {
   if (Number.isInteger(n)) return String(n);
   for (let d = 2; d <= 12; d++) {
     const top = n * d;
@@ -580,7 +580,7 @@ const valueAt = (expr: Expr, env: Env) => {
 const at = (env: Env) =>
   Object.entries(env)
     .filter(([name]) => name !== PM)
-    .map(([name, v]) => `${name} = ${shown(Number(v.toPrecision(4)))}`)
+    .map(([name, v]) => `${name} = ${formatNumber(Number(v.toPrecision(4)))}`)
     .join(", ");
 
 /** Two expressions equal wherever both are defined -- or the value that shows they are not. */
@@ -602,7 +602,7 @@ const sameExpression = (a: Expr, b: Expr, next: () => number): Verdict => {
         continue;
       }
       both++;
-      if (!close(x, y, 1e-6)) return { mark: "wrong", note: `not equal: at ${at(env)} the line before is ${shown(Number(x.toPrecision(4)))}, this is ${shown(Number(y.toPrecision(4)))}` };
+      if (!close(x, y, 1e-6)) return { mark: "wrong", note: `not equal: at ${at(env)} the line before is ${formatNumber(Number(x.toPrecision(4)))}, this is ${formatNumber(Number(y.toPrecision(4)))}` };
     }
   }
   if (both < 5) return { mark: "unknown", note: "couldn't find values where both are defined" };
@@ -725,7 +725,7 @@ const sameEquation = (before: Line, now: Line, next: () => number): Verdict => {
   }
   // The solutions themselves, along each variable in turn.
   let foundAny = false;
-  let added: string | undefined;
+  let addedSolutionNote: string | undefined;
   for (let trial = 0; trial < Math.max(2, vars.length * 3); trial++) {
     const v = vars[trial % vars.length];
     const env = sample(vars, next);
@@ -737,16 +737,16 @@ const sameEquation = (before: Line, now: Line, next: () => number): Verdict => {
     const extra = b.filter((s) => !a.some((r) => close(r, s, 1e-5)));
     const withNote = vars.length > 1 ? ` (with ${at(env)})` : "";
     if (lostRoots.length > 0 && extra.length === 0)
-      return { mark: "wrong", note: `loses a solution: ${v} = ${shown(Number(lostRoots[0].toPrecision(6)))} solves the line before but not this one${withNote}` };
+      return { mark: "wrong", note: `loses a solution: ${v} = ${formatNumber(Number(lostRoots[0].toPrecision(6)))} solves the line before but not this one${withNote}` };
     if (lostRoots.length > 0)
       return {
         mark: "wrong",
-        note: `different solutions: the line before gives ${v} = ${shown(Number(lostRoots[0].toPrecision(6)))}, this gives ${v} = ${shown(Number(extra[0].toPrecision(6)))}${withNote}`,
+        note: `different solutions: the line before gives ${v} = ${formatNumber(Number(lostRoots[0].toPrecision(6)))}, this gives ${v} = ${formatNumber(Number(extra[0].toPrecision(6)))}${withNote}`,
       };
-    if (extra.length > 0 && added === undefined)
-      added = `adds a solution: ${v} = ${shown(Number(extra[0].toPrecision(6)))} solves this but not the line before -- check your answers in the original${withNote}`;
+    if (extra.length > 0 && addedSolutionNote === undefined)
+      addedSolutionNote = `adds a solution: ${v} = ${formatNumber(Number(extra[0].toPrecision(6)))} solves this but not the line before -- check your answers in the original${withNote}`;
   }
-  if (added) return { mark: "warn", note: added };
+  if (addedSolutionNote) return { mark: "warn", note: addedSolutionNote };
   if (!foundAny) return { mark: "unknown", note: "no solutions between -20 and 20 to compare" };
   return { mark: "ok", note: "" };
 };
@@ -770,17 +770,17 @@ const holds = (relation: Relation, x: number, y: number) => {
 
 /** Whether a line is true at `env`: any alternative whose every relation holds. NaN where undefined. */
 const truthAt = (line: Line, env: Env): boolean | undefined => {
-  let defined = false;
+  let hasDefinedValue = false;
   for (const signs of [1, -1]) {
     const local = { ...env, [PM]: signs };
     for (const one of line.alternatives) {
       const values = one.parts.map((part) => valueAt(part, local));
       if (values.some(Number.isNaN)) continue;
-      defined = true;
+      hasDefinedValue = true;
       if (one.relations.every((relation, i) => holds(relation, values[i], values[i + 1]))) return true;
     }
   }
-  return defined ? false : undefined;
+  return hasDefinedValue ? false : undefined;
 };
 
 /** Where a line's sides meet, along `v`: the boundary of an inequality's solution. */
@@ -847,10 +847,10 @@ const chainInside = (one: Alternative, next: () => number): Verdict | undefined 
  */
 export const checkStep = (before: string | undefined, now: string): Verdict => {
   if (now.trim() === "") return { mark: "unknown", note: "empty" };
-  const read = readLine(now);
-  if (!read.ok) return { mark: "unknown", note: read.why };
-  const next = seeded(hash(`${before ?? ""}\u0000${now}`));
-  const line = read.line;
+  const outcome = readLine(now);
+  if (!outcome.ok) return { mark: "unknown", note: outcome.why };
+  const next = seededRandom(hash(`${before ?? ""}\u0000${now}`));
+  const line = outcome.line;
   const kind = kindOf(line);
   // A chain (`a = b = c`, or `= b = c` going on from the line before) is checked inside itself first.
   const only = line.alternatives[0];

@@ -115,7 +115,7 @@ export const intervalsJson = (
   );
 
 /** One item of `points` or `intervals` changed -- the same object otherwise, keys in order. */
-export const changedItem = <T extends Record<string, unknown>>(raw: unknown, id: string, change: Partial<T[string]>): T => {
+export const changeItem = <T extends Record<string, unknown>>(raw: unknown, id: string, change: Partial<T[string]>): T => {
   const all = (isObject(raw) ? raw : {}) as T;
   const one = all[id];
   if (!isObject(one)) return all;
@@ -124,8 +124,8 @@ export const changedItem = <T extends Record<string, unknown>>(raw: unknown, id:
 /** `raw` with the item `id` set to `value`, added if it is new. */
 export const withItem = <T extends Record<string, unknown>>(raw: unknown, id: string, value: T[string]): T =>
   ({ ...((isObject(raw) ? raw : {}) as T), [id]: value });
-/** Taken out by a flag, `"gone": true`, as a removed step is -- see `removed` in `steps.ts`. */
-export const withoutItem = <T extends Record<string, unknown>>(raw: unknown, id: string): T => changedItem<T>(raw, id, { gone: true } as never);
+/** Taken out by a flag, `"gone": true`, as a removed step is -- see `removeStep` in `steps.ts`. */
+export const withoutItem = <T extends Record<string, unknown>>(raw: unknown, id: string): T => changeItem<T>(raw, id, { gone: true } as never);
 
 /** A point as the tutor gives one: with the `id` of one already there to change it, without to add one. */
 export type LinePoint = { id?: string; x: number; open?: boolean; label?: string };
@@ -138,7 +138,7 @@ export function itemsAfter<T extends { id?: string }>(raw: unknown, list: T[], j
   const keep = new Set<string>();
   for (const one of list) {
     if (one.id && all[one.id] && all[one.id].gone !== true) {
-      all = changedItem(all, one.id, json(one));
+      all = changeItem(all, one.id, json(one));
       keep.add(one.id);
     } else {
       const id = newItemId();
@@ -187,7 +187,7 @@ declare namespace range {
 
 declare namespace readLine {
   /** removed items and points with nowhere to be are left out; the rest are sorted along the line */
-  export type Forgiving = Expect<
+  export type Forgiveness = Expect<
     Invoke<
       typeof readLine,
       [
@@ -224,7 +224,7 @@ declare namespace readLine {
 
 declare namespace inequality {
   /** an interval said as an inequality, with a true minus sign */
-  export type Said = Table<
+  export type Wording = Table<
     typeof inequality,
     [
       [args: [one: { id: "i"; from: -2; to: 5; fromOpen: false; toOpen: true }], expected: "−2 ≤ x < 5"],
@@ -240,7 +240,7 @@ declare namespace inequality {
 
 declare namespace notation {
   /** an interval in interval notation: an end off the line is always open */
-  export type Written = Table<
+  export type IntervalNotation = Table<
     typeof notation,
     [
       [args: [one: { id: "i"; from: -2; to: 5; fromOpen: false; toOpen: true }], expected: "[−2, 5)"],

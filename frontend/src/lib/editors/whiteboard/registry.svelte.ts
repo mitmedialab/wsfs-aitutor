@@ -4,7 +4,7 @@
  * Deliberately free of tldraw at runtime (types only), so the chat can import
  * this without pulling the whiteboard into every page.
  */
-import type { Item, Made, Summary, Update } from "./operations";
+import type { Item, AddedShape, Summary, Update } from "./operations";
 import type { GraphChange, GraphSpec } from "./desmos";
 
 /**
@@ -22,7 +22,7 @@ export type BoardHandle = {
   /** What the person sees, as a PNG; `undefined` when it cannot be drawn. */
   picture: () => Promise<Blob | undefined>;
   /** Put new things on the board, placed beside what is there unless told where: what was made, and where. */
-  add: (items: Item[], by?: "tutor" | "student") => Promise<Made[]>;
+  add: (items: Item[], by?: "tutor" | "student") => Promise<AddedShape[]>;
   /** Change shapes by id: the ids that were not there. */
   update: (changes: Update[]) => string[];
   /** Take shapes off by id: the ids that were already gone. */

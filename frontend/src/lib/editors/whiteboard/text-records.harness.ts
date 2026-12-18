@@ -24,7 +24,7 @@ const geo = (id: string, x = 0, y = 0, color = "black"): Shape => ({
   meta: {},
 });
 
-const STARTING = [
+const STARTING_RECORDS = [
   { id: "document:document", typeName: "document", gridSize: 10, name: "", meta: {} },
   { id: "page:page", typeName: "page", name: "Page 1", index: "a1", meta: {} },
 ] as unknown as Shape[];
@@ -38,7 +38,7 @@ const boards = (clients: number, shapes: Shape[] = [geo("a", 10, 20), geo("m", 3
     docs.push(doc);
   }
   const first = new TextRecords<Shape>(docs[0].getText("content"));
-  first.begin(SCHEMA, [...STARTING, ...shapes]);
+  first.begin(SCHEMA, [...STARTING_RECORDS, ...shapes]);
   first.destroy();
   for (const doc of docs.slice(1)) Y.applyUpdate(doc, Y.encodeStateAsUpdate(docs[0]));
   return docs.map((doc) => {
@@ -69,7 +69,7 @@ const delta = (before: string, after: string) => {
   while (start < before.length && before[start] === after[start]) start++;
   let tail = 0;
   while (tail < before.length - start && tail < after.length - start && before.at(-1 - tail) === after.at(-1 - tail)) tail++;
-  return { removed: before.slice(start, before.length - tail), inserted: after.slice(start, after.length - tail) };
+  return { removedText: before.slice(start, before.length - tail), insertedText: after.slice(start, after.length - tail) };
 };
 
 /** A new board's text, and that another replica reads exactly its records. */
@@ -78,7 +78,7 @@ export const roundTrip = () => {
   const text = a.text.toString();
   return {
     lines: text.split("\n").length,
-    sorted: Object.keys(recordsIn(text)),
+    sortedKeys: Object.keys(recordsIn(text)),
     readBack: b.records.all().length,
     scans: scan(text)?.clean ?? false,
   };
@@ -92,7 +92,7 @@ export const dragIsTwoTokens = () => {
     for (const op of event.delta) if (op.insert) edits.push(String(op.insert));
   });
   a.records.write((records) => records.put({ ...a.records.get("shape:m")!, x: 31.5, y: 40.25 }));
-  return { inserted: edits, record: recordsIn(a.text.toString())["shape:m"].x };
+  return { insertions: edits, record: recordsIn(a.text.toString())["shape:m"].x };
 };
 
 /** A stroke being drawn appends its new point -- the rest of the stroke is not rewritten. */
@@ -104,9 +104,9 @@ export const strokeAppends = () => {
   };
   const [a] = boards(1, [stroke]);
   const before = a.text.toString();
-  const grown = structuredClone(stroke);
-  (grown.props.segments as { points: unknown[] }[])[0].points.push({ x: 3, y: 4, z: 0.5 });
-  a.records.write((records) => records.put(grown));
+  const grownStroke = structuredClone(stroke);
+  (grownStroke.props.segments as { points: unknown[] }[])[0].points.push({ x: 3, y: 4, z: 0.5 });
+  a.records.write((records) => records.put(grownStroke));
   return delta(before, a.text.toString());
 };
 
@@ -139,7 +139,7 @@ export const hearsTheText = () => {
   b.text.insert(at, "red");
   exchange(b.doc, a.doc);
   a.records.flush();
-  return a.changes.map((change) => ({ put: change.put.map((one) => `${one.id} ${one.props.color}`), removed: change.removed }));
+  return a.changes.map((change) => ({ putRecords: change.putRecords.map((one) => `${one.id} ${one.props.color}`), removedIds: change.removedIds }));
 };
 
 /**
@@ -154,22 +154,22 @@ export const holdsWhatIsBroken = () => {
   a.text.delete(comma, 1); // "x":30 "y":40 -- that record no longer parses
   a.records.flush();
   const reading = a.records.reading;
-  const refused = a.records.write((records) => records.put({ ...geo("m"), x: 99 })).refused;
+  const refusedIds = a.records.write((records) => records.put({ ...geo("m"), x: 99 })).refusedIds;
   const stillThere = a.records.all().length;
   const brace = a.text.toString().lastIndexOf("}");
   a.text.insert(brace, "  oops"); // and now the list of records is broken too
   a.records.flush();
-  const whenTheListBreaks = { status: a.records.reading.status, count: a.records.all().length, removed: a.changes.flatMap((one) => one.removed).length };
+  const whenTheListBreaks = { status: a.records.reading.status, count: a.records.all().length, removals: a.changes.flatMap((one) => one.removedIds).length };
   a.text.delete(brace, "  oops".length);
   a.text.insert(comma, ",");
   a.records.flush();
   return {
-    held: reading.held,
+    heldIds: reading.heldIds,
     line: reading.problems[0]?.line,
-    refused,
+    refusedIds,
     stillThere,
     whenTheListBreaks,
-    fixed: a.records.reading.held.length,
+    heldAfterFix: a.records.reading.heldIds.length,
   };
 };
 
@@ -211,7 +211,7 @@ export const bothAdds = () => {
 };
 
 /** Two people open a new, empty board at the same moment: one board, not two glued together. */
-export const startedTwice = () => {
+export const startTwice = () => {
   const docs = [1, 2].map((client) => {
     const doc = new Y.Doc();
     doc.clientID = client;
@@ -219,7 +219,7 @@ export const startedTwice = () => {
   });
   const replicas = docs.map((doc, n) => {
     const records = new TextRecords<Shape>(doc.getText("content"));
-    records.begin(SCHEMA, [...STARTING, geo(`first-${n}`)]);
+    records.begin(SCHEMA, [...STARTING_RECORDS, geo(`first-${n}`)]);
     return { doc, text: doc.getText("content"), records, changes: [] };
   });
   settle(replicas);
@@ -252,7 +252,7 @@ export const convergesUnderLoad = (
 ) => {
   const replicas = boards(people, ["b", "d", "h", "q", "t"].map((id, n) => geo(id, n * 10, n * 10)));
   const roll = random(seed);
-  let made = 0;
+  let madeCount = 0;
   const failures: string[] = [];
   for (let round = 0; round < rounds; round++) {
     for (const one of replicas) {
@@ -261,7 +261,7 @@ export const convergesUnderLoad = (
       const choice = roll();
       trace?.(round, `client ${one.doc.clientID} choice ${choice.toFixed(2)} on ${pick}`);
       one.records.write((records) => {
-        if (pick === undefined || choice < 0.15) records.put(geo(`new${made++}`, made, made));
+        if (pick === undefined || choice < 0.15) records.put(geo(`new${madeCount++}`, madeCount, madeCount));
         else if (choice < 0.3) records.delete(pick);
         else if (choice < 0.7) records.put({ ...one.records.get(pick)!, x: Math.round(roll() * 500), y: Math.round(roll() * 500) });
         else if (choice < 0.8)
@@ -305,10 +305,10 @@ export const convergesUnderLoad = (
     failures.push(`not clean: ${problem?.message} at ${JSON.stringify(text.slice(Math.max(0, at - 150), at + 60))}`);
   }
   else {
-    const said = JSON.stringify(Object.values(recordsIn(text)).sort((x, y) => (x.id < y.id ? -1 : 1)));
+    const textJson = JSON.stringify(Object.values(recordsIn(text)).sort((x, y) => (x.id < y.id ? -1 : 1)));
     for (const one of replicas) {
-      const held = JSON.stringify(one.records.all().sort((x, y) => (x.id < y.id ? -1 : 1)));
-      if (held !== said) failures.push(`client ${one.doc.clientID} holds other records than the text says`);
+      const heldJson = JSON.stringify(one.records.all().sort((x, y) => (x.id < y.id ? -1 : 1)));
+      if (heldJson !== textJson) failures.push(`client ${one.doc.clientID} holds other records than the text says`);
     }
   }
   return failures;
@@ -386,9 +386,9 @@ export const keepsHandFormatting = () => {
 
 /** Many seeded trials of `convergesUnderLoad`, answering the ones that failed. */
 export const soak = (seeds: number, rounds: number) => {
-  const failed: number[] = [];
-  for (let seed = 1; seed <= seeds; seed++) if (convergesUnderLoad(2 + (seed % 5), rounds, seed).length > 0) failed.push(seed);
-  return failed;
+  const failedSeeds: number[] = [];
+  for (let seed = 1; seed <= seeds; seed++) if (convergesUnderLoad(2 + (seed % 5), rounds, seed).length > 0) failedSeeds.push(seed);
+  return failedSeeds;
 };
 
 /** A shape with a label, as tldraw keeps one: rich text whose leaves are `{"type": "text", "text": ...}`. */
@@ -419,8 +419,8 @@ const withLabel = (shape: Shape, label: string): Shape => ({
  */
 export const labelsMerge = () => {
   const [a, b, c, d] = boards(4, [labeled("t", "hello")]);
-  const typeInto = (one: Replica, at: number, typed: string) => {
-    for (const char of typed) {
+  const typeInto = (one: Replica, at: number, text: string) => {
+    for (const char of text) {
       const now = labelOf(one.records.get("shape:t"));
       const shape = one.records.get("shape:t")!;
       one.records.write((writer) => writer.put(withLabel(shape, now.slice(0, at) + char + now.slice(at))));
@@ -429,7 +429,7 @@ export const labelsMerge = () => {
   };
   const before = a.text.toString();
   typeInto(a, 5, " world");
-  const typed = delta(before, a.text.toString());
+  const typedDelta = delta(before, a.text.toString());
   typeInto(b, 0, "oh ");
   const recolor = (one: Replica, color: string) =>
     one.records.write((writer) => {
@@ -444,10 +444,10 @@ export const labelsMerge = () => {
   return {
     same: new Set(texts).size === 1,
     // Each keystroke is the character alone -- what lets two people's merge.
-    keystroke: typed.inserted,
+    keystroke: typedDelta.insertedText,
     label: labelOf(shape),
     color: shape.props.color,
-    read: labelOf(a.records.get("shape:t")),
+    boardLabel: labelOf(a.records.get("shape:t")),
   };
 };
 
@@ -473,8 +473,8 @@ export const escapes = async () => {
 
 // ── math tools: worked steps and number lines, by a group ────────────────────
 
-import { added, moved, readSteps, removed as withoutStep, stepsAfter, stepsJson, typed } from "./steps";
-import { changedItem, intervalsJson, pointsJson, readLine, withItem, withoutItem } from "./numberline";
+import { addStep, moveStep, readSteps, removeStep as withoutStep, stepsAfter, stepsJson, setStepText } from "./steps";
+import { changeItem, intervalsJson, pointsJson, readLine, withItem, withoutItem } from "./numberline";
 
 const stepsShape = (id: string, lines: [string, string][]): Shape => ({
   ...geo(id),
@@ -518,7 +518,7 @@ const typeStep = (one: Replica, id: string, step: string, field: "text" | "why",
     if (!now) return;
     const was = now[field];
     const where = Math.min(at, was.length);
-    change(one, id, (props) => ({ steps: typed(props.steps, step, field, was.slice(0, where) + char + was.slice(where)) }));
+    change(one, id, (props) => ({ steps: setStepText(props.steps, step, field, was.slice(0, where) + char + was.slice(where)) }));
     at = where + 1;
   }
 };
@@ -529,10 +529,10 @@ const stepsOf = (text: string, id = "shape:w") => readSteps(recordsIn(text)[id]?
  * Two people at once on one derivation, each a thing a student does: the
  * result every client agrees on, as `text | why` per step in order.
  */
-export const stepsTogether = (first: string, second: string) => seeded(7, () => stepsPair(first, second));
+export const stepsTogether = (first: string, second: string) => runSeeded(7, () => stepsPair(first, second));
 
 /** `run` with Math.random seeded -- new ids are made with it -- so a test is one session every run. */
-const seeded = <T>(seed: number, run: () => T): T => {
+const runSeeded = <T>(seed: number, run: () => T): T => {
   const real = Math.random;
   Math.random = random(seed);
   try {
@@ -548,10 +548,10 @@ const stepsPair = (first: string, second: string) => {
     const [verb, step, arg] = what.split(" ");
     if (verb === "type") typeStep(one, "shape:w", step, "text", Number(arg), "+0");
     else if (verb === "why") typeStep(one, "shape:w", step, "why", 0, "so ");
-    else if (verb === "add") change(one, "shape:w", (props) => ({ steps: added(props.steps, step, "new", "", `n${one.doc.clientID}`).steps }));
+    else if (verb === "add") change(one, "shape:w", (props) => ({ steps: addStep(props.steps, step, "new", "", `n${one.doc.clientID}`).steps }));
     else if (verb === "remove") change(one, "shape:w", (props) => ({ steps: withoutStep(props.steps, step) }));
-    else if (verb === "up") change(one, "shape:w", (props) => ({ steps: moved(props.steps, step, -1) }));
-    else if (verb === "down") change(one, "shape:w", (props) => ({ steps: moved(props.steps, step, 1) }));
+    else if (verb === "up") change(one, "shape:w", (props) => ({ steps: moveStep(props.steps, step, -1) }));
+    else if (verb === "down") change(one, "shape:w", (props) => ({ steps: moveStep(props.steps, step, 1) }));
   };
   act(a, first);
   act(b, second);
@@ -577,24 +577,24 @@ const stepsPair = (first: string, second: string) => {
  * or LOST: missing with nobody having erased it or removed its step. Lost
  * is the number that has to be zero.
  */
-export const mathUnderLoad = (...args: Parameters<typeof mathSession>) => seeded(args[2] * 7919 + 1, () => mathSession(...args));
+export const mathUnderLoad = (...args: Parameters<typeof mathSession>) => runSeeded(args[2] * 7919 + 1, () => mathSession(...args));
 
 const mathSession = (
   people: number,
   rounds: number,
   seed: number,
   /** After each round, for finding where something went: the texts, and what is accounted for so far. */
-  watch?: (round: number, texts: string[], why: { erased: Set<string>; removedSteps: Set<string>; ledger: Map<string, { step: string }> }) => void,
+  watch?: (round: number, texts: string[], why: { erasedChars: Set<string>; removedSteps: Set<string>; ledger: Map<string, { step: string }> }) => void,
   log?: (line: string) => void,
 ) => {
   const replicas = boards(people, [stepsShape("w", DERIVATION), lineShape("n")]);
   const roll = random(seed);
   let unique = 0;
-  let made = 0;
+  let madeCount = 0;
   let refused = 0;
   /** char -> where it was typed */
   const ledger = new Map<string, { step: string; field: "text" | "why" }>();
-  const erased = new Set<string>();
+  const erasedChars = new Set<string>();
   const removedSteps = new Set<string>();
   const failures: string[] = [];
   for (let round = 0; round < rounds; round++) {
@@ -631,13 +631,13 @@ const mathSession = (
         const was = step[field];
         if (was.length > 0) {
           const at = Math.floor(roll() * was.length);
-          erased.add(was[at]);
+          erasedChars.add(was[at]);
           log?.(`${round} c${one.doc.clientID} erase ${JSON.stringify(was[at])} from ${step.id}.${field}`);
-          change(one, "shape:w", (props) => ({ steps: typed(props.steps, step.id, field, was.slice(0, at) + was.slice(at + 1)) }));
+          change(one, "shape:w", (props) => ({ steps: setStepText(props.steps, step.id, field, was.slice(0, at) + was.slice(at + 1)) }));
         }
       } else if (choice < 0.58) {
         log?.(`${round} c${one.doc.clientID} add after ${step?.id}`);
-        change(one, "shape:w", (props) => ({ steps: added(props.steps, step?.id, "", "", `n${seed}-${made++}`).steps }));
+        change(one, "shape:w", (props) => ({ steps: addStep(props.steps, step?.id, "", "", `n${seed}-${madeCount++}`).steps }));
       } else if (choice < 0.63 && step && steps.length > 1) {
         removedSteps.add(step.id);
         log?.(`${round} c${one.doc.clientID} remove ${step.id}`);
@@ -645,7 +645,7 @@ const mathSession = (
       } else if (choice < 0.7 && step) {
         const by = roll() < 0.5 ? -1 : 1;
         log?.(`${round} c${one.doc.clientID} move ${step.id} ${by}`);
-        change(one, "shape:w", (props) => ({ steps: moved(props.steps, step.id, by) }));
+        change(one, "shape:w", (props) => ({ steps: moveStep(props.steps, step.id, by) }));
       } else {
         // The number line.
         const line = readLine(one.records.get("shape:n")?.props ?? {});
@@ -653,13 +653,13 @@ const mathSession = (
         const interval = line.intervals[Math.floor(roll() * line.intervals.length)];
         const pick = roll();
         change(one, "shape:n", (props) => {
-          if (pick < 0.3 && point) return { points: changedItem(props.points, point.id, { x: Math.round(roll() * 10 - 5) }) };
-          if (pick < 0.45 && point) return { points: changedItem(props.points, point.id, { open: !point.open }) };
-          if (pick < 0.6 && point) return { points: changedItem(props.points, point.id, { text: point.label + "ab"[Math.floor(roll() * 2)] }) };
-          if (pick < 0.7) return { points: withItem(props.points, `p${made++}`, { x: Math.round(roll() * 10 - 5), open: false, text: "" }) };
+          if (pick < 0.3 && point) return { points: changeItem(props.points, point.id, { x: Math.round(roll() * 10 - 5) }) };
+          if (pick < 0.45 && point) return { points: changeItem(props.points, point.id, { open: !point.open }) };
+          if (pick < 0.6 && point) return { points: changeItem(props.points, point.id, { text: point.label + "ab"[Math.floor(roll() * 2)] }) };
+          if (pick < 0.7) return { points: withItem(props.points, `p${madeCount++}`, { x: Math.round(roll() * 10 - 5), open: false, text: "" }) };
           if (pick < 0.75 && point) return { points: withoutItem(props.points, point.id) };
-          if (pick < 0.85 && interval) return { intervals: changedItem(props.intervals, interval.id, { to: roll() < 0.3 ? null : Math.round(roll() * 10 - 5) }) };
-          if (pick < 0.93) return { intervals: withItem(props.intervals, `i${made++}`, { from: Math.round(roll() * 4 - 5), to: Math.round(roll() * 4), fromOpen: roll() < 0.5, toOpen: roll() < 0.5 }) };
+          if (pick < 0.85 && interval) return { intervals: changeItem(props.intervals, interval.id, { to: roll() < 0.3 ? null : Math.round(roll() * 10 - 5) }) };
+          if (pick < 0.93) return { intervals: withItem(props.intervals, `i${madeCount++}`, { from: Math.round(roll() * 4 - 5), to: Math.round(roll() * 4), fromOpen: roll() < 0.5, toOpen: roll() < 0.5 }) };
           if (interval) return { intervals: withoutItem(props.intervals, interval.id) };
           return {};
         });
@@ -675,22 +675,22 @@ const mathSession = (
       // Half the time read later, as a page does (on the next frame): its next write is made from what it read before.
       if (roll() < 0.5) to.records.flush();
     }
-    watch?.(round, replicas.map((one) => one.text.toString()), { erased, removedSteps, ledger });
+    watch?.(round, replicas.map((one) => one.text.toString()), { erasedChars, removedSteps, ledger });
   }
   settle(replicas);
   const text = replicas[0].text.toString();
   if (!replicas.every((one) => one.text.toString() === text)) failures.push("diverged");
-  let parsed: Record<string, Shape> | undefined;
+  let parsedRecords: Record<string, Shape> | undefined;
   try {
-    parsed = recordsIn(text);
+    parsedRecords = recordsIn(text);
   } catch {
     failures.push("does not parse");
   }
   const tally = { typed: ledger.size, refused, kept: 0, erased: 0, withRemovedStep: 0, lost: 0, misplaced: 0 };
-  if (parsed) {
+  if (parsedRecords) {
     if (!scan(text)?.clean) failures.push("not clean");
-    const w = parsed["shape:w"];
-    const n = parsed["shape:n"];
+    const w = parsedRecords["shape:w"];
+    const n = parsedRecords["shape:n"];
     if (!w || !n) failures.push("a math shape is gone");
     // Valid as written: every step whole, every point and interval whole.
     for (const [id, one] of Object.entries((w?.props.steps ?? {}) as Record<string, any>))
@@ -704,14 +704,14 @@ const mathSession = (
     const final = new Map(readSteps(w?.props.steps).map((one) => [one.id, one]));
     for (const [char, where] of ledger) {
       if (final.get(where.step)?.[where.field].includes(char)) tally.kept++;
-      else if (erased.has(char)) tally.erased++;
+      else if (erasedChars.has(char)) tally.erased++;
       else if (removedSteps.has(where.step)) tally.withRemovedStep++;
       else if (text.includes(char)) tally.misplaced++;
       else tally.lost++;
     }
-    const said = JSON.stringify(Object.values(parsed).sort((x, y) => (x.id < y.id ? -1 : 1)));
+    const textJson = JSON.stringify(Object.values(parsedRecords).sort((x, y) => (x.id < y.id ? -1 : 1)));
     for (const one of replicas)
-      if (JSON.stringify(one.records.all().sort((x, y) => (x.id < y.id ? -1 : 1))) !== said)
+      if (JSON.stringify(one.records.all().sort((x, y) => (x.id < y.id ? -1 : 1))) !== textJson)
         failures.push(`client ${one.doc.clientID} holds other records than the text says`);
   }
   return { failures, tally };
@@ -719,20 +719,20 @@ const mathSession = (
 
 /** Many seeded group sessions: the failures, and the loss tally summed. */
 export const mathSoak = (seeds: number, rounds: number, people?: number) => {
-  const failed: string[] = [];
+  const failedSeeds: string[] = [];
   const sum = { typed: 0, refused: 0, kept: 0, erased: 0, withRemovedStep: 0, lost: 0, misplaced: 0 };
   for (let seed = 1; seed <= seeds; seed++) {
     const { failures, tally } = mathUnderLoad(people ?? 3 + (seed % 4), rounds, seed);
-    if (failures.length > 0) failed.push(`seed ${seed}: ${failures.join("; ")}`);
+    if (failures.length > 0) failedSeeds.push(`seed ${seed}: ${failures.join("; ")}`);
     for (const key of Object.keys(sum) as (keyof typeof sum)[]) sum[key] += tally[key];
   }
-  return { failed, ...sum };
+  return { failedSeeds, ...sum };
 };
 
 /** A soak's verdict for a test: nothing diverged or broke, and nothing typed was lost. */
 export const mathHoldsUp = (seeds: number, rounds: number) => {
   const result = mathSoak(seeds, rounds);
-  return { failed: result.failed, lost: result.lost, misplaced: result.misplaced, typedSome: result.typed > seeds * rounds };
+  return { failedSeeds: result.failedSeeds, lost: result.lost, misplaced: result.misplaced, typedSome: result.typed > seeds * rounds };
 };
 
 /**
@@ -741,7 +741,7 @@ export const mathHoldsUp = (seeds: number, rounds: number) => {
  * typed in, and every keystroke of the student's are both there.
  */
 export const tutorFixesWhileTyping = () =>
-  seeded(11, () => {
+  runSeeded(11, () => {
     const [student, tutor] = boards(2, [stepsShape("w", [["2x + 3 = 7", ""], ["2x = 10", ""], ["x = 5", ""]])]);
     typeStep(student, "shape:w", "s2", "why", 0, "minus 3");
     change(tutor, "shape:w", (props) => ({
@@ -762,8 +762,8 @@ export const tutorFixesWhileTyping = () =>
  * write made from the record as it last read it. Both people's characters
  * are kept, and so is a value somebody else set in the meantime.
  */
-export const writtenBeforeRead = () =>
-  seeded(13, () => {
+export const writeBeforeRead = () =>
+  runSeeded(13, () => {
     const [a, b] = boards(2, [stepsShape("w", DERIVATION)]);
     typeStep(b, "shape:w", "s2", "why", 0, "BB");
     change(b, "shape:w", () => ({ w: 555 }));
@@ -785,16 +785,16 @@ export const writtenBeforeRead = () =>
  * at 3 (open, labeled "edge"): the line every client agrees on.
  */
 export const lineTogether = (first: string, second: string) =>
-  seeded(17, () => {
+  runSeeded(17, () => {
     const [a, b] = boards(2, [lineShape("n")]);
     for (const [one, act] of [
       [a, first],
       [b, second],
     ] as const) {
       const [verb, arg] = act.split(" ");
-      if (verb === "toggle") change(one, "shape:n", (props) => ({ points: changedItem(props.points, "p1", { open: false }) }));
-      else if (verb === "drag") change(one, "shape:n", (props) => ({ points: changedItem(props.points, "p1", { x: Number(arg) }) }));
-      else if (verb === "label") change(one, "shape:n", (props) => ({ points: changedItem(props.points, "p1", { text: `edge${arg}` }) }));
+      if (verb === "toggle") change(one, "shape:n", (props) => ({ points: changeItem(props.points, "p1", { open: false }) }));
+      else if (verb === "drag") change(one, "shape:n", (props) => ({ points: changeItem(props.points, "p1", { x: Number(arg) }) }));
+      else if (verb === "label") change(one, "shape:n", (props) => ({ points: changeItem(props.points, "p1", { text: `edge${arg}` }) }));
       else if (verb === "remove") change(one, "shape:n", (props) => ({ points: withoutItem(props.points, "p1") }));
       else if (verb === "add") change(one, "shape:n", (props) => ({ points: withItem(props.points, `q${one.doc.clientID}`, { x: Number(arg), open: false, text: "" }) }));
     }
@@ -815,11 +815,11 @@ export const lineTogether = (first: string, second: string) =>
  * `-2-1`, `truefalse` -- which no rule settled, and the board's file stayed
  * broken for good. The point every client agrees on.
  */
-export const changedUnseen = (field: "x" | "open", values: [number | boolean, number | boolean, number | boolean]) =>
-  seeded(19, () => {
+export const changeUnseen = (field: "x" | "open", values: [number | boolean, number | boolean, number | boolean]) =>
+  runSeeded(19, () => {
     const replicas = boards(5, [lineShape("n")]);
     const set = (one: Replica, value: number | boolean) =>
-      change(one, "shape:n", (props) => ({ points: changedItem(props.points, "p1", { [field]: value }) }));
+      change(one, "shape:n", (props) => ({ points: changeItem(props.points, "p1", { [field]: value }) }));
     set(replicas[1], values[0]);
     exchange(replicas[1].doc, replicas[3].doc);
     replicas[3].records.flush();
@@ -838,10 +838,10 @@ export const changedUnseen = (field: "x" | "open", values: [number | boolean, nu
  * moves' places land side by side, `"index": "J""9"`; left so, the whole
  * derivation was rewritten as one client knew it, and the typing was gone.
  */
-export const movedUnseen = () =>
-  seeded(23, () => {
+export const moveUnseen = () =>
+  runSeeded(23, () => {
     const replicas = boards(5, [stepsShape("w", DERIVATION)]);
-    const move = (one: Replica, by: -1 | 1) => change(one, "shape:w", (props) => ({ steps: moved(props.steps, "s2", by) }));
+    const move = (one: Replica, by: -1 | 1) => change(one, "shape:w", (props) => ({ steps: moveStep(props.steps, "s2", by) }));
     move(replicas[1], 1);
     exchange(replicas[1].doc, replicas[3].doc);
     replicas[3].records.flush();
@@ -866,9 +866,9 @@ export const movedUnseen = () =>
  */
 export const commasByLine = (records: string[]) => {
   const text = ['{', '  "schema": {},', '  "records": {', ...records.map((one) => `    ${one}`), "  }", "}"].join("\n");
-  const read = byLines(text);
+  const shape = byLines(text);
   return {
-    sound: read?.records?.sound ?? null,
-    problems: (read?.problems ?? []).map((one) => `${one.line}: ${one.message}`),
+    sound: shape?.records?.sound ?? null,
+    problems: (shape?.problems ?? []).map((one) => `${one.line}: ${one.message}`),
   };
 };

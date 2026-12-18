@@ -7,7 +7,7 @@
  * spliced number; entry by entry where an object gains or loses one
  * (`structuralEdits`, `entryEdits`), so a removal touches only what it
  * removes; and a write made from a record read before somebody else's change
- * merged onto that change (`mergedOnto`), so it does not undo it.
+ * merged onto that change (`mergeOnto`), so it does not undo it.
  *
  * `TextRecords` (`text-records.ts`) writes with these; a notebook writes a
  * cell's fields with `entryEdits` (`notebook/model.ts`).
@@ -141,14 +141,14 @@ export const isPlain = (value: unknown): value is Record<string, unknown> =>
  * line. Arrays are not looked into past a change of length: a stroke
  * growing is the token writer's business.
  */
-export const entriesChanged = (before: unknown, after: unknown): boolean => {
+export const hasEntryChanges = (before: unknown, after: unknown): boolean => {
   if (isPlain(before) && isPlain(after)) {
     const keys = Object.keys(before);
     if (keys.length !== Object.keys(after).length || keys.some((key) => !(key in after))) return true;
-    return keys.some((key) => entriesChanged(before[key], after[key]));
+    return keys.some((key) => hasEntryChanges(before[key], after[key]));
   }
   if (Array.isArray(before) && Array.isArray(after) && before.length === after.length)
-    return before.some((one, i) => entriesChanged(one, after[i]));
+    return before.some((one, i) => hasEntryChanges(one, after[i]));
   return false;
 };
 
@@ -186,16 +186,16 @@ export const structuralEdits = (text: string, node: Node, next: unknown, underTe
       if (inner === undefined) return undefined;
       edits.push(...inner);
     }
-    const adding = order.slice(keptNames.length).map((key) => `${JSON.stringify(key)}:${JSON.stringify(next[key])}`);
-    const gone = (i: number) => !(names[i] in next);
+    const additions = order.slice(keptNames.length).map((key) => `${JSON.stringify(key)}:${JSON.stringify(next[key])}`);
+    const isGone = (i: number) => !(names[i] in next);
     // Removals: each run of removed entries with the comma before it (after it, for the first).
     for (let i = 0; i < children.length; ) {
-      if (!gone(i)) {
+      if (!isGone(i)) {
         i++;
         continue;
       }
       let j = i;
-      while (j + 1 < children.length && gone(j + 1)) j++;
+      while (j + 1 < children.length && isGone(j + 1)) j++;
       if (i > 0) {
         const start = end(children[i - 1].property!);
         edits.push({ offset: start, length: end(children[j].property!) - start, content: "" });
@@ -205,14 +205,14 @@ export const structuralEdits = (text: string, node: Node, next: unknown, underTe
       } else edits.push({ offset: node.offset + 1, length: node.length - 2, content: "" });
       i = j + 1;
     }
-    if (adding.length > 0) {
+    if (additions.length > 0) {
       const last = [...children].reverse().find((child) => child.key!.name in next);
       if (last === undefined) {
         // Nothing kept: the inside written whole (it replaces the removals' edit, which was this span).
-        return [{ offset: node.offset + 1, length: node.length - 2, content: adding.join(",") }];
+        return [{ offset: node.offset + 1, length: node.length - 2, content: additions.join(",") }];
       }
       const offset = end(last.property!);
-      const content = `,${adding.join(",")}`;
+      const content = `,${additions.join(",")}`;
       // A removal starting exactly here -- of the entries after the last kept one -- is one edit with it.
       const there = edits.find((edit) => edit.offset === offset && edit.length > 0);
       if (there) there.content = content;
@@ -259,20 +259,20 @@ export const structuralEdits = (text: string, node: Node, next: unknown, underTe
 export const entryEdits = (
   text: string,
   object: { span: Span; entries: Entry[] },
-  removing: Set<string>,
-  adding: { key: string; json: string }[],
+  removals: Set<string>,
+  additions: { key: string; json: string }[],
   layout: { separator: string; colon: string; inside: string },
 ): Edit[] => {
   const { entries, span } = object;
   const edits: Edit[] = [];
-  const gone = (entry: Entry) => removing.has(entry.key);
+  const isGone = (entry: Entry) => removals.has(entry.key);
   for (let i = 0; i < entries.length; ) {
-    if (!gone(entries[i])) {
+    if (!isGone(entries[i])) {
       i++;
       continue;
     }
     let j = i;
-    while (j + 1 < entries.length && gone(entries[j + 1])) j++;
+    while (j + 1 < entries.length && isGone(entries[j + 1])) j++;
     if (i > 0) {
       const start = end(entries[i - 1].property);
       edits.push({ offset: start, length: end(entries[j].property) - start, content: "" });
@@ -284,9 +284,9 @@ export const entryEdits = (
     }
     i = j + 1;
   }
-  if (adding.length === 0) return edits;
+  if (additions.length === 0) return edits;
 
-  const keptEntries = entries.filter((entry) => !gone(entry));
+  const keptEntries = entries.filter((entry) => !isGone(entry));
   const separator =
     entries.length >= 2 && text.slice(end(entries[0].property), entries[1].property.offset).includes(",")
       ? text.slice(end(entries[0].property), entries[1].property.offset)
@@ -294,17 +294,17 @@ export const entryEdits = (
   const colon =
     entries.length >= 1 ? text.slice(end(entries[0].keySpan), entries[0].value.offset) : layout.colon;
   const entryText = (one: { key: string; json: string }) => JSON.stringify(one.key) + colon + one.json;
-  const sorted = [...adding].sort((x, y) => order(x.key, y.key));
+  const sortedAdditions = [...additions].sort((x, y) => order(x.key, y.key));
 
   if (keptEntries.length === 0) {
-    const content = layout.inside.replace("$", sorted.map(entryText).join(separator));
+    const content = layout.inside.replace("$", sortedAdditions.map(entryText).join(separator));
     const inside = { offset: span.offset + 1, length: span.length - 2 };
     // Replaces the removals' edit, if they emptied it -- that was this span.
     return [{ ...inside, content }];
   }
   const after = new Map<number, string>();
   let first = "";
-  for (const one of sorted) {
+  for (const one of sortedAdditions) {
     const previous = keptEntries.findLast((entry) => order(entry.key, one.key) < 0);
     if (previous === undefined) first += entryText(one) + separator;
     else {
@@ -329,7 +329,7 @@ export const entryEdits = (
  * `json/rebase.ts` takes a keystroke); where they overlap, theirs stands and
  * ours goes just after it.
  */
-const bothTyped = (base: string, mine: string, theirs: string): string => {
+const mergeTyping = (base: string, mine: string, theirs: string): string => {
   const ours = splice(base, mine);
   const other = splice(base, theirs);
   const [from, to] = [ours.at, ours.at + ours.removedCount];
@@ -351,15 +351,15 @@ const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringif
  * -- the value this person just set. Keys in `theirs`' order (the text's),
  * so the edit that writes it touches only what changed.
  */
-export const mergedOnto = (base: unknown, mine: unknown, theirs: unknown, key?: string): unknown => {
+export const mergeOnto = (base: unknown, mine: unknown, theirs: unknown, key?: string): unknown => {
   if (sameJson(mine, base)) return theirs;
   if (sameJson(theirs, base) || sameJson(theirs, mine)) return mine;
-  if (key === "text" && typeof base === "string" && typeof mine === "string" && typeof theirs === "string") return bothTyped(base, mine, theirs);
+  if (key === "text" && typeof base === "string" && typeof mine === "string" && typeof theirs === "string") return mergeTyping(base, mine, theirs);
   if (isPlain(mine) && isPlain(theirs)) {
     const was = isPlain(base) ? base : {};
     const out: Record<string, unknown> = {};
     for (const [k, value] of Object.entries(theirs)) {
-      if (k in mine) out[k] = mergedOnto(was[k], mine[k], value, k);
+      if (k in mine) out[k] = mergeOnto(was[k], mine[k], value, k);
       // Gone here, and not changed there since: gone.
       else if (!(k in was) || !sameJson(was[k], value)) out[k] = value;
     }
@@ -371,6 +371,6 @@ export const mergedOnto = (base: unknown, mine: unknown, theirs: unknown, key?: 
     return out;
   }
   if (Array.isArray(base) && Array.isArray(mine) && Array.isArray(theirs) && base.length === mine.length && mine.length === theirs.length)
-    return mine.map((value, n) => mergedOnto(base[n], value, theirs[n]));
+    return mine.map((value, n) => mergeOnto(base[n], value, theirs[n]));
   return mine;
 };

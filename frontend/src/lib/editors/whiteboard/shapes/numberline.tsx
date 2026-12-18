@@ -16,7 +16,7 @@ import { BaseBoxShapeUtil, HTMLContainer, T, stopEventPropagation, useEditor, us
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
-  changedItem,
+  changeItem,
   inequality,
   intervalsJson,
   newItemId,
@@ -128,7 +128,7 @@ function Drawing({ line, w, color, selected, top = 0 }: { line: Line; w: number;
 }
 
 type Drag =
-  | { kind: "point"; id: string; moved: boolean }
+  | { kind: "point"; id: string; hasMoved: boolean }
   | { kind: "end"; id: string; end: "from" | "to" }
   | { kind: "new-interval"; id: string };
 
@@ -177,19 +177,19 @@ function NumberLineView({ shape }: { shape: NumberLineShape }) {
       drag.current = { kind: "end", id, end: target.dataset.end as "from" | "to" };
     } else if (id && line.points.some((one) => one.id === id)) {
       setSelected(id);
-      drag.current = { kind: "point", id, moved: false };
+      drag.current = { kind: "point", id, hasMoved: false };
     } else if (id) {
       setSelected(id);
     } else if (mode === "point") {
-      const made = newItemId();
-      change((props) => ({ points: withItem(props.points, made, { x: v, open: false, text: "" }) }));
-      setSelected(made);
-      drag.current = { kind: "point", id: made, moved: true };
+      const newId = newItemId();
+      change((props) => ({ points: withItem(props.points, newId, { x: v, open: false, text: "" }) }));
+      setSelected(newId);
+      drag.current = { kind: "point", id: newId, hasMoved: true };
     } else {
-      const made = newItemId();
-      change((props) => ({ intervals: withItem(props.intervals, made, { from: v, to: v, fromOpen: false, toOpen: false }) }));
-      setSelected(made);
-      drag.current = { kind: "new-interval", id: made };
+      const newId = newItemId();
+      change((props) => ({ intervals: withItem(props.intervals, newId, { from: v, to: v, fromOpen: false, toOpen: false }) }));
+      setSelected(newId);
+      drag.current = { kind: "new-interval", id: newId };
     }
   };
   const move = (event: React.PointerEvent<SVGSVGElement>) => {
@@ -197,13 +197,13 @@ function NumberLineView({ shape }: { shape: NumberLineShape }) {
     if (!now) return;
     const { v, beyond } = valueAt(event, event.shiftKey);
     if (now.kind === "point") {
-      now.moved = true;
-      if (line.points.find((one) => one.id === now.id)?.x !== v) change((props) => ({ points: changedItem(props.points, now.id, { x: v }) }));
+      now.hasMoved = true;
+      if (line.points.find((one) => one.id === now.id)?.x !== v) change((props) => ({ points: changeItem(props.points, now.id, { x: v }) }));
     } else {
       const which = now.kind === "end" ? now.end : "to";
       const value = beyond === "left" ? (which === "from" ? null : v) : beyond === "right" ? (which === "to" ? null : v) : v;
       const current = line.intervals.find((one) => one.id === now.id);
-      if (current && current[which] !== value) change((props) => ({ intervals: changedItem(props.intervals, now.id, { [which]: value }) }));
+      if (current && current[which] !== value) change((props) => ({ intervals: changeItem(props.intervals, now.id, { [which]: value }) }));
     }
   };
   const up = () => {
@@ -256,14 +256,14 @@ function NumberLineView({ shape }: { shape: NumberLineShape }) {
             </button>
             {point ? (
               <>
-                <button type="button" data-region="numberline-open" style={chip(point.open)} onPointerDown={stopEventPropagation} onClick={() => change((props) => ({ points: changedItem(props.points, point.id, { open: !point.open }) }))}>
+                <button type="button" data-region="numberline-open" style={chip(point.open)} onPointerDown={stopEventPropagation} onClick={() => change((props) => ({ points: changeItem(props.points, point.id, { open: !point.open }) }))}>
                   {point.open ? "○ open" : "• closed"}
                 </button>
                 <MergedInput
                   value={point.label}
                   placeholder="label"
                   data-region="numberline-label"
-                  onValue={(value) => change((props) => ({ points: changedItem(props.points, point.id, { text: value }) }))}
+                  onValue={(value) => change((props) => ({ points: changeItem(props.points, point.id, { text: value }) }))}
                   style={{ width: 80, font: "12px system-ui", padding: "1px 4px" }}
                 />
               </>
@@ -271,12 +271,12 @@ function NumberLineView({ shape }: { shape: NumberLineShape }) {
             {interval ? (
               <>
                 {interval.from !== null ? (
-                  <button type="button" style={chip(interval.fromOpen)} onPointerDown={stopEventPropagation} onClick={() => change((props) => ({ intervals: changedItem(props.intervals, interval.id, { fromOpen: !interval.fromOpen }) }))}>
+                  <button type="button" style={chip(interval.fromOpen)} onPointerDown={stopEventPropagation} onClick={() => change((props) => ({ intervals: changeItem(props.intervals, interval.id, { fromOpen: !interval.fromOpen }) }))}>
                     left {interval.fromOpen ? "○" : "•"}
                   </button>
                 ) : null}
                 {interval.to !== null ? (
-                  <button type="button" style={chip(interval.toOpen)} onPointerDown={stopEventPropagation} onClick={() => change((props) => ({ intervals: changedItem(props.intervals, interval.id, { toOpen: !interval.toOpen }) }))}>
+                  <button type="button" style={chip(interval.toOpen)} onPointerDown={stopEventPropagation} onClick={() => change((props) => ({ intervals: changeItem(props.intervals, interval.id, { toOpen: !interval.toOpen }) }))}>
                     right {interval.toOpen ? "○" : "•"}
                   </button>
                 ) : null}
@@ -316,7 +316,7 @@ function NumberLineView({ shape }: { shape: NumberLineShape }) {
             const one = line.points.find((p) => p.id === id);
             if (one) {
               event.stopPropagation();
-              change((props) => ({ points: changedItem(props.points, one.id, { open: !one.open }) }));
+              change((props) => ({ points: changeItem(props.points, one.id, { open: !one.open }) }));
             }
           }}
           style={{ display: "block", touchAction: "none" }}

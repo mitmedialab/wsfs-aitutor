@@ -48,7 +48,7 @@ export function objectUrlFor(host: AssetHost, digest: string) {
 }
 
 /** Upload bytes and return the `src` an asset should carry. */
-export async function uploaded(host: AssetHost, blob: Blob, purpose: string) {
+export async function uploadAsset(host: AssetHost, blob: Blob, purpose: string) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const digest = await host.put(bytes, blob.type || "application/octet-stream", purpose);
   // Already in hand: no need to fetch it back to show it.
@@ -60,7 +60,7 @@ export async function uploaded(host: AssetHost, blob: Blob, purpose: string) {
 export function assetStore(host: AssetHost): TLAssetStore {
   return {
     upload: async (_asset: TLAsset, file: File) => ({
-      src: await uploaded(host, file, "board"),
+      src: await uploadAsset(host, file, "board"),
     }),
     resolve: (asset) => {
       const src = asset.props.src;
@@ -75,7 +75,7 @@ import type { Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
 
 declare namespace digestIn {
   /** only a `src` the workspace's store holds names a digest; a data URL or a web address is left to tldraw */
-  export type Named = Table<
+  export type Digests = Table<
     typeof digestIn,
     [
       [args: [src: "asset:wsfs-9f2c"], expected: "9f2c"],

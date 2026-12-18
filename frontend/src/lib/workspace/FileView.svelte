@@ -388,7 +388,7 @@
                   path={params.opened.path}
                   text={room.text}
                   awareness={room.awareness as never}
-                  wrote={() => params.opened.sharedText?.wrote()}
+                  onWrite={() => params.opened.sharedText?.wrote()}
                   readonly={params.opened.readonly}
                   assets={params.workspace.assets}
                   reveal={(offset) => {

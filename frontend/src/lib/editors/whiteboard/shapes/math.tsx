@@ -30,7 +30,7 @@ const PAD = 8;
 
 function MathView({ shape }: { shape: MathShape }) {
   const editor = useEditor();
-  const drawn = useRef<HTMLDivElement>(null);
+  const mathBox = useRef<HTMLDivElement>(null);
   const editing = useValue(
     "editing math",
     () => editor.getEditingShapeId() === shape.id,
@@ -51,7 +51,7 @@ function MathView({ shape }: { shape: MathShape }) {
 
   // Fit the box to the typeset math.
   useLayoutEffect(() => {
-    const element = drawn.current;
+    const element = mathBox.current;
     if (!element) return;
     const w = Math.ceil(element.scrollWidth) + PAD * 2;
     const h = Math.ceil(element.scrollHeight) + PAD * 2 + (editing ? 64 : 0);
@@ -77,7 +77,7 @@ function MathView({ shape }: { shape: MathShape }) {
       }}
     >
       <div
-        ref={drawn}
+        ref={mathBox}
         style={{ fontSize: shape.props.size, width: "max-content", lineHeight: 1.2 }}
         className="wsfs-board-math"
         dangerouslySetInnerHTML={{ __html: html }}

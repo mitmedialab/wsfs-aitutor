@@ -29,7 +29,7 @@
     /** The room's awareness, for cursors; undefined while it reaches nobody. */
     awareness?: Awareness;
     /** Called after every write, so the file gets stored. */
-    wrote?: () => void;
+    onWrite?: () => void;
     /** Show the board without letting anybody change it. */
     readonly?: boolean;
     /** Where pictures go and come from: the workspace's store. */
@@ -40,12 +40,12 @@
     reveal?: (offset: number) => void;
   };
 
-  let { entry, path, text, awareness, wrote, readonly = false, assets, user, reveal }: Props = $props();
+  let { entry, path, text, awareness, onWrite, readonly = false, assets, user, reveal }: Props = $props();
 
   let host: HTMLDivElement;
   let failure = $state<string>();
   let reading = $state<Reading>();
-  let mounted: { update: (changed: { awareness?: Awareness }) => void; unmount: () => void } | undefined;
+  let mountedBoard: { update: (changes: { awareness?: Awareness }) => void; unmount: () => void } | undefined;
 
   onMount(() => {
     let gone = false;
@@ -60,11 +60,11 @@
         if (gone) return;
         const records = new TextRecords<import("tldraw").TLRecord>(text, {
           readonly,
-          wrote: () => wrote?.(),
+          onWrite: () => onWrite?.(),
           schedule: (callback) => requestAnimationFrame(callback),
         });
         const unwatch = records.watch((now) => (reading = now));
-        mounted = mountBoard(host, {
+        mountedBoard = mountBoard(host, {
           records,
           awareness: untrack(() => awareness),
           readonly,
@@ -86,8 +86,8 @@
           },
         });
         stop = () => {
-          mounted?.unmount();
-          mounted = undefined;
+          mountedBoard?.unmount();
+          mountedBoard = undefined;
           unwatch();
           records.destroy();
         };
@@ -105,14 +105,14 @@
   // A reconnect is a new provider, and a new awareness: cursors follow it.
   $effect(() => {
     const now = awareness;
-    untrack(() => mounted?.update({ awareness: now }));
+    untrack(() => mountedBoard?.update({ awareness: now }));
   });
 
   const first = $derived(reading?.problems[0]);
 </script>
 
 <div class="frame">
-  {#if reading && (reading.status === "not-a-board" || reading.problems.length > 0 || reading.held.length > 0)}
+  {#if reading && (reading.status === "not-a-board" || reading.problems.length > 0 || reading.heldIds.length > 0)}
     <button
       type="button"
       class="notice flex w-full items-start gap-2 border-b px-3 py-1.5 text-left text-xs"
@@ -125,10 +125,10 @@
         {#if reading.status === "not-a-board"}
           This file's text is not a board right now{first ? ` (line ${first.line}: ${first.message})` : ""}. The
           drawing shows how it last looked, and nothing done on it is kept until the text is fixed.
-        {:else if reading.held.length > 0}
-          {reading.held.length === 1 ? "One shape is" : `${reading.held.length} shapes are`} being edited in the text{first
+        {:else if reading.heldIds.length > 0}
+          {reading.heldIds.length === 1 ? "One shape is" : `${reading.heldIds.length} shapes are`} being edited in the text{first
             ? ` (line ${first.line}: ${first.message})`
-            : ""}, and shown as {reading.held.length === 1 ? "it was" : "they were"} until it parses.
+            : ""}, and shown as {reading.heldIds.length === 1 ? "it was" : "they were"} until it parses.
         {:else}
           The text has a problem{first ? ` on line ${first.line}: ${first.message}` : ""}. Shapes cannot be added or
           removed here until it is fixed.

@@ -63,13 +63,13 @@ export function bindStore(store: TLStore, records: TextRecords<TLRecord>, readon
   const types = store.schema.types as Record<string, { scope?: string } | undefined>;
   const isDocument = (record: TLRecord) => types[record.typeName]?.scope === "document";
   /** Records as the current tldraw has them, from whatever schema the text says. */
-  const upgraded = (list: TLRecord[]): TLRecord[] => {
-    const persisted = records.schema as SerializedSchema | undefined;
-    if (persisted === undefined || JSON.stringify(persisted) === JSON.stringify(current)) return list;
+  const upgrade = (list: TLRecord[]): TLRecord[] => {
+    const fileSchema = records.schema as SerializedSchema | undefined;
+    if (fileSchema === undefined || JSON.stringify(fileSchema) === JSON.stringify(current)) return list;
     return list.flatMap((record) => {
-      const migrated = store.schema.migratePersistedRecord(record, persisted);
-      if (migrated.type === "success") return [migrated.value as TLRecord];
-      console.warn("[board] could not bring a record up to date", record.id, migrated.reason);
+      const migration = store.schema.migratePersistedRecord(record, fileSchema);
+      if (migration.type === "success") return [migration.value as TLRecord];
+      console.warn("[board] could not bring a record up to date", record.id, migration.reason);
       return [];
     });
   };
@@ -77,13 +77,13 @@ export function bindStore(store: TLStore, records: TextRecords<TLRecord>, readon
   if (records.reading.status === "empty") {
     if (!readonly) records.begin(current as unknown as Json, store.allRecords().filter(isDocument));
   } else if (records.reading.status === "board" && records.size > 0) {
-    const all = upgraded(records.all());
+    const all = upgrade(records.all());
     store.mergeRemoteChanges(() => {
       store.clear();
       putSafely(store, all);
     });
-    const persisted = records.schema;
-    if (!readonly && JSON.stringify(persisted) !== JSON.stringify(current))
+    const fileSchema = records.schema;
+    if (!readonly && JSON.stringify(fileSchema) !== JSON.stringify(current))
       records.write((writer) => {
         for (const record of all) writer.put(record);
         writer.schema(current as unknown as Json);
@@ -93,15 +93,15 @@ export function bindStore(store: TLStore, records: TextRecords<TLRecord>, readon
   /** Put back what the text says about records a write was refused for. */
   const restore = (ids: string[]) =>
     store.mergeRemoteChanges(() => {
-      const put: TLRecord[] = [];
+      const putRecords: TLRecord[] = [];
       const removedIds: TLRecord["id"][] = [];
       for (const id of ids) {
         const record = records.get(id);
-        if (record) put.push(record);
+        if (record) putRecords.push(record);
         else if (store.has(id as TLRecord["id"])) removedIds.push(id as TLRecord["id"]);
       }
       if (removedIds.length) store.remove(removedIds);
-      if (put.length) putSafely(store, upgraded(put));
+      if (putRecords.length) putSafely(store, upgrade(putRecords));
     });
 
   /**
@@ -121,14 +121,14 @@ export function bindStore(store: TLStore, records: TextRecords<TLRecord>, readon
     if (pending.size === 0) return;
     const batch = [...pending];
     pending.clear();
-    const { refused } = records.write((writer) => {
+    const { refusedIds } = records.write((writer) => {
       for (const [id, record] of batch) {
         if (record) writer.put(record);
         else writer.delete(id);
       }
     });
     // After this: the store is still finishing the change it reported.
-    if (refused.length > 0) queueMicrotask(() => restore(refused));
+    if (refusedIds.length > 0) queueMicrotask(() => restore(refusedIds));
   };
   const effects = store.sideEffects;
   const stops = Object.entries(types)
@@ -148,24 +148,24 @@ export function bindStore(store: TLStore, records: TextRecords<TLRecord>, readon
    */
   const stopListening = store.listen(
     ({ changes }) => {
-      const { refused } = records.write((writer) => {
+      const { refusedIds } = records.write((writer) => {
         for (const id of [...Object.keys(changes.added), ...Object.keys(changes.updated)]) {
           const now = store.get(id as TLRecord["id"]);
           if (now) writer.put(now);
         }
         for (const id of Object.keys(changes.removed)) if (!store.has(id as TLRecord["id"])) writer.delete(id);
       });
-      if (refused.length > 0) queueMicrotask(() => restore(refused));
+      if (refusedIds.length > 0) queueMicrotask(() => restore(refusedIds));
     },
     { source: "user", scope: "document" },
   );
 
   // Text -> store: what everybody else did, and whatever was typed into the text.
-  const stopWatching = records.subscribe(({ put, removed }) => {
+  const stopWatching = records.subscribe(({ putRecords, removedIds }) => {
     store.mergeRemoteChanges(() => {
-      const removedIds = (removed as TLRecord["id"][]).filter((id) => store.has(id));
-      if (removedIds.length) store.remove(removedIds);
-      if (put.length) putSafely(store, upgraded(put));
+      const presentIds = (removedIds as TLRecord["id"][]).filter((id) => store.has(id));
+      if (presentIds.length) store.remove(presentIds);
+      if (putRecords.length) putSafely(store, upgrade(putRecords));
     });
   });
 
@@ -223,7 +223,7 @@ export function bindPresence(
     );
   });
 
-  const received = ({
+  const onAwarenessUpdate = ({
     added,
     updated,
     removed,
@@ -236,25 +236,25 @@ export function bindPresence(
       number,
       { presence?: TLInstancePresence }
     >;
-    const put: TLInstancePresence[] = [];
+    const presences: TLInstancePresence[] = [];
     for (const client of [...added, ...updated]) {
       if (client === self) continue;
       const presence = states.get(client)?.presence;
-      if (presence) put.push(presence);
+      if (presence) presences.push(presence);
     }
     const removedIds = removed.map((client) =>
       InstancePresenceRecordType.createId(String(client)),
     );
     store.mergeRemoteChanges(() => {
       if (removedIds.length) store.remove(removedIds);
-      if (put.length) store.put(put);
+      if (presences.length) store.put(presences);
     });
   };
-  awareness.on("update", received);
+  awareness.on("update", onAwarenessUpdate);
 
   return () => {
     stopSending();
-    awareness.off("update", received);
+    awareness.off("update", onAwarenessUpdate);
     awareness.setLocalStateField("presence", null as never);
   };
 }

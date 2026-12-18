@@ -5,7 +5,7 @@
  *
  * `settle` is the one entry: the shared rules (`json/settle.ts`'s
  * `settlement`), judged for a board (`matters`, `shouldDrop`) with values two
- * people glued together pulled apart (`glued`); then, when nothing is left
+ * people glued together pulled apart (`unglue`); then, when nothing is left
  * for those, a comma between two entries added at once (`separate`), and
  * the last resort, a damaged record written out again (`rewriteDamaged`).
  * Where the records are is `board-file.ts`'s `Look`.
@@ -37,9 +37,9 @@ const wholeEntries = (raw: string): string[] | undefined => {
   const inner = raw.trim().replace(/^,/, "").replace(/,$/, "");
   if (!inner.trim().startsWith('"')) return undefined;
   try {
-    const parsed = JSON.parse(`{${inner}}`) as unknown;
-    if (!isPlain(parsed)) return undefined;
-    return Object.keys(parsed);
+    const parsedValue = JSON.parse(`{${inner}}`) as unknown;
+    if (!isPlain(parsedValue)) return undefined;
+    return Object.keys(parsedValue);
   } catch {
     return undefined;
   }
@@ -120,12 +120,12 @@ const blind = (text: Y.Text, left: Piece[], right: Piece[]) => {
  * client each, and whether deleted text lies just before a run.
  */
 const livePieces = (text: Y.Text, from: number, to: number) => {
-  const out: { offset: number; text: string; client: number; afterDeleted: boolean; items: Item[] }[] = [];
+  const out: { offset: number; text: string; client: number; afterDeletion: boolean; items: Item[] }[] = [];
   let offset = 0;
-  let deletedBefore = false;
+  let hasDeletionBefore = false;
   for (let item = (text as unknown as { _start: Item | null })._start; item !== null && offset < to; item = item.right) {
     if (item.deleted) {
-      deletedBefore = true;
+      hasDeletionBefore = true;
       continue;
     }
     if (!item.countable) continue;
@@ -135,12 +135,12 @@ const livePieces = (text: Y.Text, from: number, to: number) => {
     if (start < stop) {
       const piece = str.slice(start - offset, stop - offset);
       const last = out.at(-1);
-      if (last && last.client === item.id.client && !deletedBefore) {
+      if (last && last.client === item.id.client && !hasDeletionBefore) {
         last.text += piece;
         last.items.push(item);
-      } else out.push({ offset: start, text: piece, client: item.id.client, afterDeleted: deletedBefore, items: [item] });
+      } else out.push({ offset: start, text: piece, client: item.id.client, afterDeletion: hasDeletionBefore, items: [item] });
     }
-    if (offset + item.length > from) deletedBefore = false;
+    if (offset + item.length > from) hasDeletionBefore = false;
     offset += item.length;
   }
   return out;
@@ -157,7 +157,7 @@ export type Board = {
   /** Whose writes settlements are: read back like anybody else's change. */
   origin: object;
   /** Called after every write, so the file gets stored. */
-  wrote: () => void;
+  onWrite: () => void;
 };
 
 /**
@@ -183,12 +183,12 @@ export const settle = (look: Look, board: Board): boolean => {
       }
       return numbers;
     },
-    shouldDrop: (stray) => strayed(look, stray),
-    extra: () => glued(look, board),
+    shouldDrop: (stray) => shouldDrop(look, stray),
+    extra: () => unglue(look, board),
   });
   if (edits.length === 0) return separate(look, board) || rewriteDamaged(look, board);
   write(board.text, edits, board.origin);
-  board.wrote();
+  board.onWrite();
   return true;
 };
 
@@ -210,7 +210,7 @@ export const settle = (look: Look, board: Board): boolean => {
  * a record is a whole shape: every step of a derivation, and whatever
  * somebody had just typed into one.
  */
-const glued = (look: Look, board: Board): Edit[] => {
+const unglue = (look: Look, board: Board): Edit[] => {
   const edits: Edit[] = [];
   for (const entry of look.shape?.records?.entries ?? []) {
     const raw = look.text.slice(entry.value.offset, end(entry.value));
@@ -222,7 +222,7 @@ const glued = (look: Look, board: Board): Edit[] => {
       for (let n = 1; n < pieces.length; n++) {
         const [left, right] = [pieces.slice(0, n), pieces.slice(n)];
         const text = (part: typeof pieces) => part.map((one) => one.text).join("");
-        if (left.at(-1)!.client === right[0].client || !(right[0].afterDeleted || blind(board.text, left, right))) continue;
+        if (left.at(-1)!.client === right[0].client || !(right[0].afterDeletion || blind(board.text, left, right))) continue;
         if (!GLUED_HALF.test(text(left)) || !GLUED_HALF.test(text(right))) continue;
         const keepLeft = Math.max(...left.map((one) => one.client)) > Math.max(...right.map((one) => one.client));
         const losingSide = keepLeft ? right : left;
@@ -242,7 +242,7 @@ const glued = (look: Look, board: Board): Edit[] => {
  * the same place, and two of them made at once are two commas, which
  * settling takes back to one (a collision, one side kept). What
  * `JsonDocument` does for a keyed list's items. Only where two people's
- * insertions met (`metAtOnce`).
+ * insertions met (`isConcurrentSeam`).
  */
 const separate = (look: Look, board: Board): boolean => {
   if (!look.shape?.exact || look.status !== "board") return false;
@@ -257,13 +257,13 @@ const separate = (look: Look, board: Board): boolean => {
         if (!before.intact || !after.intact) continue;
         const [from, to] = [end(before.property ?? before), (after.property ?? after).offset];
         if (!/^\s*$/.test(raw.slice(from, to))) continue;
-        if (metAtOnce(board, entry.value.offset + from - 1, entry.value.offset + to + 1)) at.push(entry.value.offset + from);
+        if (isConcurrentSeam(board, entry.value.offset + from - 1, entry.value.offset + to + 1)) at.push(entry.value.offset + from);
       }
     }
   }
   if (at.length === 0) return false;
   write(board.text, at.map((offset) => ({ offset, length: 0, content: "," })), board.origin);
-  board.wrote();
+  board.onWrite();
   return true;
 };
 
@@ -273,9 +273,9 @@ const separate = (look: Look, board: Board): boolean => {
  * leaves deleted text at the seam: that record is theirs, broken by hand
  * and held until they fix it, not mended behind their back.
  */
-const metAtOnce = (board: Board, from: number, to: number): boolean => {
+const isConcurrentSeam = (board: Board, from: number, to: number): boolean => {
   const pieces = livePieces(board.text, from, to);
-  if (pieces.length < 2 || pieces.slice(1).some((one) => one.afterDeleted)) return false;
+  if (pieces.length < 2 || pieces.slice(1).some((one) => one.afterDeletion)) return false;
   return pieces[0].client !== pieces.at(-1)!.client;
 };
 
@@ -296,15 +296,15 @@ const metAtOnce = (board: Board, from: number, to: number): boolean => {
  */
 const rewriteDamaged = (look: Look, board: Board): boolean => {
   if (!look.shape?.exact || look.status !== "board") return false;
-  const damaged = (look.shape.records?.entries ?? []).filter((entry) => {
+  const damagedEntries = (look.shape.records?.entries ?? []).filter((entry) => {
     if (!board.current.has(entry.key)) return false;
     // As it was last read or written, it parses: not parsed again.
     const raw = look.text.slice(entry.value.offset, end(entry.value));
     return board.raw.get(entry.key) !== raw && !parsesAs(entry.key, raw);
   });
-  if (damaged.length === 0) return false;
+  if (damagedEntries.length === 0) return false;
   const signs: Span[] = [...conflictsIn(board.text), ...forksIn(board.text), ...straysIn(board.text)];
-  const rewrites = damaged.filter((entry) => signs.some((sign) => overlaps(sign, entry.value)));
+  const rewrites = damagedEntries.filter((entry) => signs.some((sign) => overlaps(sign, entry.value)));
   if (rewrites.length === 0) return false;
   /**
    * INSERTED BEFORE the damaged value, then the value deleted -- not the
@@ -320,7 +320,7 @@ const rewriteDamaged = (look: Look, board: Board): boolean => {
       board.text.delete(entry.value.offset + json.length, entry.value.length);
     }
   }, board.origin);
-  board.wrote();
+  board.onWrite();
   return true;
 };
 
@@ -332,7 +332,7 @@ const matters = (look: Look, conflict: Conflict, all: Conflict[] = []): boolean 
     : undefined;
   if (entry) {
     const slice = look.text.slice(entry.value.offset, end(entry.value));
-    const shifted: Conflict = {
+    const shiftedConflict: Conflict = {
       offset: conflict.offset - entry.value.offset,
       length: conflict.length,
       runs: conflict.runs.map((run) => ({
@@ -342,7 +342,7 @@ const matters = (look: Look, conflict: Conflict, all: Conflict[] = []): boolean 
     };
     const projection = project(slice, "json");
     // Two people typing into one label: a merge, not a collision.
-    if (isTyping(projection, shifted, BOARD)) return false;
+    if (isTyping(projection, shiftedConflict, BOARD)) return false;
     /**
      * Two people adding entries at one place inside a record -- a step
      * each, a point each -- leave whole entries side by side, never wrong
@@ -362,13 +362,13 @@ const matters = (look: Look, conflict: Conflict, all: Conflict[] = []): boolean 
      */
     if (all.some((other) => other !== conflict && within(other, conflict) && other.length < conflict.length && matters(look, other, all)))
       return false;
-    const added = conflict.runs.map((run) => wholeEntries(look.text.slice(run.pieces[0].offset, end(run.pieces.at(-1)!))));
-    if (added.every((keys) => keys !== undefined)) {
+    const addedKeys = conflict.runs.map((run) => wholeEntries(look.text.slice(run.pieces[0].offset, end(run.pieces.at(-1)!))));
+    if (addedKeys.every((keys) => keys !== undefined)) {
       // Unless the same key, both times: two people removing one step at once both mark it `"gone": true`, and one of them goes.
-      const all = added.flatMap((keys) => keys!);
+      const all = addedKeys.flatMap((keys) => keys!);
       return new Set(all).size !== all.length;
     }
-    return worthShowing(projection, shifted) !== undefined;
+    return worthShowing(projection, shiftedConflict) !== undefined;
   }
   /**
    * BETWEEN RECORDS, two concurrent insertions are whole records side by
@@ -398,7 +398,7 @@ const matters = (look: Look, conflict: Conflict, all: Conflict[] = []): boolean 
  * of an edit to a removed record: outside every record there still is, and
  * either breaking the file or looking like a property.
  */
-const strayed = (look: Look, stray: Conflict, all: Conflict[] = [stray]): boolean => {
+const shouldDrop = (look: Look, stray: Conflict, all: Conflict[] = [stray]): boolean => {
   const inRecord = look.shape?.records?.entries.some((entry) => {
     if (!within(stray, entry.property)) return false;
     return parsesAs(entry.key, look.text.slice(entry.value.offset, end(entry.value)));

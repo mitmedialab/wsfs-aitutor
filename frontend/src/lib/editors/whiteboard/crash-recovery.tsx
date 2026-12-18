@@ -260,7 +260,7 @@ type MaybeEditorProps = {
 export function withCrashRecovery<P extends object>(
   Component: React.ComponentType<P>,
 ) {
-  const Wrapped = (props: P & MaybeEditorProps) => {
+  const WrappedComponent = (props: P & MaybeEditorProps) => {
     const editorRef = React.useRef<any>(null);
 
     const childProps = React.useMemo(() => {
@@ -296,9 +296,9 @@ export function withCrashRecovery<P extends object>(
     );
   };
 
-  Wrapped.displayName = `withCrashRecovery(${
+  WrappedComponent.displayName = `withCrashRecovery(${
     Component.displayName ?? Component.name ?? "Component"
   })`;
 
-  return Wrapped;
+  return WrappedComponent;
 }

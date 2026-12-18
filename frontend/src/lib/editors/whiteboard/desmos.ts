@@ -38,16 +38,16 @@ export const setDesmosAvailable = (value: boolean) => (available = value);
 /** See {@link setDesmosAvailable}. */
 export const desmosAvailable = () => available;
 
-let loading: Promise<any> | undefined;
+let pendingLoad: Promise<any> | undefined;
 
-const fetched = (attempt: number) =>
-  new Promise<any>((done, failed) => {
+const fetchScript = (attempt: number) =>
+  new Promise<any>((resolve, reject) => {
     const tag = document.createElement("script");
     tag.src = attempt === 0 ? script : `${script}${script.includes("?") ? "&" : "?"}retry=${attempt}`;
-    tag.onload = () => done(window.Desmos);
+    tag.onload = () => resolve(window.Desmos);
     tag.onerror = () => {
       tag.remove();
-      failed(new Error("Could not load Desmos"));
+      reject(new Error("Could not load Desmos"));
     };
     document.head.appendChild(tag);
   });
@@ -56,13 +56,13 @@ const fetched = (attempt: number) =>
  *  dropped connection should not be a graph that never appears. */
 export function loadDesmos(): Promise<any> {
   if (window.Desmos) return Promise.resolve(window.Desmos);
-  loading ??= fetched(0)
-    .catch(() => new Promise((wait) => setTimeout(wait, 1200)).then(() => fetched(1)))
+  pendingLoad ??= fetchScript(0)
+    .catch(() => new Promise((wait) => setTimeout(wait, 1200)).then(() => fetchScript(1)))
     .catch((reason) => {
-      loading = undefined;
+      pendingLoad = undefined;
       throw reason;
     });
-  return loading;
+  return pendingLoad;
 }
 
 /**
@@ -126,7 +126,7 @@ export const stateFrom = (spec: GraphSpec) =>
 
 /** A state with a change applied: expressions by id replaced or added,
  *  `remove` deleted, the viewport moved. */
-export const edited = (state: any, change: GraphChange) =>
+export const editState = (state: any, change: GraphChange) =>
   withHiddenCalculator((calculator) => {
     if (state && !change.replace) calculator.setState(state);
     else calculator.setBlank();
