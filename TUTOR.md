@@ -49,9 +49,17 @@ with no `TUTOR.md` falls back to its description. Each file is cut at 20,000
 characters (`MOST_INSTRUCTIONS`), and the tutor is told so.
 
 Students may open both folders, so staff should write nothing in them they
-would not have a student read. A guest, come by a guest link, may not, and
-their tutor is taught by neither (nor by the description, which a guest is not
-sent). It teaches by the default.
+would not have a student read.
+
+**It answers the course's own people.** Whoever is enrolled in the course, in
+any role, and platform admins (`answers` in `routes/tutor_settings.py`).
+Somebody a guest link let in from outside the course, a guest or a visitor
+signed in as themselves, has the panel but is told `NOT_A_MEMBER` ("The tutor
+answers the people in this course, so it can't answer you here."), as a canned
+answer, with no model asked: a link handed around spends nothing of the
+course's keys. (Were one answered, the briefing would still teach by the
+default: it reads `TUTOR.md` only as the asker could, and a guest cannot open
+either folder.)
 
 **What it may do is a handful of switches** (`TutorConfig`,
 `backend/database/models/course.py`), set for a course in the admin page's
@@ -233,7 +241,7 @@ files". Gemini offers no `off` because its API has none.
 Tests: `backend/llms/tutor/__tests__/briefing.py` (the one tutor: settings,
 kits by what is open and by the switches, the course's and the activity's
 instructions, staff and guests), `backend/routes/__tests__/tutor_settings.py`
-(the routes: the load, `?model=`, the admin settings),
+(the routes: the load, `?model=`, the admin settings, who is answered),
 `backend/llms/tutor/__tests__/workspace_tools.py` (the reads),
 `folders.py` (the tutor's own folders), `tool_rounds.py` (the loop, against
 every provider's fake, and a browser call the server prepares), `replayed.py`

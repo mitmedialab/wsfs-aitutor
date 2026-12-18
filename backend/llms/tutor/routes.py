@@ -23,7 +23,15 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from database.sqlmodel_utils.associations import now
 from routes.dependencies import authorize_workspace_access
-from routes.tutor_settings import UNAVAILABLE, level_for, require_model, thinking_for, tutor_settings_of
+from routes.tutor_settings import (
+    NOT_A_MEMBER,
+    UNAVAILABLE,
+    answers,
+    level_for,
+    require_model,
+    thinking_for,
+    tutor_settings_of,
+)
 from wsfs.backend import Backend, backend_dependency
 from wsfs.main import sent
 
@@ -124,6 +132,7 @@ async def ask(
             if is_configured
             else request.model
         )
+        member = await answers(session, user, settings)
     levels = thinking_for(settings, model, catalog) if model is not None else ()
     if is_configured and request.thinking is not None and request.thinking not in levels:
         raise HTTPException(
@@ -210,7 +219,11 @@ async def ask(
     refusal = (
         NOT_CONFIGURED
         if not is_configured
-        else None if settings.enabled else UNAVAILABLE
+        else UNAVAILABLE
+        if not settings.enabled
+        else NOT_A_MEMBER
+        if not member
+        else None
     )
     if refusal:
         return Asked(

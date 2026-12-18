@@ -5,6 +5,8 @@
   when asking, and staff may;
 - staff set a course's settings, and an activity's, and a model the server
   does not offer is refused.
+- the tutor answers the course's own people (and platform admins), not a
+  visitor a guest link let in.
 
 A stand-in catalog of models keeps the names the test's own.
 """
@@ -21,8 +23,10 @@ import routes.admin.course_event as admin_course_event
 import routes.tutor_settings as tutor_settings
 from conftest import TestClient, TestSession
 from database.models.course import Course, TutorConfig
+from database.models.course_event import CourseEvent, WorkspaceConfig
 from database.models.file_system import StarterFile, StarterFileMetaData, StarterFilePlacement
 from database.models.workspace import Workspace
+from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
 from llms.tutor import models as tutor_models
 from routes.__tests__.filesystems import a_course, someone, tables, work_of
@@ -199,3 +203,39 @@ async def test_an_activitys_tutor_settings_are_saved_with_its_others_and_checked
         json={"course_event_id": activity, "config": {"tutor": {"model": "nope"}}},
     )
     assert unknown.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, unknown.text
+
+
+async def test_somebody_outside_the_course_is_not_answered_and_its_people_are(
+    test_session: TestSession, test_client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    """A guest link lets a visitor into a student's work, and the course's own
+    people are the only ones the tutor answers: the visitor hears why, and no
+    model is asked (its key here is not a real one)."""
+    from llms.tutor.__tests__.routes import _answering, _tutor_with
+
+    course, event, student, _, staff, _ = await _sitting(test_session)
+    row = await test_session.get(CourseEvent, event.id)
+    assert row is not None
+    row.workspace_config = WorkspaceConfig(guest_links=True)
+    await test_session.commit()
+    work = await work_of(test_session, student, event)
+    visitor, visitors = await someone(test_session)
+    await WorkspaceSubscription(user_id=visitor.id, workspace_id=work.id, by_guest_link=True).create(test_session)
+    admin, _ = await someone(test_session, platform_admin=True)
+    settings = await tutor_settings.tutor_settings_of(test_session, work.id)
+    assert settings is not None
+
+    with _answering(_tutor_with(monkeypatch, CLAUDE_API_KEY="k")):
+        at = f"/wsfs/workspaces/{work.id}"
+        asked = await test_client.post(
+            f"{at}/chat", headers=visitors, json={"message": str(uuid4()), "text": "hello?"}
+        )
+        assert asked.status_code == status.HTTP_200_OK, asked.text
+        heard = await test_client.get(
+            f"{at}/chat/stream", params={"token": asked.json()["token"]}, headers=visitors
+        )
+        assert tutor_settings.NOT_A_MEMBER in heard.text
+
+    assert not await tutor_settings.answers(test_session, visitor.id, settings)
+    for one in (student, staff, admin):
+        assert await tutor_settings.answers(test_session, one.id, settings)

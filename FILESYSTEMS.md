@@ -131,10 +131,10 @@ a guest to keep it so (`backend/routes/__tests__/guest_links.py`). Opening
 the workspace, somebody who came by a guest link is not told the owner's
 email or the activity's description (the tutor's instructions). A guest has
 the tutor panel where the activity has the tutor, with no folders beside
-the workspace, because they may open none. Their tutor is not taught by the
-course's or the activity's `TUTOR.md`, or by the description, for the same
-reason: it teaches by the default (`instructions` in
-`backend/llms/tutor/briefing.py`).
+the workspace, because they may open none, but the tutor answers only the
+course's own people: anybody who came by a link from outside the course is
+told so, and no model is asked (`answers` in
+`backend/routes/tutor_settings.py`).
 
 **Turning it off.** The owner's "Turn off" (`DELETE /workspace/guest-link`)
 deletes every subscription the link made, and ends the session of every

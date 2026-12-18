@@ -299,7 +299,12 @@ file: `/course/TUTOR.md` for the course, then `/activity/TUTOR.md` for an
 activity, which holds where they differ. A course with none gets the default
 (hint first); an activity with none falls back to its description. They are
 read as the asker could read them: students can open both, and a guest
-cannot, so a guest's tutor teaches by the default.
+cannot.
+
+**Who the tutor answers** (`answers`, `routes/tutor_settings.py`). The
+course's own people: enrolled in it in any role, or a platform admin.
+Somebody a guest link let in from outside the course is told so, with no
+model asked.
 
 **Tutor settings** (`TutorConfig`, `routes/tutor_settings.py`). The switches
 for how the tutor behaves, set for a course and for an activity, the
@@ -421,7 +426,8 @@ no session.
   every write still has a real user behind it.
 - It is enrolled nowhere and cannot be enrolled.
 - It reaches only the one workspace: no course, no other workspace, no admin
-  route, and no tutor's folders.
+  route, and no tutor's folders. The tutor does not answer it, nor anybody
+  else from outside the course who came by a link.
 - The app shows it as "Guest", never by the made-up email.
 - Its account and what it wrote are kept, as the session's data.
 

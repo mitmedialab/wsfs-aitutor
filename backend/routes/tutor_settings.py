@@ -21,6 +21,12 @@ every workspace load, so a change holds from the next one.
 
 A workspace that belongs to no activity -- the course's own files -- has only
 the course's settings. One that belongs to no course has the defaults.
+
+THE TUTOR ANSWERS THE COURSE'S OWN PEOPLE (`answers`): anybody enrolled in
+it, in any role, and platform admins. Somebody who came in by a guest link --
+with no account, or with one but enrolled nowhere here -- may work in the
+workspace, but gets `NOT_A_MEMBER` instead of an answer, so a link passed
+around is not a way to spend the course's model budget.
 """
 
 from __future__ import annotations
@@ -48,6 +54,10 @@ own, so a question is checked against the tutor that will answer it."""
 
 UNAVAILABLE = "The tutor is currently unavailable"
 """What a question is answered with when the tutor is off for its activity."""
+
+NOT_A_MEMBER = "The tutor answers the people in this course, so it can't answer you here."
+"""What a question is answered with when the asker is not in the course: a
+guest, come by a guest link. See `answers`."""
 
 DEFAULTS = TutorConfig(changes="offer_or_apply", notes=True, runs_code=True)
 """Every setting as it is when nobody has set it. `model` and `thinking` are
@@ -244,3 +254,15 @@ def require_offered(config: TutorConfig) -> None:
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"no such model: {config.model}. Offered: {', '.join(TUTOR.offered)}",
         )
+
+
+async def answers(session: AsyncSession, user_id: UUID, settings: TutorSettings) -> bool:
+    """Whether the tutor answers this person here: anybody enrolled in the
+    course, in any role, and platform admins. A workspace that belongs to no
+    course has nobody to be a member of, and answers anybody who may open it.
+    See the module's docstring."""
+    if settings.course_id is None:
+        return True
+    if await roles.role_in_course(session, user_id, settings.course_id) is not None:
+        return True
+    return await roles.is_platform_admin(session, user_id)
