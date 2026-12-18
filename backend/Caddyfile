@@ -10,6 +10,15 @@
 	# student runs C++; compressed, it is about a quarter of that.
 	encode zstd gzip
 
+	# HTTPS only, from a browser's first visit on (this name alone, not the
+	# names under it). No frame rules: an LMS shows the app in a frame.
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
 	# Streams (a settings file's standing, the tutor's answer) pass through
 	# as they are written: Caddy flushes `text/event-stream` at once.
 	reverse_proxy app:80
