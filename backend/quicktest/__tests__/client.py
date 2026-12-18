@@ -51,11 +51,11 @@ def test_a_run_dropped_by_a_server_on_its_way_out_goes_to_a_fresh_one(
 ):
     """A server exits when a file it watches changes, and a run that reaches
     it in that moment is accepted and then dropped unanswered."""
-    dying, its_end = socket.socketpair()
+    dying_socket, its_end = socket.socketpair()
     its_end.close()
     fresh, server_end = socket.socketpair()
     server_end.sendall(b'{"event": "exit", "code": 0}\n')
-    servers = iter([dying, fresh])
+    servers = iter([dying_socket, fresh])
     monkeypatch.setattr(client, "ensure_server", lambda: next(servers))
     monkeypatch.setattr(client, "SOCKET", tmp_path / "gone.sock")
 

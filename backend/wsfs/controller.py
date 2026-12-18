@@ -51,7 +51,7 @@ class Notice:
 
     It has NO POSITION, so a stream sends it as it comes and a replay never
     has it: whoever tells one also tells a stream, as it opens, what stands
-    then (`main.follow`'s `standing`)."""
+    then (`main.follow`'s `read_notices`)."""
 
     event: str
     """The event's name, which the client reads it by."""
@@ -131,7 +131,7 @@ class ControllerRegistry:
         self._controllers: dict[UUID, WorkspaceController] = {}
         self._counts: dict[UUID, int] = {}
         self._pending: dict[UUID, asyncio.Task[None]] = {}
-        self._seeding: dict[UUID, asyncio.Lock] = {}
+        self._seeding_locks: dict[UUID, asyncio.Lock] = {}
         self._floors: dict[UUID, int] = {}
         self._lock = asyncio.Lock()
 
@@ -188,12 +188,12 @@ class ControllerRegistry:
             existing = self._controllers.get(workspace_id)
             if existing is not None:
                 return self._claim(workspace_id, existing)
-            seeding = self._seeding.setdefault(workspace_id, asyncio.Lock())
+            seeding_lock = self._seeding_locks.setdefault(workspace_id, asyncio.Lock())
         # Seeding reads the database, and the registry-wide lock is not held
         # across it: one workspace waking up must not stall every other
         # workspace's first request behind its round trip. The per-workspace
         # lock is what keeps two arrivals from seeding one workspace twice.
-        async with seeding:
+        async with seeding_lock:
             async with self._lock:
                 existing = self._controllers.get(workspace_id)
                 if existing is not None:
@@ -277,11 +277,11 @@ class ControllerRegistry:
         `_start_controller`.
         """
         _ = self._counts.pop(workspace_id, None)
-        _ = self._seeding.pop(workspace_id, None)
-        retiring = self._controllers.pop(workspace_id, None)
-        if retiring is not None:
+        _ = self._seeding_locks.pop(workspace_id, None)
+        retired_controller = self._controllers.pop(workspace_id, None)
+        if retired_controller is not None:
             self._floors[workspace_id] = max(
-                retiring.positions.at, self._floors.get(workspace_id, 0)
+                retired_controller.positions.at, self._floors.get(workspace_id, 0)
             )
 
     async def shutdown(self) -> None:

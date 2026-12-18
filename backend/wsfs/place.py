@@ -182,14 +182,14 @@ def held_paths(nodes: list[Node]) -> dict[Segments, Node]:
             below.setdefault(node.parent, []).append(node)
 
     paths: dict[Segments, Node] = {}
-    walking: deque[tuple[Segments, Node]] = deque(
+    queue: deque[tuple[Segments, Node]] = deque(
         ((node.name,), node) for node in below.get(None, [])
     )
-    while walking:
-        at, node = walking.popleft()
+    while queue:
+        at, node = queue.popleft()
         paths[at] = node
         for child in below.get(node.id, []):
-            walking.append((at + (child.name,), child))
+            queue.append((at + (child.name,), child))
     return paths
 
 
@@ -220,10 +220,10 @@ async def _holds(
     same bytes by hash."""
     if isinstance(content, str):
         return await text_of(schema, session, node) == content
-    held = node.content
-    if held is None or held.kind is not Kind.BINARY:
+    held_content = node.content
+    if held_content is None or held_content.kind is not Kind.BINARY:
         return False
-    row = await session.get(BlobContent, held.version)
+    row = await session.get(BlobContent, held_content.version)
     return row is not None and row.hash == content.hash
 
 

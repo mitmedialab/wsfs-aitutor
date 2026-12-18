@@ -72,25 +72,25 @@ async def test_a_student_waits_for_the_release_in_its_own_time_zone(
     )
     assert (in_utc.status_code, in_new_york.status_code) == (200, 200), in_new_york.text
     released_event = await stored(test_session, in_utc.json()["id"])
-    waiting = await stored(test_session, in_new_york.json()["id"])
+    pending_activity = await stored(test_session, in_new_york.json()["id"])
 
     entries = await listed(test_client, student, course)
     assert entries[encode_uuid(released_event.id)].available is True
-    later = entries[encode_uuid(waiting.id)]
+    later = entries[encode_uuid(pending_activity.id)]
     assert later.available is False
     assert (later.time_zone, later.release_local) == ("America/New_York", an_hour_ago)
 
     assert (await _open(test_client, student, released_event)).status_code == status.HTTP_200_OK
-    refusal = await _open(test_client, student, waiting)
+    refusal = await _open(test_client, student, pending_activity)
     assert refusal.status_code == status.HTTP_403_FORBIDDEN
-    shown = an_hour_ago.replace("T", " ")
+    shown_time = an_hour_ago.replace("T", " ")
     assert re.fullmatch(
-        rf"This activity opens at {shown} E[SD]T \(America/New_York\)\.", refusal.json()["detail"]
+        rf"This activity opens at {shown_time} E[SD]T \(America/New_York\)\.", refusal.json()["detail"]
     ), refusal.json()["detail"]
 
     staff_entries = await listed(test_client, staff, course)
-    assert staff_entries[encode_uuid(waiting.id)].available is True
-    assert (await _open(test_client, staff, waiting)).status_code == status.HTTP_200_OK
+    assert staff_entries[encode_uuid(pending_activity.id)].available is True
+    assert (await _open(test_client, staff, pending_activity)).status_code == status.HTTP_200_OK
 
 
 async def test_a_release_is_set_as_a_wall_clock_and_answered_with_its_offset(

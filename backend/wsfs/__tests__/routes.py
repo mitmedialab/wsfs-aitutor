@@ -72,7 +72,7 @@ async def test_a_stranger_is_kept_out(
 def test_importing_the_routers_builds_nothing():
     """In a fresh interpreter, since this one has likely served a request:
     the app and both routers import without building the backend or the tutor."""
-    checked = subprocess.run(
+    import_check = subprocess.run(
         [
             sys.executable,
             "-c",
@@ -85,4 +85,4 @@ def test_importing_the_routers_builds_nothing():
         capture_output=True,
         text=True,
     )
-    assert checked.returncode == 0, checked.stderr
+    assert import_check.returncode == 0, import_check.stderr

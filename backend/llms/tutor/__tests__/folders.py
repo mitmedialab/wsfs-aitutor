@@ -576,8 +576,8 @@ async def test_a_question_carries_the_folders_and_the_tutors_note_lands(
             f"{at}/chat", headers=header, json={"message_id": str(uuid4()), "text": "why does it crash?"}
         )
         assert response.status_code == 200, response.text
-        heard = await test_client.get(f"{at}/chat/stream", params={"token": response.json()["token"]}, headers=header)
-        assert heard.status_code == 200
+        stream_response = await test_client.get(f"{at}/chat/stream", params={"token": response.json()["token"]}, headers=header)
+        assert stream_response.status_code == 200
 
     first = json.dumps(vendor.requests[0])
     assert json.dumps(mounts.FOLDERS_SYSTEM)[1:60] in first

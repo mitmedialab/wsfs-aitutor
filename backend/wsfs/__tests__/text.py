@@ -46,7 +46,7 @@ class _History:
 
     def __init__(self, *texts: str) -> None:
         self.texts: list[str] = []
-        self.stored: list[tuple[Delta, str | None]] = []
+        self.stored_deltas: list[tuple[Delta, str | None]] = []
         for text in texts:
             self.wrote(text)
         self.anchors_read = 0
@@ -54,9 +54,9 @@ class _History:
 
     def wrote(self, text: str) -> None:
         if not self.texts and text:
-            self.stored.append(([], text))
+            self.stored_deltas.append(([], text))
         else:
-            self.stored.append((diff_to_delta(self.at(self.newest), text), None))
+            self.stored_deltas.append((diff_to_delta(self.at(self.newest), text), None))
         self.texts.append(text)
 
     @property
@@ -84,7 +84,7 @@ def _over(history: _History, *, anchored: bool = True) -> Text:
     async def stored(
         _session: Any, _entry_id: UUID, *, after: int, through: int
     ) -> list[tuple[Delta, str | None]]:
-        span = history.stored[after:through]
+        span = history.stored_deltas[after:through]
         history.deltas_read += len(span)
         return span
 

@@ -60,7 +60,7 @@ async def describe_tutor(
     neither the chat nor the tutor's place in the layout (`layout_for`).
     Course staff opening somebody else's work get the whole of it."""
     settings = await tutor_settings(db_session, workspace)
-    chosen = await require_model(db_session, viewer, settings, model)
+    chosen_model = await require_model(db_session, viewer, settings, model)
     answered = await answers(db_session, viewer, settings)
     # A `work` workspace names its activity, not its course.
     course_id = (
@@ -75,8 +75,8 @@ async def describe_tutor(
     )
     return {
         "tutor": answered,
-        "model": chosen,
-        "thinking_levels": list(thinking_for(settings, chosen)),
+        "model": chosen_model,
+        "thinking_levels": list(thinking_for(settings, chosen_model)),
         "tutor_changes": settings.changes,
         "tutor_notes": settings.notes,
         "chat_title": settings.chat_title,
@@ -410,19 +410,19 @@ class DefaultWorkspaceForActivity:
                 """The files the activity's settings name as starter files,
                 as they are in its files now: folders opened out, and a path
                 that names nothing there yet left out."""
-                entries, held = await starter_files.read_activity_files(db_session, activity_id)
-                described = starter_files.find_metadata_files(entries, held)
+                entries, held_nodes = await starter_files.read_activity_files(db_session, activity_id)
+                metadata_files = starter_files.find_metadata_files(entries, held_nodes)
                 schema = get_backend().schema
                 texts: dict[UUID, str | None] = {}
-                for _, node in described.values():
+                for _, node in metadata_files.values():
                     if node.id not in texts:
                         texts[node.id] = await placing.text_of(schema, db_session, node)
                 return [
                     cls(
                         path=placing.join_path(path),
-                        metadata_text=texts[described[path][1].id] if path in described else None,
+                        metadata_text=texts[metadata_files[path][1].id] if path in metadata_files else None,
                     )
-                    for path in sorted(starter_files.select_named_files(entries, held))
+                    for path in sorted(starter_files.select_named_files(entries, held_nodes))
                 ]
 
         workspace_id: str
@@ -646,7 +646,7 @@ async def _work_for(
     if existing is not None:
         await db_session.commit()
         return existing, False
-    made = (
+    inserted_row = (
         await db_session.exec(
             insert(Workspace)
             .values(id=get_id(), kind="work", user_id=user_id, activity_id=activity_id, name="default")
@@ -656,12 +656,12 @@ async def _work_for(
             .returning(col(Workspace.id))
         )
     ).first()
-    if made is None:
+    if inserted_row is None:
         await db_session.commit()
         existing = await filesystems.work_of(db_session, user_id, activity_id)
         assert existing is not None, "no work after another request made it"
         return existing, False
-    workspace_id = made[0]
+    workspace_id = inserted_row[0]
     db_session.add(WorkspaceSubscription(user_id=user_id, workspace_id=workspace_id))
     await db_session.commit()
     return workspace_id, True

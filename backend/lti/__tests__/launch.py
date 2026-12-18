@@ -146,10 +146,10 @@ async def test_keys_are_kept_and_fetched_again_for_a_new_kid_but_not_too_often()
     assert platform.fetches == 1
 
     # The platform rotates its key: the first token signed with it fetches again...
-    rotated = Signer("platform-key-2")
-    platform.published.append(rotated)
+    rotated_signer = Signer("platform-key-2")
+    platform.published_signers.append(rotated_signer)
     platform.clock += 31
-    await _validate(platform, platform.token(NONCE, signer=rotated), keys=keys)
+    await _validate(platform, platform.token(NONCE, signer=rotated_signer), keys=keys)
     assert platform.fetches == 2
 
     # ...but a stream of unknown kids does not become a stream of fetches.
@@ -183,13 +183,13 @@ async def test_a_keyset_that_cannot_be_had_is_refused_and_not_asked_for_again_at
 async def test_launches_waiting_on_one_keyset_share_one_fetch():
     platform = MockPlatform()
     keys = platform.keys()
-    platform.held = asyncio.Event()
-    waiting = [
+    platform.fetch_gate = asyncio.Event()
+    validations = [
         asyncio.ensure_future(_validate(platform, platform.token(NONCE), keys=keys)) for _ in range(5)
     ]
     await asyncio.sleep(0.01)
-    platform.held.set()
-    launches = await asyncio.gather(*waiting)
+    platform.fetch_gate.set()
+    launches = await asyncio.gather(*validations)
     assert len(launches) == 5 and platform.fetches == 1
 
 

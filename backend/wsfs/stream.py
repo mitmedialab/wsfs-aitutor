@@ -111,15 +111,15 @@ class Stream:
     def _born(self, rows: list[TransactionRow], entry: Entry) -> Metadata:
         """A create writes every log at once, which is exactly what makes it
         recognizable: no other transaction touches more than one."""
-        naming = _one(rows, Name)
+        name_row = _one(rows, Name)
         parentage = _one(rows, Parent)
         deletion = _one(rows, Deletion)
         content = _first(rows, ContentRow)
         return Node(
             entry=entry,
-            name=naming.name,
-            name_version=naming.id,
-            name_position=naming.position,
+            name=name_row.name,
+            name_version=name_row.id,
+            name_position=name_row.position,
             parent=parentage.parent_entry_id,
             parent_version=parentage.id,
             deleted=deletion.deleted,
@@ -134,7 +134,7 @@ class Stream:
             ),
             # A birth is ONE transaction, so every row here shares an
             # occurrence and there is nothing to pick between.
-            modified_at=occurrence_of(naming),
+            modified_at=occurrence_of(name_row),
         ).metadata
 
     def _kind(self, content: ContentRow) -> Kind:

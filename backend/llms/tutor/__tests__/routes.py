@@ -177,16 +177,16 @@ async def test_a_question_to_a_tutor_with_no_key_is_told_why(
         at = await subscribed(test_session, test_student, test_workspace)
         # As the panel asks: naming a level, sometimes a model, neither of
         # which a tutor with no key has. Told why, not refused as malformed.
-        for naming in ({}, {"thinking_level": "low"}, {"model": "claude-sonnet-5", "thinking_level": "default"}):
+        for extra_fields in ({}, {"thinking_level": "low"}, {"model": "claude-sonnet-5", "thinking_level": "default"}):
             response = await test_client.post(
                 f"{at}/chat",
                 headers=[test_student_header],
-                json={"message_id": str(uuid4()), "text": "hello?", **naming},
+                json={"message_id": str(uuid4()), "text": "hello?", **extra_fields},
             )
-            assert response.status_code == 200, (naming, response.text)
-            heard = await test_client.get(
+            assert response.status_code == 200, (extra_fields, response.text)
+            stream_response = await test_client.get(
                 f"{at}/chat/stream",
                 params={"token": response.json()["token"]},
                 headers=[test_student_header],
             )
-            assert NOT_CONFIGURED in heard.text, naming
+            assert NOT_CONFIGURED in stream_response.text, extra_fields

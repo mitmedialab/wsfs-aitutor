@@ -55,9 +55,9 @@ def test_the_room_of_an_empty_file_is_not_seeded_again():
     """A file may be empty, so an empty room may be a filled one. Judged by
     its text, it would be seeded on every settle, its text put in again each
     time somebody typed into the file."""
-    emptied = Standing(text="", base="v1")
-    assert plan(emptied, StoredFile(text="", version="v1")) == NothingToDo()
-    assert plan(emptied, StoredFile(text="print(1)\n", version="v2")) == Carry(since="v1", version="v2")
+    empty_room = Standing(text="", base="v1")
+    assert plan(empty_room, StoredFile(text="", version="v1")) == NothingToDo()
+    assert plan(empty_room, StoredFile(text="print(1)\n", version="v2")) == Carry(since="v1", version="v2")
 
 
 def test_a_room_this_host_never_filled_but_that_holds_text_is_not_seeded_on_top():

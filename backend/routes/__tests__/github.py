@@ -27,10 +27,10 @@ TOKEN_URL = "https://github.example/login/oauth/access_token"
 class _GitHub:
     def __init__(self) -> None:
         self.emails: list[dict[str, Any]] = []
-        self.asked: list[str] = []
+        self.asked_urls: list[str] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        self.asked.append(f"{request.url.host}{request.url.path}")
+        self.asked_urls.append(f"{request.url.host}{request.url.path}")
         if str(request.url) == TOKEN_URL:
             return httpx.Response(200, json={"access_token": "opaque"})
         if request.url.host == "api.github.com" and request.url.path == "/user/emails":
@@ -114,4 +114,4 @@ async def test_without_a_client_github_is_neither_offered_nor_answered(
     assert "github" not in [p["path"] for p in providers]
     assert (await test_client.get("/login/github", params={"route": ""})).status_code == 404
     assert (await test_client.get("/login/github/callback")).status_code == 404
-    assert github.asked == []
+    assert github.asked_urls == []

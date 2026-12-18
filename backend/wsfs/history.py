@@ -67,7 +67,7 @@ async def _list_applied_versions(
     the host says how to show them -- the same way a watched file's history
     does (`watch.SavedVersion`). Without `people`, nobody is named.
     """
-    found: list[tuple[type[ContentRow], ContentRow]] = []
+    found_rows: list[tuple[type[ContentRow], ContentRow]] = []
     for log in CONTENT:
         where = [col(log.entry_id) == entry_id]
         if before is not None:
@@ -77,8 +77,8 @@ async def _list_applied_versions(
                 select(log).where(*where).order_by(desc(col(log.timestamp))).limit(limit)
             )
         ).all()
-        found.extend((log, row) for row in rows)
-    shown = {} if people is None else await people.describe_people(session, {row.user_id for _, row in found})
+        found_rows.extend((log, row) for row in rows)
+    names_by_user = {} if people is None else await people.describe_people(session, {row.user_id for _, row in found_rows})
     return [
         Version(
             transaction=row.id,
@@ -86,9 +86,9 @@ async def _list_applied_versions(
             standing=Standing.APPLIED,
             kind=Kind.TEXT if log is TextContent else Kind.BINARY,
             size=_measure(row),
-            saved_by=shown.get(row.user_id),
+            saved_by=names_by_user.get(row.user_id),
         )
-        for log, row in found
+        for log, row in found_rows
     ]
 
 

@@ -82,8 +82,8 @@ def events(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, Any]
         timeout=60,
     )
     line = next(l for l in process.stdout.splitlines() if l.startswith("EVENTS "))
-    reported = json.loads(line.removeprefix("EVENTS "))
-    return {e["nodeid"]: e for e in reported if e["event"] == "test"}
+    reported_events = json.loads(line.removeprefix("EVENTS "))
+    return {e["nodeid"]: e for e in reported_events if e["event"] == "test"}
 
 
 def test_a_passing_test_is_reported_with_what_it_printed(events):

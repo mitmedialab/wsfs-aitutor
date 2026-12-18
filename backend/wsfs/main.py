@@ -589,14 +589,14 @@ async def is_blob_referenced(
     -- is what scopes a read to a workspace. `hash` is indexed, and the join
     to entries is what makes the answer this workspace's rather than anyone's.
     """
-    referencing = (
+    referencing_query = (
         select(BlobContent)
         .join(Entry, col(Entry.id) == col(BlobContent.entry_id))
         .where(
             col(Entry.workspace_id) == workspace_id, col(BlobContent.hash) == digest
         )
     )
-    if (await session.exec(referencing)).first() is not None:
+    if (await session.exec(referencing_query)).first() is not None:
         return True
 
     # A write that was REFUSED names these bytes too, and they are the only
@@ -647,16 +647,16 @@ async def follow(
     after: int,
     queue: asyncio.Queue[StreamItem],
     may_stay: Callable[[], Awaitable[bool]],
-    standing: Callable[[], Awaitable[Sequence[Notice]]] | None = None,
+    read_notices: Callable[[], Awaitable[Sequence[Notice]]] | None = None,
 ) -> AsyncIterator[str]:
-    """Replay what the token's position missed, then what `standing` says
+    """Replay what the token's position missed, then what `read_notices` says
     stands now (where each watched file does), then follow live, for as
     long as `may_stay` says the person may still be in the workspace.
 
     Subscribing happens before the replay reads, so an event committed in
     between lands in both -- and the position cursor drops the duplicate.
     A notice has no position and is sent as it comes. One told between the
-    subscribing and `standing`'s read is sent after it, saying the same or
+    subscribing and `read_notices`'s read is sent after it, saying the same or
     newer; the client keeps the state checked last.
 
     ASKED ONCE A HEARTBEAT. The token was checked when the stream connected,
@@ -670,7 +670,7 @@ async def follow(
     for emission in replay:
         cursor = emission.position
         yield format_event(emission.event.payload())
-    for notice in [] if standing is None else await standing():
+    for notice in [] if read_notices is None else await read_notices():
         yield format_notice(notice)
     loop = asyncio.get_running_loop()
     checked_at = loop.time()

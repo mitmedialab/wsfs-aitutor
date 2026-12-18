@@ -999,11 +999,11 @@ class Generations:
         self,
         tutor: ITutor,
         now: Any,
-        elapsed: Callable[[], float] = time.monotonic,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._tutor = tutor
         self._now = now
-        self._elapsed = elapsed
+        self._clock = clock
         """A MONOTONIC CLOCK, and separate from `now` on purpose. `now` says
         when a thing happened and has to be a wall clock to be comparable with
         every other timestamp here; a DURATION measured on a wall clock is
@@ -1012,7 +1012,7 @@ class Generations:
         as an argument for the same reason `now` is: so a test can say how long
         something took instead of waiting for it to take that long."""
         self._live: dict[str, Generation] = {}
-        self._running: set[asyncio.Task[None]] = set()
+        self._running_tasks: set[asyncio.Task[None]] = set()
 
     @property
     def model(self) -> str:
@@ -1099,11 +1099,11 @@ class Generations:
         preparers: Mapping[str, Preparer],
     ) -> None:
         tutor = cast(Any, self._tutor)
-        offered = {tool.name for tool in tools}
+        offered_names = {tool.name for tool in tools}
         model_name = model or tutor.model
         level = thinking_level or tutor.find_default_level(model)
         failure: str | None = None
-        start_time = self._elapsed()
+        start_time = self._clock()
         first: float | None = None
         usage: Usage | None = None
         parts: list[dict[str, Any]] = []
@@ -1120,7 +1120,7 @@ class Generations:
                         usage = piece if usage is None else _add_usage(usage, piece)
                     elif isinstance(piece, str):
                         if first is None and piece:
-                            first = self._elapsed()
+                            first = self._clock()
                         text += piece
                         await generation.add(piece)
                     elif isinstance(piece, dict):
@@ -1143,7 +1143,7 @@ class Generations:
                     # tool it was not given -- one the course's settings left
                     # out, say -- and that call must not reach the browser,
                     # which would carry it out.
-                    is_offered = call.name in offered
+                    is_offered = call.name in offered_names
                     on_server = is_offered and call.name in server
                     browser_input, result_without_browser, finish = call.input, None, None
                     if not is_offered:
@@ -1217,7 +1217,7 @@ class Generations:
         finally:
             for pending in generation.pending_calls.values():
                 pending.cancel()
-            end_time = self._elapsed()
+            end_time = self._clock()
             await generation.end(failure, self._now())
             try:
                 await record(
@@ -1249,8 +1249,8 @@ class Generations:
         generation = Generation()
         self._live[token] = generation
         task = asyncio.create_task(work(generation))
-        self._running.add(task)
-        task.add_done_callback(self._running.discard)
+        self._running_tasks.add(task)
+        task.add_done_callback(self._running_tasks.discard)
         return token
 
     async def _say(self, generation: Generation, text: str, record: Any) -> None:
@@ -1306,7 +1306,7 @@ class Generations:
         See `test_a_failed_answer_is_recorded_with_the_model_and_level_it_was_asked_for`.
         """
         failure: str | None = None
-        start_time = self._elapsed()
+        start_time = self._clock()
         first: float | None = None
         usage: Usage | None = None
         try:
@@ -1317,7 +1317,7 @@ class Generations:
                 if first is None and delta:
                     # The first delta that says anything: providers open with
                     # empty frames. See `test_time_to_first_character_is_counted_from_the_first_that_says_something`.
-                    first = self._elapsed()
+                    first = self._clock()
                 await generation.add(delta)
         except asyncio.CancelledError:
             failure = "the answer was interrupted"
@@ -1325,7 +1325,7 @@ class Generations:
         except Exception as reason:  # noqa: BLE001 -- reported, not swallowed
             failure = str(reason) or reason.__class__.__name__
         finally:
-            end_time = self._elapsed()
+            end_time = self._clock()
             await generation.end(failure, self._now())
             try:
                 await record(

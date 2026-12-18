@@ -37,13 +37,13 @@ class _SlowRoom:
     def __init__(self, delay: float = 0.02) -> None:
         self.doc: Doc[Any] = Doc()
         self.doc[CONTENT] = Text()
-        self.created = 0
-        self.sent = 0
+        self.create_count = 0
+        self.send_count = 0
         self.delay = delay
 
     async def create(self, room: str) -> None:
         await asyncio.sleep(self.delay)
-        self.created += 1
+        self.create_count += 1
 
     async def document(self, room: str) -> bytes:
         await asyncio.sleep(self.delay)
@@ -51,7 +51,7 @@ class _SlowRoom:
 
     async def send(self, room: str, update: bytes) -> None:
         await asyncio.sleep(self.delay)
-        self.sent += 1
+        self.send_count += 1
         self.doc.apply_update(update)
 
     def text(self) -> str:
@@ -95,7 +95,7 @@ async def test_an_open_during_the_background_fill_waits_and_finds_it_done() -> N
     assert await keeper.ensure("e") == "v1"  # what `POST /rooms/{entry}` does
     assert await background == "v1"
     assert room.text() == TEXT
-    assert (room.created, room.sent) == (1, 1)
+    assert (room.create_count, room.send_count) == (1, 1)
 
 
 async def test_an_open_before_the_background_fill_fills_it_and_the_fill_does_nothing() -> None:
@@ -103,7 +103,7 @@ async def test_an_open_before_the_background_fill_fills_it_and_the_fill_does_not
     assert await keeper.ensure("e") == "v1"
     assert await keeper.ensure("e") == "v1"  # the background fill, arriving late
     assert room.text() == TEXT
-    assert (room.created, room.sent) == (1, 1)
+    assert (room.create_count, room.send_count) == (1, 1)
 
 
 async def test_many_opens_racing_the_fill_still_seed_exactly_once() -> None:
@@ -112,7 +112,7 @@ async def test_many_opens_racing_the_fill_still_seed_exactly_once() -> None:
     answers = await asyncio.gather(*(keeper.ensure("e") for _ in range(12)))
     assert set(answers) == {"v1"}
     assert room.text() == TEXT  # not TEXT twice, which is what a lost race looks like
-    assert (room.created, room.sent) == (1, 1)
+    assert (room.create_count, room.send_count) == (1, 1)
 
 
 # -- which files are warmed ahead -------------------------------------------------------
@@ -177,16 +177,16 @@ async def test_requests_are_unchanged_by_keeping_the_client() -> None:
     assert await lb.document("missing") == b""
     await lb.send("r1", b"\x00\x01")
 
-    create, read, missing, send = recorder.requests
-    assert str(create.url) == "https://api.liveblocks.io/v2/rooms?idempotent=true"
-    assert create.method == "POST"
-    assert json.loads(create.content) == {"id": "r1", "defaultAccesses": ["room:write"]}
-    assert str(read.url) == "https://api.liveblocks.io/v2/rooms/r1/ydoc-binary"
-    assert str(missing.url) == "https://api.liveblocks.io/v2/rooms/missing/ydoc-binary"
-    assert send.method == "PUT"
-    assert str(send.url) == "https://api.liveblocks.io/v2/rooms/r1/ydoc"
-    assert send.content == b"\x00\x01"
-    assert send.headers["content-type"] == "application/octet-stream"
+    create_request, read_request, missing_request, send_request = recorder.requests
+    assert str(create_request.url) == "https://api.liveblocks.io/v2/rooms?idempotent=true"
+    assert create_request.method == "POST"
+    assert json.loads(create_request.content) == {"id": "r1", "defaultAccesses": ["room:write"]}
+    assert str(read_request.url) == "https://api.liveblocks.io/v2/rooms/r1/ydoc-binary"
+    assert str(missing_request.url) == "https://api.liveblocks.io/v2/rooms/missing/ydoc-binary"
+    assert send_request.method == "PUT"
+    assert str(send_request.url) == "https://api.liveblocks.io/v2/rooms/r1/ydoc"
+    assert send_request.content == b"\x00\x01"
+    assert send_request.headers["content-type"] == "application/octet-stream"
     assert all(r.headers["authorization"] == "Bearer sk_test" for r in recorder.requests)
     await lb.aclose()
 

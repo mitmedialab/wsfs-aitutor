@@ -151,13 +151,13 @@ def reachable(nodes: list[Node]) -> list[Node]:
             continue
         # Climb to the first rung with a known answer, remembering the way up.
         path_up: list[Node] = []
-        walking: set[UUID] = set()
+        climbed_ids: set[UUID] = set()
         at, keep = node, False
         while True:
-            if at.id in walking:  # a cycle reaches no root
+            if at.id in climbed_ids:  # a cycle reaches no root
                 break
             path_up.append(at)
-            walking.add(at.id)
+            climbed_ids.add(at.id)
             if at.parent is None:
                 keep = True
                 break

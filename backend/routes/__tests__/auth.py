@@ -118,7 +118,7 @@ async def test_a_refresh_cookie_that_has_aged_out_is_refused(
 ):
     await create_tables_for_models(test_session, User)
 
-    expired = create_token(
+    expired_token = create_token(
         {
             user_id_in_token_key: str(test_student.id),
             "version": test_student.refresh_token_version,
@@ -128,7 +128,7 @@ async def test_a_refresh_cookie_that_has_aged_out_is_refused(
 
     with caplog.at_level(logging.WARNING, logger="routes.auth"):
         response = await test_client.get(
-            access_token_endpoint, headers=carrying(expired)
+            access_token_endpoint, headers=carrying(expired_token)
         )
 
     assert response.status_code == status.HTTP_401_UNAUTHORIZED
@@ -160,14 +160,14 @@ async def test_each_kind_of_bad_access_token_says_which_it_was(
     """
     await create_tables_for_models(test_session, User)
 
-    expired = create_token(
+    expired_token = create_token(
         {user_id_in_token_key: str(test_student.id)}, timedelta(minutes=-1)
     )
 
     cases = [
         ({}, "no bearer token"),
         ({"Authorization": "Bearer undefined"}, "access token rejected"),
-        (bearing(expired), "access token expired"),
+        (bearing(expired_token), "access token expired"),
         (
             bearing(create_token({}, timedelta(minutes=5))),
             "token carries no subject",

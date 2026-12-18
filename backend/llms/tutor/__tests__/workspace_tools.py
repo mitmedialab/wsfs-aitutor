@@ -479,9 +479,9 @@ async def test_a_plain_question_is_offered_the_workspace_tools_and_reads_the_sna
                 json={"message_id": str(uuid4()), "text": "Why does my program crash?", "workspace_snapshot_id": str(snapshot)},
             )
         ).json()["token"]
-        heard = await test_client.get(f"{me.at}/chat/stream", params={"token": token}, headers=[test_student_header])
+        stream_response = await test_client.get(f"{me.at}/chat/stream", params={"token": token}, headers=[test_student_header])
 
-    assert "It divides by zero" in heard.text
+    assert "It divides by zero" in stream_response.text
     tools, first = tutor.rounds[0]
     # The one tutor's kits, by the defaults: the workspace's, its own Python,
     # and the folders' (`briefing.py`).
@@ -556,5 +556,5 @@ async def test_every_file_on_screen_is_recorded_with_the_question_boards_and_doc
 
     [turn] = (await test_client.get(f"{me.at}/chat", headers=[test_student_header])).json()["turns"]
     assert turn["message_id"] == str(message_id) and turn["workspace_snapshot_id"] == str(snapshot)
-    recorded = {file["entry"]: [run["transaction"] for run in file["executions"]] for file in turn["files_on_screen"]}
-    assert recorded == {str(main): [str(run)], str(sketch): [str(run)], str(deck): []}
+    recorded_runs = {file["entry"]: [run["transaction"] for run in file["executions"]] for file in turn["files_on_screen"]}
+    assert recorded_runs == {str(main): [str(run)], str(sketch): [str(run)], str(deck): []}

@@ -86,11 +86,11 @@ async def source_event(session: TestSession, course: Course, author: uuid.UUID |
     await ActivityRoleAccessBlock(activity_id=event.id, role="student").create(
         session
     )
-    supporting = await CourseActivity(
+    supporting_activity = await CourseActivity(
         name=unique_name("Week 2"), course_id=course.id
     ).create(session)
     await ActivityAssociation(
-        activity_id=event.id, supporting_activity_id=supporting.id
+        activity_id=event.id, supporting_activity_id=supporting_activity.id
     ).create(session)
     return event
 
@@ -110,11 +110,11 @@ async def files_of(session: TestSession, activity_id: str) -> dict[str, str | No
     assert workspace is not None
     backend = get_backend()
     files: dict[str, str | None] = {}
-    async with backend.database.session() as reading:
-        nodes = await backend.schema.tree.nodes(reading, workspace)
+    async with backend.database.session() as read_session:
+        nodes = await backend.schema.tree.nodes(read_session, workspace)
         for path, node in placing.held_paths(nodes).items():
             files[placing.join_path(path)] = (
-                None if node.is_folder else await placing.text_of(backend.schema, reading, node)
+                None if node.is_folder else await placing.text_of(backend.schema, read_session, node)
             )
     return files
 
@@ -163,16 +163,16 @@ async def test_clone_copies_settings_and_starter_files(
     assert copy.workspace_config.model_copy(update={"starter_files": []}) == WorkspaceConfig(tutor_enabled=False)
     assert copy.released_at == datetime(2027, 1, 11, 9, tzinfo=timezone.utc)
 
-    expected = {
+    expected_files = {
         "main.py": 'print("hello")\n',
         "notes": None,
         "notes/readme.md": "# Week 3\n",
         "INSTRUCTIONS.md": "# Say hello\n",
     }
-    copied = await files_of(test_session, data.id)
-    assert starter_files(copied) == expected
-    assert starter_files(await files_of(test_session, source_id)) == expected
-    settings = json.loads(copied["settings.json"] or "")
+    copied_files = await files_of(test_session, data.id)
+    assert starter_files(copied_files) == expected_files
+    assert starter_files(await files_of(test_session, source_id)) == expected_files
+    settings = json.loads(copied_files["settings.json"] or "")
     assert (settings["name"], settings["slug"], settings["release"]) == (name, data.slug, "2027-01-11T09:00")
     assert settings["tutor"]["answers"] is False
 
@@ -280,18 +280,18 @@ async def test_a_copy_that_loses_its_name_a_moment_before_is_refused_as_its_look
     nothing made -- not a 500."""
     await tables(test_session)
     source = await source_event(test_session, test_course)
-    taken = source.name
+    taken_name = source.name
 
     async def a_moment_too_soon(*_):
         return None
 
     monkeypatch.setattr(admin_activity, "namesake", a_moment_too_soon)
-    refused = await clone(
+    refusal = await clone(
         test_client,
         test_admin_header,
-        CloneActivity.Request(activity_id=encode_uuid(source.id), name=taken),
+        CloneActivity.Request(activity_id=encode_uuid(source.id), name=taken_name),
     )
-    assert (refused.status_code, refused.json()["detail"]) == (409, admin_activity.NAME_TAKEN)
+    assert (refusal.status_code, refusal.json()["detail"]) == (409, admin_activity.NAME_TAKEN)
     count = (
         await test_session.exec(
             select(CourseActivity).where(CourseActivity.course_id == test_course.id)

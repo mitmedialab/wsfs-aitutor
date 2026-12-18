@@ -72,8 +72,8 @@ def test_two_documents_side_by_side_are_each_read_by_file_path():
     )
     assert "Only in the reading." in contents.read_document({"file_path": "notes.reading"})["text"]
     assert "What makes ATP?" in contents.read_document({"file_path": "week-1/cells.cards"})["text"]
-    refused = contents.read_document({})
-    assert refused["ok"] is False and refused["text"] == (
+    refusal = contents.read_document({})
+    assert refusal["ok"] is False and refusal["text"] == (
         "More than one document is on their screen: week-1/cells.cards, week-1/notes.reading."
         " Name the one you mean with file_path."
     )

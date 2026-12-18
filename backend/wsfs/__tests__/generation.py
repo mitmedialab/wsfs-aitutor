@@ -39,8 +39,8 @@ async def test_only_a_room_holding_typing_no_stored_version_has_is_listed() -> N
         await service.send(entry, build_seed_update(FIRST))
     # Tabs typed and crashed before they saved.
     for entry in ("typed", "both"):
-        typing = service.rooms[entry].get(CONTENT, type=Text)
-        typing += "print(2)\n"
+        typed_text = service.rooms[entry].get(CONTENT, type=Text)
+        typed_text += "print(2)\n"
     files = _Files(
         {
             "same": FIRST,

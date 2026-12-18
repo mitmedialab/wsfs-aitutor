@@ -473,8 +473,8 @@ async def set_workspace_config(
 
     await settings_files.edit("activity", activity_id, user_id, change)
     db_session.expire_all()
-    stored = await CourseActivity.Get_Config(db_session, activity_id)
-    return WorkspaceConfig(**stored.model_dump()) if stored is not None else WorkspaceConfig()
+    stored_config = await CourseActivity.Get_Config(db_session, activity_id)
+    return WorkspaceConfig(**stored_config.model_dump()) if stored_config is not None else WorkspaceConfig()
 
 
 class PreviewInstructions:
@@ -528,12 +528,12 @@ async def preview_instructions(
         await roles.require_course(db, user_id, course_id)
         probe = Workspace(kind="course", name="", course_id=course_id)
     paths = list((await tutor_settings(db, probe)).instructions)
-    taught = await read_instruction_files(get_backend(), paths, course_id, activity_id, user_id)
-    told = {part.path for part in taught}
+    instruction_files = await read_instruction_files(get_backend(), paths, course_id, activity_id, user_id)
+    included_paths = {part.path for part in instruction_files}
     return PreviewInstructions.Response(
-        parts=[PreviewInstructions.Response.InstructionFile(path=part.path, text=part.text) for part in taught],
-        characters=sum(len(part.text) for part in taught),
-        skipped_paths=[path for path in paths if path not in told],
+        parts=[PreviewInstructions.Response.InstructionFile(path=part.path, text=part.text) for part in instruction_files],
+        characters=sum(len(part.text) for part in instruction_files),
+        skipped_paths=[path for path in paths if path not in included_paths],
     )
 
 

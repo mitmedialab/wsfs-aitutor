@@ -111,17 +111,17 @@ async def test_each_course_is_listed_apart_with_the_askers_role_in_it(
     """Somebody can be a student in one course and staff of another, and the
     workspace page lists both for them, and a course with no activities yet."""
     await tables(test_session)
-    learning, (opens_later,) = await course_with_events(test_session, 3)
-    teaching, (not_yet,) = await course_with_events(test_session, 3)
+    learning_course, (opens_later,) = await course_with_events(test_session, 3)
+    teaching_course, (not_yet,) = await course_with_events(test_session, 3)
     empty_course = await Course(name=f"Course {uuid4().hex}", description="").create(test_session)
     await ActivitySlug(activity_id=opens_later.id, slug=f"later-{uuid4().hex[:8]}").create(test_session)
-    _, header = await someone(test_session, (learning, "student"), (teaching, "instructor"), (empty_course, "student"))
+    _, header = await someone(test_session, (learning_course, "student"), (teaching_course, "instructor"), (empty_course, "student"))
 
     response = await test_client.get("/activity/all", headers=header)
     courses = {course.id: course for course in GetAllActivities.Response(**response.json()).courses}
 
-    assert set(courses) == {encode_uuid(c.id) for c in (learning, teaching, empty_course)}
-    as_student, as_staff, empty = (courses[encode_uuid(c.id)] for c in (learning, teaching, empty_course))
+    assert set(courses) == {encode_uuid(c.id) for c in (learning_course, teaching_course, empty_course)}
+    as_student, as_staff, empty = (courses[encode_uuid(c.id)] for c in (learning_course, teaching_course, empty_course))
     assert (as_student.role, as_student.administers) == ("student", False)
     assert (as_staff.role, as_staff.administers) == ("instructor", True)
     assert [(a.available, a.slug) for a in as_student.activities] == [(False, (await slug_of(test_session, opens_later)))]
@@ -296,7 +296,7 @@ async def test_who_may_join_a_shared_workspace(
         )
         return response.status_code
 
-    ok, refused = status.HTTP_200_OK, status.HTTP_400_BAD_REQUEST
+    ok, refusal_status = status.HTTP_200_OK, status.HTTP_400_BAD_REQUEST
     not_in_course = status.HTTP_403_FORBIDDEN
 
     # a student's shared workspace in an activity that isn't peer-to-peer
@@ -311,12 +311,12 @@ async def test_who_may_join_a_shared_workspace(
             students_solo, (course, "student"), (elsewhere, "instructor")
         ),
     } == {
-        "student": refused,
+        "student": refusal_status,
         "assistant": ok,
         "instructor": ok,
         "platform admin": ok,
         "instructor elsewhere": not_in_course,
-        "instructor elsewhere, student here": refused,
+        "instructor elsewhere, student here": refusal_status,
     }
 
     # in a peer-to-peer activity, students may join one another -- if they
@@ -347,7 +347,7 @@ async def test_who_may_join_a_shared_workspace(
 
     # somebody who staffs another course is a student here, as an owner too
     elsewheres_solo = await workspace_of(solo, (course, "student"), (elsewhere, "instructor"))
-    assert await join(elsewheres_solo, (course, "student")) == refused
+    assert await join(elsewheres_solo, (course, "student")) == refusal_status
 
     # nobody joins a workspace that isn't shared
     private = await workspace_of(pairs, (course, "student"), shared=False)
@@ -355,7 +355,7 @@ async def test_who_may_join_a_shared_workspace(
         await join(private, (course, "student")),
         await join(private, (course, "instructor")),
         await join(private, platform_admin=True),
-    } == {refused}
+    } == {refusal_status}
 
 
 async def test_an_enrollment_carries_a_course_role(

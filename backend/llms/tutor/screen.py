@@ -201,7 +201,7 @@ def resolve_file_path(
     THE BROWSER RESOLVES THE SAME WAY, with the same words
     (`resolveFilePath` in `frontend/src/lib/tutor/screen-files.ts`): a read
     here and a change there, named alike, reach the same file."""
-    listed = ", ".join(paths)
+    path_list = ", ".join(paths)
     if not paths:
         return None, f"No {noun} is on their screen."
     name = str(file_path or "").strip()
@@ -213,7 +213,7 @@ def resolve_file_path(
             return paths[0], ""
         if focused_path in paths:
             return focused_path, ""
-        return None, f"More than one {noun} is on their screen: {listed}. Name the one you mean with file_path."
+        return None, f"More than one {noun} is on their screen: {path_list}. Name the one you mean with file_path."
     if name in paths:
         return name, ""
     ending = [path for path in paths if path.endswith("/" + name)]
@@ -221,7 +221,7 @@ def resolve_file_path(
         return ending[0], ""
     if ending:
         return None, f"More than one {noun} on their screen is called {name}: {', '.join(ending)}. Give its whole path as file_path."
-    return None, f"{name} is not a {noun} on their screen. On their screen: {listed}."
+    return None, f"{name} is not a {noun} on their screen. On their screen: {path_list}."
 
 
 @dataclass(frozen=True)
@@ -332,16 +332,16 @@ def select_up_front(contents: ScreenContents) -> UpFrontSelection:
 
     Only what the question carried decides it, so a model that guesses
     what an answer will need can take its place."""
-    left = MOST_UP_FRONT
+    characters_left = MOST_UP_FRONT
     whole: list[str] = []
     pictures: list[str] = []
     for file in contents.in_focus_order():
         items = _items(file) if is_board(file) else None
         if items is None or items:
             size = len(contents.text_of(file))
-            if size <= left:
+            if size <= characters_left:
                 whole.append(file.path)
-                left -= size
+                characters_left -= size
         if (
             items
             and file.editor.picture_sha256 is not None
@@ -432,12 +432,12 @@ async def describe_screen(
         else:
             line = await _describe_text_file(view, file, by_entry.get(file.entry), starter_metadata or {})
         screen_lines.append((file.path, line + _describe_runs(file, runs)))
-    focused = (query.focused_path or "").strip()
-    screen_lines.sort(key=lambda one: one[0] != focused)
+    focused_path = (query.focused_path or "").strip()
+    screen_lines.sort(key=lambda one: one[0] != focused_path)
     if screen_lines:
         lines.append("On their screen (read_file reads these as they had them; read_run_output, what their runs printed):")
         lines.extend(
-            line.replace(f"- {path}", f"- {path} (focused)", 1) if path == focused else line for path, line in screen_lines
+            line.replace(f"- {path}", f"- {path} (focused)", 1) if path == focused_path else line for path, line in screen_lines
         )
     else:
         lines.append("Nothing of theirs is open on their screen.")
@@ -445,7 +445,7 @@ async def describe_screen(
     behind = [path for path in dict.fromkeys(query.background_tab_paths) if path not in on_screen]
     if behind:
         lines.append(
-            "Open in tabs behind those: " + ", ".join(f"{path} (focused)" if path == focused else path for path in behind)
+            "Open in tabs behind those: " + ", ".join(f"{path} (focused)" if path == focused_path else path for path in behind)
         )
     return "\n".join(lines)
 
@@ -477,21 +477,21 @@ async def _list_files(view: workspace_kit.TutorView, student: Any) -> list[str]:
 async def _describe_text_file(
     view: workspace_kit.TutorView,
     file: ScreenFile,
-    stored: Any,
+    stored_file: Any,
     starter_metadata: Mapping[str, str],
 ) -> str:
     """A file in the text editor, in a line: its size and what its editor
-    shows of it. `stored` is the file as the snapshot has it."""
+    shows of it. `stored_file` is the file as the snapshot has it."""
     region = (file.editor.visible_region or "").strip()
     view_note = f" -- {region}" if region else ""
     metadata = starter_metadata.get(file.path)
     if metadata is not None:
         view_note = f" (its metadata, shown above it: {metadata}){view_note}"
-    content = stored.content if stored is not None else None
+    content = stored_file.content if stored_file is not None else None
     if content is None:
         return f"- {file.path}{view_note}"
     if content.kind == "text":
-        body = await view.text(stored)
+        body = await view.text(stored_file)
         count = len(body.splitlines()) if body is not None else 0
         return f"- {file.path}, {_count(count, 'line')}{view_note}"
     if content.mime in tutoring.IMAGE_MIMES:

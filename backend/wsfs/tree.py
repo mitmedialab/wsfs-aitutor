@@ -295,7 +295,7 @@ class Tree:
         *,
         parent: UUID | None,
         name: str,
-        excluding: UUID | None,
+        excluded_id: UUID | None,
     ) -> bool:
         """Uniqueness among LIVE siblings, case-sensitively.
 
@@ -308,10 +308,10 @@ class Tree:
         controller -- one writer at a time, per workspace.
         """
         namespace, siblings = self._live_children(workspace_id, parent)
-        conflicting = siblings.where(
-            col(namespace.name.name) == name, self._other_than(excluding)
+        conflicts = siblings.where(
+            col(namespace.name.name) == name, self._other_than(excluded_id)
         )
-        return (await session.exec(conflicting)).first() is not None
+        return (await session.exec(conflicts)).first() is not None
 
     async def at_root(
         self, session: AsyncSession, workspace_id: UUID, name: str
@@ -332,7 +332,7 @@ class Tree:
         parent: UUID | None,
         name: str,
         before: int,
-        excluding: UUID,
+        excluded_id: UUID,
     ) -> bool:
         """Whether a live sibling took this name earlier than `before`.
 
@@ -344,7 +344,7 @@ class Tree:
         earlier = siblings.where(
             col(namespace.name.name) == name,
             col(namespace.name.position) < before,
-            col(Entry.id) != excluding,
+            col(Entry.id) != excluded_id,
         )
         return (await session.exec(earlier)).first() is not None
 

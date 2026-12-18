@@ -197,14 +197,14 @@ class Submission:
             parent=node.parent,
             name=node.name,
             before=node.name_position,
-            excluding=node.id,
+            excluded_id=node.id,
         )
 
     async def is_name_taken(
-        self, *, parent: UUID | None, name: str, excluding: UUID | None
+        self, *, parent: UUID | None, name: str, excluded_id: UUID | None
     ) -> bool:
         return await self.schema.tree.is_name_taken(
-            self.session, self.workspace, parent=parent, name=name, excluding=excluding
+            self.session, self.workspace, parent=parent, name=name, excluded_id=excluded_id
         )
 
     async def children(self, parent: UUID | None) -> int:
@@ -243,7 +243,7 @@ async def _was_issued(
 async def _cas(
     submission: Submission,
     node: Node,
-    presented: UUID | None,
+    presented_version: UUID | None,
     *,
     current: UUID | None,
     among: tuple[type[TransactionRow], ...],
@@ -255,9 +255,9 @@ async def _cas(
     and a client's answer to those differs entirely: rebase and retry, or
     discard local state and re-Initialize.
     """
-    if presented == current:
+    if presented_version == current:
         return None
-    if not await _was_issued(submission, node, presented, among):
+    if not await _was_issued(submission, node, presented_version, among):
         return Refusal.UNKNOWN_VERSION
     return stale
 
@@ -380,8 +380,8 @@ async def _refuses_create(submission: Submission, request: Create) -> str | None
     if await _bytes_are_missing(submission, request.content):
         return Refusal.BYTES_NEVER_STORED
     where = await _destination(submission, request.parent)
-    if (unwelcoming := _find_folder_refusal(where, AS_PARENT)) is not None:
-        return unwelcoming
+    if (folder_refusal := _find_folder_refusal(where, AS_PARENT)) is not None:
+        return folder_refusal
     return await _overfull(submission, where)
 
 
@@ -405,8 +405,8 @@ async def _refuses_delete(submission: Submission, request: Delete) -> str | None
         return Refusal.ENTRY_UNKNOWN
     if node.deleted:
         return None  # already what was asked for; nothing to refuse
-    if (pinned := _find_pinned_refusal(submission, node)) is not None:
-        return pinned
+    if (pinned_refusal := _find_pinned_refusal(submission, node)) is not None:
+        return pinned_refusal
     if (unissued_reason := await _any_unissued(submission, node, request.seen_versions)) is not None:
         return unissued_reason
     if _still_as_seen(node, request.seen_versions):
@@ -465,8 +465,8 @@ async def _refuses_rename(submission: Submission, request: Rename) -> str | None
         return Refusal.ENTRY_UNKNOWN
     if node.deleted:
         return Refusal.ENTRY_DELETED
-    if (pinned := _find_pinned_refusal(submission, node)) is not None:
-        return pinned
+    if (pinned_refusal := _find_pinned_refusal(submission, node)) is not None:
+        return pinned_refusal
     if (unnameable := refuses_name(request.name)) is not None:
         return unnameable
     if (
@@ -481,7 +481,7 @@ async def _refuses_rename(submission: Submission, request: Rename) -> str | None
     ) is not None:
         return conflict
     if await submission.is_name_taken(
-        parent=node.parent, name=request.name, excluding=node.id
+        parent=node.parent, name=request.name, excluded_id=node.id
     ):
         return Refusal.NAME_TAKEN
     return None
@@ -493,8 +493,8 @@ async def _refuses_reparent(submission: Submission, request: Reparent) -> str | 
         return Refusal.ENTRY_UNKNOWN
     if node.deleted:
         return Refusal.ENTRY_DELETED
-    if (pinned := _find_pinned_refusal(submission, node)) is not None:
-        return pinned
+    if (pinned_refusal := _find_pinned_refusal(submission, node)) is not None:
+        return pinned_refusal
     if (
         conflict := await _cas(
             submission,
@@ -510,11 +510,11 @@ async def _refuses_reparent(submission: Submission, request: Reparent) -> str | 
 
 
 async def _would_detach_the_subtree(
-    submission: Submission, moving: Node, destination: UUID | None
+    submission: Submission, moving_node: Node, destination: UUID | None
 ) -> bool:
     """Moving a folder inside itself severs it from the root, unreachably."""
     return destination is not None and await submission.descends_from(
-        destination, moving.id
+        destination, moving_node.id
     )
 
 
@@ -526,8 +526,8 @@ async def _refuses_move(submission: Submission, request: Move) -> str | None:
         return Refusal.ENTRY_UNKNOWN
     if node.deleted:
         return Refusal.ENTRY_DELETED
-    if (pinned := _find_pinned_refusal(submission, node)) is not None:
-        return pinned
+    if (pinned_refusal := _find_pinned_refusal(submission, node)) is not None:
+        return pinned_refusal
     if (unnameable := refuses_name(request.name)) is not None:
         return unnameable
     if (stale := await _cas(
@@ -552,13 +552,13 @@ async def _refuses_destination(
     ask it: does it exist, would it swallow itself, is there room, is the name
     free."""
     where = await _destination(submission, parent)
-    if (unwelcoming := _find_folder_refusal(where, AS_DESTINATION)) is not None:
-        return unwelcoming
+    if (folder_refusal := _find_folder_refusal(where, AS_DESTINATION)) is not None:
+        return folder_refusal
     if await _would_detach_the_subtree(submission, node, parent):
         return Refusal.DESTINATION_INSIDE_ENTRY
     if (full := await _overfull(submission, where)) is not None:
         return full
-    if await submission.is_name_taken(parent=parent, name=name, excluding=node.id):
+    if await submission.is_name_taken(parent=parent, name=name, excluded_id=node.id):
         return Refusal.NAME_TAKEN
     return None
 
@@ -707,7 +707,7 @@ async def _available_name(submission: Submission, node: Node) -> str:
     counting on towards `MOST_SIBLINGS`."""
     for candidate in _candidates(node.name):
         if not await submission.is_name_taken(
-            parent=node.parent, name=candidate, excluding=node.id
+            parent=node.parent, name=candidate, excluded_id=node.id
         ):
             return candidate
     return _number_name(node.name, node.id.hex)
@@ -941,10 +941,10 @@ def _writes(request: SubmittedRequest) -> tuple[type[TransactionRow], ...]:
     what lets dedup tell a replay from an id reused for something else.
     """
     if isinstance(request, Create):
-        placing = (Name, Parent, Deletion)
+        placement_tables = (Name, Parent, Deletion)
         if request.content is None:
-            return placing  # a folder is born with no content
-        return (*placing, _content_log(request.content))
+            return placement_tables  # a folder is born with no content
+        return (*placement_tables, _content_log(request.content))
     if isinstance(request, Write):
         return (_content_log(request.content),)
     return {

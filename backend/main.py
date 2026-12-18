@@ -73,9 +73,9 @@ async def lifespan(app: FastAPI):
     # app acts on that committed while nothing was watching (wsfs/watch.py).
     # In the background: a check of a file that hasn't moved on is two
     # reads, but there is one per course and activity.
-    reconciling = asyncio.create_task(_at_start())
+    reconciliation = asyncio.create_task(_at_start())
     yield
-    _ = reconciling.cancel()
+    _ = reconciliation.cancel()
 
 
 async def _at_start() -> None:

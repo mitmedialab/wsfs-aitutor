@@ -171,9 +171,9 @@ class Admission(BaseHTTPMiddleware):
         self._on_a_model = re.compile("|".join(waits_on_a_model) or r"(?!)")
         self._slots = asyncio.Semaphore(self.limit)
         self._model_slots = asyncio.Semaphore(self.model_limit)
-        self.admitted = 0
-        self.shed = 0
-        self.waited = 0
+        self.admitted_count = 0
+        self.shed_count = 0
+        self.wait_count = 0
         """Counted rather than logged per request: a gate that is doing its job
         under load would otherwise write a line per refusal, at exactly the
         moment the process has nothing to spare."""
@@ -196,7 +196,7 @@ class Admission(BaseHTTPMiddleware):
             else (self._slots, self.limit)
         )
         if not await self._wait_for_slot(slots):
-            self.shed += 1
+            self.shed_count += 1
             logger.warning(
                 "503 %s %s: %d %s already in flight",
                 request.method,
@@ -210,7 +210,7 @@ class Admission(BaseHTTPMiddleware):
                 headers={"Retry-After": self._retry_after},
             )
 
-        self.admitted += 1
+        self.admitted_count += 1
         try:
             return await call_next(request)
         finally:
@@ -225,7 +225,7 @@ class Admission(BaseHTTPMiddleware):
         older runtime this would slowly starve the gate to zero.
         """
         if slots.locked():
-            self.waited += 1
+            self.wait_count += 1
         try:
             await asyncio.wait_for(slots.acquire(), self._wait)
         except (TimeoutError, asyncio.TimeoutError):

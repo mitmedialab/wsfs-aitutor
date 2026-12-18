@@ -96,11 +96,11 @@ async def test_a_student_may_not_name_another_model_and_staff_may(
     course, event, student, students, staff, instructors = await _sitting(test_session)
     activity = encode_uuid(event.id)
 
-    refused = await test_client.get(
+    refusal = await test_client.get(
         "/workspace/default", headers=students, params={"slug_or_activity_id": activity, "model": "deep"}
     )
-    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.text
-    assert "answers with plain" in refused.text
+    assert refusal.status_code == status.HTTP_403_FORBIDDEN, refusal.text
+    assert "answers with plain" in refusal.text
     # Refused before anything was made.
     assert (await test_session.exec(Workspace.__table__.select().where(Workspace.user_id == student.id))).all() == []  # type: ignore[attr-defined]
 
@@ -109,11 +109,11 @@ async def test_a_student_may_not_name_another_model_and_staff_may(
     )
     assert unknown.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, unknown.text
 
-    tried = await test_client.get(
+    staff_response = await test_client.get(
         "/workspace/default", headers=instructors, params={"slug_or_activity_id": activity, "model": "deep"}
     )
-    assert tried.status_code == status.HTTP_200_OK, tried.text
-    assert (tried.json()["model"], tried.json()["thinking_levels"]) == ("deep", ["low", "high"])
+    assert staff_response.status_code == status.HTTP_200_OK, staff_response.text
+    assert (staff_response.json()["model"], staff_response.json()["thinking_levels"]) == ("deep", ["low", "high"])
 
 
 async def test_asking_with_another_model_is_refused_for_a_student_before_anything_is_written(
@@ -177,13 +177,13 @@ async def test_an_activitys_tutor_settings_are_saved_with_its_others_and_checked
     _, event, _, _, _, instructors = await _sitting(test_session)
     activity = encode_uuid(event.id)
 
-    saved = await test_client.post(
+    save_response = await test_client.post(
         "/admin/workspace/config",
         headers=instructors,
         json={"activity_id": activity, "config": {"tutor": {"changes": "offer", "runs_code": False}}},
     )
-    assert saved.status_code == status.HTTP_200_OK, saved.text
-    assert saved.json()["tutor"]["changes"] == "offer" and saved.json()["tutor"]["runs_code"] is False
+    assert save_response.status_code == status.HTTP_200_OK, save_response.text
+    assert save_response.json()["tutor"]["changes"] == "offer" and save_response.json()["tutor"]["runs_code"] is False
 
     unknown = await test_client.post(
         "/admin/workspace/config",
@@ -215,14 +215,14 @@ async def test_somebody_outside_the_course_is_not_answered_and_its_people_are(
 
     with _answer_with(_tutor_with(monkeypatch, CLAUDE_API_KEY="k")):
         at = f"/wsfs/workspaces/{work.id}"
-        asked = await test_client.post(
+        ask_response = await test_client.post(
             f"{at}/chat", headers=visitors, json={"message_id": str(uuid4()), "text": "hello?"}
         )
-        assert asked.status_code == status.HTTP_200_OK, asked.text
-        heard = await test_client.get(
-            f"{at}/chat/stream", params={"token": asked.json()["token"]}, headers=visitors
+        assert ask_response.status_code == status.HTTP_200_OK, ask_response.text
+        stream_response = await test_client.get(
+            f"{at}/chat/stream", params={"token": ask_response.json()["token"]}, headers=visitors
         )
-        assert tutor_settings.NOT_A_MEMBER in heard.text
+        assert tutor_settings.NOT_A_MEMBER in stream_response.text
 
     assert not await tutor_settings.answers(test_session, visitor.id, settings)
     for one in (student, staff, admin):

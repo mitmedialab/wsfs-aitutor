@@ -127,12 +127,12 @@ def _read_wanted_body(request: SubmittedRequest) -> tuple[Body | None, UUID | No
     return None, None
 
 
-async def _accepted_position(submission: Any, presented: UUID | None) -> int | None:
+async def _accepted_position(submission: Any, presented_version: UUID | None) -> int | None:
     """Where in the entry's history the token this request claimed sits."""
-    if presented is None:
+    if presented_version is None:
         return None
     for log in CONTENT:
-        row = await submission.session.get(log, presented)
+        row = await submission.session.get(log, presented_version)
         if row is not None:
             return row.position
     return None
@@ -177,21 +177,21 @@ async def text_of(session: AsyncSession, text: Text, row: RefusedText) -> str:
     """
     chain: list[RefusedText] = []
     chain_ids: set[UUID] = set()
-    walking: RefusedText | None = row
+    link: RefusedText | None = row
 
-    while walking is not None:
-        if walking.id in chain_ids:
-            raise ValueError(f"refused write {walking.id} is its own basis")
-        chain_ids.add(walking.id)
-        chain.append(walking)
+    while link is not None:
+        if link.id in chain_ids:
+            raise ValueError(f"refused write {link.id} is its own basis")
+        chain_ids.add(link.id)
+        chain.append(link)
 
-        cache_hit = await _read_cache(session, walking)
+        cache_hit = await _read_cache(session, link)
         if cache_hit is not None:
             return apply_deltas(cache_hit, [refusal.delta for refusal in reversed(chain[:-1])])
-        walking = (
+        link = (
             None
-            if walking.basis is None
-            else await session.get(RefusedText, walking.basis)
+            if link.basis is None
+            else await session.get(RefusedText, link.basis)
         )
 
     anchor = chain[-1]
@@ -203,9 +203,9 @@ async def text_of(session: AsyncSession, text: Text, row: RefusedText) -> str:
     return apply_deltas(base, [refusal.delta for refusal in reversed(chain)])
 
 
-async def _position_of(session: AsyncSession, presented: UUID) -> int | None:
+async def _position_of(session: AsyncSession, presented_version: UUID) -> int | None:
     for log in CONTENT:
-        row = await session.get(log, presented)
+        row = await session.get(log, presented_version)
         if row is not None:
             return row.position
     return None
@@ -256,21 +256,21 @@ async def _record_content(
     """Adds the text row itself, rather than handing it back, because the
     cache has to be anchored at a row that exists. A blob has no cache and no
     delta, so it goes back the ordinary way."""
-    body, presented = _read_wanted_body(request)
+    body, presented_version = _read_wanted_body(request)
     if body is None:
         return None
     common = _common(submission, request, reason)
 
     if isinstance(body, BinaryBody):
         return RefusedBlob(
-            **common, presented_version=presented, hash=body.hash, size=body.size, mime=body.mime
+            **common, presented_version=presented_version, hash=body.hash, size=body.size, mime=body.mime
         )
 
     assert isinstance(body, TextBody)
-    base, basis = await _base_for(submission, request, presented)
+    base, basis = await _base_for(submission, request, presented_version)
     row = RefusedText(
         **common,
-        presented_version=presented,
+        presented_version=presented_version,
         basis=basis,
         size=len(body.content.encode()),
         mime="text/plain",
@@ -282,7 +282,7 @@ async def _record_content(
 
 
 async def _base_for(
-    submission: Any, request: SubmittedRequest, presented: UUID | None
+    submission: Any, request: SubmittedRequest, presented_version: UUID | None
 ) -> tuple[str, UUID | None]:
     """The text this delta is taken against, and the refusal it came from.
 
@@ -308,7 +308,7 @@ async def _base_for(
             previous_refusal.id,
         )
 
-    position = await _accepted_position(submission, presented)
+    position = await _accepted_position(submission, presented_version)
     if position is None:
         return "", None
     return await submission.text.at(submission.session, request.id, position), None
@@ -323,22 +323,22 @@ def _property_row(
         rename = _read_wanted_name(request)
         if rename is None:
             return None
-        name, presented = rename
-        return RefusedName(**common, presented_version=presented, name=_storable(name))
+        name, presented_version = rename
+        return RefusedName(**common, presented_version=presented_version, name=_storable(name))
 
     if kind is RefusedParent:
         holder = _read_wanted_parent(request)
         if holder is None:
             return None
-        parent, presented = holder
-        return RefusedParent(**common, presented_version=presented, parent_entry_id=parent)
+        parent, presented_version = holder
+        return RefusedParent(**common, presented_version=presented_version, parent_entry_id=parent)
 
     if kind is RefusedDeletion:
         deletion = _read_wanted_deletion(request)
         if deletion is None:
             return None
-        is_deleted, presented = deletion
-        return RefusedDeletion(**common, presented_version=presented, deleted=is_deleted)
+        is_deleted, presented_version = deletion
+        return RefusedDeletion(**common, presented_version=presented_version, deleted=is_deleted)
 
     return None
 
@@ -408,7 +408,7 @@ async def list_stranded(session: AsyncSession, workspace_id: UUID) -> list[Any]:
     """
     from .contract import StrandedDraft
 
-    waiting: list[Any] = []
+    drafts: list[Any] = []
     for table in REFUSED_CONTENT:
         rows = (
             await session.exec(
@@ -421,7 +421,7 @@ async def list_stranded(session: AsyncSession, workspace_id: UUID) -> list[Any]:
                 .order_by(desc(col(table.timestamp)))
             )
         ).all()
-        waiting.extend(
+        drafts.extend(
             StrandedDraft(
                 transaction=row.transaction,
                 entry=row.entry_id,
@@ -430,4 +430,4 @@ async def list_stranded(session: AsyncSession, workspace_id: UUID) -> list[Any]:
             )
             for row in rows
         )
-    return waiting
+    return drafts

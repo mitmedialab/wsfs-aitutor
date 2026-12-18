@@ -115,11 +115,11 @@ async def _slug(session: TestSession, activity_id: UUID) -> str | None:
 
 async def test_a_new_activity_has_its_settings_in_its_files(test_client: TestClient, test_session: TestSession):
     course, _, _, header = await _course(test_session)
-    made = await _made(test_client, header, course, "Loops")
+    created_activity = await _made(test_client, header, course, "Loops")
 
-    workspace = await _files_of(test_session, decode_uuid(made["id"]))
+    workspace = await _files_of(test_session, decode_uuid(created_activity["id"]))
     settings = await _settings(workspace)
-    assert settings["name"] == "Loops" and settings["slug"] == made["slug"]
+    assert settings["name"] == "Loops" and settings["slug"] == created_activity["slug"]
     assert (settings["release"], settings["time_zone"]) == ("2027-01-05T09:00", "America/New_York")
     assert settings["layout"] == "full" and settings["starter_files"] == []
     state = await _state(workspace)
@@ -201,18 +201,18 @@ async def test_a_name_taken_between_the_check_and_the_write_is_the_same_problem(
     await _changed(workspace, staff, name="Recursion", peer_to_peer=True)
 
     state = await _state(workspace)
-    taken = settings_files.UNIQUENESS_PROBLEMS[ONE_NAME_PER_COURSE]
+    uniqueness_problem = settings_files.UNIQUENESS_PROBLEMS[ONE_NAME_PER_COURSE]
     assert state.in_effect == in_effect
     assert [(problem.where, problem.what, problem.blocks) for problem in state.problems] == [
         ("/name", "Another activity in this course has this name.", True)
-    ] == [(taken.where, taken.what, taken.blocks)]
+    ] == [(uniqueness_problem.where, uniqueness_problem.what, uniqueness_problem.blocks)]
     row = await _row(test_session, activity_id)
     assert (row.name, row.peer_to_peer) == ("Loops", False)
 
-    with pytest.raises(HTTPException) as refused:
+    with pytest.raises(HTTPException) as refusal:
         await settings_files.edit("activity", activity_id, staff, lambda data: data.update(name="Recursion"))
-    assert refused.value.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
-    assert [problem["where"] for problem in refused.value.detail] == ["/name"]
+    assert refusal.value.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert [problem["where"] for problem in refusal.value.detail] == ["/name"]
 
 
 async def test_what_the_file_cant_be_is_said_at_its_place(test_client: TestClient, test_session: TestSession):
@@ -296,32 +296,32 @@ async def test_the_settings_file_cant_be_deleted_or_renamed(test_client: TestCli
     activity_id = decode_uuid((await _made(test_client, header, course, "Loops"))["id"])
     workspace = await _files_of(test_session, activity_id)
 
-    refused = await wsfs.remove(workspace=workspace, path=settings_files.SETTINGS, user=staff)
-    assert refused is not None and "can't be deleted" in refused
+    refusal = await wsfs.remove(workspace=workspace, path=settings_files.SETTINGS, user=staff)
+    assert refusal is not None and "can't be deleted" in refusal
     assert await _text(workspace) is not None
 
 
 async def test_the_admin_routes_write_the_file(test_client: TestClient, test_session: TestSession):
     course, _, _, header = await _course(test_session)
-    made = await _made(test_client, header, course, "Loops")
-    workspace = await _files_of(test_session, decode_uuid(made["id"]))
+    created_activity = await _made(test_client, header, course, "Loops")
+    workspace = await _files_of(test_session, decode_uuid(created_activity["id"]))
 
-    saved = await test_client.post(
+    save_response = await test_client.post(
         "/admin/workspace/config",
-        json={"activity_id": made["id"], "config": {"guest_links": True, "tutor": {"changes": "offer"}}},
+        json={"activity_id": created_activity["id"], "config": {"guest_links": True, "tutor": {"changes": "offer"}}},
         headers=header,
     )
-    assert saved.status_code == status.HTTP_200_OK, saved.text
+    assert save_response.status_code == status.HTTP_200_OK, save_response.text
     settings = await _settings(workspace)
     assert (settings["guest_links"], settings["tutor"]["changes"]) == (True, "offer")
 
-    refused = await test_client.post(
+    refusal = await test_client.post(
         "/admin/workspace/config",
-        json={"activity_id": made["id"], "config": {"layout": "file_and_chat"}},
+        json={"activity_id": created_activity["id"], "config": {"layout": "file_and_chat"}},
         headers=header,
     )
-    assert refused.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, refused.text
-    assert [problem["where"] for problem in refused.json()["detail"]] == ["/layout_file"]
+    assert refusal.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, refusal.text
+    assert [problem["where"] for problem in refusal.json()["detail"]] == ["/layout_file"]
     assert (await _settings(workspace))["layout"] == "full", "refused, and not written"
 
 
@@ -355,8 +355,8 @@ async def test_a_courses_settings_are_its_file_too(test_client: TestClient, test
 async def test_the_preview_says_what_the_tutor_is_told(test_client: TestClient, test_session: TestSession):
     course, _, staff, header = await _course(test_session)
     course_id = course.id
-    made = await _made(test_client, header, course, "Loops")
-    activity = await _files_of(test_session, decode_uuid(made["id"]))
+    created_activity = await _made(test_client, header, course, "Loops")
+    activity = await _files_of(test_session, decode_uuid(created_activity["id"]))
     course_files = await filesystems.ensure_workspace(test_session, "course", course_id=course_id)
     await _write(course_files, staff, {"TUTOR.md": "Answer in haiku.\n"})
     await _write(activity, staff, {"DETAILS.md": "This week: loops.\n"})
@@ -366,16 +366,16 @@ async def test_the_preview_says_what_the_tutor_is_told(test_client: TestClient, 
         assert answer.status_code == status.HTTP_200_OK, answer.text
         return answer.json()
 
-    in_effect = await preview(activity_id=made["id"])
+    in_effect = await preview(activity_id=created_activity["id"])
     assert [part["path"] for part in in_effect["parts"]] == ["/course/TUTOR.md"]
     assert in_effect["skipped_paths"] == ["/activity/TUTOR.md"]
 
     await _changed(activity, staff, tutor={"instructions": ["/activity/DETAILS.md", "/course/NOPE.md"]})
-    listed = await preview(activity_id=made["id"])
-    assert [part["path"] for part in listed["parts"]] == [None, "/activity/DETAILS.md"]
-    assert "This week: loops." in listed["parts"][1]["text"]
-    assert listed["characters"] == sum(len(part["text"]) for part in listed["parts"])
-    assert listed["skipped_paths"] == ["/course/NOPE.md"]
+    preview_result = await preview(activity_id=created_activity["id"])
+    assert [part["path"] for part in preview_result["parts"]] == [None, "/activity/DETAILS.md"]
+    assert "This week: loops." in preview_result["parts"][1]["text"]
+    assert preview_result["characters"] == sum(len(part["text"]) for part in preview_result["parts"])
+    assert preview_result["skipped_paths"] == ["/course/NOPE.md"]
 
     course_settings = await settings_files.ensure("course", course_id, staff)
     await _changed(course_settings, staff, tutor={"instructions": ["/course/TUTOR.md", "/activity/DETAILS.md"]})

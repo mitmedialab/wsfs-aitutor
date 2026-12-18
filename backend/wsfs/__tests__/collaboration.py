@@ -77,12 +77,12 @@ async def test_a_restart_never_looks_like_no_change(test_session: TestSession, t
     await before.create(room)
     for n in range(3):
         await before.send(room, _typed(f"before {n}\n")[1])
-    heard = before.version(room)
+    heard_version = before.version(room)
 
     after = Local(test_db)  # the next process
     for n in range(3):
         await after.send(room, _typed(f"after {n}\n")[1])
-    assert await after.watch({room: heard}, 0) == {room: after.version(room)}
+    assert await after.watch({room: heard_version}, 0) == {room: after.version(room)}
     assert await after.watch({room: after.version(room)}, 0) == {}
 
 
@@ -193,12 +193,12 @@ async def test_y_sweet_is_asked_as_its_api_says():
     await sweet.send("r1", b"\x01\x02")
     assert (await sweet.token("r1"))["docId"] == "r1"
 
-    create, read, send, auth = requests
-    assert (create.method, str(create.url)) == ("POST", "http://localhost:8080/doc/new")
-    assert json.loads(create.content) == {"docId": "r1"}
-    assert (read.method, read.url.path) == ("GET", "/doc/r1/as-update")
-    assert (send.method, send.url.path, send.content) == ("POST", "/doc/r1/update", b"\x01\x02")
-    assert json.loads(auth.content) == {"authorization": "full"}
+    create_request, read_request, send_request, auth_request = requests
+    assert (create_request.method, str(create_request.url)) == ("POST", "http://localhost:8080/doc/new")
+    assert json.loads(create_request.content) == {"docId": "r1"}
+    assert (read_request.method, read_request.url.path) == ("GET", "/doc/r1/as-update")
+    assert (send_request.method, send_request.url.path, send_request.content) == ("POST", "/doc/r1/update", b"\x01\x02")
+    assert json.loads(auth_request.content) == {"authorization": "full"}
     assert all(r.headers["authorization"] == "Bearer k3y" for r in requests)
     await sweet.aclose()
 

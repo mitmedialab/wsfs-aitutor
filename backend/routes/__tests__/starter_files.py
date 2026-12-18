@@ -401,14 +401,14 @@ async def test_the_open_carries_the_text_shown_above_each_starter_file(
         ),
     )
 
-    opened = await _open(test_client, student, event)
-    assert sorted(opened["starter_files"], key=lambda f: f["path"]) == [
+    opened_workspace = await _open(test_client, student, event)
+    assert sorted(opened_workspace["starter_files"], key=lambda f: f["path"]) == [
         {"path": "data/README.md", "metadata_text": None},
         {"path": "data/a.csv", "metadata_text": "# The data\n"},
         {"path": "main.py", "metadata_text": "# Count to ten\n"},
         {"path": "notes.md", "metadata_text": None},
     ]
-    assert "INSTRUCTIONS.md" not in await _files(UUID(opened["raw_workspace_id"])), "given to nobody"
+    assert "INSTRUCTIONS.md" not in await _files(UUID(opened_workspace["raw_workspace_id"])), "given to nobody"
 
     await place(workspace=activity, files={"INSTRUCTIONS.md": "# Count to twenty\n"}, user=staff.id, warm=False)
     again = await _open(test_client, student, event)

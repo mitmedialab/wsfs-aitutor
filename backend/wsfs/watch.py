@@ -293,15 +293,15 @@ class Watcher:
         row = await self._row(session, workspace_id, watch.name)
         schema = watch.schema_now()
         versions = [] if row is None else [v for v in (row.checked_version, row.in_effect) if v is not None]
-        saved = await self._find_saved_versions(session, versions)
+        saved_versions = await self._find_saved_versions(session, versions)
         return WatchedState(
             name=watch.name,
             title=watch.title,
             current=_version(node),
             checked_at=None if row is None else row.checked_at,
-            checked_version=None if row is None or row.checked_version is None else saved[row.checked_version],
+            checked_version=None if row is None or row.checked_version is None else saved_versions[row.checked_version],
             problems=[] if row is None else [Problem(**p) for p in row.problems],
-            in_effect=None if row is None or row.in_effect is None else saved[row.in_effect],
+            in_effect=None if row is None or row.in_effect is None else saved_versions[row.in_effect],
             in_effect_since=None if row is None else row.in_effect_since,
             schema_hash=schema_hash(schema),
             schema=schema if with_schema else None,
@@ -319,12 +319,12 @@ class Watcher:
                 )
             )
         ).all()
-        shown = {} if self.people is None else await self.people.describe_people(session, {user for _, _, user in rows})
-        found = {
-            version: SavedVersion(version=version, saved_at=at, saved_by=shown.get(user)) for version, at, user in rows
+        names_by_user = {} if self.people is None else await self.people.describe_people(session, {user for _, _, user in rows})
+        found_versions = {
+            version: SavedVersion(version=version, saved_at=at, saved_by=names_by_user.get(user)) for version, at, user in rows
         }
         return {
-            version: found.get(version, SavedVersion(version=version, saved_at=None, saved_by=None))
+            version: found_versions.get(version, SavedVersion(version=version, saved_at=None, saved_by=None))
             for version in versions
         }
 
@@ -335,8 +335,8 @@ class Watcher:
         so this only notes it: the check runs after, in a task of its own."""
         if not self.watches or not events:
             return
-        known = self._kind_of.get(workspace_id, _UNKNOWN)
-        if known is not _UNKNOWN and not self.of(known):  # type: ignore[arg-type]
+        known_kind = self._kind_of.get(workspace_id, _UNKNOWN)
+        if known_kind is not _UNKNOWN and not self.of(known_kind):  # type: ignore[arg-type]
             return
         self._dirty.add(workspace_id)
         loop = asyncio.get_running_loop()
@@ -372,10 +372,10 @@ class Watcher:
             for workspace_id, task in list(self._running_tasks.items()):
                 if task.get_loop() is not loop and task.get_loop().is_closed():
                     del self._running_tasks[workspace_id]
-            waiting = [task for task in self._running_tasks.values() if task.get_loop() is loop and not task.done()]
-            if not waiting:
+            pending_tasks = [task for task in self._running_tasks.values() if task.get_loop() is loop and not task.done()]
+            if not pending_tasks:
                 return
-            await asyncio.gather(*waiting, return_exceptions=True)
+            await asyncio.gather(*pending_tasks, return_exceptions=True)
 
     async def reconcile(self) -> None:
         """Check every workspace of each watched kind. At start."""
@@ -424,8 +424,8 @@ class Watcher:
                 problems = await watch.apply(session, workspace_id, text)
                 if any(problem.blocks for problem in problems):
                     raise _BlockingProblems(problems)
-        except _BlockingProblems as refused:
-            problems = refused.problems
+        except _BlockingProblems as blocking_problems:
+            problems = blocking_problems.problems
         except IntegrityError:
             # Two versions racing for something only one may have (a slug,
             # say): the check before the write passed for both.

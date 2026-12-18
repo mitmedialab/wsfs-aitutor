@@ -85,8 +85,8 @@ async def test_a_reset_forgets_every_room_and_starts_a_new_generation(
     test_session.add(wsfs.Room(entry_id=UUID(room), base=None))
     test_session.add(wsfs.LocalRoom(room=room, document=b""))
     await test_session.commit()
-    asking = [test_student_header]
-    before = (await test_client.get("/collaboration/token", headers=asking)).json()["generation"]
+    student_headers = [test_student_header]
+    before = (await test_client.get("/collaboration/token", headers=student_headers)).json()["generation"]
     # Every room, this test's and any others a test before it settled in
     # the database they all share.
     rooms = len((await test_session.exec(select(wsfs.Room))).all())
@@ -98,10 +98,10 @@ async def test_a_reset_forgets_every_room_and_starts_a_new_generation(
     assert (room_count, local) == (rooms, locals_)
     assert (await test_session.exec(select(wsfs.Room))).all() == []
     assert (await test_session.exec(select(wsfs.LocalRoom))).all() == []
-    after = (await test_client.get("/collaboration/token", headers=asking)).json()["generation"]
+    after = (await test_client.get("/collaboration/token", headers=student_headers)).json()["generation"]
     assert after == fresh != before
     # A room's own answer is unchanged by it.
-    assert (await test_client.get(f"/collaboration/token?room={room}", headers=asking)).json() == {
+    assert (await test_client.get(f"/collaboration/token?room={room}", headers=student_headers)).json() == {
         "provider": "none",
         "token": None,
         "client_token": None,
@@ -146,18 +146,18 @@ async def test_only_somebody_in_the_workspace_may_have_its_rooms(
     test_workspace: TestWorkspace,
 ):
     room = await _entry_of(test_session, test_workspace)
-    asking = [test_student_header]
+    student_headers = [test_student_header]
 
     # The workspace's owner, not (yet) subscribed: no.
     for url in (f"/collaboration/token?room={room}", f"/collaboration/rooms/{room}"):
-        assert (await test_client.get(url, headers=asking)).status_code == 403, url
+        assert (await test_client.get(url, headers=student_headers)).status_code == 403, url
     send_response = await test_client.post(
-        "/collaboration/rooms", json={"room": room, "update": _b64(b"\x00\x00")}, headers=asking
+        "/collaboration/rooms", json={"room": room, "update": _b64(b"\x00\x00")}, headers=student_headers
     )
     assert send_response.status_code == 403
 
     await _member(test_session, test_student, test_workspace)
-    assert (await test_client.get(f"/collaboration/token?room={room}", headers=asking)).json() == {
+    assert (await test_client.get(f"/collaboration/token?room={room}", headers=student_headers)).json() == {
         "provider": "none",
         "token": None,
         "client_token": None,
@@ -167,7 +167,7 @@ async def test_only_somebody_in_the_workspace_may_have_its_rooms(
     # Not an entry at all, and an entry nobody made.
     for other in ("not-a-room", str(uuid4())):
         assert (
-            await test_client.get(f"/collaboration/token?room={other}", headers=asking)
+            await test_client.get(f"/collaboration/token?room={other}", headers=student_headers)
         ).status_code == 403
     assert (await test_client.get(f"/collaboration/token?room={room}")).status_code in (401, 403)
 
@@ -181,19 +181,19 @@ async def test_what_one_tab_sends_another_reads(
 ):
     room = await _entry_of(test_session, test_workspace)
     await _member(test_session, test_student, test_workspace)
-    asking = [test_student_header]
+    student_headers = [test_student_header]
 
     one = Doc()
     one["content"] = Text()
     one["content"] += "print('hello')\n"
     send_response = await test_client.post(
-        "/collaboration/rooms", json={"room": room, "update": _b64(one.get_update())}, headers=asking
+        "/collaboration/rooms", json={"room": room, "update": _b64(one.get_update())}, headers=student_headers
     )
     assert send_response.status_code == status.HTTP_200_OK, send_response.text
 
     other = Doc()
     other["content"] = Text()
-    read_response = await test_client.get(f"/collaboration/rooms/{room}", headers=asking)
+    read_response = await test_client.get(f"/collaboration/rooms/{room}", headers=student_headers)
     other.apply_update(base64.b64decode(read_response.json()["update"]))
     assert str(other["content"]) == "print('hello')\n"
     assert one.get_update(base64.b64decode(read_response.json()["state"])) == b"\x00\x00"  # nothing to send
@@ -203,24 +203,24 @@ async def test_what_one_tab_sends_another_reads(
     # As a parameter, so it is URL-encoded as the browser's client does: a
     # state vector's base64 can hold `+`, which a raw query reads as a space.
     since = {"since": caught_up}
-    again = await test_client.get(f"/collaboration/rooms/{room}", params=since, headers=asking)
-    unchanged = Doc()
-    unchanged.apply_update(base64.b64decode(again.json()["update"]))
-    assert unchanged.get_state() == Doc().get_state()
+    again = await test_client.get(f"/collaboration/rooms/{room}", params=since, headers=student_headers)
+    unchanged_doc = Doc()
+    unchanged_doc.apply_update(base64.b64decode(again.json()["update"]))
+    assert unchanged_doc.get_state() == Doc().get_state()
 
     before = one.get_state()
     one["content"] += "print('again')\n"
     await test_client.post(
         "/collaboration/rooms",
         json={"room": room, "update": _b64(one.get_update(before))},
-        headers=asking,
+        headers=student_headers,
     )
-    newer = await test_client.get(f"/collaboration/rooms/{room}", params=since, headers=asking)
+    newer = await test_client.get(f"/collaboration/rooms/{room}", params=since, headers=student_headers)
     other.apply_update(base64.b64decode(newer.json()["update"]))
     assert str(other["content"]) == "print('hello')\nprint('again')\n"
 
     # Garbage is refused, not merged.
-    bad = await test_client.get(f"/collaboration/rooms/{room}?since=%%%", headers=asking)
+    bad = await test_client.get(f"/collaboration/rooms/{room}?since=%%%", headers=student_headers)
     assert bad.status_code == 422
 
 
@@ -234,8 +234,8 @@ def _typed(text: str) -> bytes:
     return doc.get_update()
 
 
-async def _watch(test_client: TestClient, asking, rooms: dict[str, str | None]):
-    return await test_client.post("/collaboration/rooms/watch", json={"rooms": rooms}, headers=asking)
+async def _watch(test_client: TestClient, headers, rooms: dict[str, str | None]):
+    return await test_client.post("/collaboration/rooms/watch", json={"rooms": rooms}, headers=headers)
 
 
 async def test_a_watch_answers_at_once_for_what_it_has_not_heard_and_waits_otherwise(
@@ -248,32 +248,32 @@ async def test_a_watch_answers_at_once_for_what_it_has_not_heard_and_waits_other
 ):
     room = await _entry_of(test_session, test_workspace)
     await _member(test_session, test_student, test_workspace)
-    asking = [test_student_header]
+    student_headers = [test_student_header]
     monkeypatch.setattr(collaboration, "WATCH_SECONDS", 0.3)
 
-    first = await _watch(test_client, asking, {room: None})
+    first = await _watch(test_client, student_headers, {room: None})
     assert first.status_code == status.HTTP_200_OK, first.text
     version = first.json()["rooms"][room]
 
     # Nothing written since: it waits the whole time, then says nothing changed.
     began = time.monotonic()
-    quiet = await _watch(test_client, asking, {room: version})
+    quiet = await _watch(test_client, student_headers, {room: version})
     assert quiet.json() == {"rooms": {}}
     assert time.monotonic() - began >= 0.3
 
     # A version from before a restart (another epoch) is not this one.
-    assert (await _watch(test_client, asking, {room: "gone.0"})).json() == {"rooms": {room: version}}
+    assert (await _watch(test_client, student_headers, {room: "gone.0"})).json() == {"rooms": {room: version}}
 
 
-async def _woken_by(write, test_client: TestClient, asking, room: str, version: str):
+async def _woken_by(write, test_client: TestClient, headers, room: str, version: str):
     """A watch held open, then `write`: how long the watch took to answer once
     the write was done, and what it said."""
-    watching = asyncio.create_task(_watch(test_client, asking, {room: version}))
+    watch_task = asyncio.create_task(_watch(test_client, headers, {room: version}))
     await asyncio.sleep(0.2)
-    assert not watching.done(), "it answered before anything was written"
+    assert not watch_task.done(), "it answered before anything was written"
     await write()
     write_time = time.monotonic()
-    answer = await asyncio.wait_for(watching, 5)
+    answer = await asyncio.wait_for(watch_task, 5)
     return time.monotonic() - write_time, answer.json()
 
 
@@ -287,19 +287,19 @@ async def test_a_watch_wakes_when_a_tab_sends_and_when_the_keeper_writes(
 ):
     room = await _entry_of(test_session, test_workspace)
     await _member(test_session, test_student, test_workspace)
-    asking = [test_student_header]
+    student_headers = [test_student_header]
     monkeypatch.setattr(collaboration, "WATCH_SECONDS", 20.0)
-    version = (await _watch(test_client, asking, {room: None})).json()["rooms"][room]
+    version = (await _watch(test_client, student_headers, {room: None})).json()["rooms"][room]
 
     async def a_tab_sends():
         send_response = await test_client.post(
             "/collaboration/rooms",
             json={"room": room, "update": _b64(_typed("from a tab\n"))},
-            headers=asking,
+            headers=student_headers,
         )
         assert send_response.status_code == status.HTTP_200_OK, send_response.text
 
-    took, answer = await _woken_by(a_tab_sends, test_client, asking, room, version)
+    took, answer = await _woken_by(a_tab_sends, test_client, student_headers, room, version)
     assert took < 2, took
     after_the_tab = answer["rooms"][room]
     assert after_the_tab != version
@@ -308,7 +308,7 @@ async def test_a_watch_wakes_when_a_tab_sends_and_when_the_keeper_writes(
     async def the_keeper_writes():
         await get_backend().keeper.collaboration.send(room, _typed("from the server\n"))
 
-    took, answer = await _woken_by(the_keeper_writes, test_client, asking, room, after_the_tab)
+    took, answer = await _woken_by(the_keeper_writes, test_client, student_headers, room, after_the_tab)
     assert took < 2, took
     assert answer["rooms"][room] not in (version, after_the_tab)
 
@@ -324,18 +324,18 @@ async def test_a_watch_is_woken_only_by_its_own_rooms(
     watched_entry = await _entry_of(test_session, test_workspace)
     other = await _entry_of(test_session, test_workspace)
     await _member(test_session, test_student, test_workspace)
-    asking = [test_student_header]
+    student_headers = [test_student_header]
     monkeypatch.setattr(collaboration, "WATCH_SECONDS", 0.6)
-    both = (await _watch(test_client, asking, {watched_entry: None, other: None})).json()["rooms"]
+    both = (await _watch(test_client, student_headers, {watched_entry: None, other: None})).json()["rooms"]
     assert set(both) == {watched_entry, other}
 
     began = time.monotonic()
-    watching = asyncio.create_task(_watch(test_client, asking, {watched_entry: both[watched_entry]}))
+    watch_task = asyncio.create_task(_watch(test_client, student_headers, {watched_entry: both[watched_entry]}))
     await asyncio.sleep(0.1)
     service = get_backend().keeper.collaboration
     await service.create(other)
     await service.send(other, _typed("elsewhere\n"))
-    assert (await watching).json() == {"rooms": {}}
+    assert (await watch_task).json() == {"rooms": {}}
     assert time.monotonic() - began >= 0.6, "another room's write ended the watch early"
 
 
@@ -347,15 +347,15 @@ async def test_only_somebody_in_the_workspace_may_watch_its_rooms(
     test_workspace: TestWorkspace,
 ):
     room = await _entry_of(test_session, test_workspace)
-    asking = [test_student_header]
-    assert (await _watch(test_client, asking, {room: None})).status_code == 403
+    student_headers = [test_student_header]
+    assert (await _watch(test_client, student_headers, {room: None})).status_code == 403
 
     await _member(test_session, test_student, test_workspace)
-    assert (await _watch(test_client, asking, {room: None})).status_code == 200
+    assert (await _watch(test_client, student_headers, {room: None})).status_code == 200
     # One room that is not theirs refuses the lot, as does one that is no room.
     for other in (str(uuid4()), "not-a-room"):
-        assert (await _watch(test_client, asking, {room: None, other: None})).status_code == 403, other
-    assert (await _watch(test_client, asking, {})).status_code == 422
+        assert (await _watch(test_client, student_headers, {room: None, other: None})).status_code == 403, other
+    assert (await _watch(test_client, student_headers, {})).status_code == 422
     assert (await test_client.post("/collaboration/rooms/watch", json={"rooms": {room: None}})).status_code in (401, 403)
 
 

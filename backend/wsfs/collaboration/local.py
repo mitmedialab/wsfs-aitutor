@@ -75,7 +75,7 @@ class Local:
         self._writes: dict[str, int] = {}
         """Writes per room since this process started: one int for each room
         written, which is what `none` (development) can afford."""
-        self._watching: set[tuple[frozenset[str], asyncio.Future[None]]] = set()
+        self._registrations: set[tuple[frozenset[str], asyncio.Future[None]]] = set()
 
     def version(self, room: str) -> str:
         """An opaque token that changes with every write to the room, and with
@@ -86,7 +86,7 @@ class Local:
 
     def _count_write(self, room: str) -> None:
         self._writes[room] = self._writes.get(room, 0) + 1
-        for rooms, waiter in list(self._watching):
+        for rooms, waiter in list(self._registrations):
             if room in rooms and not waiter.done():
                 waiter.set_result(None)
 
@@ -106,12 +106,12 @@ class Local:
         if already or wait <= 0:
             return already
         waiter: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        watching = (frozenset(versions), waiter)
-        self._watching.add(watching)
+        registration = (frozenset(versions), waiter)
+        self._registrations.add(registration)
         try:
             await asyncio.wait({waiter}, timeout=wait)
         finally:
-            self._watching.discard(watching)
+            self._registrations.discard(registration)
         return find_changed()
 
     async def create(self, room: str) -> None:

@@ -111,13 +111,13 @@ def _call(tutor_briefing: briefing.Briefing, name: str, tool_input: dict[str, An
 
 
 def test_a_later_setting_holds_over_an_earlier_and_unset_falls_through():
-    resolved = merge_configs(
+    resolved_config = merge_configs(
         TutorConfig(changes="offer_or_apply", notes=True, runs_code=True),
         TutorConfig(changes="offer", thinking=["low"]),
         TutorConfig(notes=False),
         None,
     )
-    assert (resolved.changes, resolved.notes, resolved.runs_code, resolved.thinking) == ("offer", False, True, ["low"])
+    assert (resolved_config.changes, resolved_config.notes, resolved_config.runs_code, resolved_config.thinking) == ("offer", False, True, ["low"])
 
 
 def test_levels_offered_are_those_configured_that_the_model_has():
@@ -237,8 +237,8 @@ async def test_the_layout_says_which_files_the_tutor_may_change(test_session: Te
     assert any("it is the only file you may change" in text and "main.py" in text for text in _systems(tutor_briefing))
     edit = {"path": "main.py", "find": "a", "replace": "b", "why": "c"}
     assert await tutor_briefing.preparers["propose_edit"](edit) == {"input": edit}
-    refused = await tutor_briefing.preparers["propose_edit"]({**edit, "path": "other.py"})
-    assert refused["result"]["ok"] is False and "main.py" in refused["result"]["text"]
+    refusal = await tutor_briefing.preparers["propose_edit"]({**edit, "path": "other.py"})
+    assert refusal["result"]["ok"] is False and "main.py" in refusal["result"]["text"]
 
     event = await test_session.get(CourseActivity, here.event.id)
     assert event is not None
@@ -264,8 +264,8 @@ async def test_the_layout_shapes_only_a_students_work(test_session: TestSession)
     assert activity_files is not None
 
     assert (await _settings(test_session, here.work)).layout == "chat"
-    shown = await _settings(test_session, activity_files)
-    assert shown.layout == "full" and shown.layout_file is None
+    shown_settings = await _settings(test_session, activity_files)
+    assert shown_settings.layout == "full" and shown_settings.layout_file is None
     tutor_briefing = await _brief(test_session, here, asker=here.staff, workspace=activity_files)
     assert {"propose_edit", "create_file"} <= set(_names(tutor_briefing))
 
@@ -282,8 +282,8 @@ async def test_what_is_on_screen_brings_its_kit_first_and_the_settings_still_hol
     question = on_board.conversation[-1]
     assert "- sketch.tldr, a whiteboard, 1 item: 1 math." in question.text
     assert '"latex":"x^2 = 49"' in question.text and question.images == ()
-    read = _call(on_board, "read_board", {"picture": True})
-    assert "x^2 = 49" in read["text"] and read["images"] == ["b" * 64]
+    read_result = _call(on_board, "read_board", {"picture": True})
+    assert "x^2 = 49" in read_result["text"] and read_result["images"] == ["b" * 64]
 
     await _set(test_session, here, course=TutorConfig(changes="never"))
     empty_board = await _brief(test_session, here, files_on_screen=[_board("sketch.tldr", {"items": []})])
@@ -335,8 +335,8 @@ async def test_a_board_beside_a_deck_brings_both_kits_and_both_are_listed(test_s
     two = await _brief(test_session, here, files_on_screen=[_board("a.board", summary), _board("b.board", summary)])
     assert 'read_board with file_path "a.board"' in two.conversation[-1].text
     assert 'read_board with file_path "b.board"' in two.conversation[-1].text
-    refused = _call(two, "read_board", {})
-    assert refused["ok"] is False and "a.board, b.board" in refused["text"]
+    refusal = _call(two, "read_board", {})
+    assert refusal["ok"] is False and "a.board, b.board" in refusal["text"]
     for tool in two.tools:
         if tool.name in ("read_board", "view_board", *board.CHANGE_TOOLS):
             assert "file_path" in tool.input_schema["properties"], tool.name

@@ -188,8 +188,8 @@ async def test_who_may_read_and_write_each_kind(test_session: TestSession):
     admin, _ = await someone(test_session, platform_admin=True)
     staff_elsewhere, _ = await someone(test_session, (course, "student"), (elsewhere, "instructor"))
     stranger, _ = await someone(test_session, (elsewhere, "student"))
-    blocked, _ = await someone(test_session, (course, "student"))
-    await ActivityUserAccessBlock(activity_id=open_event.id, user_id=blocked.id).create(test_session)
+    blocked_student, _ = await someone(test_session, (course, "student"))
+    await ActivityUserAccessBlock(activity_id=open_event.id, user_id=blocked_student.id).create(test_session)
 
     anas_work = await work_of(test_session, ana, open_event)
     ids = {
@@ -230,7 +230,7 @@ async def test_who_may_read_and_write_each_kind(test_session: TestSession):
     assert await table(admin) == staff
     assert await table(staff_elsewhere) == await table(ben)
     assert await table(stranger) == {name: None for name in ids}
-    assert (await table(blocked))["open activity"] is None
+    assert (await table(blocked_student))["open activity"] is None
     assert await filesystems.access(test_session, ana.id, uuid4()) is None
 
     # A person's work: whoever joined it writes it, unless its owner made it
@@ -300,13 +300,13 @@ async def test_a_reader_is_refused_every_change(
     assert refusal.status_code == 409, refusal.text
     assert refusal.json()["reason"] == Refusal.READ_ONLY
 
-    queued = created(uuid4(), "queued.md")
+    queued_create = created(uuid4(), "queued.md")
     replay = await test_client.post(
-        f"{at}/initialize", headers=students, json={"outbox": [queued]}
+        f"{at}/initialize", headers=students, json={"outbox": [queued_create]}
     )
     assert replay.status_code == 200, replay.text
     assert replay.json()["rejected_transactions"] == [
-        {"transaction": queued["transaction"], "reason": Refusal.READ_ONLY}
+        {"transaction": queued_create["transaction"], "reason": Refusal.READ_ONLY}
     ]
     assert [entry["name"] for entry in replay.json()["entries"]] == ["syllabus.md"]
 
@@ -513,19 +513,19 @@ async def test_the_owner_unenrolled_or_blocked_loses_their_own_work(test_session
     await tables(test_session)
     course, event, _ = await a_course(test_session)
     owner, _ = await someone(test_session, (course, "student"))
-    blocked, _ = await someone(test_session, (course, "student"))
+    blocked_student, _ = await someone(test_session, (course, "student"))
     admin, _ = await someone(test_session, platform_admin=True)
     owners_work = await work_of(test_session, owner, event)
-    blockeds_work = await work_of(test_session, blocked, event)
+    blockeds_work = await work_of(test_session, blocked_student, event)
     admins_work = await work_of(test_session, admin, event)
 
     assert await filesystems.access(test_session, owner.id, owners_work.id) == "write"
     await drop(test_session, owner, course)
     assert await filesystems.access(test_session, owner.id, owners_work.id) is None
 
-    assert await filesystems.access(test_session, blocked.id, blockeds_work.id) == "write"
-    await ActivityUserAccessBlock(activity_id=event.id, user_id=blocked.id).create(test_session)
-    assert await filesystems.access(test_session, blocked.id, blockeds_work.id) is None
+    assert await filesystems.access(test_session, blocked_student.id, blockeds_work.id) == "write"
+    await ActivityUserAccessBlock(activity_id=event.id, user_id=blocked_student.id).create(test_session)
+    assert await filesystems.access(test_session, blocked_student.id, blockeds_work.id) is None
 
     # A platform admin administers every course, enrolled or not.
     assert await filesystems.access(test_session, admin.id, admins_work.id) == "write"

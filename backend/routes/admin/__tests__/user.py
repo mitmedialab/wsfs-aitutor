@@ -26,12 +26,12 @@ async def test_a_new_users_email_is_stored_lowercased(
     test_admin_header: TestAdminHeader,
 ):
     await create_tables_for_models(test_session, User)
-    lowered = f"new-{uuid4().hex[:8]}@example.edu"
+    lowered_email = f"new-{uuid4().hex[:8]}@example.edu"
 
-    response = await create(test_client, test_admin_header, lowered.upper())
+    response = await create(test_client, test_admin_header, lowered_email.upper())
 
     assert response.status_code == status.HTTP_200_OK
-    user = (await test_session.exec(select(User).where(User.email == lowered))).one()
+    user = (await test_session.exec(select(User).where(User.email == lowered_email))).one()
     assert response.json() == {"id": encode_uuid(user.id)}
 
 

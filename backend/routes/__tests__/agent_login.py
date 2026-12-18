@@ -215,21 +215,21 @@ async def test_a_sign_in_is_remembered_and_a_refusal_is_not(
     agents, test_client: TestClient, test_session: TestSession, test_admin: TestAdmin
 ):
     _, email = await _person(test_session)
-    used = await _token(test_session, test_admin)
-    revoked = await _token(test_session, test_admin, revoked=True)
-    unused = await _token(test_session, test_admin)
+    used_token = await _token(test_session, test_admin)
+    revoked_token = await _token(test_session, test_admin, revoked=True)
+    unused_token = await _token(test_session, test_admin)
     before = now()
 
-    assert (await test_client.post(SIGN_IN, headers=_headers(used, email))).status_code == 200
-    assert (await test_client.post(SIGN_IN, headers=_headers(revoked, email))).status_code == 401
+    assert (await test_client.post(SIGN_IN, headers=_headers(used_token, email))).status_code == 200
+    assert (await test_client.post(SIGN_IN, headers=_headers(revoked_token, email))).status_code == 401
     assert (
-        await test_client.post(SIGN_IN, headers=_headers(unused, "nobody-here@example.org"))
+        await test_client.post(SIGN_IN, headers=_headers(unused_token, "nobody-here@example.org"))
     ).status_code == 401
 
-    last = (await _row(test_session, used)).last_used_at
+    last = (await _row(test_session, used_token)).last_used_at
     assert last is not None and last >= before
-    assert (await _row(test_session, revoked)).last_used_at is None
-    assert (await _row(test_session, unused)).last_used_at is None
+    assert (await _row(test_session, revoked_token)).last_used_at is None
+    assert (await _row(test_session, unused_token)).last_used_at is None
 
 
 async def test_every_use_is_logged_by_name_and_never_by_token(
@@ -241,12 +241,12 @@ async def test_every_use_is_logged_by_name_and_never_by_token(
 ):
     _, email = await _person(test_session)
     token = await _token(test_session, test_admin, name="nightly checks")
-    revoked = await _token(test_session, test_admin, revoked=True, name="old laptop")
+    revoked_token = await _token(test_session, test_admin, revoked=True, name="old laptop")
     stranger = mint()
 
     with caplog.at_level(logging.INFO, logger="routes.agent_login"):
         await test_client.post(SIGN_IN, headers=_headers(token, email))
-        await test_client.post(SIGN_IN, headers=_headers(revoked, email))
+        await test_client.post(SIGN_IN, headers=_headers(revoked_token, email))
         await test_client.post(SIGN_IN, headers=_headers(stranger, email))
         await test_client.post(SIGN_IN, headers=_headers(token, "nobody-here@example.org"))
 
@@ -255,13 +255,13 @@ async def test_every_use_is_logged_by_name_and_never_by_token(
     assert len(lines) == 4, lines
     # Warnings, all: a deployment's default logging prints nothing quieter.
     assert {r.levelno for r in records} == {logging.WARNING}
-    signed, was_revoked, unknown, nobody = lines
-    assert "nightly checks" in signed and email in signed and "signed in" in signed
+    sign_in_line, was_revoked, unknown, nobody = lines
+    assert "nightly checks" in sign_in_line and email in sign_in_line and "signed in" in sign_in_line
     assert "old laptop" in was_revoked and "revoked" in was_revoked
     assert "unknown token" in unknown and email in unknown
     assert "nightly checks" in nobody and "no account" in nobody
     for line in lines:
-        for secret in (token, revoked, stranger):
+        for secret in (token, revoked_token, stranger):
             assert secret not in line
             assert secret[len("wsfs_agent_") :][:12] not in line
 
@@ -389,8 +389,8 @@ async def test_a_token_where_the_email_goes_is_never_logged(
     """A proxy that swaps the wrong header puts a token in `X-Agent-Email`;
     the log line that refuses it must not then hold it."""
     live = await _token(test_session, test_admin)
-    misplaced = mint()
-    email = misplaced if shape == "bare" else f"Agent {misplaced}"
+    misplaced_token = mint()
+    email = misplaced_token if shape == "bare" else f"Agent {misplaced_token}"
     headers = {"X-Agent-Email": email}
     if presented == "a live token":
         headers["Authorization"] = f"Agent {live}"
@@ -400,7 +400,7 @@ async def test_a_token_where_the_email_goes_is_never_logged(
     lines = await _logged(caplog, test_client, headers)
 
     assert len(lines) == 1, lines
-    assert PREFIX not in lines[0] and misplaced[len(PREFIX) :][:8] not in lines[0], lines
+    assert PREFIX not in lines[0] and misplaced_token[len(PREFIX) :][:8] not in lines[0], lines
     assert "not shown" in lines[0]
 
 
@@ -411,13 +411,13 @@ async def test_the_email_is_logged_quoted_and_cut_short(
     than acted on; cut short, so a header holding something long and
     unexpected isn't all copied into the log."""
     live = await _token(test_session, test_admin)
-    tabbed = "some\tone@example.org"
+    tabbed_email = "some\tone@example.org"
     long = "x" * 300 + "@example.org"
 
-    [quoted] = await _logged(caplog, test_client, _headers(live, tabbed))
+    [quoted] = await _logged(caplog, test_client, _headers(live, tabbed_email))
     [cut] = await _logged(caplog, test_client, _headers(live, long))
 
-    assert repr(tabbed) in quoted and "\t" not in quoted
+    assert repr(tabbed_email) in quoted and "\t" not in quoted
     assert "'" + "x" * 80 in cut and "x" * 81 not in cut and "@example.org" not in cut
 
 

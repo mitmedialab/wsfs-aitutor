@@ -318,8 +318,8 @@ async def test_where_a_launch_lands(
         name="Elsewhere", course_id=other.id
     ).create(test_session)
     elsewhere = await _activity(test_session, elsewhere_event)
-    crossed, _, _ = await _launch(test_client, lti, **{claim("custom"): {"activity": elsewhere}})
-    assert crossed.status_code == 200 and "from another course" in crossed.text
+    crossed_response, _, _ = await _launch(test_client, lti, **{claim("custom"): {"activity": elsewhere}})
+    assert crossed_response.status_code == 200 and "from another course" in crossed_response.text
 
 
 async def test_a_launch_is_used_once_and_only_in_the_browser_that_began_it(

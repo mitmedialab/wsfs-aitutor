@@ -84,22 +84,22 @@ async def populate_starter_files(
     await db_session.commit()
 
     workspace_id = await settings_files.ensure("activity", activity_id, admin_id)
-    placed = await place(workspace=workspace_id, files=files, user=admin_id, warm=False)
+    placement = await place(workspace=workspace_id, files=files, user=admin_id, warm=False)
     response = SetStarterFiles.Response(actions=[])
-    said = {
+    change_words = {
         Change.CREATED: "Created",
         Change.WRITTEN: "Updated",
         Change.UNCHANGED: "No update to",
     }
-    named = {placing.join_path(path) for path in targets}
-    for entry in placed.entries:
-        if entry.path in named:
-            response.actions.append(f"{said.get(entry.change, 'Placed')} {entry.path}")
-    for refused in placed.refused_paths:
-        response.actions.append(f"Could not write {refused.path}: {refused.reason}")
+    named_paths = {placing.join_path(path) for path in targets}
+    for entry in placement.entries:
+        if entry.path in named_paths:
+            response.actions.append(f"{change_words.get(entry.change, 'Placed')} {entry.path}")
+    for refused_path in placement.refused_paths:
+        response.actions.append(f"Could not write {refused_path.path}: {refused_path.reason}")
 
-    wanted = [f"/activity/{placing.join_path(path)}" for path in targets]
-    dropped: list[str] = []
+    wanted_paths = [f"/activity/{placing.join_path(path)}" for path in targets]
+    dropped_paths: list[str] = []
 
     def change(data: dict[str, Any]) -> None:
         before = {
@@ -107,11 +107,11 @@ async def populate_starter_files(
             for entry in data.get("starter_files", [])
             if isinstance(entry, dict) and isinstance(entry.get("path"), str)
         }
-        dropped.extend(path for path in before if path not in wanted)
-        data["starter_files"] = [before.get(path, {"path": path}) for path in wanted]
+        dropped_paths.extend(path for path in before if path not in wanted_paths)
+        data["starter_files"] = [before.get(path, {"path": path}) for path in wanted_paths]
 
     await settings_files.edit("activity", activity_id, admin_id, change)
-    response.actions.extend(f"No longer a starter file: {path}" for path in dropped)
+    response.actions.extend(f"No longer a starter file: {path}" for path in dropped_paths)
     return response
 
 
@@ -131,10 +131,10 @@ async def get_starter_files(
     if config is None or files_id is None:
         return {}
     schema = get_backend().schema
-    held = placing.held_paths(await schema.tree.nodes(db_session, files_id))
-    found: Dict[str, SetStarterFiles.Entry] = {}
-    for path, node in starter_files.select_named_files(config.starter_files, held).items():
+    held_nodes = placing.held_paths(await schema.tree.nodes(db_session, files_id))
+    found_entries: Dict[str, SetStarterFiles.Entry] = {}
+    for path, node in starter_files.select_named_files(config.starter_files, held_nodes).items():
         text = await placing.text_of(schema, db_session, node)
         if text is not None:
-            found[placing.join_path(path)] = SetStarterFiles.Entry(content=text)
-    return found
+            found_entries[placing.join_path(path)] = SetStarterFiles.Entry(content=text)
+    return found_entries
