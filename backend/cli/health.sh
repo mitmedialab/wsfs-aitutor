@@ -87,7 +87,7 @@ else
     echo "  frontend: no BUILD_INFO in $STATIC_DIR"
 fi
 echo "  checkout: $(git -C "$REPO_DIR" log -1 --format='%h %s (%cr)') on $(git -C "$REPO_DIR" rev-parse --abbrev-ref HEAD)"
-for c in "$APP" "$DB" wsfs-aitutor-caddy-server; do
+for c in "$APP" "$DB" "${AI_TUTOR_CADDY_CONTAINER:-wsfs-aitutor-caddy-server}"; do
     printf '  %-24s %s\n' "$c" "$(state "$c")"
 done
 echo "  memory now: $($DOCKER stats --no-stream --format '{{.Name}} {{.MemUsage}} (cpu {{.CPUPerc}})' "$APP" 2>/dev/null || echo down)"
