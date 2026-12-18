@@ -210,7 +210,7 @@
     await user.type(field, "Ada");
     await user.click(joinButton());
     await h.sleep(20);
-    expect(fake.client().joinedAs).toEqual(["TOPIC", "SIGNED", "Ada"]);
+    expect(fake.client().joinArgs).toEqual(["TOPIC", "SIGNED", "Ada"]);
 
     fake.client().arrive(2, "Grace");
     await h.sleep(20);
@@ -230,7 +230,7 @@
     await user.click(leave);
     await h.sleep(20);
     expect(panel().querySelector("input")).not.toBeNull();
-    expect(fake.destroyed()).toBe(1);
+    expect(fake.destroyCount()).toBe(1);
   })}
 {/snippet}
 
@@ -254,7 +254,7 @@
     expect(panel.querySelector('[role="alert"]')?.textContent).toBe(
       "Only a shared workspace has a call. Share it first.",
     );
-    expect(fake.loaded()).toBe(false);
+    expect(fake.isLoaded()).toBe(false);
     expect(panel.querySelector("input")).not.toBeNull();
   })}
 {/snippet}

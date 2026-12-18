@@ -62,12 +62,12 @@ export const ENDED_MESSAGE = "The call ended.";
  * The server refuses with `{ detail }` (as an `ApiError`'s body), and Zoom
  * rejects with `{ type, reason, errorCode }` rather than an `Error`.
  */
-export const said = (reason: unknown): string => {
-  const shaped = reason as { body?: { detail?: unknown }; reason?: unknown; type?: unknown } | null;
-  if (typeof shaped?.body?.detail === "string") return shaped.body.detail;
+export const describeReason = (reason: unknown): string => {
+  const shapedReason = reason as { body?: { detail?: unknown }; reason?: unknown; type?: unknown } | null;
+  if (typeof shapedReason?.body?.detail === "string") return shapedReason.body.detail;
   if (reason instanceof Error) return reason.message;
-  if (typeof shaped?.reason === "string" && shaped.reason) return shaped.reason;
-  if (typeof shaped?.type === "string") return shaped.type;
+  if (typeof shapedReason?.reason === "string" && shapedReason.reason) return shapedReason.reason;
+  if (typeof shapedReason?.type === "string") return shapedReason.type;
   return String(reason);
 };
 
@@ -111,7 +111,7 @@ export class Call {
    * to go -- for `patience` at most, so a destroy that never settles cannot
    * keep anybody out.
    */
-  #lettingGo: Promise<void> = Promise.resolve();
+  #pendingRelease: Promise<void> = Promise.resolve();
   #patience: number;
 
   /**
@@ -146,14 +146,14 @@ export class Call {
       if (!current()) return;
       const zoom = (this.#zoom ??= await this.#load());
       await Promise.race([
-        this.#lettingGo,
+        this.#pendingRelease,
         new Promise((resolve) => setTimeout(resolve, this.#patience)),
       ]);
       if (!current()) return;
       const client = zoom.default.createClient();
       this.#client = client;
-      for (const change of CHANGES) client.on(change, this.#seen);
-      client.on("connection-change", this.#changed);
+      for (const change of CHANGES) client.on(change, this.#readPeople);
+      client.on("connection-change", this.#onConnectionChange);
       await client.init("en-US", "Global", {
         patchJsMedia: true,
         leaveOnPageUnload: true,
@@ -176,14 +176,14 @@ export class Call {
         // be a choice somebody makes.
         await stream.startAudio({ mute: true });
       } catch (reason) {
-        this.notice = `Audio could not start: ${said(reason)}`;
+        this.notice = `Audio could not start: ${describeReason(reason)}`;
       }
       if (!current()) return;
       this.phase = "joined";
-      this.#seen();
+      this.#readPeople();
     } catch (reason) {
       if (!current()) return;
-      this.failure = said(reason);
+      this.failure = describeReason(reason);
       this.phase = "failed";
       this.#dispose();
     }
@@ -196,7 +196,7 @@ export class Call {
     this.phase = "idle";
     this.failure = undefined;
     this.notice = undefined;
-    await this.#lettingGo;
+    await this.#pendingRelease;
   };
 
   /** Mute or unmute. A failure leaves the call up and is said in {@link notice}. */
@@ -208,10 +208,10 @@ export class Call {
       else await stream.muteAudio();
       this.notice = undefined;
     } catch (reason) {
-      this.notice = `The microphone could not be switched: ${said(reason)}`;
+      this.notice = `The microphone could not be switched: ${describeReason(reason)}`;
     }
     this.microphone = !stream.isAudioMuted();
-    this.#seen();
+    this.#readPeople();
   };
 
   /** Start or stop the camera. A failure leaves the call up and is said in {@link notice}. */
@@ -223,10 +223,10 @@ export class Call {
       else await stream.startVideo();
       this.notice = undefined;
     } catch (reason) {
-      this.notice = `The camera could not be switched: ${said(reason)}`;
+      this.notice = `The camera could not be switched: ${describeReason(reason)}`;
     }
     this.camera = stream.isCapturingVideo();
-    this.#seen();
+    this.#readPeople();
   };
 
   /**
@@ -244,7 +244,7 @@ export class Call {
     };
   };
 
-  #seen = () => {
+  #readPeople = () => {
     const client = this.#client;
     if (!client || this.phase !== "joined") return;
     const me = client.getCurrentUserInfo()?.userId;
@@ -261,7 +261,7 @@ export class Call {
     this.microphone = !(this.people.find((person) => person.self)?.muted ?? true);
   };
 
-  #changed = ({ state }: { state: string }) => {
+  #onConnectionChange = ({ state }: { state: string }) => {
     if (state !== "Closed" || this.phase !== "joined") return;
     this.#attempt++;
     this.#dispose();
@@ -270,7 +270,7 @@ export class Call {
   };
 
   /** Forget the client now, and let Zoom go of it in its own time. */
-  #dispose(leaving = false) {
+  #dispose(shouldLeave = false) {
     const client = this.#client;
     this.#client = undefined;
     this.#stream = undefined;
@@ -278,14 +278,14 @@ export class Call {
     this.microphone = false;
     this.camera = false;
     if (!client) return;
-    for (const change of CHANGES) client.off(change, this.#seen);
-    client.off("connection-change", this.#changed);
+    for (const change of CHANGES) client.off(change, this.#readPeople);
+    client.off("connection-change", this.#onConnectionChange);
     const zoom = this.#zoom;
-    const before = this.#lettingGo;
-    this.#lettingGo = (async () => {
+    const before = this.#pendingRelease;
+    this.#pendingRelease = (async () => {
       await before;
       // Leaving a call that has already gone is still leaving it.
-      if (leaving) await client.leave().catch(() => {});
+      if (shouldLeave) await client.leave().catch(() => {});
       await zoom?.default.destroyClient().catch(() => {});
     })();
   }
@@ -298,81 +298,81 @@ export class Call {
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
   audioThatWillNotStart,
-  comingAndGoing,
-  endedByZoom,
-  joining,
-  leaving,
-  leavingWhileJoining,
+  comeAndGo,
+  endCallFromZoom,
+  joinAsAda,
+  leaveAndRejoin,
+  leaveWhileJoining,
   microphoneAndCamera,
-  refusedByTheServer,
-  refusedByZoom,
-  rendering,
-  stuckLettingGo,
+  joinWithServerRefusal,
+  joinWithZoomRefusal,
+  renderVideo,
+  leaveWithoutSettling,
 } from "./zoom.harness";
 
 declare namespace VideoCall {
   /** joining asks the server, then Zoom, and starts muted, with nobody but you */
-  export type Joining = Expect<
-    Invoke<typeof joining, []>,
+  export type Join = Expect<
+    Invoke<typeof joinAsAda, []>,
     "=",
     {
       phase: "joined";
-      asked: ["ticket", "load", "init", "join"];
-      joinedAs: ["TOPIC", "SIGNED", "Ada"];
+      requests: ["ticket", "load", "init", "join"];
+      joinArgs: ["TOPIC", "SIGNED", "Ada"];
       assets: "Global";
-      startedMuted: true;
+      wasStartedMuted: true;
       people: ["Ada (you)"];
       microphone: false;
     }
   >;
 
   /** others arriving, showing video and leaving are all seen, you first */
-  export type ComingAndGoing = Expect<
-    Invoke<typeof comingAndGoing, []>,
+  export type ArrivalsAndDepartures = Expect<
+    Invoke<typeof comeAndGo, []>,
     "=",
     [["Ada (you)", "Grace (video)", "Alan"], ["Ada (you)", "Grace"]]
   >;
 
   /** a refusal from the server is said in its words, and the SDK is never loaded */
-  export type RefusedByTheServer = Expect<
-    Invoke<typeof refusedByTheServer, []>,
+  export type ServerRefusal = Expect<
+    Invoke<typeof joinWithServerRefusal, []>,
     "=",
-    { phase: "failed"; failure: "Only a shared workspace has a call. Share it first."; loaded: false }
+    { phase: "failed"; failure: "Only a shared workspace has a call. Share it first."; isLoaded: false }
   >;
 
   /** a refusal from Zoom is said in its words, and the client is let go */
-  export type RefusedByZoom = Expect<
-    Invoke<typeof refusedByZoom, []>,
+  export type ZoomRefusal = Expect<
+    Invoke<typeof joinWithZoomRefusal, []>,
     "=",
-    { phase: "failed"; failure: "Invalid signature"; destroyed: 1; listening: 0 }
+    { phase: "failed"; failure: "Invalid signature"; destroyCount: 1; listenerCount: 0 }
   >;
 
   /** leaving lets the client go, and joining again makes a new one */
-  export type Leaving = Expect<
-    Invoke<typeof leaving, []>,
+  export type Departure = Expect<
+    Invoke<typeof leaveAndRejoin, []>,
     "=",
-    { afterLeaving: "idle"; destroyed: 1; listening: 0; people: 0; rejoined: "joined"; clients: 2 }
+    { phaseAfterLeave: "idle"; destroyCount: 1; listenerCount: 0; people: 0; rejoinPhase: "joined"; clients: 2 }
   >;
 
   /** leaving before a join finishes stops it there */
-  export type LeavingWhileJoining = Expect<
-    Invoke<typeof leavingWhileJoining, []>,
+  export type LeaveDuringJoin = Expect<
+    Invoke<typeof leaveWhileJoining, []>,
     "=",
-    { phase: "idle"; people: 0; leftBefore: 1; leftTheLateJoin: true }
+    { phase: "idle"; people: 0; leavesBefore: 1; hasLeftTheLateJoin: true }
   >;
 
   /** a destroy that never settles neither holds up what the panel says nor keeps the next join out */
-  export type StuckLettingGo = Expect<
-    Invoke<typeof stuckLettingGo, []>,
+  export type StuckRelease = Expect<
+    Invoke<typeof leaveWithoutSettling, []>,
     "=",
-    { refused: "failed"; left: "idle"; rejoined: "failed"; joins: 2 }
+    { refusalPhase: "failed"; leavePhase: "idle"; rejoinPhase: "failed"; joins: 2 }
   >;
 
   /** Zoom ending the call says so */
-  export type EndedByZoom = Expect<
-    Invoke<typeof endedByZoom, []>,
+  export type CallEndedByZoom = Expect<
+    Invoke<typeof endCallFromZoom, []>,
     "=",
-    { phase: "failed"; failure: "The call ended."; destroyed: 1 }
+    { phase: "failed"; failure: "The call ended."; destroyCount: 1 }
   >;
 
   /** the microphone and camera switch, and you are seen as they are */
@@ -395,5 +395,5 @@ declare namespace VideoCall {
   >;
 
   /** a video is drawn into its player while the player is on the page */
-  export type Rendering = Expect<Invoke<typeof rendering, []>, "=", { attached: [[2, 2]]; detached: [2] }>;
+  export type VideoInPlayer = Expect<Invoke<typeof renderVideo, []>, "=", { attachedVideos: [[2, 2]]; detachedVideos: [2] }>;
 }
