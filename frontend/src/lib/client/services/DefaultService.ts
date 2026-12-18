@@ -159,14 +159,14 @@ export class DefaultService {
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static oidcCallbackLoginOidcCallbackGet({
+    public static oidcCallbackLoginMitCallbackGet({
         autoconnect,
     }: {
         autoconnect?: any,
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: 'GET',
-            url: '/login/oidc/callback',
+            url: '/login/mit/callback',
             query: {
                 'autoconnect': autoconnect,
             },

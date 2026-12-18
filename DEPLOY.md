@@ -75,8 +75,10 @@ One backend process serves every workspace, and it must stay one: see
 - **A sign-in provider.** Every provider signs in only people who already
   have an account, matched by email. For each one, register
   `https://<your name>/login/<provider>/callback` as its redirect URI, where
-  `<provider>` is `oidc`, `github` or `microsoft`. Any OpenID Connect provider
-  works through `OIDC_*`, Google included (issuer `https://accounts.google.com`).
+  `<provider>` is `github` or `microsoft`, or `mit` for the OpenID Connect
+  provider set by `OIDC_*` (the path this app's first deployment registered,
+  kept so that registration still holds). Any OpenID Connect provider works
+  through `OIDC_*`, Google included (issuer `https://accounts.google.com`).
   An LMS can launch the app too: see [LTI.md](LTI.md).
 - **Optional:** a Zoom Video SDK app's key and secret (a call beside a shared
   workspace), and a Desmos API key (graphs on the whiteboard).

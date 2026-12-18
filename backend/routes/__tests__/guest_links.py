@@ -649,7 +649,7 @@ WORKSPACE_GATES = {
 NEEDS_NO_SIGN_IN = {
     ("GET", "/login/access_token"),
     ("GET", "/login/oidc"),
-    ("GET", "/login/oidc/callback"),
+    ("GET", "/login/mit/callback"),
     ("GET", "/login/microsoft"),
     ("GET", "/login/microsoft/callback"),
     ("GET", "/login/github"),

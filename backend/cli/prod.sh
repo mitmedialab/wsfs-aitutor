@@ -42,6 +42,7 @@ missing=()
 [ "$(setting ENVIRONMENT)" = "production" ] || missing+=("ENVIRONMENT=production")
 [ -n "$(setting SITE_ADDRESS)" ] || missing+=("SITE_ADDRESS (the host name browsers use)")
 case "$(setting URL_BASE)" in
+    https://*/*) missing+=("URL_BASE with no path or trailing slash (https://<host>): every sign-in callback is built on it") ;;
     https://*) ;;
     *) missing+=("URL_BASE (https://, the same host as SITE_ADDRESS)") ;;
 esac

@@ -101,8 +101,10 @@ async def _signed_in(client: TestClient) -> httpx.Response:
     sent_to = urlparse(start.headers["location"])
     assert f"{sent_to.scheme}://{sent_to.netloc}{sent_to.path}" == f"{ISSUER}/authorize"
     state = parse_qs(sent_to.query)["state"][0]
+    # The redirect URI registered with the provider: it must not move.
+    assert parse_qs(sent_to.query)["redirect_uri"][0].endswith("/login/mit/callback")
     return await client.get(
-        "/login/oidc/callback",
+        "/login/mit/callback",
         params={"code": "the-code", "state": state},
         cookies={"state": start.cookies["state"]},
     )
@@ -161,6 +163,6 @@ async def test_a_callback_with_somebody_elses_state_is_refused(
 ):
     await _account(test_session)
     answer = await test_client.get(
-        "/login/oidc/callback", params={"code": "the-code", "state": "forged"}, cookies={"state": "mine"}
+        "/login/mit/callback", params={"code": "the-code", "state": "forged"}, cookies={"state": "mine"}
     )
     assert answer.status_code == 400

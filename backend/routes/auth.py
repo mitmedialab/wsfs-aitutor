@@ -362,7 +362,14 @@ class OIDCConfig(BaseModel):
 # document. Like every provider here, it is offered only when it has credentials,
 # and it signs in only people who already have an account (an admin adds them).
 
-oidc_redirect_path = "/oidc/callback"
+oidc_redirect_path = "/mit/callback"
+"""Where the OpenID Connect provider sends the browser back, under `prefix`.
+
+NOT `/oidc/callback`, though sign-in starts at `/oidc`: this is the path this
+app's first deployment registered with its provider, and a provider accepts
+only a redirect URI registered with it, to the character. Moving it means
+registering the new one with the provider first. `routes/__tests__/oidc.py`
+holds it here."""
 oidc_issuer = os.getenv("OIDC_ISSUER", "").rstrip("/")
 oidc_button_label = os.getenv("OIDC_BUTTON_LABEL", "") or "Sign in with single sign-on"
 oidc_config = OIDCConfig(

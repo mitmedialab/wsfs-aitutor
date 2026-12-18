@@ -52,6 +52,16 @@ async def test_each_configured_provider_is_offered_with_its_label(
     }
 
 
+def test_the_callbacks_registered_with_the_providers_do_not_move():
+    """A provider sends the browser back only to a redirect URI registered with
+    it, to the character, and registering a new one is the provider's admins'
+    to do. So these stay where the first deployment registered them -- the
+    OpenID Connect one at `/mit/callback`, though sign-in starts at `/oidc`."""
+    assert auth.oidc_config.redirect_uri == auth.base_uri + "/login/mit/callback"
+    assert auth.microsoft_config.redirect_uri == auth.base_uri + "/login/microsoft/callback"
+    assert auth.github_config.redirect_uri == auth.base_uri + "/login/github/callback"
+
+
 async def test_development_sign_in_is_offered_only_in_development(
     test_client: TestClient, monkeypatch: MonkeyPatch
 ):
