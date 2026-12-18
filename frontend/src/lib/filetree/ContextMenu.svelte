@@ -14,7 +14,7 @@
   import { entries } from "./entries";
 
   /** Something the menu offers to do. */
-  type Doing = {
+  type Command = {
     label: string;
     run: () => void;
     danger?: boolean;
@@ -30,17 +30,17 @@
    * missing. Drawn muted, wrapping, and skipped by the keyboard, because a
    * line that cannot be run is not a stop on the way to one that can.
    */
-  type Saying = {
+  type Note = {
     label: string;
     note: true;
     /** Draws a divider above this note. */
     divided?: boolean;
   };
 
-  export type Action = Doing | Saying;
+  export type Action = Command | Note;
 
   /** Narrowed here rather than at each use, which is what keeps `run` required. */
-  export const isNote = (action: Action): action is Saying => "note" in action;
+  export const isNote = (action: Action): action is Note => "note" in action;
 
   /** The surface's own holes, same shape as the tree's. */
   export type Variables = Partial<{
@@ -139,7 +139,7 @@
    * arrow key has moved it, which is the only moment where a person needs
    * telling where they are and cannot see it for themselves.
    */
-  let steered = $state(false);
+  let hasSteered = $state(false);
 
   // The tree slots this into an anchor element it has already positioned over
   // the row, so the menu only has to say which corner of that anchor to hang
@@ -159,7 +159,7 @@
     const move = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (move === undefined) return;
     event.preventDefault();
-    steered = true;
+    hasSteered = true;
     step(items(), document.activeElement, move)?.focus({ preventScroll: true });
   };
 </script>
@@ -171,7 +171,7 @@
   tabindex="-1"
   data-file-tree-context-menu-root="true"
   class:flipped
-  class:steered
+  class:steered={hasSteered}
   class:trailing={!fromPointer(anchor)}
   onkeydown={navigate}
   {style}

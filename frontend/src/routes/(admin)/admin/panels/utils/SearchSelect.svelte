@@ -11,7 +11,7 @@
   export type Option = { value: string; label: string };
 
   /** The options whose label contains every word of `query`, in their order. */
-  export const matching = (options: Option[], query: string): Option[] => {
+  export const findMatches = (options: Option[], query: string): Option[] => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     if (words.length === 0) return options;
     return options.filter(({ label }) => {
@@ -53,7 +53,7 @@
   let active = $state(0);
 
   const selected = $derived(options.find((option) => option.value === value));
-  const matches = $derived(matching(options, query));
+  const matches = $derived(findMatches(options, query));
 
   const show = () => {
     if (open) return;

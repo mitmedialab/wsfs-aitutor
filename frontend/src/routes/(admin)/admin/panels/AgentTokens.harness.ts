@@ -41,14 +41,14 @@ export const fake = (start: Partial<AgentTokens> = {}, refuse?: (call: Call) => 
     list: async () => structuredClone(state),
     issue: (request) =>
       answer(["issue", request], () => {
-        const made = entry({
+        const newEntry = entry({
           id: `T${state.tokens.length + 1}`,
           name: request.name,
           created_at: new Date().toISOString(),
           expires_at: inDays(request.days),
         });
-        state.tokens = [made, ...state.tokens];
-        return { token: TOKEN, entry: made };
+        state.tokens = [newEntry, ...state.tokens];
+        return { token: TOKEN, entry: newEntry };
       }),
     revoke: (id) =>
       answer(["revoke", id], () => {
@@ -61,18 +61,18 @@ export const fake = (start: Partial<AgentTokens> = {}, refuse?: (call: Call) => 
 };
 
 /** Where `History.svelte` keeps what it is given, across visits. */
-export const KEPT = "admin-history";
+export const HISTORY_KEY = "admin-history";
 
 /**
  * The panel as the admin page has it: beside the real `History`, and given
  * its `addHistory` the way `PanelViewer` gives it, in the context. What the
- * history is given then lands in localStorage, which `kept` reads.
+ * history is given then lands in localStorage, which `readHistory` reads.
  */
 export const withHistory = (Panel: Component<{ api?: Api }>, api: Api) => {
-  localStorage.removeItem(KEPT);
+  localStorage.removeItem(HISTORY_KEY);
   const root = document.body.appendChild(document.createElement("div"));
   let add: AddHistory = () => {};
-  const history = mount(History, { target: root, props: { setAddHistory: (given) => (add = given) } });
+  const history = mount(History, { target: root, props: { setAddHistory: (handler) => (add = handler) } });
   const panel = mount(Panel, {
     target: root,
     props: { api },
@@ -80,15 +80,15 @@ export const withHistory = (Panel: Component<{ api?: Api }>, api: Api) => {
   });
   return {
     root,
-    kept: () => {
+    readHistory: () => {
       flushSync();
-      return localStorage.getItem(KEPT) ?? "";
+      return localStorage.getItem(HISTORY_KEY) ?? "";
     },
-    done: () => {
+    cleanUp: () => {
       unmount(panel);
       unmount(history);
       root.remove();
-      localStorage.removeItem(KEPT);
+      localStorage.removeItem(HISTORY_KEY);
     },
   };
 };

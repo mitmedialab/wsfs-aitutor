@@ -26,15 +26,15 @@ export type Call = { name: Operation; args: any };
 export const serve = (answers: Partial<Record<Operation, (args: any) => unknown>>) => {
   const calls: Call[] = [];
   const service = DefaultService as unknown as Record<string, unknown>;
-  const replaced = new Map<string, unknown>();
+  const originals = new Map<string, unknown>();
   for (const [name, answer] of Object.entries(answers)) {
-    replaced.set(name, service[name]);
+    originals.set(name, service[name]);
     service[name] = (args: unknown) => {
       calls.push({ name: name as Operation, args });
       try {
         return Promise.resolve(answer!(args));
-      } catch (refused) {
-        return Promise.reject(refused);
+      } catch (reason) {
+        return Promise.reject(reason);
       }
     };
   }
@@ -42,7 +42,7 @@ export const serve = (answers: Partial<Record<Operation, (args: any) => unknown>
     calls,
     /** The calls to one operation, in order. */
     to: (name: Operation) => calls.filter((call) => call.name === name),
-    restore: () => replaced.forEach((method, name) => (service[name] = method)),
+    restore: () => originals.forEach((method, name) => (service[name] = method)),
   };
 };
 
@@ -61,7 +61,7 @@ export const COURSES = { courses: [{ id: "K1", name: "Intro to Programming" }] }
  * The panel as `PanelViewer` mounts it: with an `addHistory` in its context,
  * here one that records what it is given.
  */
-export const mounted = (Panel: Component<any>) => {
+export const mountPanel = (Panel: Component<any>) => {
   const root = document.body.appendChild(document.createElement("div"));
   const history: { title: string; content: unknown }[] = [];
   const add: AddHistory = (title, content) => history.push({ title, content });
@@ -87,7 +87,7 @@ export const mounted = (Panel: Component<any>) => {
       [...root.querySelectorAll('[role="option"]')].find(
         (li) => li.textContent?.trim() === label,
       ) as HTMLElement,
-    done: () => {
+    cleanUp: () => {
       unmount(panel);
       root.remove();
     },
@@ -106,7 +106,7 @@ export const preview = ({ releaseLocal, timeZone }: { releaseLocal: string; time
 });
 
 /** An activity as `GET /admin/for_course` lists it, released as given. */
-export const listed = (id: string, name: string, local = "2026-09-01T09:00", zone = "UTC") => ({
+export const createListedActivity = (id: string, name: string, local = "2026-09-01T09:00", zone = "UTC") => ({
   id,
   name,
   available: true,
@@ -119,7 +119,7 @@ export const listed = (id: string, name: string, local = "2026-09-01T09:00", zon
  * nothing about teaching: the default first, then the activity's own file;
  * the course's, listed, is not there yet.
  */
-export const TAUGHT = {
+export const INSTRUCTION_PREVIEW = {
   parts: [
     { path: null, text: "Give a hint before an answer, and keep it short." },
     { path: "/activity/TUTOR.md", text: "# Week 1\n\nTalk about loops.\n" },
@@ -129,7 +129,7 @@ export const TAUGHT = {
 };
 
 /** What `InstructionPreview` shows: each part's heading and length, the total, and what is not told. */
-export const taught = (root: Element) => {
+export const readInstructions = (root: Element) => {
   const text = (node: Element | null) => (node?.textContent ?? "").replace(/\s+/g, " ").trim();
   return {
     parts: [...root.querySelectorAll('[data-region="instruction-part"] summary')].map((summary) =>
@@ -141,7 +141,7 @@ export const taught = (root: Element) => {
 };
 
 /** The framed page saying, from inside `frame`, that its files changed (`lib/embedded.ts`). */
-export const saidFrom = (frame: HTMLIFrameElement) =>
+export const postFilesChangeFrom = (frame: HTMLIFrameElement) =>
   window.dispatchEvent(
     new MessageEvent("message", {
       data: { type: "wsfs-aitutor:files-changed" },

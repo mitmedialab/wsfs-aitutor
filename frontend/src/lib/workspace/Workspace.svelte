@@ -81,7 +81,7 @@
   import { RunHistory } from "./runs.svelte";
   import Assistant, { type ChatText } from "../tutor/Assistant.svelte";
   import { consent, type Changes } from "../tutor/consent.svelte";
-  import { Thinking } from "../tutor/thinking.svelte";
+  import { ThinkingLevels } from "../tutor/thinking.svelte";
   import { Conversation } from "../tutor/conversation.svelte";
   import { code } from "../tutor/code.svelte";
   import type { Outcome } from "./Runner.svelte";
@@ -281,7 +281,7 @@
    * is built and thrown away as the dock rearranges, and a choice that went
    * with the panel would be a choice somebody made about a panel that is gone.
    */
-  const thinking = new Thinking();
+  const thinking = new ThinkingLevels();
 
   /**
    * NO REQUEST HERE, and that is the point of the prop.
@@ -297,7 +297,7 @@
    * the levels before it renders this -- and wrong the first time anything
    * sets them later.
    */
-  $effect(() => thinking.told(tutorThinking ?? []));
+  $effect(() => thinking.setLevels(tutorThinking ?? []));
 
   /** The same, for whether changes may be made without asking. */
   $effect(() => {
@@ -521,7 +521,7 @@
 
     /** What the tutor's code tools may do here, for as long as this is open. See `handles.ts`. */
     cleanup.add(
-      code.held(
+      code.register(
         codeHands({
           workspace,
           snapshot,

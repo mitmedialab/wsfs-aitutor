@@ -18,7 +18,7 @@
   says so, with no buttons.
 -->
 <script lang="ts">
-  import { code, lineDiff, type Applied, type CodeHands } from "./code.svelte";
+  import { code, lineDiff, type ApplyResult, type CodeHands } from "./code.svelte";
   import type { Choice, Part } from "./conversation.svelte";
   import type Self from "./ProposedChange.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
@@ -37,16 +37,16 @@
   /** Lines of a new file shown before the rest is folded away. */
   const PREVIEW_LINES = 40;
 
-  const creating = $derived(part.name === "create_file");
+  const isNewFile = $derived(part.name === "create_file");
   const data = $derived((part.result?.data ?? {}) as { path?: string; line?: number; status?: string });
   /** Made when the tutor asked, because the student lets it change their files without asking. */
-  const madeAtOnce = $derived(part.result?.ok === true && data.status === "applied");
+  const wasMadeAtOnce = $derived(part.result?.ok === true && data.status === "applied");
   /** The path as the browser resolved it when the tutor proposed; the tutor's own until then. */
   const path = $derived(String(data.path ?? part.input.path ?? ""));
   const why = $derived(String(part.input.why ?? "").trim());
 
   const lines = $derived(
-    creating
+    isNewFile
       ? String(part.input.content ?? "")
           .replace(/\n$/, "")
           .split("\n")
@@ -54,7 +54,7 @@
       : lineDiff(String(part.input.find ?? ""), String(part.input.replace ?? "")),
   );
   let unfolded = $state(false);
-  const visibleLines = $derived(creating && !unfolded ? lines.slice(0, PREVIEW_LINES) : lines);
+  const visibleLines = $derived(isNewFile && !unfolded ? lines.slice(0, PREVIEW_LINES) : lines);
 
   type Stage = "waiting" | "refused" | "offered" | "applying" | "applied" | "dismissed" | "failed";
   let choice = $state<"applying" | "applied" | "dismissed" | "failed">();
@@ -63,24 +63,24 @@
   const stage: Stage = $derived(
     choice ??
       part.choice ??
-      (part.result === undefined ? "waiting" : !part.result.ok ? "refused" : madeAtOnce ? "applied" : "offered"),
+      (part.result === undefined ? "waiting" : !part.result.ok ? "refused" : wasMadeAtOnce ? "applied" : "offered"),
   );
   /** Applied on an earlier visit: the editor's undo history went with that page. */
-  const appliedBefore = $derived(!choice && part.choice === "applied");
+  const wasAppliedBefore = $derived(!choice && part.choice === "applied");
 
   const apply = async () => {
-    const using = hands ?? code.current;
-    if (!using) {
+    const activeHands = hands ?? code.current;
+    if (!activeHands) {
       choice = "failed";
       failure = "The workspace is not open here.";
       return;
     }
     choice = "applying";
-    let outcome: Applied;
+    let outcome: ApplyResult;
     try {
-      outcome = creating
-        ? await using.create(path, String(part.input.content ?? ""))
-        : await using.apply(path, String(part.input.find ?? ""), String(part.input.replace ?? ""));
+      outcome = isNewFile
+        ? await activeHands.create(path, String(part.input.content ?? ""))
+        : await activeHands.apply(path, String(part.input.find ?? ""), String(part.input.replace ?? ""));
     } catch (reason) {
       outcome = { ok: false, why: reason instanceof Error ? reason.message : String(reason) };
     }
@@ -109,11 +109,11 @@
   };
   const status = $derived(
     stage === "applied"
-      ? creating
-        ? `Created ${path}${madeAtOnce && !choice ? " without asking, as you allow" : ""}.`
-        : appliedBefore
+      ? isNewFile
+        ? `Created ${path}${wasMadeAtOnce && !choice ? " without asking, as you allow" : ""}.`
+        : wasAppliedBefore
           ? "Applied."
-          : `Applied${madeAtOnce && !choice ? " without asking, as you allow" : ""}. Ctrl+Z in the editor takes it back.`
+          : `Applied${wasMadeAtOnce && !choice ? " without asking, as you allow" : ""}. Ctrl+Z in the editor takes it back.`
       : stage === "failed"
         ? `Not applied: ${failure}`
         : stageLabels[stage],
@@ -127,8 +127,8 @@
   data-path={path}
 >
   <div class="text-muted-foreground border-b px-2 py-1 text-xs">
-    {creating ? "Suggested new file" : "Suggested change to"}
-    <code class="text-foreground">{path}</code>{#if !creating && data.line}, line {data.line}{/if}
+    {isNewFile ? "Suggested new file" : "Suggested change to"}
+    <code class="text-foreground">{path}</code>{#if !isNewFile && data.line}, line {data.line}{/if}
   </div>
   {#if why}
     <p class="px-2 py-1 text-xs">{why}</p>
@@ -170,7 +170,7 @@
         onclick={apply}
         data-region="proposal-apply"
       >
-        {creating ? "Create" : "Apply"}
+        {isNewFile ? "Create" : "Apply"}
       </button>
       <button
         type="button"
@@ -198,7 +198,7 @@
   Dismiss changes nothing, and a proposal the browser refused offers no
   button at all.
 -->
-{#snippet appliedOnlyWhenPressed(
+{#snippet aChangeIsAppliedOnlyWhenPressed(
   ProposedChange: typeof Self,
   pocket: { card: HTMLElement },
   h: typeof harness,
@@ -212,7 +212,7 @@
     expect(hands.calls).toEqual([]);
     expect(h.diffOf(pocket.card)).toEqual(["-     return sum(xs) / len(xs)", "+     return sum(xs) / max(len(xs), 1)"]);
     h.press(pocket.card, "proposal-apply");
-    await h.settled();
+    await h.settle();
     expect(hands.calls).toEqual([["apply", "main.py", "    return sum(xs) / len(xs)", "    return sum(xs) / max(len(xs), 1)"]]);
     expect(h.stateOf(pocket.card)).toBe("applied");
     expect(h.statusOf(pocket.card)).toBe("Applied. Ctrl+Z in the editor takes it back.");
@@ -232,7 +232,7 @@
   </div>
   {test(async ({ expect }) => {
     h.press(pocket.card, "proposal-dismiss");
-    await h.settled();
+    await h.settle();
     expect(hands.calls).toEqual([]);
     expect(h.stateOf(pocket.card)).toBe("dismissed");
     expect(pocket.card.querySelector('[data-region="proposal-apply"]')).toBe(null);
@@ -252,7 +252,7 @@
   </div>
   {test(async ({ expect }) => {
     h.press(pocket.card, "proposal-apply");
-    await h.settled();
+    await h.settle();
     expect(h.stateOf(pocket.card)).toBe("failed");
     expect(h.statusOf(pocket.card)).toBe("Not applied: those lines have changed since");
     expect(hands.choices).toEqual([]);
@@ -267,7 +267,7 @@
 )}
   {@const hands = h.makeRecorder()}
   <div bind:this={pocket.card}>
-    <ProposedChange part={h.REFUSED} hands={hands.hands} />
+    <ProposedChange part={h.REFUSED_EDIT} hands={hands.hands} />
   </div>
   {test(async ({ expect }) => {
     expect(h.stateOf(pocket.card)).toBe("refused");
@@ -276,7 +276,7 @@
   })}
 {/snippet}
 
-{#snippet createdWhenPressed(
+{#snippet aFileIsCreatedWhenPressed(
   ProposedChange: typeof Self,
   pocket: { card: HTMLElement },
   h: typeof harness,
@@ -289,7 +289,7 @@
   {test(async ({ expect }) => {
     expect(h.diffOf(pocket.card)).toEqual(["+ import main", "+ ", "+ assert main.average([2]) == 2"]);
     h.press(pocket.card, "proposal-apply");
-    await h.settled();
+    await h.settle();
     expect(hands.calls).toEqual([["create", "tests/test_main.py", "import main\n\nassert main.average([2]) == 2\n"]]);
     expect(h.statusOf(pocket.card)).toBe("Created tests/test_main.py.");
   })}
@@ -303,7 +303,7 @@
 )}
   {@const hands = h.makeRecorder()}
   <div bind:this={pocket.card}>
-    <ProposedChange part={h.MADE} hands={hands.hands} />
+    <ProposedChange part={h.EDIT_MADE_AT_ONCE} hands={hands.hands} />
   </div>
   {test(async ({ expect }) => {
     expect(hands.calls).toEqual([]);
@@ -326,7 +326,7 @@
 )}
   {@const hands = h.makeRecorder()}
   <div bind:this={pocket.card}>
-    <ProposedChange part={h.APPLIED} hands={hands.hands} recordChoice={hands.recordChoice} />
+    <ProposedChange part={h.APPLIED_EDIT} hands={hands.hands} recordChoice={hands.recordChoice} />
   </div>
   {test(async ({ expect }) => {
     expect(h.stateOf(pocket.card)).toBe("applied");
@@ -344,7 +344,7 @@
 )}
   {@const hands = h.makeRecorder()}
   <div bind:this={pocket.card}>
-    <ProposedChange part={h.DISMISSED} hands={hands.hands} recordChoice={hands.recordChoice} />
+    <ProposedChange part={h.DISMISSED_EDIT} hands={hands.hands} recordChoice={hands.recordChoice} />
   </div>
   {test(async ({ expect }) => {
     expect(h.stateOf(pocket.card)).toBe("dismissed");
@@ -361,7 +361,7 @@
 )}
   {@const hands = h.makeRecorder()}
   <div bind:this={pocket.card}>
-    <ProposedChange part={h.CREATED} hands={hands.hands} />
+    <ProposedChange part={h.CREATED_FILE} hands={hands.hands} />
   </div>
   {test(async ({ expect }) => {
     expect(h.stateOf(pocket.card)).toBe("applied");

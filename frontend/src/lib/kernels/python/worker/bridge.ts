@@ -16,15 +16,15 @@ import {
   type SyncCallMessages,
   type SyncCallTargets,
 } from "./sync-call";
-import { settled } from "./settled";
-import type { Typed } from "../utils";
+import { outcomes } from "./settled";
+import type { TaggedUnion } from "../utils";
 
 export type BridgeMessages = ProxyMessages &
   SyncCallMessages &
   ChannelChunkMessage;
 
 /** Which request a message belongs to, stamped on as it leaves the worker. */
-export type BridgeMessage = Typed<BridgeMessages> & { request: number };
+export type BridgeMessage = TaggedUnion<BridgeMessages> & { request: number };
 
 const BRIDGE_MESSAGE_TYPES = new Set<string>([
   "proxy_reflect",
@@ -78,7 +78,7 @@ export class HostBridge {
   private answer(message: SyncCallMessages["sync_call"], request: number) {
     this.calls
       .respond(message, request)
-      .catch((error) => this.objects.respond(settled.failure(error), request));
+      .catch((error) => this.objects.respond(outcomes.failure(error), request));
   }
 
   dispose() {

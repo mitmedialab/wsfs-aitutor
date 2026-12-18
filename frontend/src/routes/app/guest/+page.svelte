@@ -23,11 +23,11 @@
 
   const refuse = (reason: string) => {
     failure = reason;
-    window.__starting?.done();
+    window.__startup?.finish();
   };
 
   onMount(async () => {
-    window.__starting?.at("identity");
+    window.__startup?.at("identity");
     const secret = guestSecret(window.location.hash);
     /**
      * Read, so out of the address bar and this tab's history -- with the
@@ -45,7 +45,7 @@
     try {
       // The session there is, if any: none is how a guest arrives.
       await authorize();
-      window.__starting?.at("workspace");
+      window.__startup?.at("workspace");
       const { activity, owner } = await redeemGuestLink(secret);
       window.location.replace(workspaceUrl({ activity, user: owner }));
     } catch (reason) {

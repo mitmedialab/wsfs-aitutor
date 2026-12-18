@@ -90,7 +90,7 @@
   const onBoard = $derived(part.name !== "edit_document");
   const why = $derived(String(part.input.why ?? "").trim());
   const lines = $derived(changeLines(part.name, part.input ?? {}));
-  const madeAtOnce = $derived(part.result?.ok === true && data.status === "applied");
+  const wasMadeAtOnce = $derived(part.result?.ok === true && data.status === "applied");
 
   type Stage = "waiting" | "refused" | "offered" | "applying" | "applied" | "dismissed" | "failed";
   let choice = $state<"applying" | "applied" | "dismissed" | "failed">();
@@ -99,7 +99,7 @@
   const stage: Stage = $derived(
     choice ??
       part.choice ??
-      (part.result === undefined ? "waiting" : !part.result.ok ? "refused" : madeAtOnce ? "applied" : "offered"),
+      (part.result === undefined ? "waiting" : !part.result.ok ? "refused" : wasMadeAtOnce ? "applied" : "offered"),
   );
 
   const apply = async () => {
@@ -121,7 +121,7 @@
 
   const status = $derived(
     stage === "applied"
-      ? madeAtOnce && !choice
+      ? wasMadeAtOnce && !choice
         ? "Made without asking, as you allow."
         : "Applied."
       : stage === "failed"
@@ -198,7 +198,7 @@
   TESTS. Nothing changes until Apply; Dismiss changes nothing; a change made
   at once offers no buttons; a file no longer open says so.
 -->
-{#snippet appliedOnlyWhenPressed(
+{#snippet aChangeIsAppliedOnlyWhenPressed(
   ProposedAction: typeof Self,
   pocket: { card: HTMLElement },
   h: typeof harness,
@@ -212,7 +212,7 @@
     expect(recorder.calls).toEqual([]);
     expect(h.linesOf(pocket.card)).toEqual(["add text “x = 3”", "add equation “y=2x”"]);
     h.press(pocket.card, "proposal-apply");
-    await h.settled();
+    await h.settle();
     expect(recorder.calls).toEqual([["add_to_board", "lesson.board"]]);
     expect(h.stateOf(pocket.card)).toBe("applied");
     expect(h.statusOf(pocket.card)).toBe("Applied.");
@@ -233,7 +233,7 @@
   {test(async ({ expect }) => {
     expect(h.linesOf(pocket.card)).toEqual(["set cards[2].back to “Paris”", "remove cards.4"]);
     h.press(pocket.card, "proposal-dismiss");
-    await h.settled();
+    await h.settle();
     expect(recorder.calls).toEqual([]);
     expect(h.stateOf(pocket.card)).toBe("dismissed");
     expect(recorder.choices).toEqual(["dismissed"]);
@@ -252,7 +252,7 @@
   </div>
   {test(async ({ expect }) => {
     h.press(pocket.card, "proposal-apply");
-    await h.settled();
+    await h.settle();
     expect(h.stateOf(pocket.card)).toBe("failed");
     expect(h.statusOf(pocket.card)).toBe("Not applied: deck.cards is not open here.");
     expect(recorder.choices).toEqual([]);
@@ -267,7 +267,7 @@
 )}
   {@const recorder = h.makeRecorder()}
   <div bind:this={pocket.card}>
-    <ProposedAction part={h.MADE} make={recorder.make} />
+    <ProposedAction part={h.EDIT_MADE_AT_ONCE} make={recorder.make} />
   </div>
   {test(async ({ expect }) => {
     expect(h.stateOf(pocket.card)).toBe("applied");
@@ -285,7 +285,7 @@
 )}
   {@const recorder = h.makeRecorder()}
   <div bind:this={pocket.card}>
-    <ProposedAction part={h.APPLIED} make={recorder.make} recordChoice={recorder.recordChoice} />
+    <ProposedAction part={h.APPLIED_ADD} make={recorder.make} recordChoice={recorder.recordChoice} />
   </div>
   {test(async ({ expect }) => {
     expect(h.stateOf(pocket.card)).toBe("applied");
@@ -303,7 +303,7 @@
 )}
   {@const recorder = h.makeRecorder()}
   <div bind:this={pocket.card}>
-    <ProposedAction part={h.DISMISSED} make={recorder.make} recordChoice={recorder.recordChoice} />
+    <ProposedAction part={h.DISMISSED_EDIT} make={recorder.make} recordChoice={recorder.recordChoice} />
   </div>
   {test(async ({ expect }) => {
     expect(h.stateOf(pocket.card)).toBe("dismissed");

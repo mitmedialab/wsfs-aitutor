@@ -20,34 +20,34 @@
   import { onMount } from "svelte";
   import { page } from "$app/state";
   import { authorizeOrRedirect } from "$lib/api";
-  import { framedFrom, sayChanged } from "$lib/embedded";
+  import { framedFilesFrom, sayChanged } from "$lib/embedded";
   import OpenWorkspace from "../OpenWorkspace.svelte";
-  import { said, type Target } from "../opening";
+  import { describeFailure, type Target } from "../opening";
 
   /** Read once, as the page opens: another frame is another page. */
-  const framed = framedFrom(page.url.search);
+  const framedFiles = framedFilesFrom(page.url.search);
 
   let target = $state<Target>();
   let failure = $state<string>();
 
   onMount(async () => {
     try {
-      if (!framed) {
+      if (!framedFiles) {
         failure = "This page shows a course's or an activity's files: its address names neither.";
-        return window.__starting?.done();
+        return window.__startup?.finish();
       }
-      window.__starting?.at("identity");
+      window.__startup?.at("identity");
       const url = new URL(page.url.href);
       // Not signed in: on its way to `/login/`, and still opening until then.
       if (!(await authorizeOrRedirect({ route: { id: url.pathname as any }, url }))) return;
       // `OpenWorkspace` takes it from here, and takes the loading screen down.
       target =
-        framed.files === "course"
-          ? { files: "course", course: framed.course }
-          : { files: "activity", activity: framed.activity };
+        framedFiles.files === "course"
+          ? { files: "course", course: framedFiles.course }
+          : { files: "activity", activity: framedFiles.activity };
     } catch (reason) {
-      failure = said(reason);
-      window.__starting?.done();
+      failure = describeFailure(reason);
+      window.__startup?.finish();
     }
   });
 </script>
@@ -56,6 +56,6 @@
   {#if failure}
     <p class="text-destructive p-4 text-sm" data-region="open-failed">{failure}</p>
   {:else if target}
-    <OpenWorkspace {target} opening={framed?.open} onchanged={() => sayChanged(window)} />
+    <OpenWorkspace {target} openPath={framedFiles?.open} onchange={() => sayChanged(window)} />
   {/if}
 </div>

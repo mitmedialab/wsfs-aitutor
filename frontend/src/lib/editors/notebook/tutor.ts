@@ -12,7 +12,7 @@ import type * as Y from "yjs";
 
 import { JsonDocument, parsePath, pathText, type DocEdit, type Format } from "../../json/document";
 import type { Json } from "../../json/parse";
-import type { DocumentHandle, Edited } from "../../documents/registry.svelte";
+import type { DocumentHandle, EditResult } from "../../documents/registry.svelte";
 import { NOTEBOOK, type Cell, type NotebookText, type Output } from "./model";
 import { holdingOf } from "./outputs";
 
@@ -52,7 +52,7 @@ const ANY: Format<Json | undefined> = { policy: NOTEBOOK, empty: () => ({}), rea
 export const notebookHandle = (
   notebook: NotebookText,
   where: { entry: string; path: string; text: Y.Text; picture: () => Promise<Blob | undefined> },
-): Omit<DocumentHandle, "edit"> & { edit: (edits: DocEdit[], lastRead?: string) => Edited; destroy: () => void } => {
+): Omit<DocumentHandle, "edit"> & { edit: (edits: DocEdit[], lastRead?: string) => EditResult; destroy: () => void } => {
   // For edits the notebook has no operation of its own for; it settles the text itself.
   const plain = new JsonDocument(where.text, ANY, { settle: false });
   /**
@@ -136,7 +136,7 @@ export const notebookHandle = (
     text: () => where.text.toString(),
     describe: () => describeNotebook(notebook.cells),
     picture: where.picture,
-    edit: (edits: DocEdit[], lastRead?: string): Edited => {
+    edit: (edits: DocEdit[], lastRead?: string): EditResult => {
       cellsAsRead = readOf(lastRead);
       const messages: string[] = [];
       let ok = true;

@@ -41,7 +41,7 @@
    * 2027, 9:00 AM EST". A zone this browser doesn't know is shown as UTC;
    * text that isn't an instant, as it is.
    */
-  export const shownAt = (iso: string, zone: string): string => {
+  export const formatInZone = (iso: string, zone: string): string => {
     const options: Intl.DateTimeFormatOptions = {
       weekday: "short",
       year: "numeric",
@@ -93,10 +93,10 @@
   const zones = $derived(zonesWith(zone));
 
   /**
-   * The server's reading of a wall clock (`asked`) in a zone, or why it
+   * The server's reading of a wall clock (`wallClock`) in a zone, or why it
    * refused: the last one answered, which may trail the fields by a request.
    */
-  let reading = $state<{ release: Release; asked: string } | { refusal: string } | undefined>();
+  let reading = $state<{ release: Release; wallClock: string } | { refusal: string } | undefined>();
 
   const detail = (e: any): string =>
     typeof e?.body?.detail === "string" ? e.body.detail : (e?.message ?? String(e));
@@ -107,7 +107,7 @@
     const [releaseLocal, timeZone] = [local, zone];
     const mine = ++requestSeq;
     request("releasePreview", "query", { releaseLocal, timeZone }).then(
-      (release) => mine === requestSeq && (reading = { release, asked: releaseLocal }),
+      (release) => mine === requestSeq && (reading = { release, wallClock: releaseLocal }),
       (e) => mine === requestSeq && (reading = { refusal: detail(e) }),
     );
   });
@@ -116,13 +116,13 @@
     if (!reading) return "";
     if ("refusal" in reading) return reading.refusal;
     const { released_at, time_zone, release_local } = reading.release;
-    const there = shownAt(released_at, time_zone);
+    const there = formatInZone(released_at, time_zone);
     const shiftNote =
-      release_local.slice(0, 16) !== reading.asked.slice(0, 16)
-        ? ` (${reading.asked.slice(11, 16)} doesn't happen that day there: the clocks go forward)`
+      release_local.slice(0, 16) !== reading.wallClock.slice(0, 16)
+        ? ` (${reading.wallClock.slice(11, 16)} doesn't happen that day there: the clocks go forward)`
         : "";
     const open = Date.parse(released_at) <= Date.now() ? " Students may open it now." : "";
-    const yours = here === time_zone ? ", your time" : `, ${shownAt(released_at, here)} here`;
+    const yours = here === time_zone ? ", your time" : `, ${formatInZone(released_at, here)} here`;
     return `Opens ${there}${shiftNote}${yours}.${open}`;
   });
 </script>

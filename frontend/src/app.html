@@ -77,14 +77,14 @@
 				color: oklch(0.985 0 0);
 			}
 
-			/* Faded out first, removed after -- see `done` below. `display: none`
+			/* Faded out first, removed after -- see `finish` below. `display: none`
 			   would cut the transition off at the first frame. */
 			#starting.starting-done {
 				opacity: 0;
 				pointer-events: none;
 			}
 
-			/* Not a workspace page: nothing here will ever call `done`. */
+			/* Not a workspace page: nothing here will ever call `finish`. */
 			.no-starting #starting {
 				display: none;
 			}
@@ -264,13 +264,13 @@
 
 				let gone = false;
 
-				window.__starting = {
+				window.__startup = {
 					at(stage) {
-						const said = STAGES[stage];
+						const text = STAGES[stage];
 						const element = document.getElementById("starting-stage");
-						if (!gone && said && element) element.textContent = said;
+						if (!gone && text && element) element.textContent = text;
 					},
-					done() {
+					finish() {
 						if (gone) return;
 						gone = true;
 						const element = document.getElementById("starting");

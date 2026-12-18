@@ -52,7 +52,7 @@
 {#snippet sendsTheAdminBoxEitherWay(Panel: typeof Self, h: typeof harness, test: Test)}
   {test(async ({ expect, user }) => {
     const server = h.serve({ userCreate: () => ({ id: "U1" }) });
-    const panel = h.mounted(Panel);
+    const panel = h.mountPanel(Panel);
     try {
       const box = panel.root.querySelector('input[type="checkbox"]') as HTMLInputElement;
       await user.type(panel.root.querySelector('input[type="text"]')!, "ada@example.edu");
@@ -74,7 +74,7 @@
         "Create User -- ada@example.edu",
       ]);
     } finally {
-      panel.done();
+      panel.cleanUp();
       server.restore();
     }
   })}

@@ -182,8 +182,8 @@
     const host = menu.surface?.querySelector<HTMLElement>("file-tree-container");
     if (!host) return;
     return fileDropsIn(host, {
-      accepting: () => !readonly,
-      dropped: (transfer, folder) => {
+      isAccepting: () => !readonly,
+      onDrop: (transfer, folder) => {
         const droppedItems = readDropItems(transfer);
         const targetFolder = tree.item(folder);
         if (Tree.isDirectory(targetFolder)) targetFolder.expand();

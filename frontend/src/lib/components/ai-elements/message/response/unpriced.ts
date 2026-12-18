@@ -14,7 +14,7 @@ const LONE_NUMBER = /\$(\d[\d.,]*)\$(?!\$)/g;
  * has a `$` straight after its number, so prose is untouched; code, inline
  * or fenced, is skipped, and so is display math (`$$1$$`).
  */
-export const unpriced = (text: string) =>
+export const escapeLoneNumbers = (text: string) =>
   text
     .split(CODE)
     .map((piece, i) => (i % 2 === 1 ? piece : piece.replace(LONE_NUMBER, "${}$1$")))
@@ -22,13 +22,13 @@ export const unpriced = (text: string) =>
 
 import type { Table } from "../../../../../../suede.nests/dsl.import.meta.vitest.ts";
 
-declare namespace unpriced {
+declare namespace escapeLoneNumbers {
   /**
    * A lone number in inline math gains `{}`; prices, display math and code
    * are left exactly as they were.
    */
   export type Rules = Table<
-    typeof unpriced,
+    typeof escapeLoneNumbers,
     [
       [
         args: [text: "Changed $a$ to $1$ -- now the tangent at $(1,1)$"],

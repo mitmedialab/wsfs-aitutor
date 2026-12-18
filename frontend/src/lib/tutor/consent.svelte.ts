@@ -27,7 +27,7 @@ const KEY = "tutor:changes-without-asking";
 /** What the activity lets the tutor do with the student's work. */
 export type Changes = "never" | "offer" | "offer_or_apply";
 
-const stored = () => {
+const readStoredChoice = () => {
   try {
     return globalThis.localStorage?.getItem(KEY) === "true";
   } catch {
@@ -39,11 +39,11 @@ const stored = () => {
  * Whether a change is made without a card: only where the activity offers
  * the choice, and the student made it.
  */
-export const withoutAsking = (changes: Changes, chosen: boolean): boolean =>
-  changes === "offer_or_apply" && chosen;
+export const withoutAsking = (changes: Changes, choice: boolean): boolean =>
+  changes === "offer_or_apply" && choice;
 
 class Consent {
-  #chosen = $state(stored());
+  #choice = $state(readStoredChoice());
 
   /**
    * What the activity allows, as the server sent it with the workspace.
@@ -60,11 +60,11 @@ class Consent {
 
   /** True when the tutor may change the student's files without a card to apply. */
   get changesWithoutAsking() {
-    return withoutAsking(this.changes, this.#chosen);
+    return withoutAsking(this.changes, this.#choice);
   }
 
   set changesWithoutAsking(value: boolean) {
-    this.#chosen = value;
+    this.#choice = value;
     try {
       globalThis.localStorage?.setItem(KEY, String(value));
     } catch {

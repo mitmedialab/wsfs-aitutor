@@ -167,7 +167,7 @@ export type PanelName = keyof typeof PANELS;
  * The panels named, under their headings, in the order given; a heading with
  * none of them is left out.
  */
-export const grouped = (names: readonly PanelName[]): { group: Group; names: PanelName[] }[] =>
+export const groupByHeading = (names: readonly PanelName[]): { group: Group; names: PanelName[] }[] =>
   GROUPS.map((group) => ({ group, names: names.filter((name) => PANELS[name].group === group) })).filter(
     ({ names }) => names.length > 0,
   );
@@ -175,10 +175,10 @@ export const grouped = (names: readonly PanelName[]): { group: Group; names: Pan
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Expect, Invoke } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
 
-declare namespace grouped {
+declare namespace groupByHeading {
   /** each heading lists the panels given, in the order given; a heading with none is left out */
   export type ByHeading = Expect<
-    Invoke<typeof grouped, [names: ["EncodeDecode", "ActivityFiles", "CreateActivity", "CourseFiles"]]>,
+    Invoke<typeof groupByHeading, [names: ["EncodeDecode", "ActivityFiles", "CreateActivity", "CourseFiles"]]>,
     "=",
     [
       { group: "Activities"; names: ["ActivityFiles", "CreateActivity"] },

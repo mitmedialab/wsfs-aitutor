@@ -4,7 +4,7 @@
  * Imported by the component as a type only, so it never reaches a build.
  */
 import { flushSync, tick } from "svelte";
-import type { Applied, CodeHands } from "./code.svelte";
+import type { ApplyResult, CodeHands } from "./code.svelte";
 import type { Choice, Part } from "./conversation.svelte";
 
 type ToolPart = Extract<Part, { type: "tool" }>;
@@ -24,14 +24,14 @@ export const EDIT: ToolPart = {
 };
 
 /** The same fix, refused by the browser when it was proposed. */
-export const REFUSED: ToolPart = {
+export const REFUSED_EDIT: ToolPart = {
   ...EDIT,
   id: "c2",
   result: { ok: false, text: "The student cannot change main.py: this workspace is read-only.", images: [] },
 };
 
 /** The same fix, made when the tutor asked: the student lets it change their files without asking. */
-export const MADE: ToolPart = {
+export const EDIT_MADE_AT_ONCE: ToolPart = {
   ...EDIT,
   id: "c4",
   result: { ok: true, text: "Changed main.py at line 2.", images: [], data: { status: "applied", path: "main.py", line: 2 } },
@@ -47,19 +47,19 @@ export const CREATE: ToolPart = {
 };
 
 /** The fix, applied on an earlier visit: the transcript read back says so. */
-export const APPLIED: ToolPart = { ...EDIT, id: "c5", choice: "applied" };
+export const APPLIED_EDIT: ToolPart = { ...EDIT, id: "c5", choice: "applied" };
 
 /** The fix, dismissed on an earlier visit. */
-export const DISMISSED: ToolPart = { ...EDIT, id: "c6", choice: "dismissed" };
+export const DISMISSED_EDIT: ToolPart = { ...EDIT, id: "c6", choice: "dismissed" };
 
 /** The new file, made on an earlier visit. */
-export const CREATED: ToolPart = { ...CREATE, id: "c7", choice: "applied" };
+export const CREATED_FILE: ToolPart = { ...CREATE, id: "c7", choice: "applied" };
 
 /**
  * Hands that keep every apply and create, answering each with `answer`, and
  * `recordChoice`, which keeps what the card said the student did.
  */
-export const makeRecorder = (answer: Applied = { ok: true }) => {
+export const makeRecorder = (answer: ApplyResult = { ok: true }) => {
   const calls: unknown[][] = [];
   const choices: Choice[] = [];
   const hands: CodeHands = {
@@ -86,7 +86,7 @@ export const press = (card: HTMLElement, region: string) => {
 };
 
 /** After a click's promise has settled and the card has drawn it. */
-export const settled = async () => {
+export const settle = async () => {
   await tick();
   await Promise.resolve();
   flushSync();

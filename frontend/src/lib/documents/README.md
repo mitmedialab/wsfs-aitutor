@@ -85,4 +85,4 @@ recent one to copy.
    which `FileView.svelte` mounts beside the file's text; and a paragraph in
    `document.py`'s kit saying what its JSON means (what it is, not how to
    teach with it: that is the course's `TUTOR.md`). Add the new
-   extension to the names pinned under `chosenView` there.
+   extension to the names pinned under `chooseView` there.

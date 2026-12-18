@@ -6,13 +6,13 @@
   `WorkspacePane`, or why it could not open. Fills its parent's height.
 
   ```svelte
-  <OpenWorkspace target={{ activity: "lab-2" }} onopened={(opened) => (title = opened.activity_name)} />
+  <OpenWorkspace target={{ activity: "lab-2" }} onopen={(response) => (title = response.activity_name)} />
   ```
 
   WHAT EVERY PAGE THAT SHOWS A WORKSPACE DOES, in one place: the workspace
   page (`/app/`, under its header) and a framed one (`/app/embed/`, the
   course's or an activity's files in an admin panel). The page decides what
-  to open and draws what goes around it; `onopened` hands it the server's
+  to open and draws what goes around it; `onopen` hands it the server's
   answer for its header.
 
   READ ONCE, as it mounts. `target` names what to open, and opening another
@@ -48,25 +48,25 @@
   import type { WorkspaceAddOn } from "$lib/addons";
   import type { Changes } from "$lib/tutor/consent.svelte";
   import type { ChatText } from "$lib/tutor/Assistant.svelte";
-  import { load, openedAtStart, said, shown, type Opened, type Target } from "./opening";
+  import { load, openAtStart, describeFailure, readPaneSettings, type OpenResponse, type Target } from "./opening";
 
   let {
     target,
-    opening,
+    openPath,
     addons = [],
-    onopened,
-    onchanged,
+    onopen,
+    onchange,
   }: {
     /** What to open. Read once, as this mounts. */
     target: Target;
     /** A file to open as the workspace opens, once it is there: `settings.json`, say. */
-    opening?: string;
+    openPath?: string;
     /** See `Workspace.svelte` and `ADDONS.md`. Read once, as the workspace opens. */
     addons?: WorkspaceAddOn[];
     /** Handed the server's answer as soon as it has one, before the workspace connects. */
-    onopened?: (opened: Opened) => void;
+    onopen?: (response: OpenResponse) => void;
     /** Told whenever the workspace's files change, by anybody. */
-    onchanged?: () => void;
+    onchange?: () => void;
   } = $props();
 
   const BACKEND = API_BASE + "/wsfs";
@@ -92,7 +92,7 @@
    * this inside a different document has no such element, and a workspace
    * that would not open without its own loading screen would be a poor trade.
    */
-  const at = (stage: Stage) => window.__starting?.at(stage);
+  const at = (stage: Stage) => window.__startup?.at(stage);
 
   /**
    * The two things about storage a user has to be told, and neither of them
@@ -121,38 +121,38 @@
 
   let entering = $state<Enter>();
   let readonly = $state(false);
-  /** Whether this person has the tutor here. See `shown` in `opening.ts`. */
+  /** Whether this person has the tutor here. See `readPaneSettings` in `opening.ts`. */
   let tutor = $state(true);
   let chat = $state<ChatText | undefined>(undefined);
   let tutorModel = $state<string | undefined>(undefined);
   let tutorThinking = $state<string[] | undefined>(undefined);
   let tutorChanges = $state<Changes | undefined>(undefined);
-  /** What the workspace shows of itself. See `shown` in `opening.ts`. */
+  /** What the workspace shows of itself. See `readPaneSettings` in `opening.ts`. */
   let layout = $state<Layout>({ kind: "full" });
 
-  /** The page's add-ons, and the one that opens `opening`. */
-  const attached = $derived(opening ? [...addons, openedAtStart(opening)] : addons);
+  /** The page's add-ons, and the one that opens `openPath`. */
+  const attachedAddons = $derived(openPath ? [...addons, openAtStart(openPath)] : addons);
 
   const start = async () => {
     try {
       at("workspace");
-      const opened = await load(target);
-      onopened?.(opened);
-      const shows = shown(opened);
-      readonly = shows.readonly;
-      tutor = shows.tutor;
-      chat = shows.chat;
-      tutorModel = shows.tutorModel;
-      tutorThinking = shows.tutorThinking;
-      tutorChanges = shows.tutorChanges;
-      layout = shows.layout;
+      const response = await load(target);
+      onopen?.(response);
+      const paneSettings = readPaneSettings(response);
+      readonly = paneSettings.readonly;
+      tutor = paneSettings.tutor;
+      chat = paneSettings.chat;
+      tutorModel = paneSettings.tutorModel;
+      tutorThinking = paneSettings.tutorThinking;
+      tutorChanges = paneSettings.tutorChanges;
+      layout = paneSettings.layout;
 
-      setHeaders(opened.starter_files);
+      setHeaders(response.starter_files);
 
       at("connecting");
-      const persistence = await startPersistence(opened.raw_workspace_id, (issue, reclaiming) => {
+      const persistence = await startPersistence(response.raw_workspace_id, (issue, roomIssue) => {
         storage = issue;
-        room = reclaiming;
+        room = roomIssue;
       });
       unwatch = persistence.unwatch;
 
@@ -160,7 +160,7 @@
       // rooms under `none`, Y-Sweet or Liveblocks otherwise.
       entering = (await collaboration()).enter;
       const client = connect({
-        workspace: opened.raw_workspace_id,
+        workspace: response.raw_workspace_id,
         transport: http(BACKEND, authorizedHeaders, reauthorize),
         bytes: persistence.database.bytes,
         outboxStore: persistence.database.outboxStore,
@@ -169,9 +169,9 @@
       });
       workspace = client;
       recoverWhatTheLastSessionLeft(client);
-      if (onchanged) unhear = client.watch(() => onchanged());
+      if (onchange) unhear = client.watch(() => onchange());
     } catch (reason) {
-      failure = said(reason);
+      failure = describeFailure(reason);
     } finally {
       /**
        * IN `finally`, so that every way out of this takes the spinner with it:
@@ -182,7 +182,7 @@
        * settles: the page really is still opening then, and saying so is
        * right.
        */
-      window.__starting?.done();
+      window.__startup?.finish();
     }
   };
 
@@ -199,10 +199,10 @@
    * re-reading a store that is by then empty.
    */
   const recoverWhatTheLastSessionLeft = (client: Client) => {
-    let asked = false;
+    let hasAsked = false;
     const stop = client.watch(() => {
-      if (asked) return;
-      asked = true;
+      if (hasAsked) return;
+      hasAsked = true;
       stop();
       void client
         .recover()
@@ -288,7 +288,7 @@
     {tutorChanges}
     {layout}
     {readonly}
-    addons={attached}
+    addons={attachedAddons}
   />
 {:else}
   <!-- Covered by the loading screen in `app.html` until this resolves,

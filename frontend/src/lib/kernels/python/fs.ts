@@ -1,6 +1,6 @@
 import { contents, type Contents } from "./contents";
 import type { Entry, SyncFileSystem } from "./worker/emscripten-fs";
-import { awaited, type Awaitable, type SyncResult } from "./utils";
+import { awaitables, type Awaitable, type SyncResult } from "./utils";
 
 export namespace FileSystem {
   export type SanitizeOptions = {
@@ -150,7 +150,7 @@ const isContents = (value: unknown): value is Contents =>
   typeof value === "string" || value instanceof Uint8Array;
 
 /** Reads only count as answered when they produced contents or a directory. */
-const answered = (
+const toAnswer = (
   value: Awaited<ReturnType<FileSystem.Get>>,
 ): SyncResult<Contents | null> | undefined => {
   if (isContents(value)) return ok(value);
@@ -163,10 +163,10 @@ const entryOf = (value: Contents | null): Entry =>
     ? { size: 0, directory: true }
     : { size: contents.byteLength(value), directory: false };
 
-const measuredByReading =
+const measureByReading =
   (get: HostFileSystem["get"]): HostFileSystem["stat"] =>
   (opts) =>
-    awaited.map(get(opts), (result) =>
+    awaitables.map(get(opts), (result) =>
       result.ok ? ok(entryOf(result.data)) : result,
     );
 
@@ -190,25 +190,25 @@ export const readOnly = (
   const reader: RootedFileSystem = {
     ...fallback,
     get: (opts) =>
-      awaited.map(
+      awaitables.map(
         get(at(opts)),
-        (value) => answered(value) ?? fallback.get(opts),
+        (value) => toAnswer(value) ?? fallback.get(opts),
       ),
     listDirectory: (opts) =>
-      awaited.map(listDirectory(at(opts)), (names) =>
+      awaitables.map(listDirectory(at(opts)), (names) =>
         Array.isArray(names) ? ok(names) : fallback.listDirectory(opts),
       ),
   };
 
-  const measured = measuredByReading(reader.get);
+  const measure = measureByReading(reader.get);
   return {
     ...reader,
     stat: stat
       ? (opts) =>
-          awaited.map(stat(at(opts)), (entry) =>
-            entry ? ok(entry) : measured(opts),
+          awaitables.map(stat(at(opts)), (entry) =>
+            entry ? ok(entry) : measure(opts),
           )
-      : measured,
+      : measure,
   };
 };
 
@@ -224,11 +224,11 @@ export const writeOnly = (
   const { put, move, delete: remove, binary = false } = options;
   const fallback = base ?? empty(options.root, options.log);
   const at = sanitizer(options);
-  const done = (value: Awaitable<void>) =>
-    awaited.map(value, () => ok(undefined));
+  const answerOk = (value: Awaitable<void>) =>
+    awaitables.map(value, () => ok(undefined));
 
   /** Text written by Python stays text unless raw bytes were asked for. */
-  const written = (value: Contents | null) =>
+  const normalizeWrite = (value: Contents | null) =>
     value === null || binary || contents.isText(value)
       ? value
       : contents.fromBytes(value);
@@ -237,12 +237,12 @@ export const writeOnly = (
     ...fallback,
     move: move
       ? (opts) =>
-          done(
+          answerOk(
             move({ from: at(opts), to: sanitizePath(opts.newPath, options) }),
           )
       : fallback.move,
-    delete: remove ? (opts) => done(remove(at(opts))) : fallback.delete,
-    put: (opts) => done(put(at(opts), written(opts.value))),
+    delete: remove ? (opts) => answerOk(remove(at(opts))) : fallback.delete,
+    put: (opts) => answerOk(put(at(opts), normalizeWrite(opts.value))),
   };
 };
 

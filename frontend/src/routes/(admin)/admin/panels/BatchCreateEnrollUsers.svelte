@@ -93,13 +93,13 @@
    * trying anyway would turn one bad row in a pasted list into a minute of
    * waiting. See the `keepsGoingPastARefusal` test.
    */
-  const worthRetrying = (error: unknown) => {
+  const isWorthRetrying = (error: unknown) => {
     if (!(error instanceof ApiError)) return true;
     return error.status === 429 || error.status >= 500;
   };
 
   /** The server turning work away because it is full, rather than failing. */
-  const pushingBack = (error: unknown) =>
+  const isPushingBack = (error: unknown) =>
     error instanceof ApiError && (error.status === 503 || error.status === 429);
 
   /** One call, tried until it lands or is clearly not going to. */
@@ -113,21 +113,21 @@
       try {
         return await call();
       } catch (error) {
-        const elapsed = Date.now() - startedAt;
-        const done = pushingBack(error)
-          ? elapsed >= PATIENCE_MS
+        const elapsedMs = Date.now() - startedAt;
+        const shouldStop = isPushingBack(error)
+          ? elapsedMs >= PATIENCE_MS
           : attempt >= ATTEMPTS;
-        if (done || !worthRetrying(error)) throw error;
+        if (shouldStop || !isWorthRetrying(error)) throw error;
         const window = Math.min(
           LONGEST_WAIT_MS,
           FIRST_WAIT_MS * 2 ** (attempt - 1),
         );
-        const waiting = Math.round(Math.random() * window);
+        const waitMs = Math.round(Math.random() * window);
         add(
           `Retrying ${what} (attempt ${attempt + 1}/${ATTEMPTS})`,
-          `${error instanceof ApiError ? `${error.status} ${error.statusText}` : error} — waiting ${waiting}ms`,
+          `${error instanceof ApiError ? `${error.status} ${error.statusText}` : error} — waiting ${waitMs}ms`,
         );
-        await sleep(waiting);
+        await sleep(waitMs);
       }
     }
   }
@@ -241,7 +241,7 @@
       },
       userEnroll: ({ requestBody: { user_id } }) => ({ id: `E-${user_id}` }),
     });
-    const panel = h.mounted(Panel);
+    const panel = h.mountPanel(Panel);
     try {
       await h.sleep(10);
       await user.click(panel.combobox("Course"));
@@ -268,7 +268,7 @@
         "1 of 3 could not be added: bo@example.edu",
       );
     } finally {
-      panel.done();
+      panel.cleanUp();
       server.restore();
     }
   })}

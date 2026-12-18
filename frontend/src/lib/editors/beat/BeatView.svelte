@@ -55,12 +55,12 @@
   /** What every document editor is given: see `EditorProps`. */
   type Props = EditorProps;
 
-  let { entry, path, text, readonly = false, wrote, reveal }: Props = $props();
+  let { entry, path, text, readonly = false, reportWrite, reveal }: Props = $props();
 
   // Once: the panel mounts a new view for a new room (`{#key}`), and readonly does not change under one.
   const doc = new JsonDocument(untrack(() => text), BEAT, {
     readonly: untrack(() => readonly),
-    onWrite: () => wrote?.(),
+    onWrite: () => reportWrite?.(),
     schedule: (callback) => requestAnimationFrame(callback),
   });
 

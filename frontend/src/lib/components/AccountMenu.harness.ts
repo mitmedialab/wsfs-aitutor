@@ -39,12 +39,12 @@ export const item = (region: string, label: string): HTMLElement => {
 
 /** A stand-in for signing out that answers `outcome`, and counts its calls. */
 export const signOuts = (outcome: boolean) => {
-  const asked = {
+  const stub = {
     count: 0,
     signOut: async () => {
-      asked.count++;
+      stub.count++;
       return outcome;
     },
   };
-  return asked;
+  return stub;
 };

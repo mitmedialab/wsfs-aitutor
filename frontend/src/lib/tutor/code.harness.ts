@@ -31,39 +31,39 @@ const hands = (readonly = false) => {
     apply: async (...args) => (calls.push(args), { ok: true }),
     create: async (...args) => (calls.push(args), { ok: true }),
   };
-  onTestFinished(code.held(fakeHands));
-  return { applied: calls };
+  onTestFinished(code.register(fakeHands));
+  return { changes: calls };
 };
 
 /** A tool call carried out: whether it was done, its first sentence, its data, and anything applied. */
-export const carriedOut = async (name: string, input: Record<string, unknown>, readonly = false) => {
-  const { applied: calls } = hands(readonly);
+export const carryOutTool = async (name: string, input: Record<string, unknown>, readonly = false) => {
+  const { changes: calls } = hands(readonly);
   const answer = await carryOut(name, input);
   return {
     ok: answer.ok,
-    said: answer.text.split(/\.\s/)[0].replace(/\.$/, ""),
+    sentence: answer.text.split(/\.\s/)[0].replace(/\.$/, ""),
     data: answer.data ?? null,
-    applied: calls,
+    changes: calls,
   };
 };
 
 /** A tool call carried out for a student who lets the tutor change their files without asking. */
-export const carriedOutWithConsent = async (name: string, input: Record<string, unknown>) => {
-  const { applied: calls } = hands();
+export const carryOutWithConsent = async (name: string, input: Record<string, unknown>) => {
+  const { changes: calls } = hands();
   const answer = await carryOutOnCode(code.current, name, input, true);
   return {
     ok: answer.ok,
-    said: answer.text.split(/:\s/)[0],
+    sentence: answer.text.split(/:\s/)[0],
     data: answer.data ?? null,
-    applied: calls,
+    changes: calls,
   };
 };
 
 /** A tool call with no workspace's hands registered. */
-export const carriedOutWithNothingOpen = () => carryOut("propose_edit", { path: "main.py", find: "a", replace: "b" });
+export const carryOutWithNothingOpen = () => carryOut("propose_edit", { path: "main.py", find: "a", replace: "b" });
 
 /** Where the text is, or the gist of why not: `not there`, `no text`, or `<n> times`. */
-export const offeredOnce = (text: string, find: string) => {
+export const findPlace = (text: string, find: string) => {
   const at = placeOf(text, find);
   if (typeof at === "number") return at;
   if (at.includes("is not in the file")) return "not there";
@@ -72,12 +72,12 @@ export const offeredOnce = (text: string, find: string) => {
 };
 
 /** A diff, one string per line: its mark, then its text. */
-export const diffed = (before: string, after: string) => lineDiff(before, after).map((line) => `${line.kind}${line.text}`);
+export const diffLines = (before: string, after: string) => lineDiff(before, after).map((line) => `${line.kind}${line.text}`);
 
 /** Hands registered, used, and taken away. */
-export const applied = async () => {
+export const registerUseAndRelease = async () => {
   const calls: unknown[][] = [];
-  const release = code.held({
+  const release = code.register({
     files: () => [],
     refusal: () => undefined,
     text: async () => undefined,
@@ -87,5 +87,5 @@ export const applied = async () => {
   });
   await code.current?.apply("main.py", "a", "b");
   release();
-  return { applied: calls, after: code.current ?? null };
+  return { changes: calls, after: code.current ?? null };
 };

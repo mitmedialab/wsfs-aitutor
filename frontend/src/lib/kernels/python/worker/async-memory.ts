@@ -193,7 +193,7 @@ export class AsyncMemory {
   }
 
   /** Worker: how many batches of output the page has drawn in all. */
-  get shown() {
+  get shownCount() {
     return Atomics.load(this.lockAndSize, AsyncMemory.SHOWN_INDEX);
   }
 

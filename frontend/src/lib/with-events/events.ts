@@ -22,10 +22,10 @@ type Unsubscriber = (unsubscribe: () => void) => void;
  *
  * @example
  * ```ts
- * class Model extends WithEvents<{ saved: [path: string] }> {}
+ * class Model extends WithEvents<{ save: [path: string] }> {}
  * const model = new Model();
- * const stop = model.subscribe({ saved: (path) => console.log(path) });
- * model.fire("saved", "main.py");
+ * const stop = model.subscribe({ save: (path) => console.log(path) });
+ * model.fire("save", "main.py");
  * stop();
  * ```
  */
@@ -86,11 +86,11 @@ export class WithEvents<Payloads extends PayloadsConstraint> {
     const wrappedCallbacks = {} as T;
     for (const key in callbacks) {
       const callback = callbacks[key] as (...payload: any[]) => void;
-      const wrapped = (...payload: Parameters<typeof callback>) => {
+      const callOnce = (...payload: Parameters<typeof callback>) => {
         callback(...payload);
         unsubscribe[key]();
       };
-      wrappedCallbacks[key as keyof T] = wrapped as T[keyof T];
+      wrappedCallbacks[key as keyof T] = callOnce as T[keyof T];
     }
     unsubscribe = this.subscribe(wrappedCallbacks, unsubscriber);
     return unsubscribe;

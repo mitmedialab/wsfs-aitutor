@@ -68,25 +68,25 @@ export const fileSystemMethods = [
   "listDirectory",
 ] as const satisfies readonly (keyof SyncFileSystem)[];
 
-const failed = (thrown: unknown): SyncResult<never> => ({
+const fail = (reason: unknown): SyncResult<never> => ({
   ok: false,
   status: 500,
-  error: thrown instanceof Error ? thrown : new Error(String(thrown)),
+  error: reason instanceof Error ? reason : new Error(String(reason)),
 });
 
 /**
  * A filesystem whose calls may throw becomes one that always answers, so a
  * broken host reaches Python as a failed operation rather than as a crash.
  */
-export const answering = (fs: SyncFileSystem): SyncFileSystem =>
+export const catchFailures = (fs: SyncFileSystem): SyncFileSystem =>
   Object.fromEntries(
     fileSystemMethods.map((method) => [
       method,
       (opts: any) => {
         try {
           return (fs[method] as any)(opts);
-        } catch (thrown) {
-          return failed(thrown);
+        } catch (reason) {
+          return fail(reason);
         }
       },
     ]),
@@ -326,12 +326,12 @@ const methods = (
       const path = realPath(stream.object);
       logCall("streamOps.open", { path, flags: stream.flags });
       if (!FS.isFile(stream.object.mode)) return;
-      const truncating = isTruncating(stream);
+      const shouldTruncate = isTruncating(stream);
       Object.assign(stream as CustomStream, {
-        fileData: truncating ? new Uint8Array() : readBytes(path),
-        dirty: truncating,
+        fileData: shouldTruncate ? new Uint8Array() : readBytes(path),
+        dirty: shouldTruncate,
       });
-      if (truncating) (stream.object as CustomNode).pendingSize = 0;
+      if (shouldTruncate) (stream.object as CustomNode).pendingSize = 0;
     },
 
     close: (stream) => {
@@ -436,7 +436,7 @@ export class EMFS implements Emscripten.FileSystemType {
   syncfs(
     mount: FS.Mount,
     populate: () => unknown,
-    done: (err?: number | null) => unknown,
+    finish: (err?: number | null) => unknown,
   ): void {
     console.warn("EMFS syncfs called, but not implemented.");
     return;

@@ -36,8 +36,8 @@
   /** Where `/dev/session` sends the browser once signed in: a local path. */
   const destination = (() => {
     try {
-      const decoded = route ? base64Decode(route) : COURSES;
-      return decoded.startsWith("/") && !decoded.startsWith("//") ? decoded : COURSES;
+      const decodedRoute = route ? base64Decode(route) : COURSES;
+      return decodedRoute.startsWith("/") && !decodedRoute.startsWith("//") ? decodedRoute : COURSES;
     } catch {
       return COURSES;
     }

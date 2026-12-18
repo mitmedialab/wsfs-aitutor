@@ -116,8 +116,8 @@ export const isSpokenFor = (path: Path) =>
  * Whether a change would take a spoken-for file's PATH away from it.
  *
  * Asked of the paths rather than of which event carried them, because the
- * tree has two that can arrive here and both change a path: its `renamed`
- * is the rename input, its `moved` is a drag. Either takes the file, or the
+ * tree has two that can arrive here and both change a path: its `rename`
+ * is the rename input, its `move` is a drag. Either takes the file, or the
  * folder holding it, somewhere its text is not.
  */
 export const renames = (from: Path, to: Path) => isSpokenFor(from) && from !== to;

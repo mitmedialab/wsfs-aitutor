@@ -15,8 +15,8 @@
   import { replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { type AddHistory, addHistoryContextKey } from ".";
-  import { PANELS, grouped, type PanelName } from "./catalog";
-  import { offered } from "./offered";
+  import { PANELS, groupByHeading, type PanelName } from "./catalog";
+  import { filterOffered } from "./offered";
 
   interface Props {
     /** Where each panel reports what it did: the History pane. */
@@ -27,14 +27,14 @@
 
   let { addHistory, platformAdmin }: Props = $props();
 
-  const names = $derived(offered(Object.keys(PANELS) as PanelName[], platformAdmin));
+  const names = $derived(filterOffered(Object.keys(PANELS) as PanelName[], platformAdmin));
 
   let container = $state<HTMLElement>();
 
   let selected: string | null = $state(page.url.searchParams.get("panel"));
 
   /** A panel named in the address but not offered is not shown. */
-  const shown = (name: string | null): name is PanelName =>
+  const isOffered = (name: string | null): name is PanelName =>
     name !== null && (names as string[]).includes(name);
 
   const choose = (name: PanelName) => {
@@ -44,12 +44,12 @@
     replaceState(url, {});
   };
 
-  let previousSelected: string | null = null;
+  let previousSelection: string | null = null;
 
   let current: ReturnType<typeof mount> | null = null;
 
   $effect(() => {
-    if (shown(selected) && container && previousSelected != selected) {
+    if (isOffered(selected) && container && previousSelection != selected) {
       if (current) unmount(current);
       // Each panel takes no props: what it needs comes through the context.
       const panel: Component<any, any, string> = PANELS[selected].component;
@@ -57,14 +57,14 @@
         target: container,
         context: new Map([[addHistoryContextKey, addHistory]]),
       });
-      previousSelected = selected;
+      previousSelection = selected;
     }
   });
 </script>
 
 <div class="flex h-full min-h-0">
   <nav aria-label="Panels" class="border-base-300 w-60 shrink-0 overflow-y-auto border-r py-2">
-    {#each grouped(names) as { group, names: inGroup } (group)}
+    {#each groupByHeading(names) as { group, names: inGroup } (group)}
       <h3 class="text-base-content/60 px-4 pt-3 pb-1 text-xs font-semibold tracking-wide uppercase">
         {group}
       </h3>
@@ -87,7 +87,7 @@
   </nav>
 
   <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-    {#if shown(selected)}
+    {#if isOffered(selected)}
       <header class="border-base-300 shrink-0 border-b px-4 py-3" data-region="panel-heading">
         <h2 class="text-lg font-semibold">{PANELS[selected].title}</h2>
         <p class="text-base-content/70 text-sm">{PANELS[selected].about}</p>

@@ -13,17 +13,17 @@
  * (`FILESYSTEMS.md`), and it would pass through the collaboration service,
  * which is told nothing about who anybody is.
  */
-const REMEMBERED = "wsfs-call-name";
+const NAME_KEY = "wsfs-call-name";
 
-const remembered = (): string => {
+const readRememberedName = (): string => {
   try {
-    return localStorage.getItem(REMEMBERED) ?? "";
+    return localStorage.getItem(NAME_KEY) ?? "";
   } catch {
     return "";
   }
 };
 
-let current = $state(remembered());
+let current = $state(readRememberedName());
 
 /** The name, reactive. `value` is "" until somebody gives one. */
 export const chosenName = {
@@ -33,7 +33,7 @@ export const chosenName = {
   set value(name: string) {
     current = name.trim();
     try {
-      localStorage.setItem(REMEMBERED, current);
+      localStorage.setItem(NAME_KEY, current);
     } catch {
       // A browser that will not remember it asks again next time.
     }

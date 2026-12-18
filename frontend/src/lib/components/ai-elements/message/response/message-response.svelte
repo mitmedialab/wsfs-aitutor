@@ -65,11 +65,11 @@
 	import { cn } from "../../../../ui-utils";
 	type Props = StreamdownProps;
 
-	// A number alone in math, `$1$`, would be taken for a price: see `unpriced`.
-	import { unpriced } from "./unpriced";
+	// A number alone in math, `$1$`, would be taken for a price: see `escapeLoneNumbers`.
+	import { escapeLoneNumbers } from "./unpriced";
 
-	let { content: given, class: className, ...rest }: Props = $props();
-	let content = $derived(typeof given === "string" ? unpriced(given) : given);
+	let { content: rawContent, class: className, ...rest }: Props = $props();
+	let content = $derived(typeof rawContent === "string" ? escapeLoneNumbers(rawContent) : rawContent);
 	let currentTheme = $derived(
 		mode.current === "dark" ? "github-dark-default" : "github-light-default"
 	);

@@ -15,7 +15,7 @@ const RUN_FILE: RunFile = {
 };
 
 /** Where a `run_file` call's files are laid out, and what two of them hold. */
-export const laidOut = () => {
+export const layOutRunFiles = () => {
   const { files } = filesForRun(RUN_FILE);
   return {
     paths: [...files.keys()].sort(),
@@ -25,20 +25,20 @@ export const laidOut = () => {
 };
 
 /** The setup a run starts with, a line at a time. */
-export const linked = () => linkFolders(["/course", "/tutor"]).split("\n");
+export const linkCourseAndTutor = () => linkFolders(["/course", "/tutor"]).split("\n");
 
 /** What the kernel would see at `path`: what it lists there, and its stat. */
-export const looked = (path: string) => {
+export const lookAt = (path: string) => {
   const fs = scratch(
     filesForRun({ ...RUN_FILE, folders: { "/tutor": { "é": "", "check.py": "é", "lib/util.py": "" } } }).files,
   );
   // `é` is two bytes: the check's size above.
   fs.delete(".folders/tutor/é");
-  return { listed: fs.listDirectory(path)?.sort(), stat: fs.stat(path) };
+  return { entries: fs.listDirectory(path)?.sort(), stat: fs.stat(path) };
 };
 
 /** Files put under a folder and beside it, then the folder deleted. */
-export const putThenDeleted = () => {
+export const putThenDelete = () => {
   const files = new Map<string, Contents>();
   const fs = scratch(files);
   for (const path of ["out/a.txt", "out/b/c.txt", "outside.txt"]) fs.put(path, "x");
@@ -48,7 +48,7 @@ export const putThenDeleted = () => {
 };
 
 /** A folder made with nothing in it, as `mkdir` makes one, then written into and deleted. */
-export const mkdirThenListed = () => {
+export const mkdirThenList = () => {
   const fs = scratch(new Map());
   fs.put(".folders/memory", null);
   const top = fs.listDirectory("")?.sort();
@@ -60,7 +60,7 @@ export const mkdirThenListed = () => {
 };
 
 /** A run's changes: some kept, most not. */
-export const changed = () => {
+export const changeRunFiles = () => {
   const { files, before } = filesForRun({
     ...RUN_FILE,
     workspace: { "main.py": "x = 1", "data.csv": "1,2" },
@@ -79,7 +79,7 @@ export const changed = () => {
 };
 
 /** A traceback as the kernel prints it, said as the tutor knows the files. */
-export const spoken = () =>
+export const translateTraceback = () =>
   tutorPaths(
     'File "/home/pyodide/.folders/tutor/check.py", line 2, in <module>; File "/home/pyodide/main.py", line 1',
   );

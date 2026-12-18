@@ -33,10 +33,10 @@
   import SubscribedWorkspaces from "./SubscribedWorkspaces.svelte";
   import FilesMenu from "./FilesMenu.svelte";
   import OpenWorkspace from "./OpenWorkspace.svelte";
-  import { said, type Opened, type Target } from "./opening";
+  import { describeFailure, type OpenResponse, type Target } from "./opening";
   import { filesNamed, type Files } from "./sharing";
   import AccountMenu from "$lib/components/AccountMenu.svelte";
-  import { signedIn, type Account } from "$lib/account";
+  import { fetchAccount, type Account } from "$lib/account";
   import Call from "$lib/call/Call.svelte";
   import { dev } from "$app/environment";
   import { examplesNamed } from "$lib/addons/examples";
@@ -78,7 +78,7 @@
    */
   let needsCoursePage = $state(false);
 
-  const at = (stage: Stage) => window.__starting?.at(stage);
+  const at = (stage: Stage) => window.__startup?.at(stage);
 
   let encodedId = $state<string>();
 
@@ -91,7 +91,7 @@
    * Share button is shown by the absence of a parameter rather than by asking
    * the backend a second time for something the URL already said.
    */
-  let sharing = $state<{
+  let shareSettings = $state<{
     workspaceId: string;
     activity: string;
     user: string;
@@ -119,7 +119,7 @@
    * it could not have opened for you otherwise.
    */
   let shared = $state(false);
-  const calling = $derived(callsAvailable && shared && encodedId !== undefined);
+  const isCallOffered = $derived(callsAvailable && shared && encodedId !== undefined);
 
   const start = async () => {
     try {
@@ -162,7 +162,7 @@
       )
         return;
       // Beside opening the workspace, not before it: only the header waits.
-      void signedIn().then((signedInAccount) => (account = signedInAccount));
+      void fetchAccount().then((signedInAccount) => (account = signedInAccount));
 
       if (!activity) {
         /**
@@ -175,7 +175,7 @@
          * is the only thing on the page.
          */
         needsCoursePage = true;
-        window.__starting?.done();
+        window.__startup?.finish();
         return;
       }
 
@@ -183,8 +183,8 @@
       // `OpenWorkspace` takes it from here, and takes the loading screen down.
       target = { activity, user: user ?? undefined, files };
     } catch (reason) {
-      failure = said(reason);
-      window.__starting?.done();
+      failure = describeFailure(reason);
+      window.__startup?.finish();
     }
   };
 
@@ -192,7 +192,7 @@
    * What the header says, from the server's answer: whose workspace, in
    * which activity and course, and whether it may be shared.
    */
-  const opened = (response: Opened) => {
+  const fillHeader = (response: OpenResponse) => {
     const { activity, user, files } = target!;
     const {
       course_name,
@@ -225,7 +225,7 @@
     // Only a person's own work is shared; other files open by course role.
     if (!user && !files) {
       forOthers = response.workspace.readonly_filesystem;
-      sharing = {
+      shareSettings = {
         workspaceId: response.workspace_id,
         activity: activity!,
         user: response.encoded_user_id,
@@ -253,7 +253,7 @@
   SHARE GOES RIGHT, beside the mode toggle, because it acts on the workspace
   in front of you rather than taking you off it. Unlike its neighbor it is
   conditional: it appears only once the route has confirmed this workspace is
-  the one it hands an owner -- see `sharing` above -- so it never flickers
+  the one it hands an owner -- see `shareSettings` above -- so it never flickers
   into existence beside somebody else's files.
 
   CALL GOES RIGHT TOO, before Share, for the same reason: it is about the
@@ -278,18 +278,18 @@
   over `undefined` when there is nothing to show says so properly.
 -->
 {#snippet onTheRight()}
-  {#if calling}
+  {#if isCallOffered}
     <Call workspaceId={encodedId!} />
   {/if}
-  {#if sharing}
+  {#if shareSettings}
     <ShareWorkspace
-      workspaceId={sharing.workspaceId}
-      activity={sharing.activity}
-      user={sharing.user}
-      peerToPeer={sharing.peerToPeer}
-      guestLinks={sharing.guestLinks}
+      workspaceId={shareSettings.workspaceId}
+      activity={shareSettings.activity}
+      user={shareSettings.user}
+      peerToPeer={shareSettings.peerToPeer}
+      guestLinks={shareSettings.guestLinks}
       readonly={forOthers}
-      onshared={() => (shared = true)}
+      onshare={() => (shared = true)}
     />
   {/if}
 {/snippet}
@@ -306,7 +306,7 @@
     {event}
     {course}
     {destinations}
-    actions={sharing || calling ? onTheRight : undefined}
+    actions={shareSettings || isCallOffered ? onTheRight : undefined}
     account={accountMenu}
   >
     {#if needsCoursePage}
@@ -314,7 +314,7 @@
     {:else if failure}
       <p class="text-destructive p-4 text-sm">{failure}</p>
     {:else if target}
-      <OpenWorkspace {target} {addons} onopened={opened} />
+      <OpenWorkspace {target} {addons} onopen={fillHeader} />
     {:else}
       <!-- Covered by the loading screen in `app.html` until this resolves. -->
       <p class="text-muted-foreground p-4 text-sm">Opening your workspace…</p>

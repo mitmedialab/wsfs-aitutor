@@ -2,37 +2,37 @@
  * The outcome of work performed on the other side of the bridge. Errors travel
  * as data so that a thrown exception can never leave a blocked worker waiting.
  */
-export type Settled<T = unknown> =
+export type Outcome<T = unknown> =
   { ok: true; value: T } | { ok: false; error: Error };
 
-const asError = (thrown: unknown) =>
-  thrown instanceof Error ? thrown : new Error(String(thrown));
+const asError = (reason: unknown) =>
+  reason instanceof Error ? reason : new Error(String(reason));
 
-export const settled = {
-  capture: <T>(produce: () => T): Settled<T> => {
+export const outcomes = {
+  capture: <T>(produce: () => T): Outcome<T> => {
     try {
       return { ok: true, value: produce() };
-    } catch (thrown) {
-      return settled.failure(thrown);
+    } catch (reason) {
+      return outcomes.failure(reason);
     }
   },
 
   captureAsync: async <T>(
     produce: () => T | Promise<T>,
-  ): Promise<Settled<T>> => {
+  ): Promise<Outcome<T>> => {
     try {
       return { ok: true, value: await produce() };
-    } catch (thrown) {
-      return settled.failure(thrown);
+    } catch (reason) {
+      return outcomes.failure(reason);
     }
   },
 
-  failure: (thrown: unknown): Settled<never> => ({
+  failure: (reason: unknown): Outcome<never> => ({
     ok: false,
-    error: asError(thrown),
+    error: asError(reason),
   }),
 
-  unwrap: <T>(result: Settled<T>): T => {
+  unwrap: <T>(result: Outcome<T>): T => {
     if (result.ok) return result.value;
     throw result.error;
   },

@@ -29,22 +29,22 @@ const platformOnly: ReadonlySet<string> = new Set(PLATFORM_ONLY);
  * all of them for a platform admin, and all but {@link PLATFORM_ONLY} for
  * anybody else.
  */
-export const offered = <Name extends string>(names: readonly Name[], platformAdmin: boolean): Name[] =>
+export const filterOffered = <Name extends string>(names: readonly Name[], platformAdmin: boolean): Name[] =>
   platformAdmin ? [...names] : names.filter((name) => !platformOnly.has(name));
 
 import type { Expect, Invoke } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
 
-declare namespace offered {
+declare namespace filterOffered {
   /** a platform admin is offered every panel */
   export type PlatformAdmin = Expect<
-    Invoke<typeof offered, [["CreateCourse", "GetCourses", "EncodeDecode", "ActivityFiles"], true]>,
+    Invoke<typeof filterOffered, [["CreateCourse", "GetCourses", "EncodeDecode", "ActivityFiles"], true]>,
     "=",
     ["CreateCourse", "GetCourses", "EncodeDecode", "ActivityFiles"]
   >;
   /** course staff get the course and activity panels, in order, and none of the platform's */
   export type Staff = Expect<
     Invoke<
-      typeof offered,
+      typeof filterOffered,
       [
         [
           "ActivityFiles",

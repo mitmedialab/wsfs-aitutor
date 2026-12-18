@@ -118,21 +118,21 @@ const cancelable = <T>(
  * request refused for its token was refused BEFORE it did anything, so
  * sending it again cannot repeat an effect. Nothing else is retried here.
  */
-const sent = <T>(key: string, method: Method, payload: unknown): Cancelable<T> =>
+const send = <T>(key: string, method: Method, payload: unknown): Cancelable<T> =>
   cancelable<T>(async (track) => {
-    const bearing = needsToken(key);
-    if (bearing) await fresh();
+    const isTokenNeeded = needsToken(key);
+    if (isTokenNeeded) await fresh();
     try {
       return (await track(method(payload))) as T;
     } catch (error) {
-      const refused = error instanceof ApiError && error.status === 401;
-      if (!bearing || !refused || !(await reauthorize())) throw error;
+      const isUnauthorized = error instanceof ApiError && error.status === 401;
+      if (!isTokenNeeded || !isUnauthorized || !(await reauthorize())) throw error;
       return (await track(method(payload))) as T;
     }
   });
 
 /** `onError` as it has always behaved, with `cancel` carried over the catch. */
-const handled = <T>(call: Cancelable<T>, onError: ErrorHandler["onError"]) =>
+const handleErrors = <T>(call: Cancelable<T>, onError: ErrorHandler["onError"]) =>
   Object.assign(
     call.catch((error: unknown) =>
       error instanceof ApiError ? onError(error) : error,
@@ -188,7 +188,7 @@ export function request<Key extends Endpoint, Payload>(
   const method = DefaultService[key] as Method;
 
   if (details.length === 0)
-    return sent(key, method, {}) as APIResponse<Key, "cancellable">;
+    return send(key, method, {}) as APIResponse<Key, "cancellable">;
 
   const [type, data] = details as APIRequestBody<Key>;
   const payload =
@@ -201,9 +201,9 @@ export function request<Key extends Endpoint, Payload>(
           : (Error("Invalid request type") as APIRequestBody<Key>[1]);
 
   const { onError } = data as OptionalErrorHandler;
-  const call = sent(key, method, payload);
+  const call = send(key, method, payload);
 
-  return (onError ? handled(call, onError) : call) as APIResponse<
+  return (onError ? handleErrors(call, onError) : call) as APIResponse<
     Key,
     "cancellable"
   >;
@@ -248,8 +248,8 @@ let stopAutoRefresh = true;
 let renewAtMilliseconds = 0;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 let refreshBackoff = refreshRetryMinMilliseconds;
-let watchingForWake = false;
-let leaving = false;
+let isWatchingForWake = false;
+let isLeaving = false;
 /** When renewing last failed, so demand cannot outrun the backoff. */
 let lastFailureMilliseconds = 0;
 
@@ -279,7 +279,7 @@ const live = () => inSession() && Date.now() < renewAtMilliseconds;
 const bufferFor = (lifetimeMilliseconds: number) =>
   Math.min(reauthorizeBufferTimeMilliseconds, lifetimeMilliseconds / 2);
 
-const jittered = (delay: number) => delay / 2 + Math.random() * (delay / 2);
+const jitter = (delay: number) => delay / 2 + Math.random() * (delay / 2);
 
 /**
  * A live token, waited for if getting one is already in flight.
@@ -340,7 +340,7 @@ const scheduleRefresh = () => {
 const retryLater = () => {
   if (stopAutoRefresh || !inSession()) return;
   clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(() => void refresh(), jittered(refreshBackoff));
+  refreshTimer = setTimeout(() => void refresh(), jitter(refreshBackoff));
   refreshBackoff = Math.min(refreshBackoff * 2, refreshRetryMaxMilliseconds);
 };
 
@@ -351,7 +351,7 @@ const retryLater = () => {
  * that has not logged in, and whoever asked knows better than this does
  * where to send it.
  */
-const ended = () => {
+const endSession = () => {
   stopAutoRefresh = true;
   clearTimeout(refreshTimer);
   refreshTimer = undefined;
@@ -360,8 +360,8 @@ const ended = () => {
 };
 
 const toLogin = () => {
-  if (leaving || typeof window === "undefined") return;
-  leaving = true;
+  if (isLeaving || typeof window === "undefined") return;
+  isLeaving = true;
   OpenAPI.TOKEN = undefined;
   window.location.href = loginHref(
     window.location.pathname + window.location.search,
@@ -376,18 +376,18 @@ const toLogin = () => {
  * token outlived the gap -- before anything it does gets refused.
  */
 const watchForMissedRefreshes = () => {
-  if (watchingForWake || typeof window === "undefined") return;
-  watchingForWake = true;
+  if (isWatchingForWake || typeof window === "undefined") return;
+  isWatchingForWake = true;
 
-  const woken = () => {
+  const refreshOnWake = () => {
     if (stopAutoRefresh || authorizePromise || live()) return;
     void refresh();
   };
 
-  window.addEventListener("online", woken);
-  window.addEventListener("pageshow", woken);
+  window.addEventListener("online", refreshOnWake);
+  window.addEventListener("pageshow", refreshOnWake);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") woken();
+    if (document.visibilityState === "visible") refreshOnWake();
   });
 };
 
@@ -426,7 +426,7 @@ export const authorize = async (): Promise<boolean> => {
      * this client failing to ask, and asking again is the whole remedy.
      */
     lastFailureMilliseconds = Date.now();
-    if (refusal instanceof ApiError && refusal.status === 401) ended();
+    if (refusal instanceof ApiError && refusal.status === 401) endSession();
     else retryLater();
     return false;
   }
@@ -473,14 +473,14 @@ export const base64Encode = (query: string) =>
     .replace(/=+$/, "");
 
 /** The other way: what `/login` reads out of `?route=` to go back to. */
-export const base64Decode = (encoded: string) =>
+export const base64Decode = (encodedText: string) =>
   decoder.decode(
     Uint8Array.from(
       atob(
-        encoded
+        encodedText
           .replace(/-/g, "+")
           .replace(/_/g, "/")
-          .padEnd(Math.ceil(encoded.length / 4) * 4, "="),
+          .padEnd(Math.ceil(encodedText.length / 4) * 4, "="),
       ),
       (c) => c.charCodeAt(0),
     ),
@@ -506,9 +506,9 @@ export const authorizeOrRedirect = async ({
   route: { id },
   url,
 }: Pick<NavigationTarget, "route" | "url">) => {
-  const authorized = await authorize();
-  if (!authorized) window.location.href = loginHref(id ? id + url.search : undefined);
-  return authorized;
+  const isAuthorized = await authorize();
+  if (!isAuthorized) window.location.href = loginHref(id ? id + url.search : undefined);
+  return isAuthorized;
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────
@@ -535,9 +535,9 @@ declare namespace base64Decode {
   export type RoundTrip = Table<
     typeof base64Decode,
     [
-      [args: [encoded: "L2FwcC8_dz0x"], expected: "/app/?w=1"],
-      [args: [encoded: "Pj4-Pw"], expected: ">>>?"],
-      [args: [encoded: "L2FwcC8_bmFtZT3DqQ"], expected: "/app/?name=é"],
+      [args: [encodedText: "L2FwcC8_dz0x"], expected: "/app/?w=1"],
+      [args: [encodedText: "Pj4-Pw"], expected: ">>>?"],
+      [args: [encodedText: "L2FwcC8_bmFtZT3DqQ"], expected: "/app/?name=é"],
     ]
   >;
 }

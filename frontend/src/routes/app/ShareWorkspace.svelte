@@ -72,7 +72,7 @@
      */
     guestLinks = false,
     /** Told once the server has said this workspace is shared. */
-    onshared,
+    onshare,
   }: {
     workspaceId: string;
     activity: string;
@@ -80,7 +80,7 @@
     readonly?: boolean;
     peerToPeer?: boolean;
     guestLinks?: boolean;
-    onshared?: () => void;
+    onshare?: () => void;
   } = $props();
 
   /**
@@ -110,7 +110,7 @@
 
   let open = $state(false);
   /** Undefined until the first open, so nothing is asked for unprompted. */
-  let sharing = $state<Promise<unknown> | undefined>(undefined);
+  let shareRequest = $state<Promise<unknown> | undefined>(undefined);
   /**
    * What this session has SET it to, which is nothing until somebody does.
    *
@@ -120,8 +120,8 @@
    * worth not having. Until the toggle is touched it simply shows what the
    * workspace says; after that it shows what was asked for.
    */
-  let asked = $state<boolean | undefined>(undefined);
-  const sealed = $derived(asked ?? readonly);
+  let sealChoice = $state<boolean | undefined>(undefined);
+  const sealed = $derived(sealChoice ?? readonly);
   let copied = $state(false);
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -140,14 +140,14 @@
    * Emptying it when the popover closes gets the retry without the lie --
    * reopening asks again, which the endpoint is happy to be asked.
    */
-  const share = (opening: boolean) => {
-    if (!opening) {
-      sharing = undefined;
+  const share = (isOpen: boolean) => {
+    if (!isOpen) {
+      shareRequest = undefined;
       return;
     }
     if (guestLinks && guestLink.phase !== "made") void askAboutGuestLink();
-    sharing = shareWorkspace(workspaceId).then(
-      () => onshared?.(),
+    shareRequest = shareWorkspace(workspaceId).then(
+      () => onshare?.(),
     ).catch((trouble) => {
       toast.error("This workspace could not be shared", {
         description:
@@ -172,7 +172,7 @@
     guestBusy = true;
     try {
       guestLink = { phase: "made", url: await makeGuestLink(workspaceId) };
-      onshared?.();
+      onshare?.();
     } catch {
       toast.error("A guest link could not be made");
     } finally {
@@ -221,14 +221,14 @@
     event: MouseEvent,
     region: string,
     value: string,
-    onCopied: () => void,
+    onCopy: () => void,
   ) => {
     const field = (event.currentTarget as HTMLElement)
       .closest(`[data-region='${region}']`)
       ?.querySelector("input");
     try {
       await navigator.clipboard.writeText(value);
-      onCopied();
+      onCopy();
     } catch {
       if (field) {
         field.focus();
@@ -256,11 +256,11 @@
 
   const seal = async (next: boolean) => {
     const before = sealed;
-    asked = next;
+    sealChoice = next;
     try {
       await setWorkspaceReadonly(workspaceId, next);
     } catch {
-      asked = before;
+      sealChoice = before;
       toast.error(
         next
           ? "This workspace could not be made read-only"
@@ -338,7 +338,7 @@
         </p>
       {/if}
 
-      {#await sharing}
+      {#await shareRequest}
         <div
           class="text-muted-foreground flex items-center gap-2 py-1.5 text-xs"
         >
@@ -595,7 +595,7 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const calls = h.stub({ refusing: true })}
+  {@const calls = h.stub({ isShareRefused: true })}
   <div bind:this={pocket.panel} class="p-2">
     <ShareWorkspace
       workspaceId="WS-1"

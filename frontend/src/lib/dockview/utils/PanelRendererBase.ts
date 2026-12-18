@@ -4,7 +4,7 @@ import {
   PropsUpdater,
   type PropsPostProcessor,
 } from "./PropsUpdater.svelte.js";
-import type { RecordLike, Mounted } from "./types.js";
+import type { RecordLike, MountedComponent } from "./types.js";
 import { MountMechanism, type IdentifierRecipe } from "./MountMechanism.js";
 import { prefix } from "./index.js";
 
@@ -42,12 +42,12 @@ export default class PanelRendererBase<
   protected readonly svelteComponent: Component<Props>;
   protected readonly _element: HTMLElement;
 
-  protected instance?: Mounted<Props>;
+  protected instance?: MountedComponent<Props>;
   protected readonly initOptionsToProps: (options: InitOptions) => Props;
   protected readonly propsPostProcessor?: PropsPostProcessor<Props>;
 
   /** The params as last written, to compare the next update against. */
-  private readonly written: Parameters = {};
+  private readonly writtenParams: Parameters = {};
 
   propsUpdater?: PropsUpdater<Props>;
 
@@ -75,7 +75,7 @@ export default class PanelRendererBase<
     const props = this.initOptionsToProps(options);
 
     /** Read before the props become reactive, so these are the raw values. */
-    Object.assign(this.written, props.params);
+    Object.assign(this.writtenParams, props.params);
 
     this.propsUpdater = new PropsUpdater(props, this.propsPostProcessor);
 
@@ -92,11 +92,11 @@ export default class PanelRendererBase<
   }
 
   update({ params }: PanelUpdateEvent): void {
-    const changed = this.changed(params);
-    if (changed)
+    const changes = this.collectChanges(params);
+    if (changes)
       this.propsUpdater?.updateMany(
         "params",
-        changed as Partial<Props["params"]>
+        changes as Partial<Props["params"]>
       );
   }
 
@@ -105,16 +105,16 @@ export default class PanelRendererBase<
    * not free even when it has not changed: Svelte wraps an object value in a
    * fresh proxy on assignment, which invalidates everything reading it.
    */
-  private changed(params: Parameters): Parameters | undefined {
-    let changed: Parameters | undefined;
+  private collectChanges(params: Parameters): Parameters | undefined {
+    let changes: Parameters | undefined;
 
     for (const key in params) {
-      if (this.written[key] === params[key]) continue;
-      this.written[key] = params[key];
-      (changed ??= {})[key] = params[key];
+      if (this.writtenParams[key] === params[key]) continue;
+      this.writtenParams[key] = params[key];
+      (changes ??= {})[key] = params[key];
     }
 
-    return changed;
+    return changes;
   }
 
   private static ReadableIdentifier = ({

@@ -1,10 +1,10 @@
 <script lang="ts">
   import "../app.css";
   import { NAME } from "$lib/name";
-  import { shownAs, signedIn, signOut } from "$lib/account";
+  import { displayNameOf, fetchAccount, signOut } from "$lib/account";
 
-  const who = signedIn();
-  let refused = $state(false);
+  const who = fetchAccount();
+  let isSignOutRefused = $state(false);
 </script>
 
 <!--
@@ -30,7 +30,7 @@
   {:then account}
     {#if account}
       <p class="text-muted-foreground text-sm" data-region="signed-in-as">
-        Signed in as <span class="text-foreground font-medium">{shownAs(account)}</span>
+        Signed in as <span class="text-foreground font-medium">{displayNameOf(account)}</span>
       </p>
       <nav class="flex flex-wrap justify-center gap-3" aria-label="Where to go">
         <a
@@ -43,10 +43,10 @@
         <button
           type="button"
           class="hover:bg-muted rounded-md border px-4 py-2 text-sm font-medium"
-          onclick={async () => (refused = !(await signOut()))}>Sign out</button
+          onclick={async () => (isSignOutRefused = !(await signOut()))}>Sign out</button
         >
       </nav>
-      {#if refused}
+      {#if isSignOutRefused}
         <p class="text-destructive text-sm" role="alert">
           Couldn't sign out. An AI agent's session can't sign out.
         </p>

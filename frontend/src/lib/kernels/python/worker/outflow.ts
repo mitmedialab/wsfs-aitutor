@@ -13,7 +13,7 @@ import { is, make, type Output } from "../output";
  *
  * The acknowledgment is read from shared memory at every push, because the
  * worker's event loop does not run while Python has the thread. When Python
- * does yield (`await`, a sleep, the end of the run), the page's `shown`
+ * does yield (`await`, a sleep, the end of the run), the page's `acknowledgment`
  * message reaches the worker and releases anything held.
  *
  * A run is also capped at `MOST_LINES_PER_RUN` lines; the rest are counted and
@@ -25,20 +25,20 @@ export class Outflow {
   static readonly MOST_LINES_PER_RUN = 5_000;
 
   #pending: Output.Specific[] = [];
-  #posted = 0;
+  #postCount = 0;
   #lines = 0;
-  #dropped = 0;
+  #dropCount = 0;
 
   constructor(
     private readonly post: (outputs: Output.Specific[]) => void,
     /** How many batches the page has drawn, from shared memory. */
-    private readonly shown: () => number,
+    private readonly countShown: () => number,
   ) {}
 
   begin() {
     this.#pending = [];
     this.#lines = 0;
-    this.#dropped = 0;
+    this.#dropCount = 0;
   }
 
   push(output: Output.Specific) {
@@ -48,7 +48,7 @@ export class Outflow {
       return;
     }
     if (this.#lines >= Outflow.MOST_LINES_PER_RUN) {
-      this.#dropped += 1;
+      this.#dropCount += 1;
       return;
     }
     this.#lines += 1;
@@ -58,7 +58,7 @@ export class Outflow {
 
   /** Post what is held if the page is keeping up. */
   release() {
-    const inFlight = (this.#posted - this.shown()) | 0;
+    const inFlight = (this.#postCount - this.countShown()) | 0;
     if (inFlight < Outflow.ALLOWANCE) this.flush();
   }
 
@@ -67,20 +67,20 @@ export class Outflow {
     if (this.#pending.length === 0) return;
     const batch = this.#pending;
     this.#pending = [];
-    this.#posted = (this.#posted + 1) | 0;
+    this.#postCount = (this.#postCount + 1) | 0;
     this.post(batch);
   }
 
   end() {
-    if (this.#dropped > 0)
+    if (this.#dropCount > 0)
       this.#pending.push(
         make(
           "stream",
           "err",
-          `… ${this.#dropped.toLocaleString()} more lines of output were not shown`,
+          `… ${this.#dropCount.toLocaleString()} more lines of output were not shown`,
         ),
       );
-    this.#dropped = 0;
+    this.#dropCount = 0;
     this.flush();
   }
 }

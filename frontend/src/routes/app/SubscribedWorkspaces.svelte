@@ -24,21 +24,21 @@
   import {
     subscribedWorkspaces,
     workspaceUrl,
-    type Subscribed,
-    type SubscribedByCourse,
+    type Subscription,
+    type SubscriptionsByCourse,
   } from "./sharing";
 
   let open = $state(false);
-  let loading = $state<Promise<SubscribedByCourse> | undefined>(undefined);
+  let subscriptionRequest = $state<Promise<SubscriptionsByCourse> | undefined>(undefined);
 
-  const courses = (byCourse: SubscribedByCourse) =>
+  const courses = (byCourse: SubscriptionsByCourse) =>
     Object.entries(byCourse).filter(([, workspaces]) => workspaces.length > 0);
 
-  type Owned = {
+  type OwnerGroup = {
     email: string;
     encodedId: string;
     isOwner: boolean;
-    events: Subscribed[];
+    events: Subscription[];
   };
 
   /**
@@ -54,8 +54,8 @@
    * then by owner email, so the grouping comes out alphabetical without this
    * having to sort anything a second time.
    */
-  const owners = (workspaces: Subscribed[]): Owned[] => {
-    const byOwner = new Map<string, Owned>();
+  const owners = (workspaces: Subscription[]): OwnerGroup[] => {
+    const byOwner = new Map<string, OwnerGroup>();
     for (const one of workspaces) {
       const owner = byOwner.get(one.owner_encoded_id) ?? {
         email: one.owner_email,
@@ -69,7 +69,7 @@
     return [...byOwner.values()];
   };
 
-  const linkTo = (workspace: Subscribed) =>
+  const linkTo = (workspace: Subscription) =>
     workspaceUrl({
       activity: workspace.activity_slug,
       user: workspace.is_owner ? undefined : workspace.owner_encoded_id,
@@ -84,7 +84,7 @@
    * put a different activity in the URL and leave the old workspace on the
    * screen, which is the worst of both. Let the page start over.
    */
-  const go = (workspace: Subscribed) => {
+  const go = (workspace: Subscription) => {
     open = false;
     window.location.assign(linkTo(workspace));
   };
@@ -92,8 +92,8 @@
 
 <Popover.Root
   bind:open
-  onOpenChange={(opening) => {
-    if (opening) loading = subscribedWorkspaces();
+  onOpenChange={(isOpen) => {
+    if (isOpen) subscriptionRequest = subscribedWorkspaces();
   }}
 >
   <Tooltip.Provider delayDuration={200}>
@@ -133,7 +133,7 @@
       </p>
     </div>
 
-    {#await loading}
+    {#await subscriptionRequest}
       <div
         class="text-muted-foreground flex items-center gap-2 px-3 py-4 text-xs"
       >
@@ -260,7 +260,7 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const calls = h.stub({ subscribed: {} })}
+  {@const calls = h.stub({ subscriptions: {} })}
   <div bind:this={pocket.panel} class="p-2">
     <SubscribedWorkspaces />
   </div>
@@ -285,7 +285,7 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const calls = h.stub({ subscribed: h.DUPLICATED })}
+  {@const calls = h.stub({ subscriptions: h.DUPLICATES })}
   <div bind:this={pocket.panel} class="p-2">
     <SubscribedWorkspaces />
   </div>
@@ -322,7 +322,7 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const calls = h.stub({ subscribed: h.MANY })}
+  {@const calls = h.stub({ subscriptions: h.MANY })}
   <div bind:this={pocket.panel} class="p-2">
     <SubscribedWorkspaces />
   </div>

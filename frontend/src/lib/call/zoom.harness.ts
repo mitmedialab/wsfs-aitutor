@@ -16,21 +16,21 @@ type Listener = (payload: any) => void;
 type User = { userId: number; displayName: string; bVideoOn: boolean; muted?: boolean };
 
 export class FakeStream {
-  attached: [number, number][] = [];
-  detached: number[] = [];
-  capturing = false;
+  attachedVideos: [number, number][] = [];
+  detachedVideos: number[] = [];
+  isCapturing = false;
   audio = false;
-  startedMuted?: boolean;
+  wasStartedMuted?: boolean;
 
   constructor(private client: FakeClient) {}
 
   #self = () => this.client.users.find((user) => user.userId === this.client.me)!;
 
   startAudio = async (options?: { mute?: boolean }) => {
-    if (this.client.audioFails) throw this.client.audioFails;
+    if (this.client.audioError) throw this.client.audioError;
     this.audio = true;
-    this.startedMuted = options?.mute ?? false;
-    this.#self().muted = this.startedMuted;
+    this.wasStartedMuted = options?.mute ?? false;
+    this.#self().muted = this.wasStartedMuted;
     this.client.emit("user-updated", [{ userId: this.client.me }]);
   };
   muteAudio = async () => {
@@ -43,22 +43,22 @@ export class FakeStream {
   };
   isAudioMuted = () => this.#self().muted ?? true;
   startVideo = async () => {
-    this.capturing = true;
+    this.isCapturing = true;
     this.#self().bVideoOn = true;
     this.client.emit("user-updated", [{ userId: this.client.me }]);
   };
   stopVideo = async () => {
-    this.capturing = false;
+    this.isCapturing = false;
     this.#self().bVideoOn = false;
     this.client.emit("user-updated", [{ userId: this.client.me }]);
   };
-  isCapturingVideo = () => this.capturing;
+  isCapturingVideo = () => this.isCapturing;
   attachVideo = async (userId: number, quality: number, element: unknown) => {
-    this.attached.push([userId, quality]);
+    this.attachedVideos.push([userId, quality]);
     return element;
   };
   detachVideo = async (userId: number) => {
-    this.detached.push(userId);
+    this.detachedVideos.push(userId);
     return [];
   };
 }
@@ -68,13 +68,13 @@ export class FakeClient {
   users: User[] = [];
   listeners = new Map<string, Set<Listener>>();
   initArgs?: unknown[];
-  joinedAs?: [string, string, string];
+  joinArgs?: [string, string, string];
   /** Set to make `join` reject with it, as Zoom does. */
-  joinFails?: unknown;
+  joinError?: unknown;
   /** Set to make `startAudio` reject with it. */
-  audioFails?: unknown;
+  audioError?: unknown;
   /** Set to hold `join` until it is resolved. */
-  holdJoin?: Promise<void>;
+  joinGate?: Promise<void>;
   stream = new FakeStream(this);
 
   constructor(private requests: string[]) {}
@@ -85,15 +85,15 @@ export class FakeClient {
   };
   join = async (topic: string, signature: string, name: string) => {
     this.requests.push("join");
-    await this.holdJoin;
-    if (this.joinFails) throw this.joinFails;
-    this.joinedAs = [topic, signature, name];
+    await this.joinGate;
+    if (this.joinError) throw this.joinError;
+    this.joinArgs = [topic, signature, name];
     this.users = [{ userId: this.me, displayName: name, bVideoOn: false }];
   };
   /** How many times this client was asked to leave. */
-  left = 0;
+  leaveCount = 0;
   leave = async () => {
-    this.left++;
+    this.leaveCount++;
     this.emit("connection-change", { state: "Closed" });
   };
   getMediaStream = () => this.stream;
@@ -109,7 +109,7 @@ export class FakeClient {
   emit = (event: string, payload: unknown) => {
     for (const listener of [...(this.listeners.get(event) ?? [])]) listener(payload);
   };
-  listening = () => [...this.listeners.values()].reduce((sum, set) => sum + set.size, 0);
+  countListeners = () => [...this.listeners.values()].reduce((sum, set) => sum + set.size, 0);
 
   arrive = (userId: number, displayName: string, video = false) => {
     this.users.push({ userId, displayName, bVideoOn: video, muted: true });
@@ -136,8 +136,8 @@ export const fake = (
 ) => {
   const requests: string[] = [];
   const clients: FakeClient[] = [];
-  let destroyed = 0;
-  let loaded = false;
+  let destroyCount = 0;
+  let isLoaded = false;
   const zoom = {
     default: {
       createClient: () => {
@@ -147,7 +147,7 @@ export const fake = (
         return client;
       },
       destroyClient: () => {
-        destroyed++;
+        destroyCount++;
         return destroy();
       },
     },
@@ -160,7 +160,7 @@ export const fake = (
     },
     async () => {
       requests.push("load");
-      loaded = true;
+      isLoaded = true;
       return zoom;
     },
     patience,
@@ -170,8 +170,8 @@ export const fake = (
     requests,
     client: () => clients.at(-1)!,
     clients: () => clients.length,
-    destroyed: () => destroyed,
-    loaded: () => loaded,
+    destroyCount: () => destroyCount,
+    isLoaded: () => isLoaded,
   };
 };
 
@@ -180,21 +180,21 @@ const names = (call: Call) =>
     ({ name, self, video }) => `${name}${self ? " (you)" : ""}${video && !self ? " (video)" : ""}`,
   );
 
-export const joining = async () => {
+export const joinAsAda = async () => {
   const { call, requests, client } = fake();
   await call.join("  Ada ");
   return {
     phase: call.phase,
-    asked: requests,
-    joinedAs: client().joinedAs,
+    requests,
+    joinArgs: client().joinArgs,
     assets: client().initArgs?.[1],
-    startedMuted: client().stream.startedMuted,
+    wasStartedMuted: client().stream.wasStartedMuted,
     people: names(call),
     microphone: call.microphone,
   };
 };
 
-export const comingAndGoing = async () => {
+export const comeAndGo = async () => {
   const { call, client } = fake();
   await call.join("Ada");
   client().arrive(2, "Grace");
@@ -206,12 +206,12 @@ export const comingAndGoing = async () => {
   return [all, names(call)];
 };
 
-export const refusedByTheServer = async () => {
-  const { call, loaded } = fake(async () => {
+export const joinWithServerRefusal = async () => {
+  const { call, isLoaded } = fake(async () => {
     throw { body: { detail: "Only a shared workspace has a call. Share it first." } };
   });
   await call.join("Ada");
-  return { phase: call.phase, failure: call.failure, loaded: loaded() };
+  return { phase: call.phase, failure: call.failure, isLoaded: isLoaded() };
 };
 
 /** Lets whatever a call started without waiting for finish. */
@@ -219,52 +219,52 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const REFUSAL = { type: "INVALID_PARAMETERS", reason: "Invalid signature", errorCode: 200 };
 
-export const refusedByZoom = async () => {
-  const { call, client, destroyed } = fake(undefined, (client) => {
-    client.joinFails = REFUSAL;
+export const joinWithZoomRefusal = async () => {
+  const { call, client, destroyCount } = fake(undefined, (client) => {
+    client.joinError = REFUSAL;
   });
   await call.join("Ada");
   await settle();
-  return { phase: call.phase, failure: call.failure, destroyed: destroyed(), listening: client().listening() };
+  return { phase: call.phase, failure: call.failure, destroyCount: destroyCount(), listenerCount: client().countListeners() };
 };
 
-export const leaving = async () => {
-  const { call, client, clients, destroyed } = fake();
+export const leaveAndRejoin = async () => {
+  const { call, client, clients, destroyCount } = fake();
   await call.join("Ada");
   const first = client();
   first.arrive(2, "Grace");
   await call.leave();
-  const afterLeaving = {
-    afterLeaving: call.phase,
-    destroyed: destroyed(),
-    listening: first.listening(),
+  const stateAfterLeave = {
+    phaseAfterLeave: call.phase,
+    destroyCount: destroyCount(),
+    listenerCount: first.countListeners(),
     people: call.people.length,
   };
   await call.join("Ada");
-  return { ...afterLeaving, rejoined: call.phase, clients: clients() };
+  return { ...stateAfterLeave, rejoinPhase: call.phase, clients: clients() };
 };
 
-export const leavingWhileJoining = async () => {
+export const leaveWhileJoining = async () => {
   let release = () => {};
   const gate = new Promise<void>((resolve) => (release = resolve));
   const { call, requests, client } = fake(undefined, (client) => {
-    client.holdJoin = gate;
+    client.joinGate = gate;
   });
-  const joining = call.join("Ada");
+  const pendingJoin = call.join("Ada");
   while (!requests.includes("join")) await new Promise((resolve) => setTimeout(resolve, 0));
   await call.leave();
-  const leftBefore = client().left;
+  const leavesBefore = client().leaveCount;
   release();
-  await joining;
+  await pendingJoin;
   await Promise.resolve();
-  return { phase: call.phase, people: call.people.length, leftBefore, leftTheLateJoin: client().left > leftBefore };
+  return { phase: call.phase, people: call.people.length, leavesBefore, hasLeftTheLateJoin: client().leaveCount > leavesBefore };
 };
 
-export const stuckLettingGo = async () => {
+export const leaveWithoutSettling = async () => {
   const { call, requests } = fake(
     undefined,
     (client) => {
-      client.joinFails = REFUSAL;
+      client.joinError = REFUSAL;
     },
     () => new Promise<void>(() => {}),
     20,
@@ -272,17 +272,17 @@ export const stuckLettingGo = async () => {
   await call.join("Ada");
   const phase = call.phase;
   call.leave(); // never settles: the destroy it waits for does not
-  const left = call.phase;
+  const leavePhase = call.phase;
   await call.join("Ada");
-  return { refused: phase, left, rejoined: call.phase, joins: requests.filter((step) => step === "join").length };
+  return { refusalPhase: phase, leavePhase, rejoinPhase: call.phase, joins: requests.filter((step) => step === "join").length };
 };
 
-export const endedByZoom = async () => {
-  const { call, client, destroyed } = fake();
+export const endCallFromZoom = async () => {
+  const { call, client, destroyCount } = fake();
   await call.join("Ada");
   client().emit("connection-change", { state: "Closed" });
   await settle();
-  return { phase: call.phase, failure: call.failure, destroyed: destroyed() };
+  return { phase: call.phase, failure: call.failure, destroyCount: destroyCount() };
 };
 
 export const microphoneAndCamera = async () => {
@@ -302,18 +302,18 @@ export const microphoneAndCamera = async () => {
 /** Audio that will not start: Zoom rejects `startAudio`, as it does when the microphone is refused. */
 export const audioThatWillNotStart = async () => {
   const { call } = fake(undefined, (client) => {
-    client.audioFails = { type: "INVALID_OPERATION", reason: "Microphone permission denied" };
+    client.audioError = { type: "INVALID_OPERATION", reason: "Microphone permission denied" };
   });
   await call.join("Ada");
   return { phase: call.phase, notice: call.notice ?? null, people: names(call), microphone: call.microphone };
 };
 
-export const rendering = async () => {
+export const renderVideo = async () => {
   const { call, client } = fake();
   await call.join("Ada");
   client().arrive(2, "Grace", true);
   const stop = call.render(2)(document.createElement("video-player"));
   stop?.();
   await Promise.resolve();
-  return { attached: client().stream.attached, detached: client().stream.detached };
+  return { attachedVideos: client().stream.attachedVideos, detachedVideos: client().stream.detachedVideos };
 };

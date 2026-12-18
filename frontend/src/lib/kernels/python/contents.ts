@@ -46,7 +46,7 @@ export const contents = {
 /** Grows with zero padding or truncates, matching `ftruncate` semantics. */
 export const resizeBytes = (bytes: Uint8Array, size: number): Uint8Array => {
   if (size <= bytes.byteLength) return bytes.slice(0, size);
-  const resized = new Uint8Array(size);
-  resized.set(bytes);
-  return resized;
+  const resizedBytes = new Uint8Array(size);
+  resizedBytes.set(bytes);
+  return resizedBytes;
 };

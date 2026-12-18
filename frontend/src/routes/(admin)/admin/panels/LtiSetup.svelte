@@ -85,7 +85,7 @@
   let busy = $state(false);
   let draft = $state<Draft>(blank());
   /** The platform whose Remove was pressed once, awaiting the second press. */
-  let removing = $state<string | null>(null);
+  let pendingRemoveId = $state<string | null>(null);
   /** Each course-in-a-platform's chosen course here; "" for none. */
   let choices = $state<Record<string, string>>({});
 
@@ -135,7 +135,7 @@
   };
 
   const change = (platform: LtiPlatformEntry) => {
-    removing = null;
+    pendingRemoveId = null;
     draft = {
       ...platform,
       id: platform.id ?? null,
@@ -145,7 +145,7 @@
   };
 
   const remove = async (platform: LtiPlatformEntry) => {
-    removing = null;
+    pendingRemoveId = null;
     if (!platform.id) return;
     const id = platform.id;
     if (await act(`LTI -- remove ${platform.name}`, () => api.remove(id)))
@@ -218,7 +218,7 @@
                   <button class="btn btn-xs" disabled={busy} onclick={() => change(platform)}>
                     Change
                   </button>
-                  {#if removing === platform.id}
+                  {#if pendingRemoveId === platform.id}
                     <button
                       class="btn btn-xs btn-error"
                       disabled={busy}
@@ -226,12 +226,12 @@
                     >
                       Remove: its launches stop
                     </button>
-                    <button class="btn btn-xs" onclick={() => (removing = null)}>Keep</button>
+                    <button class="btn btn-xs" onclick={() => (pendingRemoveId = null)}>Keep</button>
                   {:else}
                     <button
                       class="btn btn-xs"
                       disabled={busy}
-                      onclick={() => (removing = platform.id ?? null)}
+                      onclick={() => (pendingRemoveId = platform.id ?? null)}
                     >
                       Remove
                     </button>

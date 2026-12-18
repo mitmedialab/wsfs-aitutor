@@ -1,4 +1,4 @@
-import { deferred } from "./helpers.js";
+import { createDeferred } from "./helpers.js";
 
 /**
 re * The recipe to cate a identifier for a component mounted into a panel.
@@ -35,7 +35,7 @@ type Identifier<Recipe extends IdentifierRecipe> =
 export class MountMechanism {
   private deferredMountMap = new Map<
     ReturnType<typeof this.id>,
-    ReturnType<typeof deferred<Record<string, any>>>
+    ReturnType<typeof createDeferred<Record<string, any>>>
   >();
 
   static ID = <Recipe extends IdentifierRecipe>({
@@ -53,14 +53,14 @@ export class MountMechanism {
     const mountID = this.id(identifier);
     if (this.deferredMountMap.has(mountID) && !reset)
       return this.deferredMountMap.get(mountID)!.promise as Promise<Exports>;
-    const _deferred = deferred<Record<string, any>>();
-    this.deferredMountMap.set(mountID, _deferred);
-    return _deferred.promise as Promise<Exports>;
+    const deferredMount = createDeferred<Record<string, any>>();
+    this.deferredMountMap.set(mountID, deferredMount);
+    return deferredMount.promise as Promise<Exports>;
   }
 
   get<Exports extends Record<string, any>>(id: ReturnType<typeof this.id>) {
-    const stored = this.deferredMountMap.get(id);
-    return stored as ReturnType<typeof deferred<Exports>> | undefined;
+    const deferredMount = this.deferredMountMap.get(id);
+    return deferredMount as ReturnType<typeof createDeferred<Exports>> | undefined;
   }
 
   drop(id: ReturnType<typeof this.id>) {

@@ -8,7 +8,7 @@ import type { RecordLike } from "./types.js";
  */
 export type ParamSlot = {
   write: (value: unknown) => void;
-  changed: () => PanelUpdateEvent;
+  makeUpdate: () => PanelUpdateEvent;
 };
 
 export default class ReactivePanelUpdater<T> {
@@ -33,7 +33,7 @@ export default class ReactivePanelUpdater<T> {
   attach(panel: AddedPanelByView, slot: ParamSlot) {
     this.subscribers.set(panel, (value: T) => {
       slot.write(value);
-      panel.update(slot.changed() as any);
+      panel.update(slot.makeUpdate() as any);
     });
 
     this.track(panel);
@@ -51,8 +51,8 @@ export default class ReactivePanelUpdater<T> {
 
   private track(panel: AddedPanelByView) {
     const { ByPanel } = ReactivePanelUpdater;
-    const attached = ByPanel.get(panel);
-    if (attached) attached.add(this);
+    const updaters = ByPanel.get(panel);
+    if (updaters) updaters.add(this);
     else ByPanel.set(panel, new Set([this]));
   }
 
@@ -97,8 +97,8 @@ export const claimReactives = (params: RecordLike): ClaimedReactive[] => {
       "`reactive()` wraps a single param value, not the whole params object"
     );
 
-  const claimed: ClaimedReactive[] = [];
-  const walked = new WeakSet<object>();
+  const claims: ClaimedReactive[] = [];
+  const walkedValues = new WeakSet<object>();
 
   const resend = (key: string) => () => ({ params: { [key]: params[key] } });
 
@@ -111,23 +111,23 @@ export const claimReactives = (params: RecordLike): ClaimedReactive[] => {
 
     if (value instanceof ReactivePanelUpdater) {
       container[key] = value.value;
-      claimed.push({
+      claims.push({
         reactive: value,
         slot: {
           write: (next) => (container[key] = next),
-          changed:
+          makeUpdate:
             container === params ? resend(key) : resendCopy(topLevel),
         },
       });
       return;
     }
 
-    if (!isWalkable(value) || walked.has(value)) return;
-    walked.add(value);
-    for (const nested in value) claim(value, nested, topLevel);
+    if (!isWalkable(value) || walkedValues.has(value)) return;
+    walkedValues.add(value);
+    for (const nestedKey in value) claim(value, nestedKey, topLevel);
   };
 
   for (const key in params) claim(params, key, key);
 
-  return claimed;
+  return claims;
 };

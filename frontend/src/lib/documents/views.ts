@@ -34,7 +34,7 @@ export type EditorProps = {
   /** Show the document without letting it change: edits through it, the person's or the tutor's, are refused. */
   readonly?: boolean;
   /** Called after each change the person makes, so the file is saved. */
-  wrote?: () => void;
+  reportWrite?: () => void;
   /** Show the file's text beside the editor, at this offset. */
   reveal?: (offset: number) => void;
 };
@@ -69,18 +69,18 @@ export const viewFor = (path: string): DocumentView | undefined =>
   VIEWS.find((view) => view.matches(path));
 
 /** The editor of its own this file opens in, or `undefined` for text. */
-export const chosenView = (path: string): ViewName | undefined => viewFor(path)?.name;
+export const chooseView = (path: string): ViewName | undefined => viewFor(path)?.name;
 
 import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type { viewOf } from "./views.harness";
 
-declare namespace chosenView {
+declare namespace chooseView {
   /**
    * PINNED: what each name opened in before the editors were one table, so
    * that the table is known to choose exactly as the chain of checks did.
    * `tree` is whether the text gets the JSON tree beside it (`dialectOf`).
    */
-  export type Pinned = Table<
+  export type PinnedChoices = Table<
     typeof viewOf,
     [
       [args: [path: "deck.cards"], expected: { view: "deck"; tree: null }],

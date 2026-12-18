@@ -1,10 +1,10 @@
 import type { Component, mount } from "svelte";
 
-export type RequiredAndPartial<T, Required extends keyof T> = Pick<
+export type RequiredAndPartial<T, RequiredKey extends keyof T> = Pick<
   T,
-  Required
+  RequiredKey
 > &
-  Partial<Omit<T, Required>>;
+  Partial<Omit<T, RequiredKey>>;
 
 type OptionalKeys<T> = {
   [K in keyof T]-?: undefined extends T[K] ? K : never;
@@ -97,7 +97,7 @@ export type ValueAtPath<T, P extends any[]> = P extends [infer K, ...infer Rest]
     : /**/ never
   : /**/ T;
 
-export type Mounted<
+export type MountedComponent<
   Props extends Record<string, any> = any,
   Exports extends Record<string, any> = any
 > = ReturnType<typeof mount<Props, Exports>>;

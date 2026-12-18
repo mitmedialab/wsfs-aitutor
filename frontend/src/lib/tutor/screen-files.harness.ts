@@ -9,14 +9,14 @@ import type { ScreenFile } from "../wsfs/";
 import { buildFilesOnScreen, buildQuestionScreen, findHandle, resolveFilePath } from "./screen-files";
 
 /** `resolveFilePath` for a whiteboard, `null` for nothing named or nothing focused. */
-export const resolved = (paths: string[], filePath: string | null, focused: string | null) =>
-  resolveFilePath(paths, "whiteboard", filePath ?? undefined, focused ?? undefined);
+export const resolveBoardPath = (paths: string[], filePath: string | null, focusedPath: string | null) =>
+  resolveFilePath(paths, "whiteboard", filePath ?? undefined, focusedPath ?? undefined);
 
 /** The screen of files written as `[entry, path, kind]`. */
-export const builtFromScreen = (files: [entry: string, path: string, kind: string][], focused: string | null) =>
+export const buildFromScreen = (files: [entry: string, path: string, kind: string][], focusedPath: string | null) =>
   buildQuestionScreen(
     files.map(([entry, path, kind]): ScreenFile => ({ entry, path, editor: { kind } })),
-    focused ?? undefined,
+    focusedPath ?? undefined,
   );
 
 /**
@@ -24,7 +24,7 @@ export const builtFromScreen = (files: [entry: string, path: string, kind: strin
  * `deck.cards`, the deck focused; `open` are the handles open in the tab now.
  * The path of the handle the call reaches, or why none.
  */
-export const handleFound = (tool: string, filePath: string | null, open: string[]) => {
+export const findHandleFor = (tool: string, filePath: string | null, open: string[]) => {
   const screen = buildQuestionScreen(
     [
       { entry: "e1", path: "left.board", editor: { kind: "board" } },
@@ -33,8 +33,8 @@ export const handleFound = (tool: string, filePath: string | null, open: string[
     ],
     "deck.cards",
   );
-  const found = findHandle(screen, tool, filePath === null ? {} : { file_path: filePath }, open.map((path) => ({ path })));
-  return "why" in found ? found : { path: found.handle.path };
+  const match = findHandle(screen, tool, filePath === null ? {} : { file_path: filePath }, open.map((path) => ({ path })));
+  return "why" in match ? match : { path: match.handle.path };
 };
 
 const board = (entry: string, path: string): BoardHandle => ({
@@ -62,7 +62,7 @@ const deck = (entry: string, path: string): DocumentHandle => ({
  * The files sent for main.py (shown twice, side by side), a board, a deck,
  * a board whose editor has not registered yet, and notes.md.
  */
-export const filesBuilt = () => {
+export const buildFiles = () => {
   const boards = new Map([["e2", board("e2", "left.board")]]);
   const documents = new Map([["e3", deck("e3", "deck.cards")]]);
   return buildFilesOnScreen(

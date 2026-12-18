@@ -70,26 +70,26 @@ export const createLayoutHistory = (
 ): LayoutHistory => {
   const { origins, resizeSettleMs, limit } = { ...defaults, ...options };
 
-  const done = $state<Entry[]>([]);
-  const undone = $state<Entry[]>([]);
+  const undoStack = $state<Entry[]>([]);
+  const redoStack = $state<Entry[]>([]);
 
   /** While an entry is being applied, the mutations it causes are not history. */
-  let applying = false;
+  let isApplying = false;
 
   /** The layout as of the last entry — what a sash drag is measured from. */
-  let settled = api.toJSON();
+  let settledLayout = api.toJSON();
 
   /** The pre-image of the mutation currently in flight, if we are recording it. */
   let pending: SerializedDockview | undefined;
 
-  const records = (origin: DockviewOrigin) =>
-    !applying && origins.includes(origin);
+  const shouldRecord = (origin: DockviewOrigin) =>
+    !isApplying && origins.includes(origin);
 
   const record = (entry: Entry) => {
-    done.push(entry);
-    if (done.length > limit) done.shift();
-    undone.length = 0;
-    settled = entry.after;
+    undoStack.push(entry);
+    if (undoStack.length > limit) undoStack.shift();
+    redoStack.length = 0;
+    settledLayout = entry.after;
   };
 
   /**
@@ -98,13 +98,13 @@ export const createLayoutHistory = (
    * in fresh panel objects whose reactive params silently stop updating.
    */
   const apply = async (snapshot: SerializedDockview) => {
-    applying = true;
+    isApplying = true;
     try {
       api.fromJSON(snapshot, { reuseExistingPanels: true });
       await api.popoutRestorationPromise;
     } finally {
-      applying = false;
-      settled = api.toJSON();
+      isApplying = false;
+      settledLayout = api.toJSON();
     }
   };
 
@@ -120,17 +120,17 @@ export const createLayoutHistory = (
   };
 
   const onWillMutate = api.onWillMutateLayout(({ origin }) => {
-    pending = records(origin) ? api.toJSON() : undefined;
+    pending = shouldRecord(origin) ? api.toJSON() : undefined;
   });
 
   const onDidMutate = api.onDidMutateLayout(({ kind, origin }) => {
     const before = pending;
     pending = undefined;
-    if (!before || !records(origin)) return;
+    if (!before || !shouldRecord(origin)) return;
     record({ kind, origin, before, after: api.toJSON() });
   });
 
-  let settling: ReturnType<typeof setTimeout> | undefined;
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
 
   /**
    * A sash drag never crosses the mutation boundary, so it arrives only as a
@@ -138,37 +138,37 @@ export const createLayoutHistory = (
    */
   const recordResize = () => {
     const after = api.toJSON();
-    if (isSameLayout(settled, after)) return;
-    record({ kind: "resize", origin: "user", before: settled, after });
+    if (isSameLayout(settledLayout, after)) return;
+    record({ kind: "resize", origin: "user", before: settledLayout, after });
   };
 
   const onDidLayoutChange = api.onDidLayoutChange(() => {
-    if (applying || !resizeSettleMs) return;
-    clearTimeout(settling);
-    settling = setTimeout(recordResize, resizeSettleMs);
+    if (isApplying || !resizeSettleMs) return;
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(recordResize, resizeSettleMs);
   });
 
   return {
-    undo: () => step(done, undone, ({ before }) => before),
-    redo: () => step(undone, done, ({ after }) => after),
+    undo: () => step(undoStack, redoStack, ({ before }) => before),
+    redo: () => step(redoStack, undoStack, ({ after }) => after),
     get canUndo() {
-      return done.length > 0;
+      return undoStack.length > 0;
     },
     get canRedo() {
-      return undone.length > 0;
+      return redoStack.length > 0;
     },
     get undoCount() {
-      return done.length;
+      return undoStack.length;
     },
     get redoCount() {
-      return undone.length;
+      return redoStack.length;
     },
     clear() {
-      done.length = 0;
-      undone.length = 0;
+      undoStack.length = 0;
+      redoStack.length = 0;
     },
     dispose() {
-      clearTimeout(settling);
+      clearTimeout(settleTimer);
       onWillMutate.dispose();
       onDidMutate.dispose();
       onDidLayoutChange.dispose();

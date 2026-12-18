@@ -56,8 +56,8 @@ declare namespace Events {
    * keeping the next from hearing.
    */
   export type Delivery = [
-    Expect<Invoke<typeof sayToThreeListeners, [throwing: false]>, "=", { values: [1, 10, 20]; reportCount: 0 }>,
-    Expect<Invoke<typeof sayToThreeListeners, [throwing: true]>, "=", { values: [1, 10, 20]; reportCount: 2 }>,
+    Expect<Invoke<typeof sayToThreeListeners, [hasThrowingListener: false]>, "=", { values: [1, 10, 20]; reportCount: 0 }>,
+    Expect<Invoke<typeof sayToThreeListeners, [hasThrowingListener: true]>, "=", { values: [1, 10, 20]; reportCount: 2 }>,
   ];
   /**
    * Who hears is settled as `say` starts: a listener added by another

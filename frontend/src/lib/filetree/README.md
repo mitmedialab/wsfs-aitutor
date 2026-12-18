@@ -184,8 +184,8 @@ new Tree.Model({ paths, dragAndDrop: true, dropOnRoot: false }); // off
 contents with it. It is the tree's own drop in every other respect: `canDrag`
 still decides whether the drag starts, `canDrop` is asked with
 `target.kind === "root"`, a name the root is already using is refused before
-anything moves, and the outcome arrives as [`dropped` or `drop
-refused`](#6-events) like any other. `dropOnRoot` is the one option
+anything moves, and the outcome arrives as [`drop` or `drop
+refusal`](#6-events) like any other. `dropOnRoot` is the one option
 `Tree.Model` takes that is not `@pierre/trees`'.
 
 While a drop would land on the root, the host carries `data-root-drop-target` —
@@ -208,8 +208,8 @@ desktop, a file manager -- started on none of them, so the tree ignores it.
 import { fileDropsIn } from "$lib/filetree";
 
 const stop = fileDropsIn(host, {
-  accepting: () => !readonly, // asked as the drag moves
-  dropped: (transfer, folder) => upload(transfer, folder), // "" is the root
+  isAccepting: () => !readonly, // asked as the drag moves
+  onDrop: (transfer, folder) => upload(transfer, folder), // "" is the root
 });
 ```
 
@@ -222,9 +222,9 @@ root with `data-root-drop-target`, as above, and a folder by the tree's own
 the target of a dragged row. A row dragged within the tree carries text, not
 files, and is left to the tree.
 
-`dropped` is handed the `DataTransfer` during the drop event, because the
+`onDrop` is handed the `DataTransfer` during the drop event, because the
 browser empties it once the event is over: read what it carries (`items`,
-`webkitGetAsEntry()` for a folder) before returning. When `accepting` says
+`webkitGetAsEntry()` for a folder) before returning. When `isAccepting` says
 no, nothing is marked and the drag is answered with `dropEffect = "none"`
 rather than ignored -- a file dropped on a page that says nothing is opened
 by the browser, in place of the page.
@@ -457,24 +457,24 @@ it. Handlers are fully typed by event name.
 
 ```ts
 const stop = model.subscribe({
-  added: ({ path }) => log(`+ ${path}`),
-  removed: ({ path, recursive }) => log(`- ${path}`),
-  moved: ({ from, to }) => log(`${from} → ${to}`),
+  add: ({ path }) => log(`+ ${path}`),
+  remove: ({ path, recursive }) => log(`- ${path}`),
+  move: ({ from, to }) => log(`${from} → ${to}`),
   reset: ({ pathCountBefore, pathCountAfter }) => log("reset"),
-  batched: ({ events }) => log(`${events.length} at once`),
-  mutated: ({ operation }) => log(operation),
-  "selection changed": (paths) => log(paths),
-  "focus changed": (path) => log(path),
-  "search changed": (value) => log(value),
-  renamed: ({ sourcePath, destinationPath }) => log("renamed"),
-  "rename refused": (error) => log(error),
-  dropped: ({ draggedPaths, target }) => log("dropped"),
-  "drop refused": (error, context) => log(error),
+  batch: ({ events }) => log(`${events.length} at once`),
+  mutation: ({ operation }) => log(operation),
+  "selection change": (paths) => log(paths),
+  "focus change": (path) => log(path),
+  "search change": (value) => log(value),
+  rename: ({ sourcePath, destinationPath }) => log("renamed"),
+  "rename refusal": (error) => log(error),
+  drop: ({ draggedPaths, target }) => log("dropped"),
+  "drop refusal": (error, context) => log(error),
 });
 ```
 
-`renamed` / `rename refused` need `renaming` enabled, and `dropped` /
-`drop refused` need `dragAndDrop` enabled — the model relays the upstream
+`rename` / `rename refusal` need `renaming` enabled, and `drop` /
+`drop refusal` need `dragAndDrop` enabled — the model relays the upstream
 callbacks rather than replacing them, so a config that already supplies
 `onRename` or `onDropComplete` keeps working.
 
@@ -565,5 +565,5 @@ let item: Tree.Item; // Tree.Directory | Tree.File
 let mode: Tree.SearchMode;
 ```
 
-`Tree.Events` is the event map itself, so `Tree.Events["renamed"][0]` names the
+`Tree.Events` is the event map itself, so `Tree.Events["rename"][0]` names the
 payload of a single event without importing from `@pierre/trees` directly.

@@ -6,7 +6,7 @@
 import type { Choice, Part } from "./conversation.svelte";
 import type { ChangeOutcome } from "./tools";
 
-export { offers, press, settled, stateOf, statusOf } from "./ProposedChange.harness";
+export { offers, press, settle, stateOf, statusOf } from "./ProposedChange.harness";
 
 type ToolPart = Extract<Part, { type: "tool" }>;
 
@@ -40,17 +40,17 @@ export const EDIT: ToolPart = {
 };
 
 /** The same changes, made when the tutor asked: the student lets it change their files without asking. */
-export const MADE: ToolPart = {
+export const EDIT_MADE_AT_ONCE: ToolPart = {
   ...EDIT,
   id: "a3",
   result: { ok: true, text: "Changed.", images: [], data: { status: "applied", path: "deck.cards" } },
 };
 
 /** The things for the board, added on an earlier visit: the transcript read back says so. */
-export const APPLIED: ToolPart = { ...ADD, id: "a4", choice: "applied" };
+export const APPLIED_ADD: ToolPart = { ...ADD, id: "a4", choice: "applied" };
 
 /** The changes to the deck, dismissed on an earlier visit. */
-export const DISMISSED: ToolPart = { ...EDIT, id: "a5", choice: "dismissed" };
+export const DISMISSED_EDIT: ToolPart = { ...EDIT, id: "a5", choice: "dismissed" };
 
 /**
  * A `make` that keeps each call's tool and path, answering each with
