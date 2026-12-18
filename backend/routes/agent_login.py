@@ -65,12 +65,12 @@ router = APIRouter(prefix=prefix)
 logger = logging.getLogger(__name__)
 
 
-def enabled() -> bool:
+def is_enabled() -> bool:
     """Off unless the deployment says `AGENT_LOGIN=1`, exactly."""
     return os.getenv("AGENT_LOGIN") == "1"
 
 
-def _refused(reason: str, *args: object) -> HTTPException:
+def _refuse(reason: str, *args: object) -> HTTPException:
     logger.warning("agent sign-in refused: " + reason, *args)
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -86,7 +86,7 @@ ONCE = ("authorization", "x-agent-email")
 """The headers a sign-in refuses to be given more than once."""
 
 
-def _shown(email: str | None) -> str:
+def _quote_email(email: str | None) -> str:
     """An email as the log may show it: quoted, so a control character in it
     is seen rather than acted on; cut short; and never a token."""
     if not email:
@@ -96,7 +96,7 @@ def _shown(email: str | None) -> str:
     return repr(email[:EMAIL_CHARACTERS_SHOWN]) + ("..." if len(email) > EMAIL_CHARACTERS_SHOWN else "")
 
 
-def _presented(authorization: str | None) -> str | None:
+def _read_token(authorization: str | None) -> str | None:
     """The token in `Authorization: Agent <token>`; the scheme in any case."""
     scheme, _, credentials = (authorization or "").strip().partition(" ")
     if scheme.lower() != "agent":
@@ -125,38 +125,38 @@ async def agent_login(
     404 unless the deployment sets `AGENT_LOGIN=1`. Every refusal is the same
     401; the log says which it was. See the module's docstring.
     """
-    if not enabled():
+    if not is_enabled():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
 
     for header in ONCE:
         if len(request.headers.getlist(header)) > 1:
-            raise _refused("%s given twice or more", header)
+            raise _refuse("%s given twice or more", header)
 
     # Lower-cased, as the other sign-ins lower-case what their provider says.
     email = (x_agent_email or "").strip().lower()
-    email_label = _shown(email)
+    email_label = _quote_email(email)
 
-    token = _presented(authorization)
+    token = _read_token(authorization)
     if token is None:
-        raise _refused("no agent token, as %s", email_label)
+        raise _refuse("no agent token, as %s", email_label)
 
     agent_token = (
         await db_session.exec(select(AgentToken).where(col(AgentToken.digest) == digest(token)))
     ).one_or_none()
     if agent_token is None:
-        raise _refused("unknown token, as %s", email_label)
+        raise _refuse("unknown token, as %s", email_label)
     name = agent_token.name
     at = now()
     if not agent_token.live(at):
-        raise _refused(
+        raise _refuse(
             "token %r is %s, as %s", name, "revoked" if agent_token.revoked_at is not None else "expired", email_label
         )
     if not email:
-        raise _refused("token %r named no email", name)
+        raise _refuse("token %r named no email", name)
 
     user = (await User.Get(db_session, lambda cls: cls.email == email)).one_or_none()
     if user is None:
-        raise _refused("token %r, as %s: no account has that email", name, email_label)
+        raise _refuse("token %r, as %s: no account has that email", name, email_label)
     user_id = user.id
     agent_token_id = agent_token.id
 

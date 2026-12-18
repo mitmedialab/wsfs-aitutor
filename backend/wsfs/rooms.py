@@ -2,7 +2,7 @@
 
 The room is a Yjs document in the collaboration service; the file is wsfs.
 This decides which of the two is behind (`plan`) and builds the Yjs update
-that closes the gap (`seeded`, `carried`). Pure: nothing here reaches a
+that closes the gap (`build_seed_update`, `build_carry_update`). Pure: nothing here reaches a
 service or the database. `keeper.py` does that.
 
 The text lives in the document's `Text` named `CONTENT`, which is what the
@@ -107,7 +107,7 @@ Plan = Union[NothingToDo, Seed, Rebase, Carry, Replacement]
 # -- what a room owes ------------------------------------------------------------------
 
 
-def unseeded(room: Standing) -> bool:
+def is_unseeded(room: Standing) -> bool:
     """Nobody has ever filled this room.
 
     Asked of the base and not of the text, because a file is allowed to be
@@ -116,7 +116,7 @@ def unseeded(room: Standing) -> bool:
     return room.base is None
 
 
-def standing_where_the_file_stands(room: Standing, file: StoredFile) -> bool:
+def is_based_on_file(room: Standing, file: StoredFile) -> bool:
     """The room's base is the file's current version."""
     return room.base == file.version
 
@@ -134,13 +134,13 @@ def plan(room: Standing, file: StoredFile) -> Plan:
     """What `room` needs to say what `file` says, asked in this order:
     `Seed` (or, for an unseeded room that holds text, `Rebase` or
     `Replacement`), `NothingToDo`, `Rebase`, else `Carry`."""
-    if unseeded(room):
+    if is_unseeded(room):
         if not room.text:
             return Seed(text=file.text, version=file.version)
         if already_says_it(room, file):
             return Rebase(version=file.version)
         return Replacement(text=file.text, version=file.version)
-    if standing_where_the_file_stands(room, file):
+    if is_based_on_file(room, file):
         return NothingToDo()
     if already_says_it(room, file):
         return Rebase(version=file.version)
@@ -151,7 +151,7 @@ def plan(room: Standing, file: StoredFile) -> Plan:
 # -- reading and writing a room --------------------------------------------------------
 
 
-def _opened(update: bytes) -> Doc[Any]:
+def _open_doc(update: bytes) -> Doc[Any]:
     doc = Doc()
     doc[CONTENT] = Text()
     if update:
@@ -161,26 +161,26 @@ def _opened(update: bytes) -> Doc[Any]:
 
 def standing_of(update: bytes, base: str | None) -> Standing:
     """What the room holds, put together with what this host remembers."""
-    return Standing(text=str(_opened(update)[CONTENT]), base=base)
+    return Standing(text=str(_open_doc(update)[CONTENT]), base=base)
 
 
-def seeded(text: str) -> bytes:
+def build_seed_update(text: str) -> bytes:
     """A whole new document saying `text`, as an update: what fills a room.
 
     Send it only to a room nobody filled. Its characters are new ones, so in a
     room that already says `text` it would say it twice."""
-    doc = _opened(b"")
+    doc = _open_doc(b"")
     doc[CONTENT] += text
     return doc.get_update()
 
 
-def carried(live: bytes, change: Change) -> bytes:
+def build_carry_update(live: bytes, change: Change) -> bytes:
     """An update taking the room from what it holds to what the file now says.
 
     Built on the room's LIVE state, because a Yjs update computed against a
     stale one is dropped without a word.
     """
-    doc = _opened(live)
+    doc = _open_doc(live)
     was = doc.get_state()
     _carry(doc[CONTENT], change)
     return doc.get_update(was)
@@ -226,7 +226,7 @@ def _elsewhere(before: str, live: str):
     """
     blocks = SequenceMatcher(None, before, live, autojunk=False).get_matching_blocks()
 
-    def moved(at: int) -> int:
+    def map_position(at: int) -> int:
         for starts, lands, size in blocks:
             if at < starts:
                 return lands
@@ -234,7 +234,7 @@ def _elsewhere(before: str, live: str):
                 return lands + (at - starts)
         return len(live)
 
-    return moved
+    return map_position
 
 
 def _upto(before: str, live: str):

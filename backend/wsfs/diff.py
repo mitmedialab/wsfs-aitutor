@@ -83,7 +83,7 @@ class _Base:
         return end
 
 
-def _appended(op: YjsDeltaOp, base: _Base, *, validate: bool) -> bytes:
+def _append(op: YjsDeltaOp, base: _Base, *, validate: bool) -> bytes:
     if "retain" in op:
         return base.take(op["retain"])
     if "insert" in op:
@@ -99,7 +99,7 @@ def apply_delta(base: str, delta: Delta, *, validate: bool = True) -> str:
     cursor = _Base(base)
     out = bytearray()
     for op in delta:
-        out += _appended(op, cursor, validate=validate)
+        out += _append(op, cursor, validate=validate)
     out += cursor.rest()
     return _text(bytes(out))
 
@@ -110,7 +110,7 @@ def apply_deltas(base: str, deltas: Iterable[Delta], *, validate: bool = True) -
     return base
 
 
-def _merged(delta: Delta, op: YjsDeltaOp) -> Delta:
+def _merge_runs(delta: Delta, op: YjsDeltaOp) -> Delta:
     """Runs of the same operation are one operation."""
     kind, *_ = op
     if delta and kind in delta[-1]:
@@ -151,7 +151,7 @@ def diff_to_delta(before: str, after: str, *, cleanup: str = "Efficiency") -> De
     delta: Delta = []
     for tag, text in parts:
         if text:
-            delta = _merged(delta, _AS_OPERATION[tag](text))
+            delta = _merge_runs(delta, _AS_OPERATION[tag](text))
     return delta
 
 

@@ -367,7 +367,7 @@ class Provider(ABC):
                     if usage_from_chunk is not None:
                         counted = usage_from_chunk(chunk)
                         if counted is not None:
-                            usage = counted if usage is None else usage.merged(counted)
+                            usage = counted if usage is None else usage.merge(counted)
 
                     if events_from_chunk is not None:
                         for event in events_from_chunk(chunk):

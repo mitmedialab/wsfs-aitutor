@@ -79,7 +79,7 @@ async def _write(workspace: UUID, user: UUID, files: dict[str, str]) -> None:
     """Staff writing files, as the editor does; settled once the app has
     acted on them."""
     await wsfs.place(workspace=workspace, files=files, user=user, warm=False)
-    await get_backend().watcher.settled()
+    await get_backend().watcher.wait_until_settled()
 
 
 async def _changed(workspace: UUID, user: UUID, **fields: Any) -> None:
@@ -357,7 +357,7 @@ async def test_the_preview_says_what_the_tutor_is_told(test_client: TestClient, 
     course_id = course.id
     made = await _made(test_client, header, course, "Loops")
     activity = await _files_of(test_session, decode_uuid(made["id"]))
-    course_files = await filesystems.made(test_session, "course", course_id=course_id)
+    course_files = await filesystems.ensure_workspace(test_session, "course", course_id=course_id)
     await _write(course_files, staff, {"TUTOR.md": "Answer in haiku.\n"})
     await _write(activity, staff, {"DETAILS.md": "This week: loops.\n"})
 
@@ -403,9 +403,9 @@ async def test_at_start_every_course_and_activity_gets_its_settings_file(test_se
     course_id, course_name, event_id, event_name = course.id, course.name, event.id, event.name
     # The course's files made already, and looked at: a row that says
     # there is no settings file is not a settings file.
-    await get_backend().watcher.check(await filesystems.made(test_session, "course", course_id=course_id))
+    await get_backend().watcher.check(await filesystems.ensure_workspace(test_session, "course", course_id=course_id))
 
-    await settings_files.written_at_start()
+    await settings_files.write_first_settings_files()
 
     course_files = await filesystems.find(test_session, "course", course_id=course_id)
     assert course_files is not None
@@ -415,5 +415,5 @@ async def test_at_start_every_course_and_activity_gets_its_settings_file(test_se
 
     # A second start writes nothing more.
     before = await _state(activity_files)
-    await settings_files.written_at_start()
+    await settings_files.write_first_settings_files()
     assert (await _state(activity_files)).current == before.current

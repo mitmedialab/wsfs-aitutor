@@ -18,7 +18,7 @@ the same as an entry with no name: it is work that never reached this server,
 sitting in an outbox or gone with the tab that held it. `unresolved_versions` names
 those, so a caller rebuilding a tree can tell a hole from a fact.
 
-The route is a wrapper over `reconstructed`. Everything is here so that
+The route is a wrapper over `reconstruct_filesystem`. Everything is here so that
 anything else wanting a filesystem as of a snapshot -- and there will be more
 of them -- calls a function rather than an endpoint.
 """
@@ -76,7 +76,7 @@ class _PropertyRows:
         return self.applied_rows.get(token) or self.refused_rows.get(token)
 
 
-async def _applied(
+async def _find_applied_rows(
     session: AsyncSession,
     log: Any,
     workspace_id: UUID,
@@ -95,7 +95,7 @@ async def _applied(
     return {row.id: row for row in rows}
 
 
-async def _refused(
+async def _find_refused_rows(
     session: AsyncSession, table: Any, workspace_id: UUID, tokens: set[UUID]
 ) -> dict[UUID, Any]:
     """Scoped by the row's own column, because a refused create left no entry
@@ -145,7 +145,7 @@ async def _content(
     return BinaryBody(hash=row.hash, size=row.size, mime=row.mime)
 
 
-async def reconstructed(
+async def reconstruct_filesystem(
     session: AsyncSession,
     text: Text,
     workspace_id: UUID,
@@ -159,24 +159,24 @@ async def reconstructed(
     file, and there is no batching that away.
     """
     names = _PropertyRows(
-        applied_rows=await _applied(session, Name, workspace_id, _tokens(versions, NAME)),
-        refused_rows=await _refused(
+        applied_rows=await _find_applied_rows(session, Name, workspace_id, _tokens(versions, NAME)),
+        refused_rows=await _find_refused_rows(
             session, RefusedName, workspace_id, _tokens(versions, NAME)
         ),
     )
     parents = _PropertyRows(
-        applied_rows=await _applied(
+        applied_rows=await _find_applied_rows(
             session, Parent, workspace_id, _tokens(versions, PARENT)
         ),
-        refused_rows=await _refused(
+        refused_rows=await _find_refused_rows(
             session, RefusedParent, workspace_id, _tokens(versions, PARENT)
         ),
     )
     deletions = _PropertyRows(
-        applied_rows=await _applied(
+        applied_rows=await _find_applied_rows(
             session, Deletion, workspace_id, _tokens(versions, DELETION)
         ),
-        refused_rows=await _refused(
+        refused_rows=await _find_refused_rows(
             session, RefusedDeletion, workspace_id, _tokens(versions, DELETION)
         ),
     )
@@ -184,12 +184,12 @@ async def reconstructed(
     content_tokens = _tokens(versions, CONTENT)
     contents = _PropertyRows(
         applied_rows={
-            **await _applied(session, TextContent, workspace_id, content_tokens),
-            **await _applied(session, BlobContent, workspace_id, content_tokens),
+            **await _find_applied_rows(session, TextContent, workspace_id, content_tokens),
+            **await _find_applied_rows(session, BlobContent, workspace_id, content_tokens),
         },
         refused_rows={
-            **await _refused(session, RefusedText, workspace_id, content_tokens),
-            **await _refused(session, RefusedBlob, workspace_id, content_tokens),
+            **await _find_refused_rows(session, RefusedText, workspace_id, content_tokens),
+            **await _find_refused_rows(session, RefusedBlob, workspace_id, content_tokens),
         },
     )
 

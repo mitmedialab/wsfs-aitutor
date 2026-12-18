@@ -80,7 +80,7 @@ a path is only ever compared to another path segment by segment, and comparing
 the strings would make `a/b` and `a//b` two different files."""
 
 
-def joined(path: Segments) -> str:
+def join_path(path: Segments) -> str:
     return SEPARATOR.join(path)
 
 
@@ -125,7 +125,7 @@ def segments(path: str) -> Segments:
     return parts
 
 
-def parsed(files: Mapping[str, Content]) -> dict[Segments, Content]:
+def parse_files(files: Mapping[str, Content]) -> dict[Segments, Content]:
     """Every path the caller gave, taken apart, with what it should hold.
 
     Two checks that a single path cannot fail on its own. Two spellings of one
@@ -144,8 +144,8 @@ def parsed(files: Mapping[str, Content]) -> dict[Segments, Content]:
         for depth in range(1, len(path)):
             if path[:depth] in targets:
                 raise Unusable(
-                    f"{joined(path[:depth])!r} is asked to be a file and to hold "
-                    f"{joined(path)!r}"
+                    f"{join_path(path[:depth])!r} is asked to be a file and to hold "
+                    f"{join_path(path)!r}"
                 )
     return targets
 
@@ -327,7 +327,7 @@ class PlacementResult:
 # -- the unit of work ------------------------------------------------------------------
 
 
-async def placed_into(
+async def place_into(
     submission: Submission,
     targets: Mapping[Segments, Content],
     *,
@@ -336,7 +336,7 @@ async def placed_into(
 ) -> tuple[PlacementResult, list[CommittedEvent]]:
     """Make this workspace hold exactly these files, at these paths.
 
-    `targets` is already taken apart and checked -- see `parsed`, which is what
+    `targets` is already taken apart and checked -- see `parse_files`, which is what
     raises on a call that cannot be satisfied at all, and does it before this
     is reached so that nothing is half-written.
 
@@ -373,7 +373,7 @@ async def placed_into(
     parent is in here goes in here, so a leaf never has to walk back up.
     """
 
-    async def refused_because(request: Create | Write | Delete) -> str | None:
+    async def find_refusal_reason(request: Create | Write | Delete) -> str | None:
         """Adjudicate one request, keep its events, and say why not, if not.
 
         THE REASON, not a flag. A file the workspace declined declined it for
@@ -399,7 +399,7 @@ async def placed_into(
                 unusable[path] = Refusal.PARENT_NOT_A_FOLDER
             continue  # a folder already there is the folder that was wanted
         new_id = mint()
-        if await refused_because(
+        if await find_refusal_reason(
             Create(
                 transaction=mint(),
                 id=new_id,
@@ -416,13 +416,13 @@ async def placed_into(
             continue
         holders[path] = new_id
         placement.entries.append(
-            PlacedEntry(joined(path), new_id, Type.FOLDER, Change.CREATED)
+            PlacedEntry(join_path(path), new_id, Type.FOLDER, Change.CREATED)
         )
 
     # -- the files themselves ---------------------------------------------------------
 
     for path, content in sorted(targets.items()):
-        pretty = joined(path)
+        pretty = join_path(path)
         if (block_reason := unusable.get(path[:-1])) is not None:
             placement.refused_paths.append(RefusedPath(pretty, block_reason))
             continue
@@ -430,7 +430,7 @@ async def placed_into(
 
         if existing is None:
             new_id = mint()
-            if (why := await refused_because(
+            if (why := await find_refusal_reason(
                 Create(
                     transaction=mint(),
                     id=new_id,
@@ -466,7 +466,7 @@ async def placed_into(
             continue
         if existing.content_version is None:
             raise LookupError(f"file {existing.id} holds no content to write against")
-        if (why := await refused_because(
+        if (why := await find_refusal_reason(
             Write(
                 transaction=mint(),
                 id=existing.id,
@@ -481,13 +481,13 @@ async def placed_into(
     # -- and, if asked, everything else -----------------------------------------------
 
     if prune:
-        events.extend(await _pruned(submission, placement, current, targets))
+        events.extend(await _prune(submission, placement, current, targets))
 
     events.extend(await service.settle(submission))
     return placement, events
 
 
-async def _pruned(
+async def _prune(
     submission: Submission,
     placement: PlacementResult,
     current: Mapping[Segments, Node],
@@ -534,9 +534,9 @@ async def _pruned(
         )
         events.extend(outcome.events)
         if isinstance(outcome.response, Rejection):
-            placement.refused_paths.append(RefusedPath(joined(path), outcome.response.reason))
+            placement.refused_paths.append(RefusedPath(join_path(path), outcome.response.reason))
             continue
         placement.entries.append(
-            PlacedEntry(joined(path), node.id, node.entry.type, Change.DELETED)
+            PlacedEntry(join_path(path), node.id, node.entry.type, Change.DELETED)
         )
     return events

@@ -12,7 +12,7 @@ from httpx import ASGITransport, AsyncClient
 from starlette.applications import Starlette
 from starlette.routing import Mount
 
-from utils.frontend import ASK_AGAIN, KEEP, Frontend, hashed
+from utils.frontend import ASK_AGAIN, KEEP, Frontend, is_hashed
 
 
 def _build(root: Path) -> Path:
@@ -80,7 +80,7 @@ async def test_a_builds_own_not_found_page_is_not_kept(tmp_path: Path):
 
 
 def test_only_files_under_app_immutable_are_hashed():
-    assert hashed("_app/immutable/chunks/x.js")
-    assert not hashed("_app/version.json")
-    assert not hashed("app/immutable/x.js")
-    assert not hashed("index.html")
+    assert is_hashed("_app/immutable/chunks/x.js")
+    assert not is_hashed("_app/version.json")
+    assert not is_hashed("app/immutable/x.js")
+    assert not is_hashed("index.html")

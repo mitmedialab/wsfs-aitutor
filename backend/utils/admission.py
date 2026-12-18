@@ -51,7 +51,7 @@ holds several at once while occupying one slot. So the reserve has to cover
 the fan-out of whatever is in flight, not merely the work that arrives by
 some other door.
 
-The one fan-out that matters is room warming. `warmed` is awaited INSIDE
+The one fan-out that matters is room warming. `warm_entries` is awaited INSIDE
 `add_files` and inside a clone -- it is not background work, whatever its
 name suggests -- and it fills rooms several at a time, each reconstructing a
 file on its own session. That is bounded process-wide at 8 by `WARMING_GATE`
@@ -178,7 +178,7 @@ class Admission(BaseHTTPMiddleware):
         under load would otherwise write a line per refusal, at exactly the
         moment the process has nothing to spare."""
 
-    def waved_through(self, path: str) -> bool:
+    def is_waved_through(self, path: str) -> bool:
         return path in self._never_queued or path.endswith(self._long_lived)
 
     def waits_on_a_model(self, path: str) -> bool:
@@ -186,7 +186,7 @@ class Admission(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next) -> Response:  # pyright: ignore[reportMissingParameterType]
         path = request.url.path
-        if self.waved_through(path):
+        if self.is_waved_through(path):
             return await call_next(request)
 
         on_a_model = self.waits_on_a_model(path)
@@ -195,7 +195,7 @@ class Admission(BaseHTTPMiddleware):
             if on_a_model
             else (self._slots, self.limit)
         )
-        if not await self._admitted(slots):
+        if not await self._wait_for_slot(slots):
             self.shed += 1
             logger.warning(
                 "503 %s %s: %d %s already in flight",
@@ -216,7 +216,7 @@ class Admission(BaseHTTPMiddleware):
         finally:
             slots.release()
 
-    async def _admitted(self, slots: asyncio.Semaphore) -> bool:
+    async def _wait_for_slot(self, slots: asyncio.Semaphore) -> bool:
         """A slot, or False if one did not come free in time.
 
         `wait_for` cancels the pending `acquire` on timeout, and since 3.11

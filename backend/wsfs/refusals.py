@@ -10,7 +10,7 @@ what they had.
 So: what a refusal records is exactly what applying it would have written. A
 refused move leaves a name and a parent, a refused create leaves a name, a
 parent, a deletion and its content, a refused write leaves its text. The
-pairing is `models.refused_for`, and it is driven off `service._writes` so the
+pairing is `models.find_refused_table`, and it is driven off `service._writes` so the
 two cannot drift.
 
 Two refusals are kept apart from the rest, in their own tables. `ENTRY_UNKNOWN`
@@ -60,7 +60,7 @@ from .models import (
     RefusedTextCache,
     TakenId,
     UnknownEntry,
-    refused_for,
+    find_refused_table,
 )
 from .text import Text
 
@@ -93,7 +93,7 @@ def _common(submission: Any, request: TransactionRequest, reason: str) -> dict[s
     }
 
 
-def _name_wanted(request: SubmittedRequest) -> tuple[str, UUID | None] | None:
+def _read_wanted_name(request: SubmittedRequest) -> tuple[str, UUID | None] | None:
     """The name this asked for, and the token it presented for it."""
     if isinstance(request, Create):
         return request.name, None
@@ -102,7 +102,7 @@ def _name_wanted(request: SubmittedRequest) -> tuple[str, UUID | None] | None:
     return None
 
 
-def _parent_wanted(request: SubmittedRequest) -> tuple[UUID | None, UUID | None] | None:
+def _read_wanted_parent(request: SubmittedRequest) -> tuple[UUID | None, UUID | None] | None:
     if isinstance(request, Create):
         return request.parent, None
     if isinstance(request, (Reparent, Move)):
@@ -110,7 +110,7 @@ def _parent_wanted(request: SubmittedRequest) -> tuple[UUID | None, UUID | None]
     return None
 
 
-def _deletion_wanted(request: SubmittedRequest) -> tuple[bool, UUID | None] | None:
+def _read_wanted_deletion(request: SubmittedRequest) -> tuple[bool, UUID | None] | None:
     """A create asks to be alive; a delete asks to be gone."""
     if isinstance(request, Create):
         return False, None
@@ -119,7 +119,7 @@ def _deletion_wanted(request: SubmittedRequest) -> tuple[bool, UUID | None] | No
     return None
 
 
-def _body_wanted(request: SubmittedRequest) -> tuple[Body | None, UUID | None]:
+def _read_wanted_body(request: SubmittedRequest) -> tuple[Body | None, UUID | None]:
     if isinstance(request, Create):
         return request.content, None
     if isinstance(request, Write):
@@ -138,7 +138,7 @@ async def _accepted_position(submission: Any, presented: UUID | None) -> int | N
     return None
 
 
-async def _refusal_named(
+async def _find_named_refusal(
     submission: Any, predecessor: UUID | None, entry_id: UUID
 ) -> RefusedText | None:
     """This client's own earlier refused write, if it named one it still has.
@@ -185,7 +185,7 @@ async def text_of(session: AsyncSession, text: Text, row: RefusedText) -> str:
         chain_ids.add(walking.id)
         chain.append(walking)
 
-        cache_hit = await _cached(session, walking)
+        cache_hit = await _read_cache(session, walking)
         if cache_hit is not None:
             return apply_deltas(cache_hit, [refusal.delta for refusal in reversed(chain[:-1])])
         walking = (
@@ -211,7 +211,7 @@ async def _position_of(session: AsyncSession, presented: UUID) -> int | None:
     return None
 
 
-async def _cached(session: AsyncSession, row: RefusedText) -> str | None:
+async def _read_cache(session: AsyncSession, row: RefusedText) -> str | None:
     cache_row = (
         await session.exec(
             select(RefusedTextCache).where(col(RefusedTextCache.refusal_id) == row.id)
@@ -256,7 +256,7 @@ async def _record_content(
     """Adds the text row itself, rather than handing it back, because the
     cache has to be anchored at a row that exists. A blob has no cache and no
     delta, so it goes back the ordinary way."""
-    body, presented = _body_wanted(request)
+    body, presented = _read_wanted_body(request)
     if body is None:
         return None
     common = _common(submission, request, reason)
@@ -299,7 +299,7 @@ async def _base_for(
          delta is then the whole text, which is exactly right: there is no
          earlier state of this file that anybody agreed to.
     """
-    previous_refusal = await _refusal_named(
+    previous_refusal = await _find_named_refusal(
         submission, getattr(request, "predecessor", None), request.id
     )
     if previous_refusal is not None:
@@ -320,21 +320,21 @@ def _property_row(
     common = _common(submission, request, reason)
 
     if kind is RefusedName:
-        rename = _name_wanted(request)
+        rename = _read_wanted_name(request)
         if rename is None:
             return None
         name, presented = rename
         return RefusedName(**common, presented_version=presented, name=_storable(name))
 
     if kind is RefusedParent:
-        holder = _parent_wanted(request)
+        holder = _read_wanted_parent(request)
         if holder is None:
             return None
         parent, presented = holder
         return RefusedParent(**common, presented_version=presented, parent_entry_id=parent)
 
     if kind is RefusedDeletion:
-        deletion = _deletion_wanted(request)
+        deletion = _read_wanted_deletion(request)
         if deletion is None:
             return None
         is_deleted, presented = deletion
@@ -363,7 +363,7 @@ async def record(submission: Any, request: SubmittedRequest, reason: str, *logs:
         # its text is the only copy anybody has.
 
     for log in logs:
-        kind = refused_for(log)
+        kind = find_refused_table(log)
         row = (
             await _record_content(submission, request, reason)
             if kind in REFUSED_CONTENT
@@ -398,7 +398,7 @@ async def clear(
             session.add(row)
 
 
-async def stranded(session: AsyncSession, workspace_id: UUID) -> list[Any]:
+async def list_stranded(session: AsyncSession, workspace_id: UUID) -> list[Any]:
     """Drafts nobody has said got out, newest first.
 
     Only drafts. A refusal shares the table and means the opposite thing --

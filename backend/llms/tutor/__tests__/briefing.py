@@ -29,7 +29,7 @@ from llms.tutor.__tests__.folders import _Here
 from llms.tutor.contract import EditorView, ScreenFile, UserQuery
 from routes import filesystems
 from routes.__tests__.filesystems import someone, work_of
-from routes.tutor_settings import TutorSettings, level_for, merged, offered_levels, tutor_settings
+from routes.tutor_settings import TutorSettings, level_for, merge_configs, offered_levels, tutor_settings
 from wsfs import main as wsfs
 from wsfs.backend import get_backend
 
@@ -111,7 +111,7 @@ def _call(tutor_briefing: briefing.Briefing, name: str, tool_input: dict[str, An
 
 
 def test_a_later_setting_holds_over_an_earlier_and_unset_falls_through():
-    resolved = merged(
+    resolved = merge_configs(
         TutorConfig(changes="offer_or_apply", notes=True, runs_code=True),
         TutorConfig(changes="offer", thinking=["low"]),
         TutorConfig(notes=False),
@@ -259,7 +259,7 @@ async def test_the_layout_shapes_only_a_students_work(test_session: TestSession)
     event.workspace_config = WorkspaceConfig(layout="chat")
     await test_session.commit()
     activity_files = await test_session.get(
-        Workspace, await filesystems.made(test_session, "activity", activity_id=here.event.id)
+        Workspace, await filesystems.ensure_workspace(test_session, "activity", activity_id=here.event.id)
     )
     assert activity_files is not None
 
@@ -365,7 +365,7 @@ async def test_the_courses_then_the_activitys_instructions_are_said_last(test_se
     assert not any(text.startswith("THIS ACTIVITY'S INSTRUCTIONS") for text in systems)
 
     # The activity's own TUTOR.md, once there is one, after the course's.
-    activity_files = await filesystems.made(test_session, "activity", activity_id=here.event.id)
+    activity_files = await filesystems.ensure_workspace(test_session, "activity", activity_id=here.event.id)
     await wsfs.place(
         workspace=activity_files, files={"TUTOR.md": "Ask about loops first.\n"}, user=here.staff.id, warm=False
     )
@@ -386,7 +386,7 @@ async def test_the_instructions_are_the_files_the_settings_list_in_order(test_se
         user=here.staff.id,
         warm=False,
     )
-    activity_files = await filesystems.made(test_session, "activity", activity_id=here.event.id)
+    activity_files = await filesystems.ensure_workspace(test_session, "activity", activity_id=here.event.id)
     await wsfs.place(workspace=activity_files, files={"DETAILS.md": "Week details.\n"}, user=here.staff.id, warm=False)
 
     paths = ["/course/STYLE.md", "/activity/DETAILS.md", "/course/MISSING.md", "/course/TUTOR.md"]
@@ -418,7 +418,7 @@ async def test_someone_who_may_not_open_the_courses_files_is_not_taught_by_them(
     await wsfs.place(
         workspace=here.course_files, files={"TUTOR.md": "Made-up course rule.\n"}, user=here.staff.id, warm=False
     )
-    activity_files = await filesystems.made(test_session, "activity", activity_id=here.event.id)
+    activity_files = await filesystems.ensure_workspace(test_session, "activity", activity_id=here.event.id)
     await wsfs.place(
         workspace=activity_files, files={"TUTOR.md": "Made-up activity rule.\n"}, user=here.staff.id, warm=False
     )

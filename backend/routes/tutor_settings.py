@@ -139,7 +139,7 @@ class TutorSettings:
     """What the empty question box says."""
 
 
-def merged(*configs: TutorConfig | None) -> TutorConfig:
+def merge_configs(*configs: TutorConfig | None) -> TutorConfig:
     """The settings of each, the later over the earlier: a field one leaves
     unset (None, or no levels) is the one before's."""
     result = TutorConfig()
@@ -197,7 +197,7 @@ async def tutor_settings(
             await session.exec(select(Course.tutor_config).where(col(Course.id) == course_id))
         ).one_or_none()
     event_config = await CourseActivity.Get_Config(session, event_id) if event_id is not None else None
-    resolved = merged(DEFAULTS, course_config, None if event_config is None else event_config.tutor)
+    resolved = merge_configs(DEFAULTS, course_config, None if event_config is None else event_config.tutor)
     model = resolved.model if resolved.model in catalog.offered_models else catalog.model
     """A model the server no longer offers is the server's own, rather than
     every question refused over a setting nobody is looking at."""

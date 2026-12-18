@@ -420,7 +420,7 @@ async def start_oidc_login(route: Optional[str], db_session: DBSessionDependency
     `route` (base64url) is where to land afterwards. 404 unless the provider
     is configured.
     """
-    if not oidc_offered():
+    if not is_oidc_offered():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     state = await create_state(db_session, route)
     async with AsyncClient() as client:
@@ -443,7 +443,7 @@ async def finish_oidc_login(
     and this client. 400 for a state that is not this browser's, or an email
     with no account here. See `routes/__tests__/oidc.py`.
     """
-    if not oidc_offered():
+    if not is_oidc_offered():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     async with AsyncClient() as client:
         check_state(request)
@@ -536,7 +536,7 @@ microsoft_config = OIDCConfig(
 )
 
 
-def microsoft_offered() -> bool:
+def is_microsoft_offered() -> bool:
     """Whether the deployment names a Microsoft client and its tenant."""
     return bool(microsoft_config.client_id and microsoft_tenant)
 
@@ -546,7 +546,7 @@ async def start_microsoft_login(route: Optional[str], db_session: DBSessionDepen
     """Begin signing in with Microsoft. `route` (base64url) is where to land
     afterwards. 404 unless `MICROSOFT_CLIENT_ID` and `MICROSOFT_TENANT_ID`
     are set."""
-    if not microsoft_offered():
+    if not is_microsoft_offered():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Microsoft sign-in is not set up.")
     state = await create_state(db_session, route)
     response = RedirectResponse(
@@ -568,7 +568,7 @@ async def finish_microsoft_login(
     client, and issued by the configured tenant (`microsoft_tenant`); anything
     else is refused, whatever the token's own header says. See
     `routes/__tests__/microsoft.py`."""
-    if not microsoft_offered():
+    if not is_microsoft_offered():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Microsoft sign-in is not set up.")
     async with AsyncClient() as client:
         check_state(request)
@@ -756,7 +756,7 @@ async def log_out(
 # -- which providers to offer ----------------------------------------------------
 
 
-def oidc_offered() -> bool:
+def is_oidc_offered() -> bool:
     """Whether the deployment names an OpenID Connect issuer and client."""
     return bool(oidc_issuer and oidc_config.client_id)
 
@@ -799,10 +799,10 @@ def development_sign_in() -> DevelopmentSignIn | None:
     development."""
     if not mode.dev_mode:
         return None
-    from dev import seeded_people
+    from dev import list_seeded_people
 
     return DevelopmentSignIn(
-        people=[SeededPerson(email=email, about=about) for email, about in seeded_people()]
+        people=[SeededPerson(email=email, about=about) for email, about in list_seeded_people()]
     )
 
 
@@ -811,11 +811,11 @@ async def list_login_providers() -> LoginProviders:
     """The sign-in buttons to show: only the providers that have credentials,
     and in development the form that signs in as anybody."""
     providers: list[LoginProvider] = []
-    if oidc_offered():
+    if is_oidc_offered():
         providers.append(LoginProvider(path="oidc", label=oidc_button_label))
     if github_config.client_id:
         providers.append(LoginProvider(path="github", label="Sign in with GitHub"))
-    if microsoft_offered():
+    if is_microsoft_offered():
         providers.append(
             LoginProvider(path="microsoft", label="Sign in with Microsoft")
         )

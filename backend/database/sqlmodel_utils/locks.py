@@ -18,7 +18,7 @@ async def one_at_a_time(session: AsyncSession, *named: object) -> None:
     await session.exec(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
 
 
-def violated(error: IntegrityError) -> str | None:
+def find_violated_constraint(error: IntegrityError) -> str | None:
     """The name of the constraint or unique index a write broke, as Postgres
     gives it (`course_activities_course_id_name_key`); None if it gave none.
 

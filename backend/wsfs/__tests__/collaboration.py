@@ -1,7 +1,7 @@
 """The services the keeper can be handed, checked against one another.
 
 `Local` (what `COLLABORATION=none` uses) against the test database; `YSweet`
-and `Liveblocks` against a recorder, for the shape of what they send; `chosen`
+and `Liveblocks` against a recorder, for the shape of what they send; `read_collaboration_kind`
 and `from_environment` for what the environment may and may not ask for.
 (`warming.py` has the rest of what `Liveblocks` sends.)
 """
@@ -27,7 +27,7 @@ from wsfs.collaboration import (
     Local,
     RoomNotFound,
     YSweet,
-    chosen,
+    read_collaboration_kind,
     from_environment,
 )
 from wsfs.collaboration.ysweet import parse_connection_string
@@ -268,25 +268,25 @@ def test_none_is_the_default_in_development_and_tests(monkeypatch):
     monkeypatch.delenv("COLLABORATION", raising=False)
     for environment in ("development", "test"):
         monkeypatch.setenv("ENVIRONMENT", environment)
-        assert chosen() == "none"
+        assert read_collaboration_kind() == "none"
 
 
 def test_a_deployment_must_name_a_service(monkeypatch):
     monkeypatch.delenv("COLLABORATION", raising=False)
     monkeypatch.setenv("ENVIRONMENT", "production")
     with pytest.raises(RuntimeError, match="development only"):
-        chosen()
+        read_collaboration_kind()
     monkeypatch.delenv("ENVIRONMENT")
     with pytest.raises(RuntimeError, match="development only"):
-        chosen()
+        read_collaboration_kind()
     monkeypatch.setenv("COLLABORATION", "y-sweet")
-    assert chosen() == "y-sweet"
+    assert read_collaboration_kind() == "y-sweet"
 
 
 def test_an_unknown_service_is_refused(monkeypatch):
     monkeypatch.setenv("COLLABORATION", "carrier-pigeon")
     with pytest.raises(RuntimeError, match="expected one of"):
-        chosen()
+        read_collaboration_kind()
 
 
 def test_a_service_without_its_setting_is_refused(monkeypatch):

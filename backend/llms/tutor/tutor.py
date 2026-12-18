@@ -276,7 +276,7 @@ def _abridge(text: str, name: str, most: int = MOST_CHARACTERS) -> str:
     lines = text.splitlines()
     half = most // 2
 
-    def kept(over: Iterable[str]) -> list[str]:
+    def keep_lines(over: Iterable[str]) -> list[str]:
         length, kept_lines = 0, []
         for line in over:
             length += len(line) + 1
@@ -285,8 +285,8 @@ def _abridge(text: str, name: str, most: int = MOST_CHARACTERS) -> str:
             kept_lines.append(line)
         return kept_lines
 
-    head = kept(lines)
-    tail = kept(reversed(lines))
+    head = keep_lines(lines)
+    tail = keep_lines(reversed(lines))
     tail.reverse()
 
     if not head and not tail:

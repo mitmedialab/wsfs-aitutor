@@ -69,7 +69,7 @@ def made_up_email(platform_id: ID, sub: str) -> str:
     return f"lti-{digest}@lti.invalid"
 
 
-async def _linked(session: AsyncSession, platform_id: ID, sub: str) -> User | None:
+async def _find_linked_user(session: AsyncSession, platform_id: ID, sub: str) -> User | None:
     return (
         await session.exec(
             select(User)
@@ -92,7 +92,7 @@ async def person(session: AsyncSession, platform: LtiPlatform, launch: Launch) -
     """The account this launch signs in, made or matched on a first launch."""
     platform_id, platform_name, trusts_email = platform.id, platform.name, platform.trust_email
     await one_at_a_time(session, "lti-person", platform_id, launch.sub)
-    linked_user = await _linked(session, platform_id, launch.sub)
+    linked_user = await _find_linked_user(session, platform_id, launch.sub)
     if linked_user is not None:
         if linked_user.platform_admin:
             raise LaunchRefusal(ADMIN_REFUSAL, 403)
@@ -199,7 +199,7 @@ Landing = tuple[Literal["go"], str] | tuple[Literal["say"], str]
 tell the person something instead."""
 
 
-async def landing(
+async def choose_landing(
     session: AsyncSession, launch: Launch, lti_context: LtiContext | None, platform: LtiPlatform
 ) -> Landing:
     """Where the person goes: a page of the app, or something to be told."""

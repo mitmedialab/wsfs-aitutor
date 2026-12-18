@@ -544,7 +544,7 @@ export class DefaultService {
      * a slug made from its name (see `assign_slug`). 422 for a release that
      * can't be read (see the top of this module). A name the course has
      * already is answered as `error_on_duplicate` says, even when another
-     * write took it a moment before (`made`).
+     * write took it a moment before (`insert_activity`).
      * @returns routes__admin__activity__CreateActivity__Response Successful Response
      * @throws ApiError
      */
@@ -940,7 +940,7 @@ export class DefaultService {
      *
      * 400, before anything changes, for paths no workspace could hold: an
      * empty one, one spelled two ways, or a file at a path another file needs
-     * as a folder (`wsfs.place.parsed`).
+     * as a folder (`wsfs.place.parse_files`).
      * @returns routes__admin__file_system__SetStarterFiles__Response Successful Response
      * @throws ApiError
      */
@@ -1322,7 +1322,7 @@ export class DefaultService {
      * ONE PER TAB, for all its rooms: a browser keeps about six connections to
      * a host, the workspace's event stream holds one, and a watch per open file
      * would take the rest. Held open like a stream, so the admission gate waves
-     * it through (`utils.admission.LONG_LIVED`): it holds no connection to the
+     * it through (`utils.admission.LONG_LIVED_SUFFIXES`): it holds no connection to the
      * database while it waits.
      * @returns RoomsChange Successful Response
      * @throws ApiError
@@ -1565,7 +1565,7 @@ export class DefaultService {
      *
      * SOMEBODY LET IN BY A GUEST LINK is not told the owner's email: it comes
      * back empty. The tutor's fields are the caller's, not the owner's
-     * (`tutor_shown`): from outside the course, no tutor (`tutor` false) and
+     * (`describe_tutor`): from outside the course, no tutor (`tutor` false) and
      * the layout without it. One of the course's own people who came by the
      * link has the tutor, told the activity's instructions by the server
      * (`llms/tutor/briefing.py`).
@@ -2246,7 +2246,7 @@ export class DefaultService {
      * A POST because the question is a list, and a long one -- a snapshot of
      * a whole workspace names four tokens per entry. Nothing is mutated.
      *
-     * The work is `reconstruct.reconstructed`, which anything inside this
+     * The work is `reconstruct.reconstruct_filesystem`, which anything inside this
      * process can call directly. An assistant assembling the files a user
      * could see when they asked a question wants the same answer this
      * returns, and should not have to make an HTTP request to itself for it.

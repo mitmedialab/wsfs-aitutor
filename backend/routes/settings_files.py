@@ -24,7 +24,7 @@ are about people, and stay in the admin page's panels.
 
 THE FIRST FILE. Making a course or an activity writes its file (`ensure`,
 from its row). One made before settings were files gets its file at the next
-start (`written_at_start`), or sooner, when anything sets it.
+start (`write_first_settings_files`), or sooner, when anything sets it.
 """
 
 from __future__ import annotations
@@ -54,13 +54,13 @@ from database.models.course_enrollment import CourseEnrollment
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.root import db
-from database.sqlmodel_utils.locks import violated
+from database.sqlmodel_utils.locks import find_violated_constraint
 from routes import filesystems
 from routes import tutor_settings
 from routes.activity import release_of
 from routes.workspace import guest_links
 from routes.workspace.starter_files import in_activity
-from utils.time import wall_clock_to_instant, zone_named
+from utils.time import wall_clock_to_instant, find_zone
 from wsfs import place as placing
 from wsfs.backend import get_backend
 from wsfs.main import place
@@ -219,7 +219,7 @@ def pointer(location: tuple[int | str, ...]) -> str:
     return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in location)
 
 
-def _said(error: Mapping[str, Any]) -> str:
+def _describe_error(error: Mapping[str, Any]) -> str:
     kind = error.get("type")
     if kind == "missing":
         return "Required."
@@ -230,7 +230,7 @@ def _said(error: Mapping[str, Any]) -> str:
     return str(error.get("msg", "Not allowed here."))
 
 
-def parsed[T: BaseModel](model: type[T], text: str | None) -> tuple[T | None, list[Problem]]:
+def parse_settings[T: BaseModel](model: type[T], text: str | None) -> tuple[T | None, list[Problem]]:
     """The settings a version says, or what keeps it from saying any."""
     if text is None:
         return None, [Problem(where="", what=f"There's no {SETTINGS} here.")]
@@ -248,7 +248,7 @@ def parsed[T: BaseModel](model: type[T], text: str | None) -> tuple[T | None, li
     try:
         return model.model_validate(data), []
     except ValidationError as invalid:
-        return None, [Problem(where=pointer(e["loc"]), what=_said(e)) for e in invalid.errors()]
+        return None, [Problem(where=pointer(e["loc"]), what=_describe_error(e)) for e in invalid.errors()]
 
 
 async def _paths(session: AsyncSession, workspace_id: UUID | None) -> dict[placing.Segments, Node]:
@@ -324,12 +324,12 @@ async def apply_activity(session: AsyncSession, workspace_id: UUID, text: str | 
     activity = await session.get(CourseActivity, workspace.activity_id)
     if activity is None:
         return [Problem(where="", what="The activity is gone.")]
-    settings, problems = parsed(ActivitySettings, text)
+    settings, problems = parse_settings(ActivitySettings, text)
     if settings is None:
         return problems
 
     try:
-        zone = zone_named(settings.time_zone).key
+        zone = find_zone(settings.time_zone).key
     except ValueError as reason:
         zone = None
         problems.append(Problem(where="/time_zone", what=str(reason)))
@@ -437,7 +437,7 @@ async def apply_activity(session: AsyncSession, workspace_id: UUID, text: str | 
                 session.add(slug_row)
             await session.flush()
     except IntegrityError as error:
-        return [*problems, _taken(error)]
+        return [*problems, _find_uniqueness_problem(error)]
     return problems
 
 
@@ -449,7 +449,7 @@ async def apply_course(session: AsyncSession, workspace_id: UUID, text: str | No
     course = await session.get(Course, workspace.course_id)
     if course is None:
         return [Problem(where="", what="The course is gone.")]
-    settings, problems = parsed(CourseSettings, text)
+    settings, problems = parse_settings(CourseSettings, text)
     if settings is None:
         return problems
 
@@ -476,7 +476,7 @@ async def apply_course(session: AsyncSession, workspace_id: UUID, text: str | No
             session.add(course)
             await session.flush()
     except IntegrityError as error:
-        return [*problems, _taken(error)]
+        return [*problems, _find_uniqueness_problem(error)]
     return problems
 
 
@@ -493,12 +493,12 @@ UNIQUENESS_PROBLEMS: dict[str, Problem] = {
 the problem it is: the check before the write says the same."""
 
 
-def _taken(error: IntegrityError) -> Problem:
+def _find_uniqueness_problem(error: IntegrityError) -> Problem:
     """The problem for a version whose checks passed but whose write broke
     a rule of the database's: another write took the same name or link name
     a moment before, between the check and the write. Said as the check
     would have said it, had it looked a moment later."""
-    taken = UNIQUENESS_PROBLEMS.get(violated(error) or "")
+    taken = UNIQUENESS_PROBLEMS.get(find_violated_constraint(error) or "")
     if taken is not None:
         return taken.model_copy()
     return Problem(where="", what="Something else took one of these values first. Try again.")
@@ -552,7 +552,7 @@ async def ensure(kind: Kind, owner: UUID, user: UUID) -> UUID:
         if found is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"no such {kind}")
         scope = {"course_id": owner} if kind == "course" else {"activity_id": owner}
-        workspace_id = await filesystems.made(session, kind, **scope)
+        workspace_id = await filesystems.ensure_workspace(session, kind, **scope)
         if await get_backend().schema.tree.at_root(session, workspace_id, SETTINGS) is not None:
             return workspace_id
         await session.refresh(found)
@@ -582,7 +582,7 @@ async def author_for(session: AsyncSession, course_id: UUID) -> UUID | None:
     return (await session.exec(select(User.id).where(col(User.platform_admin)).order_by(col(User.id)))).first()
 
 
-async def written_at_start() -> None:
+async def write_first_settings_files() -> None:
     """Every course and activity that has no settings file yet gets one
     from its row (`ensure`), written as `author_for` its course. At start,
     so staff find the file in its files from the first. One that has nobody

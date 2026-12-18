@@ -214,7 +214,7 @@ async def test_a_room_that_wrote_is_settled_where_it_stands() -> None:
 
     room.type("print(2)\n")
     file.store("v2", room.text())  # the room's own store lands ...
-    await keeper.stored(ENTRY, "v2")  # ... and the host is told with it
+    await keeper.note_stored(ENTRY, "v2")  # ... and the host is told with it
     room.type("print(3)\n")  # typing goes on before anybody settles
 
     before = room.sent
@@ -238,12 +238,12 @@ async def test_a_late_note_about_an_older_write_carries_nothing() -> None:
 
     room.type('{"id": "a1", "by": ""},\n')
     file.store("v2", room.text())
-    await keeper.stored(ENTRY, "v2")  # with the write
+    await keeper.note_stored(ENTRY, "v2")  # with the write
     room.type('{"id": "a2", "by": ""},\n')
     file.store("v3", room.text())
-    await keeper.stored(ENTRY, "v3")  # with the write
+    await keeper.note_stored(ENTRY, "v3")  # with the write
     room.type('{"id": "a3", "by": ""},\n')  # typing goes on
-    await keeper.stored(ENTRY, "v2")  # the first member's own note, late
+    await keeper.note_stored(ENTRY, "v2")  # the first member's own note, late
 
     before = room.sent
     assert await keeper.ensure(ENTRY) == "v3"
@@ -257,7 +257,7 @@ async def test_a_stranger_s_write_after_the_room_s_own_is_still_carried() -> Non
 
     room.type("print(2)\n")
     file.store("v2", room.text())
-    await keeper.stored(ENTRY, "v2")
+    await keeper.note_stored(ENTRY, "v2")
     file.store("v3", "print(1)\nprint(2)\nprint(9)\n")  # nobody in the room wrote this
 
     assert await keeper.ensure(ENTRY) == "v3"
@@ -337,7 +337,7 @@ async def test_a_base_nobody_can_read_carries_nothing() -> None:
     keeper, room, file = _keeper()
     await _opened(keeper, room, file)
 
-    await keeper.stored(ENTRY, "never-issued")
+    await keeper.note_stored(ENTRY, "never-issued")
     file.store("v2", "print(1)\nprint(2)\n")
     before = room.sent
     assert await keeper.ensure(ENTRY) == "v2"
@@ -381,7 +381,7 @@ class _SlowStandings(_Standings):
 
 
 async def test_a_settle_during_a_slow_note_finds_the_new_standing() -> None:
-    """`stored` moves the keeper's own memory before it writes the standings
+    """`note_stored` moves the keeper's own memory before it writes the standings
     down. A settle arriving while that write is under way finds the room
     where the note put it, and carries nothing."""
     room, file, standings = _room(), _File(), _SlowStandings()
@@ -391,7 +391,7 @@ async def test_a_settle_during_a_slow_note_finds_the_new_standing() -> None:
     room.type("print(2)\n")
     file.store("v2", room.text())
     standings.slow.clear()
-    note = asyncio.create_task(keeper.stored(ENTRY, "v2"))
+    note = asyncio.create_task(keeper.note_stored(ENTRY, "v2"))
     await asyncio.sleep(0)  # the note is now writing the standings down
     room.type("print(3)\n")
 
@@ -514,9 +514,9 @@ async def test_within_its_bounds_the_keeper_answers_as_the_unbounded_one_did(mon
         standings = _Everywhere()
         keeper = Keeper(collaboration=_Room(), files=_File(), standings=standings)
         for room, version in notes:
-            await keeper.stored(room, version)
+            await keeper.note_stored(room, version)
         monkeypatch.undo()
-        answers = [keeper._written_by_room(room, v) for room in rooms for v in written[room] + [f"{room}/stranger"]]
+        answers = [keeper._is_written_by_room(room, v) for room in rooms for v in written[room] + [f"{room}/stranger"]]
         return answers, standings.held
 
     bounded, unbounded = await run(True), await run(False)
@@ -530,13 +530,13 @@ async def test_the_rooms_written_longest_ago_are_forgotten_first(monkeypatch: An
     monkeypatch.setattr(kept, "_ROOMS", 3)
     keeper = Keeper(collaboration=_Room(), files=_File(), standings=_Everywhere())
     for room in ("a", "b", "c"):
-        await keeper.stored(room, f"{room}1")
-    await keeper.stored("a", "a2")  # a is written again: now the most recent
-    await keeper.stored("d", "d1")  # one room too many: b, the oldest, goes
+        await keeper.note_stored(room, f"{room}1")
+    await keeper.note_stored("a", "a2")  # a is written again: now the most recent
+    await keeper.note_stored("d", "d1")  # one room too many: b, the oldest, goes
 
-    assert keeper._written_by_room("a", "a1") and keeper._written_by_room("a", "a2")
-    assert not keeper._written_by_room("b", "b1")
-    assert keeper._written_by_room("c", "c1") and keeper._written_by_room("d", "d1")
+    assert keeper._is_written_by_room("a", "a1") and keeper._is_written_by_room("a", "a2")
+    assert not keeper._is_written_by_room("b", "b1")
+    assert keeper._is_written_by_room("c", "c1") and keeper._is_written_by_room("d", "d1")
     assert len(keeper._own) == 3
 
 
@@ -545,6 +545,6 @@ async def test_a_room_keeps_only_its_latest_writes(monkeypatch: Any) -> None:
 
     keeper = Keeper(collaboration=_Room(), files=_File(), standings=_Everywhere())
     for i in range(kept._OWN + 5):
-        await keeper.stored("a", f"v{i}")
-    assert not keeper._written_by_room("a", "v4")
-    assert keeper._written_by_room("a", "v5") and keeper._written_by_room("a", f"v{kept._OWN + 4}")
+        await keeper.note_stored("a", f"v{i}")
+    assert not keeper._is_written_by_room("a", "v4")
+    assert keeper._is_written_by_room("a", "v5") and keeper._is_written_by_room("a", f"v{kept._OWN + 4}")

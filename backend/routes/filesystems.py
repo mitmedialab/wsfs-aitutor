@@ -7,7 +7,7 @@ person keeps across a course. This module answers two questions about them,
 and nothing else answers either:
 
 - `access`: may this person read this file system, write it, or neither?
-- `find`, `made` and `work_of`: which workspace is the one of this kind for
+- `find`, `ensure_workspace` and `work_of`: which workspace is the one of this kind for
   this scope? `learner` says whose `tutor` and `memory` go with a person's
   work, for whoever is looking at it.
 
@@ -139,7 +139,7 @@ async def access_to(session: AsyncSession, user_id: ID, workspace: Workspace) ->
         if by_guest_link:
             # The link lends the owner's standing: it ends with theirs.
             assert workspace.user_id is not None
-            if not await guest_links_allowed(session, workspace.activity_id):
+            if not await are_guest_links_allowed(session, workspace.activity_id):
                 return None
             if not await may_open_work(session, workspace.user_id, workspace.activity_id):
                 return None
@@ -208,7 +208,7 @@ async def may_open_work(session: AsyncSession, user_id: ID, activity_id: ID) -> 
     return await roles.is_platform_admin(session, user_id)
 
 
-async def guest_links_allowed(session: AsyncSession, activity_id: ID) -> bool:
+async def are_guest_links_allowed(session: AsyncSession, activity_id: ID) -> bool:
     """The activity's `WorkspaceConfig.guest_links`; False for no such activity."""
     config = (
         await session.exec(select(CourseActivity.workspace_config).where(CourseActivity.id == activity_id))
@@ -282,7 +282,7 @@ async def learner(session: AsyncSession, viewer: ID, owner: ID, course_id: ID | 
     return viewer
 
 
-async def made(session: AsyncSession, kind: WorkspaceKind, **scope: ID) -> ID:
+async def ensure_workspace(session: AsyncSession, kind: WorkspaceKind, **scope: ID) -> ID:
     """The workspace of this kind for this scope, made first if need be.
 
     Two callers that both find none both make it, and both get the same one:
@@ -312,12 +312,12 @@ async def made(session: AsyncSession, kind: WorkspaceKind, **scope: ID) -> ID:
     return workspace_id
 
 
-async def course_named(session: AsyncSession, course_id: ID) -> str | None:
+async def find_course_name(session: AsyncSession, course_id: ID) -> str | None:
     """A course's name; None for no such course."""
     return (await session.exec(select(Course.name).where(Course.id == course_id))).one_or_none()
 
 
-async def event_named(session: AsyncSession, activity_id: ID) -> str | None:
+async def find_activity_name(session: AsyncSession, activity_id: ID) -> str | None:
     """An activity's name; None for no such activity."""
     return (
         await session.exec(select(CourseActivity.name).where(CourseActivity.id == activity_id))

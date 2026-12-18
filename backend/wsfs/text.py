@@ -7,12 +7,12 @@ since it was created has no cache row: its chain folds from the empty text,
 through one delta.
 
 A CREATE'S TEXT IS STORED ONCE, in `SharedText`, however many files are
-created with it (`shared`). Its version row names the text by digest and holds
+created with it (`store_shared_text`). Its version row names the text by digest and holds
 an empty delta; the chain reads that row as the insert of the text
-(`unseeded`), the delta it would otherwise hold. So folding, inverting and
+(`unseed`), the delta it would otherwise hold. So folding, inverting and
 validating a chain are the same whichever way its first write was stored.
 
-READS OF COMMITTED WRITES go through `committed` rather than `at`, and are
+READS OF COMMITTED WRITES go through `read_committed` rather than `at`, and are
 remembered in this process. That is what keeps a client replaying a backlog
 cheap: a stream reconnect asks for every version an entry passed through, and
 walking back to each of them from the newest is quadratic in the length of the
@@ -77,7 +77,7 @@ def digest_of(content: str) -> str:
     return hashlib.sha256(content.encode()).hexdigest()
 
 
-async def shared(session: AsyncSession, content: str) -> str:
+async def store_shared_text(session: AsyncSession, content: str) -> str:
     """Store `content` once, and return the digest a version row names it by.
 
     `ON CONFLICT DO NOTHING`, so a text already stored costs one index probe
@@ -93,7 +93,7 @@ async def shared(session: AsyncSession, content: str) -> str:
     return digest
 
 
-def unseeded(delta: Delta, seed_text: str | None) -> Delta:
+def unseed(delta: Delta, seed_text: str | None) -> Delta:
     """A stored delta as the chain reads it.
 
     A row with a seed was a create stored as a reference to `seed_text`, its
@@ -202,13 +202,13 @@ class Text:
         -> text still reconstructs.
         """
         return [
-            unseeded(delta, seed_text)
-            for delta, seed_text in await self._stored(
+            unseed(delta, seed_text)
+            for delta, seed_text in await self._read_stored(
                 session, entry_id, after=after, through=through
             )
         ]
 
-    async def _stored(
+    async def _read_stored(
         self, session: AsyncSession, entry_id: UUID, *, after: int, through: int
     ) -> list[tuple[Delta, str | None]]:
         """The same span as stored: each row's delta, and its shared text when
@@ -231,13 +231,13 @@ class Text:
         Reads the session it is given and remembers nothing, because a writer
         calls this mid-transaction: `remember` has flushed rows that only this
         session can see, and what they say is not yet true for anybody else.
-        Reads of committed writes want `committed` instead.
+        Reads of committed writes want `read_committed` instead.
         """
-        return await self._folded(
+        return await self._walk_to(
             session, entry_id, position, await self._anchor(session, entry_id)
         )
 
-    async def committed(
+    async def read_committed(
         self, session: AsyncSession, entry_id: UUID, position: int
     ) -> str:
         """The text a COMMITTED write left, remembered between calls.
@@ -267,11 +267,11 @@ class Text:
             ):
                 origin = anchor
 
-        text = await self._folded(session, entry_id, position, origin)
+        text = await self._walk_to(session, entry_id, position, origin)
         self._reconstructions.put(entry_id, position, text)
         return text
 
-    async def _folded(
+    async def _walk_to(
         self, session: AsyncSession, entry_id: UUID, position: int, origin: _Anchor
     ) -> str:
         """`origin`, walked to `position` -- forwards or backwards as needed.

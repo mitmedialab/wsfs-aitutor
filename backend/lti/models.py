@@ -24,11 +24,11 @@ from utils.time import now
 _WHEN = cast(type[TypeEngine[Any]], TIMESTAMP(timezone=True))
 
 
-def _named(part: str):
+def _name_table(part: str):
     return tablename("custom", f"lti_{part}")
 
 
-class LtiPlatform(WithID, _named("platforms"), table=True):
+class LtiPlatform(WithID, _name_table("platforms"), table=True):
     """An LMS registration: what the LMS's administrator was given, and gave.
 
     `issuer` alone does not name a platform: Canvas uses one issuer for every
@@ -56,7 +56,7 @@ class LtiPlatform(WithID, _named("platforms"), table=True):
     created_at: datetime = Field(default_factory=now, sa_type=_WHEN, nullable=False)
 
 
-class LtiDeployment(WithID, _named("deployments"), table=True):
+class LtiDeployment(WithID, _name_table("deployments"), table=True):
     """A deployment of this tool in a platform. Launches name one, and an
     unknown one is refused."""
 
@@ -68,7 +68,7 @@ class LtiDeployment(WithID, _named("deployments"), table=True):
     deployment_id: str = Field(nullable=False)
 
 
-class LtiPerson(WithID, _named("people"), table=True):
+class LtiPerson(WithID, _name_table("people"), table=True):
     """Who a platform's user is here.
 
     Keyed on the platform's `sub`, which is stable and opaque, never on email,
@@ -82,7 +82,7 @@ class LtiPerson(WithID, _named("people"), table=True):
     user_id: ID = ForeignKeyField(User)
 
 
-class LtiContext(WithID, _named("contexts"), table=True):
+class LtiContext(WithID, _name_table("contexts"), table=True):
     """A course in a platform that has launched this tool, and the course here
     it is connected to, once an administrator connects it.
 
@@ -106,7 +106,7 @@ class LtiContext(WithID, _named("contexts"), table=True):
     last_launch_at: datetime = Field(default_factory=now, sa_type=_WHEN, nullable=False)
 
 
-class LtiLaunch(_named("launches"), table=True):
+class LtiLaunch(_name_table("launches"), table=True):
     """A login begun and not yet finished: the `state` sent to the platform,
     and the `nonce` its id_token must carry. Used once, then deleted."""
 
@@ -116,7 +116,7 @@ class LtiLaunch(_named("launches"), table=True):
     expires_at: datetime = Field(sa_type=_WHEN, nullable=False)
 
 
-class LtiToolKey(_named("tool_keys"), table=True):
+class LtiToolKey(_name_table("tool_keys"), table=True):
     """This tool's own signing key, made on first use when `LTI_PRIVATE_KEY`
     is not set. Its public half is what `/lti/jwks.json` publishes."""
 

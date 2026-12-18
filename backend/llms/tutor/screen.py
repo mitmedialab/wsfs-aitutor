@@ -75,7 +75,7 @@ from uuid import UUID
 from sqlmodel import col, select
 
 from wsfs.backend import Backend
-from wsfs.main import referenced_by
+from wsfs.main import is_blob_referenced
 from wsfs.models import Execution
 
 from . import board, document, mounts
@@ -585,7 +585,7 @@ async def load_owned_picture(
     Named `name` for the model (`Image n: <name>`), else by its digest."""
     async with backend.database.session() as session:
         for holder in holders:
-            if await referenced_by(backend, session, holder, digest):
+            if await is_blob_referenced(backend, session, holder, digest):
                 break
         else:
             return None

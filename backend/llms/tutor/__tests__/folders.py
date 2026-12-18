@@ -75,7 +75,7 @@ class _Here:
         here.student, here.student_header = await someone(session, (here.course, "student"))
         here.staff, _ = await someone(session, (here.course, "instructor"))
         here.work = await work_of(session, here.student, here.event)
-        here.course_files = await filesystems.made(session, "course", course_id=here.course.id)
+        here.course_files = await filesystems.ensure_workspace(session, "course", course_id=here.course.id)
         await wsfs.place(
             workspace=here.course_files,
             files={"README.md": README, "skills/hints/SKILL.md": SKILL, "syllabus.md": SYLLABUS},
@@ -138,7 +138,7 @@ async def test_the_folders_a_question_has_follow_where_it_is_asked_and_who_asks(
 
     # Asked in the course's own files: nothing beside them, nothing to write.
     assert await mounts.mounts_for(test_session, here.staff.id, here.course_files) == []
-    activity = await filesystems.made(test_session, "activity", activity_id=here.event.id)
+    activity = await filesystems.ensure_workspace(test_session, "activity", activity_id=here.event.id)
     assert [m.at for m in await mounts.mounts_for(test_session, here.staff.id, activity)] == ["/course"]
 
     # Only what the asker may open: an activity not released yet is not
@@ -249,7 +249,7 @@ async def test_changes_that_come_at_once_all_land(test_session: TestSession):
     """`revise` reads and writes inside the workspace's controller, so no
     change is made to text another has already replaced."""
     here = await _Here.create(test_session)
-    notes = await filesystems.made(test_session, "tutor", for_workspace_id=here.work.id, user_id=here.student.id)
+    notes = await filesystems.ensure_workspace(test_session, "tutor", for_workspace_id=here.work.id, user_id=here.student.id)
 
     def appended(line: str):
         return lambda now: (now or "") + line + "\n"
@@ -405,7 +405,7 @@ async def test_another_activitys_folders_are_read_only_when_asked_for(test_sessi
     await ActivitySlug(activity_id=earlier.id, slug="week-0").create(test_session)
     work = await work_of(test_session, here.student, earlier)
     await wsfs.place(workspace=work.id, files={"hello.py": "print('hi')\n"}, user=here.student.id, warm=False)
-    notes = await filesystems.made(test_session, "tutor", for_workspace_id=work.id, user_id=here.student.id)
+    notes = await filesystems.ensure_workspace(test_session, "tutor", for_workspace_id=work.id, user_id=here.student.id)
     await wsfs.place(workspace=notes, files={"progress.md": "Can do: print (I saw)\n"}, user=here.student.id, warm=False)
 
     view, writer = await here.prepare_question(test_session)

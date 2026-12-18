@@ -39,7 +39,7 @@ for it gets the same session.
 token_prefix = "Bearer "
 
 
-def refused(request: Request, reason: str, detail: str) -> HTTPException:
+def refuse(request: Request, reason: str, detail: str) -> HTTPException:
     """A 401, said out loud.
 
     An access log line says only `401`, which is the one thing about a 401
@@ -69,7 +69,7 @@ async def get_token_claims(request: Request) -> dict:
         token = token[len(token_prefix) :]
 
     if not token:
-        raise refused(request, "no bearer token", "Not authenticated")
+        raise refuse(request, "no bearer token", "Not authenticated")
 
     failure: JWTError | None = None
 
@@ -79,7 +79,7 @@ async def get_token_claims(request: Request) -> dict:
 
     token_data = decode_token(token, on_exception=remember)
     if token_data is None:
-        raise refused(
+        raise refuse(
             request,
             (
                 "access token expired"
@@ -105,11 +105,11 @@ async def get_user_from_token(request: Request, claims: TokenClaimsDependency):
     """
     user_id = claims.get(user_key)
     if user_id is None:
-        raise refused(request, "token carries no subject", "User not found")
+        raise refuse(request, "token carries no subject", "User not found")
 
     agent = claims.get(agent_key)
     if agent is not None and not await agent_token_stands(agent):
-        raise refused(request, "the agent token this session was made with no longer stands", "Invalid token")
+        raise refuse(request, "the agent token this session was made with no longer stands", "Invalid token")
 
     return ID(user_id)
 

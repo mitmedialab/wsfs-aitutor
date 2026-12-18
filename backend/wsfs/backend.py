@@ -76,7 +76,7 @@ def get_backend() -> Backend:
     schema = Workspaces()
     watcher = Watcher(db, schema, kinds=KINDS, watches=WATCHES, people=PEOPLE)
     registry = ControllerRegistry(
-        db, schema.stream, grace_seconds=GRACE_SECONDS, committed=watcher.committed
+        db, schema.stream, grace_seconds=GRACE_SECONDS, commit_listener=watcher.note_commit
     )
     watcher.tell = registry.tell
     return Backend(
@@ -95,7 +95,7 @@ def get_backend() -> Backend:
     )
 
 
-def built() -> bool:
+def is_built() -> bool:
     """Whether `get_backend` has run: what shutdown asks before putting it down."""
     return get_backend.cache_info().currsize > 0
 

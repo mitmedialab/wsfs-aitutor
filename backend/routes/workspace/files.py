@@ -26,7 +26,7 @@ from routes.workspace.endpoints import (
     DefaultWorkspaceForActivity,
     DefaultWorkspaceForActivityOfUser,
     GetWorkspace,
-    tutor_shown,
+    describe_tutor,
 )
 from utils.base58 import decode_uuid, encode_uuid
 
@@ -132,12 +132,12 @@ async def open_files(
             detail="You may not open these files.",
         )
     existing_id = await filesystems.find(db_session, kind, **scope)
-    workspace_id = existing_id or await filesystems.made(db_session, kind, **scope)
+    workspace_id = existing_id or await filesystems.ensure_workspace(db_session, kind, **scope)
 
     course_name = (
-        await filesystems.course_named(db_session, course_id) if course_id else None
+        await filesystems.find_course_name(db_session, course_id) if course_id else None
     ) or ""
-    event_name = (await filesystems.event_named(db_session, event_id) if event_id else None) or ""
+    event_name = (await filesystems.find_activity_name(db_session, event_id) if event_id else None) or ""
     config = await CourseActivity.Get_Config(db_session, event_id) if event_id else None
     email = None
     if person != user_id:
@@ -168,7 +168,7 @@ async def open_files(
         new=existing_id is None,
         starter_files=[],
         encoded_user_id=encode_uuid(user_id),
-        **await tutor_shown(
+        **await describe_tutor(
             db_session, user_id, Workspace(kind=kind, name="", **scope), model
         ),
     )

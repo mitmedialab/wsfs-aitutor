@@ -24,7 +24,7 @@ class Usage(NamedTuple):
     cache_read_tokens: int | None = None
     cache_write_tokens: int | None = None
 
-    def merged(self, later: "Usage") -> "Usage":
+    def merge(self, later: "Usage") -> "Usage":
         """This, with every field `later` reports taking precedence."""
         return Usage(*(b if b is not None else a for a, b in zip(self, later)))
 

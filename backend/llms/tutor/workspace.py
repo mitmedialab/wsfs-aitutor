@@ -548,7 +548,7 @@ class TutorView:
         if version is None:
             return ""
         async with self.backend.database.session() as session:
-            [one] = await reconstruct.reconstructed(
+            [one] = await reconstruct.reconstruct_filesystem(
                 session,
                 self.backend.schema.text,
                 file.workspace or self.workspace_id,
@@ -897,7 +897,7 @@ async def _files_at_snapshot(
     ).all()
     if not rows:
         return None
-    entries = await reconstruct.reconstructed(
+    entries = await reconstruct.reconstruct_filesystem(
         session,
         schema.text,
         workspace_id,
@@ -948,7 +948,7 @@ async def text_at(backend: Backend, workspace_id: UUID, path: str) -> str | None
             return None
         if file.content_version is None:
             return ""
-        [one] = await reconstruct.reconstructed(
+        [one] = await reconstruct.reconstruct_filesystem(
             session,
             backend.schema.text,
             workspace_id,
@@ -962,7 +962,7 @@ async def _current_files(
 ) -> _FileSet:
     """The files as they are now: what the workspace has accepted, no drafts."""
     nodes_by_path = place.held_paths(await schema.tree.nodes(session, workspace_id))
-    file_nodes = {place.joined(path): node for path, node in nodes_by_path.items() if not node.is_folder}
+    file_nodes = {place.join_path(path): node for path, node in nodes_by_path.items() if not node.is_folder}
     contents = await _content_infos(
         session,
         workspace_id,

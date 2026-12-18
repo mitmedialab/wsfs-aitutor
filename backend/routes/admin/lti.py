@@ -50,7 +50,7 @@ class LtiPlatformEntry(BaseModel):
 
     @field_validator("name", "issuer", "client_id", "auth_url", "jwks_url")
     @classmethod
-    def _filled(cls, value: str) -> str:
+    def _require_filled(cls, value: str) -> str:
         value = value.strip()
         if not value:
             raise ValueError("must not be blank")

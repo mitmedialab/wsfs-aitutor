@@ -86,7 +86,7 @@ async def _tree(workspace: UUID) -> dict[str, Node]:
     backend = get_backend()
     async with backend.database.session() as session:
         nodes = await backend.schema.tree.nodes(session, workspace)
-    return {placing.joined(path): node for path, node in placing.held_paths(nodes).items()}
+    return {placing.join_path(path): node for path, node in placing.held_paths(nodes).items()}
 
 
 async def _files(workspace: UUID) -> dict[str, str | None]:

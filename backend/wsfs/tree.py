@@ -40,7 +40,7 @@ from .models import (
 BEFORE_ANY_POSITION = 0
 
 
-def occurred(transaction: UUID, offset: int | None, accepted_at: datetime) -> Occurrence:
+def build_occurrence(transaction: UUID, offset: int | None, accepted_at: datetime) -> Occurrence:
     """Both clocks that saw one transaction, from the three things a row holds.
 
     Taken apart rather than taking a row, because content reaches this through
@@ -50,7 +50,7 @@ def occurred(transaction: UUID, offset: int | None, accepted_at: datetime) -> Oc
 
 
 def occurrence_of(row: TransactionRow) -> Occurrence:
-    return occurred(row.id, row.utc_offset, row.timestamp)
+    return build_occurrence(row.id, row.utc_offset, row.timestamp)
 
 
 Lookup = Callable[[UUID], Awaitable["Node | None"]]
@@ -126,7 +126,7 @@ class Namespace(NamedTuple):
     deletion: type[Deletion]
 
 
-def modified_of(
+def find_last_modification(
     name: Name,
     parent: Parent,
     deletion: Deletion,
@@ -153,7 +153,7 @@ def node_of(row: Row[Any]) -> Node:
     content = (
         None
         if version is None
-        else HoldingWrite(version, position, Kind(kind), occurred(version, offset, accepted_at))
+        else HoldingWrite(version, position, Kind(kind), build_occurrence(version, offset, accepted_at))
     )
     return Node(
         entry=entry,
@@ -165,7 +165,7 @@ def node_of(row: Row[Any]) -> Node:
         deleted=deletion.deleted,
         deleted_version=deletion.id,
         content=content,
-        modified_at=modified_of(name, parent, deletion, content),
+        modified_at=find_last_modification(name, parent, deletion, content),
     )
 
 
@@ -224,7 +224,7 @@ class Tree:
     def _newest_content(self, workspace_id: UUID, entry_id: UUID | None = None) -> Any:
         """Content lives in two logs, and the newer row is the entry's kind:
         there is no kind field anywhere, so there is none to fall out of step."""
-        def written(log: type[ContentRow], kind: Kind):
+        def select_writes(log: type[ContentRow], kind: Kind):
             rows = (
                 select(
                     col(log.entry_id).label("entry_id"),
@@ -240,8 +240,8 @@ class Tree:
             return rows if entry_id is None else rows.where(col(log.entry_id) == entry_id)
 
         both = union_all(
-            written(TextContent, Kind.TEXT),
-            written(BlobContent, Kind.BINARY),
+            select_writes(TextContent, Kind.TEXT),
+            select_writes(BlobContent, Kind.BINARY),
         ).subquery()
         return (
             select(
@@ -288,7 +288,7 @@ class Tree:
             col(namespace.deletion.deleted) == False,  # noqa: E712
         )
 
-    async def name_taken(
+    async def is_name_taken(
         self,
         session: AsyncSession,
         workspace_id: UUID,
@@ -324,7 +324,7 @@ class Tree:
         ).first()
         return None if row is None else await self.node(session, workspace_id, row[0].id)
 
-    async def claimed_first(
+    async def is_claimed_first(
         self,
         session: AsyncSession,
         workspace_id: UUID,

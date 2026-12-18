@@ -66,7 +66,7 @@ would not have a student read.
 any role, and platform admins (`answers` in `routes/tutor_settings.py`).
 Somebody a guest link let in from outside the course, a guest or a visitor
 signed in as themselves, has no tutor. The workspace's load says so up front
-(`tutor: false`, from `tutor_shown` in `routes/workspace/endpoints.py`), and
+(`tutor: false`, from `describe_tutor` in `routes/workspace/endpoints.py`), and
 their page draws no tutor panel: no chat, no "Edits on" switch, no thinking
 control. Their layout is the one without the tutor (`layout_for`): `chat`
 is `full`, and `file_and_chat` is `file`, the one file alone, with the files

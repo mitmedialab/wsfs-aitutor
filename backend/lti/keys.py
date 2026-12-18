@@ -184,16 +184,16 @@ class PlatformKeys:
         """The platform's key named `kid`, or None if it publishes none.
         `KeysetUnavailable` if its keyset could not be had."""
 
-        def named(keys: list[dict[str, Any]]):
+        def find_named(keys: list[dict[str, Any]]):
             return next((key for key in keys if key.get("kid") == kid), None)
 
-        match = named(await self._keys(url, fresh=False))
+        match = find_named(await self._keys(url, fresh=False))
         if match is not None:
             return match
         cache_entry = self._cache.get(url)
         if cache_entry is not None and self.clock() - cache_entry[0] < REFETCH_SECONDS:
             return None
-        return named(await self._keys(url, fresh=True))
+        return find_named(await self._keys(url, fresh=True))
 
 
 platform_keys = PlatformKeys()

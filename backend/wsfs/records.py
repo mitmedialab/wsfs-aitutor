@@ -41,7 +41,7 @@ from .contract import Execute, Snapshot
 from .models import LOGS, REFUSED_LOGS, Entry, Execution, WorkspaceSnapshot
 
 
-async def _issued(session: AsyncSession, versions: set[UUID]) -> set[UUID]:
+async def _find_issued(session: AsyncSession, versions: set[UUID]) -> set[UUID]:
     """Which of these this server actually minted, across every log.
 
     All five, not just the content one: a snapshot names what an entry was
@@ -59,7 +59,7 @@ async def _issued(session: AsyncSession, versions: set[UUID]) -> set[UUID]:
     return matches
 
 
-async def _kept_aside(
+async def _find_kept_aside(
     session: AsyncSession, workspace_id: UUID, versions: set[UUID]
 ) -> set[UUID]:
     """Which of these this workspace kept without applying: a draft, or a
@@ -87,7 +87,7 @@ async def _kept_aside(
     return matches
 
 
-def _named(request: Snapshot) -> set[UUID]:
+def _list_named_versions(request: Snapshot) -> set[UUID]:
     return {
         version
         for entry in request.entries
@@ -107,9 +107,9 @@ async def refuses_snapshot(
     if not request.entries:
         return "a snapshot of nothing describes nothing"
 
-    issued_versions = await _issued(session, _named(request))
-    unknown = _named(request) - issued_versions
-    unknown -= await _kept_aside(session, workspace_id, unknown)
+    issued_versions = await _find_issued(session, _list_named_versions(request))
+    unknown = _list_named_versions(request) - issued_versions
+    unknown -= await _find_kept_aside(session, workspace_id, unknown)
     if unknown:
         return (
             f"{len(unknown)} of the versions named were never issued, so this "
@@ -151,7 +151,7 @@ async def refuses_execution(
     return None
 
 
-async def already_recorded(
+async def is_recorded(
     session: AsyncSession, request: Snapshot | Execute
 ) -> bool:
     """Whether this transaction is already here.

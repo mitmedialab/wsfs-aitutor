@@ -303,7 +303,7 @@ and the editor draws them as a form from their schema.
   there; the rest of the version takes effect.
 - **The first file.** Making a course or an activity writes its file.
   One made before settings were files gets its file from its row at the
-  next start (`settings_files.written_at_start`), written as its course's
+  next start (`settings_files.write_first_settings_files`), written as its course's
   first instructor. Anything that sets one before then writes it first
   (`settings_files.ensure`).
 - **Copying an activity** copies its `/activity` files, settings and all,

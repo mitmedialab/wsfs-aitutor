@@ -34,7 +34,7 @@ from .models import CONTENT, REFUSED_CONTENT, ContentRow, Entry, RefusedText, Te
 from .watch import People
 
 
-def _occurred(transaction: UUID, offset: int | None, accepted_at: datetime | None):
+def _build_occurrence(transaction: UUID, offset: int | None, accepted_at: datetime | None):
     return Occurrence(
         minted_at=minted_at(transaction), offset=offset, accepted_at=accepted_at
     )
@@ -50,7 +50,7 @@ def _standing(reason: str) -> Standing:
     return Standing.DRAFT if reason == Refusal.NOT_SHARED else Standing.REFUSED
 
 
-async def _applied(
+async def _list_applied_versions(
     session: AsyncSession,
     entry_id: UUID,
     before: datetime | None,
@@ -78,14 +78,14 @@ async def _applied(
             )
         ).all()
         found.extend((log, row) for row in rows)
-    shown = {} if people is None else await people.shown(session, {row.user_id for _, row in found})
+    shown = {} if people is None else await people.describe_people(session, {row.user_id for _, row in found})
     return [
         Version(
             transaction=row.id,
-            at=_occurred(row.id, row.utc_offset, row.timestamp),
+            at=_build_occurrence(row.id, row.utc_offset, row.timestamp),
             standing=Standing.APPLIED,
             kind=Kind.TEXT if log is TextContent else Kind.BINARY,
-            size=_sized(row),
+            size=_measure(row),
             saved_by=shown.get(row.user_id),
         )
         for log, row in found
@@ -120,10 +120,10 @@ async def _mine(
         versions.extend(
             Version(
                 transaction=row.transaction,
-                at=_occurred(row.transaction, None, row.timestamp),
+                at=_build_occurrence(row.transaction, None, row.timestamp),
                 standing=_standing(row.reason),
                 kind=Kind.TEXT if table is RefusedText else Kind.BINARY,
-                size=_sized(row),
+                size=_measure(row),
                 why=None if row.reason == Refusal.NOT_SHARED else row.reason,
             )
             for row in rows
@@ -131,7 +131,7 @@ async def _mine(
     return versions
 
 
-def _sized(row: Any) -> int:
+def _measure(row: Any) -> int:
     """How big the file was, which every content row records directly.
 
     Not measured from what the row stores: a text row holds a DELTA against
@@ -170,7 +170,7 @@ async def of_entry(
 
     fetch_count = limit + 1
     versions = [
-        *await _applied(session, entry_id, before, fetch_count, people),
+        *await _list_applied_versions(session, entry_id, before, fetch_count, people),
         *await _mine(session, workspace_id, entry_id, user_id, before, fetch_count),
     ]
     versions.sort(key=_ordering, reverse=True)

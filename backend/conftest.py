@@ -72,8 +72,8 @@ async def watched_files_settled():
     yield
     from wsfs import backend
 
-    if backend.built():
-        await backend.get_backend().watcher.settled()
+    if backend.is_built():
+        await backend.get_backend().watcher.wait_until_settled()
 
 
 @fixture(scope="session")

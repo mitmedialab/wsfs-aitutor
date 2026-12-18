@@ -140,7 +140,7 @@ class Stream:
     def _kind(self, content: ContentRow) -> Kind:
         return Kind.TEXT if isinstance(content, TextContent) else Kind.BINARY
 
-    async def emitted(
+    async def emit(
         self, session: AsyncSession, rows: list[TransactionRow]
     ) -> CommittedEvent:
         """The event one transaction's rows are.
@@ -152,7 +152,7 @@ class Stream:
         first_row = rows[0]
         entry = await session.get(Entry, first_row.entry_id)
         assert entry is not None
-        event = announced(rows)
+        event = find_event(rows)
         return CommittedEvent(
             position=first_row.position,
             event=StreamEvent(
@@ -182,7 +182,7 @@ class Stream:
         # writers that somehow collided on one would produce an ugly stream,
         # never a wrong one.
         return [
-            await self.emitted(session, list(rows))
+            await self.emit(session, list(rows))
             for _, rows in groupby(all_rows, key=attrgetter("id"))
         ]
 
@@ -244,7 +244,7 @@ ANNOUNCES: dict[frozenset[type[TransactionRow]], Event] = {
 }
 
 
-def announced(rows: list[TransactionRow]) -> Event:
+def find_event(rows: list[TransactionRow]) -> Event:
     """Which logs a transaction wrote IS which event it was.
 
     A create writes the three that place an entry (and the content a file is

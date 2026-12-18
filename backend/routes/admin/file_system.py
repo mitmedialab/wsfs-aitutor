@@ -64,13 +64,13 @@ async def populate_starter_files(
 
     400, before anything changes, for paths no workspace could hold: an
     empty one, one spelled two ways, or a file at a path another file needs
-    as a folder (`wsfs.place.parsed`).
+    as a folder (`wsfs.place.parse_files`).
     """
     activity_id = decode_uuid(request.activity_id)
     await roles.require_activity(db_session, admin_id, activity_id)
     files = {path: entry.content for path, entry in request.starter_files.items()}
     try:
-        targets = placing.parsed(files)
+        targets = placing.parse_files(files)
     except placing.Unusable as unusable:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -91,14 +91,14 @@ async def populate_starter_files(
         Change.WRITTEN: "Updated",
         Change.UNCHANGED: "No update to",
     }
-    named = {placing.joined(path) for path in targets}
+    named = {placing.join_path(path) for path in targets}
     for entry in placed.entries:
         if entry.path in named:
             response.actions.append(f"{said.get(entry.change, 'Placed')} {entry.path}")
     for refused in placed.refused_paths:
         response.actions.append(f"Could not write {refused.path}: {refused.reason}")
 
-    wanted = [f"/activity/{placing.joined(path)}" for path in targets]
+    wanted = [f"/activity/{placing.join_path(path)}" for path in targets]
     dropped: list[str] = []
 
     def change(data: dict[str, Any]) -> None:
@@ -133,8 +133,8 @@ async def get_starter_files(
     schema = get_backend().schema
     held = placing.held_paths(await schema.tree.nodes(db_session, files_id))
     found: Dict[str, SetStarterFiles.Entry] = {}
-    for path, node in starter_files.chosen(config.starter_files, held).items():
+    for path, node in starter_files.select_named_files(config.starter_files, held).items():
         text = await placing.text_of(schema, db_session, node)
         if text is not None:
-            found[placing.joined(path)] = SetStarterFiles.Entry(content=text)
+            found[placing.join_path(path)] = SetStarterFiles.Entry(content=text)
     return found

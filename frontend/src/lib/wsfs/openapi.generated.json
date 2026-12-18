@@ -723,7 +723,7 @@
     "/wsfs/workspaces/{workspace_id}/reconstruction": {
       "post": {
         "summary": "Reconstruct Entries",
-        "description": "What a client was looking at, from the transactions it wrote down.\n\nA POST because the question is a list, and a long one -- a snapshot of\na whole workspace names four tokens per entry. Nothing is mutated.\n\nThe work is `reconstruct.reconstructed`, which anything inside this\nprocess can call directly. An assistant assembling the files a user\ncould see when they asked a question wants the same answer this\nreturns, and should not have to make an HTTP request to itself for it.",
+        "description": "What a client was looking at, from the transactions it wrote down.\n\nA POST because the question is a list, and a long one -- a snapshot of\na whole workspace names four tokens per entry. Nothing is mutated.\n\nThe work is `reconstruct.reconstruct_filesystem`, which anything inside this\nprocess can call directly. An assistant assembling the files a user\ncould see when they asked a question wants the same answer this\nreturns, and should not have to make an HTTP request to itself for it.",
         "operationId": "reconstruct_entries_wsfs_workspaces__workspace_id__reconstruction_post",
         "parameters": [
           {

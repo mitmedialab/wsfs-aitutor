@@ -1,5 +1,5 @@
 """What a room owes its file (`plan`), and how a change is carried into a
-room that has moved on since (`carried`).
+room that has moved on since (`build_carry_update`).
 
 Pure: the room is a pycrdt document built here, the file is two strings.
 `keeper.py` checks the same rules through the keeper and each service.
@@ -19,24 +19,24 @@ from wsfs.rooms import (
     Seed,
     NothingToDo,
     Standing,
-    carried,
+    build_carry_update,
     plan,
-    seeded,
+    build_seed_update,
     standing_of,
 )
 
 
 def _room(text: str) -> bytes:
     """A room saying `text`, as an update."""
-    return seeded(text)
+    return build_seed_update(text)
 
 
 def _after(live: bytes, change: Change) -> str:
-    """What the room says once `carried` has been applied to it."""
+    """What the room says once `build_carry_update` has been applied to it."""
     doc: Doc = Doc()
     doc[CONTENT] = Text()
     doc.apply_update(live)
-    doc.apply_update(carried(live, change))
+    doc.apply_update(build_carry_update(live, change))
     return str(doc[CONTENT])
 
 

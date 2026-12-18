@@ -41,7 +41,7 @@ _log = logging.getLogger(__name__)
 
 CommitListener = Callable[[UUID, list[CommittedEvent]], None]
 """Told of each write's events once it has committed, inside the workspace's
-write lock: it must not block (`watch.Watcher.committed` only notes it)."""
+write lock: it must not block (`watch.Watcher.note_commit` only notes it)."""
 
 @final
 @dataclass(frozen=True)
@@ -73,11 +73,11 @@ class WorkspaceController:
     one's events to every stream open on it. Got from `ControllerRegistry`."""
 
     def __init__(
-        self, workspace_id: UUID, positions: Positions, committed: CommitListener | None = None
+        self, workspace_id: UUID, positions: Positions, commit_listener: CommitListener | None = None
     ) -> None:
         self.workspace_id = workspace_id
         self.positions = positions
-        self._committed = committed
+        self._commit_listener = commit_listener
         """The workspace's position counter, which `service.approve` takes from."""
         self._serial = asyncio.Lock()  # the queue: one write at a time
         self.streams: set[asyncio.Queue[StreamItem]] = set()
@@ -95,9 +95,9 @@ class WorkspaceController:
             for event in events:
                 for queue in list(self.streams):
                     queue.put_nowait(event)
-            if events and self._committed is not None:
+            if events and self._commit_listener is not None:
                 try:
-                    self._committed(self.workspace_id, events)
+                    self._commit_listener(self.workspace_id, events)
                 except Exception:  # the write stands whatever a listener does
                     _log.exception("telling of a commit to %s", self.workspace_id)
             return result
@@ -121,13 +121,13 @@ class ControllerRegistry:
         stream: Stream,
         *,
         grace_seconds: float = 30.0,
-        committed: CommitListener | None = None,
+        commit_listener: CommitListener | None = None,
     ) -> None:
         self._database = database
         self._stream = stream
         self.grace_seconds = grace_seconds
-        self.committed = committed
-        """Told of every controller's commits (`watch.Watcher.committed`)."""
+        self.commit_listener = commit_listener
+        """Told of every controller's commits (`watch.Watcher.note_commit`)."""
         self._controllers: dict[UUID, WorkspaceController] = {}
         self._counts: dict[UUID, int] = {}
         self._pending: dict[UUID, asyncio.Task[None]] = {}
@@ -138,7 +138,7 @@ class ControllerRegistry:
     # -- access -----------------------------------------------------------
 
     @asynccontextmanager
-    async def visiting(self, workspace_id: UUID) -> AsyncGenerator[WorkspaceController]:
+    async def visit(self, workspace_id: UUID) -> AsyncGenerator[WorkspaceController]:
         """Access for one mutation or Initialize, held for its duration.
 
         Held, not transient, because the controller carries the workspace's
@@ -187,7 +187,7 @@ class ControllerRegistry:
         async with self._lock:
             existing = self._controllers.get(workspace_id)
             if existing is not None:
-                return self._counted(workspace_id, existing)
+                return self._claim(workspace_id, existing)
             seeding = self._seeding.setdefault(workspace_id, asyncio.Lock())
         # Seeding reads the database, and the registry-wide lock is not held
         # across it: one workspace waking up must not stall every other
@@ -197,15 +197,15 @@ class ControllerRegistry:
             async with self._lock:
                 existing = self._controllers.get(workspace_id)
                 if existing is not None:
-                    return self._counted(workspace_id, existing)
-            high_water = await self._committed(workspace_id)
+                    return self._claim(workspace_id, existing)
+            high_water = await self._read_high_water(workspace_id)
             async with self._lock:
                 controller = self._controllers.get(workspace_id)
                 if controller is None:
-                    controller = self._seeded(workspace_id, high_water)
-                return self._counted(workspace_id, controller)
+                    controller = self._start_controller(workspace_id, high_water)
+                return self._claim(workspace_id, controller)
 
-    def _counted(
+    def _claim(
         self, workspace_id: UUID, controller: WorkspaceController
     ) -> WorkspaceController:
         """Claim the controller, under `self._lock`. Nothing awaits in here,
@@ -224,11 +224,11 @@ class ControllerRegistry:
 
     # -- lifecycle ----------------------------------------------------------
 
-    async def _committed(self, workspace_id: UUID) -> int:
+    async def _read_high_water(self, workspace_id: UUID) -> int:
         async with self._database.session() as session:
             return await self._stream.high_water(session, workspace_id)
 
-    def _seeded(self, workspace_id: UUID, high_water: int) -> WorkspaceController:
+    def _start_controller(self, workspace_id: UUID, high_water: int) -> WorkspaceController:
         """A controller starting above everything this workspace has used.
 
         The logs are the truth, and a fresh process has nothing else to read.
@@ -246,7 +246,7 @@ class ControllerRegistry:
         controller = WorkspaceController(
             workspace_id,
             Positions(max(high_water, self._floors.get(workspace_id, 0))),
-            self.committed,
+            self.commit_listener,
         )
         self._controllers[workspace_id] = controller
         return controller
@@ -274,7 +274,7 @@ class ControllerRegistry:
         Everything else is rebuilt from the logs by whoever takes the
         workspace on next, which is what makes a kill -9 and a clean shutdown
         the same event for a workspace. Why the position survives is in
-        `_seeded`.
+        `_start_controller`.
         """
         _ = self._counts.pop(workspace_id, None)
         _ = self._seeding.pop(workspace_id, None)

@@ -80,7 +80,7 @@ async def watcher() -> AsyncIterator[Watcher]:
     try:
         yield watching
     finally:
-        await watching.settled()
+        await watching.wait_until_settled()
         watching.watches, watching.settle_seconds = before
 
 
@@ -89,7 +89,7 @@ async def _course_files(session: TestSession):
     await tables(session)
     course, _, _ = await a_course(session)
     staff, header = await someone(session, (course, "instructor"))
-    files = await filesystems.made(session, "course", course_id=course.id)
+    files = await filesystems.ensure_workspace(session, "course", course_id=course.id)
     return course.id, staff.id, header, files
 
 
@@ -130,7 +130,7 @@ async def test_a_write_to_the_file_takes_effect_and_a_bad_one_changes_nothing(
     course, staff, _, files = await _course_files(test_session)
 
     await wsfs.place(workspace=files, files={"course.json": _said("Rivers")}, user=staff, warm=False)
-    await watcher.settled()
+    await watcher.wait_until_settled()
     assert await _name_of(test_session, course) == _called("Rivers")
     first = await _state(watcher, files)
     assert first.current is not None and first.checked_version is not None and first.in_effect is not None
@@ -140,7 +140,7 @@ async def test_a_write_to_the_file_takes_effect_and_a_bad_one_changes_nothing(
     await wsfs.place(
         workspace=files, files={"course.json": _said("Deltas", refuse=True)}, user=staff, warm=False
     )
-    await watcher.settled()
+    await watcher.wait_until_settled()
     assert await _name_of(test_session, course) == _called("Rivers")
     refused = await _state(watcher, files)
     assert refused.checked_version is not None and refused.in_effect is not None
@@ -150,18 +150,18 @@ async def test_a_write_to_the_file_takes_effect_and_a_bad_one_changes_nothing(
 
     # A note that doesn't block: in effect, and said.
     await wsfs.place(workspace=files, files={"course.json": _said("Estuaries", note=True)}, user=staff, warm=False)
-    await watcher.settled()
+    await watcher.wait_until_settled()
     assert await _name_of(test_session, course) == _called("Estuaries")
     noted = await _state(watcher, files)
     assert noted.in_effect is not None and noted.in_effect.version == noted.current
     assert noted.problems == [Problem(where="/note", what="Noted.", blocks=False)]
 
     await wsfs.place(workspace=files, files={"course.json": "{not json"}, user=staff, warm=False)
-    await watcher.settled()
+    await watcher.wait_until_settled()
     assert (await _state(watcher, files)).problems == [Problem(where="", what="This isn't JSON.")]
 
     await wsfs.place(workspace=files, files={"course.json": _said("Deltas")}, user=staff, warm=False)
-    await watcher.settled()
+    await watcher.wait_until_settled()
     assert await _name_of(test_session, course) == _called("Deltas")
     fixed = await _state(watcher, files)
     assert fixed.in_effect is not None
@@ -172,11 +172,11 @@ async def test_other_files_and_other_kinds_set_nothing_off(
     test_session: TestSession, watcher: Watcher
 ):
     course, staff, _, files = await _course_files(test_session)
-    activity = await filesystems.made(test_session, "activity", activity_id=(await a_course(test_session))[1].id)
+    activity = await filesystems.ensure_workspace(test_session, "activity", activity_id=(await a_course(test_session))[1].id)
 
     await wsfs.place(workspace=files, files={"notes.md": "# Notes"}, user=staff, warm=False)
     await wsfs.place(workspace=activity, files={"course.json": _said("Elsewhere")}, user=staff, warm=False)
-    await watcher.settled()
+    await watcher.wait_until_settled()
     assert await _name_of(test_session, course) != _called("Elsewhere")
     # Looked at, and found no such file: said so, nothing in effect.
     state = await _state(watcher, files)
@@ -196,7 +196,7 @@ async def test_the_file_cant_be_deleted_renamed_or_moved_and_others_can(
         user=staff,
         warm=False,
     )
-    await watcher.settled()
+    await watcher.wait_until_settled()
 
     assert await wsfs.remove(workspace=files, path="course.json", user=staff) == Refusal.PINNED
 
@@ -233,7 +233,7 @@ async def test_a_write_nobody_watched_is_caught_up_at_start(test_session: TestSe
     course, staff, _, files = await _course_files(test_session)
     watcher.watches = ()
     await wsfs.place(workspace=files, files={"course.json": _said("Missed")}, user=staff, warm=False)
-    await watcher.settled()
+    await watcher.wait_until_settled()
     assert await _name_of(test_session, course) != _called("Missed")
 
     watcher.watches = (WATCH,)
@@ -249,7 +249,7 @@ async def test_the_route_says_where_each_watched_file_stands(
     _, staff, header, files = await _course_files(test_session)
     email = await _email_of(test_session, staff)
     await wsfs.place(workspace=files, files={"course.json": _said("Streams", refuse=1)}, user=staff, warm=False)
-    await watcher.settled()
+    await watcher.wait_until_settled()
 
     response = await test_client.get(f"/wsfs/workspaces/{files}/watched", headers=header)
     assert response.status_code == 200, response.text
@@ -265,7 +265,7 @@ async def test_the_route_says_where_each_watched_file_stands(
 
     # Fixed: in effect since it was checked, saved by whoever saved it.
     await wsfs.place(workspace=files, files={"course.json": _said("Streams")}, user=staff, warm=False)
-    await watcher.settled()
+    await watcher.wait_until_settled()
     (state,) = (await test_client.get(f"/wsfs/workspaces/{files}/watched", headers=header)).json()
     assert state["in_effect"] == state["checked_version"]
     assert (state["in_effect"]["version"], state["in_effect"]["saved_by"]) == (state["current"], email)
@@ -297,13 +297,13 @@ async def test_each_check_is_told_to_the_workspaces_open_streams(
     _ = await registry.acquire_stream(files, queue)
     try:
         await wsfs.place(workspace=files, files={"course.json": _said("Brooks")}, user=staff, warm=False)
-        await watcher.settled()
+        await watcher.wait_until_settled()
         await wsfs.place(
             workspace=files, files={"course.json": _said("Creeks", refuse=True)}, user=staff, warm=False
         )
-        await watcher.settled()
+        await watcher.wait_until_settled()
         await wsfs.place(workspace=files, files={"course.json": _said("Creeks")}, user=staff, warm=False)
-        await watcher.settled()
+        await watcher.wait_until_settled()
         await watcher.check(files)  # nothing new: nothing told
 
         told = _watched(await _drained(queue))
@@ -326,7 +326,7 @@ async def test_each_check_is_told_to_the_workspaces_open_streams(
 
     # Nobody listening: telling costs nothing and reaches nobody.
     await wsfs.place(workspace=files, files={"course.json": _said("Ponds")}, user=staff, warm=False)
-    await watcher.settled()
+    await watcher.wait_until_settled()
     assert queue.empty()
 
 
@@ -343,7 +343,7 @@ async def test_a_stream_says_where_each_file_stands_as_it_opens(
     _, staff, header, files = await _course_files(test_session)
     await wsfs.place(workspace=files, files={"course.json": _said("Springs")}, user=staff, warm=False)
     await wsfs.place(workspace=files, files={"course.json": _said("Wells", refuse=True)}, user=staff, warm=False)
-    await watcher.settled()
+    await watcher.wait_until_settled()
 
     at = f"/wsfs/workspaces/{files}"
     opened = await test_client.post(f"{at}/initialize", headers=header, json={"outbox": []})

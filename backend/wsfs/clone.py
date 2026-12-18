@@ -205,7 +205,7 @@ async def content_of(
 # -- the unit of work ------------------------------------------------------------------
 
 
-async def copied_into(
+async def copy_into(
     submission: Submission, source: UUID
 ) -> tuple[CloneResult, list[CommittedEvent]]:
     """Copy `source`'s live tree into the workspace this submission is for.

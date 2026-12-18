@@ -113,7 +113,7 @@ async def files_of(session: TestSession, activity_id: str) -> dict[str, str | No
     async with backend.database.session() as reading:
         nodes = await backend.schema.tree.nodes(reading, workspace)
         for path, node in placing.held_paths(nodes).items():
-            files[placing.joined(path)] = (
+            files[placing.join_path(path)] = (
                 None if node.is_folder else await placing.text_of(backend.schema, reading, node)
             )
     return files

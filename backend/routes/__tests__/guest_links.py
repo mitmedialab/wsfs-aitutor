@@ -556,7 +556,7 @@ async def test_turning_guest_links_off_is_one_change(
             json={"activity_id": encode_uuid(sitting.event.id), "config": {"guest_links": False}},
         )
 
-    assert await filesystems.guest_links_allowed(test_session, event_id)
+    assert await filesystems.are_guest_links_allowed(test_session, event_id)
     assert await filesystems.access(test_session, guest_id, work_id) == "write"
     assert (await redeem(browser, secret)).status_code == status.HTTP_200_OK
 
@@ -716,7 +716,7 @@ async def test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to(
         f"/wsfs/workspaces/{theirs.id}/transactions", headers=classmates, json=created(entry, "notes.md")
     )
     assert write_response.status_code == status.HTTP_200_OK, write_response.text
-    course_files = await filesystems.made(test_session, "course", course_id=sitting.course.id)
+    course_files = await filesystems.ensure_workspace(test_session, "course", course_id=sitting.course.id)
 
     async def ask(method: str, path: str, **options) -> int:
         return (await browser.request(method, path, headers=guest, **options)).status_code

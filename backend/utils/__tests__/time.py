@@ -4,9 +4,9 @@ moving between a wall clock there and an instant."""
 from utils.time import (
     RENAMED_ZONES,
     instant_to_wall_clock,
-    shown_in,
+    show_in_zone,
     wall_clock_to_instant,
-    zone_named,
+    find_zone,
     zone_or_utc,
 )
 
@@ -18,8 +18,8 @@ import pytest
 def test_a_zone_the_database_lacks_is_refused_saying_what_to_give():
     for name in ("Mars/Olympus", "Eastern", "", "../etc/passwd"):
         with pytest.raises(ValueError, match="give an IANA name"):
-            zone_named(name)
-    assert zone_named("America/New_York").key == "America/New_York"
+            find_zone(name)
+    assert find_zone("America/New_York").key == "America/New_York"
     assert zone_or_utc("Mars/Olympus").key == "UTC"
 
 
@@ -55,14 +55,14 @@ def test_a_wall_clock_is_a_date_and_time_without_an_offset():
 def test_a_time_is_shown_on_its_zones_clock_with_the_zone_named():
     instant = datetime(2027, 1, 5, 14, tzinfo=UTC)
 
-    assert shown_in(instant, "America/New_York") == "2027-01-05 09:00 EST (America/New_York)"
-    assert shown_in(instant, "UTC") == "2027-01-05 14:00 UTC"
+    assert show_in_zone(instant, "America/New_York") == "2027-01-05 09:00 EST (America/New_York)"
+    assert show_in_zone(instant, "UTC") == "2027-01-05 14:00 UTC"
 
 
 def test_an_old_zone_name_a_browser_gives_reads_as_the_zones_name_now():
     """Chrome offers `Asia/Calcutta`; a zone database without IANA's old
     names doesn't have it, and every name it maps to must be there."""
-    assert zone_named("Asia/Calcutta").key == "Asia/Kolkata"
-    assert zone_named("Europe/Kiev").key == "Europe/Kyiv"
+    assert find_zone("Asia/Calcutta").key == "Asia/Kolkata"
+    assert find_zone("Europe/Kiev").key == "Europe/Kyiv"
     for old, current in RENAMED_ZONES.items():
-        assert zone_named(current).key == current, old
+        assert find_zone(current).key == current, old

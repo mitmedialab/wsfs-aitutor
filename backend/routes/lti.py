@@ -44,7 +44,7 @@ from sqlmodel import col, select
 from lti.keys import platform_keys, tool_jwks
 from lti.launch import LaunchRefusal, validate
 from lti.models import LtiDeployment, LtiLaunch, LtiPlatform
-from lti.people import context, enroll, landing, person
+from lti.people import context, enroll, choose_landing, person
 from routes.auth import base_uri, set_refresh_token_cookie
 from routes.dependencies import DBSessionDependency
 from utils.time import now
@@ -270,7 +270,7 @@ async def launch(request: Request, db_session: DBSessionDependency) -> Response:
     lti_context = await context(db_session, platform, claims)
     if lti_context is not None and lti_context.course_id is not None:
         await enroll(db_session, user, lti_context.course_id)
-    where = await landing(db_session, claims, lti_context, platform)
+    where = await choose_landing(db_session, claims, lti_context, platform)
     response: Response = (
         RedirectResponse(where[1], status_code=303)
         if where[0] == "go"

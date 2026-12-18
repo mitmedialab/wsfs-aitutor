@@ -7,7 +7,7 @@ read the file on every request: the file is where the thing is set, and the
 table is a copy this keeps.
 
 HOW A WRITE REACHES IT. `WorkspaceController.submit` hands each commit's
-events to `Watcher.committed`, inside the write lock, which notes the
+events to `Watcher.note_commit`, inside the write lock, which notes the
 workspace and returns at once. A task per workspace, outside the lock, waits
 `settle_seconds` for the writes to settle (an editor saves every second or so
 while somebody types), then reads each watched file, and, when its version is
@@ -38,7 +38,7 @@ and the check) is caught up. A check of a file that has not moved on since
 its row is two reads.
 
 PINNED. A watched file cannot be deleted, renamed or moved
-(`Refusal.PINNED`): its name at the root is how it is found. `pinned` answers
+(`Refusal.PINNED`): its name at the root is how it is found. `list_pinned` answers
 those names for a workspace, and every submission carries them.
 
 The watches themselves are the host's (`routes/watched.py`): which files, of
@@ -137,7 +137,7 @@ class Kinds(Protocol):
 class People(Protocol):
     """How the host shows a person, to say who saved a version."""
 
-    async def shown(self, session: AsyncSession, users: Collection[UUID]) -> dict[UUID, str]:
+    async def describe_people(self, session: AsyncSession, users: Collection[UUID]) -> dict[UUID, str]:
         """Each of these people as the host shows them; one it can't say is
         left out."""
         ...
@@ -263,7 +263,7 @@ class Watcher:
         """The watches workspaces of this kind have."""
         return [watch for watch in self.watches if watch.kind == kind]
 
-    async def pinned(self, session: AsyncSession, workspace_id: UUID) -> frozenset[str]:
+    async def list_pinned(self, session: AsyncSession, workspace_id: UUID) -> frozenset[str]:
         """The names at this workspace's root that may not be deleted, renamed
         or moved."""
         if not self.watches:
@@ -293,7 +293,7 @@ class Watcher:
         row = await self._row(session, workspace_id, watch.name)
         schema = watch.schema_now()
         versions = [] if row is None else [v for v in (row.checked_version, row.in_effect) if v is not None]
-        saved = await self._saved(session, versions)
+        saved = await self._find_saved_versions(session, versions)
         return WatchedState(
             name=watch.name,
             title=watch.title,
@@ -307,7 +307,7 @@ class Watcher:
             schema=schema if with_schema else None,
         )
 
-    async def _saved(self, session: AsyncSession, versions: Collection[UUID]) -> dict[UUID, SavedVersion]:
+    async def _find_saved_versions(self, session: AsyncSession, versions: Collection[UUID]) -> dict[UUID, SavedVersion]:
         """When each of these versions was saved, and by whom, from the
         file's history."""
         if not versions:
@@ -319,7 +319,7 @@ class Watcher:
                 )
             )
         ).all()
-        shown = {} if self.people is None else await self.people.shown(session, {user for _, _, user in rows})
+        shown = {} if self.people is None else await self.people.describe_people(session, {user for _, _, user in rows})
         found = {
             version: SavedVersion(version=version, saved_at=at, saved_by=shown.get(user)) for version, at, user in rows
         }
@@ -330,7 +330,7 @@ class Watcher:
 
     # -- what a commit sets off ---------------------------------------------
 
-    def committed(self, workspace_id: UUID, events: list[CommittedEvent]) -> None:
+    def note_commit(self, workspace_id: UUID, events: list[CommittedEvent]) -> None:
         """A write to this workspace committed. Called inside its write lock,
         so this only notes it: the check runs after, in a task of its own."""
         if not self.watches or not events:
@@ -344,9 +344,9 @@ class Watcher:
         # One loop in a server; a task of another (a test's, ended) will
         # never run again, and stands for nothing.
         if task is None or task.done() or task.get_loop() is not loop:
-            self._running_tasks[workspace_id] = loop.create_task(self._checking(workspace_id))
+            self._running_tasks[workspace_id] = loop.create_task(self._check_until_clean(workspace_id))
 
-    async def _checking(self, workspace_id: UUID) -> None:
+    async def _check_until_clean(self, workspace_id: UUID) -> None:
         try:
             while workspace_id in self._dirty:
                 await asyncio.sleep(self.settle_seconds)
@@ -365,7 +365,7 @@ class Watcher:
             if this is not None and self._running_tasks.get(workspace_id) is this:
                 del self._running_tasks[workspace_id]
 
-    async def settled(self) -> None:
+    async def wait_until_settled(self) -> None:
         """Wait until no check is running or due: for tests, and shutdown."""
         loop = asyncio.get_running_loop()
         while True:

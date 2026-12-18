@@ -75,7 +75,7 @@ from .models import (
     TextContent,
     TransactionRow,
 )
-from .text import Text, shared
+from .text import Text, store_shared_text
 from .tree import Lineage, Node, Tree
 
 MOST_NESTING = 64
@@ -151,7 +151,7 @@ class Submission:
 
     pinned_names: frozenset[str] = frozenset()
     """Names at the root that may not be deleted, renamed or moved: the files
-    the app acts on (`watch.Watcher.pinned`). Refused `Refusal.PINNED`."""
+    the app acts on (`watch.Watcher.list_pinned`). Refused `Refusal.PINNED`."""
 
     looked_up: dict[UUID, Node | None] = field(default_factory=dict)
     """Entries this submission has already read, and the ones it found absent.
@@ -181,7 +181,7 @@ class Submission:
             )
         return self.looked_up[entry_id]
 
-    def changed(self, entry_id: UUID) -> None:
+    def forget(self, entry_id: UUID) -> None:
         """Forget an entry, because this submission just moved it."""
         _ = self.looked_up.pop(entry_id, None)
 
@@ -190,8 +190,8 @@ class Submission:
             self.session, self.workspace, entry_id, look_up=self.node
         )
 
-    async def claimed_first(self, node: Node) -> bool:
-        return await self.schema.tree.claimed_first(
+    async def is_claimed_first(self, node: Node) -> bool:
+        return await self.schema.tree.is_claimed_first(
             self.session,
             self.workspace,
             parent=node.parent,
@@ -200,10 +200,10 @@ class Submission:
             excluding=node.id,
         )
 
-    async def name_taken(
+    async def is_name_taken(
         self, *, parent: UUID | None, name: str, excluding: UUID | None
     ) -> bool:
-        return await self.schema.tree.name_taken(
+        return await self.schema.tree.is_name_taken(
             self.session, self.workspace, parent=parent, name=name, excluding=excluding
         )
 
@@ -342,7 +342,7 @@ async def _destination(submission: Submission, parent: UUID | None) -> Destinati
     )
 
 
-def _unwelcoming(where: Destination, reasons: FolderRefusals) -> str | None:
+def _find_folder_refusal(where: Destination, reasons: FolderRefusals) -> str | None:
     """A folder that cannot take an entry, and why.
 
     "Never existed" and "was deleted" are kept apart deliberately. Under
@@ -380,7 +380,7 @@ async def _refuses_create(submission: Submission, request: Create) -> str | None
     if await _bytes_are_missing(submission, request.content):
         return Refusal.BYTES_NEVER_STORED
     where = await _destination(submission, request.parent)
-    if (unwelcoming := _unwelcoming(where, AS_PARENT)) is not None:
+    if (unwelcoming := _find_folder_refusal(where, AS_PARENT)) is not None:
         return unwelcoming
     return await _overfull(submission, where)
 
@@ -392,7 +392,7 @@ async def _bytes_are_missing(submission: Submission, body: Body | None) -> bool:
     # offline clients and a lost `notes.md`. `_deduplicated_name` settles it.
 
 
-def _pinned(submission: Submission, node: Node) -> str | None:
+def _find_pinned_refusal(submission: Submission, node: Node) -> str | None:
     """A file the app acts on stays where it is, under its name."""
     if node.parent is None and node.name in submission.pinned_names:
         return Refusal.PINNED
@@ -405,7 +405,7 @@ async def _refuses_delete(submission: Submission, request: Delete) -> str | None
         return Refusal.ENTRY_UNKNOWN
     if node.deleted:
         return None  # already what was asked for; nothing to refuse
-    if (pinned := _pinned(submission, node)) is not None:
+    if (pinned := _find_pinned_refusal(submission, node)) is not None:
         return pinned
     if (unissued_reason := await _any_unissued(submission, node, request.seen_versions)) is not None:
         return unissued_reason
@@ -414,7 +414,7 @@ async def _refuses_delete(submission: Submission, request: Delete) -> str | None
     return _what_later_versions_touched(node, request.seen_versions)
 
 
-def _presented(
+def _pair_presented_versions(
     seen_versions: SeenVersions,
 ) -> tuple[tuple[UUID | None, tuple[type[TransactionRow], ...]], ...]:
     return (
@@ -426,7 +426,7 @@ def _presented(
 
 
 async def _any_unissued(submission: Submission, node: Node, seen_versions: SeenVersions) -> str | None:
-    for token, among in _presented(seen_versions):
+    for token, among in _pair_presented_versions(seen_versions):
         if not await _was_issued(submission, node, token, among):
             return Refusal.UNKNOWN_VERSION
     return None
@@ -465,7 +465,7 @@ async def _refuses_rename(submission: Submission, request: Rename) -> str | None
         return Refusal.ENTRY_UNKNOWN
     if node.deleted:
         return Refusal.ENTRY_DELETED
-    if (pinned := _pinned(submission, node)) is not None:
+    if (pinned := _find_pinned_refusal(submission, node)) is not None:
         return pinned
     if (unnameable := refuses_name(request.name)) is not None:
         return unnameable
@@ -480,7 +480,7 @@ async def _refuses_rename(submission: Submission, request: Rename) -> str | None
         )
     ) is not None:
         return conflict
-    if await submission.name_taken(
+    if await submission.is_name_taken(
         parent=node.parent, name=request.name, excluding=node.id
     ):
         return Refusal.NAME_TAKEN
@@ -493,7 +493,7 @@ async def _refuses_reparent(submission: Submission, request: Reparent) -> str | 
         return Refusal.ENTRY_UNKNOWN
     if node.deleted:
         return Refusal.ENTRY_DELETED
-    if (pinned := _pinned(submission, node)) is not None:
+    if (pinned := _find_pinned_refusal(submission, node)) is not None:
         return pinned
     if (
         conflict := await _cas(
@@ -526,7 +526,7 @@ async def _refuses_move(submission: Submission, request: Move) -> str | None:
         return Refusal.ENTRY_UNKNOWN
     if node.deleted:
         return Refusal.ENTRY_DELETED
-    if (pinned := _pinned(submission, node)) is not None:
+    if (pinned := _find_pinned_refusal(submission, node)) is not None:
         return pinned
     if (unnameable := refuses_name(request.name)) is not None:
         return unnameable
@@ -552,13 +552,13 @@ async def _refuses_destination(
     ask it: does it exist, would it swallow itself, is there room, is the name
     free."""
     where = await _destination(submission, parent)
-    if (unwelcoming := _unwelcoming(where, AS_DESTINATION)) is not None:
+    if (unwelcoming := _find_folder_refusal(where, AS_DESTINATION)) is not None:
         return unwelcoming
     if await _would_detach_the_subtree(submission, node, parent):
         return Refusal.DESTINATION_INSIDE_ENTRY
     if (full := await _overfull(submission, where)) is not None:
         return full
-    if await submission.name_taken(parent=parent, name=name, excluding=node.id):
+    if await submission.is_name_taken(parent=parent, name=name, excluding=node.id):
         return Refusal.NAME_TAKEN
     return None
 
@@ -649,21 +649,21 @@ async def approve(submission: Submission, *rows: TransactionRow) -> AppliedRows:
     position = submission.positions.take()
     for row in rows:
         row.position = position
-        submission.changed(row.entry_id)
+        submission.forget(row.entry_id)
     submission.session.add_all(rows)
     await submission.session.flush()
     return rows
 
 
 async def _acknowledge(submission: Submission, rows: AppliedRows) -> Outcome:
-    return Outcome(Acknowledgment(), await _announcing(submission, rows))
+    return Outcome(Acknowledgment(), await _announce(submission, rows))
 
 
-async def _announcing(
+async def _announce(
     submission: Submission, *transactions: AppliedRows | None
 ) -> list[stream.CommittedEvent]:
     return [
-        await submission.stream.emitted(submission.session, list(rows))
+        await submission.stream.emit(submission.session, list(rows))
         for rows in transactions
         if rows
     ]
@@ -687,7 +687,7 @@ def _by(user: UUID, request: TransactionRequest) -> dict[str, Any]:
 # -- application: what an accepted request appends ------------------------------------
 
 
-def _numbered(name: str, suffix: object) -> str:
+def _number_name(name: str, suffix: object) -> str:
     stem, dot, extension = name.rpartition(".")
     if not stem:  # a dotfile has no extension to protect
         return f"{name} ({suffix})"
@@ -697,7 +697,7 @@ def _numbered(name: str, suffix: object) -> str:
 def _candidates(name: str) -> Iterator[str]:
     """`notes (2).md`, `notes (3).md`, and so on."""
     for index in islice(count(2), MOST_NUMBERED_CANDIDATES):
-        yield _numbered(name, index)
+        yield _number_name(name, index)
 
 
 async def _available_name(submission: Submission, node: Node) -> str:
@@ -706,11 +706,11 @@ async def _available_name(submission: Submission, node: Node) -> str:
     numbered run is bounded and the fallback ends it in one step rather than
     counting on towards `MOST_SIBLINGS`."""
     for candidate in _candidates(node.name):
-        if not await submission.name_taken(
+        if not await submission.is_name_taken(
             parent=node.parent, name=candidate, excluding=node.id
         ):
             return candidate
-    return _numbered(node.name, node.id.hex)
+    return _number_name(node.name, node.id.hex)
 
 
 async def _identify(submission: Submission, request: Create) -> Entry:
@@ -720,7 +720,7 @@ async def _identify(submission: Submission, request: Create) -> Entry:
         id=request.id, workspace_id=submission.workspace, type=request.type
     )
     submission.session.add(entry)
-    submission.changed(entry.id)  # anything that read it read its absence
+    submission.forget(entry.id)  # anything that read it read its absence
     await submission.session.flush()
     return entry
 
@@ -765,22 +765,22 @@ async def settle(submission: Submission) -> list[stream.CommittedEvent]:
     the settled name through the ordinary `name` event, and nothing about the
     create response is special.
     """
-    return await _announcing(
+    return await _announce(
         submission,
-        *[await _settled(submission, entry) for entry in submission.deferrals],
+        *[await _settle_name(submission, entry) for entry in submission.deferrals],
     )
 
 
-async def _settled(submission: Submission, entry_id: UUID) -> AppliedRows | None:
+async def _settle_name(submission: Submission, entry_id: UUID) -> AppliedRows | None:
     node = await submission.node(entry_id)
     if node is None or node.deleted:
         return None  # a tombstone holds no name to collide with
-    if not await submission.claimed_first(node):
+    if not await submission.is_claimed_first(node):
         return None
-    return await approve(submission, await _issued_by_the_controller(submission, node))
+    return await approve(submission, await _issue_from_controller(submission, node))
 
 
-async def _issued_by_the_controller(submission: Submission, node: Node) -> Name:
+async def _issue_from_controller(submission: Submission, node: Node) -> Name:
     """The one transaction no client minted. Its id is the controller's, and
     it reaches every client as an ordinary name event. Attributed to whoever
     is presenting the work, because their work is what needed settling.
@@ -895,7 +895,7 @@ async def _content_row(
             size=size,
             mime="text/plain",
             delta=[],
-            seed=await shared(submission.session, body.content),
+            seed=await store_shared_text(submission.session, body.content),
             **stamp,
         )
     return TextContent(
@@ -936,7 +936,7 @@ def _content_log(body: Body) -> type[ContentRow]:
 def _writes(request: SubmittedRequest) -> tuple[type[TransactionRow], ...]:
     """Which logs a transaction of this shape lands in.
 
-    This is the same fact `stream.announced` reads backwards: which logs a
+    This is the same fact `stream.find_event` reads backwards: which logs a
     transaction wrote IS which operation it was. Stated forwards here, it is
     what lets dedup tell a replay from an id reused for something else.
     """
@@ -980,7 +980,7 @@ async def _spent_on(
     return {LOGS[index]: entry_id for index, entry_id in rows}
 
 
-async def _already_applied(
+async def _find_earlier_outcome(
     submission: Submission, request: SubmittedRequest
 ) -> Outcome | None:
     """A transaction id is spent once, on one operation, against one entry.
@@ -1012,7 +1012,7 @@ async def _already_applied(
     return Outcome(Rejection(reason=Refusal.ID_TAKEN) if is_reused else Acknowledgment())
 
 
-async def _minted_elsewhere(submission: Submission, request: Create) -> bool:
+async def _is_minted_elsewhere(submission: Submission, request: Create) -> bool:
     """An entry id already in use.
 
     Checked globally rather than within the workspace: a client that can
@@ -1024,7 +1024,7 @@ async def _minted_elsewhere(submission: Submission, request: Create) -> bool:
     )
 
 
-async def declined(
+async def decline(
     submission: Submission, request: SubmittedRequest, reason: str
 ) -> Outcome:
     """Every refusal leaves this way, so none of them can leave without being
@@ -1042,7 +1042,7 @@ def _asks_to_be_kept(request: SubmittedRequest) -> bool:
     return isinstance(request, Write) and request.draft
 
 
-async def kept(submission: Submission, request: Write) -> Outcome:
+async def keep_draft(submission: Submission, request: Write) -> Outcome:
     """Recorded beside the refusals, and not applied to anything.
 
     No judgment runs: a draft is not competing for the file, so there is no
@@ -1056,25 +1056,25 @@ async def kept(submission: Submission, request: Write) -> Outcome:
 
 async def adjudicate(submission: Submission, request: SubmittedRequest) -> Outcome:
     if isinstance(request, (Snapshot, Execute)):
-        return await _recorded(submission, request)
+        return await _record(submission, request)
     if _asks_to_be_kept(request):
-        return await kept(submission, cast(Write, request))
-    replay = await _already_applied(submission, request)
+        return await keep_draft(submission, cast(Write, request))
+    replay = await _find_earlier_outcome(submission, request)
     if replay is not None:
         if isinstance(replay.response, Rejection):
-            return await declined(submission, request, replay.response.reason)
+            return await decline(submission, request, replay.response.reason)
         return replay  # a replay after a dropped response: free, by design
     if not submission.writable:
-        return await declined(submission, request, Refusal.READ_ONLY)
-    if isinstance(request, Create) and await _minted_elsewhere(submission, request):
-        return await declined(submission, request, Refusal.ID_TAKEN)
+        return await decline(submission, request, Refusal.READ_ONLY)
+    if isinstance(request, Create) and await _is_minted_elsewhere(submission, request):
+        return await decline(submission, request, Refusal.ID_TAKEN)
     reason = await refusal(submission, request)
     if reason is not None:
-        return await declined(submission, request, reason)
+        return await decline(submission, request, reason)
     return await _APPLICATION[request.op](submission, request)
 
 
-async def _recorded(
+async def _record(
     submission: Submission, request: Snapshot | Execute
 ) -> Outcome:
     """A claim, kept, that changes nothing.
@@ -1091,7 +1091,7 @@ async def _recorded(
     session = submission.session
     workspace_id = submission.workspace
 
-    if await records.already_recorded(session, request):
+    if await records.is_recorded(session, request):
         return Outcome(Acknowledgment())  # a replay after a dropped response
 
     reason = (
@@ -1100,7 +1100,7 @@ async def _recorded(
         else await records.refuses_execution(session, workspace_id, request)
     )
     if reason is not None:
-        """Not through `declined`: that records what was asked in the refusal
+        """Not through `decline`: that records what was asked in the refusal
         store, which is shaped around entry properties -- and neither of these
         is one. There is nothing here a later write could be diffed against."""
         return Outcome(Rejection(reason=reason, version=None))

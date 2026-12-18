@@ -64,7 +64,7 @@ PLATFORM_ADMINS = {"admin@example.edu"}
 """Which of `USER_ROLES` are also platform admins (they reach `/admin`)."""
 
 
-def seeded_people() -> list[tuple[str, str]]:
+def list_seeded_people() -> list[tuple[str, str]]:
     """`(email, who they are)` for each seeded person, in order: what the
     login page lists in development, e.g.
     `("student1@example.edu", "Student in Intro to Programming")`."""
@@ -222,13 +222,13 @@ async def populate_for_development():
         )
         named = f"/activity/{activity.starter_path}"
 
-        def naming(settings: dict[str, Any], named: str = named) -> None:
+        def name_starter_file(settings: dict[str, Any], named: str = named) -> None:
             starters = settings.get("starter_files", [])
             if not any(isinstance(entry, dict) and entry.get("path") == named for entry in starters):
                 settings["starter_files"] = [*starters, {"path": named}]
 
         try:
-            await settings_files.edit("activity", event.id, admin_user.id, naming)
+            await settings_files.edit("activity", event.id, admin_user.id, name_starter_file)
         except HTTPException as refused:
             # Its settings file as staff left it says what it says: the seed
             # doesn't keep the server from starting over it.

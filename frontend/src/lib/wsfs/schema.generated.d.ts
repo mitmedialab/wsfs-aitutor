@@ -335,7 +335,7 @@ export interface paths {
          *     A POST because the question is a list, and a long one -- a snapshot of
          *     a whole workspace names four tokens per entry. Nothing is mutated.
          *
-         *     The work is `reconstruct.reconstructed`, which anything inside this
+         *     The work is `reconstruct.reconstruct_filesystem`, which anything inside this
          *     process can call directly. An assistant assembling the files a user
          *     could see when they asked a question wants the same answer this
          *     returns, and should not have to make an HTTP request to itself for it.

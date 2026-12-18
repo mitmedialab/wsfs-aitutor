@@ -9,7 +9,7 @@ from database.models.course import Course
 from database.models.course_activity import ONE_NAME_PER_COURSE, CourseActivity, ActivitySlug
 from database.models.file_system import GivenStarterFile
 from database.models.workspace import Workspace
-from database.sqlmodel_utils.locks import violated
+from database.sqlmodel_utils.locks import find_violated_constraint
 from database.sqlmodel_utils.management import create_tables_for_models
 from routes.admin import activity as admin_activity
 from routes.admin.activity import CreateActivity
@@ -155,7 +155,7 @@ async def test_the_database_holds_a_course_to_one_activity_of_a_name(
             return None
         except IntegrityError as error:
             await test_session.rollback()
-            return violated(error)
+            return find_violated_constraint(error)
 
     assert {
         "the same name in the course": await refused(course_id, name),

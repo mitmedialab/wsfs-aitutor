@@ -43,7 +43,7 @@ router = APIRouter(prefix="/workspace")
 logger = logging.getLogger(__name__)
 
 
-async def tutor_shown(
+async def describe_tutor(
     db_session: AsyncSession, viewer: UUID, workspace: Workspace, model: str | None
 ) -> dict[str, Any]:
     """The tutor's settings a workspace load tells the page
@@ -410,8 +410,8 @@ class DefaultWorkspaceForActivity:
                 """The files the activity's settings name as starter files,
                 as they are in its files now: folders opened out, and a path
                 that names nothing there yet left out."""
-                entries, held = await starter_files.held_in_activity(db_session, activity_id)
-                described = starter_files.described(entries, held)
+                entries, held = await starter_files.read_activity_files(db_session, activity_id)
+                described = starter_files.find_metadata_files(entries, held)
                 schema = get_backend().schema
                 texts: dict[UUID, str | None] = {}
                 for _, node in described.values():
@@ -419,10 +419,10 @@ class DefaultWorkspaceForActivity:
                         texts[node.id] = await placing.text_of(schema, db_session, node)
                 return [
                     cls(
-                        path=placing.joined(path),
+                        path=placing.join_path(path),
                         metadata_text=texts[described[path][1].id] if path in described else None,
                     )
-                    for path in sorted(starter_files.chosen(entries, held))
+                    for path in sorted(starter_files.select_named_files(entries, held))
                 ]
 
         workspace_id: str
@@ -443,7 +443,7 @@ class DefaultWorkspaceForActivity:
         the activity's, or the one the request's `model` named, when the
         caller may choose one (`routes/tutor_settings.py`).
 
-        Nullable in the schema, but `tutor_shown`, the one place that
+        Nullable in the schema, but `describe_tutor`, the one place that
         decides, always names a model.
         """
 
@@ -584,7 +584,7 @@ async def _default_workspace(
         activity_id, db_session
     )
 
-    tutor = await tutor_shown(
+    tutor = await describe_tutor(
         db_session,
         viewer,
         Workspace(kind="work", name="", activity_id=activity_id, user_id=user_id),
@@ -596,7 +596,7 @@ async def _default_workspace(
     Which levels a model has is settled long before anybody opens a workspace,
     and the load that already carries the starter files' headers can carry it
     too -- which is what spares the client a second round trip to find out.
-    See `tutor_shown`.
+    See `describe_tutor`.
     """
 
     workspace_id, new = await _work_for(db_session, user_id, activity_id)
@@ -708,7 +708,7 @@ class DefaultWorkspaceForActivityOfUser:
             response: DefaultWorkspaceForActivity.Response,
         ):
             """`response`, every field of it, with the two only this
-            answer has. Every field: the tutor's (`tutor_shown`) decide what
+            answer has. Every field: the tutor's (`describe_tutor`) decide what
             the page draws, for whoever opened it."""
             return DefaultWorkspaceForActivityOfUser.Response(
                 **{**dict(response), "email": email, "readonly": readonly}
@@ -743,7 +743,7 @@ async def get_activity_default_for_owner(
 
     SOMEBODY LET IN BY A GUEST LINK is not told the owner's email: it comes
     back empty. The tutor's fields are the caller's, not the owner's
-    (`tutor_shown`): from outside the course, no tutor (`tutor` false) and
+    (`describe_tutor`): from outside the course, no tutor (`tutor` false) and
     the layout without it. One of the course's own people who came by the
     link has the tutor, told the activity's instructions by the server
     (`llms/tutor/briefing.py`).

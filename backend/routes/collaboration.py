@@ -32,7 +32,7 @@ from database.root import db
 from routes import filesystems
 from routes.dependencies import READ_ONLY, UserIDDependency
 from wsfs.backend import get_backend
-from wsfs.collaboration import Kind, Liveblocks, Local, YSweet, chosen, generation
+from wsfs.collaboration import Kind, Liveblocks, Local, YSweet, read_collaboration_kind, generation
 from wsfs.models import Entry
 
 router = APIRouter(prefix="/collaboration")
@@ -114,7 +114,7 @@ async def get_collaboration_token(
     what the browser needs to join that room. 403 unless the room is an
     entry in a workspace the caller may read; somebody who may only read it
     gets a token that can't change the room."""
-    kind = chosen()
+    kind = read_collaboration_kind()
     if room is None:
         async with db.session() as session:
             return CollaborationToken(provider=kind, generation=await generation.current(session))
@@ -142,11 +142,11 @@ def _local() -> Local:
     return service
 
 
-def _encoded(data: bytes) -> str:
+def _encode(data: bytes) -> str:
     return base64.b64encode(data).decode()
 
 
-def _decoded(text: str) -> bytes:
+def _decode(text: str) -> bytes:
     """Base64 from a client, or a 422."""
     try:
         return base64.b64decode(text, validate=True)
@@ -162,8 +162,8 @@ async def read_room(
     where the room itself stands."""
     local = _local()
     await may_enter(user_id, room)
-    update, state = await local.since(room, _decoded(since) if since else b"")
-    return RoomDifference(update=_encoded(update), state=_encoded(state))
+    update, state = await local.since(room, _decode(since) if since else b"")
+    return RoomDifference(update=_encode(update), state=_encode(state))
 
 
 class RoomUpdateRequest(RoomUpdate):
@@ -179,7 +179,7 @@ async def send_to_room(body: RoomUpdateRequest, user_id: UserIDDependency) -> No
     like every other body (`request(..., "body", ...)`)."""
     _local()
     await may_enter(user_id, body.room, to_write=True)
-    await get_backend().keeper.hand_over(body.room, _decoded(body.update))
+    await get_backend().keeper.hand_over(body.room, _decode(body.update))
 
 
 WATCH_SECONDS = 25.0

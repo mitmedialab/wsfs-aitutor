@@ -30,7 +30,7 @@ from mode import test_mode, dev_mode
 from utils.base58 import NotAnId
 from utils.frontend import Frontend
 from utils.jwt import JWT_Config
-from wsfs.collaboration import chosen as collaboration_chosen
+from wsfs.collaboration import read_collaboration_kind as collaboration_chosen
 from wsfs.collaboration import generation as rooms_generation
 
 from wsfs.main import router as wsfs_router
@@ -81,7 +81,7 @@ async def lifespan(app: FastAPI):
 async def _at_start() -> None:
     from routes import settings_files
 
-    await settings_files.written_at_start()
+    await settings_files.write_first_settings_files()
     await get_backend().watcher.reconcile()
 
 

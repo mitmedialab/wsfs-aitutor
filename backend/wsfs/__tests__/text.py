@@ -6,7 +6,7 @@ them, which is the only way to state the thing that matters about the cache:
 not that it answers, but that it stops walking the whole chain per version.
 
 The rows stand in as they are stored: a history's first write is a create,
-kept as a seed naming its shared text with an empty delta (`text.unseeded`),
+kept as a seed naming its shared text with an empty delta (`text.unseed`),
 so every test here reads through that conversion.
 """
 
@@ -28,7 +28,7 @@ from wsfs.text import (
     Text,
     _Anchor,  # pyright: ignore[reportPrivateUsage]
     _ReconstructionCache,  # pyright: ignore[reportPrivateUsage]
-    unseeded,
+    unseed,
 )
 
 ENTRY = uuid4()
@@ -89,7 +89,7 @@ def _over(history: _History, *, anchored: bool = True) -> Text:
         return span
 
     text._anchor = anchor  # pyright: ignore[reportAttributeAccessIssue]
-    text._stored = stored  # pyright: ignore[reportAttributeAccessIssue]
+    text._read_stored = stored  # pyright: ignore[reportAttributeAccessIssue]
     return text
 
 
@@ -118,7 +118,7 @@ async def test_committed_answers_what_at_answers():
     history = _chain(9)
     text = _over(history)
     for position in range(BEFORE_ANY_WRITE, history.newest + 1):
-        assert await text.committed(NO_SESSION, ENTRY, position) == history.at(position)
+        assert await text.read_committed(NO_SESSION, ENTRY, position) == history.at(position)
         assert await text.at(NO_SESSION, ENTRY, position) == history.at(position)
 
 
@@ -134,7 +134,7 @@ async def test_committed_answers_the_same_in_any_order():
     for order in (positions, list(reversed(positions)), [7, 1, 9, 4, 0, 6, 2]):
         text = _over(history)
         for position in order:
-            assert await text.committed(
+            assert await text.read_committed(
                 NO_SESSION, ENTRY, position
             ) == history.at(position)
 
@@ -143,17 +143,17 @@ async def test_committed_reads_a_version_written_after_it_started():
     """A cache holding older versions must not answer for a newer one."""
     history = _chain(4)
     text = _over(history)
-    assert await text.committed(NO_SESSION, ENTRY, 2) == history.at(2)
+    assert await text.read_committed(NO_SESSION, ENTRY, 2) == history.at(2)
 
     history.wrote("something else entirely")
 
-    assert await text.committed(NO_SESSION, ENTRY, 5) == history.at(5)
+    assert await text.read_committed(NO_SESSION, ENTRY, 5) == history.at(5)
 
 
 async def test_a_create_stored_once_reads_as_the_text_it_was_created_with():
     """A seeded create is the insert of its shared text, and nothing else."""
-    assert unseeded([], "print(1)\n") == [{"insert": "print(1)\n"}]
-    assert unseeded([{"retain": 3}, {"insert": "x"}], None) == [
+    assert unseed([], "print(1)\n") == [{"insert": "print(1)\n"}]
+    assert unseed([{"retain": 3}, {"insert": "x"}], None) == [
         {"retain": 3},
         {"insert": "x"},
     ]
@@ -167,7 +167,7 @@ async def test_a_file_not_written_since_its_create_reads_without_a_cache_row():
     """
     for history in (_History("def main():\n    pass\n"), _chain(6)):
         for position in range(BEFORE_ANY_WRITE, history.newest + 1):
-            assert await _over(history, anchored=False).committed(
+            assert await _over(history, anchored=False).read_committed(
                 NO_SESSION, ENTRY, position
             ) == history.at(position)
             assert await _over(history, anchored=False).at(
@@ -190,7 +190,7 @@ async def test_replaying_a_backlog_folds_one_delta_per_version():
     text = _over(history)
 
     for position in range(1, history.newest + 1):
-        _ = await text.committed(NO_SESSION, ENTRY, position)
+        _ = await text.read_committed(NO_SESSION, ENTRY, position)
 
     walked_from_the_newest_each_time = sum(
         history.newest - position for position in range(1, history.newest + 1)
@@ -202,17 +202,17 @@ async def test_replaying_a_backlog_folds_one_delta_per_version():
 async def test_a_version_already_in_hand_costs_nothing():
     history = _chain(6)
     text = _over(history)
-    _ = await text.committed(NO_SESSION, ENTRY, 3)
+    _ = await text.read_committed(NO_SESSION, ENTRY, 3)
 
     history.anchors_read = history.deltas_read = 0
-    assert await text.committed(NO_SESSION, ENTRY, 3) == history.at(3)
+    assert await text.read_committed(NO_SESSION, ENTRY, 3) == history.at(3)
     assert (history.anchors_read, history.deltas_read) == (0, 0)
 
 
 async def test_a_distant_version_is_not_walked_to_when_the_anchor_is_closer():
     """Holding one far-off version must not mean folding the chain from it.
 
-    Seeded with ONLY that version, because a `committed` call that reached
+    Seeded with ONLY that version, because a `read_committed` call that reached
     the anchor would have remembered it -- and then the nearest version in
     hand is the anchor, which is not the case under test.
     """
@@ -222,7 +222,7 @@ async def test_a_distant_version_is_not_walked_to_when_the_anchor_is_closer():
         ENTRY, 1, history.at(1)
     )
 
-    assert await text.committed(NO_SESSION, ENTRY, 40) == history.at(40)
+    assert await text.read_committed(NO_SESSION, ENTRY, 40) == history.at(40)
     assert history.anchors_read == 1, "worth one query rather than 39 deltas"
     assert history.deltas_read == 0
 
@@ -240,7 +240,7 @@ async def test_a_nearby_version_is_walked_to_without_asking_for_the_anchor():
         ENTRY, 20, history.at(20)
     )
 
-    assert await text.committed(NO_SESSION, ENTRY, 22) == history.at(22)
+    assert await text.read_committed(NO_SESSION, ENTRY, 22) == history.at(22)
     assert history.anchors_read == 0
     assert history.deltas_read == 2
 
@@ -260,12 +260,12 @@ async def test_a_big_fold_is_handed_to_a_thread(monkeypatch: MonkeyPatch):
     monkeypatch.setattr(asyncio, "to_thread", spy)
 
     small = _History("hello", "hello there", "hello there, world")
-    assert await _over(small).committed(NO_SESSION, ENTRY, 1) == small.at(1)
+    assert await _over(small).read_committed(NO_SESSION, ENTRY, 1) == small.at(1)
     assert thread_calls == [], "a fold this small costs less than the handoff does"
 
     big = _chain(40, columns=60)
     assert len(big.at(big.newest)) * big.newest > FOLD_IN_A_THREAD_ABOVE
-    assert await _over(big).committed(NO_SESSION, ENTRY, 1) == big.at(1)
+    assert await _over(big).read_committed(NO_SESSION, ENTRY, 1) == big.at(1)
     assert thread_calls == ["recover_base"]
 
 

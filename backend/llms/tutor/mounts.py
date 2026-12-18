@@ -531,7 +531,7 @@ class FolderWriter:
         """The folder's workspace, made first if nobody has yet."""
         if mount.workspace is None:
             async with self.view.backend.database.session() as session:
-                mount.workspace = await filesystems.made(session, mount.kind, **mount.scope)
+                mount.workspace = await filesystems.ensure_workspace(session, mount.kind, **mount.scope)
         return mount.workspace
 
     async def _file_count(self, mount: Mount) -> int:

@@ -35,7 +35,7 @@ from routes.tutor_settings import (
     tutor_settings_of,
 )
 from wsfs.backend import Backend, backend_dependency
-from wsfs.main import sent
+from wsfs.main import format_event
 
 from . import briefing
 from . import tutor as tutoring
@@ -345,12 +345,12 @@ async def hear(
     async def stream_events() -> AsyncIterator[str]:
         async for delta in generation.follow():
             if isinstance(delta, dict):
-                yield sent(
+                yield format_event(
                     AnswerEvent(type=delta["type"], tool=delta).model_dump(mode="json")
                 )
                 continue
-            yield sent(AnswerEvent(type="delta", delta=delta).model_dump(mode="json"))
-        yield sent(
+            yield format_event(AnswerEvent(type="delta", delta=delta).model_dump(mode="json"))
+        yield format_event(
             AnswerEvent(
                 type="end",
                 text=generation.text,

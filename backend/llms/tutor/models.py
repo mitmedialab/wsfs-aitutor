@@ -3,7 +3,7 @@
 Beside the file system's tables rather than among them: the file system knows
 nothing of a tutor, and these point INTO it -- at an entry, an execution --
 never the other way round. They share the file system's `wsfs_` prefix,
-from `wsfs.models.named`.
+from `wsfs.models.name_table`.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 from database.sqlmodel_utils.associations import ID, WithID, WithTime, ForeignKeyField
-from wsfs.models import USERS, WORKSPACES, Entry, Execution, WithMintedID, named
+from wsfs.models import USERS, WORKSPACES, Entry, Execution, WithMintedID, name_table
 
 
 # -- the tutor ------------------------------------------------------------------------
@@ -32,7 +32,7 @@ from wsfs.models import USERS, WORKSPACES, Entry, Execution, WithMintedID, named
 
 
 class ChatQuestion(  # pyright: ignore[reportUnsafeMultipleInheritance]
-    WithMintedID, WithTime, named("chat_questions"), table=True
+    WithMintedID, WithTime, name_table("chat_questions"), table=True
 ):
     """One question put to the tutor.
 
@@ -70,7 +70,7 @@ class ChatQuestion(  # pyright: ignore[reportUnsafeMultipleInheritance]
     is the only way it is ever read."""
 
 
-class ChatAttachment(WithID, named("chat_attachments"), table=True):
+class ChatAttachment(WithID, name_table("chat_attachments"), table=True):
     """One file that was on screen with a question (`UserQuery.files_on_screen`):
     a text file, a whiteboard or a structured document, each once however
     many panels showed it. The table keeps its old name.
@@ -97,7 +97,7 @@ class ChatAttachment(WithID, named("chat_attachments"), table=True):
     )
 
 
-class ChatAnswer(WithID, WithTime, named("chat_answers"), table=True):
+class ChatAnswer(WithID, WithTime, name_table("chat_answers"), table=True):
     """What the tutor said back.
 
     ONE PER QUESTION, and written when the generation ENDS rather than when a
@@ -157,7 +157,7 @@ class ChatAnswer(WithID, WithTime, named("chat_answers"), table=True):
     it would be two claims about what the tutor said."""
 
 
-class ChatChoice(WithID, WithTime, named("chat_choices"), table=True):
+class ChatChoice(WithID, WithTime, name_table("chat_choices"), table=True):
     """What the person did with a change the tutor offered: applied it, or
     dismissed it.
 
@@ -194,7 +194,7 @@ class ChatChoice(WithID, WithTime, named("chat_choices"), table=True):
     """One choice per card."""
 
 
-class ChatUsage(WithID, WithTime, named("chat_usage"), table=True):
+class ChatUsage(WithID, WithTime, name_table("chat_usage"), table=True):
     """What one answer cost in tokens, beside the answer it cost that much.
 
     Its own table, one row per answer, no workspace or user of its own --
@@ -221,7 +221,7 @@ class ChatUsage(WithID, WithTime, named("chat_usage"), table=True):
     """One count per answer, cascading with it, exactly as `ChatTiming`."""
 
 
-class ChatTiming(WithID, WithTime, named("chat_timings"), table=True):
+class ChatTiming(WithID, WithTime, name_table("chat_timings"), table=True):
     """How long one answer took, beside the answer it took that long to give.
 
     ITS OWN TABLE RATHER THAN TWO MORE COLUMNS, though it is strictly one row

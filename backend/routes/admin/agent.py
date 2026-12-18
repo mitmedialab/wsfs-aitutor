@@ -24,7 +24,7 @@ from sqlmodel import col, select
 from database.models.agent_token import AgentToken, digest, mint
 from database.models.user import User
 from routes.admin.auth import admin_prefix
-from routes.agent_login import enabled
+from routes.agent_login import is_enabled
 from routes.dependencies import PlatformAdminIDDependency, DBSessionDependency, refuse_agent_sessions
 from utils.base58 import decode_uuid, encode_uuid
 from utils.time import now
@@ -101,7 +101,7 @@ async def list_agent_tokens(db: DBSessionDependency, user_id: PlatformAdminIDDep
             .order_by(col(AgentToken.created_at).desc())
         )
     ).all()
-    return AgentTokens(enabled=enabled(), tokens=[_entry(token, email) for token, email in rows])
+    return AgentTokens(enabled=is_enabled(), tokens=[_entry(token, email) for token, email in rows])
 
 
 @router.post("/token", operation_id="admin.agent.token.issue")

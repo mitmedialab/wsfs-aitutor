@@ -74,7 +74,7 @@ WORKSPACES = "workspaces"
 """The host's table a `workspace_id` refers to."""
 
 
-def named(part: str) -> type[WithTableName]:
+def name_table(part: str) -> type[WithTableName]:
     """`wsfs_<part>`: every table here, and the tutor's, is prefixed so."""
     return tablename("custom", f"wsfs_{part}")
 
@@ -123,7 +123,7 @@ class Type(str, enum.Enum):
 # sharing it cannot drift apart.
 
 
-class Entry(WithMintedID, named("entries"), table=True):
+class Entry(WithMintedID, name_table("entries"), table=True):
     """One tree node's identity. Everything mutable about it is versioned."""
 
     workspace_id: ID = ForeignKeyField(WORKSPACES)
@@ -179,16 +179,16 @@ class TransactionRow(  # pyright: ignore[reportUnsafeMultipleInheritance]
     """
 
 
-def stamped_by_the_choke_point() -> CheckConstraint:
+def build_position_check() -> CheckConstraint:
     return CheckConstraint("position > 0", name="stamped_by_the_choke_point")
 
 
-def logged(part: str) -> tuple[SchemaItem, ...]:
+def build_log_constraints(part: str) -> tuple[SchemaItem, ...]:
     """Only a create writes more than one log at a position, which is what
     makes "these rows are one transaction" a fact rather than a
     convention."""
     return (
-        stamped_by_the_choke_point(),
+        build_position_check(),
         Index(f"ix_wsfs_{part}_entry_position", "entry_id", "position"),
     )
 
@@ -213,14 +213,14 @@ class ParentPayload(  # pyright: ignore[reportUnsafeMultipleInheritance]
     """Absent means the workspace root."""
 
 
-class Name(TransactionRow, NamePayload, named("names"), table=True):
-    __table_args__: ClassVar[tuple[SchemaItem, ...]] = logged("names")
+class Name(TransactionRow, NamePayload, name_table("names"), table=True):
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = build_log_constraints("names")
 
 
-class Parent(TransactionRow, ParentPayload, named("parentage"), table=True):
+class Parent(TransactionRow, ParentPayload, name_table("parentage"), table=True):
     parent_entry_id: ID | None = ForeignKeyField(Entry, nullable=True)
 
-    __table_args__: ClassVar[tuple[SchemaItem, ...]] = logged("parentage")
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = build_log_constraints("parentage")
 
 
 class DeletionPayload(  # pyright: ignore[reportUnsafeMultipleInheritance]
@@ -240,8 +240,8 @@ class DeletionPayload(  # pyright: ignore[reportUnsafeMultipleInheritance]
     """
 
 
-class Deletion(TransactionRow, DeletionPayload, named("deletions"), table=True):
-    __table_args__: ClassVar[tuple[SchemaItem, ...]] = logged("deletions")
+class Deletion(TransactionRow, DeletionPayload, name_table("deletions"), table=True):
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = build_log_constraints("deletions")
 
 
 class ContentPayload(  # pyright: ignore[reportUnsafeMultipleInheritance]
@@ -266,7 +266,7 @@ class ContentRow(TransactionRow, ContentPayload, IsAbstractClass):
     pass
 
 
-class SharedText(named("texts"), table=True):
+class SharedText(name_table("texts"), table=True):
     """Text that files are created with, stored once however many files are.
 
     A starter file placed in a thousand workspaces is a thousand creates of
@@ -288,7 +288,7 @@ class SharedText(named("texts"), table=True):
     """The text's length in UTF-8 bytes."""
 
 
-class TextContent(ContentRow, TextPayload, named("text_content"), table=True):
+class TextContent(ContentRow, TextPayload, name_table("text_content"), table=True):
     seed: str | None = Field(
         default=None, foreign_key="wsfs_texts.digest", nullable=True
     )
@@ -296,19 +296,19 @@ class TextContent(ContentRow, TextPayload, named("text_content"), table=True):
     text is stored once in `SharedText`; null for every other write.
 
     A seeded row's own `delta` is empty: the chain reads it as the insert of
-    that text (`text.unseeded`), exactly the delta a create would otherwise
+    that text (`text.unseed`), exactly the delta a create would otherwise
     store. Only `TextContent` has this column. A refused create keeps its text
     in its own delta, as every refusal does.
     """
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
-        *logged("text_content"),
+        *build_log_constraints("text_content"),
         CheckConstraint("seed IS NULL OR delta = '[]'::jsonb", name="seed_or_delta"),
     )
 
 
-class BlobContent(ContentRow, BlobPayload, named("blob_content"), table=True):
-    __table_args__: ClassVar[tuple[SchemaItem, ...]] = logged("blob_content")
+class BlobContent(ContentRow, BlobPayload, name_table("blob_content"), table=True):
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = build_log_constraints("blob_content")
 
 
 class RefusedRow(WithID, WithTime, IsAbstractClass):
@@ -378,24 +378,24 @@ class RefusedRow(WithID, WithTime, IsAbstractClass):
     """
 
 
-class RefusedName(RefusedRow, NamePayload, named("refused_names"), table=True):
+class RefusedName(RefusedRow, NamePayload, name_table("refused_names"), table=True):
     pass
 
 
 class RefusedParent(
-    RefusedRow, ParentPayload, named("refused_parentage"), table=True
+    RefusedRow, ParentPayload, name_table("refused_parentage"), table=True
 ):
     pass
 
 
 class RefusedDeletion(
-    RefusedRow, DeletionPayload, named("refused_deletions"), table=True
+    RefusedRow, DeletionPayload, name_table("refused_deletions"), table=True
 ):
     pass
 
 
 class RefusedText(
-    RefusedRow, TextPayload, named("refused_text_content"), table=True
+    RefusedRow, TextPayload, name_table("refused_text_content"), table=True
 ):
     basis: ID | None = Field(default=None, nullable=True)
     """Another refusal this delta was taken against, when there was one.
@@ -412,12 +412,12 @@ class RefusedText(
 
 
 class RefusedBlob(
-    RefusedRow, BlobPayload, named("refused_blob_content"), table=True
+    RefusedRow, BlobPayload, name_table("refused_blob_content"), table=True
 ):
     pass
 
 
-class UnknownEntry(RefusedRow, named("unknown_entries"), table=True):
+class UnknownEntry(RefusedRow, name_table("unknown_entries"), table=True):
     """A transaction naming an entry this workspace does not have.
 
     Its own table because there is no entry to attribute it to and no property
@@ -427,7 +427,7 @@ class UnknownEntry(RefusedRow, named("unknown_entries"), table=True):
     """
 
 
-class TakenId(RefusedRow, named("taken_ids"), table=True):
+class TakenId(RefusedRow, name_table("taken_ids"), table=True):
     """A transaction id already spent on something else.
 
     Kept apart for the same reason: this is a client minting badly, not a user
@@ -435,7 +435,7 @@ class TakenId(RefusedRow, named("taken_ids"), table=True):
     """
 
 
-class RefusedTextCache(WithID, named("refused_text_cache"), table=True):
+class RefusedTextCache(WithID, name_table("refused_text_cache"), table=True):
     """Derived, never authoritative: one client's newest refused text.
 
     The anchor `basis` folds against, so the common case -- a run of refusals,
@@ -456,7 +456,7 @@ class RefusedTextCache(WithID, named("refused_text_cache"), table=True):
     )
 
 
-class TextContentCache(WithID, named("text_cache"), table=True):
+class TextContentCache(WithID, name_table("text_cache"), table=True):
     """Derived, never authoritative: one entry's text as of one write.
 
     Reconstruction folds deltas, which is linear in an entry's history. This
@@ -476,7 +476,7 @@ class TextContentCache(WithID, named("text_cache"), table=True):
     )
 
 
-class Room(WithID, named("rooms"), table=True):
+class Room(WithID, name_table("rooms"), table=True):
     """One entry's shared room, as this host knows it.
 
     A row EXISTING means the room has been created in the collaboration
@@ -488,7 +488,7 @@ class Room(WithID, named("rooms"), table=True):
     entry_id: ID = ForeignKeyField(Entry)
     base: ID | None = ForeignKeyField(TextContent, nullable=True, ondelete=None)
     """The stored write the room's text descends from, or null when nobody has
-    filled it yet. Null is what `rooms.unseeded` reads, and a room judged
+    filled it yet. Null is what `rooms.is_unseeded` reads, and a room judged
     unseeded is seeded again -- so this being wrongly null doubles a file's
     contents. That is why the foreign key refuses a delete rather than
     nulling it."""
@@ -498,7 +498,7 @@ class Room(WithID, named("rooms"), table=True):
     )
 
 
-class LocalRoom(named("local_rooms"), table=True):
+class LocalRoom(name_table("local_rooms"), table=True):
     """A room's whole Yjs document, kept by this backend itself.
 
     ONLY UNDER `COLLABORATION=none`, where there is no collaboration service
@@ -514,7 +514,7 @@ class LocalRoom(named("local_rooms"), table=True):
     arrives. Empty bytes for a room created and never written."""
 
 
-class RoomsGeneration(named("rooms_generation"), table=True):
+class RoomsGeneration(name_table("rooms_generation"), table=True):
     """Which generation of rooms this deployment's are. One row, ever.
 
     A browser keeps its own copy of each file's document (IndexedDB, see
@@ -541,13 +541,13 @@ class RoomsGeneration(named("rooms_generation"), table=True):
     )
 
 
-class LooseBlob(WithID, WithTime, named("loose_blobs"), table=True):
+class LooseBlob(WithID, WithTime, name_table("loose_blobs"), table=True):
     """Bytes a workspace holds WITHOUT them being a file in it.
 
     A picture pasted onto a whiteboard, a figure the tutor drew, the picture
     of a board the tutor was shown. They live in the blob store like any
     file's bytes; this row is what makes them THIS workspace's, which is what
-    `referenced_by` asks before serving a blob back. One row per upload, so
+    `is_blob_referenced` asks before serving a blob back. One row per upload, so
     the same bytes used twice are two rows -- the second is a record that it
     happened, and costs no storage.
     """
@@ -565,7 +565,7 @@ class LooseBlob(WithID, WithTime, named("loose_blobs"), table=True):
     )
 
 
-class EntryClone(WithID, WithTime, named("cloned_entries"), table=True):
+class EntryClone(WithID, WithTime, name_table("cloned_entries"), table=True):
     """One entry copied out of another workspace, and where it came from.
 
     A clone COPIES rather than shares: the target gets its own entries, its
@@ -628,7 +628,7 @@ class EntryClone(WithID, WithTime, named("cloned_entries"), table=True):
     index is what makes "everything that came out of that clone" a seek."""
 
 
-class WorkspaceSnapshot(WithID, WithTime, named("snapshots"), table=True):
+class WorkspaceSnapshot(WithID, WithTime, name_table("snapshots"), table=True):
     """One entry, at the versions a snapshot found it at.
 
     MANY ROWS PER SNAPSHOT, one per entry, rather than one row holding a list.
@@ -668,7 +668,7 @@ class WorkspaceSnapshot(WithID, WithTime, named("snapshots"), table=True):
     snapshot would be claiming it was at two versions at once."""
 
 
-class Execution(ActedRow, named("executions"), table=True):
+class Execution(ActedRow, name_table("executions"), table=True):
     """One run of one file, and what came out of it.
 
     KEYED BY THE TRANSACTION that recorded it, like every other client-minted
@@ -723,7 +723,7 @@ class Execution(ActedRow, named("executions"), table=True):
     """Newest-first for one file is the only way these are ever read."""
 
 
-class StreamToken(named("stream_tokens"), table=True):
+class StreamToken(name_table("stream_tokens"), table=True):
     """Single-use, position-bound credential minted by Initialize."""
 
     token: str = Field(primary_key=True)
@@ -772,7 +772,7 @@ _REFUSED_FOR: dict[type[TransactionRow], type[RefusedRow]] = dict(
 )
 
 
-def refused_for(log: type[TransactionRow]) -> type[RefusedRow]:
+def find_refused_table(log: type[TransactionRow]) -> type[RefusedRow]:
     """The refused table paired with one log.
 
     By POSITION in the two tuples, so a property added to one and not the
@@ -781,7 +781,7 @@ def refused_for(log: type[TransactionRow]) -> type[RefusedRow]:
     return _REFUSED_FOR[log]
 
 
-class WatchedFile(WithID, named("watched_files"), table=True):
+class WatchedFile(WithID, name_table("watched_files"), table=True):
     """Where one watched file stands (`watch.py`): the version last looked
     at, the version in effect, and what was wrong with the first when they
     differ.
