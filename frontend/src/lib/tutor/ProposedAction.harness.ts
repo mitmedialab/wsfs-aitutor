@@ -3,10 +3,10 @@
  *
  * Imported by the component as a type only, so it never reaches a build.
  */
-import type { Part } from "./conversation.svelte";
+import type { Choice, Part } from "./conversation.svelte";
 import type { Changed } from "./tools";
 
-export { press, settled, stateOf, statusOf } from "./ProposedChange.harness";
+export { offers, press, settled, stateOf, statusOf } from "./ProposedChange.harness";
 
 type ToolPart = Extract<Part, { type: "tool" }>;
 
@@ -46,11 +46,21 @@ export const MADE: ToolPart = {
   result: { ok: true, text: "Changed.", images: [], data: { status: "applied", path: "deck.cards" } },
 };
 
-/** A `make` that keeps each call's tool and path, answering each with `answer`. */
+/** The things for the board, added on an earlier visit: the transcript read back says so. */
+export const APPLIED: ToolPart = { ...ADD, id: "a4", choice: "applied" };
+
+/** The changes to the deck, dismissed on an earlier visit. */
+export const DISMISSED: ToolPart = { ...EDIT, id: "a5", choice: "dismissed" };
+
+/**
+ * A `make` that keeps each call's tool and path, answering each with
+ * `answer`, and `chose`, which keeps what the card said the student did.
+ */
 export const recording = (answer: Changed = { ok: true, text: "Done." }) => {
   const calls: unknown[][] = [];
+  const chosen: Choice[] = [];
   const make = async (name: string, _input: Record<string, any>, path: string) => (calls.push([name, path]), answer);
-  return { make, calls };
+  return { make, calls, chose: (choice: Choice) => void chosen.push(choice), chosen };
 };
 
 /** The changes the card lists, a line each. */

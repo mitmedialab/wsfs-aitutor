@@ -595,6 +595,11 @@ class Version(BaseModel):
     """The refusal's reason, for a version the system declined. Null for a
     draft, whose reason is always the same one and is already its standing."""
 
+    saved_by: str | None = None
+    """Who saved it, as the host shows a person (`watch.People`), for a
+    version the workspace accepted. Null for a draft or a refusal, which are
+    always the reader's own, and when the host can't say."""
+
 
 class History(BaseModel):
     versions: list[Version]

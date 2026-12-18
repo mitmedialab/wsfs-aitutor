@@ -194,7 +194,12 @@ their browser (`consent.svelte.ts`), and is not drawn where the activity says
 `offer`. With it on, the same calls make the change at once and answer
 "applied". The card says it was made without asking. The tutor is told not to
 build on an offered change before it is applied (`CHANGES` in
-`briefing.py`). An applied edit is one
+`briefing.py`). What the student pressed, Apply or Dismiss, is kept against
+the question (`wsfs_chat_choices`, `POST /wsfs/workspaces/{id}/chat/choices`)
+and comes back with the transcript (`Turn.choices`), so after a reload each
+card is drawn as it was left. A card pressed while its answer is still
+arriving is kept too, and applied stays applied. The model is not told; it
+sees an applied change in the files. An applied edit is one
 step in the editor's undo history, so one Ctrl-Z takes it back. `find` must be
 in the file exactly once, character for character; otherwise the tool refuses
 and tells the model why. Apply checks again, so lines the student has changed

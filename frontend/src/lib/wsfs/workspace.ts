@@ -333,6 +333,7 @@ export const connect = (options: Options): Workspace => {
       hear: (token) => transport.hear(workspace, token),
       toolAnswered: (token, call, answer) =>
         transport.toolAnswered(workspace, token, call, answer),
+      chose: (choosing) => transport.chose(workspace, choosing),
       transcript: (asking) => transport.conversation(workspace, asking),
     },
 
@@ -713,6 +714,7 @@ declare namespace connect.forwarded {
       rest: [
         ["hear", "WS-1", "K"],
         ["toolAnswered", "WS-1", "K", "C-1", { ok: true }],
+        ["chose", "WS-1", { message: "M-1"; call: "C-1"; choice: "dismissed" }],
         ["conversation", "WS-1", { limit: 5 }],
       ];
     }

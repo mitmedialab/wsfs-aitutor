@@ -11,6 +11,7 @@ import type { Asked } from '../models/Asked';
 import type { Asking } from '../models/Asking';
 import type { CallAvailable } from '../models/CallAvailable';
 import type { CallToken } from '../models/CallToken';
+import type { Choosing } from '../models/Choosing';
 import type { Clearing } from '../models/Clearing';
 import type { CollaborationToken } from '../models/CollaborationToken';
 import type { ConnectContext } from '../models/ConnectContext';
@@ -2069,6 +2070,11 @@ export class DefaultService {
      *
      * Paged by `before` rather than by an offset, because rows arrive while
      * somebody is reading and an offset would show one twice or skip one.
+     *
+     * Each accepted version names who saved it, as the host shows a person:
+     * the watcher's `people`, which says the same of a watched file's versions.
+     * Nobody is named to a caller the host says is not told who people are
+     * here (`People.tells`).
      * @returns History Successful Response
      * @throws ApiError
      */
@@ -2548,6 +2554,37 @@ export class DefaultService {
             query: {
                 'token': token,
                 'call': call,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Chose
+     * The person applied, or dismissed, a change the tutor offered them.
+     *
+     * Kept so the card reads back as it was left (`Turn.choices`). 404 for a
+     * question that is not theirs in this workspace: a transcript is its
+     * asker's own. Saying it again is answered the same way, so a client may
+     * resend it.
+     * @returns void
+     * @throws ApiError
+     */
+    public static choseWsfsWorkspacesWorkspaceIdChatChoicesPost({
+        workspaceId,
+        requestBody,
+    }: {
+        workspaceId: string,
+        requestBody: Choosing,
+    }): CancelablePromise<void> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/wsfs/workspaces/{workspace_id}/chat/choices',
+            path: {
+                'workspace_id': workspaceId,
             },
             body: requestBody,
             mediaType: 'application/json',

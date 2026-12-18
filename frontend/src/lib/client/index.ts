@@ -21,6 +21,7 @@ export type { BoardShown } from './models/BoardShown';
 export type { CallAvailable } from './models/CallAvailable';
 export type { CallToken } from './models/CallToken';
 export type { Change } from './models/Change';
+export type { Choosing } from './models/Choosing';
 export type { Clearing } from './models/Clearing';
 export type { CollaborationToken } from './models/CollaborationToken';
 export type { ConnectContext } from './models/ConnectContext';

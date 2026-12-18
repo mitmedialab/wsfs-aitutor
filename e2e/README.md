@@ -261,8 +261,9 @@ character; that adding, deleting and moving cards reach the other tab, and
 both moving one card at once move it once; that the deck's text, in Monaco,
 edits the cards; that studying (an attempt, the answer beside it, Got it /
 Not yet) moves cards between boxes in the file; that both tabs and the
-server hold one deck; and that the file's history lists its versions and
-restoring one brings its cards back in both tabs.
+server hold one deck; and that the file's history lists its versions, each
+saved one with who saved it, and restoring one brings its cards back in both
+tabs.
 
 ```bash
 node e2e/browser/cards.mjs
@@ -411,6 +412,7 @@ expected, and the test student answers. Asked "can you fix it?", a card
 offers the change, and nothing changes until it is clicked. (Both may be
 answered from the traceback alone, which shows the failing line.) Apply
 changes the file on the server, and one Ctrl-Z in the editor puts it back.
+After a reload every card is drawn as it was left, the applied one applied.
 Last, asked what a third file defines -- one nothing opens, imports or
 attaches -- the answer names its function, and the answers show the
 `read_file` or `search_files` call it came from. With "let the tutor change

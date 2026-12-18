@@ -9,6 +9,10 @@
   When the student lets the tutor change their files without asking
   (`consent.svelte.ts`), the change was made as the tutor asked: the card
   says so, with no buttons.
+
+  What the student pressed is told to `chose`, which keeps it with the
+  transcript (`Conversation.chose`). Read back after a reload (`part.choice`),
+  the card is as they left it: applied or dismissed, with no buttons.
 -->
 <script lang="ts" module>
   /** Up to this many characters of a value are shown in a line. */
@@ -63,7 +67,7 @@
 </script>
 
 <script lang="ts">
-  import type { Part } from "./conversation.svelte";
+  import type { Choice, Part } from "./conversation.svelte";
   import { change, type Changed } from "./tools";
   import type Self from "./ProposedAction.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
@@ -74,8 +78,10 @@
     part: Extract<Part, { type: "tool" }>;
     /** What makes the change. The open document's or board's ({@link change}) when not given. */
     make?: (name: string, input: Record<string, any>, path: string) => Promise<Changed>;
+    /** Told when the student applies it (and it worked) or dismisses it. */
+    chose?: (choice: Choice) => void;
   };
-  let { part, make = change }: Props = $props();
+  let { part, make = change, chose }: Props = $props();
 
   const data = $derived((part.result?.data ?? {}) as { path?: string; status?: string });
   const path = $derived(String(data.path ?? ""));
@@ -87,19 +93,28 @@
   type Stage = "waiting" | "refused" | "offered" | "applying" | "applied" | "dismissed" | "failed";
   let choice = $state<"applying" | "applied" | "dismissed" | "failed">();
   let failure = $state("");
+  /** Pressed in this page, or else on an earlier visit, as the transcript says. */
   const stage: Stage = $derived(
     choice ??
+      part.choice ??
       (part.result === undefined ? "waiting" : !part.result.ok ? "refused" : madeAtOnce ? "applied" : "offered"),
   );
 
   const apply = async () => {
     choice = "applying";
     const result = await make(part.name, part.input ?? {}, path);
-    if (result.ok) choice = "applied";
-    else {
+    if (result.ok) {
+      choice = "applied";
+      chose?.("applied");
+    } else {
       choice = "failed";
       failure = result.text;
     }
+  };
+
+  const dismiss = () => {
+    choice = "dismissed";
+    chose?.("dismissed");
   };
 
   const status = $derived(
@@ -160,7 +175,7 @@
         type="button"
         class="hover:bg-muted rounded border px-2 py-0.5 text-xs disabled:opacity-50"
         disabled={stage === "applying"}
-        onclick={() => (choice = "dismissed")}
+        onclick={dismiss}
         data-region="proposal-dismiss"
       >
         Dismiss
@@ -189,7 +204,7 @@
 )}
   {@const recorder = h.recording()}
   <div bind:this={pocket.card}>
-    <ProposedAction part={h.ADD} make={recorder.make} />
+    <ProposedAction part={h.ADD} make={recorder.make} chose={recorder.chose} />
   </div>
   {test(async ({ expect }) => {
     expect(recorder.calls).toEqual([]);
@@ -199,6 +214,7 @@
     expect(recorder.calls).toEqual([["add_to_board", "lesson.board"]]);
     expect(h.stateOf(pocket.card)).toBe("applied");
     expect(h.statusOf(pocket.card)).toBe("Applied.");
+    expect(recorder.chosen).toEqual(["applied"]);
   })}
 {/snippet}
 
@@ -210,7 +226,7 @@
 )}
   {@const recorder = h.recording()}
   <div bind:this={pocket.card}>
-    <ProposedAction part={h.EDIT} make={recorder.make} />
+    <ProposedAction part={h.EDIT} make={recorder.make} chose={recorder.chose} />
   </div>
   {test(async ({ expect }) => {
     expect(h.linesOf(pocket.card)).toEqual(["set cards[2].back to “Paris”", "remove cards.4"]);
@@ -218,6 +234,7 @@
     await h.settled();
     expect(recorder.calls).toEqual([]);
     expect(h.stateOf(pocket.card)).toBe("dismissed");
+    expect(recorder.chosen).toEqual(["dismissed"]);
   })}
 {/snippet}
 
@@ -229,13 +246,14 @@
 )}
   {@const recorder = h.recording({ ok: false, text: "deck.cards is not open here." })}
   <div bind:this={pocket.card}>
-    <ProposedAction part={h.EDIT} make={recorder.make} />
+    <ProposedAction part={h.EDIT} make={recorder.make} chose={recorder.chose} />
   </div>
   {test(async ({ expect }) => {
     h.press(pocket.card, "proposal-apply");
     await h.settled();
     expect(h.stateOf(pocket.card)).toBe("failed");
     expect(h.statusOf(pocket.card)).toBe("Not applied: deck.cards is not open here.");
+    expect(recorder.chosen).toEqual([]);
   })}
 {/snippet}
 
@@ -253,5 +271,41 @@
     expect(h.stateOf(pocket.card)).toBe("applied");
     expect(pocket.card.querySelector('[data-region="proposal-apply"]')).toBe(null);
     expect(h.statusOf(pocket.card)).toBe("Made without asking, as you allow.");
+  })}
+{/snippet}
+
+<!-- Read back after a reload, a card is as the student left it, with no buttons. -->
+{#snippet appliedBeforeStaysApplied(
+  ProposedAction: typeof Self,
+  pocket: { card: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const recorder = h.recording()}
+  <div bind:this={pocket.card}>
+    <ProposedAction part={h.APPLIED} make={recorder.make} chose={recorder.chose} />
+  </div>
+  {test(async ({ expect }) => {
+    expect(h.stateOf(pocket.card)).toBe("applied");
+    expect(h.offers(pocket.card)).toBe(false);
+    expect(h.statusOf(pocket.card)).toBe("Applied.");
+    expect([recorder.calls, recorder.chosen]).toEqual([[], []]);
+  })}
+{/snippet}
+
+{#snippet dismissedBeforeStaysDismissed(
+  ProposedAction: typeof Self,
+  pocket: { card: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const recorder = h.recording()}
+  <div bind:this={pocket.card}>
+    <ProposedAction part={h.DISMISSED} make={recorder.make} chose={recorder.chose} />
+  </div>
+  {test(async ({ expect }) => {
+    expect(h.stateOf(pocket.card)).toBe("dismissed");
+    expect(h.offers(pocket.card)).toBe(false);
+    expect(h.statusOf(pocket.card)).toBe("Dismissed.");
   })}
 {/snippet}

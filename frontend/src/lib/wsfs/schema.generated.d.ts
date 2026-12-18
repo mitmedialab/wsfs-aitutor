@@ -195,6 +195,11 @@ export interface paths {
          *
          *     Paged by `before` rather than by an offset, because rows arrive while
          *     somebody is reading and an offset would show one twice or skip one.
+         *
+         *     Each accepted version names who saved it, as the host shows a person:
+         *     the watcher's `people`, which says the same of a watched file's versions.
+         *     Nobody is named to a caller the host says is not told who people are
+         *     here (`People.tells`).
          */
         get: operations["history_wsfs_workspaces__workspace_id__entries__entry_id__history_get"];
         put?: never;
@@ -554,6 +559,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/wsfs/workspaces/{workspace_id}/chat/choices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Chose
+         * @description The person applied, or dismissed, a change the tutor offered them.
+         *
+         *     Kept so the card reads back as it was left (`Turn.choices`). 404 for a
+         *     question that is not theirs in this workspace: a transcript is its
+         *     asker's own. Saying it again is answered the same way, so a client may
+         *     resend it.
+         */
+        post: operations["chose_wsfs_workspaces__workspace_id__chat_choices_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/wsfs/workspaces/{workspace_id}/chat/stream": {
         parameters: {
             query?: never;
@@ -740,6 +770,25 @@ export interface components {
          * @enum {string}
          */
         Change: "created" | "written" | "unchanged" | "deleted";
+        /**
+         * Choosing
+         * @description The person pressed Apply (and it worked) or Dismiss on a card the
+         *     tutor offered. See `ChatChoice`.
+         */
+        Choosing: {
+            /**
+             * Message
+             * Format: uuid
+             */
+            message: string;
+            /** Call */
+            call: string;
+            /**
+             * Choice
+             * @enum {string}
+             */
+            choice: "applied" | "dismissed";
+        };
         /**
          * Clearing
          * @description Drafts whose work has since reached everybody else.
@@ -1552,6 +1601,10 @@ export interface components {
             parts?: {
                 [key: string]: unknown;
             }[] | null;
+            /** Choices */
+            choices?: {
+                [key: string]: "applied" | "dismissed";
+            };
         };
         /**
          * Type
@@ -1588,6 +1641,8 @@ export interface components {
             size?: number | null;
             /** Why */
             why?: string | null;
+            /** Saved By */
+            saved_by?: string | null;
         };
         /**
          * Versions
@@ -2415,6 +2470,39 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    chose_wsfs_workspaces__workspace_id__chat_choices_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Choosing"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

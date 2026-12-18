@@ -17,6 +17,9 @@ import type { Attaching, Id, Turn as Told, Workspace } from "../wsfs/";
 import type { BoardShown, DocumentShown } from "../wsfs/contract";
 import { carryOut, type ToolAnswer } from "./tools";
 
+/** What the person did with a change the tutor offered as a card: Apply (and it worked), or Dismiss. */
+export type Choice = "applied" | "dismissed";
+
 /**
  * One piece of an answer that used tools, in the order it happened: words,
  * or a tool the tutor used (a graph it showed, a figure it drew, a change to
@@ -30,6 +33,12 @@ export type Part =
       name: string;
       input: Record<string, any>;
       result?: ToolAnswer;
+      /**
+       * For a change offered as a card, what the person did with it, as the
+       * server keeps it (`Turn.choices`): a reload draws the card as it was
+       * left. Absent while they have done neither.
+       */
+      choice?: Choice;
     };
 /**
  * One bubble in the panel: a question, or its answer. A question and its
@@ -58,9 +67,25 @@ export type Attachment = { entry: Id; path: string; executions: string[]; seen?:
 
 const PAGE = 10;
 
+/** The end of an answer's turn id: `<message>:answered`. */
+const ANSWERED = ":answered";
+
 /** How many goes a transcript read gets before the panel says it failed. */
 const TRIES = 3;
 const BACKOFF_MS = 400;
+
+/** Each tool part with what the person did with it, where `choices` (by call id) says. */
+const chosen = (parts: Part[], choices: Partial<Record<string, Choice>>): Part[] =>
+  parts.map((part) => {
+    const choice = part.type === "tool" ? choices[part.id] : undefined;
+    return part.type === "tool" && choice ? { ...part, choice } : part;
+  });
+
+/** What was done with each tool part of `parts` that has a choice, by call id. */
+const choicesIn = (parts: Part[] | undefined): Partial<Record<string, Choice>> =>
+  Object.fromEntries(
+    (parts ?? []).flatMap((part) => (part.type === "tool" && part.choice ? [[part.id, part.choice]] : [])),
+  );
 
 /**
  * A turn's two halves, as the panel draws them.
@@ -76,12 +101,12 @@ const turnsOf = (exchange: Told, paths: (entry: string) => string): Turn[] => {
   ];
   if (exchange.answer || exchange.failure)
     turns.push({
-      id: `${exchange.message}:answered`,
+      id: `${exchange.message}${ANSWERED}`,
       from: "assistant",
       text: exchange.answer ?? "",
       attachedPaths: [],
       ...(exchange.failure ? { failure: exchange.failure } : {}),
-      ...(exchange.parts ? { parts: exchange.parts as Part[] } : {}),
+      ...(exchange.parts ? { parts: chosen(exchange.parts as Part[], exchange.choices ?? {}) } : {}),
     });
   return turns;
 };
@@ -301,6 +326,29 @@ export class Conversation {
     }
   }
 
+  /**
+   * The person applied (and it worked), or dismissed, a change the tutor
+   * offered as a card in the answer `turn`, the tool call `call`.
+   *
+   * KEPT TWICE. Here, on the part, so the card is drawn as it was left if it
+   * is drawn again; and on the server, against the question, so a reload
+   * reads it back with the transcript (`Turn.choices`). A card may be
+   * pressed while its answer is still arriving, and the server keeps it all
+   * the same.
+   *
+   * Never rejects. A choice the server could not keep leaves the card as it
+   * is on this page, and offers the change again after a reload.
+   */
+  async chose(turn: string, call: string, choice: Choice) {
+    this.turns = this.turns.map((one) =>
+      one.id === turn && one.parts ? { ...one, parts: chosen(one.parts, { [call]: choice }) } : one,
+    );
+    const workspace = this.#workspace;
+    const message = turn.endsWith(ANSWERED) ? turn.slice(0, -ANSWERED.length) : undefined;
+    if (workspace === undefined || message === undefined) return;
+    await workspace.tutor.chose({ message, call, choice }).catch(() => undefined);
+  }
+
   /** The workspace this conversation is in, once attached. */
   get workspace(): Workspace | undefined {
     return this.#workspace;
@@ -317,7 +365,7 @@ export class Conversation {
   }
 
   async #hear(workspace: Workspace, token: string, message: string) {
-    const id = `${message}:answered`;
+    const id = `${message}${ANSWERED}`;
     let text = "";
     /** Undefined until the first tool: a plain answer stays a plain turn. */
     let parts: Part[] | undefined;
@@ -382,13 +430,15 @@ export class Conversation {
     parts?: Part[],
   ) {
     const at = this.turns.findIndex((turn) => turn.id === id);
+    /** A card pressed while the answer is still arriving stays pressed as the rest of it comes. */
+    const choices = at === -1 ? {} : choicesIn(this.turns[at].parts);
     const turn: Turn = {
       id,
       from: "assistant",
       text,
       attachedPaths: [],
       ...(failure ? { failure } : {}),
-      ...(parts ? { parts } : {}),
+      ...(parts ? { parts: chosen(parts, choices) } : {}),
     };
     this.turns =
       at === -1

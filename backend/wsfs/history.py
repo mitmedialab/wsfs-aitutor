@@ -30,7 +30,8 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from .contract import Kind, Occurrence, Refusal, Standing, Version
 from .minted import minted_at
-from .models import CONTENT, REFUSED_CONTENT, Entry, RefusedText, TextContent
+from .models import CONTENT, REFUSED_CONTENT, ContentRow, Entry, RefusedText, TextContent
+from .watch import People
 
 
 def _occurred(transaction: UUID, offset: int | None, accepted: datetime | None):
@@ -54,14 +55,19 @@ async def _applied(
     entry_id: UUID,
     before: datetime | None,
     limit: int,
+    people: People | None,
 ) -> list[Version]:
     """The logs are keyed by entry, not by workspace.
 
     Scoping them is `of_entry`'s job, done once against the entry itself --
     which is where the workspace is recorded -- rather than repeated as a
     column these tables do not have.
+
+    Each names who saved it: every row records its writer (`user_id`), and
+    the host says how to show them -- the same way a watched file's history
+    does (`watch.Saved`). Without `people`, nobody is named.
     """
-    versions: list[Version] = []
+    found: list[tuple[type[ContentRow], ContentRow]] = []
     for log in CONTENT:
         where = [col(log.entry_id) == entry_id]
         if before is not None:
@@ -71,17 +77,19 @@ async def _applied(
                 select(log).where(*where).order_by(desc(col(log.timestamp))).limit(limit)
             )
         ).all()
-        versions.extend(
-            Version(
-                transaction=row.id,
-                at=_occurred(row.id, row.utc_offset, row.timestamp),
-                standing=Standing.APPLIED,
-                kind=Kind.TEXT if log is TextContent else Kind.BINARY,
-                size=_sized(row),
-            )
-            for row in rows
+        found.extend((log, row) for row in rows)
+    shown = {} if people is None else await people.shown(session, {row.user_id for _, row in found})
+    return [
+        Version(
+            transaction=row.id,
+            at=_occurred(row.id, row.utc_offset, row.timestamp),
+            standing=Standing.APPLIED,
+            kind=Kind.TEXT if log is TextContent else Kind.BINARY,
+            size=_sized(row),
+            saved_by=shown.get(row.user_id),
         )
-    return versions
+        for log, row in found
+    ]
 
 
 async def _mine(
@@ -140,8 +148,10 @@ async def of_entry(
     user_id: UUID,
     before: datetime | None,
     limit: int,
+    people: People | None = None,
 ) -> tuple[list[Version], bool]:
-    """This entry's versions, newest first, and whether there are more.
+    """This entry's versions, newest first, and whether there are more, each
+    accepted one naming who saved it as `people` shows them.
 
     ONE MORE THAN ASKED FOR is how `more` is answered: counting the whole
     history to say "yes there are others" would read every row to report one
@@ -160,7 +170,7 @@ async def of_entry(
 
     fetch_count = limit + 1
     versions = [
-        *await _applied(session, entry_id, before, fetch_count),
+        *await _applied(session, entry_id, before, fetch_count, people),
         *await _mine(session, workspace_id, entry_id, user_id, before, fetch_count),
     ]
     versions.sort(key=_ordering, reverse=True)

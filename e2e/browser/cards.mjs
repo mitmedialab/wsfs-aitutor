@@ -15,14 +15,14 @@
  *   6. studying: an attempt, the answer beside it, and Got it / Not yet move
  *      the card between boxes -- in the file
  *   7. both tabs and the server hold one deck
- *   8. the file's history lists its versions, and restoring an earlier one
- *      brings its cards back in both tabs
+ *   8. the file's history lists its versions, each saved one with who saved
+ *      it, and restoring an earlier one brings its cards back in both tabs
  *
  *   node e2e/browser/cards.mjs      # from the repo root, with the stack up
  */
 import { check, finish, session, until } from "./collab.mjs";
 
-const { browser, pages, errors, create, stored, open, stamp } = await session("cards");
+const { browser, email, pages, errors, create, stored, open, stamp } = await session("cards");
 const [a, b] = pages;
 const NAME = `cells-${stamp}.cards`;
 
@@ -229,6 +229,8 @@ try {
   await a.locator('[data-region="history-offer"]:visible').click();
   const versions = a.locator('[data-region="version"]');
   check(await until(a, async () => (await versions.count()) >= 3, 15_000), "it lists the file's versions", `${await versions.count()}`);
+  const savers = await a.locator('[data-region="version"] [data-region="saved-by"]').allInnerTexts();
+  check(savers.length > 0 && savers.every((one) => one === `by ${email}`), "each saved one says who saved it", `${savers.length}, ${JSON.stringify([...new Set(savers)])}`);
   // The newest version holding exactly one card: before the second was added.
   let restoring;
   const count = await versions.count();

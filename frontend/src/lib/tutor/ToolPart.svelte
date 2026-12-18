@@ -20,19 +20,24 @@
   import { onDestroy, onMount } from "svelte";
   import { boards, loadDesmos } from "../editors/whiteboard";
   import type { Workspace } from "../wsfs/";
-  import type { Part } from "./conversation.svelte";
+  import type { Choice, Part } from "./conversation.svelte";
   import { code } from "./code.svelte";
   import ProposedAction from "./ProposedAction.svelte";
   import ProposedChange from "./ProposedChange.svelte";
   import { CHANGE_TOOLS } from "./tools";
+  import type Self from "./ToolPart.svelte";
+  import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type * as harness from "./ToolPart.harness";
 
   type Props = {
     /** The tool call, and its result once the tutor has it. */
     part: Extract<Part, { type: "tool" }>;
     /** Where a `run_python` call's figures are stored. Without it they are not shown. */
     workspace?: Workspace;
+    /** Told what the person did with a change offered as a card, to keep it with the transcript. */
+    chose?: (choice: Choice) => void;
   };
-  let { part, workspace }: Props = $props();
+  let { part, workspace, chose }: Props = $props();
 
   const PALETTE = ["#c74440", "#2d70b3", "#388c46", "#6042a6", "#fa7e19", "#000000"];
 
@@ -266,9 +271,9 @@
     </details>
   </div>
 {:else if part.name === "propose_edit" || part.name === "create_file"}
-  <ProposedChange {part} />
+  <ProposedChange {part} {chose} />
 {:else if CHANGE_TOOLS.has(part.name)}
-  <ProposedAction {part} />
+  <ProposedAction {part} {chose} />
 {:else if part.name === "show_lines"}
   <p class="text-muted-foreground my-1 flex items-center gap-1.5 text-xs" data-region="tool-lines">
     <span aria-hidden="true">☞</span>
@@ -305,3 +310,75 @@
     {/if}
   </p>
 {/if}
+
+<!--
+  TESTS. In a conversation, a change the tutor offered is drawn as the person
+  left it: read back after a reload applied or dismissed, and what they press
+  is kept against the question it answered -- while the answer is still
+  arriving, too. Each turn's tools are drawn as the panel draws them
+  (`Assistant.svelte`, which cannot be loaded here: its markdown brings
+  stylesheets).
+-->
+{#snippet aCardIsReadBackAsItWasLeft(
+  ToolPart: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const talk = h.talking()}
+  <div bind:this={pocket.panel}>
+    {#each talk.conversation.turns as turn (turn.id)}
+      {#each turn.parts ?? [] as part, i (part.type === "tool" ? part.id : `text-${i}`)}
+        {#if part.type === "tool"}
+          <ToolPart {part} chose={(choice) => talk.conversation.chose(turn.id, part.id, choice)} />
+        {/if}
+      {/each}
+    {/each}
+  </div>
+  {test(async ({ expect }) => {
+    talk.attach();
+    await h.sleep(50);
+    expect(h.cards(pocket.panel)).toEqual(["applied", "offered"]);
+    h.press(pocket.panel, 1, "proposal-dismiss");
+    await h.sleep(10);
+    expect(h.cards(pocket.panel)).toEqual(["applied", "dismissed"]);
+    expect(talk.kept).toEqual([{ message: "M-1", call: "c2", choice: "dismissed" }]);
+  })}
+{/snippet}
+
+{#snippet aCardAppliedWhileItsAnswerArrivesStaysApplied(
+  ToolPart: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const answer = h.answering()}
+  {@const talk = h.talking(answer.heard)}
+  <div bind:this={pocket.panel}>
+    {#each talk.conversation.turns as turn (turn.id)}
+      {#each turn.parts ?? [] as part, i (part.type === "tool" ? part.id : `text-${i}`)}
+        {#if part.type === "tool"}
+          <ToolPart {part} chose={(choice) => talk.conversation.chose(turn.id, part.id, choice)} />
+        {/if}
+      {/each}
+    {/each}
+  </div>
+  {test(async ({ expect }) => {
+    h.hands();
+    talk.attach();
+    await h.sleep(50);
+    const asking = talk.conversation.ask("fix it", []);
+    await h.sleep(50);
+    expect(h.cards(pocket.panel)).toEqual(["applied", "offered", "offered"]);
+    h.press(pocket.panel, 2, "proposal-apply");
+    await h.sleep(10);
+    answer.more();
+    await asking;
+    await h.sleep(10);
+    expect(h.cards(pocket.panel)).toEqual(["applied", "offered", "applied"]);
+    expect(talk.conversation.turns.at(-1)?.parts?.find((part) => part.type === "tool")).toMatchObject({
+      choice: "applied",
+    });
+    expect(talk.kept).toEqual([{ message: "M-2", call: "c3", choice: "applied" }]);
+  })}
+{/snippet}
