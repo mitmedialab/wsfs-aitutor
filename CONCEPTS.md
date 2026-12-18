@@ -72,8 +72,7 @@ instructors, and platform admins. Staff:
 - write the course's and its activities' files;
 - may join any student's **work**.
 
-**Activity**, also **course event** (`CourseEvent`; the code says "course
-event", people say "activity"). One piece of work in a course: a lab, a
+**Activity** (`CourseActivity`). One piece of work in a course: a lab, a
 reading, a problem set.
 
 - It has a name and a **slug**. These are unique within the course by the
@@ -97,7 +96,7 @@ in place of its encoded id.
   are never kept out.
 - `timestamp`, which every table has, is only when the row was made.
 
-**Block** (`CourseEventRoleAccessBlock`, `CourseEventUserAccessBlock`).
+**Block** (`ActivityRoleAccessBlock`, `ActivityUserAccessBlock`).
 Keeps one role, or one user, out of one activity, whatever its release.
 
 **Starter files** (`StarterFile`). Files that every workspace in an activity
@@ -297,8 +296,8 @@ A kit says what its tools do, and never how to teach.
 **Instructions** (`TUTOR.md`). How the tutor teaches, written by staff as a
 file: `/course/TUTOR.md` for the course, then `/activity/TUTOR.md` for an
 activity, which holds where they differ. A course with none gets the default
-(hint first); an activity with none falls back to its description. They are
-read as the asker could read them: students can open both, and a guest
+(hint first); an activity with none adds nothing. They are read as the asker
+could read them: students can open both, and a guest
 cannot, so a guest's tutor teaches by the default.
 
 **Tutor settings** (`TutorConfig`, `routes/tutor_settings.py`). The switches

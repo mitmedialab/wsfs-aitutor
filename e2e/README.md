@@ -505,7 +505,7 @@ NETWORK=wsfs-aitutor_default node e2e/browser/lti.mjs   # the stack's network: d
 agents driving it can ask the tutor about any of the files while the others
 work.
 
-`browser/admin-clone.mjs` drives the admin page's CloneCourseEvent panel as
+`browser/admin-clone.mjs` drives the admin page's CloneActivity panel as
 the seeded admin. It copies the Python activity, checks that the same name is
 refused the second time, copies the C++ one into a course chosen explicitly,
 and opens the Python copy as a new student, whose starter file must be the

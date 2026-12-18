@@ -20,9 +20,9 @@ course ─────────────── course files          (staf
 
 | `kind` | belongs to (its scope) | one per | made |
 | --- | --- | --- | --- |
-| `work` | `course_event_id`, `user_id` | in practice: `/workspace/default` makes one, one open at a time, and every route finds it by `filesystems.work_of`; `/workspace/create` can make another | on the person's first open |
+| `work` | `activity_id`, `user_id` | in practice: `/workspace/default` makes one, one open at a time, and every route finds it by `filesystems.work_of`; `/workspace/create` can make another | on the person's first open |
 | `course` | `course_id` | course | when somebody first opens it |
-| `activity` | `course_event_id` | activity | when somebody first opens it |
+| `activity` | `activity_id` | activity | when somebody first opens it |
 | `tutor` | `for_workspace_id` (the work), `user_id` (the learner: see below) | work and person | on the tutor's first write, or when opened |
 | `memory` | `course_id`, `user_id` | course and person | on the tutor's first write, or when opened |
 
@@ -129,11 +129,10 @@ refuses them: other workspaces, course and activity files, course lists,
 the admin pages, making or sharing a workspace. A test calls every route as
 a guest to keep it so (`backend/routes/__tests__/guest_links.py`). Opening
 the workspace, somebody who came by a guest link is not told the owner's
-email or the activity's description (the tutor's instructions). A guest has
-the tutor panel where the activity has the tutor, with no folders beside
-the workspace, because they may open none. Their tutor is not taught by the
-course's or the activity's `TUTOR.md`, or by the description, for the same
-reason: it teaches by the default (`instructions` in
+email. A guest has the tutor panel where the activity has the tutor, with no
+folders beside the workspace, because they may open none. Their tutor is not
+taught by the course's or the activity's `TUTOR.md`, for the same reason: it
+teaches by the default (`instructions` in
 `backend/llms/tutor/briefing.py`).
 
 **Turning it off.** The owner's "Turn off" (`DELETE /workspace/guest-link`)

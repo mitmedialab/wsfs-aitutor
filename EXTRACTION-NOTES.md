@@ -356,7 +356,8 @@ the fix:
   one is opened, in one place: `require_may_open` in `routes/roles.py`.
   `routes/__tests__/opening.py`.
 - **An activity's description,** the tutor's instructions for it, is read only by
-  those who administer its course.
+  those who administer its course. (Since retired: an activity has no
+  description, and its instructions are `/activity/TUTOR.md`.)
 
 ### No caches of database rows
 
@@ -428,7 +429,7 @@ here too.
   comes from `/login/providers` (`development`, which is empty outside development),
   so the page and the seed can't disagree. `/dev/login` and `/dev/session` lowercase
   the email. `e2e/browser/login.mjs`.
-- **More than one course.** `/course-event/all` answers with the asker's courses,
+- **More than one course.** `/activity/all` answers with the asker's courses,
   each with their role in it, whether they administer it, and its activities (by
   slug where there is one); a course with no activities is listed too. The page at
   `/app/` with no activity lists them, with a link to the admin panels for a course
