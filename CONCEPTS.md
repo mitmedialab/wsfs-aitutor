@@ -1,9 +1,6 @@
 # Concepts
 
-Every term the code uses for a thing in the system: what it is, how it
-behaves, and how it relates to the others. A term in **bold** is defined in
-this file. Where a term has a home in the code, it is named in `code`. The
-other documents go deeper:
+Every term the code uses for a thing in the system: what it is, how it behaves, and how it relates to the others. A term in **bold** is defined in this file. Where a term has a home in the code, it is named in `code`. The other documents go deeper:
 
 - [FILESYSTEMS.md](FILESYSTEMS.md): workspaces and folders;
 - [TUTOR.md](TUTOR.md): the tutor;
@@ -12,10 +9,11 @@ other documents go deeper:
 - [AGENT-LOGIN.md](AGENT-LOGIN.md): AI agents signing in;
 - [ADDONS.md](ADDONS.md): add-ons.
 
-## Questions this answers first
+## FAQ
 
-**What does "workspace" mean?** A file system with history, one of five
-**kinds**, belonging to a **scope**. A student's work in an activity is one
+### What does "workspace" mean?
+
+A workspace is a [file system](./FILESYSTEMS.md) with history, one of five **kinds**, belonging to a **scope**. A student's work in an activity is one
 workspace, and so is a course's shared files.
 
 **Is a workspace only meaningful for a user?** No. Some kinds belong to a
@@ -23,6 +21,7 @@ person: a student's work, and the tutor's notes on them. Others belong to no
 person at all: a course's files and an activity's files.
 
 **Can a tutor have a workspace?** Yes, two kinds of them:
+
 - a `tutor` workspace for each person in each workspace they ask in: their
   own work, or a classmate's they joined;
 - a `memory` workspace for each person in each course.
@@ -32,6 +31,7 @@ The tutor writes in both, and in nothing else of its own accord.
 **Would the tutor's workspace have different mounts?** Mounts are not part of
 a workspace. They belong to a **view**: who is looking, at what, from where.
 The same `course` workspace appears:
+
 - as `/course` beside a student's work, when their tutor looks;
 - as the root of the page, when staff open the course's files.
 
@@ -41,6 +41,7 @@ and under what names, is decided each time somebody looks (`mounts_for`).
 ## People and courses
 
 **User.** Somebody who signs in, identified by email.
+
 - Signing in is through an outside provider: GitHub, Microsoft, or any
   OpenID Connect provider (`routes/auth.py`). Also by an **LTI launch**, or
   by an **agent login**.
@@ -54,6 +55,7 @@ staff every course. It is set in the database, not through the app.
 own **course workspace**.
 
 **Enrolment** (`CourseUser`). One user in one course, with a **role**:
+
 - `student`;
 - `assistant` or `instructor`: **course staff**.
 
@@ -63,6 +65,7 @@ from the next request.
 
 **Course staff** (`may_administer_course`). A course's assistants and
 instructors, and platform admins. Staff:
+
 - get the course's admin panels;
 - open activities before their **release**;
 - write the course's and its activities' files;
@@ -71,6 +74,7 @@ instructors, and platform admins. Staff:
 **Activity**, also **course event** (`CourseEvent`; the code says "course
 event", people say "activity"). One piece of work in a course: a lab, a
 reading, a problem set.
+
 - It has a name and a **slug**. These are unique within the course by the
   admin routes' choice, not by the database.
 - It has an optional **workspace config**: which editors and tools are on,
@@ -83,6 +87,7 @@ reading, a problem set.
 in place of its encoded id.
 
 **Release** (`released_at`, `time_zone`). When students may open an activity.
+
 - Staff set it as a date, a time and an IANA time zone.
 - It is stored as an instant, so it means the same moment wherever it is
   read.
@@ -95,6 +100,7 @@ Keeps one role, or one user, out of one activity, whatever its release.
 
 **Starter files** (`StarterFile`). Files that every workspace in an activity
 is given once, on its owner's next open.
+
 - Each placement is recorded, so a file added later still reaches existing
   workspaces.
 - A file the student deleted or renamed is not given again.
@@ -104,6 +110,7 @@ is given once, on its owner's next open.
 
 **Workspace.** A file system with full history (**wsfs**), of one **kind**,
 belonging to one **scope**. Every kind is the same underneath:
+
 - the same entries, versions and history;
 - the same editors and collaboration;
 - the same routes to read and write.
@@ -113,13 +120,13 @@ the one rule that decides it).
 
 **Kind** (`WorkspaceKind`) and **scope**:
 
-| kind | scope: one per | writes | reads |
-| --- | --- | --- | --- |
-| `work` | person × activity | its owner; whoever **joined** it | joined people, when it is **read-only** for others |
-| `course` | course | course staff | everyone enrolled |
-| `activity` | activity | course staff | everyone who may open the activity |
-| `tutor` | person × workspace they ask in | course staff; the tutor, for that person | that person |
-| `memory` | person × course | course staff; the tutor, for that person | that person |
+| kind       | scope: one per                 | writes                                   | reads                                              |
+| ---------- | ------------------------------ | ---------------------------------------- | -------------------------------------------------- |
+| `work`     | person × activity              | its owner; whoever **joined** it         | joined people, when it is **read-only** for others |
+| `course`   | course                         | course staff                             | everyone enrolled                                  |
+| `activity` | activity                       | course staff                             | everyone who may open the activity                 |
+| `tutor`    | person × workspace they ask in | course staff; the tutor, for that person | that person                                        |
+| `memory`   | person × course                | course staff; the tutor, for that person | that person                                        |
 
 The `tutor` and `memory` kinds are the **tutor's folders**.
 
@@ -134,6 +141,7 @@ paths are bare (`main.py`) for everyone.
 
 **Sharing and joining** (`WorkspaceSubscription`). The owner of a work
 workspace can give its link to others in the course.
+
 - Someone who opens the link **joins** it: they edit it alongside the owner.
 - Students may join one another's work only where the activity is
   peer-to-peer.
@@ -148,6 +156,7 @@ Somebody outside the course can come in only by a
 
 **Mount** (`llms/tutor/mounts.py`, `Mount`). A workspace shown as a folder
 beside another, under a fixed path. Beside a student's work:
+
 - `/course`;
 - `/activity`;
 - `/tutor`;
@@ -161,6 +170,7 @@ from who is asking and what they may read.
 **Learner** (`filesystems.learner`). The person whose learning the tutor's
 notes beside a piece of work are about, and so whose `/tutor`, `/memory` and
 `/activities` go with it:
+
 - the person asking, in their own work or in a classmate's they joined;
 - **the student, when course staff ask in a student's work.** Staff get the
   student's notes, read only, and the tutor is told it is answering staff.
@@ -181,6 +191,7 @@ both. The Files menu shows each folder with that same name.
 
 **Entry** (`Entry`). One file or folder's identity. Each of these is kept in
 its own append-only log, one row per change:
+
 - its name;
 - its parent;
 - whether it is deleted;
@@ -190,6 +201,7 @@ Nothing is overwritten: the current state is the newest row of each.
 
 **Version.** One row in one of those logs. A file's versions are its content
 rows (`TextContent`, `BlobContent`). Each says:
+
 - who wrote it (`user_id`);
 - when;
 - its size.
@@ -200,6 +212,7 @@ and its `read_file` can read any one of them.
 
 **Transaction.** One change to one property of one entry: create, rename,
 move, write or delete.
+
 - The client mints its id, which is also the version token the next change
   must present.
 - Applied, a transaction takes the next **position** in the workspace's one
@@ -224,6 +237,7 @@ editing the same file type into the room, and the server keeps the file in
 step with it. A room is not a second copy of the truth: the file in wsfs is.
 
 **Collaboration service.** What carries rooms:
+
 - `liveblocks` (hosted);
 - `y-sweet` (self-hosted);
 - `none`, where each tab writes the file itself.
@@ -234,6 +248,7 @@ It is one setting, `COLLABORATION_SERVICE`.
 
 **Editor** (`frontend/src/lib/editors/`). What opens a file, chosen by its
 extension:
+
 - code (Monaco);
 - notebook;
 - whiteboard (`.board`);
@@ -262,6 +277,7 @@ It answers in a **conversation**, using **tools**.
 
 **Conversation.** One person's questions and the tutor's answers in one
 workspace, kept on the server. Each question carries:
+
 - the question;
 - the **snapshot**;
 - the names of the files on screen, with what each editor shows of its file
@@ -286,15 +302,18 @@ A browser tool's result comes back to the server, and then to the model.
 
 **Preparer, finisher** (`tutor.py`). A server step around a browser tool.
 `run_file` uses both:
+
 - the **preparer** gathers every folder's files and sends them with the call;
 - the **finisher** keeps what the run wrote in the tutor's folders.
 
 **The tutor's folders.** `/tutor` and `/memory`, which are the `tutor` and
 `memory` workspaces.
+
 - The tutor writes there freely: notes, scripts, and its **progress files**.
 - The student reads them, and cannot write them.
 
 **Progress file.** Where the tutor keeps how a student is doing:
+
 - `/tutor/progress.md`, for this activity;
 - `/memory/progress.md`, across the course.
 
@@ -302,6 +321,7 @@ The tutor edits each in place, so the file's versions are the story of the
 student's progress, and `file_history` reads that story back.
 
 **Changes to the student's files.** The student's files are theirs to write.
+
 - When the tutor changes code, a document or the board, the change is a card
   with Apply and Dismiss. Nothing changes until the student presses Apply
   (`ProposedChange`, `ProposedAction`).
@@ -313,6 +333,7 @@ student's progress, and `file_history` reads that story back.
 
 **Code mode** (`run_file`). The tutor runs one of its own Python files with
 every folder it can read in place, at the same paths it knows them by:
+
 - the student's files at the root;
 - `/course`, `/activity`, `/tutor` and `/memory` beside them.
 
@@ -338,6 +359,7 @@ It is off unless the server allows it.
 somebody into one student's work without an account. It is for a
 researcher who wants a participant in a session, sharing the student's
 files, whiteboard and call, without their email.
+
 - **Allowing it.** Staff switch on `guest_links` in the activity's
   workspace config. It is off by default.
 - **Making it.** The owner makes the link in the Share panel. It is
@@ -356,6 +378,7 @@ files, whiteboard and call, without their email.
 
 **Guest** (`User.guest`). An account made for whoever opens a guest link with
 no session.
+
 - Its email is made up and receives no mail (`guest-…@guest.invalid`), so
   every write still has a real user behind it.
 - It is enrolled nowhere and cannot be enrolled.
@@ -367,6 +390,7 @@ no session.
 **Work needs the course.** Holding a subscription is not enough to be in
 someone's work. Owner and joiners alike must also be able to open the
 activity:
+
 - enrolled in its course;
 - not blocked;
 - for a student, after the release.
