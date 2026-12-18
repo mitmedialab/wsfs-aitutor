@@ -647,6 +647,8 @@ caught it; it fails without the fix often but not always.
 | What a person typed while their editor joined its room was dropped when the room had moved on meanwhile; it is merged in now (`carryIn` in `room-text.ts`) | not checked |
 | Ctrl+Z in a shared file undid by position, so after somebody typed above, it changed the wrong characters ("line three XYZ" became "line e XYZ"). It now takes back only the person's own edits, where they are now, never a tidy (`lib/editors/code/undo.ts`) | yes |
 | `molecule.mjs` read the stored file before the tidier had run, and failed one run in three | no, the extraction's own script |
+| Running Python wrote an empty `__init__.py` into the student's work: at the top, and in each folder from the run file's up. Their file tree showed it and the server kept it. `add_to_sys_path.py` wrote one into every folder it put on `sys.path`; no import needs one, and a folder with one hid a module of the same name, such as `statistics`. `e2e/browser/run-imports.mjs` | yes |
+| A reading drew every word under Check in red unless it was "Right!", so a short answer checked against what was expected ("Compare: 10", having written 10) read as marked wrong. Only a pick is red or green now (`tone` in `format.ts`) | not checked |
 
 ## Noticed and left alone
 
@@ -658,9 +660,6 @@ caught it; it fails without the fix often but not always.
   `usage.mjs` uses its own users, so it isn't affected. Since then a person has one
   work per activity, which the database holds them to, `/workspace/create` is gone,
   and `setup.py`'s shared workspace is one more user's.
-- **Running Python writes an empty `__init__.py`** into the workspace, and the file
-  tree shows it. The kernel's `add_to_sys_path` does this, and it is the same in the
-  source.
 - **One C++ run never finished.** It was the first after the dev server started, and it
   was still running after five minutes. Every later run, including ones started straight
   after opening the file, finished within ten seconds. It hasn't been reproduced.

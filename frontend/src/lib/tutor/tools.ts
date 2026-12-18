@@ -62,10 +62,10 @@ const tutorKernel = () =>
  *
  * NOT THE KEPT ONE REFILLED. The kernel's filesystem layer keeps a node for
  * every path it has seen, so files swapped underneath it between runs are
- * found where they no longer are -- a run's own `__init__.py`, written into
- * the top folder, fails the next run with "no such file". A fresh kernel
- * costs Pyodide's start, a few seconds, and makes "nothing a run does is
- * kept" true by construction.
+ * found where they no longer are, and the next run fails with "no such
+ * file": it did on a file the run before had written. A fresh kernel costs
+ * Pyodide's start, a few seconds, and makes "nothing a run does is kept"
+ * true by construction.
  */
 const runOnce = async <T>(files: Map<string, Contents>, work: (kernel: Kernel) => Promise<T>) => {
   const once = new Kernel(Kernel.Environment({ fs: Kernel.ReadWriteFileSystem(scratch(files)) }));

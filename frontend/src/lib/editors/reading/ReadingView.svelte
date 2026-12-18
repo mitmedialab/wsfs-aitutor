@@ -15,8 +15,11 @@
   import { JsonDocument } from "../../json/document";
   import { valueOf } from "../../json/parse";
   import { documents, pictureOf, readThenEdit, type DocumentHandle } from "../../documents/registry.svelte";
-  import { READING, chosen, describe, isExercise, letter, verdict, type Block, type Reading } from "./format";
+  import { READING, chosen, describe, isExercise, letter, tone, verdict, type Block, type Reading } from "./format";
   import { rendered } from "./render";
+  import type Self from "./ReadingView.svelte";
+  import type { Test } from "../../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type * as harness from "./ReadingView.harness";
 
   let { entry, path, text, readonly = false, wrote }: EditorProps = $props();
 
@@ -258,14 +261,16 @@
             onclick={() => check(block)}>Check</button
           >
           {#if block.checked}
-            {#if block.kind === "choice" || block.kind === "multi"}
-              {@const verdictText = verdict(block)}
-              <span class="verdict" class:ok={verdictText === "Right!"} data-region="verdict">{verdictText}</span>
-            {:else if block.expected}
-              <span class="verdict" data-region="verdict">Compare: <code>{block.expected}</code></span>
-            {:else}
-              <span class="verdict" data-region="verdict">Saved. Ask the tutor if you'd like feedback.</span>
-            {/if}
+            <!-- Colored by `tone`: only a pick is right or wrong. -->
+            <span class="verdict" data-region="verdict" data-tone={tone(block)}>
+              {#if block.kind === "choice" || block.kind === "multi"}
+                {verdict(block)}
+              {:else if block.expected}
+                Compare: <code>{block.expected}</code>
+              {:else}
+                Saved. Ask the tutor if you'd like feedback.
+              {/if}
+            </span>
           {/if}
         </div>
       </section>
@@ -442,10 +447,57 @@
   }
   .verdict {
     font-size: 13px;
-    color: #c0392b;
+    color: var(--muted-foreground);
   }
-  .verdict.ok {
+  .verdict[data-tone="right"] {
     color: #2f7d4f;
     font-weight: 600;
   }
+  .verdict[data-tone="wrong"] {
+    color: #c0392b;
+  }
 </style>
+
+<!--
+  TESTS. What Check says under each exercise, and how it reads.
+
+  WHAT WENT WRONG ONCE: every word under Check was drawn in the red of a
+  wrong pick unless it was "Right!", so a short answer checked against what
+  was expected -- "Compare: 10", having written 10 -- read as marked wrong.
+  Short and code answers aren't graded: what Check says to them is neither
+  right nor wrong. `saysHowEachReads` checks the tone each is given, under
+  Vitest; `onlyAWrongPickIsRed` checks the colors the stylesheet gives them,
+  which needs a real browser: under Vitest it is skipped, and
+  `npm run report` runs it in Chromium.
+-->
+{#snippet saysHowEachReads(ReadingView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
+  <div bind:this={pocket.root}>
+    <ReadingView entry="entry-1" path="lists.reading" text={h.textOf(h.CHECKED)} />
+  </div>
+  {test(async ({ expect, waitFor }) => {
+    await waitFor(() => expect(h.verdictOf(pocket.root, "k1")).not.toBe(null));
+    expect(h.said(pocket.root)).toEqual({
+      c1: { text: "Right!", tone: "right" },
+      m1: { text: "Not quite: see the note beside each red pick.", tone: "wrong" },
+      s1: { text: "Compare: 2", tone: "neither" },
+      k1: { text: "Compare: print(xs)", tone: "neither" },
+    });
+  })}
+{/snippet}
+
+{#snippet onlyAWrongPickIsRed(ReadingView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
+  <div bind:this={pocket.root}>
+    <ReadingView entry="entry-1" path="lists.reading" text={h.textOf(h.CHECKED)} />
+  </div>
+  {test(async ({ expect, waitFor, note, context }) => {
+    h.needsRealLayout(context, "it reads the colors the stylesheet gives");
+    await waitFor(() => expect(h.verdictOf(pocket.root, "k1")).not.toBe(null));
+    const color = (id: string) => getComputedStyle(h.verdictOf(pocket.root, id)!).color;
+    const wrong = color("m1");
+    note(`wrong ${wrong}, right ${color("c1")}, short ${color("s1")}, code ${color("k1")}`);
+    expect(wrong).toBe("rgb(192, 57, 43)");
+    expect(color("c1")).not.toBe(wrong);
+    expect(color("s1")).not.toBe(wrong);
+    expect(color("k1")).not.toBe(wrong);
+  })}
+{/snippet}
