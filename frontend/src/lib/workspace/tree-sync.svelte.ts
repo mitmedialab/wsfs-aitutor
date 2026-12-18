@@ -23,7 +23,7 @@ import { depth, pathInWorkspace, type Id, type Path } from "./tree-paths";
  * attributed to a settled transaction that this has to skip -- the event
  * confirming it announces nothing at all, and the one case that DOES arrive
  * later, a refusal restoring a value one of these asserted, is marked
- * `retracting` and applied whether or not the id is still here.
+ * `retraction` and applied whether or not the id is still here.
  *
  * This cannot catch the FIRST echo of a gesture, and nothing could:
  * submitting recomputes the workspace and announces the change before the
@@ -169,9 +169,9 @@ export const syncingTree = ({
 
       for (const change of changes) {
         const seen =
-          change.retracting === undefined && submissions.tracked(change);
-        if (seen || change.kind === "written") continue;
-        if (change.kind === "removed" || change.kind === "vanished")
+          change.retraction === undefined && submissions.tracked(change);
+        if (seen || change.kind === "write") continue;
+        if (change.kind === "removal" || change.kind === "disappearance")
           removedIds.add(change.entry);
         else keptIds.add(change.entry);
       }

@@ -81,7 +81,7 @@ export const openFilesOverride = ({
    * names text or bytes. This is that conclusion reached one step
    * earlier, by a caller already holding the bytes.
    */
-  replaced: async (path, bytes, mime) => {
+  replace: async (path, bytes, mime) => {
     const id = mapping.of(path);
     if (!id) return false;
     const room = openFiles.get(id)?.sharedText?.shared;

@@ -94,7 +94,7 @@ export const persisting: Persist = (entry, doc) => {
  */
 export const hostedIn = (workspace: Pick<Workspace, "room">): Host => ({
   settle: (entry) => workspace.room.settle(entry),
-  stored: (entry, version) => workspace.room.stored(entry, version),
+  stored: (entry, version) => workspace.room.reportStore(entry, version),
   handOver: (entry, update) => workspace.room.handOver(entry, update),
 });
 

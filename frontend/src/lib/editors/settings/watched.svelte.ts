@@ -10,7 +10,7 @@
  * text.
  *
  * TOLD, NEVER ASKED AGAIN. After that one fetch, the workspace's event stream
- * says the rest (`Workspace.watched`): where each file stands as the stream
+ * says the rest (`Workspace.followWatchedFiles`): where each file stands as the stream
  * opens, and again each time the server checks one. Nothing here keeps a
  * timer or asks twice for the same thing. Of two states of one file, the one
  * the server checked later stands, whichever arrived last: the list's answer
@@ -42,7 +42,7 @@ export type Told = {
 
 /** What an open workspace says, as `WatchedFiles` hears it. */
 export const toldBy = (workspace: Workspace): Told => ({
-  watched: (listener) => workspace.watched(listener),
+  watched: (listener) => workspace.followWatchedFiles(listener),
   version: (name) => {
     const entry = workspace.index().at(name);
     return entry === undefined || entry.type !== "file" ? undefined : (entry.content_version ?? null);

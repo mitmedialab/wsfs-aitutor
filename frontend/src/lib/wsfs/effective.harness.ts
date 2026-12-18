@@ -3,10 +3,10 @@ import { snapshot } from "./confirmed";
 import { live, of } from "./effective";
 import { create, entry, move, remove, rename, write } from "./fixtures.harness";
 
-const confirmed = () =>
+const confirmOneFile = () =>
   snapshot([entry("E-1", "one.py", { modified: { minted: null, offset: null, accepted: "confirmed" } } as never)]);
 
-const QUEUED = {
+const QUEUED_OPS = {
   rename: () => rename("E-1", "renamed.py", "TX-1"),
   move: () => move("E-1", "moved.py", "F-1", "TX-1"),
   delete: () => remove("E-1", "TX-1"),
@@ -17,10 +17,10 @@ const QUEUED = {
 };
 
 /** One queued op over `one.py`: what the view says of the entry it touches, and who it credits. */
-export const overlaidBy = (op: keyof typeof QUEUED) => {
-  const item = QUEUED[op]();
+export const overlayOne = (op: keyof typeof QUEUED_OPS) => {
+  const item = QUEUED_OPS[op]();
   const id = (item.request as { id: string }).id;
-  const effective = of(confirmed(), [item]);
+  const effective = of(confirmOneFile(), [item]);
   const metadata = effective.view.get(id)!;
   return {
     entry: {
@@ -31,13 +31,13 @@ export const overlaidBy = (op: keyof typeof QUEUED) => {
       content_version: metadata.content_version ?? null,
       accepted: metadata.modified?.accepted ?? null,
     },
-    overlaid: effective.overlaid.get(id),
+    authorship: effective.authorship.get(id),
   };
 };
 
-export const queuedSet = () => {
-  const effective = of(confirmed(), [rename("E-1", "a.py", "TX-1"), rename("NEVER", "b.py", "TX-2")]);
-  return { queued: [...effective.queued], inView: [...effective.view.keys()] };
+export const queueForAnUnseenEntry = () => {
+  const effective = of(confirmOneFile(), [rename("E-1", "a.py", "TX-1"), rename("NEVER", "b.py", "TX-2")]);
+  return { queuedTransactions: [...effective.queuedTransactions], inView: [...effective.view.keys()] };
 };
 
 export const liveNames = () =>

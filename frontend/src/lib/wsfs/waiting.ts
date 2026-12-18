@@ -125,11 +125,11 @@ export const arriving = (known: (entry: Id) => boolean): Arrivals => {
    * Everybody waiting for the server to have heard of an entry at all.
    *
    * WHY NOT `listeners`. The obvious place to wait is the change feed, and it
-   * is the wrong one: `recomputed` announces the difference between the view
+   * is the wrong one: `recompute` announces the difference between the view
    * that was showing and the one now showing, and a create being CONFIRMED
    * usually changes neither -- the entry has been in the view optimistically
    * since the moment it was minted. So the one event this needs to hear is
-   * precisely the one the feed is designed not to mention. Hung off `applied`
+   * precisely the one the feed is designed not to mention. Hung off `applyEvent`
    * instead (both in `workspace.ts`), which runs for every stream event
    * whether or not it moved anything a consumer can see.
    */

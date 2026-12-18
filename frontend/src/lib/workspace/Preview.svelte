@@ -8,7 +8,7 @@
   import DownloadIcon from "@lucide/svelte/icons/download";
   import FileXIcon from "@lucide/svelte/icons/file-x";
   import { Button } from "../components/ui/button";
-  import type { Held } from "../wsfs";
+  import type { Payload } from "../wsfs";
 
   let {
     path,
@@ -17,7 +17,7 @@
     /** The file's path: its name for downloads, and its extension as a last guess at the type. */
     path: string;
     /** What the workspace read for it. Text shows "Nothing to preview." */
-    payload: Held;
+    payload: Payload;
   } = $props();
 
   const binary = $derived(payload.kind === "binary" ? payload : undefined);

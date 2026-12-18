@@ -84,7 +84,7 @@ const opened = (): Promise<IDBDatabase> =>
       return failed(
         new Error(
           "IndexedDB is unavailable, so a queue cannot outlive the page. " +
-            "Connect with `bytes: inMemory()` and no `kept` to accept that, " +
+            "Connect with `bytes: inMemory()` and no `outboxStore` to accept that, " +
             "knowing unsent work dies with the tab.",
         ),
       );
@@ -198,9 +198,9 @@ export const requestPersistence = async (): Promise<boolean> => {
 export type Persistence = {
   /** Queued payloads, by digest. `Options.bytes`. */
   bytes: Store;
-  /** Where the queue is written down as it changes. `Options.kept`. */
+  /** Where the queue is written down as it changes. `Options.outboxStore`. */
   kept: Kept;
-  /** What the queue held when this workspace was last open here. `Options.restored`. */
+  /** What the queue held when this workspace was last open here. `Options.restoredOutbox`. */
   restored: Restored;
   /**
    * Whether the queue is actually reaching the disk, and what is wrong if not.

@@ -35,7 +35,7 @@ export const session = mint();
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { mintedInOrder, sessionIsV7 } from "./identity.harness";
+import type { mintBackToBack, sessionIsV7 } from "./identity.harness";
 
 declare namespace mint {
   /**
@@ -43,7 +43,7 @@ declare namespace mint {
    * the order they were minted, which is the property a queue read back in id
    * order leans on.
    */
-  export type Monotonic = Expect<Invoke<typeof mintedInOrder, [count: 1000]>, "=", true>;
+  export type Monotonic = Expect<Invoke<typeof mintBackToBack, [count: 1000]>, "=", true>;
 }
 
 declare namespace session {

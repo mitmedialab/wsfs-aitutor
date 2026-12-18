@@ -37,7 +37,7 @@ export const coalescesABacklog = async () => {
     fetch: async (entry) => void requests.push(entry.content_version ?? null),
     settling: SETTLING,
   });
-  // a reconnect replaying 25 saves: each event moves the entry on and asks for it, as `applied` does
+  // a reconnect replaying 25 saves: each event moves the entry on and asks for it, as `applyEvent` does
   for (let n = 1; n <= 25; n += 1) {
     entries.set("E-1", file("E-1", `V-${n}`));
     warm.wanted(entries.get("E-1"));

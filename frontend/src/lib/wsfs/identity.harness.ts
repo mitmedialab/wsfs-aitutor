@@ -2,7 +2,7 @@
 import { mint, session } from "./identity";
 import { mintedAt } from "./minted";
 
-export const mintedInOrder = (count: number) => {
+export const mintBackToBack = (count: number) => {
   const ids = Array.from({ length: count }, () => mint());
   return ids.every((id, at) => at === 0 || ids[at - 1]! < id);
 };

@@ -4,7 +4,7 @@
  * Imported by the component as a type only, so it never reaches a build.
  */
 import type { Workspace } from "../wsfs";
-import type { Told } from "../wsfs/history";
+import type { HistoryVersion } from "../wsfs/history";
 
 export { sleep } from "$lib/harness";
 
@@ -15,7 +15,7 @@ const at = (accepted: string | null) => ({ minted: null, offset: null, accepted 
  * the server refused, then the versions it took -- the newest by a partner,
  * the first by me.
  */
-export const VERSIONS: Told[] = [
+export const VERSIONS: HistoryVersion[] = [
   { transaction: "Q-1", at: at(null), standing: "queued", kind: "text", size: null, why: null },
   { transaction: "R-1", at: at("2026-12-18T10:03:00Z"), standing: "refused", kind: "text", size: 5, why: "stale" },
   {
@@ -39,9 +39,9 @@ export const VERSIONS: Told[] = [
 ];
 
 /** A workspace whose one file has `versions` as its history, all on one page. */
-export const workspace = (versions: Told[] = VERSIONS) =>
+export const workspace = (versions: HistoryVersion[] = VERSIONS) =>
   ({
-    history: async () => ({ versions, more: false, told: true }),
+    history: async () => ({ versions, more: false, hasServerAnswered: true }),
   }) as unknown as Workspace;
 
 /** Each version listed, as `[transaction, who saved it]`: null where it names nobody. */

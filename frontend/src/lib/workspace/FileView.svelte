@@ -229,7 +229,7 @@
        * fails; the change that puts it there is the moment it can succeed.
        */
       if (binary === undefined && !opened.sharedText?.shared) return read();
-      if (!mine.some(({ kind }) => kind === "written")) return;
+      if (!mine.some(({ kind }) => kind === "write")) return;
       // A shared file only re-reads once its room says it is no longer text.
       // Otherwise every keystroke anybody stores would pull the whole file
       // back over the document that already has it.

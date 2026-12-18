@@ -52,7 +52,7 @@ export const recordingRuns = ({
   model,
   reportAction,
 }: {
-  workspace: Pick<Workspace, "snapshot" | "executed">;
+  workspace: Pick<Workspace, "snapshot" | "recordExecution">;
   snapshot: (options?: SnapshotOptions) => Snapshot;
   /** The files open in the dock, by entry. */
   openFiles: ReadonlyMap<Id, OpenFile>;
@@ -91,7 +91,7 @@ export const recordingRuns = ({
       answer = await against.settled;
     }
     if (answer.rejected) return;
-    const execution = workspace.executed(
+    const execution = workspace.recordExecution(
       entry,
       against.transaction,
       outputs,

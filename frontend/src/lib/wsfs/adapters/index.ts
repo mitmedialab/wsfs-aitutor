@@ -42,7 +42,7 @@ export type FileOverride = {
    * Optional. Without it, binary writes go the ordinary way, and a shared
    * document left open over one is stale until something notices.
    */
-  replaced?: (
+  replace?: (
     path: string,
     value: Uint8Array,
     mime: string,

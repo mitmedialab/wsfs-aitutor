@@ -36,7 +36,7 @@ export type Stashed = {
    * not another tab, not the rescue write this was taken beside -- has
    * written since, so replaying it adds this person's typing and takes
    * nothing away. An entry that has moved on is a different question, and
-   * `recovered` below is where it is asked.
+   * `recover` below is where it is asked.
    */
   basis: Version;
   text: string;

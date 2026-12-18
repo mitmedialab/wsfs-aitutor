@@ -163,9 +163,9 @@
         workspace: opened.raw_workspace_id,
         transport: http(BACKEND, authorizedHeaders, reauthorize),
         bytes: persistence.database.bytes,
-        kept: persistence.database.kept,
-        restored: persistence.database.restored,
-        lost: (entries) => cannotBeSent(entries.length),
+        outboxStore: persistence.database.kept,
+        restoredOutbox: persistence.database.restored,
+        onLoss: (entries) => cannotBeSent(entries.length),
       });
       workspace = client;
       recoverWhatTheLastSessionLeft(client);
@@ -189,7 +189,7 @@
   /**
    * The notes the last visit left behind, acted on once the snapshot is in.
    *
-   * ON THE FIRST CHANGE, because every question `recovered` asks is about
+   * ON THE FIRST CHANGE, because every question `recover` asks is about
    * what the server currently holds, and until the first snapshot lands this
    * client believes the workspace is empty -- so a note would look like it
    * belonged to a file that no longer exists, and be thrown away for it.
@@ -205,10 +205,10 @@
       asked = true;
       stop();
       void client
-        .recovered()
-        .then(({ replayed, contested }) => {
-          if (replayed.length) couldBeSaved(replayed.length);
-          if (contested.length) couldNotBeSaved(contested.length);
+        .recover()
+        .then(({ replayedEntries, contestedNotes }) => {
+          if (replayedEntries.length) couldBeSaved(replayedEntries.length);
+          if (contestedNotes.length) couldNotBeSaved(contestedNotes.length);
         })
         .catch(() => undefined);
     });

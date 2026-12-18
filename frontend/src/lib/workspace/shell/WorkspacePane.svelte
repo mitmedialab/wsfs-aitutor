@@ -97,7 +97,7 @@
    * A pass that freed space is housekeeping, not news. `short` is the one
    * answer that changes what they should do next, and it is about the NEXT
    * keystroke rather than about work already lost -- nothing here is gone,
-   * which is why it does not go through the door `lost` uses.
+   * which is why it does not go through the door `onLoss` uses.
    */
   const shortOf = $derived(room?.phase === "short" ? room : undefined);
 

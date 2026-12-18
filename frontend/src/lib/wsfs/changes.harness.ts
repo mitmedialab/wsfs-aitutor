@@ -9,67 +9,67 @@ import { create, entry, folder, rename } from "./fixtures.harness";
 import type { Metadata } from "./contract";
 import type { Entry } from "./outbox";
 
-type Moment = { confirmed: Metadata[]; queued?: Entry[] };
+type Moment = { confirmedEntries: Metadata[]; queuedItems?: Entry[] };
 
 const ONE = entry("E-1", "one.py");
 
 const SCENARIOS: Record<string, [before: Moment, after: Moment]> = {
   "own rename confirmed": [
-    { confirmed: [ONE], queued: [rename("E-1", "renamed.py", "TX-1")] },
-    { confirmed: [{ ...ONE, name: "renamed.py", name_version: "TX-1" }] },
+    { confirmedEntries: [ONE], queuedItems: [rename("E-1", "renamed.py", "TX-1")] },
+    { confirmedEntries: [{ ...ONE, name: "renamed.py", name_version: "TX-1" }] },
   ],
   "own rename refused": [
-    { confirmed: [ONE], queued: [rename("E-1", "renamed.py", "TX-1")] },
-    { confirmed: [ONE] },
+    { confirmedEntries: [ONE], queuedItems: [rename("E-1", "renamed.py", "TX-1")] },
+    { confirmedEntries: [ONE] },
   ],
   "their rename": [
-    { confirmed: [ONE] },
-    { confirmed: [{ ...ONE, name: "theirs.py", name_version: "TX-THEIRS" }] },
+    { confirmedEntries: [ONE] },
+    { confirmedEntries: [{ ...ONE, name: "theirs.py", name_version: "TX-THEIRS" }] },
   ],
   "parent spelled differently": [
-    { confirmed: [{ ...ONE, parent: undefined } as Metadata] },
-    { confirmed: [{ ...ONE, parent: null }] },
+    { confirmedEntries: [{ ...ONE, parent: undefined } as Metadata] },
+    { confirmedEntries: [{ ...ONE, parent: null }] },
   ],
-  reparented: [
-    { confirmed: [ONE] },
-    { confirmed: [{ ...ONE, parent: "F-1", parent_version: "TX-2" }] },
+  reparent: [
+    { confirmedEntries: [ONE] },
+    { confirmedEntries: [{ ...ONE, parent: "F-1", parent_version: "TX-2" }] },
   ],
-  removed: [
-    { confirmed: [ONE] },
-    { confirmed: [{ ...ONE, deleted: true, deleted_version: "TX-2" }] },
+  removal: [
+    { confirmedEntries: [ONE] },
+    { confirmedEntries: [{ ...ONE, deleted: true, deleted_version: "TX-2" }] },
   ],
-  restored: [
-    { confirmed: [{ ...ONE, deleted: true, deleted_version: "TX-2" }] },
-    { confirmed: [{ ...ONE, deleted: false, deleted_version: "TX-3" }] },
+  restoration: [
+    { confirmedEntries: [{ ...ONE, deleted: true, deleted_version: "TX-2" }] },
+    { confirmedEntries: [{ ...ONE, deleted: false, deleted_version: "TX-3" }] },
   ],
-  written: [
-    { confirmed: [ONE] },
-    { confirmed: [{ ...ONE, content_version: "TX-2" }] },
+  write: [
+    { confirmedEntries: [ONE] },
+    { confirmedEntries: [{ ...ONE, content_version: "TX-2" }] },
   ],
   "folder renamed": [
-    { confirmed: [folder("E-1", "lib")] },
-    { confirmed: [folder("E-1", "src", { name_version: "TX-2" })] },
+    { confirmedEntries: [folder("E-1", "lib")] },
+    { confirmedEntries: [folder("E-1", "src", { name_version: "TX-2" })] },
   ],
-  appeared: [{ confirmed: [ONE] }, { confirmed: [ONE, entry("E-2", "two.py")] }],
+  appearance: [{ confirmedEntries: [ONE] }, { confirmedEntries: [ONE, entry("E-2", "two.py")] }],
   "one leaves as another takes its name": [
-    { confirmed: [ONE, entry("E-3", "three.py")] },
+    { confirmedEntries: [ONE, entry("E-3", "three.py")] },
     {
-      confirmed: [
+      confirmedEntries: [
         entry("E-2", "one.py"),
         entry("E-3", "three.py", { content_version: "TX-4" }),
       ],
     },
   ],
   "own create refused": [
-    { confirmed: [ONE], queued: [create("E-9", "nine.py", "TX-C")] },
-    { confirmed: [ONE] },
+    { confirmedEntries: [ONE], queuedItems: [create("E-9", "nine.py", "TX-C")] },
+    { confirmedEntries: [ONE] },
   ],
 };
 
 export const scenario = (name: string) => {
   const [before, after] = SCENARIOS[name]!;
   return between(
-    of(snapshot(before.confirmed), before.queued ?? []),
-    of(snapshot(after.confirmed), after.queued ?? []),
+    of(snapshot(before.confirmedEntries), before.queuedItems ?? []),
+    of(snapshot(after.confirmedEntries), after.queuedItems ?? []),
   );
 };

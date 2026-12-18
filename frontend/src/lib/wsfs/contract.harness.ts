@@ -10,7 +10,7 @@ import {
   isLive,
   isWrite,
   THINKING_LABELS,
-  THINKING,
+  THINKING_LEVELS,
   type Metadata,
   type Submitted,
 } from "./contract";
@@ -28,4 +28,4 @@ export const entryIs = (type: Metadata["type"], deleted: boolean | undefined) =>
   return { live: isLive(entry), folder: isFolder(entry) };
 };
 
-export const labelsOf = () => THINKING.map((level) => THINKING_LABELS[level].label);
+export const labelsOf = () => THINKING_LEVELS.map((level) => THINKING_LABELS[level].label);

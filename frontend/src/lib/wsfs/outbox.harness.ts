@@ -3,7 +3,7 @@
  * what they did, as plain values. Imported by `outbox.ts` as a type only.
  */
 import { inMemory } from "./bytes";
-import { create, queued, rename, write } from "./fixtures.harness";
+import { create, enqueue, rename, write } from "./fixtures.harness";
 import type { Change, Kept } from "./kept";
 import { chained, presenting, queue, textOf, type Entry } from "./outbox";
 import type { Submitted } from "./contract";
@@ -132,7 +132,7 @@ export const presented = async () => {
     { ...write("E-1", "W-1"), content: whole },
     { ...write("E-1", "W-2"), content: whole },
     { ...write("E-2", "LOST"), content: "NOT-THERE" },
-    queued({
+    enqueue({
       op: "write",
       id: "E-3",
       transaction: "B-1",

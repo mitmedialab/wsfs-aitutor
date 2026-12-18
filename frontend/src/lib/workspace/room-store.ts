@@ -45,7 +45,7 @@ export class Storing {
      * note below cannot carry this text back into a document that already
      * has it -- which is how a line came to be said twice.
      */
-    const { transaction, settled } = this.room.rooms.workspace.shares(
+    const { transaction, settled } = this.room.rooms.workspace.writeShared(
       this.room.entry,
       this.room.text.toString(),
       undefined,
@@ -156,7 +156,7 @@ export class Storing {
     if (this.#waiting.length === 0) return;
     const batch = this.#waiting;
     this.#waiting = [];
-    await this.room.rooms.workspace.cleared(batch);
+    await this.room.rooms.workspace.clearDrafts(batch);
   }
 
   /**

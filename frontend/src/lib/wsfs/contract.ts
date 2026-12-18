@@ -39,8 +39,8 @@ export type Rename = Schemas["Rename"];
 export type Reparent = Schemas["Reparent"];
 export type Move = Schemas["Move"];
 export type Write = Schemas["Write"];
-export type Snapshotting = Schemas["Snapshot"];
-export type Executing = Schemas["Execute"];
+export type SnapshotRequest = Schemas["Snapshot"];
+export type ExecuteRequest = Schemas["Execute"];
 export type Seen_ = Schemas["Seen_"];
 
 /** Every request that goes through the outbox, told apart by `op`. */
@@ -51,8 +51,8 @@ export type Submitted =
   | Reparent
   | Move
   | Write
-  | Snapshotting
-  | Executing;
+  | SnapshotRequest
+  | ExecuteRequest;
 
 export type Initialize = Schemas["InitializeRequest"];
 /**
@@ -80,12 +80,12 @@ export type StreamEvent = Schemas["StreamEvent"];
  * says it as an `event: watched`, without `schema`; the route that lists
  * them gives `schema` as well.
  */
-export type Watched = Schemas["WatchedState"];
+export type WatchedState = Schemas["WatchedState"];
 
 /**
  * The server's answer to one submitted transaction. `rejected: false` with
  * `draft: true` is a draft, recorded and not made the file's content; see
- * {@link refused}, {@link kept} and {@link UNSOUND}.
+ * {@link isRefused}, {@link isKept} and {@link UNSOUND}.
  */
 export type Response =
   | { rejected: false; draft?: boolean }
@@ -99,21 +99,21 @@ export type Response =
 export const UNSOUND = "the version presented was never issued";
 
 /** Whether the server refused the transaction. */
-export const refused = (response: Response): response is Extract<Response, { rejected: true }> =>
+export const isRefused = (response: Response): response is Extract<Response, { rejected: true }> =>
   response.rejected;
 
 /**
  * Recorded, and deliberately not made the file's content.
  *
- * Grouped with `refused` because of the one thing they share and nothing
+ * Grouped with `isRefused` because of the one thing they share and nothing
  * else: NO STREAM EVENT WILL EVER FOLLOW EITHER, so both are answers the
  * outbox has to act on itself. What they mean could hardly be further apart --
  * a refusal is the system declining, a draft is this client asking.
  */
-export const kept = (response: Response) => !response.rejected && response.draft === true;
+export const isKept = (response: Response) => !response.rejected && response.draft === true;
 
 /** Neither of which the stream will ever mention again. */
-export const settledHere = (response: Response) => refused(response) || kept(response);
+export const isSettledHere = (response: Response) => isRefused(response) || isKept(response);
 
 export const isFolder = (entry: Metadata) => entry.type === "folder";
 
@@ -161,10 +161,10 @@ export type CardChoice = Schemas["CardChoice"];
  * from whatever handed over the model. For this host that is the workspace
  * load; see `endpoints.py`. This is the vocabulary, not the menu.
  */
-export type Thinking = "off" | "low" | "medium" | "high";
+export type ThinkingLevel = "off" | "low" | "medium" | "high";
 
 /** Least first, which is the order a control has to draw them in. */
-export const THINKING: readonly Thinking[] = ["off", "low", "medium", "high"];
+export const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "low", "medium", "high"];
 
 /**
  * What each level is called on screen, and what it costs to pick it.
@@ -172,7 +172,7 @@ export const THINKING: readonly Thinking[] = ["off", "low", "medium", "high"];
  * The trade is the whole reason the control exists, so it is written next to
  * the words rather than left for somebody to infer from their order.
  */
-export const THINKING_LABELS: Record<Thinking, { label: string; hint: string }> = {
+export const THINKING_LABELS: Record<ThinkingLevel, { label: string; hint: string }> = {
   off: { label: "Off", hint: "Answers fastest" },
   low: { label: "Low", hint: "Quick, thinks a little" },
   medium: { label: "Medium", hint: "Slower, thinks it through" },
@@ -190,9 +190,9 @@ import type {
 } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type { entryIs, labelsOf, opChangesNothing, opIs } from "./contract.harness";
 
-declare namespace refused {
+declare namespace isRefused {
   export type Cases = Table<
-    typeof refused,
+    typeof isRefused,
     [
       [args: [response: { rejected: true; reason: "stale" }], expected: true],
       [args: [response: { rejected: false }], expected: false],
@@ -201,10 +201,10 @@ declare namespace refused {
   >;
 }
 
-declare namespace kept {
+declare namespace isKept {
   /** a draft is kept, and only an accepted response can be one */
   export type Cases = Table<
-    typeof kept,
+    typeof isKept,
     [
       [args: [response: { rejected: false; draft: true }], expected: true],
       [args: [response: { rejected: false; draft: false }], expected: false],
@@ -214,10 +214,10 @@ declare namespace kept {
   >;
 }
 
-declare namespace settledHere {
+declare namespace isSettledHere {
   /** the two answers no stream event will ever follow, and nothing else */
   export type Cases = Table<
-    typeof settledHere,
+    typeof isSettledHere,
     [
       [args: [response: { rejected: true; reason: "x" }], expected: true],
       [args: [response: { rejected: false; draft: true }], expected: true],
@@ -258,10 +258,10 @@ declare namespace isLive {
   ];
 }
 
-declare namespace THINKING {
+declare namespace THINKING_LEVELS {
   /** least first, the order a control draws them in, and every one has words */
-  export type Ordered = Expect<typeof THINKING, "=", ["off", "low", "medium", "high"]>;
-  export type Said = Expect<
+  export type Order = Expect<typeof THINKING_LEVELS, "=", ["off", "low", "medium", "high"]>;
+  export type Labels = Expect<
     Invoke<typeof labelsOf, []>,
     "=",
     ["Off", "Low", "Medium", "High"]
