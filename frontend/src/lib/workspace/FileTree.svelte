@@ -1,7 +1,8 @@
 <!--
   @component
   The workspace's files as a tree: open, create, rename, move, delete,
-  upload and download, each sent to the workspace as a transaction. Drawn
+  upload (with the button, or by dropping files and folders from outside the
+  page onto it) and download, each sent to the workspace as a transaction. Drawn
   from `model`, which also announces what happened (`added`, `removed`,
   `renamed`, `open`) for the dock to follow.
 
@@ -27,7 +28,8 @@
      * Read-only leaves the tree entirely usable -- expanding, selecting,
      * opening, downloading -- and takes away the four that write: new file,
      * new folder, rename, delete. Upload goes with them, being a create by
-     * another name. What is left says so, in the menu and under the tree,
+     * another name -- the button, and files dropped on the tree from outside
+     * the page alike. What is left says so, in the menu and under the tree,
      * because a menu that is quietly shorter reads as a bug.
      *
      * Defaults to what the model was built with. See `Model.readonly`.
@@ -40,7 +42,7 @@
 
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { ContextMenu, Tree, entries } from "../filetree";
+  import { ContextMenu, Tree, entries, fileDropsIn } from "../filetree";
   import { themes } from "../filetree/themes";
   import { appearance } from "./appearance.svelte";
   import MenuLayer from "./MenuLayer.svelte";
@@ -50,8 +52,9 @@
   import FilePlusIcon from "@lucide/svelte/icons/file-plus";
   import FolderPlusIcon from "@lucide/svelte/icons/folder-plus";
   import LockIcon from "@lucide/svelte/icons/lock";
-  import { chosen, download, foldersFor } from "./transfer";
-  import { bothSpellings, numbered, renames, type Path } from "./tree-paths";
+  import { chosen, download, foldersFor, type FromDisk } from "./transfer";
+  import { placing, renames, type Path } from "./tree-paths";
+  import { droppedIn, walked } from "./tree-drops";
   import { syncingTree } from "./tree-sync.svelte";
   import { READ_ONLY, root, treeMenu } from "./tree-menu.svelte";
   import type Self from "./FileTree.svelte";
@@ -107,50 +110,10 @@
   };
 
   /**
-   * A path no row in the tree is using, under either spelling -- and that
-   * nothing else in the same upload has already been promised.
-   */
-  const vacant = (path: Path, reservations: ReadonlySet<Path>): Path => {
-    const taken = (candidate: Path) =>
-      bothSpellings(candidate).some(
-        (spelling) => tree.item(spelling) !== null || reservations.has(spelling),
-      );
-    let suffix = 0;
-    let candidate = path;
-    while (taken(candidate)) candidate = numbered(path, ++suffix);
-    return candidate;
-  };
-
-  /**
-   * Where an uploaded path lands.
-   *
-   * Only its FIRST segment can collide with anything already here -- what is
-   * below that is inside something this upload is bringing with it -- so that
-   * is the only segment renamed, and every file under a folder renamed this
-   * way follows it. Merging into an existing folder of the same name would be
-   * the other answer, and it is the one that can overwrite somebody's work.
-   */
-  const placing = () => {
-    const placements = new Map<string, string>();
-    // Nothing in the tree yet, because nothing has been added yet -- so the
-    // names this upload has already spoken for are only written down here.
-    const reservations = new Set<string>();
-    return (path: Path): Path => {
-      const [head = "", ...rest] = path.split("/");
-      const inFolder = rest.length > 0;
-      const key = inFolder ? `${head}/` : head;
-      let free = placements.get(key);
-      if (free === undefined) {
-        free = vacant(key, reservations);
-        placements.set(key, free);
-        for (const spelling of bothSpellings(free)) reservations.add(spelling);
-      }
-      return inFolder ? `${free}${rest.join("/")}` : free;
-    };
-  };
-
-  /**
-   * Files from a disk, added exactly as a person adds them.
+   * Files from a disk, added exactly as a person adds them, inside `into`
+   * (`""` is the root) -- and `folders` as well, which a drop names so that
+   * an empty one arrives too. Where each lands, and what a name already
+   * taken becomes, is `placing` (`tree-paths.ts`).
    *
    * Folders first and shallowest first, because a create names its parent by
    * id and the parent has to exist before the child asks for it. Everything
@@ -158,9 +121,13 @@
    * draft is finally named -- so the workspace, the mapping and the outbox
    * hear about these the one way they hear about anything.
    */
-  const receive = async (files: readonly File[]) => {
-    if (files.length === 0) return;
-    const place = placing();
+  const receive = async (
+    files: readonly FromDisk[],
+    into: Path = "",
+    folders: readonly Path[] = [],
+  ) => {
+    if (files.length === 0 && folders.length === 0) return;
+    const place = placing((path) => tree.item(path) !== null, into);
     const landing = (await chosen(files)).map((one) => ({
       ...one,
       path: place(one.path),
@@ -169,7 +136,8 @@
     // One at a time, and waiting: see `lastSubmitted` in `tree-sync`. The
     // ROW appears at once either way -- what is being waited for is the
     // server's answer, and only so that what goes inside has somewhere to go.
-    for (const folder of foldersFor(landing.map((one) => one.path))) {
+    const needed = [...landing.map((one) => one.path), ...folders.map(place)];
+    for (const folder of foldersFor(needed)) {
       if (tree.item(folder) !== null) continue;
       await sync.addFolderAndWait(folder);
     }
@@ -199,6 +167,31 @@
     downloadable: () => downloadable,
     keepACopy,
     askForFiles,
+  });
+
+  /**
+   * Files and folders dragged here from outside the page: an upload into the
+   * folder they were dropped on, through `receive` like the Upload button's,
+   * with that folder opened so what arrives is seen arriving. A panel that
+   * may not change anything takes none, and marks nothing.
+   *
+   * On the tree's own element, which the tree component draws inside the
+   * surface: its shadow root is where the rows a drop lands on are.
+   */
+  $effect(() => {
+    const host = menu.surface?.querySelector<HTMLElement>("file-tree-container");
+    if (!host) return;
+    return fileDropsIn(host, {
+      accepting: () => !readonly,
+      dropped: (transfer, folder) => {
+        const carried = droppedIn(transfer);
+        const landing = tree.item(folder);
+        if (Tree.isDirectory(landing)) landing.expand();
+        void walked(carried)
+          .then(({ files, folders }) => receive(files, folder, folders))
+          .catch((trouble) => console.error("could not upload", trouble));
+      },
+    });
   });
 </script>
 
@@ -335,7 +328,7 @@
             variant="ghost"
             size="sm"
             class="flex-1"
-            title="Add files from this machine"
+            title="Add files from this machine, or drag them onto the tree"
             onclick={askForFiles}
           >
             <UploadIcon />
@@ -765,6 +758,233 @@
 
     expect(paths).toContain(h.SPOKEN_FOR);
     expect(paths).not.toContain("answer.py");
+  })}
+{/snippet}
+
+<!--
+  FILES FROM OUTSIDE THE PAGE. Dragged over the tree, the folder they would
+  land in is marked, by the tree's own rule for its rows: a folder row is
+  that folder, a top-level file and the space between rows are the root.
+-->
+{#snippet filesDraggedOverMarkWhereTheyLand(
+  FileTree: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const model = h.writable()}
+  <div bind:this={pocket.panel} style="height: 320px; width: 260px">
+    <FileTree {model} />
+  </div>
+  {test(async ({ expect, note, capture }) => {
+    await h.drawn();
+    const transfer = h.transferOf({ "notes.txt": "hello\n" });
+
+    const between = h.dragFiles(h.hostIn(pocket.panel), "dragover", transfer);
+    note(`between rows → ${JSON.stringify(h.markedIn(pocket.panel))}`);
+    expect(between.defaultPrevented).toBe(true);
+    expect(transfer.dropEffect).toBe("copy");
+    expect(h.markedIn(pocket.panel)).toEqual({ root: true, rows: [] });
+
+    h.dragFiles(h.rowFor(pocket.panel, "lib/"), "dragover", transfer);
+    note(`on lib/ → ${JSON.stringify(h.markedIn(pocket.panel))}`);
+    await capture(pocket.panel);
+    expect(h.markedIn(pocket.panel)).toEqual({ root: false, rows: ["lib/"] });
+
+    h.dragFiles(h.rowFor(pocket.panel, "main.py"), "dragover", transfer);
+    expect(h.markedIn(pocket.panel)).toEqual({ root: true, rows: [] });
+
+    // Gone once the drag leaves, wherever it goes.
+    h.dragFiles(h.hostIn(pocket.panel), "dragleave", transfer);
+    expect(h.markedIn(pocket.panel)).toEqual({ root: false, rows: [] });
+  })}
+{/snippet}
+
+<!--
+  Dropped on a folder, a file is uploaded into it, through the Upload
+  button's own path: created with what it holds, as text.
+-->
+{#snippet fileDroppedOnAFolderGoesInIt(
+  FileTree: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const made = h.recorded()}
+  <div bind:this={pocket.panel} style="height: 320px; width: 260px">
+    <FileTree model={made.model} />
+  </div>
+  {test(async ({ expect, note }) => {
+    await h.drawn();
+    note(`before → ${h.pathsIn(pocket.panel).join(", ")}`);
+    const transfer = h.transferOf({ "notes.txt": "hello\n" });
+    const drop = h.dragFiles(h.rowFor(pocket.panel, "lib/"), "drop", transfer);
+    await h.sleep(150);
+
+    note(`created → ${JSON.stringify(made.created)}`);
+    expect(drop.defaultPrevented).toBe(true);
+    expect(made.created).toEqual([
+      { path: "lib/notes.txt", content: "hello\n", kind: "file" },
+    ]);
+    expect(made.model.tree.item("lib/notes.txt")).not.toBe(null);
+    expect(made.model.tree.item("notes.txt")).toBe(null);
+    // Opened, so what arrived is in sight.
+    expect(h.pathsIn(pocket.panel)).toContain("lib/notes.txt");
+    expect(h.markedIn(pocket.panel)).toEqual({ root: false, rows: [] });
+  })}
+{/snippet}
+
+<!--
+  Dropped beside a file inside a folder, it goes in that folder; between the
+  rows, at the root -- where a name already taken is numbered, exactly as
+  the Upload button numbers it.
+-->
+{#snippet fileDroppedBetweenRowsGoesAtTheRoot(
+  FileTree: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const made = h.recorded()}
+  <div bind:this={pocket.panel} style="height: 320px; width: 260px">
+    <FileTree model={made.model} />
+  </div>
+  {test(async ({ expect, note }) => {
+    await h.drawn();
+    h.dragFiles(h.hostIn(pocket.panel), "drop", h.transferOf({ "main.py": "print(2)\n" }));
+    await h.sleep(150);
+
+    note(`created → ${JSON.stringify(made.created)}`);
+    expect(made.created).toEqual([
+      { path: "main-1.py", content: "print(2)\n", kind: "file" },
+    ]);
+    expect(made.model.tree.item("main-1.py")).not.toBe(null);
+  })}
+{/snippet}
+
+<!--
+  A folder keeps its shape, empty folders and all, and is made folder by
+  folder before what goes inside. Its name is numbered if taken, and what is
+  inside it follows.
+-->
+{#snippet folderDroppedKeepsItsShape(
+  FileTree: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const made = h.recorded()}
+  <div bind:this={pocket.panel} style="height: 320px; width: 260px">
+    <FileTree model={made.model} />
+  </div>
+  {test(async ({ expect, note }) => {
+    await h.drawn();
+    h.dragFiles(
+      h.hostIn(pocket.panel),
+      "drop",
+      h.transferOf({
+        proj: { "a.py": "A", sub: { "b.py": "B" }, empty: {} },
+        lib: { "c.py": "C" },
+      }),
+    );
+    await h.sleep(300);
+
+    note(`created → ${made.created.map((one) => one.path).join(", ")}`);
+    expect(made.created).toEqual([
+      { path: "proj/", content: "", kind: "folder" },
+      { path: "lib-1/", content: "", kind: "folder" },
+      { path: "proj/sub/", content: "", kind: "folder" },
+      { path: "proj/empty/", content: "", kind: "folder" },
+      { path: "proj/a.py", content: "A", kind: "file" },
+      { path: "proj/sub/b.py", content: "B", kind: "file" },
+      { path: "lib-1/c.py", content: "C", kind: "file" },
+    ]);
+    for (const path of ["proj/sub/b.py", "proj/empty/", "lib-1/c.py"])
+      expect(made.model.tree.item(path)).not.toBe(null);
+  })}
+{/snippet}
+
+<!--
+  A read-only panel takes no files: nothing marked, the pointer told "none"
+  -- rather than nothing, which lets the browser open the file in place of
+  the app -- and nothing made, whether the model or only the panel says so.
+-->
+{#snippet readonlyRefusesFiles(
+  FileTree: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const made = h.recorded()}
+  <div bind:this={pocket.panel} style="height: 320px; width: 260px">
+    <FileTree model={made.model} readonly />
+  </div>
+  {test(async ({ expect, note }) => {
+    await h.drawn();
+    const transfer = h.transferOf({ "notes.txt": "hello\n" });
+
+    h.dragFiles(h.hostIn(pocket.panel), "dragover", transfer);
+    note(`between rows → ${transfer.dropEffect}, ${JSON.stringify(h.markedIn(pocket.panel))}`);
+    expect(transfer.dropEffect).toBe("none");
+    expect(h.markedIn(pocket.panel)).toEqual({ root: false, rows: [] });
+
+    h.dragFiles(h.rowFor(pocket.panel, "lib/"), "dragover", transfer);
+    expect(h.markedIn(pocket.panel)).toEqual({ root: false, rows: [] });
+
+    h.dragFiles(h.rowFor(pocket.panel, "lib/"), "drop", transfer);
+    await h.sleep(150);
+    expect(made.created).toEqual([]);
+    expect(made.model.tree.item("lib/notes.txt")).toBe(null);
+  })}
+{/snippet}
+
+{#snippet sealedRefusesFiles(
+  FileTree: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const model = h.sealed()}
+  <div bind:this={pocket.panel} style="height: 320px; width: 260px">
+    <FileTree {model} />
+  </div>
+  {test(async ({ expect }) => {
+    await h.drawn();
+    const transfer = h.transferOf({ "notes.txt": "hello\n" });
+    h.dragFiles(h.hostIn(pocket.panel), "dragover", transfer);
+    expect(transfer.dropEffect).toBe("none");
+    expect(h.markedIn(pocket.panel)).toEqual({ root: false, rows: [] });
+
+    h.dragFiles(h.hostIn(pocket.panel), "drop", transfer);
+    await h.sleep(150);
+    expect(model.tree.item("notes.txt")).toBe(null);
+  })}
+{/snippet}
+
+<!--
+  A drag that carries no files -- a row of this tree being moved, or text --
+  is not one of these: left to the tree, unmarked and untouched.
+-->
+{#snippet aRowDragIsNotAFileDrop(
+  FileTree: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const made = h.recorded()}
+  <div bind:this={pocket.panel} style="height: 320px; width: 260px">
+    <FileTree model={made.model} />
+  </div>
+  {test(async ({ expect }) => {
+    await h.drawn();
+    const transfer = h.transferOf({}, "text");
+    const over = h.dragFiles(h.rowFor(pocket.panel, "lib/"), "dragover", transfer);
+    expect(over.defaultPrevented).toBe(false);
+    expect(h.markedIn(pocket.panel)).toEqual({ root: false, rows: [] });
+
+    h.dragFiles(h.rowFor(pocket.panel, "lib/"), "drop", transfer);
+    await h.sleep(150);
+    expect(made.created).toEqual([]);
   })}
 {/snippet}
 

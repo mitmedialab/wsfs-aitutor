@@ -38,7 +38,27 @@ uploads and downloads.
 | `tree-model.ts` | the tree's state: which entry each row is, and what it announces |
 | `tree-sync.svelte.ts` | the tree and the workspace kept in step, both ways |
 | `tree-menu.svelte.ts` | the right-click menu, for a row and for the space around them |
-| `tree-paths.ts` | how the tree spells paths, and which names may not change |
+| `tree-paths.ts` | how the tree spells paths, which names may not change, and where an upload's paths land |
+| `tree-drops.ts` | files and folders dropped on the tree from outside the page, walked into paths and files |
+| `transfer.ts` | what crosses the edge with the machine: a download zipped, an upload read as text or bytes |
+
+An upload comes two ways, and both end in the one `receive` in
+`FileTree.svelte`. The Upload button (and the menu's) opens the file picker,
+and what is chosen lands at the top of the workspace. Files and folders
+dragged onto the tree from a desktop or a file manager land in the folder
+they were dropped on: a folder's row is that folder, a file's row is the
+folder holding it, and the space below the rows is the top. While they are
+over the tree, that folder's row is marked (the root marks the whole tree),
+by `fileDropsIn` in `../filetree/dropping.ts`. A dropped folder keeps its
+shape, empty folders included; it is read with `webkitGetAsEntry()`.
+Either way, a name already taken where something lands is numbered
+(`main.py` beside a `main.py` is `main-1.py`; a folder's files follow its new
+name), each folder is created before what goes inside it, and every file is
+created the way a person creates one, holding what it was uploaded with. The
+server's limits on a file apply as they do to anything written. A drop is an
+upload and nothing more: nobody else is told about it. A read-only panel
+offers no Upload and takes no drop: nothing is marked and the pointer says
+"none".
 
 `room.svelte.ts` is one file's room: its shared document, joined and left,
 and the rule about when it may write the file back. Beside it:

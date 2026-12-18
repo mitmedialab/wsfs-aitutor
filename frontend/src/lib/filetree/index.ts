@@ -165,6 +165,13 @@ export const icons = {
   resolver: createFileTreeIconResolver,
 };
 
+/**
+ * Files dragged in from outside the page, dropped on a mounted tree: the
+ * folder they land in is marked as they move, and handed over when they drop.
+ * See `dropping.ts`.
+ */
+export { fileDropsIn, type FileDrops } from "./dropping";
+
 /** Row-height presets, and the height a row has when nobody chooses. */
 export const density = {
   presets: FILE_TREE_DENSITY_PRESETS,

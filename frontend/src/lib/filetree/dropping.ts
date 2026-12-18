@@ -9,6 +9,10 @@
  * This is the missing half: below the last row, and on the header, the tree's
  * own surface means the root. Everything else -- what a drag carries, what
  * `canDrag` refuses, the events a drop announces -- is the tree's, unchanged.
+ *
+ * And the other kind of drag, which the tree ignores entirely: FILES, brought
+ * in from outside the page (`fileDropsIn`, at the bottom). They land by the
+ * same rule, and are marked the way the tree marks its own drop targets.
  */
 
 import type {
@@ -211,3 +215,208 @@ export const rootDropsIn = (
     mark(false);
   };
 };
+
+/* -------------------------------------------------------------------------
+ * Files from outside
+ * ---------------------------------------------------------------------- */
+
+/**
+ * What a row says about where a drop on it lands: the attributes the tree
+ * draws on every row (`data-item-path`, `data-item-type`,
+ * `data-item-parent-path`), and the folder segment of a flattened row if
+ * that is what the pointer is on (`data-item-flattened-subitem`).
+ */
+export type RowFacts = {
+  /** A folder's ends in `/`. */
+  path: string;
+  type: "file" | "folder";
+  /** The folder holding the row, which the tree leaves off a top-level row. */
+  parentPath?: string;
+  segment?: string;
+};
+
+/**
+ * The folder a drop lands in -- `""` for the root -- by the rule the tree
+ * applies to its own rows: a folder row is that folder, a file row is the
+ * folder holding it, a file at the top level is the root, and so is no row at
+ * all (the space below the last one, and the header; see `rootDropsIn`).
+ */
+export const landingFolder = (row: RowFacts | undefined): string => {
+  if (row === undefined) return "";
+  if (row.segment?.endsWith("/")) return row.segment;
+  if (row.type === "folder") return row.path;
+  return row.parentPath ?? "";
+};
+
+/** The row a drag is over, and what it says -- or nothing, between rows. */
+const rowUnder = (
+  event: Event,
+): { row: HTMLElement; facts: RowFacts } | undefined => {
+  const path = event.composedPath();
+  const row = path.find(
+    (node): node is HTMLElement => node instanceof HTMLElement && node.matches(ROW),
+  );
+  const at = row?.dataset.itemPath;
+  if (row === undefined || at === undefined) return undefined;
+  const segment = path
+    .find(
+      (node): node is HTMLElement =>
+        node instanceof HTMLElement && node.hasAttribute("data-item-flattened-subitem"),
+    )
+    ?.getAttribute("data-item-flattened-subitem");
+  return {
+    row,
+    facts: {
+      path: at,
+      type: row.dataset.itemType === "folder" ? "folder" : "file",
+      parentPath: row.dataset.itemParentPath,
+      segment: segment ?? undefined,
+    },
+  };
+};
+
+/**
+ * The attribute the tree's own stylesheet paints a drop target's row with.
+ * The tree sets it from its drag session, which a drag from outside never
+ * has -- so it is set here, on the row itself, for as long as it is meant.
+ */
+const ROW_MARKER = "data-item-drag-target";
+
+/** Whether a drag is carrying files from outside the page, rather than text or a row. */
+const carriesFiles = (event: DragEvent): boolean =>
+  Array.from(event.dataTransfer?.types ?? []).includes("Files");
+
+/** What a tree that takes files from outside needs from whoever gives it them. */
+export type FileDrops = {
+  /**
+   * Whether a drop is taken at all, asked as the drag moves. When it is not,
+   * nothing is marked and the pointer says so.
+   */
+  accepting: () => boolean;
+  /**
+   * The drop, and the folder it landed in (`""` is the root). Read
+   * `transfer` before returning: the browser empties it once the event is
+   * over.
+   */
+  dropped: (transfer: DataTransfer, folder: string) => void;
+};
+
+/**
+ * Makes the tree take FILES dragged in from outside the page -- the desktop,
+ * a file manager -- and returns the way to stop.
+ *
+ * The tree's own handlers ignore such a drag, since it started on none of its
+ * rows, and so does `rootDropsIn`; a row dragged within the tree carries text,
+ * not files, and is ignored here. While files are over the tree, the folder
+ * they would land in is marked: the root with the same marker as a row
+ * dropped on the root, a folder on its row.
+ *
+ * A tree that is not `accepting` still answers the drag, with "none": a file
+ * dropped on a page that says nothing is OPENED by the browser, in place of
+ * the page.
+ */
+export const fileDropsIn = (container: HTMLElement, drops: FileDrops): Unsubscribe => {
+  /** The rows marked as where the drop would land; the root is the host's marker. */
+  let marked: HTMLElement[] = [];
+
+  const unmark = (): void => {
+    for (const row of marked) row.removeAttribute(ROW_MARKER);
+    marked = [];
+    container.removeAttribute(MARKER);
+  };
+
+  /**
+   * Marks `folder`, finding its row where the hovered one lives. On every
+   * move, not once: `rootDropsIn` takes the root's marker off whenever a drag
+   * leaves for somewhere it cannot place, and a row scrolled away and back is
+   * a new element.
+   */
+  const mark = (folder: string, near: HTMLElement | undefined): void => {
+    if (folder === "") {
+      for (const row of marked) row.removeAttribute(ROW_MARKER);
+      marked = [];
+      container.setAttribute(MARKER, "true");
+      return;
+    }
+    container.removeAttribute(MARKER);
+    const root = near?.getRootNode() ?? container.shadowRoot ?? container;
+    const rows = [...(root as ParentNode).querySelectorAll<HTMLElement>(ROW)].filter(
+      (row) => row.dataset.itemPath === folder,
+    );
+    for (const row of marked) if (!rows.includes(row)) row.removeAttribute(ROW_MARKER);
+    for (const row of rows) row.setAttribute(ROW_MARKER, "true");
+    marked = rows;
+  };
+
+  const over = (event: DragEvent): void => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    if (!drops.accepting()) {
+      unmark();
+      if (event.dataTransfer !== null) event.dataTransfer.dropEffect = "none";
+      return;
+    }
+    if (event.dataTransfer !== null) event.dataTransfer.dropEffect = "copy";
+    const under = rowUnder(event);
+    mark(landingFolder(under?.facts), under?.row);
+  };
+
+  // As `rootDropsIn`'s: only for a pointer that has actually left the tree.
+  const left = (event: DragEvent): void => {
+    if (!carriesFiles(event)) return;
+    const next = event.relatedTarget;
+    if (next instanceof Node && container.contains(next)) return;
+    unmark();
+  };
+
+  const dropped = (event: DragEvent): void => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    unmark();
+    if (!drops.accepting() || event.dataTransfer === null) return;
+    drops.dropped(event.dataTransfer, landingFolder(rowUnder(event)?.facts));
+  };
+
+  container.addEventListener("dragenter", over);
+  container.addEventListener("dragover", over);
+  container.addEventListener("dragleave", left);
+  container.addEventListener("drop", dropped);
+
+  return () => {
+    container.removeEventListener("dragenter", over);
+    container.removeEventListener("dragover", over);
+    container.removeEventListener("dragleave", left);
+    container.removeEventListener("drop", dropped);
+    unmark();
+  };
+};
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build.
+import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+
+declare namespace landingFolder {
+  /** The tree's own rule for a dragged row, applied to files from outside. */
+  export type ByRow = Table<
+    typeof landingFolder,
+    [
+      [args: [row: { path: "lib/"; type: "folder" }], expected: "lib/"],
+      [args: [row: { path: "lib/deep/"; type: "folder"; parentPath: "lib/" }], expected: "lib/deep/"],
+      [args: [row: { path: "lib/util.py"; type: "file"; parentPath: "lib/" }], expected: "lib/"],
+      [args: [row: { path: "main.py"; type: "file" }], expected: ""],
+    ]
+  >;
+
+  /** Between rows, below the last one, on the header: the root. */
+  export type NoRow = Table<typeof landingFolder, [[args: [row: undefined], expected: ""]]>;
+
+  /** A flattened row is as many folders as it has segments; the one under the pointer is meant. */
+  export type FlattenedSegment = Table<
+    typeof landingFolder,
+    [
+      [args: [row: { path: "a/b/c/"; type: "folder"; segment: "a/b/" }], expected: "a/b/"],
+      [args: [row: { path: "a/b/c/"; type: "folder"; segment: "a/b/c/" }], expected: "a/b/c/"],
+    ]
+  >;
+}

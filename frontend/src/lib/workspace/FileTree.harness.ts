@@ -6,6 +6,7 @@ import { Model } from "./FileTree.svelte";
 import { index as indexOf } from "../wsfs/paths";
 import { setHeaderFor } from "./headers";
 import type { Metadata } from "../wsfs/contract";
+import { entriesFor, type Spec } from "./tree-drops.harness";
 
 export { frames, needsRealLayout, sleep } from "$lib/harness";
 
@@ -86,6 +87,88 @@ export const spokenFor = () => {
   setHeaderFor(SPOKEN_FOR, "## Write a program that greets somebody");
   return new Model(workspace(SPOKEN_FOR));
 };
+
+/**
+ * A writable panel whose workspace ANSWERS, and writes down what it was asked
+ * to make: an upload of a folder waits for each folder's create to settle
+ * before making what goes inside it, which the workspace above never lets
+ * happen.
+ */
+export const recorded = () => {
+  const created: { path: string; content: string | Uint8Array; kind: "file" | "folder" }[] = [];
+  let next = 0;
+  const answered = () => ({
+    transaction: `test-${++next}`,
+    settled: Promise.resolve({ rejected: false }),
+    entry: `made-${next}`,
+  });
+  const base = workspace() as Record<string, unknown>;
+  const model = new Model({
+    ...base,
+    create: (path: string, content: string | Uint8Array) => {
+      created.push({ path, content, kind: "file" });
+      return answered();
+    },
+    folder: (path: string) => {
+      created.push({ path, content: "", kind: "folder" });
+      return answered();
+    },
+  } as never);
+  return { model, created };
+};
+
+/**
+ * What a drop from a file manager carries: an entry for each of `dropped`
+ * (see `tree-drops.harness.ts`), or -- `as: "text"` -- what dragging a row
+ * of the tree carries, which is no file at all.
+ */
+export const transferOf = (dropped: Spec, as: "files" | "text" = "files") => ({
+  types: as === "files" ? ["Files"] : ["text/plain"],
+  items:
+    as === "files"
+      ? entriesFor(dropped).map((entry) => ({
+          kind: "file",
+          type: "",
+          webkitGetAsEntry: () => entry,
+          getAsFile: () => null,
+        }))
+      : [],
+  files: [],
+  dropEffect: "none",
+  effectAllowed: "all",
+});
+
+/**
+ * A drag event carrying `transfer`, at `target` -- a row in the tree's shadow
+ * root, or the tree's own element for the space between rows. Composed, as a
+ * real one is, or it would never leave the shadow root. Returned, so a test
+ * can ask whether it was taken.
+ */
+export const dragFiles = (
+  target: Element,
+  type: "dragenter" | "dragover" | "dragleave" | "drop",
+  transfer: ReturnType<typeof transferOf>,
+) => {
+  const event = new Event(type, { bubbles: true, composed: true, cancelable: true });
+  Object.defineProperty(event, "dataTransfer", { value: transfer });
+  target.dispatchEvent(event);
+  return event;
+};
+
+/** The tree's own element, which a drag between rows is over. */
+export const hostIn = (panel: HTMLElement): HTMLElement => {
+  const host = panel.querySelector<HTMLElement>("file-tree-container");
+  if (!host) throw new Error("the panel drew no tree");
+  return host;
+};
+
+/** What is marked as where a drop would land: the root, and the paths of any rows. */
+export const markedIn = (panel: HTMLElement) => ({
+  root: hostIn(panel).hasAttribute("data-root-drop-target"),
+  rows: rows(panel)
+    .filter((row) => row.getAttribute("data-item-drag-target") === "true")
+    .map((row) => row.dataset.itemPath),
+});
 
 /** Long enough for the tree to have drawn its rows. */
 export const drawn = () => new Promise<void>((done) => setTimeout(done, 250));

@@ -361,19 +361,28 @@ const asText = (bytes: Uint8Array): string | undefined => {
 const TEXT = "text/plain";
 
 /**
- * What a file picker handed back, ready to be created.
+ * A file from a disk: as a picker hands it over, or with the path a drop
+ * found it at (`tree-drops.ts`), which a `File` has nowhere to carry.
+ */
+export type FromDisk = File | { path: Path; file: File };
+
+/**
+ * What a file picker or a drop handed over, ready to be created.
  *
  * `webkitRelativePath` is what a directory picker fills in, and it carries
  * the folder the person chose at its head -- which is the point, because it
- * is the folder they mean to end up with.
+ * is the folder they mean to end up with. A dropped folder's files say the
+ * same thing in their `path`.
  */
-export const chosen = async (files: readonly File[]): Promise<Chosen[]> =>
+export const chosen = async (files: readonly FromDisk[]): Promise<Chosen[]> =>
   Promise.all(
-    files.map(async (file) => {
+    files.map(async (one) => {
+      const { file, path } =
+        "file" in one ? one : { file: one, path: one.webkitRelativePath || one.name };
       const bytes = new Uint8Array(await file.arrayBuffer());
       const text = asText(bytes);
       return {
-        path: (file.webkitRelativePath || file.name).replace(/^\/+/, ""),
+        path: path.replace(/^\/+/, ""),
         content: text ?? bytes,
         mime: text === undefined ? file.type || "application/octet-stream" : TEXT,
       };
