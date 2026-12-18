@@ -210,6 +210,10 @@ class Attached(BaseModel):
     executions: list[Executed] = Field(default_factory=list)
 
 
+Choice = Literal["applied", "dismissed"]
+"""What a person did with a change the tutor offered them as a card."""
+
+
 class Turn(BaseModel):
     """One exchange, as the panel reads it back."""
 
@@ -227,6 +231,21 @@ class Turn(BaseModel):
     `ChatAnsweredRow.thinking` for why those nulls are not all one thing."""
     parts: list[dict[str, Any]] | None = None
     """The answer in order, when it used tools. See `ChatAnsweredRow.parts`."""
+    choices: dict[str, Choice] = Field(default_factory=dict)
+    """What the person did with each change the answer offered, by the
+    tool call's `id` among `parts`: applied or dismissed. A change they have
+    done neither with is not here. See `ChatChoice`."""
+
+
+class Choosing(BaseModel):
+    """The person pressed Apply (and it worked) or Dismiss on a card the
+    tutor offered. See `ChatChoice`."""
+
+    message: UUID
+    """The question whose answer offered the change."""
+    call: str = Field(min_length=1, max_length=200)
+    """The tool call the card is for: its `id` among the answer's parts."""
+    choice: Choice
 
 
 class Transcript(BaseModel):

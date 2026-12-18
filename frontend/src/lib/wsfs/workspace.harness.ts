@@ -98,6 +98,7 @@ const server = ({
     ask: logged("ask", { token: "K" }),
     hear: logged("hear"),
     toolAnswered: logged("toolAnswered"),
+    chose: logged("chose"),
     conversation: logged("conversation"),
   } as unknown as Transport;
 
@@ -718,6 +719,7 @@ export const tutoring = async () => {
   await workspace.tutor.ask({ text: "again", message: "M-1", offset: 61 } as never);
   workspace.tutor.hear("K");
   await workspace.tutor.toolAnswered("K", "C-1", { ok: true } as never);
+  await workspace.tutor.chose({ message: "M-1", call: "C-1", choice: "dismissed" });
   await workspace.tutor.transcript({ limit: 5 });
   const [first, second, third] = calls.filter(([method]) => method === "ask").map(([, , asking]) => asking as { message: string });
   return {

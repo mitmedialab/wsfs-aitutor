@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-from sqlalchemy import Index, UniqueConstraint
+from sqlalchemy import CheckConstraint, Index, UniqueConstraint
 from sqlalchemy.sql.schema import SchemaItem
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
@@ -155,6 +155,43 @@ class ChatAnswered(WithID, WithTime, named("chat_answered"), table=True):
     it would be two claims about what the tutor said."""
 
 
+class ChatChoice(WithID, WithTime, named("chat_choices"), table=True):
+    """What the person did with a change the tutor offered: applied it, or
+    dismissed it.
+
+    A change the tutor offers -- an edit, a new file, a change to a board or
+    a document -- is a card with Apply and Dismiss, and nothing changes until
+    the person presses one (`ProposedChange.svelte`). Which they pressed is
+    kept here, so the card reads back as it was left. Without it, every
+    reload offered the same change again.
+
+    AGAINST THE QUESTION, NOT THE ANSWER, and in a table of its own rather
+    than in the answer's `parts`. A card can be pressed while its answer is
+    still being written, and the answer's row is written only when it ends
+    (`ChatAnswered`); the question's row is there from the moment it was
+    asked.
+
+    NO `workspace_id` OR `user_id`: both are the question's, and only the
+    person who asked it may say what they did with its answer (the route).
+    """
+
+    message_id: ID = ForeignKeyField(ChatAsked)
+
+    call: str = Field(nullable=False)
+    """The tool call the card is for: its `id` among the answer's `parts`.
+    A provider's own id, unique within one answer."""
+
+    choice: str = Field(nullable=False)
+    """`applied` or `dismissed`. Applied stays applied: a dismissal after it,
+    from a tab that had not heard, does not undo a change made to a file."""
+
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
+        UniqueConstraint("message_id", "call"),
+        CheckConstraint("choice IN ('applied', 'dismissed')", name="applied_or_dismissed"),
+    )
+    """One choice per card."""
+
+
 class ChatUsage(WithID, WithTime, named("chat_usage"), table=True):
     """What one answer cost in tokens, beside the answer it cost that much.
 
@@ -259,6 +296,7 @@ TABLES: tuple[type[SQLModel], ...] = (
     ChatAnswered,
     ChatTiming,
     ChatUsage,
+    ChatChoice,
 )
 """Everything the tutor owns -- for create_all, or a migration. Its tables
 point into the file system's, so creating them needs `wsfs.models.TABLES`

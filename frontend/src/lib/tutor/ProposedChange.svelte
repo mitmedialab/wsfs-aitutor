@@ -9,13 +9,17 @@
   takes it back. The card checks the file again when Apply is pressed: if
   the student has changed those lines since, it says so and changes nothing.
 
+  What the student pressed is told to `chose`, which keeps it with the
+  transcript (`Conversation.chose`). Read back after a reload (`part.choice`),
+  the card is as they left it: applied or dismissed, with no buttons.
+
   When the student lets the tutor change their files without asking
   (`consent.svelte.ts`), the change was made as the tutor asked: the card
   says so, with no buttons.
 -->
 <script lang="ts">
   import { code, lineDiff, type Applied, type CodeHands } from "./code.svelte";
-  import type { Part } from "./conversation.svelte";
+  import type { Choice, Part } from "./conversation.svelte";
   import type Self from "./ProposedChange.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./ProposedChange.harness";
@@ -25,8 +29,10 @@
     part: Extract<Part, { type: "tool" }>;
     /** What applies it. The open workspace's ({@link code}) when not given. */
     hands?: CodeHands;
+    /** Told when the student applies it (and it worked) or dismisses it. */
+    chose?: (choice: Choice) => void;
   };
-  let { part, hands }: Props = $props();
+  let { part, hands, chose }: Props = $props();
 
   /** Lines of a new file shown before the rest is folded away. */
   const PREVIEW_LINES = 40;
@@ -53,10 +59,14 @@
   type Stage = "waiting" | "refused" | "offered" | "applying" | "applied" | "dismissed" | "failed";
   let choice = $state<"applying" | "applied" | "dismissed" | "failed">();
   let failure = $state("");
+  /** Pressed in this page, or else on an earlier visit, as the transcript says. */
   const stage: Stage = $derived(
     choice ??
+      part.choice ??
       (part.result === undefined ? "waiting" : !part.result.ok ? "refused" : madeAtOnce ? "applied" : "offered"),
   );
+  /** Applied on an earlier visit: the editor's undo history went with that page. */
+  const appliedBefore = $derived(!choice && part.choice === "applied");
 
   const apply = async () => {
     const using = hands ?? code.current;
@@ -74,11 +84,18 @@
     } catch (reason) {
       outcome = { ok: false, why: reason instanceof Error ? reason.message : String(reason) };
     }
-    if (outcome.ok) choice = "applied";
-    else {
+    if (outcome.ok) {
+      choice = "applied";
+      chose?.("applied");
+    } else {
       choice = "failed";
       failure = outcome.why;
     }
+  };
+
+  const dismiss = () => {
+    choice = "dismissed";
+    chose?.("dismissed");
   };
 
   const stageLabels: Record<Stage, string> = {
@@ -94,7 +111,9 @@
     stage === "applied"
       ? creating
         ? `Created ${path}${madeAtOnce && !choice ? " without asking, as you allow" : ""}.`
-        : `Applied${madeAtOnce && !choice ? " without asking, as you allow" : ""}. Ctrl+Z in the editor takes it back.`
+        : appliedBefore
+          ? "Applied."
+          : `Applied${madeAtOnce && !choice ? " without asking, as you allow" : ""}. Ctrl+Z in the editor takes it back.`
       : stage === "failed"
         ? `Not applied: ${failure}`
         : stageLabels[stage],
@@ -157,7 +176,7 @@
         type="button"
         class="hover:bg-muted rounded border px-2 py-0.5 text-xs disabled:opacity-50"
         disabled={stage === "applying"}
-        onclick={() => (choice = "dismissed")}
+        onclick={dismiss}
         data-region="proposal-dismiss"
       >
         Dismiss
@@ -187,7 +206,7 @@
 )}
   {@const hands = h.recording()}
   <div bind:this={pocket.card}>
-    <ProposedChange part={h.EDIT} hands={hands.hands} />
+    <ProposedChange part={h.EDIT} hands={hands.hands} chose={hands.chose} />
   </div>
   {test(async ({ expect }) => {
     expect(hands.calls).toEqual([]);
@@ -197,6 +216,7 @@
     expect(hands.calls).toEqual([["apply", "main.py", "    return sum(xs) / len(xs)", "    return sum(xs) / max(len(xs), 1)"]]);
     expect(h.stateOf(pocket.card)).toBe("applied");
     expect(h.statusOf(pocket.card)).toBe("Applied. Ctrl+Z in the editor takes it back.");
+    expect(hands.chosen).toEqual(["applied"]);
   })}
 {/snippet}
 
@@ -208,7 +228,7 @@
 )}
   {@const hands = h.recording()}
   <div bind:this={pocket.card}>
-    <ProposedChange part={h.EDIT} hands={hands.hands} />
+    <ProposedChange part={h.EDIT} hands={hands.hands} chose={hands.chose} />
   </div>
   {test(async ({ expect }) => {
     h.press(pocket.card, "proposal-dismiss");
@@ -216,6 +236,7 @@
     expect(hands.calls).toEqual([]);
     expect(h.stateOf(pocket.card)).toBe("dismissed");
     expect(pocket.card.querySelector('[data-region="proposal-apply"]')).toBe(null);
+    expect(hands.chosen).toEqual(["dismissed"]);
   })}
 {/snippet}
 
@@ -227,13 +248,14 @@
 )}
   {@const hands = h.recording({ ok: false, why: "those lines have changed since" })}
   <div bind:this={pocket.card}>
-    <ProposedChange part={h.EDIT} hands={hands.hands} />
+    <ProposedChange part={h.EDIT} hands={hands.hands} chose={hands.chose} />
   </div>
   {test(async ({ expect }) => {
     h.press(pocket.card, "proposal-apply");
     await h.settled();
     expect(h.stateOf(pocket.card)).toBe("failed");
     expect(h.statusOf(pocket.card)).toBe("Not applied: those lines have changed since");
+    expect(hands.chosen).toEqual([]);
   })}
 {/snippet}
 
@@ -288,5 +310,62 @@
     expect(h.stateOf(pocket.card)).toBe("applied");
     expect(pocket.card.querySelector('[data-region="proposal-apply"]')).toBe(null);
     expect(h.statusOf(pocket.card)).toBe("Applied without asking, as you allow. Ctrl+Z in the editor takes it back.");
+  })}
+{/snippet}
+
+<!--
+  Read back after a reload, a card is as the student left it: applied or
+  dismissed, with no buttons. Ctrl+Z is not offered, since the editor's undo
+  history went with the page.
+-->
+{#snippet appliedBeforeStaysApplied(
+  ProposedChange: typeof Self,
+  pocket: { card: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const hands = h.recording()}
+  <div bind:this={pocket.card}>
+    <ProposedChange part={h.APPLIED} hands={hands.hands} chose={hands.chose} />
+  </div>
+  {test(async ({ expect }) => {
+    expect(h.stateOf(pocket.card)).toBe("applied");
+    expect(h.offers(pocket.card)).toBe(false);
+    expect(h.statusOf(pocket.card)).toBe("Applied.");
+    expect([hands.calls, hands.chosen]).toEqual([[], []]);
+  })}
+{/snippet}
+
+{#snippet dismissedBeforeStaysDismissed(
+  ProposedChange: typeof Self,
+  pocket: { card: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const hands = h.recording()}
+  <div bind:this={pocket.card}>
+    <ProposedChange part={h.DISMISSED} hands={hands.hands} chose={hands.chose} />
+  </div>
+  {test(async ({ expect }) => {
+    expect(h.stateOf(pocket.card)).toBe("dismissed");
+    expect(h.offers(pocket.card)).toBe(false);
+    expect(h.statusOf(pocket.card)).toBe("Dismissed.");
+  })}
+{/snippet}
+
+{#snippet createdBeforeSaysSo(
+  ProposedChange: typeof Self,
+  pocket: { card: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const hands = h.recording()}
+  <div bind:this={pocket.card}>
+    <ProposedChange part={h.CREATED} hands={hands.hands} />
+  </div>
+  {test(async ({ expect }) => {
+    expect(h.stateOf(pocket.card)).toBe("applied");
+    expect(h.offers(pocket.card)).toBe(false);
+    expect(h.statusOf(pocket.card)).toBe("Created tests/test_main.py.");
   })}
 {/snippet}

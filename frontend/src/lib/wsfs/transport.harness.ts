@@ -240,6 +240,7 @@ const CALLS = {
     return result;
   },
   toolAnswered: (wire) => wire.toolAnswered("WS-1", "T/1 &", "C-1", { ok: true, text: "ran" }),
+  chose: (wire) => wire.chose("WS-1", { message: "M-1", call: "C-1", choice: "applied" }),
   follow: (wire) =>
     new Promise((done) =>
       wire.follow("WS-1", "TOKEN", {

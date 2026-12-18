@@ -18,5 +18,6 @@ export type Turn = {
     model?: (string | null);
     thinking?: (string | null);
     parts?: null;
+    choices?: Record<string, 'applied' | 'dismissed'>;
 };
 

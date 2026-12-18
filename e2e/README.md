@@ -383,6 +383,7 @@ expected, and the test student answers. Asked "can you fix it?", a card
 offers the change, and nothing changes until it is clicked. (Both may be
 answered from the traceback alone, which shows the failing line.) Apply
 changes the file on the server, and one Ctrl-Z in the editor puts it back.
+After a reload every card is drawn as it was left, the applied one applied.
 Last, asked what a third file defines -- one nothing opens, imports or
 attaches -- the answer names its function, and the answers show the
 `read_file` or `search_files` call it came from. With "let the tutor change
