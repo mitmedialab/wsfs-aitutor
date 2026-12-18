@@ -46,17 +46,19 @@ and under what names, is decided each time somebody looks (`mounts_for`).
   OpenID Connect provider (`routes/auth.py`). Also by an **LTI launch**, or
   by an **agent login**.
 - The email is stored as given.
-- `User.is_admin` makes a **platform admin**.
+- `User.platform_admin` makes a **platform admin**.
 
 **Platform admin.** A user who may make courses and users, enroll people, and
-staff every course. It is set in the database, not through the app.
+staff every course. A platform admin makes another in the admin page's
+"Create User" panel (`POST /admin/user/create`); the first is set in the
+database.
 
 **Course.** A class: its people (**enrollments**), its **activities**, its
 own **course workspace**, and its **settings** (`/course/settings.json`):
 its name and its **tutor settings** (`tutor_config`), which its activities'
 hold over.
 
-**Enrollment** (`CourseUser`). One user in one course, with a **role**:
+**Enrollment** (`CourseEnrollment`). One user in one course, with a **role**:
 
 - `student`;
 - `assistant` or `instructor`: **course staff**.

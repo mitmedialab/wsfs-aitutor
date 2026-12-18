@@ -336,9 +336,10 @@ async def test_a_courses_settings_are_its_file_too(test_client: TestClient, test
 
 async def test_the_preview_says_what_the_tutor_is_told(test_client: TestClient, test_session: TestSession):
     course, _, staff, header = await _course(test_session)
+    course_id = course.id
     made = await _made(test_client, header, course, "Loops")
     activity = await _files_of(test_session, decode_uuid(made["id"]))
-    course_files = await filesystems.made(test_session, "course", course_id=course.id)
+    course_files = await filesystems.made(test_session, "course", course_id=course_id)
     await _write(course_files, staff, {"TUTOR.md": "Answer in haiku.\n"})
     await _write(activity, staff, {"DETAILS.md": "This week: loops.\n"})
 
@@ -351,13 +352,16 @@ async def test_the_preview_says_what_the_tutor_is_told(test_client: TestClient, 
     assert [part["path"] for part in in_effect["parts"]] == ["/course/TUTOR.md"]
     assert in_effect["skipped"] == ["/activity/TUTOR.md"]
 
-    draft = await preview(activity_id=made["id"], instructions=["/activity/DETAILS.md", "/course/NOPE.md"])
-    assert [part["path"] for part in draft["parts"]] == [None, "/activity/DETAILS.md"]
-    assert "This week: loops." in draft["parts"][1]["text"]
-    assert draft["characters"] == sum(len(part["text"]) for part in draft["parts"])
-    assert draft["skipped"] == ["/course/NOPE.md"]
+    await _changed(activity, staff, tutor={"instructions": ["/activity/DETAILS.md", "/course/NOPE.md"]})
+    listed = await preview(activity_id=made["id"])
+    assert [part["path"] for part in listed["parts"]] == [None, "/activity/DETAILS.md"]
+    assert "This week: loops." in listed["parts"][1]["text"]
+    assert listed["characters"] == sum(len(part["text"]) for part in listed["parts"])
+    assert listed["skipped"] == ["/course/NOPE.md"]
 
-    across = await preview(course_id=encode_uuid(course.id), instructions=["/course/TUTOR.md", "/activity/DETAILS.md"])
+    course_settings = await settings_files.ensure("course", course_id, staff)
+    await _changed(course_settings, staff, tutor={"instructions": ["/course/TUTOR.md", "/activity/DETAILS.md"]})
+    across = await preview(course_id=encode_uuid(course_id))
     assert [part["path"] for part in across["parts"]] == ["/course/TUTOR.md"]
 
 

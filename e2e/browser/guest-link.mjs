@@ -3,8 +3,8 @@
  * workspace and joins its call from the URL alone. See FILESYSTEMS.md,
  * "Sharing".
  *
- *   1. staff allow guest links in the activity (the admin route the
- *      "Workspace settings" panel uses)
+ *   1. staff allow guest links in the activity (`/admin/workspace/config`,
+ *      which writes its settings.json)
  *   2. the student makes a guest link in the Share panel
  *   3. a browser with no session opens it: it lands in the workspace, the
  *      secret is gone from the address bar, the account says "Guest", and

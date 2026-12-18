@@ -123,7 +123,7 @@ class CreateActivity:
         """The course's encoded id."""
         name: str
         """Unique within the course."""
-        chat_endpoint: str
+        chat_endpoint: str = ""
         """Unused: kept for the column of the same name."""
         release_local: str | None = None
         """When students may open it, as a clock in `time_zone` reads it:
@@ -488,9 +488,6 @@ class PreviewInstructions:
         """An activity's encoded id: its course's files and its own are read."""
         course_id: str | None = None
         """Or a course's: its own files only."""
-        instructions: list[str] | None = None
-        """The list to preview, as a settings file would say it (the editor's
-        draft, say); left out, the list in effect."""
 
     class Response(BaseModel):
         class Taught(BaseModel):
@@ -535,9 +532,7 @@ async def preview_instructions(
         course_id = decode_uuid(request.course_id)
         await roles.require_course(db, user_id, course_id)
         probe = Workspace(kind="course", name="", course_id=course_id)
-    paths = request.instructions
-    if paths is None:
-        paths = list((await tutor_settings(db, probe)).instructions)
+    paths = list((await tutor_settings(db, probe)).instructions)
     taught = await teaching(get_backend(), paths, course_id, activity_id, user_id)
     told = {part.path for part in taught}
     return PreviewInstructions.Response(

@@ -36,7 +36,6 @@
 
   const addHistory: AddHistory = (title: string, content: any) => {
     history.push({ title, content });
-    history = history;
     scrollToBottom();
   };
 
@@ -48,8 +47,6 @@
 </script>
 
 <div class="flex flex-col h-full" id="jsontree">
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="flex-grow overflow-y-scroll p-4" bind:this={element}>
     {#each history as { title, content }}
       <h2>{title}</h2>

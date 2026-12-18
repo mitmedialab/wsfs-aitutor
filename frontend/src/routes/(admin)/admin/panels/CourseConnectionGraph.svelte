@@ -1,12 +1,12 @@
 <!--
   @component
   Draws an activity's associations as a graph, following them out as far as
-  "Depth" says: each step fetches one more event's associations. The elements
+  "Depth" says: each step fetches one more activity's associations. The elements
   drawn also go to the History.
 
   **Calls** `GET /admin/for_course` once, and `GET /admin/activity/associations`
-  once per event visited.
-  **For** platform admins, and a course's assistants and instructors for that course's events.
+  once per activity visited.
+  **For** platform admins, and a course's assistants and instructors for that course's activities.
 -->
 <script lang="ts">
   import { request } from "$lib/api";
@@ -32,9 +32,7 @@
     available: boolean;
   }
 
-  let total_responses: Array<ActivityAssociation>;
-
-  let event_mapping: Map<string, string> = new Map();
+  let names: Map<string, string> = new Map();
 
   let depth = $state(1);
 
@@ -128,8 +126,7 @@
   }
 
   const execute = async (add: AddHistory) => {
-    total_responses = [];
-    event_mapping = new Map();
+    names = new Map();
     nodes = new Set();
 
     const courses = await request("activitiesForCourse", "query", {
@@ -139,7 +136,7 @@
     const courses_json = JSON.stringify(courses);
     const parsed_courses = JSON.parse(courses_json);
     parsed_courses.forEach((course: CourseActivity) => {
-      event_mapping.set(course.id, course.name);
+      names.set(course.id, course.name);
     });
 
     const q: string[] = [activityID];
@@ -167,8 +164,8 @@
       const total_responses = await getAssociatedItems(activityID);
 
       let course_name: string = activityID;
-      if (event_mapping.get(activityID) !== undefined) {
-        course_name = event_mapping.get(activityID)!;
+      if (names.get(activityID) !== undefined) {
+        course_name = names.get(activityID)!;
       }
 
       const graphElements = createNodesAndEdges(
@@ -187,7 +184,7 @@
 
     add(`Graph for activity ${activityID}`, total_graph);
 
-    const cy = cytoscape({
+    cytoscape({
       container: document.getElementById("cy"), // container to render in
 
       elements: total_graph,
@@ -243,8 +240,9 @@
     <CourseSelect bind:courseID />
     <ActivitySelect {courseID} bind:activityID />
     <div>
-      <label for="range" class="text-xs">Depth: {depth}</label>
+      <label for="depth" class="text-xs">Depth: {depth}</label>
       <input
+        id="depth"
         type="range"
         min="0"
         max={depthMax}

@@ -1,4 +1,4 @@
-import { getContext, setContext } from "svelte";
+import { getContext } from "svelte";
 
 /**
  * Adds one entry to the admin page's History pane: a heading, and whatever
@@ -18,16 +18,3 @@ export const addHistoryContextKey = "addHistory";
  * Call it during component initialization, as with any `getContext`.
  */
 export const getAddHistory = () => getContext<AddHistory>(addHistoryContextKey);
-
-/**
- * The same context as a property: read it to get, assign it to set. Both
- * must happen during component initialization.
- */
-export const addHistory = {
-    get value() {
-        return getContext<AddHistory>(addHistoryContextKey);
-    },
-    set value(value: AddHistory) {
-        setContext(addHistoryContextKey, value);
-    }
-}

@@ -1,9 +1,9 @@
 <!--
   @component
-  Lists the events associated with an activity, into the History.
+  Lists the activities associated with an activity, into the History.
 
   **Calls** `GET /admin/activity/associations`.
-  **For** platform admins, and a course's assistants and instructors for that course's events.
+  **For** platform admins, and a course's assistants and instructors for that course's activities.
 -->
 <script lang="ts">
   import { request } from "$lib/api";

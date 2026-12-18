@@ -1,11 +1,11 @@
 <!--
   @component
   Associates two activities of one course: "From" is the supporting
-  event, "To" the event it supports. Associating the same pair twice changes
+  activity, "To" the activity it supports. Associating the same pair twice changes
   nothing. See `GetActivityAssociations` and `CourseConnectionGraph`.
 
   **Calls** `POST /admin/activity/associate`.
-  **For** platform admins, and a course's assistants and instructors for that course's events. The server checks both events.
+  **For** platform admins, and a course's assistants and instructors for that course's activities. The server checks both activities.
 -->
 <script lang="ts">
   import { request } from "$lib/api";
@@ -29,7 +29,7 @@
     });
 
     addHistory(
-      `Associate Document to Activity -- from ${support} to ${target}`,
+      `Link activities -- from ${support} to ${target}`,
       response
     );
   };

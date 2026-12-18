@@ -14,7 +14,7 @@
   import { mount, unmount, type Component } from "svelte";
   import { replaceState } from "$app/navigation";
   import { page } from "$app/state";
-  import { addHistory as addHistoryContext, type AddHistory, addHistoryContextKey } from ".";
+  import { type AddHistory, addHistoryContextKey } from ".";
   import { PANELS, grouped, type PanelName } from "./catalog";
   import { offered } from "./offered";
 
@@ -28,8 +28,6 @@
   let { addHistory, platformAdmin }: Props = $props();
 
   const names = $derived(offered(Object.keys(PANELS) as PanelName[], platformAdmin));
-
-  addHistoryContext.value = addHistory;
 
   let container = $state<HTMLElement>();
 

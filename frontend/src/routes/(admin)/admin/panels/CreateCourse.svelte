@@ -11,11 +11,7 @@
     import Executor from "./utils/Executor.svelte";
     import Input from "./utils/Input.svelte";
 
-    interface Props {
-        name: string;
-    }
-
-    let { name = $bindable() }: Props = $props();
+    let name = $state("");
 
     const addHistory = getAddHistory();
 
