@@ -3,8 +3,10 @@
 The tutor answers in the chat panel beside the student's workspace. A
 question carries the chat so far, and says where the student is: their
 files, and which are on their screen (`backend/llms/tutor/screen.py`). The
-tutor reads what is in them with its tools. The model answers in up to twelve
-rounds of tool calls (`MOST_TOOL_ROUNDS` in `tutor.py`), then in words.
+tutor reads what is in them with its tools, but for a small whiteboard or
+document, which goes with the question whole. The model answers in up to
+twelve rounds of tool calls (`MOST_TOOL_ROUNDS` in `tutor.py`), then in
+words.
 
 ## One tutor
 
@@ -140,6 +142,9 @@ A question says where the student is, not what is in their files
     `board.brief`); for a structured document, its format, its size and the
     first lines of its description (`document.brief`);
 - the files open in tabs behind those, by path;
+- a small whiteboard's items, or a small document's description and JSON
+  text, whole, exactly as `read_board` or `read_document` would answer, and
+  the picture of a whiteboard with handwriting on it (see below);
 - the listing of the tutor's other folders (`/course`, `/activity`, and
   `/tutor` and `/memory` when it keeps notes), as before (`mounts.listing`).
 
@@ -158,23 +163,46 @@ The pictures are still taken when the student asks. The browser draws the
 board or the editor and stores the PNG as one of the workspace's loose
 blobs, named by its sha256. The question names it by that hash
 (`BoardShown.picture`, `DocumentShown.picture`). The board's items and the
-document's text and description go with the question too, but the server
+document's text and description go with the question too, and the server
 keeps them for `read_board` and `read_document` (`Carried` in
-`screen.py`) and sends only the line above. So the student may go on
-working, or close the tab, while the tutor reads. A tool result names a
-picture by its hash. The model is shown it only when the workspace, or one
-of the tutor's folders, holds that blob (`pictures` in `briefing.py`).
+`screen.py`): a large one reaches the model only as the line above. So the
+student may go on working, or close the tab, while the tutor reads. A tool
+result names a picture by its hash. The model is shown it only when the
+workspace, or one of the tutor's folders, holds that blob (`pictures` in
+`briefing.py`); so is a picture sent with the question.
 
-**One place decides what goes up front:** `up_front` in `screen.py`. A
-later model that guesses what an answer will need, and sends it with the
-question, belongs there.
+**One place decides what goes up front:** `up_front` in `screen.py`, by
+one rule (`chosen`):
+- a whiteboard whose items, as `read_board` answers with them, come to at
+  most 8,000 characters (`MOST_UP_FRONT`: about 3,000 tokens of JSON as
+  Gemini counts it, 2,000 of prose) goes whole; so does a document whose
+  description and JSON text, as `read_document` answers with them, do;
+- a whiteboard with handwriting on it (an item of kind `ink`) has its
+  picture sent too, whatever its size: only the picture shows what was
+  written, and a picture costs the same however much is drawn;
+- anything larger is the line above, and every other picture waits for the
+  tools.
 
-A 400-line file costs the lines the tutor reads, not 400, and a board or a
-document costs what the tutor reads of it. A question about code reads the
-file; one about a board usually reads the board; one about how a drawing
-looks asks for the picture. The chip above the chat box
-(`AttachedFiles.svelte`) shows which files the tutor will be told are on
-screen.
+Its line says what came with it ("Everything on it is below", "the picture
+of the board taken when they asked is with this question"), and the board's
+and the document's kits say not to read again what a question carries.
+`read_board` and `read_document` are offered either way: for the picture,
+and for what was too large to send. Why 8,000: reading costs a round,
+and a round sends the whole prompt again. With gemini-3.8-flash, the round
+that read a small board re-sent about 8,000 tokens, some 2,200 of them not
+from the cache, for a few hundred tokens of items, and nearly every
+question with a board or a document open read it. A larger one is cheaper
+read on request: a 60-card deck (8,200 tokens) cost a question that read it
+about the same in tokens not from the cache as sending it whole, and one
+that did not need it half. A later model that guesses what an answer will
+need, and sends it with the question, replaces `chosen`.
+
+A 400-line file costs the lines the tutor reads, not 400, and a large board
+or document costs what the tutor reads of it. A question about code reads
+the file; one about a large board usually reads the board; one about how a
+drawing without handwriting looks asks for the picture. The chip above the
+chat box (`AttachedFiles.svelte`) shows which files the tutor will be told
+are on screen.
 
 ## Tutor tools
 
@@ -324,8 +352,10 @@ files". Gemini offers no `off` because its API has none.
 
 Tests: `backend/llms/tutor/__tests__/briefing.py` (the one tutor: settings,
 kits by what is open and by the switches, the course's and the activity's
-instructions, staff and guests), `screen.py` (what a question carries, and
-`read_board`, `read_document` and an image's `read_file`), `documents.py`, `backend/routes/__tests__/tutor_settings.py`
+instructions, staff and guests), `screen.py` (what a question carries, the
+rule for a small board or document and a board's handwriting, and
+`read_board`, `read_document` and an image's `read_file`), `documents.py`,
+`backend/routes/__tests__/tutor_settings.py`
 (the routes: the load, `?model=`, the admin settings, who is answered and
 the layout without the tutor, what the chat says),
 `backend/llms/tutor/__tests__/workspace_tools.py` (the reads),

@@ -6,13 +6,14 @@
  * showing, which one is in front and which are open behind, and a
  * whiteboard or structured document on screen as itself rather than as a
  * file -- with a picture of it, stored and named by its hash. The tutor is
- * told only where the person is, and fetches the rest with its tools when it
- * needs it: the files from the snapshot, the board or the document, and the
- * picture, as they were when the question was asked (`screen.py` in
- * `backend/llms/tutor/`). What is shown above a starter file is not sent:
- * the server names its path to the tutor, which reads it. The conversation it
- * joins is `tutor/conversation.svelte.ts`; the assistant panel and an
- * add-on's `tutor.ask` both ask through here.
+ * told where the person is, and is sent a small board or document whole
+ * (and the picture of a board with handwriting); it fetches the rest with
+ * its tools when it needs it: the files from the snapshot, a larger board
+ * or document, and the picture, as they were when the question was asked
+ * (`screen.py` in `backend/llms/tutor/`). What is shown above a starter
+ * file is not sent: the server names its path to the tutor, which reads it.
+ * The conversation it joins is `tutor/conversation.svelte.ts`; the assistant
+ * panel and an add-on's `tutor.ask` both ask through here.
  */
 import { editorView } from "./editor-view";
 import type { Workspace } from "../wsfs";
@@ -112,10 +113,11 @@ export const questionsToTheTutor = ({
     /**
      * A WHITEBOARD ON SCREEN goes along as itself -- a description and a
      * picture, taken now and stored -- rather than as a file. The tutor is
-     * told what is on it in a line, and reads the rest, and sees the picture,
-     * only when it asks. Only when one is in view: a board in a background
-     * tab is not what they are asking about. Its presence also offers the
-     * tutor the board's tools.
+     * told what is on it in a line, and sent its items when they are few
+     * and the picture when it holds handwriting; it reads the rest when it
+     * asks. Only when one is in view: a board in a background tab is not
+     * what they are asking about. Its presence also offers the tutor the
+     * board's tools.
      */
     const onScreen = new Set(current.visible.map((one) => one.entry));
     const board =
@@ -126,7 +128,8 @@ export const questionsToTheTutor = ({
      * A STRUCTURED DOCUMENT ON SCREEN -- a deck, a beat, a notebook, a
      * JSON file -- goes along as its text, its description and a picture
      * of its editor, when no board does; and not again as a file. The tutor
-     * is told what it is and how big, and reads the rest when it asks.
+     * is told what it is and how big, and sent it whole when it is small;
+     * it reads the rest when it asks.
      */
     const shownDocument =
       !board && documents.current && onScreen.has(documents.current.entry)

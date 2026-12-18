@@ -12,14 +12,14 @@ Offered with a question that arrives with a document (`Asking.document`) and
 no board, beside every other kit (`briefing.py`). It says how to read and
 change each format -- never how to teach, or what the subject is.
 
-The question says only what the document is and how big (`brief`). The tutor
-reads the rest with `read_document` (`describe_document`, and the picture
-taken when the person asked), carried out on the server from what the
-question carried: see `screen.py`. Every other tool here is carried out in
-the browser, through the document's own model, so a change the tutor makes
-merges with the person's typing exactly as a second person's would, appears
-in their editor as it is made, and can be taken back on its own with one
-button. See `frontend/src/lib/documents/registry.svelte.ts`.
+The question says what the document is and how big (`brief`), and carries a
+small one whole. The tutor reads the rest with `read_document`
+(`describe_document`, and the picture taken when the person asked), carried
+out on the server from what the question carried: see `screen.py`. Every
+other tool here is carried out in the browser, through the document's own
+model, so a change the tutor makes merges with the person's typing exactly
+as a second person's would, appears in their editor as it is made, and can
+be taken back on its own with one button. See `frontend/src/lib/documents/registry.svelte.ts`.
 `edit_document` is offered only when the tutor may change the student's work
 (`TutorSettings.changes`).
 """
@@ -32,7 +32,8 @@ from .kit import Kit
 
 SYSTEM = """\
 A STRUCTURED DOCUMENT IS OPEN, in an editor made for it. Each question says \
-which it is and how big.
+which it is and how big; a small one comes with it whole, as read_document \
+gives it: do not read it again.
 - read_document: the document as it was when they asked -- described in words \
 the way its editor shows it, and the file's JSON text (which is the document \
 -- the editor only draws it); with picture: true, also the picture of the \

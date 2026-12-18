@@ -53,9 +53,10 @@ keeps work through a lost network is in `lib/workspace/room.svelte.ts`.
 
 A question asked with such a document on screen (and no board) carries all
 three as `Asking.document`, the picture stored as a blob and named by its
-hash. The tutor is told only what the document is and how big
-(`backend/llms/tutor/screen.py`). It reads the rest with `read_document`, as
-the document was when they asked, and with `picture: true` sees the picture.
+hash. The tutor is told what the document is and how big, and is sent a
+small one whole, in words and as its text (`backend/llms/tutor/screen.py`).
+It reads a larger one with `read_document`, as the document was when they
+asked, and with `picture: true` sees the picture.
 It is also offered `view_document` (as it is now, with a fresh picture) and
 `edit_document` (the document's kit, `backend/llms/tutor/document.py`). Those
 two are carried out in the browser by `lib/tutor/tools.ts`. The whiteboard does the

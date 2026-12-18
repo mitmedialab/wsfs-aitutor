@@ -5,9 +5,10 @@ every other kit (`briefing.py`). It says how to use the board and read what
 is on it -- never how to teach, or what the subject is: those are the
 course's to say.
 
-The question says only what is on the board, by kind (`brief`). The tutor
-reads the rest with `read_board` (`describe_board`, and the picture taken
-when the person asked): see `screen.py`.
+The question says what is on the board, by kind (`brief`), and carries a
+small board's items whole, and the picture of a board with handwriting on
+it. The tutor reads the rest with `read_board` (`describe_board`, and the
+picture taken when the person asked): see `screen.py`.
 
 The tools are carried out in two places:
 
@@ -40,7 +41,9 @@ it by hand, and it can hold typeset math, sticky notes, live Desmos graphs, \
 WORKED STEPS (lines of math, each checked automatically against the line \
 before) and NUMBER LINES (points and intervals, each interval also written as \
 an inequality and in interval notation). \
-Each question says how many items of each kind are on the board.
+Each question says how many items of each kind are on the board. A small \
+board's items come with it, as read_board gives them, and so does the picture \
+of a board with handwriting: do not read again what came with the question.
 - read_board: the board as it was when they asked -- a description of every \
 item on it (JSON, with each item's id, kind, position and content); with \
 picture: true, also the picture of the board taken then. Handwriting (kind \

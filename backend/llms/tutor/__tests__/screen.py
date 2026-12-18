@@ -3,9 +3,11 @@ front, and the tools that fetch the rest.
 
 A question says where the person is in a few lines -- their files, what is
 open and in front, a line about each thing on screen -- and nothing of what
-is in them. The tutor fetches that: a file with `read_file` (an image as its
-picture), a board with `read_board`, a document with `read_document`, and the
-picture taken when they asked with either of those two.
+is in them, but for a small board or document, which goes whole, and the
+picture of a board with handwriting on it (`chosen`). The tutor fetches the
+rest: a file with `read_file` (an image as its picture), a board with
+`read_board`, a document with `read_document`, and the picture taken when
+they asked with either of those two.
 
 Files are made the way a client makes them, through the transactions route,
 and read through a question's `TutorView`, as in `workspace_tools.py`.
@@ -147,39 +149,177 @@ async def test_the_document_in_front_comes_first_and_nothing_open_is_said(
     assert nothing.splitlines()[-1] == "Nothing of theirs is open on their screen."
 
 
-async def test_up_front_is_where_they_are_and_nothing_the_tools_fetch(
+async def test_up_front_is_where_they_are_and_not_what_the_tools_fetch(
     test_session: TestSession,
     test_client: TestClient,
     test_student: TestStudent,
     test_student_header: TestStudentHeader,
     test_workspace: TestWorkspace,
 ):
-    """No board items, no document text or description, no picture: the
-    question names them, and the tools fetch them."""
+    """With only files on screen, the question names them, and no more."""
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    main = await me.create("main.py", BUGGY)
+    snapshot = await me.snapshot()
+    looking = _looking(test_workspace, test_student.id, snapshot)
+    asking = Asking(message=mint(), text="?", snapshot=snapshot, attached=[Attaching(entry=main, path="main.py")])
+    sent = await screen.up_front(looking, asking)
+    assert sent.text == await screen.where(looking, asking) and sent.images == ()
+    assert "return sum" not in sent.text
+
+
+# -- what goes whole -----------------------------------------------------------------
+
+
+def _notes(count: int, ink: bool = False, picture: str | None = None) -> BoardShown:
+    """A board of `count` sticky notes, and a stroke of handwriting if `ink`."""
+    notes = [
+        {"id": f"shape:n{n}", "type": "note", "x": 0, "y": 220 * n, "w": 200, "h": 200, "text": f"Note {n}: d/dx x^{n} = {n}x^{n - 1}"}
+        for n in range(count)
+    ]
+    summary = {"viewport": {"x": 0, "y": 0, "w": 800, "h": 600}, "items": [*notes, *([INK] if ink else [])]}
+    return BoardShown(path="algebra.board", summary=summary, picture=picture)
+
+
+def _deck(cards: int, picture: str | None = None) -> DocumentShown:
+    """A deck of `cards` flashcards, as its editor sends it."""
+    deck = {"title": "Cells", "cards": [{"id": f"c{n}", "front": f"What does organelle {n} do?", "back": "It works."} for n in range(cards)]}
+    description = "Deck: Cells\n" + "\n".join(f"[{n}] front: What does organelle {n} do?" for n in range(cards))
+    return DocumentShown(entry=uuid4(), path="cells.cards", format="cards", text=json.dumps(deck), description=description, picture=picture)
+
+
+def test_the_rule_sends_a_small_board_or_document_whole_and_the_picture_of_handwriting():
+    """Whole when what its read tool answers is at most `MOST_UP_FRONT`
+    characters; the board's picture when it holds handwriting, whatever its
+    size; and nothing else."""
+    small, large = screen.Carried(board=_notes(3)), screen.Carried(board=_notes(200))
+    assert len(small.board_text()) <= screen.MOST_UP_FRONT < len(large.board_text())
+    assert screen.chosen(small) == screen.Chosen(board_items=True)
+    assert screen.chosen(screen.Carried(board=_notes(3, picture="f" * 64))) == screen.Chosen(board_items=True)
+    assert screen.chosen(large) == screen.NOTHING_WHOLE
+
+    assert screen.chosen(screen.Carried(board=_notes(3, ink=True, picture="f" * 64))) == screen.Chosen(
+        board_items=True, board_picture=True
+    )
+    assert screen.chosen(screen.Carried(board=_notes(200, ink=True, picture="f" * 64))) == screen.Chosen(board_picture=True)
+    assert screen.chosen(screen.Carried(board=_notes(3, ink=True))) == screen.Chosen(board_items=True)  # no picture taken
+    assert screen.chosen(screen.Carried(board=_notes(0, picture="f" * 64))) == screen.NOTHING_WHOLE  # empty
+
+    small_deck, large_deck = screen.Carried(document=_deck(3, "a" * 64)), screen.Carried(document=_deck(200))
+    assert len(small_deck.document_text()) <= screen.MOST_UP_FRONT < len(large_deck.document_text())
+    assert screen.chosen(small_deck) == screen.Chosen(document=True)
+    assert screen.chosen(large_deck) == screen.NOTHING_WHOLE
+
+    # A document goes with a question only when no board does.
+    both = screen.Carried.of(Asking(message=mint(), text="?", board=_notes(1), document=_deck(1)))
+    assert both.document is None and screen.chosen(both) == screen.Chosen(board_items=True)
+
+
+async def _stored_picture(me: _Client, client: TestClient, header: tuple[str, str]) -> str:
+    """A picture of the board, stored as the browser stores one as the person asks: one of the workspace's loose blobs."""
+    data = _png()
+    digest = hashlib.sha256(data).hexdigest()
+    stored = await client.put(
+        f"{me.at}/assets/{digest}?purpose=board", content=data, headers=[header, ("content-type", "image/png")]
+    )
+    assert stored.json()["rejected"] is False, stored.text
+    return digest
+
+
+async def test_a_small_board_goes_with_the_question_as_read_board_answers_and_a_large_one_is_a_line(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
     me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
     await me.create("main.py", BUGGY)
     snapshot = await me.snapshot()
     looking = _looking(test_workspace, test_student.id, snapshot)
-    on_board = Asking(
-        message=mint(), text="?", snapshot=snapshot, board=BoardShown(path="algebra.board", summary=SUMMARY, picture="d" * 64)
-    )
-    sent = await screen.up_front(looking, on_board)
-    assert sent.images == ()
-    assert "shape:s" not in sent.text and "2x = 4" not in sent.text and "d" * 64 not in sent.text
-    assert "- algebra.board, a whiteboard, 3 items" in sent.text
+    digest = await _stored_picture(me, test_client, test_student_header)
 
-    in_document = Asking(
-        message=mint(),
-        text="?",
-        snapshot=snapshot,
-        document=DocumentShown(
-            entry=uuid4(), path="cells.cards", format="cards", text='{"title": "Cells"}', description="Deck: Cells", picture="e" * 64
-        ),
+    small = Asking(message=mint(), text="?", snapshot=snapshot, board=_notes(3, picture=digest))
+    sent = await screen.up_front(looking, small)
+    assert screen.Carried.of(small).board_text() in sent.text
+    assert "[Everything on the board, as read_board gives it.]" in sent.text
+    assert (
+        "- algebra.board, a whiteboard, 3 items: 3 note. Everything on it is below, as they had it;"
+        " read_board with picture: true shows the picture of the board then." in sent.text
     )
-    sent = await screen.up_front(looking, in_document)
-    assert sent.images == ()
-    assert '"title"' not in sent.text and "e" * 64 not in sent.text
-    assert "- cells.cards, a structured document (cards), 18 characters of JSON -- Deck: Cells." in sent.text
+    assert sent.images == ()  # no handwriting: the picture waits for read_board
+
+    large = Asking(message=mint(), text="?", snapshot=snapshot, board=_notes(200, picture=digest))
+    sent = await screen.up_front(looking, large)
+    assert "shape:n1" not in sent.text and "Note 1" not in sent.text and sent.images == ()
+    assert (
+        "- algebra.board, a whiteboard, 200 items: 200 note. read_board reads them as they had them;"
+        " with picture: true, also the picture of the board then." in sent.text
+    )
+
+
+async def test_handwriting_brings_the_picture_of_the_board_with_the_question(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    """The picture is the only place handwriting can be read, so it goes up
+    front -- when the workspace holds it, as a tool's picture must be."""
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    await me.create("main.py", BUGGY)
+    snapshot = await me.snapshot()
+    looking = _looking(test_workspace, test_student.id, snapshot)
+    digest = await _stored_picture(me, test_client, test_student_header)
+
+    sent = await screen.up_front(looking, Asking(message=mint(), text="?", snapshot=snapshot, board=_notes(1, ink=True, picture=digest)))
+    [picture] = sent.images
+    assert picture.data == _png() and picture.mime == "image/png"
+    assert (
+        "- algebra.board, a whiteboard, 2 items: 1 ink (handwriting: only the picture shows it), 1 note."
+        " Everything on it is below, as they had it; the picture of the board taken when they asked is with this question."
+        in sent.text
+    )
+    assert '"type":"ink"' in sent.text
+
+    sent = await screen.up_front(looking, Asking(message=mint(), text="?", snapshot=snapshot, board=_notes(200, ink=True, picture=digest)))
+    assert len(sent.images) == 1 and "shape:n1" not in sent.text
+    assert "read_board reads them as they had them; the picture of the board taken when they asked is with this question." in sent.text
+
+    # A picture the workspace does not hold is not shown, and not said to be.
+    sent = await screen.up_front(looking, Asking(message=mint(), text="?", snapshot=snapshot, board=_notes(1, ink=True, picture="d" * 64)))
+    assert sent.images == () and "is with this question" not in sent.text
+    assert "read_board with picture: true shows the picture of the board then." in sent.text
+
+
+async def test_a_small_document_goes_with_the_question_as_read_document_answers_and_a_large_one_is_a_line(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    await me.create("main.py", BUGGY)
+    snapshot = await me.snapshot()
+    looking = _looking(test_workspace, test_student.id, snapshot)
+    digest = await _stored_picture(me, test_client, test_student_header)
+
+    small = Asking(message=mint(), text="?", snapshot=snapshot, document=_deck(3, picture=digest))
+    sent = await screen.up_front(looking, small)
+    assert screen.Carried.of(small).document_text() in sent.text
+    assert "[The document, as read_document gives it.]" in sent.text
+    assert (
+        "It is below, in words and as its JSON, as they had it; read_document with picture: true"
+        " shows the picture of their editor then." in sent.text
+    )
+    assert sent.images == ()  # the editor's picture waits for read_document
+
+    large = Asking(message=mint(), text="?", snapshot=snapshot, document=_deck(200, picture=digest))
+    sent = await screen.up_front(looking, large)
+    assert "organelle 1 do" not in sent.text and sent.images == ()
+    assert "- cells.cards, a structured document (cards)," in sent.text
+    assert "read_document reads it as they had it, in words and as its JSON" in sent.text
 
 
 # -- an image file --------------------------------------------------------------------------

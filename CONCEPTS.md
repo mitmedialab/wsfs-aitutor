@@ -355,13 +355,16 @@ workspace, kept on the server. Each question carries:
   (the lines in view, the cursor, a selection), which one is in front, and
   which are open behind;
 - for an open whiteboard or document, a line saying what it is and how big,
-  and a picture of it, stored as a blob and named by its hash.
+  and a picture of it, stored as a blob and named by its hash;
+- a small whiteboard's items, or a small document's words and text, whole,
+  and the picture of a whiteboard with handwriting on it.
 
-The files themselves are not sent, and neither is a board's or a document's
-content or picture. The tutor reads what it needs with its tools, as it all
-was when the question was asked: `read_file` (an image file comes back as
-the picture), `read_board` and `read_document` (with `picture: true`, the
-picture too). See [TUTOR.md](TUTOR.md#what-a-question-carries).
+The files themselves are not sent, and neither is a large board's or
+document's content, nor any other picture. The tutor reads what it needs
+with its tools, as it all was when the question was asked: `read_file` (an
+image file comes back as the picture), `read_board` and `read_document`
+(with `picture: true`, the picture too). See
+[TUTOR.md](TUTOR.md#what-a-question-carries).
 
 **Tool.** Something the tutor can do while answering. There are two kinds:
 

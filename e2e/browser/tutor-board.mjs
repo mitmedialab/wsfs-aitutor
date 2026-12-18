@@ -1,12 +1,14 @@
 /**
  * The tutor and a whiteboard, for real: a real model, the real chat, a board
- * the person drew on. A question carries only a line about the board -- how
- * many items of each kind -- and the tutor fetches the rest: every item on
- * it (`read_board`), and the picture of the board taken when the person asked
- * (`read_board` with a picture), the only place handwriting can be read.
+ * the person drew on. A question carries a line about the board -- how many
+ * items of each kind -- and, the board being small, every item on it, as
+ * `read_board` gives them; with handwriting on it, the picture of the board
+ * taken when the person asked, the only place handwriting can be read
+ * (`chosen` in `backend/llms/tutor/screen.py`). A large board would be the
+ * line alone, read with `read_board`.
  *
  *   1. worked steps with a wrong line: asked which line is wrong, it names
- *      it, from the checker's marks in what it reads of the board
+ *      it, from the checker's marks in the board's items
  *   2. a triangle drawn by hand: asked what shape it is, it says a
  *      triangle, which only the picture shows
  *

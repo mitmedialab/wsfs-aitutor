@@ -24,9 +24,10 @@ prose), and never the editor's.
 THE SAME FOR EVERY QUESTION IN AN ACTIVITY: everything said before the
 conversation depends only on the activity, its settings, what kind of thing
 is open and who is asking, so a provider can serve it from its cache. What
-changes from one question to the next -- where the person is, the listing
-of the folders -- goes with the question, decided in one place
-(`screen.up_front`): a slim picture, and tools that fetch the rest.
+changes from one question to the next -- where the person is, a small
+board or document, the listing of the folders -- goes with the question,
+decided in one place (`screen.up_front`): a slim picture, and tools that
+fetch the rest.
 
 THE INSTRUCTIONS ARE READ AS THE ASKER COULD READ THEM. They are files in
 the course's and the activity's folders, which every student in the course
@@ -38,7 +39,6 @@ answer a guest at all (`tutor_settings.answers`).
 
 from __future__ import annotations
 
-import asyncio
 import base64
 from dataclasses import dataclass, replace
 from typing import Any, Awaitable, Callable, Mapping, Sequence
@@ -51,7 +51,6 @@ from routes.dependencies import authorize_workspace_access
 from routes.tutor_settings import TutorSettings
 from utils.time import now
 from wsfs.backend import Backend
-from wsfs.main import referenced_by
 
 from . import board, document, mounts, scratch, screen, workspace
 from . import tutor as tutoring
@@ -287,7 +286,7 @@ async def briefing_for(
     tools = [tool for one in kits for tool in one.tools]
     offered = {tool.name for tool in tools}
 
-    held = screen.Carried(board=request.board, document=request.document if request.board is None else None)
+    held = screen.Carried.of(request)
     available: dict[str, tutoring.ServerTool] = {
         **workspace.server_tools(view),
         **mounts.server_tools(writer),
@@ -336,26 +335,13 @@ def _with_question(
     ]
 
 
-async def _owned_picture(backend: Backend, holders: Sequence[UUID], digest: str) -> tutoring.Image | None:
-    """A picture one of `holders` holds, fitted for a model -- or nothing."""
-    async with backend.database.session() as session:
-        for holder in holders:
-            if await referenced_by(backend, session, holder, digest):
-                break
-        else:
-            return None
-    if not await backend.blobs.holds(digest):
-        return None
-    return await asyncio.to_thread(tutoring.fitted, f"{digest[:12]}.png", "image/png", await backend.blobs.read(digest))
-
-
 async def pictures(backend: Backend, holders: Sequence[UUID], digests: Sequence[str]) -> list[dict[str, Any]]:
     """Pictures a tool's result names, as a model is shown them: only those
     one of `holders` holds -- the question's workspace, and the tutor's
     folders, whose image files `read_file` shows."""
     parts: list[dict[str, Any]] = []
     for digest in digests:
-        image = await _owned_picture(backend, holders, digest)
+        image = await screen.owned_picture(backend, holders, digest)
         if image is None:
             continue
         base64_text = base64.b64encode(image.data).decode()

@@ -12,8 +12,9 @@
  * format; the tutor works on the text underneath, which models read and
  * write well, and looks at the picture to see what the person sees.
  *
- * FETCHED, NOT SENT UP FRONT. The question tells the tutor what the
- * document is and how big; the tutor reads it, and sees the picture, with
+ * SENT WHOLE ONLY WHEN SMALL. The question tells the tutor what the
+ * document is and how big, and carries a small one in words and as its
+ * text; the tutor reads the rest, and sees the picture, with
  * `read_document` (`screen.py`), which answers from this.
  *
  * PRESENT ONLY WHEN SUCH A DOCUMENT IS OPEN (and no board is), and its

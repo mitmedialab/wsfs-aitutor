@@ -1658,7 +1658,7 @@
         },
         "type": "object",
         "title": "BoardShown",
-        "description": "A whiteboard the person had open when they asked: a short description\nof every shape on it, and a picture of it, both as they were then.\n\nFETCHED, NOT SENT UP FRONT. The question tells the tutor what the board\nis and how many items of each kind it holds; the tutor reads the items,\nand sees the picture, with `read_board` (`screen.py`), which answers from\nthis.\n\nPRESENT ONLY WHEN A BOARD IS OPEN, and its presence is what turns on the\nboard's tools (graphs, figures, editing the board), beside the workspace\ntools every question is offered (`workspace.py`)."
+        "description": "A whiteboard the person had open when they asked: a short description\nof every shape on it, and a picture of it, both as they were then.\n\nSENT WHOLE ONLY WHEN SMALL. The question tells the tutor what the board\nis and how many items of each kind it holds, and carries the items of a\nsmall board, and the picture of one with handwriting on it; the tutor\nreads the rest with `read_board` (`screen.py`), which answers from this.\n\nPRESENT ONLY WHEN A BOARD IS OPEN, and its presence is what turns on the\nboard's tools (graphs, figures, editing the board), beside the workspace\ntools every question is offered (`workspace.py`)."
       },
       "Change": {
         "type": "string",
@@ -1904,7 +1904,7 @@
         },
         "type": "object",
         "title": "DocumentShown",
-        "description": "A structured document the person had on screen when they asked -- a\nflashcard deck, a beat, a notebook, a JSON file: the file's own JSON\ntext, what it says in words, and a picture of the editor the person is\nlooking at, all as they were then.\n\nTHE SAME DOCUMENT, TWO WAYS. A person works in an editor made for the\nformat; the tutor works on the text underneath, which models read and\nwrite well, and looks at the picture to see what the person sees.\n\nFETCHED, NOT SENT UP FRONT. The question tells the tutor what the\ndocument is and how big; the tutor reads it, and sees the picture, with\n`read_document` (`screen.py`), which answers from this.\n\nPRESENT ONLY WHEN SUCH A DOCUMENT IS OPEN (and no board is), and its\npresence is what brings the document kit. See `document.py`."
+        "description": "A structured document the person had on screen when they asked -- a\nflashcard deck, a beat, a notebook, a JSON file: the file's own JSON\ntext, what it says in words, and a picture of the editor the person is\nlooking at, all as they were then.\n\nTHE SAME DOCUMENT, TWO WAYS. A person works in an editor made for the\nformat; the tutor works on the text underneath, which models read and\nwrite well, and looks at the picture to see what the person sees.\n\nSENT WHOLE ONLY WHEN SMALL. The question tells the tutor what the\ndocument is and how big, and carries a small one in words and as its\ntext; the tutor reads the rest, and sees the picture, with\n`read_document` (`screen.py`), which answers from this.\n\nPRESENT ONLY WHEN SUCH A DOCUMENT IS OPEN (and no board is), and its\npresence is what brings the document kit. See `document.py`."
       },
       "Event": {
         "type": "string",

@@ -258,10 +258,11 @@ async def test_what_is_open_brings_its_kit_first_and_the_settings_still_hold(tes
     assert _names(on_board)[:7] == ["show_graph", "read_board", "view_board", *board.CHANGE_TOOLS]
     assert _systems(on_board)[1] == board.kit(True).system
     assert {"show_graph", "read_board"} <= set(on_board.server)
-    # Said in a line; its items, and the picture, wait for read_board.
+    # A small board goes whole (`screen.chosen`), its picture only on
+    # request; read_board is offered all the same.
     question = on_board.conversation[-1]
     assert "- sketch.tldr, a whiteboard, 1 item: 1 math." in question.text
-    assert "x^2 = 49" not in question.text and question.images == ()
+    assert '"latex":"x^2 = 49"' in question.text and question.images == ()
     read = on_board.server["read_board"]({"picture": True})
     assert "x^2 = 49" in read["text"] and read["images"] == ["b" * 64]
 
@@ -280,7 +281,7 @@ async def test_what_is_open_brings_its_kit_first_and_the_settings_still_hold(tes
     assert "read_document" in with_document.server and "read_board" not in with_document.server
     question = with_document.conversation[-1]
     assert "- cells.cards, a structured document (cards), 13 characters of JSON -- Deck: Cells." in question.text
-    assert '{"cards": []}' not in question.text
+    assert '{"cards": []}' in question.text  # small, so whole
 
 
 async def test_no_kit_says_how_to_teach_or_what_the_subject_is():
