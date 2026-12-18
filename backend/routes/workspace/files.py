@@ -32,7 +32,7 @@ from utils.base58 import decode_uuid, encode_uuid
 
 router = APIRouter(prefix="/workspace")
 
-Opened = Literal["course", "activity", "tutor", "memory"]
+OpenableKind = Literal["course", "activity", "tutor", "memory"]
 """The kinds `/workspace/files` opens: every kind but a person's work, which
 `/workspace/default` opens."""
 
@@ -49,7 +49,7 @@ class OpenFiles:
 
 @router.get("/files", operation_id="workspace.files")
 async def open_files(
-    kind: Opened,
+    kind: OpenableKind,
     db_session: DBSessionDependency,
     user_id: UserIDDependency,
     activity: str | None = None,
@@ -185,7 +185,7 @@ async def _in_work_of(
     return work is not None and await filesystems.access(db_session, user_id, work) is not None
 
 
-def _title(kind: Opened, email: str | None) -> str:
+def _title(kind: OpenableKind, email: str | None) -> str:
     """What the header calls these files, for the person or about somebody else."""
     if kind == "course":
         return "Course files"

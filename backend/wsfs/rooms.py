@@ -41,7 +41,7 @@ class Standing:
 
 
 @dataclass(frozen=True)
-class Held:
+class StoredFile:
     """A file, as wsfs reports it: its text, and the stored version that says it."""
 
     text: str
@@ -57,7 +57,7 @@ class Change:
 
 
 @dataclass(frozen=True)
-class Settled:
+class NothingToDo:
     """The room stands where the file does: nothing to do."""
 
 
@@ -87,7 +87,7 @@ class Carry:
 
 
 @dataclass(frozen=True)
-class Replace:
+class Replacement:
     """A room this host never filled that holds text already: brought to the
     file's text by a diff, never seeded on top.
 
@@ -100,7 +100,7 @@ class Replace:
     version: str
 
 
-Plan = Union[Settled, Seed, Rebase, Carry, Replace]
+Plan = Union[NothingToDo, Seed, Rebase, Carry, Replacement]
 """What a room needs, as `plan` decides it."""
 
 
@@ -116,12 +116,12 @@ def unseeded(room: Standing) -> bool:
     return room.base is None
 
 
-def standing_where_the_file_stands(room: Standing, file: Held) -> bool:
+def standing_where_the_file_stands(room: Standing, file: StoredFile) -> bool:
     """The room's base is the file's current version."""
     return room.base == file.version
 
 
-def already_says_it(room: Standing, file: Held) -> bool:
+def already_says_it(room: Standing, file: StoredFile) -> bool:
     """The same conclusion for a write whose bookkeeping has not arrived yet.
 
     The two travel by different routes -- the write through the server, the
@@ -130,18 +130,18 @@ def already_says_it(room: Standing, file: Held) -> bool:
     return room.text == file.text
 
 
-def plan(room: Standing, file: Held) -> Plan:
+def plan(room: Standing, file: StoredFile) -> Plan:
     """What `room` needs to say what `file` says, asked in this order:
     `Seed` (or, for an unseeded room that holds text, `Rebase` or
-    `Replace`), `Settled`, `Rebase`, else `Carry`."""
+    `Replacement`), `NothingToDo`, `Rebase`, else `Carry`."""
     if unseeded(room):
         if not room.text:
             return Seed(text=file.text, version=file.version)
         if already_says_it(room, file):
             return Rebase(version=file.version)
-        return Replace(text=file.text, version=file.version)
+        return Replacement(text=file.text, version=file.version)
     if standing_where_the_file_stands(room, file):
-        return Settled()
+        return NothingToDo()
     if already_says_it(room, file):
         return Rebase(version=file.version)
     assert room.base is not None
@@ -278,7 +278,7 @@ def _present(live: str, at: int, insert: str, after: str = "") -> int:
     there is to go on, as before.
     """
     longest = len(os.path.commonprefix([live[at : at + len(insert)], insert]))
-    window = after[:_FOLLOWED]
+    window = after[:_FOLLOWING_LENGTH]
     for have in range(longest, -1, -1):
         if live[at + have : at + have + len(window)] == window:
             return have
@@ -286,7 +286,7 @@ def _present(live: str, at: int, insert: str, after: str = "") -> int:
 
 
 # How much of what follows an insertion has to follow the room's copy of it too.
-_FOLLOWED = 16
+_FOLLOWING_LENGTH = 16
 
 
 def _carry(text: Text, change: Change) -> None:

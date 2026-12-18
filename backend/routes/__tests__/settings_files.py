@@ -201,7 +201,7 @@ async def test_a_name_taken_between_the_check_and_the_write_is_the_same_problem(
     await _changed(workspace, staff, name="Recursion", peer_to_peer=True)
 
     state = await _state(workspace)
-    taken = settings_files.TAKEN[ONE_NAME_PER_COURSE]
+    taken = settings_files.UNIQUENESS_PROBLEMS[ONE_NAME_PER_COURSE]
     assert state.in_effect == in_effect
     assert [(problem.where, problem.what, problem.blocks) for problem in state.problems] == [
         ("/name", "Another activity in this course has this name.", True)

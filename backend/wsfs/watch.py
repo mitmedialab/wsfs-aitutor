@@ -70,7 +70,7 @@ from .contract import Kind
 from .controller import Notice
 from .models import TextContent, WatchedFile
 from .service import Workspaces
-from .stream import Emitted
+from .stream import CommittedEvent
 from .tree import Node
 
 _log = logging.getLogger(__name__)
@@ -216,7 +216,7 @@ def schema_hash(schema: dict[str, Any] | None) -> str | None:
     return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
 
-class _Refused(Exception):
+class _BlockingProblems(Exception):
     """A watch answered problems: unwinds its savepoint."""
 
     def __init__(self, problems: list[Problem]) -> None:
@@ -249,7 +249,7 @@ class Watcher:
 
     _kind_of: OrderedDict[UUID, str | None] = field(default_factory=OrderedDict)
     _dirty: set[UUID] = field(default_factory=set)
-    _running: dict[UUID, asyncio.Task[None]] = field(default_factory=dict)
+    _running_tasks: dict[UUID, asyncio.Task[None]] = field(default_factory=dict)
     _checking_now: dict[UUID, tuple[asyncio.Lock, list[int]]] = field(default_factory=dict)
     """One check at a time per workspace, whoever asks: the task a commit
     sets off, `reconcile`, or a route that writes a file and checks it at
@@ -330,7 +330,7 @@ class Watcher:
 
     # -- what a commit sets off ---------------------------------------------
 
-    def committed(self, workspace_id: UUID, events: list[Emitted]) -> None:
+    def committed(self, workspace_id: UUID, events: list[CommittedEvent]) -> None:
         """A write to this workspace committed. Called inside its write lock,
         so this only notes it: the check runs after, in a task of its own."""
         if not self.watches or not events:
@@ -340,11 +340,11 @@ class Watcher:
             return
         self._dirty.add(workspace_id)
         loop = asyncio.get_running_loop()
-        task = self._running.get(workspace_id)
+        task = self._running_tasks.get(workspace_id)
         # One loop in a server; a task of another (a test's, ended) will
         # never run again, and stands for nothing.
         if task is None or task.done() or task.get_loop() is not loop:
-            self._running[workspace_id] = loop.create_task(self._checking(workspace_id))
+            self._running_tasks[workspace_id] = loop.create_task(self._checking(workspace_id))
 
     async def _checking(self, workspace_id: UUID) -> None:
         try:
@@ -362,17 +362,17 @@ class Watcher:
                 this = asyncio.current_task()
             except RuntimeError:  # closed with its loop, which a server's never is
                 this = None
-            if this is not None and self._running.get(workspace_id) is this:
-                del self._running[workspace_id]
+            if this is not None and self._running_tasks.get(workspace_id) is this:
+                del self._running_tasks[workspace_id]
 
     async def settled(self) -> None:
         """Wait until no check is running or due: for tests, and shutdown."""
         loop = asyncio.get_running_loop()
         while True:
-            for workspace_id, task in list(self._running.items()):
+            for workspace_id, task in list(self._running_tasks.items()):
                 if task.get_loop() is not loop and task.get_loop().is_closed():
-                    del self._running[workspace_id]
-            waiting = [task for task in self._running.values() if task.get_loop() is loop and not task.done()]
+                    del self._running_tasks[workspace_id]
+            waiting = [task for task in self._running_tasks.values() if task.get_loop() is loop and not task.done()]
             if not waiting:
                 return
             await asyncio.gather(*waiting, return_exceptions=True)
@@ -423,8 +423,8 @@ class Watcher:
             async with session.begin_nested():
                 problems = await watch.apply(session, workspace_id, text)
                 if any(problem.blocks for problem in problems):
-                    raise _Refused(problems)
-        except _Refused as refused:
+                    raise _BlockingProblems(problems)
+        except _BlockingProblems as refused:
             problems = refused.problems
         except IntegrityError:
             # Two versions racing for something only one may have (a slug,

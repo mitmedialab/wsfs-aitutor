@@ -38,7 +38,7 @@ class Chunk:
 
         delta: str
         """What this chunk added."""
-        accumulated: str
+        accumulated_text: str
         """The whole answer so far, this chunk included."""
         i: int
         """This chunk's place in the stream, from 0."""

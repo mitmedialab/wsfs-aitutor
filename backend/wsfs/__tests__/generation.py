@@ -12,7 +12,7 @@ from pycrdt import Text
 
 from wsfs.collaboration import InMemory
 from wsfs.collaboration.generation import unsaved
-from wsfs.rooms import CONTENT, Held, seeded
+from wsfs.rooms import CONTENT, StoredFile, seeded
 
 FIRST = "print(1)\n"
 
@@ -23,9 +23,9 @@ class _Files:
     def __init__(self, now: dict[str, str]) -> None:
         self._now = now
 
-    async def now(self, entry: str) -> Held | None:
+    async def now(self, entry: str) -> StoredFile | None:
         text = self._now.get(entry)
-        return None if text is None else Held(text=text, version="v2")
+        return None if text is None else StoredFile(text=text, version="v2")
 
     async def at(self, entry: str, version: str) -> str | None:
         return FIRST if version == "v1" else None

@@ -28,11 +28,11 @@ from .models import (
     TextContent,
     TransactionRow,
 )
-from .tree import Held, Node, occurrence_of
+from .tree import HoldingWrite, Node, occurrence_of
 
 
 @final
-class Emitted:
+class CommittedEvent:
     """An event and the stream position it was committed at.
 
     The position never reaches a client -- it exists so a stream can splice
@@ -126,7 +126,7 @@ class Stream:
             deleted_version=deletion.id,
             content=None
             if content is None
-            else Held(
+            else HoldingWrite(
                 content.id,
                 content.position,
                 self._kind(content),
@@ -142,7 +142,7 @@ class Stream:
 
     async def emitted(
         self, session: AsyncSession, rows: list[TransactionRow]
-    ) -> Emitted:
+    ) -> CommittedEvent:
         """The event one transaction's rows are.
 
         Public because the choke point has these rows in its hand the moment
@@ -153,7 +153,7 @@ class Stream:
         entry = await session.get(Entry, first_row.entry_id)
         assert entry is not None
         event = announced(rows)
-        return Emitted(
+        return CommittedEvent(
             position=first_row.position,
             event=StreamEvent(
                 type=event,
@@ -167,7 +167,7 @@ class Stream:
 
     async def _between(
         self, session: AsyncSession, workspace_id: UUID, after: int, through: int | None
-    ) -> list[Emitted]:
+    ) -> list[CommittedEvent]:
         all_rows = sorted(
             chain.from_iterable(
                 [
@@ -188,7 +188,7 @@ class Stream:
 
     async def since(
         self, session: AsyncSession, workspace_id: UUID, position: int
-    ) -> list[Emitted]:
+    ) -> list[CommittedEvent]:
         """Everything after `position`, as ONE observation of the five logs.
 
         Repeatable read, and not for tidiness. A transaction's rows are spread

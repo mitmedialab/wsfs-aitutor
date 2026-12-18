@@ -212,7 +212,7 @@ async def watch_rooms(body: RoomWatchRequest, user_id: UserIDDependency) -> Room
     ONE PER TAB, for all its rooms: a browser keeps about six connections to
     a host, the workspace's event stream holds one, and a watch per open file
     would take the rest. Held open like a stream, so the admission gate waves
-    it through (`utils.admission.LONG_LIVED`): it holds no connection to the
+    it through (`utils.admission.LONG_LIVED_SUFFIXES`): it holds no connection to the
     database while it waits."""
     local = _local()
     await may_enter_all(user_id, body.rooms.keys())

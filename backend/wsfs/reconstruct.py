@@ -49,7 +49,7 @@ from .models import (
 )
 from .text import Text
 
-NAME, PARENT, DELETED, CONTENT = (
+NAME, PARENT, DELETION, CONTENT = (
     "name_version",
     "parent_version",
     "deleted_version",
@@ -58,11 +58,11 @@ NAME, PARENT, DELETED, CONTENT = (
 
 
 @dataclass(frozen=True)
-class _Found:
+class _PropertyRows:
     """One property's rows, applied and refused, by the token naming them."""
 
-    applied: dict[UUID, Any]
-    refused: dict[UUID, Any]
+    applied_rows: dict[UUID, Any]
+    refused_rows: dict[UUID, Any]
 
     def at(self, token: UUID | None) -> Any | None:
         """Applied first.
@@ -73,7 +73,7 @@ class _Found:
         """
         if token is None:
             return None
-        return self.applied.get(token) or self.refused.get(token)
+        return self.applied_rows.get(token) or self.refused_rows.get(token)
 
 
 async def _applied(
@@ -158,36 +158,36 @@ async def reconstructed(
     of two thousand. Content is the exception: folding a delta chain is per
     file, and there is no batching that away.
     """
-    names = _Found(
-        applied=await _applied(session, Name, workspace_id, _tokens(versions, NAME)),
-        refused=await _refused(
+    names = _PropertyRows(
+        applied_rows=await _applied(session, Name, workspace_id, _tokens(versions, NAME)),
+        refused_rows=await _refused(
             session, RefusedName, workspace_id, _tokens(versions, NAME)
         ),
     )
-    parents = _Found(
-        applied=await _applied(
+    parents = _PropertyRows(
+        applied_rows=await _applied(
             session, Parent, workspace_id, _tokens(versions, PARENT)
         ),
-        refused=await _refused(
+        refused_rows=await _refused(
             session, RefusedParent, workspace_id, _tokens(versions, PARENT)
         ),
     )
-    deletions = _Found(
-        applied=await _applied(
-            session, Deletion, workspace_id, _tokens(versions, DELETED)
+    deletions = _PropertyRows(
+        applied_rows=await _applied(
+            session, Deletion, workspace_id, _tokens(versions, DELETION)
         ),
-        refused=await _refused(
-            session, RefusedDeletion, workspace_id, _tokens(versions, DELETED)
+        refused_rows=await _refused(
+            session, RefusedDeletion, workspace_id, _tokens(versions, DELETION)
         ),
     )
 
     content_tokens = _tokens(versions, CONTENT)
-    contents = _Found(
-        applied={
+    contents = _PropertyRows(
+        applied_rows={
             **await _applied(session, TextContent, workspace_id, content_tokens),
             **await _applied(session, BlobContent, workspace_id, content_tokens),
         },
-        refused={
+        refused_rows={
             **await _refused(session, RefusedText, workspace_id, content_tokens),
             **await _refused(session, RefusedBlob, workspace_id, content_tokens),
         },
@@ -216,7 +216,7 @@ async def reconstructed(
                     for field, token, row in (
                         (NAME, entry.name_version, name),
                         (PARENT, entry.parent_version, parent),
-                        (DELETED, entry.deleted_version, deletion),
+                        (DELETION, entry.deleted_version, deletion),
                         (CONTENT, entry.content_version, content),
                     )
                     if token is not None and row is None

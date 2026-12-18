@@ -27,7 +27,7 @@ from wsfs.text import (
     FOLD_IN_A_THREAD_ABOVE,
     Text,
     _Anchor,  # pyright: ignore[reportPrivateUsage]
-    _Reconstructed,  # pyright: ignore[reportPrivateUsage]
+    _ReconstructionCache,  # pyright: ignore[reportPrivateUsage]
     unseeded,
 )
 
@@ -273,7 +273,7 @@ async def test_a_big_fold_is_handed_to_a_thread(monkeypatch: MonkeyPatch):
 
 
 def test_reconstructed_forgets_the_least_recently_used():
-    cache = _Reconstructed(budget=10)
+    cache = _ReconstructionCache(budget=10)
     cache.put(ENTRY, 1, "aaaa")
     cache.put(ENTRY, 2, "bbbb")
     assert cache.get(ENTRY, 1) == "aaaa"  # touched, so 2 is now the oldest
@@ -285,7 +285,7 @@ def test_reconstructed_forgets_the_least_recently_used():
 
 
 def test_reconstructed_counts_characters_rather_than_versions():
-    cache = _Reconstructed(budget=10)
+    cache = _ReconstructionCache(budget=10)
     cache.put(ENTRY, 1, "a" * 6)
     cache.put(ENTRY, 2, "b" * 6)
     assert cache.get(ENTRY, 1) is None, "two of these do not fit, however few they are"
@@ -296,7 +296,7 @@ def test_reconstructed_counts_characters_rather_than_versions():
 
 
 def test_reconstructed_replaces_rather_than_double_counting():
-    cache = _Reconstructed(budget=10)
+    cache = _ReconstructionCache(budget=10)
     for _ in range(5):
         cache.put(ENTRY, 1, "aaaa")
     cache.put(ENTRY, 2, "bb")
@@ -305,7 +305,7 @@ def test_reconstructed_replaces_rather_than_double_counting():
 
 
 def test_reconstructed_finds_the_nearest_version_of_the_right_entry():
-    cache = _Reconstructed(budget=1000)
+    cache = _ReconstructionCache(budget=1000)
     cache.put(ENTRY, 2, "two")
     cache.put(ENTRY, 9, "nine")
     cache.put(OTHER, 7, "another entry's seven")
@@ -316,7 +316,7 @@ def test_reconstructed_finds_the_nearest_version_of_the_right_entry():
 
 
 def test_reconstructed_stops_offering_what_it_has_evicted():
-    cache = _Reconstructed(budget=8)
+    cache = _ReconstructionCache(budget=8)
     cache.put(ENTRY, 1, "aaaa")
     cache.put(ENTRY, 2, "bbbb")
     cache.put(ENTRY, 3, "cccc")

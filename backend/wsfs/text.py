@@ -110,7 +110,7 @@ class _Anchor:
 
 
 @final
-class _Reconstructed:
+class _ReconstructionCache:
     """Reconstructed text, kept under the write it belongs to.
 
     Sound with no invalidation step at all, which is the whole reason to key
@@ -171,7 +171,7 @@ class _Reconstructed:
 @final
 class Text:
     def __init__(self, *, remember: int = REMEMBERED_CHARACTERS) -> None:
-        self._reconstructions = _Reconstructed(budget=remember)
+        self._reconstructions = _ReconstructionCache(budget=remember)
 
     async def _anchor(self, session: AsyncSession, entry_id: UUID) -> _Anchor:
         """The cached text and the write it is as of; the empty text before

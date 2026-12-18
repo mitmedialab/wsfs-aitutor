@@ -65,7 +65,7 @@ from .contract import (
 from .minted import mint
 from .models import BlobContent, Type
 from .service import Submission, Workspaces
-from .stream import Emitted
+from .stream import CommittedEvent
 from .tree import Node
 
 SEPARATOR = "/"
@@ -333,7 +333,7 @@ async def placed_into(
     *,
     prune: bool = False,
     overwrite: bool = True,
-) -> tuple[PlacementResult, list[Emitted]]:
+) -> tuple[PlacementResult, list[CommittedEvent]]:
     """Make this workspace hold exactly these files, at these paths.
 
     `targets` is already taken apart and checked -- see `parsed`, which is what
@@ -357,7 +357,7 @@ async def placed_into(
     """
     schema, session = submission.schema, submission.session
     placement = PlacementResult(workspace=submission.workspace)
-    events: list[Emitted] = []
+    events: list[CommittedEvent] = []
 
     current = held_paths(await schema.tree.nodes(session, submission.workspace))
     holders: dict[Segments, UUID] = {
@@ -492,7 +492,7 @@ async def _pruned(
     placement: PlacementResult,
     current: Mapping[Segments, Node],
     targets: Mapping[Segments, str],
-) -> list[Emitted]:
+) -> list[CommittedEvent]:
     """Delete every live entry these paths did not name.
 
     THE DESTRUCTIVE HALF, and it is opt-in for that reason alone. "Make the
@@ -515,7 +515,7 @@ async def _pruned(
     """
     paths_to_keep = set(targets) | set(folders_of(targets))
     deepest = sorted(current.items(), key=lambda item: len(item[0]), reverse=True)
-    events: list[Emitted] = []
+    events: list[CommittedEvent] = []
     for path, node in deepest:
         if path in paths_to_keep:
             continue

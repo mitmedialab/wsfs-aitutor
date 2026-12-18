@@ -42,7 +42,7 @@ from starlette.responses import Response
 
 logger = logging.getLogger(__name__)
 
-RESERVED = 12
+RESERVED_CONNECTIONS = 12
 """Connections the gate does not hand out.
 
 A SLOT IS NOT A CONNECTION, and this is the correction for that. The gate
@@ -79,7 +79,7 @@ that the answer arrives while somebody still wants it.
 
 RETRY_AFTER_SECONDS = 2
 
-NEVER_QUEUED = ("/health", "/healthz")
+UNQUEUED_PATHS = ("/health", "/healthz")
 """Paths that must answer while everything else is being refused.
 
 A liveness probe behind the gate turns "busy" into "restarted", which is the
@@ -91,7 +91,7 @@ exist. It is here so that adding the route is all anybody has to remember,
 and it is listed as insurance rather than as a protection now in force.
 """
 
-LONG_LIVED = ("/stream", "/collaboration/rooms/watch")
+LONG_LIVED_SUFFIXES = ("/stream", "/collaboration/rooms/watch")
 """Suffixes of routes that are held open rather than answered and closed.
 
 An SSE stream lives for minutes. Counting one against a concurrency limit
@@ -107,7 +107,7 @@ minute holding nothing.
 WAITS_ON_A_MODEL: tuple[str, ...] = ()
 """Routes that spend their time waiting on a language model, not the database.
 
-EMPTY HERE: the tutor answers through a stream (see `LONG_LIVED`), so none of
+EMPTY HERE: the tutor answers through a stream (see `LONG_LIVED_SUFFIXES`), so none of
 the routes in this repository asks a model while its caller waits. A route
 that does -- an add-on's, say -- belongs in this list, as a pattern such as
 `r"/workspaces/[^/]+/judge$"`.
@@ -156,8 +156,8 @@ class Admission(BaseHTTPMiddleware):
         limit: int,
         wait_seconds: float = WAIT_SECONDS,
         retry_after: int = RETRY_AFTER_SECONDS,
-        never_queued: Iterable[str] = NEVER_QUEUED,
-        long_lived: Iterable[str] = LONG_LIVED,
+        never_queued: Iterable[str] = UNQUEUED_PATHS,
+        long_lived: Iterable[str] = LONG_LIVED_SUFFIXES,
         waits_on_a_model: Iterable[str] = WAITS_ON_A_MODEL,
         model_limit: int = MODEL_LIMIT,
     ) -> None:

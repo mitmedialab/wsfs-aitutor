@@ -80,12 +80,12 @@ async def _linked(session: AsyncSession, platform_id: ID, sub: str) -> User | No
     ).first()
 
 
-ADMIN_REFUSED = (
+ADMIN_REFUSAL = (
     "This is an administrator's account here, which can't be signed in to from a "
     "course. Sign in to this site directly."
 )
 
-GUEST_REFUSED = "This is a guest's account here, which can't be signed in to from a course."
+GUEST_REFUSAL = "This is a guest's account here, which can't be signed in to from a course."
 
 
 async def person(session: AsyncSession, platform: LtiPlatform, launch: Launch) -> User:
@@ -95,9 +95,9 @@ async def person(session: AsyncSession, platform: LtiPlatform, launch: Launch) -
     linked_user = await _linked(session, platform_id, launch.sub)
     if linked_user is not None:
         if linked_user.platform_admin:
-            raise LaunchRefusal(ADMIN_REFUSED, 403)
+            raise LaunchRefusal(ADMIN_REFUSAL, 403)
         if linked_user.guest:
-            raise LaunchRefusal(GUEST_REFUSED, 403)
+            raise LaunchRefusal(GUEST_REFUSAL, 403)
         await session.commit()
         return linked_user
 
@@ -114,9 +114,9 @@ async def person(session: AsyncSession, platform: LtiPlatform, launch: Launch) -
             409,
         )
     if any(match.platform_admin for match in matches):
-        raise LaunchRefusal(ADMIN_REFUSED, 403)
+        raise LaunchRefusal(ADMIN_REFUSAL, 403)
     if any(match.guest for match in matches):
-        raise LaunchRefusal(GUEST_REFUSED, 403)
+        raise LaunchRefusal(GUEST_REFUSAL, 403)
     if len(matches) > 1:
         raise LaunchRefusal(
             "More than one account here has your email. Ask an administrator to sort them out.",
@@ -169,7 +169,7 @@ async def enroll(session: AsyncSession, user: User, course_id: ID) -> None:
     there already, in whatever role. Commits. Refuses a guest, who is
     enrolled nowhere (403)."""
     if user.guest:
-        raise LaunchRefusal(GUEST_REFUSED, 403)
+        raise LaunchRefusal(GUEST_REFUSAL, 403)
     user_id = user.id
     await one_at_a_time(session, "enroll", user_id, course_id)
     enrollment = (

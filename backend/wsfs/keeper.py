@@ -23,12 +23,12 @@ from .collaboration import ICollaboration
 from .rooms import (
     Carry,
     Change,
-    Held,
+    StoredFile,
     Plan,
     Rebase,
-    Replace,
+    Replacement,
     Seed,
-    Settled,
+    NothingToDo,
     carried,
     plan,
     seeded,
@@ -56,7 +56,7 @@ _ROOMS = 2_000
 class Files(Protocol):
     """What the keeper reads of the files: their text now, and at a version."""
 
-    async def now(self, entry: str) -> Held | None:
+    async def now(self, entry: str) -> StoredFile | None:
         """What the file says, or None when it is not text a room can hold."""
 
     async def at(self, entry: str, version: str) -> str | None:
@@ -238,7 +238,7 @@ class Keeper:
         self._room_states[entry] = (True, base)
         await self._standings.remember(entry, base)
 
-    async def _settle(self, entry: str, file: Held) -> None:
+    async def _settle(self, entry: str, file: StoredFile) -> None:
         room = standing_of(
             await self._collaboration.document(entry), await self._standing(entry)
         )
@@ -246,19 +246,19 @@ class Keeper:
         await self._moved(entry, file.version)
 
     async def _act(self, entry: str, action: Plan) -> None:
-        if isinstance(action, Settled):
+        if isinstance(action, NothingToDo):
             return
         if isinstance(action, Seed):
             await self._collaboration.send(entry, seeded(action.text))
             return
         if isinstance(action, Rebase):
             return  # the room already says it; only this host had to be told
-        if isinstance(action, Replace):
+        if isinstance(action, Replacement):
             await self._replace(entry, action)
             return
         await self._carry(entry, action)
 
-    async def _replace(self, entry: str, replacement: Replace) -> None:
+    async def _replace(self, entry: str, replacement: Replacement) -> None:
         """The room's own text, whatever it is, taken to the file's by a
         diff against the room as it stands now."""
         live = await self._collaboration.document(entry)
@@ -344,7 +344,7 @@ class WsfsFiles:
         self._workspace_schema = workspace_schema
         self._database = database
 
-    async def now(self, entry: str) -> Held | None:
+    async def now(self, entry: str) -> StoredFile | None:
         """See `Files.now`. The version is the id of the write's transaction."""
         async with self._database.session() as session:
             content = await self._content_row(session, UUID(entry))
@@ -352,7 +352,7 @@ class WsfsFiles:
                 return None
             if not self._is_text(content):
                 return None
-            return Held(text=await self._text_of(session, content), version=str(content.id))
+            return StoredFile(text=await self._text_of(session, content), version=str(content.id))
 
     async def at(self, entry: str, version: str) -> str | None:
         """See `Files.at`."""

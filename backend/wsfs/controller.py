@@ -32,14 +32,14 @@ import logging
 from typing import Any, Callable, TypeVar, final
 from uuid import UUID
 
-from .stream import Emitted, Positions, Stream
+from .stream import CommittedEvent, Positions, Stream
 from database.root import Database
 
 T = TypeVar("T")
 
 _log = logging.getLogger(__name__)
 
-Committed = Callable[[UUID, list[Emitted]], None]
+CommitListener = Callable[[UUID, list[CommittedEvent]], None]
 """Told of each write's events once it has committed, inside the workspace's
 write lock: it must not block (`watch.Watcher.committed` only notes it)."""
 
@@ -58,10 +58,10 @@ class Notice:
     payload: dict[str, Any]
 
 
-Streamed = Emitted | Notice
+StreamItem = CommittedEvent | Notice
 """What a stream's queue holds."""
 
-SubmitFn = Callable[[], Awaitable[tuple[T, list[Emitted]]]]
+SubmitFn = Callable[[], Awaitable[tuple[T, list[CommittedEvent]]]]
 """One unit of work for `WorkspaceController.submit`. It opens its own
 session, commits inside, and returns its result and the events that commit
 produced."""
@@ -73,14 +73,14 @@ class WorkspaceController:
     one's events to every stream open on it. Got from `ControllerRegistry`."""
 
     def __init__(
-        self, workspace_id: UUID, positions: Positions, committed: Committed | None = None
+        self, workspace_id: UUID, positions: Positions, committed: CommitListener | None = None
     ) -> None:
         self.workspace_id = workspace_id
         self.positions = positions
         self._committed = committed
         """The workspace's position counter, which `service.approve` takes from."""
         self._serial = asyncio.Lock()  # the queue: one write at a time
-        self.streams: set[asyncio.Queue[Streamed]] = set()
+        self.streams: set[asyncio.Queue[StreamItem]] = set()
         """The queue of each open stream on this workspace."""
 
     async def submit(self, fn: SubmitFn[T]) -> T:
@@ -121,7 +121,7 @@ class ControllerRegistry:
         stream: Stream,
         *,
         grace_seconds: float = 30.0,
-        committed: Committed | None = None,
+        committed: CommitListener | None = None,
     ) -> None:
         self._database = database
         self._stream = stream
@@ -153,7 +153,7 @@ class ControllerRegistry:
             await self._leave(workspace_id)
 
     async def acquire_stream(
-        self, workspace_id: UUID, queue: asyncio.Queue[Streamed]
+        self, workspace_id: UUID, queue: asyncio.Queue[StreamItem]
     ) -> WorkspaceController:
         """Open a stream on this workspace: `queue` gets every event committed
         from now on. Pair with `release_stream`."""
@@ -163,7 +163,7 @@ class ControllerRegistry:
         return controller
 
     async def release_stream(
-        self, workspace_id: UUID, queue: asyncio.Queue[Streamed]
+        self, workspace_id: UUID, queue: asyncio.Queue[StreamItem]
     ) -> None:
         """Close a stream `acquire_stream` opened. The controller retires
         `grace_seconds` after nothing holds it."""

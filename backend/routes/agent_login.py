@@ -79,7 +79,7 @@ def _refused(reason: str, *args: object) -> HTTPException:
     )
 
 
-SHOWN = 80
+EMAIL_CHARACTERS_SHOWN = 80
 """Characters of an email the log shows at most."""
 
 ONCE = ("authorization", "x-agent-email")
@@ -93,7 +93,7 @@ def _shown(email: str | None) -> str:
         return "(no email)"
     if PREFIX in email.lower():
         return "(not shown: it holds what looks like an agent token)"
-    return repr(email[:SHOWN]) + ("..." if len(email) > SHOWN else "")
+    return repr(email[:EMAIL_CHARACTERS_SHOWN]) + ("..." if len(email) > EMAIL_CHARACTERS_SHOWN else "")
 
 
 def _presented(authorization: str | None) -> str | None:

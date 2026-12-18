@@ -59,7 +59,7 @@ Lookup = Callable[[UUID], Awaitable["Node | None"]]
 
 @final
 @dataclass(frozen=True)
-class Held:
+class HoldingWrite:
     """Which write currently holds an entry's content, and where it landed."""
 
     version: UUID
@@ -81,7 +81,7 @@ class Node:
     parent_version: UUID
     deleted: bool
     deleted_version: UUID
-    content: Held | None
+    content: HoldingWrite | None
     modified_at: Occurrence
     """Whichever of the four rows above landed last -- the entry's mtime."""
 
@@ -130,7 +130,7 @@ def modified_of(
     name: Name,
     parent: Parent,
     deletion: Deletion,
-    content: Held | None,
+    content: HoldingWrite | None,
 ) -> Occurrence:
     """Of the rows that currently place an entry, when the last of them landed.
 
@@ -153,7 +153,7 @@ def node_of(row: Row[Any]) -> Node:
     content = (
         None
         if version is None
-        else Held(version, position, Kind(kind), occurred(version, offset, accepted_at))
+        else HoldingWrite(version, position, Kind(kind), occurred(version, offset, accepted_at))
     )
     return Node(
         entry=entry,

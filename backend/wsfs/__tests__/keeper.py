@@ -23,7 +23,7 @@ from pycrdt import Doc, Text
 
 from wsfs.collaboration import InMemory, YSweet
 from wsfs.keeper import Keeper
-from wsfs.rooms import CONTENT, Held
+from wsfs.rooms import CONTENT, StoredFile
 
 ENTRY = "entry"
 
@@ -64,10 +64,10 @@ class _File:
         self.versions[version] = text
         self.head = version
 
-    async def now(self, entry: str) -> Held | None:
+    async def now(self, entry: str) -> StoredFile | None:
         if self.head is None:
             return None
-        return Held(text=self.versions[self.head], version=self.head)
+        return StoredFile(text=self.versions[self.head], version=self.head)
 
     async def at(self, entry: str, version: str) -> str | None:
         return self.versions.get(version)

@@ -16,7 +16,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 from database.sqlmodel_utils.associations import ID, WithID, WithTime, ForeignKeyField
-from wsfs.models import USERS, WORKSPACES, Entry, Execution, Minted, named
+from wsfs.models import USERS, WORKSPACES, Entry, Execution, WithMintedID, named
 
 
 # -- the tutor ------------------------------------------------------------------------
@@ -32,7 +32,7 @@ from wsfs.models import USERS, WORKSPACES, Entry, Execution, Minted, named
 
 
 class ChatQuestion(  # pyright: ignore[reportUnsafeMultipleInheritance]
-    Minted, WithTime, named("chat_questions"), table=True
+    WithMintedID, WithTime, named("chat_questions"), table=True
 ):
     """One question put to the tutor.
 
@@ -76,7 +76,7 @@ class ChatAttachment(WithID, named("chat_attachments"), table=True):
     many panels showed it. The table keeps its old name.
 
     A ROW PER FILE, not a list on the question. The same argument as
-    `Snapshotted`: "which questions was this file on screen for" and "was this
+    `WorkspaceSnapshot`: "which questions was this file on screen for" and "was this
     run ever shown to the tutor" are the questions worth asking of these, and
     each is an index on a column -- inside a JSON blob each is a scan of every
     question anybody ever asked.

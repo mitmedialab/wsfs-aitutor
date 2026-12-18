@@ -38,7 +38,7 @@ from wsfs import main as wsfs
 from wsfs.backend import get_backend
 from wsfs import backend as wsfs_backend
 from wsfs.contract import Move, Refusal, Rename
-from wsfs.controller import Notice, Streamed, WorkspaceController
+from wsfs.controller import Notice, StreamItem, WorkspaceController
 from wsfs.minted import mint
 from wsfs.watch import WATCHED_STATE, Problem, Watch, Watcher, WatchedState, schema_hash
 
@@ -272,13 +272,13 @@ async def test_the_route_says_where_each_watched_file_stands(
     assert state["in_effect_since"] == state["checked_at"]
 
 
-def _watched(told: list[Streamed]) -> list[dict]:
+def _watched(told: list[StreamItem]) -> list[dict]:
     """The watched-file notices a stream's queue was given, in order."""
     return [item.payload for item in told if isinstance(item, Notice) and item.event == WATCHED_STATE]
 
 
-async def _drained(queue: asyncio.Queue[Streamed]) -> list[Streamed]:
-    items: list[Streamed] = []
+async def _drained(queue: asyncio.Queue[StreamItem]) -> list[StreamItem]:
+    items: list[StreamItem] = []
     while not queue.empty():
         items.append(queue.get_nowait())
     return items
@@ -293,7 +293,7 @@ async def test_each_check_is_told_to_the_workspaces_open_streams(
     _, staff, _, files = await _course_files(test_session)
     email = await _email_of(test_session, staff)
     registry = get_backend().registry
-    queue: asyncio.Queue[Streamed] = asyncio.Queue()
+    queue: asyncio.Queue[StreamItem] = asyncio.Queue()
     _ = await registry.acquire_stream(files, queue)
     try:
         await wsfs.place(workspace=files, files={"course.json": _said("Brooks")}, user=staff, warm=False)

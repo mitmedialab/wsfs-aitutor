@@ -297,7 +297,7 @@ and the editor draws them as a form from their schema.
   slug to the platform, and a course's name to the platform. A version
   whose check passed, but whose name or slug another write took a moment
   later, is refused by the database, with the same problem the check gives
-  (`settings_files.TAKEN`).
+  (`settings_files.UNIQUENESS_PROBLEMS`).
 - **Paths** in the settings name files in `/course/` or `/activity/`. A
   path to a file that isn't there yet is a note, and skipped until it is
   there; the rest of the version takes effect.

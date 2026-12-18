@@ -26,7 +26,7 @@ from wsfs.keeper import Keeper
 from wsfs.main import WARM_AHEAD_MOST_CHARS, worth_warming_ahead
 from wsfs.contract import Type
 from wsfs.place import Change, PlacementResult, PlacedEntry
-from wsfs.rooms import CONTENT, Held
+from wsfs.rooms import CONTENT, StoredFile
 
 TEXT = "def main():\n    return 1\n"
 
@@ -59,8 +59,8 @@ class _SlowRoom:
 
 
 class _File:
-    async def now(self, entry: str) -> Held | None:
-        return Held(text=TEXT, version="v1")
+    async def now(self, entry: str) -> StoredFile | None:
+        return StoredFile(text=TEXT, version="v1")
 
     async def at(self, entry: str, version: str) -> str | None:
         return TEXT if version == "v1" else None

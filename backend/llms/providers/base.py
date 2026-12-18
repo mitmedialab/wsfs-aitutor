@@ -380,7 +380,7 @@ class Provider(ABC):
                     accumulated += content
                     yield Event.Text(
                         type="chunk",
-                        payload=Chunk.Text(delta=content, accumulated=accumulated, i=i),
+                        payload=Chunk.Text(delta=content, accumulated_text=accumulated, i=i),
                     )
                     i += 1
                 if events_at_end is not None and not interrupted:

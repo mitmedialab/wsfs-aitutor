@@ -97,7 +97,7 @@ from .contract import (
     TextContentResponse,
     Write,
 )
-from .controller import Notice, Streamed, WorkspaceController
+from .controller import Notice, StreamItem, WorkspaceController
 from .models import (
     BlobContent,
     Entry,
@@ -107,12 +107,12 @@ from .models import (
     StreamToken,
     TextContent,
 )
-from .stream import Emitted
+from .stream import CommittedEvent
 from .resolve import resolve_content
 
 TOKEN_TTL = timedelta(seconds=60)
 
-SHARDING_ACKNOWLEDGED = "WSFS_WORKSPACES_ARE_ROUTED_STICKILY"
+SHARDING_ACKNOWLEDGMENT = "WSFS_WORKSPACES_ARE_ROUTED_STICKILY"
 
 
 def refuse_to_split_the_brain() -> None:
@@ -128,10 +128,10 @@ def refuse_to_split_the_brain() -> None:
     one instance is the host's promise, and ARCHITECTURE.md invariant 11 says
     what it costs to break it."""
     workers = int(os.getenv("WEB_CONCURRENCY", "1"))
-    if workers > 1 and not os.getenv(SHARDING_ACKNOWLEDGED):
+    if workers > 1 and not os.getenv(SHARDING_ACKNOWLEDGMENT):
         raise RuntimeError(
             f"WEB_CONCURRENCY={workers} would serve one workspace from several "
-            f"processes. Run a single worker, or set {SHARDING_ACKNOWLEDGED} "
+            f"processes. Run a single worker, or set {SHARDING_ACKNOWLEDGMENT} "
             "once each workspace is pinned to exactly one of them."
         )
 
@@ -145,7 +145,7 @@ class Reconciliation:
 
     applied_transactions: list[UUID] = field(default_factory=list)
     rejected_transactions: list[RejectedTransaction] = field(default_factory=list)
-    events: list[Emitted] = field(default_factory=list)
+    events: list[CommittedEvent] = field(default_factory=list)
 
     def record(self, transaction: UUID, outcome: service.Outcome) -> None:
         self.events.extend(outcome.events)
@@ -293,7 +293,7 @@ async def submitting(
             blobs=backend.blobs,
             positions=controller.positions,
             writable=writable,
-            pinned=await backend.watcher.pinned(session, controller.workspace_id),
+            pinned_names=await backend.watcher.pinned(session, controller.workspace_id),
         )
 
 
@@ -303,7 +303,7 @@ async def initialize_within(
     user_id: UUID,
     body: InitializeRequest,
     writable: bool = True,
-) -> tuple[InitializeResponse, list[Emitted]]:
+) -> tuple[InitializeResponse, list[CommittedEvent]]:
     """ONE database transaction: adjudicate the outbox in order, settle names,
     snapshot, and mint the position-bound token together. Splitting it apart
     kills the no-flicker and no-gap guarantees silently."""
@@ -335,7 +335,7 @@ async def apply_within(
     user_id: UUID,
     request: SubmittedRequest,
     writable: bool = True,
-) -> tuple[service.Outcome, list[Emitted]]:
+) -> tuple[service.Outcome, list[CommittedEvent]]:
     async with submitting(backend, controller, user_id, writable) as submission:
         outcome = await service.adjudicate(submission, request)
         events = [*outcome.events, *await service.settle(submission)]
@@ -363,7 +363,7 @@ def _room_holds(request: SubmittedRequest, outcome: service.Outcome) -> bool:
 
 async def clone_within(
     backend: Backend, controller: WorkspaceController, user_id: UUID, source: UUID
-) -> tuple[CloneResult, list[Emitted]]:
+) -> tuple[CloneResult, list[CommittedEvent]]:
     """ONE database transaction, in the TARGET's controller, for the same
     reason Initialize is one: what is being appended is a tree, and a tree
     half-appended is a workspace holding folders whose contents never arrived.
@@ -385,7 +385,7 @@ async def place_within(
     targets: Mapping[placing.Segments, placing.Content],
     prune: bool,
     overwrite: bool,
-) -> tuple[PlacementResult, list[Emitted]]:
+) -> tuple[PlacementResult, list[CommittedEvent]]:
     """ONE database transaction, like Initialize and like a clone: what is
     being appended is a tree, and a tree half-appended is a workspace holding
     folders whose contents never arrived."""
@@ -507,7 +507,7 @@ def warm_later(backend: Backend, entries: Sequence[UUID]) -> None:
     held for the whole fill -- seconds per file, for every student opening a
     problem set at once. Detached, the slot is returned with the response.
     What warming costs in connections is bounded process-wide by
-    `WARMING_GATE` however it is started, which is what `RESERVED` in the
+    `WARMING_GATE` however it is started, which is what `RESERVED_CONNECTIONS` in the
     host's admission gate is sized against.
 
     LOST ON SHUTDOWN, and that costs nothing: the rooms it did not reach are
@@ -645,7 +645,7 @@ async def follow(
     backend: Backend,
     workspace_id: UUID,
     after: int,
-    queue: asyncio.Queue[Streamed],
+    queue: asyncio.Queue[StreamItem],
     may_stay: Callable[[], Awaitable[bool]],
     standing: Callable[[], Awaitable[Sequence[Notice]]] | None = None,
 ) -> AsyncIterator[str]:
@@ -888,7 +888,7 @@ async def revise_within(
     user_id: UUID,
     target: placing.Segments,
     edit: Callable[[str | None], str],
-) -> tuple[PlacementResult, list[Emitted]]:
+) -> tuple[PlacementResult, list[CommittedEvent]]:
     async with submitting(backend, controller, user_id) as submission:
         paths = placing.held_paths(
             await backend.schema.tree.nodes(submission.session, controller.workspace_id)
@@ -930,7 +930,7 @@ async def remove_within(
     controller: WorkspaceController,
     user_id: UUID,
     target: placing.Segments,
-) -> tuple[str | None, list[Emitted]]:
+) -> tuple[str | None, list[CommittedEvent]]:
     """ONE database transaction: the subtree deepest first, as `prune`
     deletes, so no folder is tombstoned with its contents still live."""
     async with submitting(backend, controller, user_id) as submission:
@@ -944,7 +944,7 @@ async def remove_within(
         )
         if not to_delete:
             return f"nothing is at {placing.joined(target)}", []
-        events: list[Emitted] = []
+        events: list[CommittedEvent] = []
         for path in to_delete:
             node = paths[path]
             outcome = await service.adjudicate(
@@ -1375,7 +1375,7 @@ async def stream_events(
     # rather than above, which the generated client carries.
     async with backend.database.session() as session:
         after, user_id = await claim_token(backend, session, workspace_id, token)
-    queue: asyncio.Queue[Streamed] = asyncio.Queue()
+    queue: asyncio.Queue[StreamItem] = asyncio.Queue()
 
     async def allowed() -> bool:
         return await still_reaches(workspace_id, user_id)

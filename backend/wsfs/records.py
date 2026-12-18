@@ -38,7 +38,7 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from .contract import Execute, Snapshot
-from .models import LOGS, REFUSED_LOGS, Entry, Execution, Snapshotted
+from .models import LOGS, REFUSED_LOGS, Entry, Execution, WorkspaceSnapshot
 
 
 async def _issued(session: AsyncSession, versions: set[UUID]) -> set[UUID]:
@@ -138,9 +138,9 @@ async def refuses_execution(
 ) -> str | None:
     within = (
         await session.exec(
-            select(Snapshotted.entry_id).where(
-                col(Snapshotted.snapshot) == request.snapshot,
-                col(Snapshotted.workspace_id) == workspace_id,
+            select(WorkspaceSnapshot.entry_id).where(
+                col(WorkspaceSnapshot.snapshot) == request.snapshot,
+                col(WorkspaceSnapshot.workspace_id) == workspace_id,
             )
         )
     ).all()
@@ -165,8 +165,8 @@ async def already_recorded(
     if isinstance(request, Snapshot):
         existing = (
             await session.exec(
-                select(Snapshotted.id)
-                .where(col(Snapshotted.snapshot) == request.transaction)
+                select(WorkspaceSnapshot.id)
+                .where(col(WorkspaceSnapshot.snapshot) == request.transaction)
                 .limit(1)
             )
         ).first()
@@ -183,9 +183,9 @@ async def already_recorded(
 
 def snapshot_rows(
     workspace_id: UUID, user_id: UUID, request: Snapshot
-) -> list[Snapshotted]:
+) -> list[WorkspaceSnapshot]:
     return [
-        Snapshotted(
+        WorkspaceSnapshot(
             snapshot=request.transaction,
             entry_id=entry.id,
             user_id=user_id,
@@ -235,13 +235,13 @@ async def executions_of(
 
 async def entries_in(
     session: AsyncSession, workspace_id: UUID, snapshot: UUID
-) -> list[Snapshotted]:
+) -> list[WorkspaceSnapshot]:
     return list(
         (
             await session.exec(
-                select(Snapshotted).where(
-                    col(Snapshotted.snapshot) == snapshot,
-                    col(Snapshotted.workspace_id) == workspace_id,
+                select(WorkspaceSnapshot).where(
+                    col(WorkspaceSnapshot.snapshot) == snapshot,
+                    col(WorkspaceSnapshot.workspace_id) == workspace_id,
                 )
             )
         ).all()

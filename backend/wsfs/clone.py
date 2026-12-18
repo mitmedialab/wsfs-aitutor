@@ -4,7 +4,7 @@ A CLONE IS A COPY, not a share. The target gets its own entries, its own logs
 and its own positions, because two workspaces sharing a log would be one
 workspace under two names: a write in either would surface in both, which is
 the opposite of what somebody cloning a workspace wants. What copying loses is
-where each file came from, and that is exactly what `models.ClonedFrom` keeps.
+where each file came from, and that is exactly what `models.EntryClone` keeps.
 
 IT GOES THROUGH THE ORDINARY DOOR. Every file is created by an ordinary
 `Create`, adjudicated by `service.adjudicate` and stamped by the same choke
@@ -38,9 +38,9 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from . import service
 from .contract import BinaryBody, Body, Create, Kind, Refusal, Rejection, TextBody
 from .minted import mint
-from .models import BlobContent, ClonedFrom, Type
+from .models import BlobContent, EntryClone, Type
 from .service import Submission, Workspaces
-from .stream import Emitted
+from .stream import CommittedEvent
 from .tree import Node
 
 
@@ -207,7 +207,7 @@ async def content_of(
 
 async def copied_into(
     submission: Submission, source: UUID
-) -> tuple[CloneResult, list[Emitted]]:
+) -> tuple[CloneResult, list[CommittedEvent]]:
     """Copy `source`'s live tree into the workspace this submission is for.
 
     ONE UNIT OF WORK, in the target's controller, for the same reason
@@ -224,7 +224,7 @@ async def copied_into(
     """
     schema, session = submission.schema, submission.session
     clone_result = CloneResult(source=source, target=submission.workspace)
-    events: list[Emitted] = []
+    events: list[CommittedEvent] = []
     copies: dict[UUID, UUID] = {}
     stillborn: set[UUID] = set()
     """Source entries the target did not take. Their descendants are reported
@@ -271,7 +271,7 @@ async def copied_into(
             )
         )
         session.add(
-            ClonedFrom(
+            EntryClone(
                 source_workspace_id=source,
                 target_workspace_id=submission.workspace,
                 source_entry_id=node.id,

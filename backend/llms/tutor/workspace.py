@@ -48,7 +48,7 @@ from wsfs.models import (
     Execution,
     RefusedBlob,
     RefusedText,
-    Snapshotted,
+    WorkspaceSnapshot,
     TextContent,
 )
 from wsfs.service import Workspaces
@@ -323,7 +323,7 @@ MOST_RUNS = 5
 MOST_OUTPUT_SHOWN = 6_000
 """Characters of each run's output shown, middle removed. See `_abridge`."""
 
-MOST_LISTED = 300
+MOST_PATHS_LISTED = 300
 """How many paths one `list_files` answers with at most."""
 
 MOST_VERSIONS_LISTED = 20
@@ -576,8 +576,8 @@ class TutorView:
             return await self._list_folder(folder)
         student = await self.student_files()
         paths = sorted(student.files)
-        lines = [_listing_line(student.files[path]) for path in paths[:MOST_LISTED]]
-        more = f"\n…and {len(paths) - MOST_LISTED} more." if len(paths) > MOST_LISTED else ""
+        lines = [_listing_line(student.files[path]) for path in paths[:MOST_PATHS_LISTED]]
+        more = f"\n…and {len(paths) - MOST_PATHS_LISTED} more." if len(paths) > MOST_PATHS_LISTED else ""
         answer = (
             f"The workspace has no files, {student.as_of}."
             if not paths
@@ -591,7 +591,7 @@ class TutorView:
                 inside = sorted(path for path in folder_files if path.startswith(one.at + "/"))
                 answer += f"\n\n{one.at} -- {one.about}: " + (
                     f"{_count(len(inside), 'file')}.\n"
-                    + "\n".join(_listing_line(folder_files[path]) for path in inside[:MOST_LISTED])
+                    + "\n".join(_listing_line(folder_files[path]) for path in inside[:MOST_PATHS_LISTED])
                     if inside
                     else "empty."
                 )
@@ -620,11 +620,11 @@ class TutorView:
             if folder in files.files:
                 return _refuse(f"{folder} is a file, not a folder. Read it with read_file.")
             return _refuse(f"There is no folder {folder}.")
-        lines = [_listing_line(files.files[path]) for path in inside[:MOST_LISTED]]
+        lines = [_listing_line(files.files[path]) for path in inside[:MOST_PATHS_LISTED]]
         if lazy_here and not inside:
             lines = [f"{one.at}  -- {one.about}" for one in lazy_here]
             return _ok(f"{folder}: {_count(len(lazy_here), 'folder')}.\n" + "\n".join(lines))
-        more = f"\n…and {len(inside) - MOST_LISTED} more." if len(inside) > MOST_LISTED else ""
+        more = f"\n…and {len(inside) - MOST_PATHS_LISTED} more." if len(inside) > MOST_PATHS_LISTED else ""
         return _ok(f"{folder}, {files.as_of}: {_count(len(inside), 'file')}.\n" + "\n".join(lines) + more)
 
     async def read_file(self, tool_input: dict[str, Any]) -> dict[str, Any]:
@@ -888,10 +888,10 @@ async def _files_at_snapshot(
         return None
     rows = (
         await session.exec(
-            select(Snapshotted).where(
-                col(Snapshotted.snapshot) == snapshot,
-                col(Snapshotted.workspace_id) == workspace_id,
-                col(Snapshotted.user_id) == user_id,
+            select(WorkspaceSnapshot).where(
+                col(WorkspaceSnapshot.snapshot) == snapshot,
+                col(WorkspaceSnapshot.workspace_id) == workspace_id,
+                col(WorkspaceSnapshot.user_id) == user_id,
             )
         )
     ).all()
@@ -1050,9 +1050,9 @@ async def _read_run_versions(
     if not snapshots:
         return {}
     rows = await session.exec(
-        select(Snapshotted.snapshot, Snapshotted.entry_id, Snapshotted.content_version).where(
-            col(Snapshotted.workspace_id) == workspace_id,
-            col(Snapshotted.snapshot).in_(snapshots),
+        select(WorkspaceSnapshot.snapshot, WorkspaceSnapshot.entry_id, WorkspaceSnapshot.content_version).where(
+            col(WorkspaceSnapshot.workspace_id) == workspace_id,
+            col(WorkspaceSnapshot.snapshot).in_(snapshots),
         )
     )
     return {(snapshot, entry): version for snapshot, entry, version in rows}

@@ -6,7 +6,7 @@ deployment it serves the built frontend from `./static` at `/`.
 """
 
 from database.root import db, CAPACITY
-from utils.admission import Admission, RESERVED
+from utils.admission import Admission, RESERVED_CONNECTIONS
 from routes import (
     activity,
     agent_login,
@@ -116,7 +116,7 @@ class CrossOriginIsolationHeaders(BaseHTTPMiddleware):
 
 app.add_middleware(CrossOriginIsolationHeaders)
 
-app.add_middleware(Admission, limit=CAPACITY - RESERVED)
+app.add_middleware(Admission, limit=CAPACITY - RESERVED_CONNECTIONS)
 """ADDED BEFORE CORS, which means CORS wraps it (see
 `test_cors_wraps_the_admission_gate`): middleware added later sits
 further out, and a 503 that reaches a browser without the CORS headers cannot

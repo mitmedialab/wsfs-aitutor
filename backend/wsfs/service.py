@@ -94,7 +94,7 @@ class Outcome:
     """What the client is told, and what the workspace's streams are told."""
 
     response: Response
-    events: list[stream.Emitted] = field(default_factory=list)
+    events: list[stream.CommittedEvent] = field(default_factory=list)
 
 
 class Deferrals:
@@ -149,7 +149,7 @@ class Submission:
     and drafts. True for everything in-process (`place`, `clone`): those
     callers decided whose behalf they act on themselves."""
 
-    pinned: frozenset[str] = frozenset()
+    pinned_names: frozenset[str] = frozenset()
     """Names at the root that may not be deleted, renamed or moved: the files
     the app acts on (`watch.Watcher.pinned`). Refused `Refusal.PINNED`."""
 
@@ -285,27 +285,27 @@ def refuses_name(name: str) -> str | None:
 
 @final
 @dataclass(frozen=True)
-class Unwelcoming:
+class FolderRefusals:
     """The three ways a folder can fail to take an entry, in the words the
     site asking uses for it. A create is going to a `parent`; a move is going
     to a `destination`; the fault is the same either way and the client needs
     to hear which of its own words it applies to."""
 
-    unknown: str
+    unknown_folder: str
     not_a_folder: str
-    deleted: str
+    deleted_folder: str
 
 
-AS_PARENT = Unwelcoming(
-    unknown=Refusal.PARENT_UNKNOWN,
+AS_PARENT = FolderRefusals(
+    unknown_folder=Refusal.PARENT_UNKNOWN,
     not_a_folder=Refusal.PARENT_NOT_A_FOLDER,
-    deleted=Refusal.PARENT_DELETED,
+    deleted_folder=Refusal.PARENT_DELETED,
 )
 
-AS_DESTINATION = Unwelcoming(
-    unknown=Refusal.DESTINATION_UNKNOWN,
+AS_DESTINATION = FolderRefusals(
+    unknown_folder=Refusal.DESTINATION_UNKNOWN,
     not_a_folder=Refusal.DESTINATION_NOT_A_FOLDER,
-    deleted=Refusal.DESTINATION_DELETED,
+    deleted_folder=Refusal.DESTINATION_DELETED,
 )
 
 
@@ -342,7 +342,7 @@ async def _destination(submission: Submission, parent: UUID | None) -> Destinati
     )
 
 
-def _unwelcoming(where: Destination, reasons: Unwelcoming) -> str | None:
+def _unwelcoming(where: Destination, reasons: FolderRefusals) -> str | None:
     """A folder that cannot take an entry, and why.
 
     "Never existed" and "was deleted" are kept apart deliberately. Under
@@ -355,12 +355,12 @@ def _unwelcoming(where: Destination, reasons: Unwelcoming) -> str | None:
     if where.parent is None:
         return None  # the root takes everything
     if where.holder is None:
-        return reasons.unknown
+        return reasons.unknown_folder
     if not where.holder.is_folder:
         return reasons.not_a_folder
     assert where.lineage is not None
     if where.holder.deleted or where.lineage.interrupted:
-        return reasons.deleted
+        return reasons.deleted_folder
     return None
 
 
@@ -394,7 +394,7 @@ async def _bytes_are_missing(submission: Submission, body: Body | None) -> bool:
 
 def _pinned(submission: Submission, node: Node) -> str | None:
     """A file the app acts on stays where it is, under its name."""
-    if node.parent is None and node.name in submission.pinned:
+    if node.parent is None and node.name in submission.pinned_names:
         return Refusal.PINNED
     return None
 
@@ -630,10 +630,10 @@ async def _conflicting_version(
 # -- the choke point ---------------------------------------------------------------
 
 
-Applied = tuple[TransactionRow, ...]
+AppliedRows = tuple[TransactionRow, ...]
 
 
-async def approve(submission: Submission, *rows: TransactionRow) -> Applied:
+async def approve(submission: Submission, *rows: TransactionRow) -> AppliedRows:
     """Take the next position, stamp it onto the rows, append them.
 
     The position comes from the controller that owns this workspace, in
@@ -655,13 +655,13 @@ async def approve(submission: Submission, *rows: TransactionRow) -> Applied:
     return rows
 
 
-async def _acknowledge(submission: Submission, rows: Applied) -> Outcome:
+async def _acknowledge(submission: Submission, rows: AppliedRows) -> Outcome:
     return Outcome(Acknowledgment(), await _announcing(submission, rows))
 
 
 async def _announcing(
-    submission: Submission, *transactions: Applied | None
-) -> list[stream.Emitted]:
+    submission: Submission, *transactions: AppliedRows | None
+) -> list[stream.CommittedEvent]:
     return [
         await submission.stream.emitted(submission.session, list(rows))
         for rows in transactions
@@ -756,7 +756,7 @@ async def _anchor_text(
         await submission.text.remember(submission.session, row, body.content)
 
 
-async def settle(submission: Submission) -> list[stream.Emitted]:
+async def settle(submission: Submission) -> list[stream.CommittedEvent]:
     """Rename anything created here that is still sharing a sibling's name.
 
     Runs once, at the end of the unit of work, after every queued transaction
@@ -771,7 +771,7 @@ async def settle(submission: Submission) -> list[stream.Emitted]:
     )
 
 
-async def _settled(submission: Submission, entry_id: UUID) -> Applied | None:
+async def _settled(submission: Submission, entry_id: UUID) -> AppliedRows | None:
     node = await submission.node(entry_id)
     if node is None or node.deleted:
         return None  # a tombstone holds no name to collide with

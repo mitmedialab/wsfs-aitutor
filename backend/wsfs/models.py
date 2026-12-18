@@ -79,7 +79,7 @@ def named(part: str) -> type[WithTableName]:
     return tablename("custom", f"wsfs_{part}")
 
 
-class Minted(  # pyright: ignore[reportUnsafeMultipleInheritance]
+class WithMintedID(  # pyright: ignore[reportUnsafeMultipleInheritance]
     SQLModel, IsAbstractClass
 ):
     """A row whose id whoever originated the transaction chose.
@@ -95,13 +95,13 @@ class Minted(  # pyright: ignore[reportUnsafeMultipleInheritance]
     id: ID = Field(primary_key=True, index=True, nullable=False)
 
 
-UNSTAMPED = 0
+UNSTAMPED_POSITION = 0
 
 
-class Positioned(  # pyright: ignore[reportUnsafeMultipleInheritance]
+class WithPosition(  # pyright: ignore[reportUnsafeMultipleInheritance]
     SQLModel, IsAbstractClass
 ):
-    position: int = Field(default=UNSTAMPED, index=True, nullable=False)
+    position: int = Field(default=UNSTAMPED_POSITION, index=True, nullable=False)
     """Where this landed in its workspace's one ordered stream.
 
     Stamped by the choke point and nowhere else. The default is the unstamped
@@ -123,7 +123,7 @@ class Type(str, enum.Enum):
 # sharing it cannot drift apart.
 
 
-class Entry(Minted, named("entries"), table=True):
+class Entry(WithMintedID, named("entries"), table=True):
     """One tree node's identity. Everything mutable about it is versioned."""
 
     workspace_id: ID = ForeignKeyField(WORKSPACES)
@@ -131,14 +131,14 @@ class Entry(Minted, named("entries"), table=True):
 
 
 class ActedRow(  # pyright: ignore[reportUnsafeMultipleInheritance]
-    Minted, WithTime, IsAbstractClass
+    WithMintedID, WithTime, IsAbstractClass
 ):
     """One thing a client did, keyed by the id it minted for it.
 
     Everything a transaction carries EXCEPT its place in the stream, because
     that is the one part not every transaction has. A change to an entry takes
     a position; recording a claim about the workspace does not, and must not
-    -- see `Positioned`, and `Execution` below.
+    -- see `WithPosition`, and `Execution` below.
 
     Split out so the two do not each declare `entry_id`, `user_id` and
     `utc_offset` and drift.
@@ -160,7 +160,7 @@ class ActedRow(  # pyright: ignore[reportUnsafeMultipleInheritance]
 
 
 class TransactionRow(  # pyright: ignore[reportUnsafeMultipleInheritance]
-    ActedRow, Positioned, IsAbstractClass
+    ActedRow, WithPosition, IsAbstractClass
 ):
     """One applied change to one property of one entry.
 
@@ -320,13 +320,13 @@ class RefusedRow(WithID, WithTime, IsAbstractClass):
     compare-and-swap would be unrecoverable, and nobody could say afterwards
     what they had been looking at when they asked.
 
-    NOT `Minted`, and not keyed by the transaction. A transaction id is spent
+    NOT `WithMintedID`, and not keyed by the transaction. A transaction id is spent
     once on one APPLIED change, but a client whose connection drops re-sends
     the same request, and a request refused twice was genuinely sent twice --
     so the id is an indexed column and repeats are rows. `WithID` mints the
     surrogate.
 
-    NOT `Positioned` either, which is the point. Positions are the event
+    NOT `WithPosition` either, which is the point. Positions are the event
     stream and the delta chain, and nothing here is in either: a reader
     folding an entry's history, a subscriber replaying it, and dedup deciding
     whether an id is spent must all be unable to see these rows -- which they
@@ -565,7 +565,7 @@ class LooseBlob(WithID, WithTime, named("loose_blobs"), table=True):
     )
 
 
-class ClonedFrom(WithID, WithTime, named("cloned_entries"), table=True):
+class EntryClone(WithID, WithTime, named("cloned_entries"), table=True):
     """One entry copied out of another workspace, and where it came from.
 
     A clone COPIES rather than shares: the target gets its own entries, its
@@ -581,7 +581,7 @@ class ClonedFrom(WithID, WithTime, named("cloned_entries"), table=True):
     -- same source, same target, same timestamp -- and is not itself a thing
     anything here needs to name.
 
-    NOT `Minted`, and not in the event stream. Cloning appends ordinary
+    NOT `WithMintedID`, and not in the event stream. Cloning appends ordinary
     creates through the ordinary choke point, so the target's stream already
     says everything that happened to it; this row is a note ALONGSIDE that
     work, and a subscriber folding an entry's history must not see it.
@@ -628,7 +628,7 @@ class ClonedFrom(WithID, WithTime, named("cloned_entries"), table=True):
     index is what makes "everything that came out of that clone" a seek."""
 
 
-class Snapshotted(WithID, WithTime, named("snapshots"), table=True):
+class WorkspaceSnapshot(WithID, WithTime, named("snapshots"), table=True):
     """One entry, at the versions a snapshot found it at.
 
     MANY ROWS PER SNAPSHOT, one per entry, rather than one row holding a list.
@@ -642,7 +642,7 @@ class Snapshotted(WithID, WithTime, named("snapshots"), table=True):
     something else at the time, which is exactly the sort of thing somebody
     reading an old execution needs to know.
 
-    NOT `Positioned`, and not one of the logs. Taking a snapshot changes
+    NOT `WithPosition`, and not one of the logs. Taking a snapshot changes
     nothing about any entry, so it is not in the event stream and not in the
     delta chain -- a subscriber replaying the workspace must not see these,
     and it cannot, by their being in a different table.
@@ -675,7 +675,7 @@ class Execution(ActedRow, named("executions"), table=True):
     thing here, so replaying an outbox cannot record the same run twice.
 
     `ActedRow` RATHER THAN `TransactionRow`, and the difference is exactly
-    `Positioned`. A position is a place in the workspace's one ordered stream
+    `WithPosition`. A position is a place in the workspace's one ordered stream
     of CHANGES, stamped at the choke point and seeded from the highest one in
     the logs. Running a file changes nothing, so taking a position would put a
     number in that sequence that the stream never emits and the controller's
@@ -827,9 +827,9 @@ TABLES: tuple[type[SQLModel], ...] = (
     Room,
     LocalRoom,
     RoomsGeneration,
-    Snapshotted,
+    WorkspaceSnapshot,
     Execution,
-    ClonedFrom,
+    EntryClone,
     LooseBlob,
     WatchedFile,
 )

@@ -15,7 +15,7 @@ server doesn't offer). Any of those, and nothing of that version takes
 effect: the version before stays, and the problems are kept beside the file
 for the editor to show, each at its JSON pointer. A name or link name another
 write takes between the check and this version's write is refused by the
-database, and is the same problem (`TAKEN`). A path the settings name that
+database, and is the same problem (`UNIQUENESS_PROBLEMS`). A path the settings name that
 isn't there yet (an instruction file, a starter file, what is shown above
 one) is a note: it is skipped until it is there, and the rest takes effect.
 
@@ -341,14 +341,14 @@ async def apply_activity(session: AsyncSession, workspace_id: UUID, text: str | 
             problems.append(Problem(where="/release", what=str(reason)))
 
     if await _namesake(session, activity, settings.name) is not None:
-        problems.append(TAKEN[ONE_NAME_PER_COURSE].model_copy())
+        problems.append(UNIQUENESS_PROBLEMS[ONE_NAME_PER_COURSE].model_copy())
     slug_holder = (
         await session.exec(
             select(ActivitySlug.activity_id).where(col(ActivitySlug.slug) == settings.slug)
         )
     ).first()
     if slug_holder is not None and slug_holder != activity.id:
-        problems.append(TAKEN[ONE_SLUG].model_copy())
+        problems.append(UNIQUENESS_PROBLEMS[ONE_SLUG].model_copy())
 
     problems += _model_problems(settings.tutor, "/tutor")
     own = await _paths(session, workspace_id)
@@ -459,7 +459,7 @@ async def apply_course(session: AsyncSession, workspace_id: UUID, text: str | No
         )
     ).first()
     if namesake is not None:
-        problems.append(TAKEN[ONE_COURSE_NAME].model_copy())
+        problems.append(UNIQUENESS_PROBLEMS[ONE_COURSE_NAME].model_copy())
     problems += _model_problems(settings.tutor, "/tutor")
     problems += _instruction_problems(
         settings.tutor.instructions,
@@ -484,7 +484,7 @@ ONE_SLUG = "ix_activity_slugs_slug"
 """The unique index on activities' slugs, across every course."""
 ONE_COURSE_NAME = "ix_courses_name"
 """The unique index on courses' names."""
-TAKEN: dict[str, Problem] = {
+UNIQUENESS_PROBLEMS: dict[str, Problem] = {
     ONE_NAME_PER_COURSE: Problem(where="/name", what="Another activity in this course has this name."),
     ONE_SLUG: Problem(where="/slug", what="Another activity has this link name."),
     ONE_COURSE_NAME: Problem(where="/name", what="Another course has this name."),
@@ -498,7 +498,7 @@ def _taken(error: IntegrityError) -> Problem:
     a rule of the database's: another write took the same name or link name
     a moment before, between the check and the write. Said as the check
     would have said it, had it looked a moment later."""
-    taken = TAKEN.get(violated(error) or "")
+    taken = UNIQUENESS_PROBLEMS.get(violated(error) or "")
     if taken is not None:
         return taken.model_copy()
     return Problem(where="", what="Something else took one of these values first. Try again.")
