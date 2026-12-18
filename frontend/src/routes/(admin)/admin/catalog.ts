@@ -3,22 +3,25 @@
  * listed under, as a person reads them.
  *
  * KEYED BY COMPONENT NAME, which is also what `?panel=` takes
- * (`/admin/?panel=StarterFiles`), so links written before the panels had
+ * (`/admin/?panel=ActivityFiles`), so links written before the panels had
  * titles keep working. `offered.ts` decides which of them a person sees.
+ * A panel retired since is opened by the one that does its job now
+ * (`RETIRED`).
  *
  * An activity is one piece of coursework, with its own workspace per student.
+ * Its settings, and a course's, are files (`settings.json`), which the
+ * "settings and files" panels show as the workspace does.
  */
 import type { Component } from "svelte";
 import ActivityBlock from "./panels/ActivityBlock.svelte";
-import ActivitySetup from "./panels/ActivitySetup.svelte";
-import ActivitySlug from "./panels/ActivitySlug.svelte";
+import ActivityFiles from "./panels/ActivityFiles.svelte";
 import AgentTokens from "./panels/AgentTokens.svelte";
 import AssociateActivityToActivity from "./panels/AssociateActivityToActivity.svelte";
 import BatchActivityBlock from "./panels/BatchActivityBlock.svelte";
 import BatchCreateEnrollUsers from "./panels/BatchCreateEnrollUsers.svelte";
 import CloneActivity from "./panels/CloneActivity.svelte";
 import CourseConnectionGraph from "./panels/CourseConnectionGraph.svelte";
-import CourseTutorSettings from "./panels/CourseTutorSettings.svelte";
+import CourseFiles from "./panels/CourseFiles.svelte";
 import CreateActivity from "./panels/CreateActivity.svelte";
 import CreateCourse from "./panels/CreateCourse.svelte";
 import CreateUser from "./panels/CreateUser.svelte";
@@ -27,9 +30,6 @@ import EnrollUser from "./panels/EnrollUser.svelte";
 import GetActivityAssociations from "./panels/GetActivityAssociations.svelte";
 import GetCourses from "./panels/GetCourses.svelte";
 import LtiSetup from "./panels/LtiSetup.svelte";
-import StarterFiles from "./panels/StarterFiles.svelte";
-import UpdateActivityDetails from "./panels/UpdateActivityDetails.svelte";
-import UpdateWorkspaceConfig from "./panels/UpdateWorkspaceConfig.svelte";
 
 /** The headings panels are listed under, in the order they are listed. */
 export const GROUPS = [
@@ -54,12 +54,12 @@ export type Panel = {
 
 /** Every panel, in the order each group lists them. */
 export const PANELS = {
-  ActivitySetup: {
-    title: "Set up an activity",
+  ActivityFiles: {
+    title: "Activity settings and files",
     about:
-      "Create an activity, or pick one, and set when it opens to students, its link and its starter files, in one place.",
+      "An activity's own files, as the workspace shows them, with its settings open first (name, link, when it opens, starter files, layout, the tutor) and what the tutor is told about teaching beside them.",
     group: "Activities",
-    component: ActivitySetup,
+    component: ActivityFiles,
   },
   CreateActivity: {
     title: "New activity",
@@ -74,32 +74,6 @@ export const PANELS = {
       "Copy an activity's settings and starter files under a new name, into its own course or another, opening when you say.",
     group: "Activities",
     component: CloneActivity,
-  },
-  StarterFiles: {
-    title: "Starter files",
-    about: "Edit the files each workspace in an activity is given.",
-    group: "Activities",
-    component: StarterFiles,
-  },
-  UpdateActivityDetails: {
-    title: "Activity details",
-    about:
-      "Rename an activity, change when it opens to students, and choose whether students may open each other's workspaces.",
-    group: "Activities",
-    component: UpdateActivityDetails,
-  },
-  ActivitySlug: {
-    title: "Activity link",
-    about: "See or set the name in an activity's link: the activity= in /app/?activity=….",
-    group: "Activities",
-    component: ActivitySlug,
-  },
-  UpdateWorkspaceConfig: {
-    title: "Workspace settings",
-    about:
-      "Settings for an activity's workspaces: whether the tutor answers, and how it behaves there, over the course's.",
-    group: "Activities",
-    component: UpdateWorkspaceConfig,
   },
   BatchActivityBlock: {
     title: "Block people",
@@ -131,12 +105,12 @@ export const PANELS = {
     group: "Linked activities",
     component: CourseConnectionGraph,
   },
-  CourseTutorSettings: {
-    title: "Course tutor settings",
+  CourseFiles: {
+    title: "Course settings and files",
     about:
-      "How the tutor behaves across a course: whether it may change students' work, keeps notes and runs code, and which model answers.",
+      "A course's own files, as the workspace shows them, with its settings open first (its name, and the tutor's across the course) and what the tutor is told about teaching beside them.",
     group: "Courses and people",
-    component: CourseTutorSettings,
+    component: CourseFiles,
   },
   GetCourses: {
     title: "Your courses",
@@ -192,6 +166,26 @@ export const PANELS = {
 export type PanelName = keyof typeof PANELS;
 
 /**
+ * Panels that are gone, by the panel that does their job now, so a link to
+ * one still opens something. Each set what is now in an activity's or a
+ * course's `settings.json`, or its starter files, which are files beside it.
+ * "Set up an activity" made one and set it up; making one is "New activity",
+ * and setting it up the activity's settings and files.
+ */
+export const RETIRED = {
+  ActivitySetup: "CreateActivity",
+  StarterFiles: "ActivityFiles",
+  UpdateActivityDetails: "ActivityFiles",
+  ActivitySlug: "ActivityFiles",
+  UpdateWorkspaceConfig: "ActivityFiles",
+  CourseTutorSettings: "CourseFiles",
+} as const satisfies Record<string, PanelName>;
+
+/** The panel `?panel=` names: a retired one's successor, any other name as it is. */
+export const panelNamed = (name: string | null): string | null =>
+  name !== null && Object.hasOwn(RETIRED, name) ? RETIRED[name as keyof typeof RETIRED] : name;
+
+/**
  * The panels named, under their headings, in the order given; a heading with
  * none of them is left out.
  */
@@ -206,11 +200,27 @@ import type { Expect, Invoke } from "../../../../suede.nests/dsl.import.meta.vit
 declare namespace grouped {
   /** each heading lists the panels given, in the order given; a heading with none is left out */
   export type ByHeading = Expect<
-    Invoke<typeof grouped, [names: ["EncodeDecode", "StarterFiles", "ActivitySetup"]]>,
+    Invoke<typeof grouped, [names: ["EncodeDecode", "ActivityFiles", "CreateActivity", "CourseFiles"]]>,
     "=",
     [
-      { group: "Activities"; names: ["StarterFiles", "ActivitySetup"] },
+      { group: "Activities"; names: ["ActivityFiles", "CreateActivity"] },
+      { group: "Courses and people"; names: ["CourseFiles"] },
       { group: "Platform"; names: ["EncodeDecode"] },
     ]
   >;
+}
+
+declare namespace panelNamed {
+  /** a retired panel's link opens the one that does its job now */
+  export type Retired = Expect<Invoke<typeof panelNamed, ["StarterFiles"]>, "=", "ActivityFiles">;
+  /** the course's tutor settings are the course's settings file */
+  export type CourseTutor = Expect<Invoke<typeof panelNamed, ["CourseTutorSettings"]>, "=", "CourseFiles">;
+  /** making and setting up an activity starts with making it */
+  export type Setup = Expect<Invoke<typeof panelNamed, ["ActivitySetup"]>, "=", "CreateActivity">;
+  /** any other name is as it was, whether there is such a panel or not */
+  export type Others = Expect<Invoke<typeof panelNamed, ["CloneActivity"]>, "=", "CloneActivity">;
+  /** a name that is nobody's, too: the page shows no panel for it */
+  export type Unknown = Expect<Invoke<typeof panelNamed, ["toString"]>, "=", "toString">;
+  /** no name, no panel */
+  export type None = Expect<Invoke<typeof panelNamed, [null]>, "=", null>;
 }

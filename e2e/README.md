@@ -398,15 +398,18 @@ a course of the run's own, so nothing changes in the seeded one. Staff write
 `/course/TUTOR.md` ("begin every answer with AHOY") and the student's tutor
 does; then `/activity/TUTOR.md` ("begin with ONWARD instead") and it follows
 the activity's. Staff set the course's changes to "Offer each change" in the
-admin page's "Course tutor settings", with the form's own drop-down: the
-student's workspace says `offer`, and their "Edits on" switch is gone. Then
-the activity says the tutor changes nothing and keeps no notes, and its
-"Workspace settings" form shows so: asked to fix a crash, the tutor offers no
-card and the file is unchanged, and the Files menu leaves out `/tutor` and
-`/memory`. Last, a model the server does not offer is refused, and staff
-naming another get it. A student naming one is refused only in production:
-in development anybody may, which `MODEL=` relies on. Needs the development
-seed's platform admin. Give the same `DEV_ID=<id>` as for `filesystems.mjs`.
+admin page's "Course settings and files", with the drop-down of the form its
+`settings.json` opens as: once the file is saved and applied, the student's
+workspace says `offer`, and their "Edits on" switch is gone. Then the
+activity says the tutor changes nothing and keeps no notes, and its
+`settings.json`, opened in "Activity settings and files", shows so, with the
+course's `TUTOR.md` and then the activity's in the preview beside it: asked to
+fix a crash, the tutor offers no card and the file is unchanged, and the Files
+menu leaves out `/tutor` and `/memory`. Last, a model the server does not
+offer is refused, and staff naming another get it. A student naming one is
+refused only in production: in development anybody may, which `MODEL=` relies
+on. Needs the development seed's platform admin. Give the same `DEV_ID=<id>`
+as for `filesystems.mjs`.
 
 ```bash
 node e2e/browser/tutor-config.mjs

@@ -466,8 +466,13 @@ here too.
   names. `?panel=` still takes the component name. Somebody it has nothing for
   is told who it is for (`(admin)/+error.svelte`). Each panel's button says
   what it does ("Copy", "Save details") where every one said "Execute", and
-  clears the last error when pressed again. Workspace settings saves from the
-  form's own button; the source needed that pressed and then Execute.
+  clears the last error when pressed again. An activity's and a course's
+  settings are not forms of their own any more: "Activity settings and files"
+  and "Course settings and files" show the activity's or the course's own
+  files as the workspace does (in a frame, `/app/embed/`), with `settings.json`
+  open first as its form and what the tutor is told beside them. A link to a
+  panel they replaced opens the one that took its place (`RETIRED` in
+  `catalog.ts`).
 - **Long frontend files are split.** `Workspace.svelte`, `FileView.svelte` and
   `FileTree.svelte` are split into single-job modules under `lib/workspace/`
   (listed in its README); `json/document.ts` into `paths`, `rebase`,

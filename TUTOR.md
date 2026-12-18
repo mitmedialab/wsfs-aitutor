@@ -51,7 +51,9 @@ told, `DEFAULT_TEACHING` comes first: hint first, point at what is off, do
 not hand over the solution, be brief. Each file is cut at 20,000 characters
 (`MOST_INSTRUCTIONS`), and the tutor is told so. The admin page previews
 what the tutor is told, and how long it is (`POST
-/admin/tutor/instructions/preview`), for the list in effect or a draft.
+/admin/tutor/instructions/preview`), for the list in effect or a draft:
+"Activity settings and files" and "Course settings and files" show it beside
+the files, and ask again a couple of seconds after the files change.
 
 Students may open both folders, so staff should write nothing in them they
 would not have a student read.

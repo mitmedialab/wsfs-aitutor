@@ -5,7 +5,9 @@
  * pages' own: the workspace (`app/`) never loads it, and this
  * never loads the workspace's `app.css`. Two Tailwind builds that never meet
  * -- DaisyUI's `btn`, `select`, `input` and its light theme cannot reach a
- * workspace page, and shadcn's tokens cannot reach these.
+ * workspace page, and shadcn's tokens cannot reach these. The panels that
+ * show a course's or an activity's files keep it so by framing the workspace
+ * (`/app/embed/`, `$lib/embedded.ts`) rather than drawing it here.
  *
  * SCANNING ONLY THIS FOLDER (`source(none)` + `@source`), as `app.css` in
  * turn leaves this folder out, so neither stylesheet carries the other's

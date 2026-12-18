@@ -37,9 +37,9 @@ import type { Expect, Invoke } from "../../../../suede.nests/dsl.import.meta.vit
 declare namespace offered {
   /** a platform admin is offered every panel */
   export type PlatformAdmin = Expect<
-    Invoke<typeof offered, [["CreateCourse", "GetCourses", "EncodeDecode", "StarterFiles"], true]>,
+    Invoke<typeof offered, [["CreateCourse", "GetCourses", "EncodeDecode", "ActivityFiles"], true]>,
     "=",
-    ["CreateCourse", "GetCourses", "EncodeDecode", "StarterFiles"]
+    ["CreateCourse", "GetCourses", "EncodeDecode", "ActivityFiles"]
   >;
   /** course staff get the course and activity panels, in order, and none of the platform's */
   export type Staff = Expect<
@@ -47,19 +47,19 @@ declare namespace offered {
       typeof offered,
       [
         [
-          "ActivitySetup",
+          "ActivityFiles",
           "BatchCreateEnrollUsers",
           "CreateCourse",
           "CreateUser",
           "EncodeDecode",
           "EnrollUser",
+          "CourseFiles",
           "GetCourses",
-          "StarterFiles",
         ],
         false,
       ]
     >,
     "=",
-    ["ActivitySetup", "GetCourses", "StarterFiles"]
+    ["ActivityFiles", "CourseFiles", "GetCourses"]
   >;
 }
