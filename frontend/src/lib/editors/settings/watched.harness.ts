@@ -7,13 +7,13 @@ import { onTestFinished, vi } from "vitest";
 import type { WatchedState } from "../../client";
 import { WatchedFiles } from "./watched.svelte";
 
-/** `settings.json`, checked at `checked`, holding and looked at `version`, with that schema hash. */
-const state = (version: string, checked: string | null, hash = "H-1"): WatchedState => ({
+/** `settings.json`, checked at `checkedAt`, holding and looked at `version`, with that schema hash. */
+const state = (version: string, checkedAt: string | null, hash = "H-1"): WatchedState => ({
   name: "settings.json",
   title: "Activity settings",
   current: version,
-  checked,
-  looked_at: checked === null ? null : { version, saved_at: checked, saved_by: "ada@example.edu" },
+  checked_at: checkedAt,
+  checked_version: checkedAt === null ? null : { version, saved_at: checkedAt, saved_by: "ada@example.edu" },
   problems: [],
   in_effect: null,
   in_effect_since: null,
@@ -53,7 +53,7 @@ const createWatchedFiles = () => {
     /** How `settings.json` stands now: the version it holds, and the one looked at last. */
     now: () => {
       const one = watchedFiles.at("settings.json");
-      return one && `${one.current}/${one.looked_at?.version ?? "-"}`;
+      return one && `${one.current}/${one.checked_version?.version ?? "-"}`;
     },
   };
 };

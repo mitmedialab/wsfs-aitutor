@@ -42,7 +42,7 @@ from starlette.responses import Response
 
 logger = logging.getLogger(__name__)
 
-RESERVED = 12
+RESERVED_CONNECTIONS = 12
 """Connections the gate does not hand out.
 
 A SLOT IS NOT A CONNECTION, and this is the correction for that. The gate
@@ -51,7 +51,7 @@ holds several at once while occupying one slot. So the reserve has to cover
 the fan-out of whatever is in flight, not merely the work that arrives by
 some other door.
 
-The one fan-out that matters is room warming. `warmed` is awaited INSIDE
+The one fan-out that matters is room warming. `warm_entries` is awaited INSIDE
 `add_files` and inside a clone -- it is not background work, whatever its
 name suggests -- and it fills rooms several at a time, each reconstructing a
 file on its own session. That is bounded process-wide at 8 by `WARMING_GATE`
@@ -79,7 +79,7 @@ that the answer arrives while somebody still wants it.
 
 RETRY_AFTER_SECONDS = 2
 
-NEVER_QUEUED = ("/health", "/healthz")
+UNQUEUED_PATHS = ("/health", "/healthz")
 """Paths that must answer while everything else is being refused.
 
 A liveness probe behind the gate turns "busy" into "restarted", which is the
@@ -91,7 +91,7 @@ exist. It is here so that adding the route is all anybody has to remember,
 and it is listed as insurance rather than as a protection now in force.
 """
 
-LONG_LIVED = ("/stream", "/collaboration/rooms/watch")
+LONG_LIVED_SUFFIXES = ("/stream", "/collaboration/rooms/watch")
 """Suffixes of routes that are held open rather than answered and closed.
 
 An SSE stream lives for minutes. Counting one against a concurrency limit
@@ -107,7 +107,7 @@ minute holding nothing.
 WAITS_ON_A_MODEL: tuple[str, ...] = ()
 """Routes that spend their time waiting on a language model, not the database.
 
-EMPTY HERE: the tutor answers through a stream (see `LONG_LIVED`), so none of
+EMPTY HERE: the tutor answers through a stream (see `LONG_LIVED_SUFFIXES`), so none of
 the routes in this repository asks a model while its caller waits. A route
 that does -- an add-on's, say -- belongs in this list, as a pattern such as
 `r"/workspaces/[^/]+/judge$"`.
@@ -156,8 +156,8 @@ class Admission(BaseHTTPMiddleware):
         limit: int,
         wait_seconds: float = WAIT_SECONDS,
         retry_after: int = RETRY_AFTER_SECONDS,
-        never_queued: Iterable[str] = NEVER_QUEUED,
-        long_lived: Iterable[str] = LONG_LIVED,
+        never_queued: Iterable[str] = UNQUEUED_PATHS,
+        long_lived: Iterable[str] = LONG_LIVED_SUFFIXES,
         waits_on_a_model: Iterable[str] = WAITS_ON_A_MODEL,
         model_limit: int = MODEL_LIMIT,
     ) -> None:
@@ -171,14 +171,14 @@ class Admission(BaseHTTPMiddleware):
         self._on_a_model = re.compile("|".join(waits_on_a_model) or r"(?!)")
         self._slots = asyncio.Semaphore(self.limit)
         self._model_slots = asyncio.Semaphore(self.model_limit)
-        self.admitted = 0
-        self.shed = 0
-        self.waited = 0
+        self.admitted_count = 0
+        self.shed_count = 0
+        self.wait_count = 0
         """Counted rather than logged per request: a gate that is doing its job
         under load would otherwise write a line per refusal, at exactly the
         moment the process has nothing to spare."""
 
-    def waved_through(self, path: str) -> bool:
+    def is_waved_through(self, path: str) -> bool:
         return path in self._never_queued or path.endswith(self._long_lived)
 
     def waits_on_a_model(self, path: str) -> bool:
@@ -186,7 +186,7 @@ class Admission(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next) -> Response:  # pyright: ignore[reportMissingParameterType]
         path = request.url.path
-        if self.waved_through(path):
+        if self.is_waved_through(path):
             return await call_next(request)
 
         on_a_model = self.waits_on_a_model(path)
@@ -195,8 +195,8 @@ class Admission(BaseHTTPMiddleware):
             if on_a_model
             else (self._slots, self.limit)
         )
-        if not await self._admitted(slots):
-            self.shed += 1
+        if not await self._wait_for_slot(slots):
+            self.shed_count += 1
             logger.warning(
                 "503 %s %s: %d %s already in flight",
                 request.method,
@@ -210,13 +210,13 @@ class Admission(BaseHTTPMiddleware):
                 headers={"Retry-After": self._retry_after},
             )
 
-        self.admitted += 1
+        self.admitted_count += 1
         try:
             return await call_next(request)
         finally:
             slots.release()
 
-    async def _admitted(self, slots: asyncio.Semaphore) -> bool:
+    async def _wait_for_slot(self, slots: asyncio.Semaphore) -> bool:
         """A slot, or False if one did not come free in time.
 
         `wait_for` cancels the pending `acquire` on timeout, and since 3.11
@@ -225,7 +225,7 @@ class Admission(BaseHTTPMiddleware):
         older runtime this would slowly starve the gate to zero.
         """
         if slots.locked():
-            self.waited += 1
+            self.wait_count += 1
         try:
             await asyncio.wait_for(slots.acquire(), self._wait)
         except (TimeoutError, asyncio.TimeoutError):

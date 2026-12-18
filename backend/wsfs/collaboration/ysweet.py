@@ -81,7 +81,7 @@ class YSweet:
         self._client = None
 
     async def create(self, room: str) -> None:
-        await self._sent("POST", "/doc/new", json={"docId": room})
+        await self._send("POST", "/doc/new", json={"docId": room})
 
     async def document(self, room: str) -> bytes:
         """The room's whole document, as one Yjs update.
@@ -98,7 +98,7 @@ class YSweet:
         return b"" if answer.content == b"\x00\x00" else answer.content
 
     async def send(self, room: str, update: bytes) -> None:
-        await self._sent(
+        await self._send(
             "POST",
             f"/doc/{room}/update",
             content=update,
@@ -111,14 +111,14 @@ class YSweet:
         Full access, or with `writable=False` read-only: the server refuses
         that browser's updates. Who may have which is the caller's decision
         (`routes/collaboration.py`)."""
-        answer = await self._sent(
+        answer = await self._send(
             "POST",
             f"/doc/{room}/auth",
             json={"authorization": "full" if writable else "read-only"},
         )
         return answer.json()
 
-    async def _sent(self, method: str, path: str, **carrying) -> httpx.Response:
+    async def _send(self, method: str, path: str, **carrying) -> httpx.Response:
         answer = await self._connection().request(method, path, **carrying)
         if answer.status_code >= 400:
             raise RuntimeError(

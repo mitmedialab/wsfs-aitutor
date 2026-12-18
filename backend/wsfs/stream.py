@@ -17,7 +17,7 @@ from sqlalchemy import func
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from .contract import Event, Kind, Metadata, Moved, StreamEvent
+from .contract import Event, Kind, Metadata, Location, StreamEvent
 from .models import (
     LOGS,
     ContentRow,
@@ -28,11 +28,11 @@ from .models import (
     TextContent,
     TransactionRow,
 )
-from .tree import Held, Node, occurrence_of
+from .tree import HoldingWrite, Node, occurrence_of
 
 
 @final
-class Emitted:
+class CommittedEvent:
     """An event and the stream position it was committed at.
 
     The position never reaches a client -- it exists so a stream can splice
@@ -89,12 +89,12 @@ class Stream:
 
     def _value(
         self, event: Event, rows: list[TransactionRow], entry: Entry
-    ) -> Metadata | Moved | str | UUID | bool | None:
+    ) -> Metadata | Location | str | UUID | bool | None:
         """What a transaction says about the entry it names."""
         if event is Event.CREATE:
             return self._born(rows, entry)
         if event is Event.MOVE:
-            return Moved(
+            return Location(
                 name=_one(rows, Name).name,
                 parent=_one(rows, Parent).parent_entry_id,
             )
@@ -111,22 +111,22 @@ class Stream:
     def _born(self, rows: list[TransactionRow], entry: Entry) -> Metadata:
         """A create writes every log at once, which is exactly what makes it
         recognizable: no other transaction touches more than one."""
-        naming = _one(rows, Name)
+        name_row = _one(rows, Name)
         parentage = _one(rows, Parent)
         deletion = _one(rows, Deletion)
         content = _first(rows, ContentRow)
         return Node(
             entry=entry,
-            name=naming.name,
-            name_version=naming.id,
-            name_position=naming.position,
+            name=name_row.name,
+            name_version=name_row.id,
+            name_position=name_row.position,
             parent=parentage.parent_entry_id,
             parent_version=parentage.id,
             deleted=deletion.deleted,
             deleted_version=deletion.id,
             content=None
             if content is None
-            else Held(
+            else HoldingWrite(
                 content.id,
                 content.position,
                 self._kind(content),
@@ -134,15 +134,15 @@ class Stream:
             ),
             # A birth is ONE transaction, so every row here shares an
             # occurrence and there is nothing to pick between.
-            modified=occurrence_of(naming),
+            modified_at=occurrence_of(name_row),
         ).metadata
 
     def _kind(self, content: ContentRow) -> Kind:
         return Kind.TEXT if isinstance(content, TextContent) else Kind.BINARY
 
-    async def emitted(
+    async def emit(
         self, session: AsyncSession, rows: list[TransactionRow]
-    ) -> Emitted:
+    ) -> CommittedEvent:
         """The event one transaction's rows are.
 
         Public because the choke point has these rows in its hand the moment
@@ -152,8 +152,8 @@ class Stream:
         first_row = rows[0]
         entry = await session.get(Entry, first_row.entry_id)
         assert entry is not None
-        event = announced(rows)
-        return Emitted(
+        event = find_event(rows)
+        return CommittedEvent(
             position=first_row.position,
             event=StreamEvent(
                 type=event,
@@ -167,7 +167,7 @@ class Stream:
 
     async def _between(
         self, session: AsyncSession, workspace_id: UUID, after: int, through: int | None
-    ) -> list[Emitted]:
+    ) -> list[CommittedEvent]:
         all_rows = sorted(
             chain.from_iterable(
                 [
@@ -182,13 +182,13 @@ class Stream:
         # writers that somehow collided on one would produce an ugly stream,
         # never a wrong one.
         return [
-            await self.emitted(session, list(rows))
+            await self.emit(session, list(rows))
             for _, rows in groupby(all_rows, key=attrgetter("id"))
         ]
 
     async def since(
         self, session: AsyncSession, workspace_id: UUID, position: int
-    ) -> list[Emitted]:
+    ) -> list[CommittedEvent]:
         """Everything after `position`, as ONE observation of the five logs.
 
         Repeatable read, and not for tidiness. A transaction's rows are spread
@@ -244,7 +244,7 @@ ANNOUNCES: dict[frozenset[type[TransactionRow]], Event] = {
 }
 
 
-def announced(rows: list[TransactionRow]) -> Event:
+def find_event(rows: list[TransactionRow]) -> Event:
     """Which logs a transaction wrote IS which event it was.
 
     A create writes the three that place an entry (and the content a file is

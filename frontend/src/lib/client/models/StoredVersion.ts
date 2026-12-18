@@ -9,7 +9,7 @@
  * thing that changed is where this host believes it stands. Knowing that is
  * what makes every other client's settle cost nothing.
  */
-export type RoomStored = {
+export type StoredVersion = {
     version: string;
 };
 

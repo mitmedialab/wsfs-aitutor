@@ -4,7 +4,7 @@ import { live, of } from "./effective";
 import { create, entry, move, remove, rename, write } from "./fixtures.harness";
 
 const confirmOneFile = () =>
-  snapshot([entry("E-1", "one.py", { modified: { minted: null, offset: null, accepted: "confirmed" } } as never)]);
+  snapshot([entry("E-1", "one.py", { modified_at: { minted_at: null, offset: null, accepted_at: "confirmed" } } as never)]);
 
 const QUEUED_OPS = {
   rename: () => rename("E-1", "renamed.py", "TX-1"),
@@ -29,7 +29,7 @@ export const overlayOne = (op: keyof typeof QUEUED_OPS) => {
       deleted: metadata.deleted === true,
       name_version: metadata.name_version,
       content_version: metadata.content_version ?? null,
-      accepted: metadata.modified?.accepted ?? null,
+      accepted_at: metadata.modified_at?.accepted_at ?? null,
     },
     authorship: effective.authorship.get(id),
   };

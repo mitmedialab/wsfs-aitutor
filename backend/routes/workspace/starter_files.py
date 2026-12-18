@@ -9,7 +9,7 @@ or bytes alike.
 WHAT IS SHOWN ABOVE ONE. An entry may name a markdown file in `/activity`
 as its `metadata`. The page shows that file's text above the starter file
 (above each file of a folder), by the starter file's path in the student's
-work, as `/workspace/default` read it (`described`); and the tutor is told
+work, as `/workspace/default` read it (`find_metadata_files`); and the tutor is told
 its path when the starter file is on screen (`metadata_in_work`).
 
 THE RULE. Each time a workspace's OWNER opens it (`/workspace/default`), the
@@ -71,48 +71,48 @@ def in_activity(path: str) -> placing.Segments | None:
         return None
 
 
-def chosen(
-    entries: Sequence[StarterFileSetting], held: Mapping[placing.Segments, Node]
+def select_named_files(
+    entries: Sequence[StarterFileSetting], held_nodes: Mapping[placing.Segments, Node]
 ) -> dict[placing.Segments, Node]:
-    """The files the settings' entries name in `/activity` (`held`), by
+    """The files the settings' entries name in `/activity` (`held_nodes`), by
     their path there: a file named, and every file under a folder named. An
     entry that names nothing there yet names nothing."""
     files: dict[placing.Segments, Node] = {}
     for entry in entries:
         at = in_activity(entry.path)
-        node = None if at is None else held.get(at)
+        node = None if at is None else held_nodes.get(at)
         if at is None or node is None:
             continue
         if not node.is_folder:
             files[at] = node
             continue
-        for path, under in held.items():
+        for path, under in held_nodes.items():
             if path[: len(at)] == at and len(path) > len(at) and not under.is_folder:
                 files[path] = under
     return files
 
 
-def described(
-    entries: Sequence[StarterFileSetting], held: Mapping[placing.Segments, Node]
+def find_metadata_files(
+    entries: Sequence[StarterFileSetting], held_nodes: Mapping[placing.Segments, Node]
 ) -> dict[placing.Segments, tuple[placing.Segments, Node]]:
     """Each starter file whose entry names a `metadata` file that is there,
     by its path in `/activity`, with that file's path and node there. A
     folder's metadata goes with each file in it, but not with the metadata
     file itself, were it one of them. The first entry that gives a file
     metadata is the one it has."""
-    found: dict[placing.Segments, tuple[placing.Segments, Node]] = {}
+    metadata_by_path: dict[placing.Segments, tuple[placing.Segments, Node]] = {}
     for entry in entries:
         at = None if entry.metadata is None else in_activity(entry.metadata)
-        node = None if at is None else held.get(at)
+        node = None if at is None else held_nodes.get(at)
         if at is None or node is None or node.is_folder:
             continue
-        for path in chosen([entry], held):
+        for path in select_named_files([entry], held_nodes):
             if path != at:
-                found.setdefault(path, (at, node))
-    return found
+                metadata_by_path.setdefault(path, (at, node))
+    return metadata_by_path
 
 
-async def held_in_activity(
+async def read_activity_files(
     db_session: AsyncSession, activity_id: UUID
 ) -> tuple[Sequence[StarterFileSetting], dict[placing.Segments, Node]]:
     """The activity's starter files as its settings name them, and every
@@ -134,10 +134,10 @@ async def metadata_in_work(db_session: AsyncSession, workspace_id: UUID) -> dict
     workspace = await db_session.get(Workspace, workspace_id)
     if workspace is None or workspace.kind != "work" or workspace.activity_id is None:
         return {}
-    entries, held = await held_in_activity(db_session, workspace.activity_id)
+    entries, held_nodes = await read_activity_files(db_session, workspace.activity_id)
     return {
-        placing.joined(path): f"/activity/{placing.joined(at)}"
-        for path, (at, _) in described(entries, held).items()
+        placing.join_path(path): f"/activity/{placing.join_path(at)}"
+        for path, (at, _) in find_metadata_files(entries, held_nodes).items()
     }
 
 
@@ -155,11 +155,11 @@ async def give(
     workspace; nothing here checks that. Rooms are filled afterwards,
     unawaited (`warm_later`).
     """
-    entries, held = await held_in_activity(db_session, activity_id)
-    files = chosen(entries, held)
+    entries, held_nodes = await read_activity_files(db_session, activity_id)
+    files = select_named_files(entries, held_nodes)
     if not files:
         return
-    given = set(
+    given_ids = set(
         (
             await db_session.exec(
                 select(GivenStarterFile.source_entry_id)
@@ -168,25 +168,25 @@ async def give(
             )
         ).all()
     )
-    ungiven = {path: node for path, node in files.items() if node.id not in given}
-    if not ungiven:
+    ungiven_files = {path: node for path, node in files.items() if node.id not in given_ids}
+    if not ungiven_files:
         return
 
     schema = get_backend().schema
     contents: dict[str, placing.Content] = {}
-    for path, node in ungiven.items():
+    for path, node in ungiven_files.items():
         body = await content_of(schema, db_session, node)
-        contents[placing.joined(path)] = body.content if isinstance(body, TextBody) else body  # type: ignore[assignment]
+        contents[placing.join_path(path)] = body.content if isinstance(body, TextBody) else body  # type: ignore[assignment]
     # Ends this session's read, so the request does not hold its connection
     # while the placement runs on a connection of its own.
     await db_session.commit()
 
-    for placement, files_sent in await _placed(workspace_id, owner_id, contents):
-        if placement.refused:
+    for placement, files_sent in await _place_all(workspace_id, owner_id, contents):
+        if placement.refused_paths:
             logger.info(
                 "workspace %s refused starter files: %s",
                 workspace_id,
-                ", ".join(f"{refusal.path} ({refusal.reason})" for refusal in placement.refused),
+                ", ".join(f"{refusal.path} ({refusal.reason})" for refusal in placement.refused_paths),
             )
         warm_later(get_backend(), worth_warming_ahead(placement, files_sent))
 
@@ -195,7 +195,7 @@ async def give(
         .values(
             [
                 {"id": get_id(), "workspace_id": workspace_id, "source_entry_id": node.id}
-                for node in ungiven.values()
+                for node in ungiven_files.values()
             ]
         )
         .on_conflict_do_nothing(index_elements=["workspace_id", "source_entry_id"])
@@ -203,9 +203,9 @@ async def give(
     await db_session.commit()
 
 
-async def _placed(
+async def _place_all(
     workspace_id: UUID, owner_id: UUID, files: Mapping[str, placing.Content]
-) -> Sequence[tuple[placing.Placed, Mapping[str, placing.Content]]]:
+) -> Sequence[tuple[placing.PlacementResult, Mapping[str, placing.Content]]]:
     """Every file placed in one transaction, each with the files it was sent.
 
     One at a time when the set cannot be placed at once: two paths that are
@@ -223,7 +223,7 @@ async def _placed(
 
 async def _additively(
     workspace_id: UUID, owner_id: UUID, files: Mapping[str, placing.Content]
-) -> placing.Placed:
+) -> placing.PlacementResult:
     return await place(
         workspace=workspace_id,
         files=files,

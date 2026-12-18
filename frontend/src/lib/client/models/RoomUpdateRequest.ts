@@ -2,8 +2,8 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-export type NotPlaced = {
-    path: string;
-    reason: string;
+export type RoomUpdateRequest = {
+    update: string;
+    room: string;
 };
 

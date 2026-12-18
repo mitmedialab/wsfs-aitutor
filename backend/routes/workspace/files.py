@@ -26,13 +26,13 @@ from routes.workspace.endpoints import (
     DefaultWorkspaceForActivity,
     DefaultWorkspaceForActivityOfUser,
     GetWorkspace,
-    tutor_shown,
+    describe_tutor,
 )
 from utils.base58 import decode_uuid, encode_uuid
 
 router = APIRouter(prefix="/workspace")
 
-Opened = Literal["course", "activity", "tutor", "memory"]
+OpenableKind = Literal["course", "activity", "tutor", "memory"]
 """The kinds `/workspace/files` opens: every kind but a person's work, which
 `/workspace/default` opens."""
 
@@ -49,7 +49,7 @@ class OpenFiles:
 
 @router.get("/files", operation_id="workspace.files")
 async def open_files(
-    kind: Opened,
+    kind: OpenableKind,
     db_session: DBSessionDependency,
     user_id: UserIDDependency,
     activity: str | None = None,
@@ -132,12 +132,12 @@ async def open_files(
             detail="You may not open these files.",
         )
     existing_id = await filesystems.find(db_session, kind, **scope)
-    workspace_id = existing_id or await filesystems.made(db_session, kind, **scope)
+    workspace_id = existing_id or await filesystems.ensure_workspace(db_session, kind, **scope)
 
     course_name = (
-        await filesystems.course_named(db_session, course_id) if course_id else None
+        await filesystems.find_course_name(db_session, course_id) if course_id else None
     ) or ""
-    event_name = (await filesystems.event_named(db_session, event_id) if event_id else None) or ""
+    event_name = (await filesystems.find_activity_name(db_session, event_id) if event_id else None) or ""
     config = await CourseActivity.Get_Config(db_session, event_id) if event_id else None
     email = None
     if person != user_id:
@@ -168,7 +168,7 @@ async def open_files(
         new=existing_id is None,
         starter_files=[],
         encoded_user_id=encode_uuid(user_id),
-        **await tutor_shown(
+        **await describe_tutor(
             db_session, user_id, Workspace(kind=kind, name="", **scope), model
         ),
     )
@@ -185,7 +185,7 @@ async def _in_work_of(
     return work is not None and await filesystems.access(db_session, user_id, work) is not None
 
 
-def _title(kind: Opened, email: str | None) -> str:
+def _title(kind: OpenableKind, email: str | None) -> str:
     """What the header calls these files, for the person or about somebody else."""
     if kind == "course":
         return "Course files"

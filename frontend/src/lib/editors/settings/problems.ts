@@ -32,7 +32,7 @@ export const standingOf = (state: WatchedState): Standing => {
   const previous = state.in_effect && { since: state.in_effect_since, by: state.in_effect.saved_by };
   if (state.current === null) return { kind: "unsaved", previous };
   if (previous && state.in_effect?.version === state.current) return { kind: "in-effect", ...previous };
-  if (state.looked_at?.version !== state.current) return { kind: "checking", previous };
+  if (state.checked_version?.version !== state.current) return { kind: "checking", previous };
   return { kind: "refused", previous };
 };
 
@@ -69,7 +69,7 @@ export const standingWords = (standing: Standing): string => {
  * version the file holds.
  */
 export const problemsAbout = (state: WatchedState): string | undefined => {
-  const checkedVersion = state.looked_at;
+  const checkedVersion = state.checked_version;
   if (state.problems.length === 0 || checkedVersion === null || checkedVersion.version === state.current) return undefined;
   const savedWords = [checkedVersion.saved_at && `at ${when(checkedVersion.saved_at)}`, checkedVersion.saved_by && `by ${checkedVersion.saved_by}`]
     .filter(Boolean)

@@ -149,7 +149,7 @@ class PlatformKeys:
         self.clock = clock
         self._cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
         self._failures: dict[str, float] = {}
-        self._fetching: dict[str, asyncio.Future[list[dict[str, Any]]]] = {}
+        self._fetches: dict[str, asyncio.Future[list[dict[str, Any]]]] = {}
 
     async def _refresh(self, url: str) -> list[dict[str, Any]]:
         try:
@@ -172,28 +172,28 @@ class PlatformKeys:
         last_failure = self._failures.get(url)
         if last_failure is not None and self.clock() - last_failure < REFETCH_SECONDS:
             raise KeysetUnavailable("it failed moments ago")
-        fetching = self._fetching.get(url)
-        if fetching is None:
-            fetching = asyncio.ensure_future(self._refresh(url))
-            self._fetching[url] = fetching
-            fetching.add_done_callback(lambda _: self._fetching.pop(url, None))
+        fetch = self._fetches.get(url)
+        if fetch is None:
+            fetch = asyncio.ensure_future(self._refresh(url))
+            self._fetches[url] = fetch
+            fetch.add_done_callback(lambda _: self._fetches.pop(url, None))
         # Shielded: one launch giving up does not cancel the others' fetch.
-        return await asyncio.shield(fetching)
+        return await asyncio.shield(fetch)
 
     async def key(self, url: str, kid: str) -> dict[str, Any] | None:
         """The platform's key named `kid`, or None if it publishes none.
         `KeysetUnavailable` if its keyset could not be had."""
 
-        def named(keys: list[dict[str, Any]]):
+        def find_named(keys: list[dict[str, Any]]):
             return next((key for key in keys if key.get("kid") == kid), None)
 
-        match = named(await self._keys(url, fresh=False))
+        match = find_named(await self._keys(url, fresh=False))
         if match is not None:
             return match
         cache_entry = self._cache.get(url)
         if cache_entry is not None and self.clock() - cache_entry[0] < REFETCH_SECONDS:
             return None
-        return named(await self._keys(url, fresh=True))
+        return find_named(await self._keys(url, fresh=True))
 
 
 platform_keys = PlatformKeys()

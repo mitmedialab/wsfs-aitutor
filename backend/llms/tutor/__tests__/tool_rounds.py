@@ -164,11 +164,11 @@ async def _run_prepared_call(
     async def pictures(_: Any) -> list[dict[str, Any]]:
         return []
 
-    tutoring = Generations(
+    generations = Generations(
         Tutor(model=anthropic_tools.MODEL, providers=(AnthropicProvider(),), fallback=None),
         now=lambda: datetime.now(timezone.utc),
     )
-    token = tutoring.start_with_tools(
+    token = generations.start_with_tools(
         [ChatMessage(role="user", text="Weather in Paris?")],
         record,
         None,
@@ -178,7 +178,7 @@ async def _run_prepared_call(
         pictures,
         {"weather": preparer},
     )
-    generation = tutoring.claim(token)
+    generation = generations.claim(token)
     assert generation is not None
     if browser is not None:
         while not generation.pending_calls:

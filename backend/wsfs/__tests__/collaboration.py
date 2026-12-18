@@ -1,7 +1,7 @@
 """The services the keeper can be handed, checked against one another.
 
 `Local` (what `COLLABORATION=none` uses) against the test database; `YSweet`
-and `Liveblocks` against a recorder, for the shape of what they send; `chosen`
+and `Liveblocks` against a recorder, for the shape of what they send; `read_collaboration_kind`
 and `from_environment` for what the environment may and may not ask for.
 (`warming.py` has the rest of what `Liveblocks` sends.)
 """
@@ -27,7 +27,7 @@ from wsfs.collaboration import (
     Local,
     RoomNotFound,
     YSweet,
-    chosen,
+    read_collaboration_kind,
     from_environment,
 )
 from wsfs.collaboration.ysweet import parse_connection_string
@@ -77,12 +77,12 @@ async def test_a_restart_never_looks_like_no_change(test_session: TestSession, t
     await before.create(room)
     for n in range(3):
         await before.send(room, _typed(f"before {n}\n")[1])
-    heard = before.version(room)
+    heard_version = before.version(room)
 
     after = Local(test_db)  # the next process
     for n in range(3):
         await after.send(room, _typed(f"after {n}\n")[1])
-    assert await after.watch({room: heard}, 0) == {room: after.version(room)}
+    assert await after.watch({room: heard_version}, 0) == {room: after.version(room)}
     assert await after.watch({room: after.version(room)}, 0) == {}
 
 
@@ -193,12 +193,12 @@ async def test_y_sweet_is_asked_as_its_api_says():
     await sweet.send("r1", b"\x01\x02")
     assert (await sweet.token("r1"))["docId"] == "r1"
 
-    create, read, send, auth = requests
-    assert (create.method, str(create.url)) == ("POST", "http://localhost:8080/doc/new")
-    assert json.loads(create.content) == {"docId": "r1"}
-    assert (read.method, read.url.path) == ("GET", "/doc/r1/as-update")
-    assert (send.method, send.url.path, send.content) == ("POST", "/doc/r1/update", b"\x01\x02")
-    assert json.loads(auth.content) == {"authorization": "full"}
+    create_request, read_request, send_request, auth_request = requests
+    assert (create_request.method, str(create_request.url)) == ("POST", "http://localhost:8080/doc/new")
+    assert json.loads(create_request.content) == {"docId": "r1"}
+    assert (read_request.method, read_request.url.path) == ("GET", "/doc/r1/as-update")
+    assert (send_request.method, send_request.url.path, send_request.content) == ("POST", "/doc/r1/update", b"\x01\x02")
+    assert json.loads(auth_request.content) == {"authorization": "full"}
     assert all(r.headers["authorization"] == "Bearer k3y" for r in requests)
     await sweet.aclose()
 
@@ -268,25 +268,25 @@ def test_none_is_the_default_in_development_and_tests(monkeypatch):
     monkeypatch.delenv("COLLABORATION", raising=False)
     for environment in ("development", "test"):
         monkeypatch.setenv("ENVIRONMENT", environment)
-        assert chosen() == "none"
+        assert read_collaboration_kind() == "none"
 
 
 def test_a_deployment_must_name_a_service(monkeypatch):
     monkeypatch.delenv("COLLABORATION", raising=False)
     monkeypatch.setenv("ENVIRONMENT", "production")
     with pytest.raises(RuntimeError, match="development only"):
-        chosen()
+        read_collaboration_kind()
     monkeypatch.delenv("ENVIRONMENT")
     with pytest.raises(RuntimeError, match="development only"):
-        chosen()
+        read_collaboration_kind()
     monkeypatch.setenv("COLLABORATION", "y-sweet")
-    assert chosen() == "y-sweet"
+    assert read_collaboration_kind() == "y-sweet"
 
 
 def test_an_unknown_service_is_refused(monkeypatch):
     monkeypatch.setenv("COLLABORATION", "carrier-pigeon")
     with pytest.raises(RuntimeError, match="expected one of"):
-        chosen()
+        read_collaboration_kind()
 
 
 def test_a_service_without_its_setting_is_refused(monkeypatch):

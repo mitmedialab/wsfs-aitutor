@@ -73,7 +73,7 @@ class Liveblocks:
         self._client = None
 
     async def create(self, room: str) -> None:
-        await self._sent(
+        await self._send(
             "POST",
             "/v2/rooms?idempotent=true",
             json={"id": room, "defaultAccesses": ["room:write"]},
@@ -85,7 +85,7 @@ class Liveblocks:
         A room nobody has made yet reads as nothing (404). Any other failure
         raises `RuntimeError`: read as empty, it would pass for an empty room
         (`test_a_room_that_could_not_be_read_raises_rather_than_reading_as_empty`)."""
-        answer = await self._asked("GET", f"/v2/rooms/{room}/ydoc-binary")
+        answer = await self._ask("GET", f"/v2/rooms/{room}/ydoc-binary")
         if answer.status_code == 404:
             return b""
         if answer.status_code != 200:
@@ -93,7 +93,7 @@ class Liveblocks:
         return answer.content
 
     async def send(self, room: str, update: bytes) -> None:
-        await self._sent(
+        await self._send(
             "PUT",
             f"/v2/rooms/{room}/ydoc",
             content=update,
@@ -108,7 +108,7 @@ class Liveblocks:
         browser's changes. Who may have which is the caller's decision
         (`routes/collaboration.py`)."""
         permissions = ["*:write"] if writable else READ_ONLY
-        answer = await self._asked(
+        answer = await self._ask(
             "POST",
             "/v2/authorize-user",
             json={"userId": user, "userInfo": {}, "permissions": {room: permissions}},
@@ -117,14 +117,14 @@ class Liveblocks:
             raise RuntimeError(f"liveblocks token: {answer.status_code} {answer.text}")
         return answer.json()["token"]
 
-    async def _asked(self, method: str, path: str, **carrying) -> httpx.Response:
+    async def _ask(self, method: str, path: str, **carrying) -> httpx.Response:
         headers = {**self._headers, **carrying.pop("headers", {})}
         return await self._connection().request(
             method, path, headers=headers, **carrying
         )
 
-    async def _sent(self, method: str, path: str, **carrying) -> None:
-        answer = await self._asked(method, path, **carrying)
+    async def _send(self, method: str, path: str, **carrying) -> None:
+        answer = await self._ask(method, path, **carrying)
         if answer.status_code >= 400:
             raise RuntimeError(
                 f"liveblocks {method} {path}: {answer.status_code} {answer.text}"

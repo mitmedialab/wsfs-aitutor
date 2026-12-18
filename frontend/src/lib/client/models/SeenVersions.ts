@@ -9,7 +9,7 @@
  * "has the deleted flag moved" -- it almost never has -- but "is this still
  * the thing I was told to destroy".
  */
-export type Seen = {
+export type SeenVersions = {
     name_version: string;
     parent_version: string;
     deleted_version: string;

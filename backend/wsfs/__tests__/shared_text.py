@@ -150,13 +150,13 @@ async def test_a_students_first_edit_after_a_seeded_create_reads_and_diffs_corre
     await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
     me = await _student_in(test_session, test_client, test_student, test_student_header, test_workspace.id)
     starter = _starter()
-    edited = starter.replace("def ", "async def ", 1)
+    edited_text = starter.replace("def ", "async def ", 1)
 
     entry, first_version = await me.create("main.py", starter)
     [row] = await _rows(test_session, entry)
     assert (row.seed, row.delta) == (digest_of(starter), [])
 
-    second_version, answer = await me.write(entry, first_version, edited)
+    second_version, answer = await me.write(entry, first_version, edited_text)
     assert answer["rejected"] is False, answer
 
     _, write = await _rows(test_session, entry)
@@ -164,12 +164,12 @@ async def test_a_students_first_edit_after_a_seeded_create_reads_and_diffs_corre
     assert {"insert": "async "} in write.delta, "the edit is diffed against the starter text"
     assert sum(len(op.get("insert", "")) for op in write.delta) == len("async ")
     cache_row = await _cached(test_session, entry)
-    assert cache_row is not None and (cache_row.content_id, cache_row.content) == (second_version, edited)
+    assert cache_row is not None and (cache_row.content_id, cache_row.content) == (second_version, edited_text)
 
     assert await me.text_of(entry, first_version) == starter
-    assert await me.text_of(entry, second_version) == edited
+    assert await me.text_of(entry, second_version) == edited_text
     newest = await test_client.get(f"{me.at}/entries/{entry}/content", headers=[test_student_header])
-    assert newest.json()["content"] == edited
+    assert newest.json()["content"] == edited_text
 
 
 async def test_history_and_restore_of_the_first_version_still_return_the_starter_text(

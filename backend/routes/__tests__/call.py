@@ -93,15 +93,15 @@ async def test_the_owner_hosts_their_shared_workspace_call(
     configured: None,
 ):
     await _subscribe(test_session, test_student.id, test_workspace)
-    asking = [test_student_header]
+    student_headers = [test_student_header]
 
     # Not shared yet: there is nobody to call.
-    unshared = await test_client.get(_url(test_workspace), headers=asking)
-    assert unshared.status_code == status.HTTP_403_FORBIDDEN
-    assert "shared" in unshared.json()["detail"]
+    unshared_response = await test_client.get(_url(test_workspace), headers=student_headers)
+    assert unshared_response.status_code == status.HTTP_403_FORBIDDEN
+    assert "shared" in unshared_response.json()["detail"]
 
     await test_workspace.share(test_session)
-    response = await test_client.get(_url(test_workspace), headers=asking)
+    response = await test_client.get(_url(test_workspace), headers=student_headers)
     assert response.status_code == status.HTTP_200_OK, response.text
     body = response.json()
     topic = encode_uuid(test_workspace.id)
@@ -135,14 +135,14 @@ async def test_a_visitor_joins_as_a_participant_and_a_stranger_not_at_all(
     # As every workspace is: its owner subscribed to it since it was made.
     await _subscribe(test_session, test_student.id, test_workspace)
     await test_workspace.share(test_session)
-    visiting = [test_admin_header]
+    admin_headers = [test_admin_header]
 
     # Not subscribed: no, even to somebody who could subscribe.
-    stranger = await test_client.get(_url(test_workspace), headers=visiting)
+    stranger = await test_client.get(_url(test_workspace), headers=admin_headers)
     assert stranger.status_code == status.HTTP_403_FORBIDDEN
 
     await _subscribe(test_session, test_admin.id, test_workspace)
-    response = await test_client.get(_url(test_workspace), headers=visiting)
+    response = await test_client.get(_url(test_workspace), headers=admin_headers)
     assert response.status_code == status.HTTP_200_OK, response.text
     body = response.json()
     assert body["host"] is False
@@ -160,8 +160,8 @@ async def test_no_token_for_a_workspace_that_is_not_there(
     configured: None,
 ):
     await create_tables_for_models(test_session, WorkspaceSubscription)
-    asking = [test_student_header]
+    student_headers = [test_student_header]
     for workspace in (encode_uuid(uuid.uuid4()), "not-an-id", "0OIl"):
-        response = await test_client.get(_url(workspace), headers=asking)
+        response = await test_client.get(_url(workspace), headers=student_headers)
         assert response.status_code == status.HTTP_403_FORBIDDEN, workspace
     assert (await test_client.get(_url(test_workspace))).status_code in (401, 403)

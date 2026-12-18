@@ -165,10 +165,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Content
+         * Read Content
          * @description Omitting `content` asks for the entry's newest.
          */
-        get: operations["content_wsfs_workspaces__workspace_id__entries__entry_id__content_get"];
+        get: operations["read_content_wsfs_workspaces__workspace_id__entries__entry_id__content_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -185,7 +185,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * History
+         * Read History
          * @description What this file has said, newest first.
          *
          *     Scoped to the CALLER for everything except what the workspace
@@ -201,7 +201,7 @@ export interface paths {
          *     Nobody is named to a caller the host says is not told who people are
          *     here (`People.tells`).
          */
-        get: operations["history_wsfs_workspaces__workspace_id__entries__entry_id__history_get"];
+        get: operations["read_history_wsfs_workspaces__workspace_id__entries__entry_id__history_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -218,12 +218,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Watched
+         * List Watched Files
          * @description The files of this workspace the app acts on (`watch.py`), each with
          *     its schema, the version in effect and what is wrong with the version it
          *     holds. Empty for a workspace with none.
          */
-        get: operations["watched_wsfs_workspaces__workspace_id__watched_get"];
+        get: operations["list_watched_files_wsfs_workspaces__workspace_id__watched_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -240,10 +240,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Executions
+         * List Executions
          * @description What running this file has produced, newest first.
          */
-        get: operations["executions_wsfs_workspaces__workspace_id__entries__entry_id__executions_get"];
+        get: operations["list_executions_wsfs_workspaces__workspace_id__entries__entry_id__executions_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -260,10 +260,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Snapshot Taken
+         * Read Snapshot
          * @description Which entries a snapshot named, and at which versions.
          */
-        get: operations["snapshot_taken_wsfs_workspaces__workspace_id__snapshots__snapshot_id__get"];
+        get: operations["read_snapshot_wsfs_workspaces__workspace_id__snapshots__snapshot_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -280,14 +280,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Stranded Drafts
+         * List Stranded Drafts
          * @description Work that is still only where it was typed.
          *
          *     Uncleared drafts, which is the one question a client cannot answer for
          *     itself: the case worth reporting is the machine that never came back,
          *     and its own record of what it was holding went with it.
          */
-        get: operations["stranded_drafts_wsfs_workspaces__workspace_id__drafts_get"];
+        get: operations["list_stranded_drafts_wsfs_workspaces__workspace_id__drafts_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -329,18 +329,18 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Reconstruction
+         * Reconstruct Entries
          * @description What a client was looking at, from the transactions it wrote down.
          *
          *     A POST because the question is a list, and a long one -- a snapshot of
          *     a whole workspace names four tokens per entry. Nothing is mutated.
          *
-         *     The work is `reconstruct.reconstructed`, which anything inside this
+         *     The work is `reconstruct.reconstruct_filesystem`, which anything inside this
          *     process can call directly. An assistant assembling the files a user
          *     could see when they asked a question wants the same answer this
          *     returns, and should not have to make an HTTP request to itself for it.
          */
-        post: operations["reconstruction_wsfs_workspaces__workspace_id__reconstruction_post"];
+        post: operations["reconstruct_entries_wsfs_workspaces__workspace_id__reconstruction_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -355,11 +355,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Events
+         * Stream Events
          * @description The token is the credential here -- EventSource cannot carry a
          *     header, which is why it is single-use and position-bound.
          */
-        get: operations["events_wsfs_workspaces__workspace_id__stream_get"];
+        get: operations["stream_events_wsfs_workspaces__workspace_id__stream_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -437,7 +437,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Room Stored
+         * Record Stored Version
          * @description A member of this room wrote the file.
          *
          *     The cheap half of the whole design: this host is told where the file
@@ -445,7 +445,7 @@ export interface paths {
          *     the collaboration server what the room contains. One POST here, and
          *     everybody else's settle finds nothing to do.
          */
-        post: operations["room_stored_wsfs_workspaces__workspace_id__rooms__entry_id__stored_post"];
+        post: operations["record_stored_version_wsfs_workspaces__workspace_id__rooms__entry_id__stored_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -493,13 +493,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Conversation
+         * Read Conversation
          * @description This person's conversation here, newest first.
          *
          *     Scoped to the caller as well as the workspace: a workspace can have
          *     more than one person in it, and what somebody asked a tutor is theirs.
          */
-        get: operations["conversation_wsfs_workspaces__workspace_id__chat_get"];
+        get: operations["read_conversation_wsfs_workspaces__workspace_id__chat_get"];
         put?: never;
         /**
          * Ask
@@ -617,7 +617,7 @@ export interface components {
          * AnswerEvent
          * @description One line of the answer stream.
          *
-         *     TWO KINDS, and the second is not a courtesy. A delta is a piece; `ended`
+         *     TWO KINDS, and the second is not a courtesy. A delta is a piece; `end`
          *     carries the whole text and whatever went wrong, so a client that joined
          *     late, missed a frame, or wants to check what it assembled has the answer
          *     itself rather than only the pieces of it.
@@ -627,7 +627,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "delta" | "ended" | "tool" | "tool_result";
+            type: "delta" | "end" | "tool" | "tool_result";
             /**
              * Delta
              * @default
@@ -693,10 +693,10 @@ export interface components {
          */
         Change: "created" | "written" | "unchanged" | "deleted";
         /**
-         * Clearing
+         * ClearedDrafts
          * @description Drafts whose work has since reached everybody else.
          */
-        Clearing: {
+        ClearedDrafts: {
             /** Transactions */
             transactions: string[];
         };
@@ -734,7 +734,7 @@ export interface components {
         };
         /**
          * Delete
-         * @description Delete an entry, if it is still the one `seen` describes.
+         * @description Delete an entry, if it is still the one `seen_versions` describes.
          */
         Delete: {
             /**
@@ -754,7 +754,7 @@ export interface components {
              * @enum {string}
              */
             op: "delete";
-            seen: components["schemas"]["Seen"];
+            seen_versions: components["schemas"]["SeenVersions"];
         };
         /**
          * EditorView
@@ -828,10 +828,10 @@ export interface components {
             ok: boolean;
         };
         /**
-         * Executed
+         * ExecutionRecord
          * @description One recorded run, as it is read back.
          */
-        Executed: {
+        ExecutionRecord: {
             /**
              * Transaction
              * Format: uuid
@@ -856,7 +856,7 @@ export interface components {
         /** Executions */
         Executions: {
             /** Executions */
-            executions: components["schemas"]["Executed"][];
+            executions: components["schemas"]["ExecutionRecord"][];
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -877,7 +877,7 @@ export interface components {
         };
         /**
          * InitializeResponse
-         * @description DEPARTURE: `applied` is transaction ids. The contract echoes back the
+         * @description DEPARTURE: `applied_transactions` is transaction ids. The contract echoes back the
          *     full requests, which the client already holds and evicts by id.
          */
         InitializeResponse: {
@@ -885,10 +885,10 @@ export interface components {
             token: string;
             /** Entries */
             entries: components["schemas"]["Metadata"][];
-            /** Applied */
-            applied: string[];
-            /** Rejected */
-            rejected: components["schemas"]["Rejection"][];
+            /** Applied Transactions */
+            applied_transactions: string[];
+            /** Rejected Transactions */
+            rejected_transactions: components["schemas"]["RejectedTransaction"][];
         };
         /**
          * Kind
@@ -896,6 +896,16 @@ export interface components {
          * @enum {string}
          */
         Kind: "text" | "binary";
+        /**
+         * Location
+         * @description Where an entry went, and what it is called now.
+         */
+        Location: {
+            /** Name */
+            name: string;
+            /** Parent */
+            parent?: string | null;
+        };
         /**
          * Metadata
          * @description Pure namespace, plus the four tokens the next mutation must present.
@@ -933,7 +943,7 @@ export interface components {
             deleted_version: string;
             /** Content Version */
             content_version?: string | null;
-            modified: components["schemas"]["Occurrence"];
+            modified_at: components["schemas"]["Occurrence"];
         };
         /**
          * Move
@@ -978,52 +988,23 @@ export interface components {
             parent_version: string;
         };
         /**
-         * Moved
-         * @description Where an entry went, and what it is called now.
-         */
-        Moved: {
-            /** Name */
-            name: string;
-            /** Parent */
-            parent?: string | null;
-        };
-        /** NotPlaced */
-        NotPlaced: {
-            /** Path */
-            path: string;
-            /** Reason */
-            reason: string;
-        };
-        /**
          * Occurrence
          * @description When one transaction happened, in both clocks that saw it.
          *
          *     Two clocks because they answer different questions and disagree for honest
-         *     reasons. `minted` is the client's, and it is when the USER acted -- which,
-         *     after a week offline, is the only one that means anything to them. `accepted`
+         *     reasons. `minted_at` is the client's, and it is when the USER acted -- which,
+         *     after a week offline, is the only one that means anything to them. `accepted_at`
          *     is this server's, and it is when the change entered the workspace and became
          *     something other clients could see. An offline session makes the gap between
          *     them days wide, and neither number is the other's approximation.
          */
         Occurrence: {
-            /** Minted */
-            minted?: string | null;
+            /** Minted At */
+            minted_at?: string | null;
             /** Offset */
             offset?: number | null;
-            /** Accepted */
-            accepted: string | null;
-        };
-        /** Placed */
-        Placed: {
-            /**
-             * Workspace
-             * Format: uuid
-             */
-            workspace: string;
-            /** Entries */
-            entries?: components["schemas"]["PlacedEntry"][];
-            /** Refused */
-            refused?: components["schemas"]["NotPlaced"][];
+            /** Accepted At */
+            accepted_at: string | null;
         };
         /** PlacedEntry */
         PlacedEntry: {
@@ -1051,6 +1032,18 @@ export interface components {
             files?: {
                 [key: string]: string;
             };
+        };
+        /** PlacementResult */
+        PlacementResult: {
+            /**
+             * Workspace
+             * Format: uuid
+             */
+            workspace: string;
+            /** Entries */
+            entries?: components["schemas"]["PlacedEntry"][];
+            /** Refused Paths */
+            refused_paths?: components["schemas"]["RefusedPath"][];
         };
         /**
          * Problem
@@ -1085,7 +1078,7 @@ export interface components {
             token: string;
         };
         /**
-         * Reconstructed
+         * ReconstructedEntry
          * @description What those transactions said -- whichever way each of them went.
          *
          *     Nothing here says whether a transaction was accepted. That is deliberate:
@@ -1093,7 +1086,7 @@ export interface components {
          *     its own queued work before the server has ruled on it. A transaction later
          *     refused still described the screen at the moment it was taken.
          */
-        Reconstructed: {
+        ReconstructedEntry: {
             /**
              * Id
              * Format: uuid
@@ -1108,10 +1101,10 @@ export interface components {
             /** Content */
             content?: (components["schemas"]["TextBody"] | components["schemas"]["BinaryBody"]) | null;
             /**
-             * Unresolved
+             * Unresolved Versions
              * @default []
              */
-            unresolved: string[];
+            unresolved_versions: string[];
         };
         /** ReconstructionRequest */
         ReconstructionRequest: {
@@ -1121,10 +1114,17 @@ export interface components {
         /** ReconstructionResponse */
         ReconstructionResponse: {
             /** Entries */
-            entries: components["schemas"]["Reconstructed"][];
+            entries: components["schemas"]["ReconstructedEntry"][];
         };
-        /** Rejection */
-        Rejection: {
+        /** RefusedPath */
+        RefusedPath: {
+            /** Path */
+            path: string;
+            /** Reason */
+            reason: string;
+        };
+        /** RejectedTransaction */
+        RejectedTransaction: {
             /**
              * Transaction
              * Format: uuid
@@ -1205,25 +1205,10 @@ export interface components {
             base: string | null;
         };
         /**
-         * RoomStored
-         * @description A member of this room wrote the file.
-         *
-         *     Told rather than discovered: the room already holds the text, so the only
-         *     thing that changed is where this host believes it stands. Knowing that is
-         *     what makes every other client's settle cost nothing.
-         */
-        RoomStored: {
-            /**
-             * Version
-             * Format: uuid
-             */
-            version: string;
-        };
-        /**
-         * Saved
+         * SavedVersion
          * @description One version of a watched file, as the file's history has it.
          */
-        Saved: {
+        SavedVersion: {
             /**
              * Version
              * Format: uuid
@@ -1262,40 +1247,13 @@ export interface components {
              */
             entry: string;
             /** Executions */
-            executions?: components["schemas"]["Executed"][];
+            executions?: components["schemas"]["ExecutionRecord"][];
         };
         /**
-         * Seen
-         * @description Every token of the entry a delete was looking at.
-         *
-         *     Delete is the destructive operation, and the question worth asking is not
-         *     "has the deleted flag moved" -- it almost never has -- but "is this still
-         *     the thing I was told to destroy".
-         */
-        Seen: {
-            /**
-             * Name Version
-             * Format: uuid
-             */
-            name_version: string;
-            /**
-             * Parent Version
-             * Format: uuid
-             */
-            parent_version: string;
-            /**
-             * Deleted Version
-             * Format: uuid
-             */
-            deleted_version: string;
-            /** Content Version */
-            content_version: string | null;
-        };
-        /**
-         * Seen_
+         * SeenEntry
          * @description One entry as a snapshot found it: the four tokens that ARE the entry.
          */
-        Seen_: {
+        SeenEntry: {
             /**
              * Id
              * Format: uuid
@@ -1318,6 +1276,33 @@ export interface components {
             deleted_version: string;
             /** Content Version */
             content_version?: string | null;
+        };
+        /**
+         * SeenVersions
+         * @description Every token of the entry a delete was looking at.
+         *
+         *     Delete is the destructive operation, and the question worth asking is not
+         *     "has the deleted flag moved" -- it almost never has -- but "is this still
+         *     the thing I was told to destroy".
+         */
+        SeenVersions: {
+            /**
+             * Name Version
+             * Format: uuid
+             */
+            name_version: string;
+            /**
+             * Parent Version
+             * Format: uuid
+             */
+            parent_version: string;
+            /**
+             * Deleted Version
+             * Format: uuid
+             */
+            deleted_version: string;
+            /** Content Version */
+            content_version: string | null;
         };
         /**
          * Snapshot
@@ -1352,7 +1337,7 @@ export interface components {
              */
             op: "snapshot";
             /** Entries */
-            entries: components["schemas"]["Seen_"][];
+            entries: components["schemas"]["SeenEntry"][];
         };
         /** SnapshotEntry */
         SnapshotEntry: {
@@ -1379,8 +1364,8 @@ export interface components {
             /** Content Version */
             content_version?: string | null;
         };
-        /** SnapshotTaken */
-        SnapshotTaken: {
+        /** SnapshotRecord */
+        SnapshotRecord: {
             /**
              * Snapshot
              * Format: uuid
@@ -1401,10 +1386,25 @@ export interface components {
          */
         Standing: "applied" | "draft" | "refused";
         /**
-         * Stranded
+         * StoredVersion
+         * @description A member of this room wrote the file.
+         *
+         *     Told rather than discovered: the room already holds the text, so the only
+         *     thing that changed is where this host believes it stands. Knowing that is
+         *     what makes every other client's settle cost nothing.
+         */
+        StoredVersion: {
+            /**
+             * Version
+             * Format: uuid
+             */
+            version: string;
+        };
+        /**
+         * StrandedDraft
          * @description A draft whose work is still only where it was typed.
          */
-        Stranded: {
+        StrandedDraft: {
             /**
              * Transaction
              * Format: uuid
@@ -1435,7 +1435,7 @@ export interface components {
          */
         StrandedDrafts: {
             /** Drafts */
-            drafts: components["schemas"]["Stranded"][];
+            drafts: components["schemas"]["StrandedDraft"][];
         };
         /**
          * StreamEvent
@@ -1462,7 +1462,7 @@ export interface components {
              */
             transaction: string;
             /** Value */
-            value?: components["schemas"]["Metadata"] | components["schemas"]["Moved"] | string | boolean | null;
+            value?: components["schemas"]["Metadata"] | components["schemas"]["Location"] | string | boolean | null;
             /** User */
             user?: string | null;
             at: components["schemas"]["Occurrence"];
@@ -1532,8 +1532,8 @@ export interface components {
             failure?: string | null;
             /** Model */
             model?: string | null;
-            /** Thinking */
-            thinking?: string | null;
+            /** Thinking Level */
+            thinking_level?: string | null;
             /** Parts */
             parts?: {
                 [key: string]: unknown;
@@ -1576,8 +1576,8 @@ export interface components {
             context?: string | null;
             /** Model */
             model?: string | null;
-            /** Thinking */
-            thinking?: string | null;
+            /** Thinking Level */
+            thinking_level?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -1638,7 +1638,7 @@ export interface components {
         /**
          * WatchedState
          * @description A watched file of one workspace, as an editor is told it: by the route,
-         *     with its schema, and by the stream (`WATCHED`), without.
+         *     with its schema, and by the stream (`WATCHED_STATE`), without.
          */
         WatchedState: {
             /** Name */
@@ -1647,12 +1647,12 @@ export interface components {
             title: string;
             /** Current */
             current: string | null;
-            /** Checked */
-            checked: string | null;
-            looked_at: components["schemas"]["Saved"] | null;
+            /** Checked At */
+            checked_at: string | null;
+            checked_version: components["schemas"]["SavedVersion"] | null;
             /** Problems */
             problems: components["schemas"]["Problem"][];
-            in_effect: components["schemas"]["Saved"] | null;
+            in_effect: components["schemas"]["SavedVersion"] | null;
             /** In Effect Since */
             in_effect_since: string | null;
             /** Schema Hash */
@@ -1804,7 +1804,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Placed"];
+                    "application/json": components["schemas"]["PlacementResult"];
                 };
             };
             /** @description Validation Error */
@@ -1916,7 +1916,7 @@ export interface operations {
             };
         };
     };
-    content_wsfs_workspaces__workspace_id__entries__entry_id__content_get: {
+    read_content_wsfs_workspaces__workspace_id__entries__entry_id__content_get: {
         parameters: {
             query?: {
                 content?: string | null;
@@ -1950,7 +1950,7 @@ export interface operations {
             };
         };
     };
-    history_wsfs_workspaces__workspace_id__entries__entry_id__history_get: {
+    read_history_wsfs_workspaces__workspace_id__entries__entry_id__history_get: {
         parameters: {
             query?: {
                 before?: string | null;
@@ -1985,7 +1985,7 @@ export interface operations {
             };
         };
     };
-    watched_wsfs_workspaces__workspace_id__watched_get: {
+    list_watched_files_wsfs_workspaces__workspace_id__watched_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -2016,7 +2016,7 @@ export interface operations {
             };
         };
     };
-    executions_wsfs_workspaces__workspace_id__entries__entry_id__executions_get: {
+    list_executions_wsfs_workspaces__workspace_id__entries__entry_id__executions_get: {
         parameters: {
             query?: {
                 limit?: number;
@@ -2050,7 +2050,7 @@ export interface operations {
             };
         };
     };
-    snapshot_taken_wsfs_workspaces__workspace_id__snapshots__snapshot_id__get: {
+    read_snapshot_wsfs_workspaces__workspace_id__snapshots__snapshot_id__get: {
         parameters: {
             query?: never;
             header?: never;
@@ -2068,7 +2068,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SnapshotTaken"];
+                    "application/json": components["schemas"]["SnapshotRecord"];
                 };
             };
             /** @description Validation Error */
@@ -2082,7 +2082,7 @@ export interface operations {
             };
         };
     };
-    stranded_drafts_wsfs_workspaces__workspace_id__drafts_get: {
+    list_stranded_drafts_wsfs_workspaces__workspace_id__drafts_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -2124,7 +2124,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Clearing"];
+                "application/json": components["schemas"]["ClearedDrafts"];
             };
         };
         responses: {
@@ -2146,7 +2146,7 @@ export interface operations {
             };
         };
     };
-    reconstruction_wsfs_workspaces__workspace_id__reconstruction_post: {
+    reconstruct_entries_wsfs_workspaces__workspace_id__reconstruction_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -2181,7 +2181,7 @@ export interface operations {
             };
         };
     };
-    events_wsfs_workspaces__workspace_id__stream_get: {
+    stream_events_wsfs_workspaces__workspace_id__stream_get: {
         parameters: {
             query: {
                 token: string;
@@ -2279,7 +2279,7 @@ export interface operations {
             };
         };
     };
-    room_stored_wsfs_workspaces__workspace_id__rooms__entry_id__stored_post: {
+    record_stored_version_wsfs_workspaces__workspace_id__rooms__entry_id__stored_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -2291,7 +2291,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RoomStored"];
+                "application/json": components["schemas"]["StoredVersion"];
             };
         };
         responses: {
@@ -2343,7 +2343,7 @@ export interface operations {
             };
         };
     };
-    conversation_wsfs_workspaces__workspace_id__chat_get: {
+    read_conversation_wsfs_workspaces__workspace_id__chat_get: {
         parameters: {
             query?: {
                 before?: string | null;

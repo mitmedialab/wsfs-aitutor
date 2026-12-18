@@ -23,7 +23,7 @@ from pycrdt import Doc, Text
 
 from wsfs.collaboration import InMemory, YSweet
 from wsfs.keeper import Keeper
-from wsfs.rooms import CONTENT, Held
+from wsfs.rooms import CONTENT, StoredFile
 
 ENTRY = "entry"
 
@@ -34,17 +34,17 @@ class _Room:
     def __init__(self) -> None:
         self.doc: Doc[Any] = Doc()
         self.doc[CONTENT] = Text()
-        self.sent = 0
-        self.created = 0
+        self.send_count = 0
+        self.create_count = 0
 
     async def create(self, room: str) -> None:
-        self.created += 1
+        self.create_count += 1
 
     async def document(self, room: str) -> bytes:
         return self.doc.get_update()
 
     async def send(self, room: str, update: bytes) -> None:
-        self.sent += 1
+        self.send_count += 1
         self.doc.apply_update(update)
 
     def type(self, text: str) -> None:
@@ -64,10 +64,10 @@ class _File:
         self.versions[version] = text
         self.head = version
 
-    async def now(self, entry: str) -> Held | None:
+    async def now(self, entry: str) -> StoredFile | None:
         if self.head is None:
             return None
-        return Held(text=self.versions[self.head], version=self.head)
+        return StoredFile(text=self.versions[self.head], version=self.head)
 
     async def at(self, entry: str, version: str) -> str | None:
         return self.versions.get(version)
@@ -99,8 +99,8 @@ class _Served:
     def __init__(self, service: Any, rooms: dict[str, Doc[Any]]) -> None:
         self.service = service
         self._rooms = rooms
-        self.sent = 0
-        self.created = 0
+        self.send_count = 0
+        self.create_count = 0
 
     @property
     def doc(self) -> Doc[Any]:
@@ -109,14 +109,14 @@ class _Served:
         return _rooted(self._rooms[ENTRY])
 
     async def create(self, room: str) -> None:
-        self.created += 1
+        self.create_count += 1
         await self.service.create(room)
 
     async def document(self, room: str) -> bytes:
         return await self.service.document(room)
 
     async def send(self, room: str, update: bytes) -> None:
-        self.sent += 1
+        self.send_count += 1
         await self.service.send(room, update)
 
     def type(self, text: str) -> None:
@@ -202,9 +202,9 @@ async def test_a_room_left_from_before_that_already_says_the_file_is_sent_nothin
     room.type("print(1)\n")
     file.store("v1", "print(1)\n")
 
-    before = room.sent
+    before = room.send_count
     assert await keeper.ensure(ENTRY) == "v1"
-    assert room.sent == before
+    assert room.send_count == before
     assert room.text() == "print(1)\n"
 
 
@@ -214,12 +214,12 @@ async def test_a_room_that_wrote_is_settled_where_it_stands() -> None:
 
     room.type("print(2)\n")
     file.store("v2", room.text())  # the room's own store lands ...
-    await keeper.stored(ENTRY, "v2")  # ... and the host is told with it
+    await keeper.note_stored(ENTRY, "v2")  # ... and the host is told with it
     room.type("print(3)\n")  # typing goes on before anybody settles
 
-    before = room.sent
+    before = room.send_count
     assert await keeper.ensure(ENTRY) == "v2"
-    assert room.sent == before
+    assert room.send_count == before
     assert room.text() == "print(1)\nprint(2)\nprint(3)\n"
 
 
@@ -238,16 +238,16 @@ async def test_a_late_note_about_an_older_write_carries_nothing() -> None:
 
     room.type('{"id": "a1", "by": ""},\n')
     file.store("v2", room.text())
-    await keeper.stored(ENTRY, "v2")  # with the write
+    await keeper.note_stored(ENTRY, "v2")  # with the write
     room.type('{"id": "a2", "by": ""},\n')
     file.store("v3", room.text())
-    await keeper.stored(ENTRY, "v3")  # with the write
+    await keeper.note_stored(ENTRY, "v3")  # with the write
     room.type('{"id": "a3", "by": ""},\n')  # typing goes on
-    await keeper.stored(ENTRY, "v2")  # the first member's own note, late
+    await keeper.note_stored(ENTRY, "v2")  # the first member's own note, late
 
-    before = room.sent
+    before = room.send_count
     assert await keeper.ensure(ENTRY) == "v3"
-    assert room.sent == before
+    assert room.send_count == before
     assert room.text() == 'print(1)\n{"id": "a1", "by": ""},\n{"id": "a2", "by": ""},\n{"id": "a3", "by": ""},\n'
 
 
@@ -257,7 +257,7 @@ async def test_a_stranger_s_write_after_the_room_s_own_is_still_carried() -> Non
 
     room.type("print(2)\n")
     file.store("v2", room.text())
-    await keeper.stored(ENTRY, "v2")
+    await keeper.note_stored(ENTRY, "v2")
     file.store("v3", "print(1)\nprint(2)\nprint(9)\n")  # nobody in the room wrote this
 
     assert await keeper.ensure(ENTRY) == "v3"
@@ -318,10 +318,10 @@ async def test_an_item_put_before_one_that_begins_the_same_is_carried_whole() ->
     await keeper.ensure(ENTRY)
 
     room.type("")  # the room stands at v1
-    restored = '[\n  {\n    "id": "amp7og"\n  },\n  {\n    "id": "a2gdfe"\n  }\n]'
-    file.store("v2", restored)
+    restored_text = '[\n  {\n    "id": "amp7og"\n  },\n  {\n    "id": "a2gdfe"\n  }\n]'
+    file.store("v2", restored_text)
     assert await keeper.ensure(ENTRY) == "v2"
-    assert room.text() == restored
+    assert room.text() == restored_text
 
 
 async def test_a_stranger_s_write_is_still_carried_in() -> None:
@@ -337,11 +337,11 @@ async def test_a_base_nobody_can_read_carries_nothing() -> None:
     keeper, room, file = _keeper()
     await _opened(keeper, room, file)
 
-    await keeper.stored(ENTRY, "never-issued")
+    await keeper.note_stored(ENTRY, "never-issued")
     file.store("v2", "print(1)\nprint(2)\n")
-    before = room.sent
+    before = room.send_count
     assert await keeper.ensure(ENTRY) == "v2"
-    assert room.sent == before
+    assert room.send_count == before
 
 
 async def test_a_file_that_is_not_text_has_no_room() -> None:
@@ -349,7 +349,7 @@ async def test_a_file_that_is_not_text_has_no_room() -> None:
     the service for nothing."""
     keeper, room, file = _keeper()
     assert await keeper.ensure(ENTRY) is None
-    assert (room.created, room.sent) == (0, 0)
+    assert (room.create_count, room.send_count) == (0, 0)
 
 
 async def test_a_room_is_created_once_ever_even_after_a_restart() -> None:
@@ -358,13 +358,13 @@ async def test_a_room_is_created_once_ever_even_after_a_restart() -> None:
     room, file, standings = _room(), _File(), _Standings()
     keeper = Keeper(collaboration=room, files=file, standings=standings)
     await _opened(keeper, room, file)
-    assert room.created == 1
+    assert room.create_count == 1
 
-    restarted = Keeper(collaboration=room, files=file, standings=standings)
+    restarted_keeper = Keeper(collaboration=room, files=file, standings=standings)
     file.store("v2", "print(1)\nprint(0)\n")  # a stranger's write
-    assert await restarted.ensure(ENTRY) == "v2"
+    assert await restarted_keeper.ensure(ENTRY) == "v2"
     assert room.text() == "print(1)\nprint(0)\n"
-    assert room.created == 1
+    assert room.create_count == 1
 
 
 class _SlowStandings(_Standings):
@@ -381,7 +381,7 @@ class _SlowStandings(_Standings):
 
 
 async def test_a_settle_during_a_slow_note_finds_the_new_standing() -> None:
-    """`stored` moves the keeper's own memory before it writes the standings
+    """`note_stored` moves the keeper's own memory before it writes the standings
     down. A settle arriving while that write is under way finds the room
     where the note put it, and carries nothing."""
     room, file, standings = _room(), _File(), _SlowStandings()
@@ -391,13 +391,13 @@ async def test_a_settle_during_a_slow_note_finds_the_new_standing() -> None:
     room.type("print(2)\n")
     file.store("v2", room.text())
     standings.slow.clear()
-    note = asyncio.create_task(keeper.stored(ENTRY, "v2"))
+    note = asyncio.create_task(keeper.note_stored(ENTRY, "v2"))
     await asyncio.sleep(0)  # the note is now writing the standings down
     room.type("print(3)\n")
 
-    before = room.sent
+    before = room.send_count
     assert await asyncio.wait_for(keeper.ensure(ENTRY), 1) == "v2"
-    assert room.sent == before
+    assert room.send_count == before
     assert room.text() == "print(1)\nprint(2)\nprint(3)\n"
     standings.slow.set()
     await note
@@ -427,9 +427,9 @@ async def test_a_room_that_catches_up_while_a_carry_is_built_is_sent_nothing() -
     await _opened(keeper, room, file)
 
     file.store("v2", "print(1)\nprint(9)\n")  # a stranger's write
-    before = room.sent
+    before = room.send_count
     assert await keeper.ensure(ENTRY) == "v2"
-    assert room.sent == before
+    assert room.send_count == before
     assert room.text() == "print(1)\nprint(9)\n"
 
 
@@ -443,7 +443,7 @@ async def test_a_hand_over_to_a_room_nobody_opened_creates_it_first() -> None:
 
     await keeper.hand_over(ENTRY, update)
     await keeper.hand_over(ENTRY, update)  # the same update, by another route
-    assert room.created == 1
+    assert room.create_count == 1
     assert room.text() == "print(1)\n"
 
 
@@ -453,7 +453,7 @@ def test_a_write_from_a_client_that_predates_the_flag_still_validates() -> None:
 
     from pydantic import TypeAdapter
 
-    from wsfs.contract import Submitted, Write
+    from wsfs.contract import SubmittedRequest, Write
 
     body = {
         "op": "write",
@@ -463,7 +463,7 @@ def test_a_write_from_a_client_that_predates_the_flag_still_validates() -> None:
         "content": {"type": "text", "content": "print(1)\n"},
         "draft": False,
     }
-    write = TypeAdapter(Submitted).validate_python(body)
+    write = TypeAdapter(SubmittedRequest).validate_python(body)
     assert isinstance(write, Write)
     assert write.shared is False
 
@@ -472,13 +472,13 @@ class _Everywhere:
     """Standings for any number of rooms."""
 
     def __init__(self) -> None:
-        self.held: dict[str, tuple[bool, str | None]] = {}
+        self.held_rooms: dict[str, tuple[bool, str | None]] = {}
 
     async def standing(self, entry: str) -> tuple[bool, str | None]:
-        return self.held.get(entry, (False, None))
+        return self.held_rooms.get(entry, (False, None))
 
     async def remember(self, entry: str, base: str | None) -> None:
-        self.held[entry] = (True, base)
+        self.held_rooms[entry] = (True, base)
 
 
 async def test_within_its_bounds_the_keeper_answers_as_the_unbounded_one_did(monkeypatch: Any) -> None:
@@ -495,33 +495,33 @@ async def test_within_its_bounds_the_keeper_answers_as_the_unbounded_one_did(mon
     rng = random.Random(7)
     rooms = [f"room-{i}" for i in range(kept._ROOMS)]
     notes: list[tuple[str, str]] = []
-    written: dict[str, list[str]] = {room: [] for room in rooms}
+    written_versions: dict[str, list[str]] = {room: [] for room in rooms}
     for _ in range(20_000):
         room = rng.choice(rooms)
-        if written[room] and rng.random() < 0.3:
-            version = rng.choice(written[room])  # a late or repeated note
-        elif len(written[room]) < kept._OWN:
-            version = f"{room}/v{len(written[room])}"
-            written[room].append(version)
+        if written_versions[room] and rng.random() < 0.3:
+            version = rng.choice(written_versions[room])  # a late or repeated note
+        elif len(written_versions[room]) < kept._OWN:
+            version = f"{room}/v{len(written_versions[room])}"
+            written_versions[room].append(version)
         else:
             continue
         notes.append((room, version))
 
-    async def run(bounded: bool) -> tuple[list[bool], dict[str, tuple[bool, str | None]]]:
-        if not bounded:
+    async def run(bounded_answers: bool) -> tuple[list[bool], dict[str, tuple[bool, str | None]]]:
+        if not bounded_answers:
             monkeypatch.setattr(kept, "_ROOMS", 10**9)
             monkeypatch.setattr(kept, "_OWN", 10**9)
         standings = _Everywhere()
         keeper = Keeper(collaboration=_Room(), files=_File(), standings=standings)
         for room, version in notes:
-            await keeper.stored(room, version)
+            await keeper.note_stored(room, version)
         monkeypatch.undo()
-        answers = [keeper._written_by_room(room, v) for room in rooms for v in written[room] + [f"{room}/stranger"]]
-        return answers, standings.held
+        answers = [keeper._is_written_by_room(room, v) for room in rooms for v in written_versions[room] + [f"{room}/stranger"]]
+        return answers, standings.held_rooms
 
-    bounded, unbounded = await run(True), await run(False)
-    assert bounded == unbounded
-    assert sum(bounded[0]) == sum(len(v) for v in written.values())
+    bounded_answers, unbounded_answers = await run(True), await run(False)
+    assert bounded_answers == unbounded_answers
+    assert sum(bounded_answers[0]) == sum(len(v) for v in written_versions.values())
 
 
 async def test_the_rooms_written_longest_ago_are_forgotten_first(monkeypatch: Any) -> None:
@@ -530,13 +530,13 @@ async def test_the_rooms_written_longest_ago_are_forgotten_first(monkeypatch: An
     monkeypatch.setattr(kept, "_ROOMS", 3)
     keeper = Keeper(collaboration=_Room(), files=_File(), standings=_Everywhere())
     for room in ("a", "b", "c"):
-        await keeper.stored(room, f"{room}1")
-    await keeper.stored("a", "a2")  # a is written again: now the most recent
-    await keeper.stored("d", "d1")  # one room too many: b, the oldest, goes
+        await keeper.note_stored(room, f"{room}1")
+    await keeper.note_stored("a", "a2")  # a is written again: now the most recent
+    await keeper.note_stored("d", "d1")  # one room too many: b, the oldest, goes
 
-    assert keeper._written_by_room("a", "a1") and keeper._written_by_room("a", "a2")
-    assert not keeper._written_by_room("b", "b1")
-    assert keeper._written_by_room("c", "c1") and keeper._written_by_room("d", "d1")
+    assert keeper._is_written_by_room("a", "a1") and keeper._is_written_by_room("a", "a2")
+    assert not keeper._is_written_by_room("b", "b1")
+    assert keeper._is_written_by_room("c", "c1") and keeper._is_written_by_room("d", "d1")
     assert len(keeper._own) == 3
 
 
@@ -545,6 +545,6 @@ async def test_a_room_keeps_only_its_latest_writes(monkeypatch: Any) -> None:
 
     keeper = Keeper(collaboration=_Room(), files=_File(), standings=_Everywhere())
     for i in range(kept._OWN + 5):
-        await keeper.stored("a", f"v{i}")
-    assert not keeper._written_by_room("a", "v4")
-    assert keeper._written_by_room("a", "v5") and keeper._written_by_room("a", f"v{kept._OWN + 4}")
+        await keeper.note_stored("a", f"v{i}")
+    assert not keeper._is_written_by_room("a", "v4")
+    assert keeper._is_written_by_room("a", "v5") and keeper._is_written_by_room("a", f"v{kept._OWN + 4}")

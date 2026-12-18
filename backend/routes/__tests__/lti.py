@@ -43,7 +43,7 @@ from lti.__tests__.mock_platform import (
     claim,
 )
 from lti.keys import new_private_pem, public_jwk
-from lti.launch import Refused
+from lti.launch import LaunchRefusal
 from lti.people import enroll
 from lti.models import TABLES, LtiContext, LtiDeployment, LtiLaunch, LtiPerson, LtiPlatform
 from routes.workspace.guest_links import guest_email
@@ -318,8 +318,8 @@ async def test_where_a_launch_lands(
         name="Elsewhere", course_id=other.id
     ).create(test_session)
     elsewhere = await _activity(test_session, elsewhere_event)
-    crossed, _, _ = await _launch(test_client, lti, **{claim("custom"): {"activity": elsewhere}})
-    assert crossed.status_code == 200 and "from another course" in crossed.text
+    crossed_response, _, _ = await _launch(test_client, lti, **{claim("custom"): {"activity": elsewhere}})
+    assert crossed_response.status_code == 200 and "from another course" in crossed_response.text
 
 
 async def test_a_launch_is_used_once_and_only_in_the_browser_that_began_it(
@@ -522,7 +522,7 @@ async def test_a_guests_account_is_never_signed_in_from_a_course(
 async def test_a_launch_never_enrolls_a_guest(test_session: TestSession, test_course: TestCourse):
     await create_tables_for_models(test_session, User, Course, CourseEnrollment)
     guest = await User(email=guest_email(), guest=True).create(test_session)
-    with pytest.raises(Refused) as refusal:
+    with pytest.raises(LaunchRefusal) as refusal:
         await enroll(test_session, guest, test_course.id)
     assert refusal.value.status == 403
     enrollments = (

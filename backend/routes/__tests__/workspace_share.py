@@ -138,7 +138,7 @@ async def test_an_id_that_is_not_one_names_nothing(
     """A malformed id answers as an id of nothing does: 404, not a 500."""
     _, owner = await unshared_workspace(test_session)
 
-    for malformed in ("not-an-id", "0OIl", ""):
-        response = await share(test_client, owner, malformed)
-        assert response.status_code == status.HTTP_404_NOT_FOUND, (malformed, response.text)
+    for malformed_id in ("not-an-id", "0OIl", ""):
+        response = await share(test_client, owner, malformed_id)
+        assert response.status_code == status.HTTP_404_NOT_FOUND, (malformed_id, response.text)
         assert response.json() == {"detail": "Not found."}

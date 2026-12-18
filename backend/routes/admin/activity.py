@@ -35,7 +35,7 @@ from database.models.course_activity import (
     ActivitySlug,
 )
 from database.models.relationships import ActivityAssociation
-from database.sqlmodel_utils.locks import one_at_a_time, violated
+from database.sqlmodel_utils.locks import one_at_a_time, find_violated_constraint
 from routes.admin.auth import admin_prefix
 from routes.activity import (
     ActivityEntry,
@@ -51,7 +51,7 @@ from database.models.workspace import Workspace
 from uuid import UUID
 from routes.dependencies import DBSessionDependency, CourseAdminIDDependency
 from utils.base58 import encode_uuid, decode_uuid
-from utils.time import now, wall_clock_to_instant, zone_named
+from utils.time import now, wall_clock_to_instant, find_zone
 from wsfs.backend import get_backend
 from wsfs.main import clone, place
 
@@ -76,7 +76,7 @@ def release_from(release_local: str | None, time_zone: str) -> tuple[datetime, s
     saying what was wrong, for an unknown zone (checked either way) or a
     time that isn't one."""
     try:
-        zone = zone_named(time_zone).key
+        zone = find_zone(time_zone).key
         if release_local is None:
             return now(), zone
         return wall_clock_to_instant(release_local, zone), zone
@@ -96,7 +96,7 @@ async def namesake(db: AsyncSession, course_id: UUID, name: str) -> CourseActivi
     ).one_or_none()
 
 
-async def made(db: AsyncSession, activity: CourseActivity) -> bool:
+async def insert_activity(db: AsyncSession, activity: CourseActivity) -> bool:
     """Insert and commit `activity`; False, with nothing made, if another
     activity in its course took its name first.
 
@@ -110,7 +110,7 @@ async def made(db: AsyncSession, activity: CourseActivity) -> bool:
         await db.commit()
     except IntegrityError as error:
         await db.rollback()
-        if violated(error) != ONE_NAME_PER_COURSE:
+        if find_violated_constraint(error) != ONE_NAME_PER_COURSE:
             raise
         return False
     await db.refresh(activity)
@@ -205,7 +205,7 @@ async def create_activity(
     a slug made from its name (see `assign_slug`). 422 for a release that
     can't be read (see the top of this module). A name the course has
     already is answered as `error_on_duplicate` says, even when another
-    write took it a moment before (`made`)."""
+    write took it a moment before (`insert_activity`)."""
     course_id = decode_uuid(request.course_id)
     await roles.require_course(db, user_id, course_id)
     released_at, time_zone = release_from(request.release_local, request.time_zone)
@@ -221,7 +221,7 @@ async def create_activity(
             released_at=released_at,
             time_zone=time_zone,
         )
-        if await made(db, activity):
+        if await insert_activity(db, activity):
             slug = await assign_slug(db, activity)
             await settings_files.ensure("activity", activity.id, user_id)
             return CreateActivity.Response(
@@ -328,11 +328,11 @@ async def clone_activity(
         released_at=released_at,
         time_zone=time_zone,
     )
-    if not await made(db, copy):
+    if not await insert_activity(db, copy):
         raise HTTPException(status_code=409, detail=NAME_TAKEN)
 
     slug = await assign_slug(db, copy)
-    copy_files = await filesystems.made(db, "activity", activity_id=copy.id)
+    copy_files = await filesystems.ensure_workspace(db, "activity", activity_id=copy.id)
     await clone(source=source_files, target=copy_files, user=user_id, warm=False)
     # The copied settings file names the original; the copy's says what its
     # row holds now: the original's settings in effect, its own name,
@@ -473,8 +473,8 @@ async def set_workspace_config(
 
     await settings_files.edit("activity", activity_id, user_id, change)
     db_session.expire_all()
-    stored = await CourseActivity.Get_Config(db_session, activity_id)
-    return WorkspaceConfig(**stored.model_dump()) if stored is not None else WorkspaceConfig()
+    stored_config = await CourseActivity.Get_Config(db_session, activity_id)
+    return WorkspaceConfig(**stored_config.model_dump()) if stored_config is not None else WorkspaceConfig()
 
 
 class PreviewInstructions:
@@ -495,7 +495,7 @@ class PreviewInstructions:
         parts: list[InstructionFile]
         characters: int
         """How long it all is, as the tutor is told it."""
-        skipped: list[str]
+        skipped_paths: list[str]
         """What the list names that the tutor is not told: a file that isn't
         there or says nothing, or a path outside /course/ and /activity/."""
 
@@ -528,12 +528,12 @@ async def preview_instructions(
         await roles.require_course(db, user_id, course_id)
         probe = Workspace(kind="course", name="", course_id=course_id)
     paths = list((await tutor_settings(db, probe)).instructions)
-    taught = await read_instruction_files(get_backend(), paths, course_id, activity_id, user_id)
-    told = {part.path for part in taught}
+    instruction_files = await read_instruction_files(get_backend(), paths, course_id, activity_id, user_id)
+    included_paths = {part.path for part in instruction_files}
     return PreviewInstructions.Response(
-        parts=[PreviewInstructions.Response.InstructionFile(path=part.path, text=part.text) for part in taught],
-        characters=sum(len(part.text) for part in taught),
-        skipped=[path for path in paths if path not in told],
+        parts=[PreviewInstructions.Response.InstructionFile(path=part.path, text=part.text) for part in instruction_files],
+        characters=sum(len(part.text) for part in instruction_files),
+        skipped_paths=[path for path in paths if path not in included_paths],
     )
 
 

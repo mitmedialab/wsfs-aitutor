@@ -86,7 +86,7 @@ async def _tree(workspace: UUID) -> dict[str, Node]:
     backend = get_backend()
     async with backend.database.session() as session:
         nodes = await backend.schema.tree.nodes(session, workspace)
-    return {placing.joined(path): node for path, node in placing.held_paths(nodes).items()}
+    return {placing.join_path(path): node for path, node in placing.held_paths(nodes).items()}
 
 
 async def _files(workspace: UUID) -> dict[str, str | None]:
@@ -178,7 +178,7 @@ async def test_a_starter_file_the_student_deleted_renamed_or_moved_does_not_come
     workspace = UUID((await _open(test_client, student, event))["raw_workspace_id"])
 
     tree = await _tree(workspace)
-    await _act(test_client, student, workspace, op="delete", id=str(tree["a.py"].id), seen=_seen(tree["a.py"]))
+    await _act(test_client, student, workspace, op="delete", id=str(tree["a.py"].id), seen_versions=_seen(tree["a.py"]))
     await _act(
         test_client, student, workspace,
         op="rename", id=str(tree["b.py"].id), name="b2.py", name_version=str(tree["b.py"].name_version),
@@ -221,7 +221,7 @@ async def test_a_students_own_file_at_a_starter_files_path_is_never_overwritten(
     assert given.source_entry_id == starter.id
 
     tree = await _tree(workspace)
-    await _act(test_client, student, workspace, op="delete", id=str(tree["main.py"].id), seen=_seen(tree["main.py"]))
+    await _act(test_client, student, workspace, op="delete", id=str(tree["main.py"].id), seen_versions=_seen(tree["main.py"]))
     await _open(test_client, student, event)
     assert await _files(workspace) == {}
 
@@ -401,14 +401,14 @@ async def test_the_open_carries_the_text_shown_above_each_starter_file(
         ),
     )
 
-    opened = await _open(test_client, student, event)
-    assert sorted(opened["starter_files"], key=lambda f: f["path"]) == [
+    opened_workspace = await _open(test_client, student, event)
+    assert sorted(opened_workspace["starter_files"], key=lambda f: f["path"]) == [
         {"path": "data/README.md", "metadata_text": None},
         {"path": "data/a.csv", "metadata_text": "# The data\n"},
         {"path": "main.py", "metadata_text": "# Count to ten\n"},
         {"path": "notes.md", "metadata_text": None},
     ]
-    assert "INSTRUCTIONS.md" not in await _files(UUID(opened["raw_workspace_id"])), "given to nobody"
+    assert "INSTRUCTIONS.md" not in await _files(UUID(opened_workspace["raw_workspace_id"])), "given to nobody"
 
     await place(workspace=activity, files={"INSTRUCTIONS.md": "# Count to twenty\n"}, user=staff.id, warm=False)
     again = await _open(test_client, student, event)

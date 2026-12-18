@@ -44,7 +44,7 @@ class _People:
     """A person as the app's chrome shows them: by their email, and a guest,
     whose email is made up, as a guest (`lib/account.ts`, `shownAs`)."""
 
-    async def shown(self, session: AsyncSession, users: Collection[UUID]) -> dict[UUID, str]:
+    async def describe_people(self, session: AsyncSession, users: Collection[UUID]) -> dict[UUID, str]:
         if not users:
             return {}
         rows = (

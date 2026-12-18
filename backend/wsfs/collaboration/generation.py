@@ -74,7 +74,7 @@ async def current(session: AsyncSession) -> str:
     return generation
 
 
-class ServiceChanged(RuntimeError):
+class ServiceChange(RuntimeError):
     """`COLLABORATION` names another service than this generation's rooms are in."""
 
 
@@ -100,7 +100,7 @@ async def claim(session: AsyncSession, kind: str) -> None:
         return
     if existing_service is not None and await _any_rooms(session):
         await session.rollback()
-        raise ServiceChanged(
+        raise ServiceChange(
             f"COLLABORATION={kind}, but this database's rooms are in {existing_service}. "
             "Starting would lose typing, or put files' text in twice. Set "
             f"COLLABORATION={existing_service} again, or change service as "
@@ -143,7 +143,7 @@ async def reset(session: AsyncSession) -> tuple[str, int, int]:
     return fresh, room_count, local
 
 
-async def unsaved(
+async def find_unsaved_rooms(
     collaboration: ICollaboration, files: Files, rooms: Iterable[tuple[str, str]]
 ) -> list[str]:
     """The rooms holding text no stored version of their file has: what a reset
@@ -166,7 +166,7 @@ async def unsaved(
     return at_risk
 
 
-async def _seeded(session: AsyncSession) -> list[tuple[str, str]]:
+async def _list_seeded_rooms(session: AsyncSession) -> list[tuple[str, str]]:
     """Every room somebody filled, with its base. One never filled holds
     nothing to lose: it is filled before anyone can type into it."""
     rows = await session.exec(
@@ -184,8 +184,8 @@ async def _main(argv: list[str]) -> int:
         from . import from_environment
 
         async with db.session() as session:
-            rooms = await _seeded(session)
-        at_risk = await unsaved(from_environment(db), WsfsFiles(Workspaces(), db), rooms)
+            rooms = await _list_seeded_rooms(session)
+        at_risk = await find_unsaved_rooms(from_environment(db), WsfsFiles(Workspaces(), db), rooms)
         for entry in at_risk:
             print(entry)
         print(

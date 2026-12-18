@@ -243,8 +243,8 @@ def run(conn: socket.socket, request: dict[str, Any], import_error: str | None) 
                 while chunk := stream.read(65536):
                     send({"event": "output", "text": chunk.decode("utf-8", "replace")})
 
-        pumping = threading.Thread(target=pump, daemon=True)
-        pumping.start()
+        pump_thread = threading.Thread(target=pump, daemon=True)
+        pump_thread.start()
 
         import pytest
 
@@ -274,7 +274,7 @@ def run(conn: socket.socket, request: dict[str, Any], import_error: str | None) 
         sys.stderr.flush()
         os.close(1)
         os.close(2)
-        pumping.join(timeout=5)
+        pump_thread.join(timeout=5)
         send({"event": "exit", "code": code})
     except BaseException:
         try:
@@ -533,7 +533,7 @@ def serve() -> None:
     selector = selectors.DefaultSelector()
     selector.register(listener, selectors.EVENT_READ, "listener")
     pending: deque[tuple[socket.socket, bytes]] = deque()
-    reading: dict[socket.socket, bytes] = {}
+    partial_lines: dict[socket.socket, bytes] = {}
     warms: list[Warm] = []
     sources = project_sources()
     last_poll = last_activity = time.monotonic()
@@ -545,7 +545,7 @@ def serve() -> None:
                 listener,
                 lock,
                 selector,
-                *reading,
+                *partial_lines,
                 *(conn for conn, _ in pending),
                 *(x.control for x in warms),
             ]
@@ -590,7 +590,7 @@ def serve() -> None:
                 except BlockingIOError:
                     continue
                 conn.setblocking(False)
-                reading[conn] = b""
+                partial_lines[conn] = b""
                 selector.register(conn, selectors.EVENT_READ, "client")
                 last_activity = time.monotonic()
             elif key.data == "client":
@@ -603,14 +603,14 @@ def serve() -> None:
                     chunk = b""
                 if not chunk:
                     selector.unregister(conn)
-                    reading.pop(conn, None)
+                    partial_lines.pop(conn, None)
                     conn.close()
                     continue
-                reading[conn] += chunk
-                if b"\n" not in reading[conn]:
+                partial_lines[conn] += chunk
+                if b"\n" not in partial_lines[conn]:
                     continue
                 selector.unregister(conn)
-                line = reading.pop(conn).split(b"\n", 1)[0]
+                line = partial_lines.pop(conn).split(b"\n", 1)[0]
                 request = json.loads(line)
                 command = request.get("command")
                 if command == "status":

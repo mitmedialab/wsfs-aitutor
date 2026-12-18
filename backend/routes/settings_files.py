@@ -15,7 +15,7 @@ server doesn't offer). Any of those, and nothing of that version takes
 effect: the version before stays, and the problems are kept beside the file
 for the editor to show, each at its JSON pointer. A name or link name another
 write takes between the check and this version's write is refused by the
-database, and is the same problem (`TAKEN`). A path the settings name that
+database, and is the same problem (`UNIQUENESS_PROBLEMS`). A path the settings name that
 isn't there yet (an instruction file, a starter file, what is shown above
 one) is a note: it is skipped until it is there, and the rest takes effect.
 
@@ -24,7 +24,7 @@ are about people, and stay in the admin page's panels.
 
 THE FIRST FILE. Making a course or an activity writes its file (`ensure`,
 from its row). One made before settings were files gets its file at the next
-start (`written_at_start`), or sooner, when anything sets it.
+start (`write_first_settings_files`), or sooner, when anything sets it.
 """
 
 from __future__ import annotations
@@ -54,13 +54,13 @@ from database.models.course_enrollment import CourseEnrollment
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.root import db
-from database.sqlmodel_utils.locks import violated
+from database.sqlmodel_utils.locks import find_violated_constraint
 from routes import filesystems
 from routes import tutor_settings
 from routes.activity import release_of
 from routes.workspace import guest_links
 from routes.workspace.starter_files import in_activity
-from utils.time import wall_clock_to_instant, zone_named
+from utils.time import wall_clock_to_instant, find_zone
 from wsfs import place as placing
 from wsfs.backend import get_backend
 from wsfs.main import place
@@ -188,10 +188,10 @@ class CourseSettings(BaseModel):
 
 
 def _with_models(schema: dict[str, Any]) -> dict[str, Any]:
-    offered = list(tutor_settings.TUTOR.offered)
+    offered_models = list(tutor_settings.TUTOR.offered_models)
     for name in ("TutorConfig", "ActivityTutor"):
         if name in schema.get("$defs", {}):
-            with_models({"$defs": {"TutorConfig": schema["$defs"][name]}}, offered)
+            with_models({"$defs": {"TutorConfig": schema["$defs"][name]}}, offered_models)
     return schema
 
 
@@ -219,7 +219,7 @@ def pointer(location: tuple[int | str, ...]) -> str:
     return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in location)
 
 
-def _said(error: Mapping[str, Any]) -> str:
+def _describe_error(error: Mapping[str, Any]) -> str:
     kind = error.get("type")
     if kind == "missing":
         return "Required."
@@ -230,7 +230,7 @@ def _said(error: Mapping[str, Any]) -> str:
     return str(error.get("msg", "Not allowed here."))
 
 
-def parsed[T: BaseModel](model: type[T], text: str | None) -> tuple[T | None, list[Problem]]:
+def parse_settings[T: BaseModel](model: type[T], text: str | None) -> tuple[T | None, list[Problem]]:
     """The settings a version says, or what keeps it from saying any."""
     if text is None:
         return None, [Problem(where="", what=f"There's no {SETTINGS} here.")]
@@ -248,7 +248,7 @@ def parsed[T: BaseModel](model: type[T], text: str | None) -> tuple[T | None, li
     try:
         return model.model_validate(data), []
     except ValidationError as invalid:
-        return None, [Problem(where=pointer(e["loc"]), what=_said(e)) for e in invalid.errors()]
+        return None, [Problem(where=pointer(e["loc"]), what=_describe_error(e)) for e in invalid.errors()]
 
 
 async def _paths(session: AsyncSession, workspace_id: UUID | None) -> dict[placing.Segments, Node]:
@@ -267,10 +267,10 @@ def _segments(path: str) -> placing.Segments | None:
 def _instruction_problems(
     instructions: list[str] | None,
     at: str,
-    held: Mapping[str, dict[placing.Segments, Node] | None],
+    held_nodes: Mapping[str, dict[placing.Segments, Node] | None],
 ) -> list[Problem]:
     """Each path must be in the course's files or the activity's. One that
-    isn't there yet is a note; `held` says what each root holds, or None
+    isn't there yet is a note; `held_nodes` says what each root holds, or None
     where that can't be known (an activity's files, from the course's
     settings)."""
     problems: list[Problem] = []
@@ -283,7 +283,7 @@ def _instruction_problems(
                 Problem(where=where, what="A file in /course/ or /activity/, as /course/TUTOR.md.")
             )
             continue
-        files = held.get(root)
+        files = held_nodes.get(root)
         if files is not None and (rest not in files or files[rest].is_folder):
             problems.append(
                 Problem(where=where, what=f"{path} isn't there yet: skipped until it is.", blocks=False)
@@ -292,10 +292,10 @@ def _instruction_problems(
 
 
 def _model_problems(tutor: TutorConfig, at: str) -> list[Problem]:
-    offered = tutor_settings.TUTOR.offered
-    if tutor.model is not None and tutor.model not in offered:
+    offered_models = tutor_settings.TUTOR.offered_models
+    if tutor.model is not None and tutor.model not in offered_models:
         return [
-            Problem(where=f"{at}/model", what=f"This server doesn't offer {tutor.model}. Offered: {', '.join(offered)}.")
+            Problem(where=f"{at}/model", what=f"This server doesn't offer {tutor.model}. Offered: {', '.join(offered_models)}.")
         ]
     return []
 
@@ -324,12 +324,12 @@ async def apply_activity(session: AsyncSession, workspace_id: UUID, text: str | 
     activity = await session.get(CourseActivity, workspace.activity_id)
     if activity is None:
         return [Problem(where="", what="The activity is gone.")]
-    settings, problems = parsed(ActivitySettings, text)
+    settings, problems = parse_settings(ActivitySettings, text)
     if settings is None:
         return problems
 
     try:
-        zone = zone_named(settings.time_zone).key
+        zone = find_zone(settings.time_zone).key
     except ValueError as reason:
         zone = None
         problems.append(Problem(where="/time_zone", what=str(reason)))
@@ -341,14 +341,14 @@ async def apply_activity(session: AsyncSession, workspace_id: UUID, text: str | 
             problems.append(Problem(where="/release", what=str(reason)))
 
     if await _namesake(session, activity, settings.name) is not None:
-        problems.append(TAKEN[ONE_NAME_PER_COURSE].model_copy())
+        problems.append(UNIQUENESS_PROBLEMS[ONE_NAME_PER_COURSE].model_copy())
     slug_holder = (
         await session.exec(
             select(ActivitySlug.activity_id).where(col(ActivitySlug.slug) == settings.slug)
         )
     ).first()
     if slug_holder is not None and slug_holder != activity.id:
-        problems.append(TAKEN[ONE_SLUG].model_copy())
+        problems.append(UNIQUENESS_PROBLEMS[ONE_SLUG].model_copy())
 
     problems += _model_problems(settings.tutor, "/tutor")
     own = await _paths(session, workspace_id)
@@ -359,7 +359,7 @@ async def apply_activity(session: AsyncSession, workspace_id: UUID, text: str | 
         {"/course/": await _paths(session, course_files), "/activity/": own},
     )
 
-    given: list[placing.Segments] = []
+    given_paths: list[placing.Segments] = []
     for index, entry in enumerate(settings.starter_files):
         where = f"/starter_files/{index}"
         at = in_activity(entry.path)
@@ -372,7 +372,7 @@ async def apply_activity(session: AsyncSession, workspace_id: UUID, text: str | 
                 Problem(where=f"{where}/path", what=f"{entry.path} isn't there yet: skipped until it is.", blocks=False)
             )
         else:
-            given.append(at)
+            given_paths.append(at)
         if entry.metadata is None:
             continue
         shown_above = in_activity(entry.metadata)
@@ -391,13 +391,13 @@ async def apply_activity(session: AsyncSession, workspace_id: UUID, text: str | 
                 )
             )
 
-    shown = None if settings.layout_file is None else in_activity(settings.layout_file)
+    layout_path = None if settings.layout_file is None else in_activity(settings.layout_file)
     if settings.layout == "file_and_chat":
         if settings.layout_file is None:
             problems.append(Problem(where="/layout_file", what="Which starter file to show, as /activity/main.py."))
-        elif shown is None or not any(shown[: len(entry)] == entry for entry in given):
+        elif layout_path is None or not any(layout_path[: len(entry)] == entry for entry in given_paths):
             problems.append(Problem(where="/layout_file", what="One of the starter files, or a file in a starter folder."))
-        elif shown not in own or own[shown].is_folder:
+        elif layout_path not in own or own[layout_path].is_folder:
             problems.append(Problem(where="/layout_file", what="A file, not a folder."))
 
     if any(problem.blocks for problem in problems) or released_at is None or zone is None:
@@ -420,8 +420,8 @@ async def apply_activity(session: AsyncSession, workspace_id: UUID, text: str | 
             # The file says the release to the minute, as a clock reads it; the
             # row may hold it closer (an activity made to open "now"). The same
             # reading keeps the row's instant.
-            shown = release_of(activity)
-            if (shown["release_local"], shown["time_zone"]) != (settings.release, zone):
+            layout_path = release_of(activity)
+            if (layout_path["release_local"], layout_path["time_zone"]) != (settings.release, zone):
                 activity.released_at = released_at
             activity.time_zone = zone
             activity.peer_to_peer = settings.peer_to_peer
@@ -437,7 +437,7 @@ async def apply_activity(session: AsyncSession, workspace_id: UUID, text: str | 
                 session.add(slug_row)
             await session.flush()
     except IntegrityError as error:
-        return [*problems, _taken(error)]
+        return [*problems, _find_uniqueness_problem(error)]
     return problems
 
 
@@ -449,7 +449,7 @@ async def apply_course(session: AsyncSession, workspace_id: UUID, text: str | No
     course = await session.get(Course, workspace.course_id)
     if course is None:
         return [Problem(where="", what="The course is gone.")]
-    settings, problems = parsed(CourseSettings, text)
+    settings, problems = parse_settings(CourseSettings, text)
     if settings is None:
         return problems
 
@@ -459,7 +459,7 @@ async def apply_course(session: AsyncSession, workspace_id: UUID, text: str | No
         )
     ).first()
     if namesake is not None:
-        problems.append(TAKEN[ONE_COURSE_NAME].model_copy())
+        problems.append(UNIQUENESS_PROBLEMS[ONE_COURSE_NAME].model_copy())
     problems += _model_problems(settings.tutor, "/tutor")
     problems += _instruction_problems(
         settings.tutor.instructions,
@@ -476,7 +476,7 @@ async def apply_course(session: AsyncSession, workspace_id: UUID, text: str | No
             session.add(course)
             await session.flush()
     except IntegrityError as error:
-        return [*problems, _taken(error)]
+        return [*problems, _find_uniqueness_problem(error)]
     return problems
 
 
@@ -484,7 +484,7 @@ ONE_SLUG = "ix_activity_slugs_slug"
 """The unique index on activities' slugs, across every course."""
 ONE_COURSE_NAME = "ix_courses_name"
 """The unique index on courses' names."""
-TAKEN: dict[str, Problem] = {
+UNIQUENESS_PROBLEMS: dict[str, Problem] = {
     ONE_NAME_PER_COURSE: Problem(where="/name", what="Another activity in this course has this name."),
     ONE_SLUG: Problem(where="/slug", what="Another activity has this link name."),
     ONE_COURSE_NAME: Problem(where="/name", what="Another course has this name."),
@@ -493,14 +493,14 @@ TAKEN: dict[str, Problem] = {
 the problem it is: the check before the write says the same."""
 
 
-def _taken(error: IntegrityError) -> Problem:
+def _find_uniqueness_problem(error: IntegrityError) -> Problem:
     """The problem for a version whose checks passed but whose write broke
     a rule of the database's: another write took the same name or link name
     a moment before, between the check and the write. Said as the check
     would have said it, had it looked a moment later."""
-    taken = TAKEN.get(violated(error) or "")
-    if taken is not None:
-        return taken.model_copy()
+    problem = UNIQUENESS_PROBLEMS.get(find_violated_constraint(error) or "")
+    if problem is not None:
+        return problem.model_copy()
     return Problem(where="", what="Something else took one of these values first. Try again.")
 
 
@@ -548,18 +548,18 @@ async def ensure(kind: Kind, owner: UUID, user: UUID) -> UUID:
     from the database the first time, on behalf of `user`. Answers the
     workspace's id."""
     async with db.session() as session:
-        found = await session.get(Course if kind == "course" else CourseActivity, owner)
-        if found is None:
+        owner_row = await session.get(Course if kind == "course" else CourseActivity, owner)
+        if owner_row is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"no such {kind}")
         scope = {"course_id": owner} if kind == "course" else {"activity_id": owner}
-        workspace_id = await filesystems.made(session, kind, **scope)
+        workspace_id = await filesystems.ensure_workspace(session, kind, **scope)
         if await get_backend().schema.tree.at_root(session, workspace_id, SETTINGS) is not None:
             return workspace_id
-        await session.refresh(found)
-        if isinstance(found, Course):
-            first = course_settings_now(found)
+        await session.refresh(owner_row)
+        if isinstance(owner_row, Course):
+            first = course_settings_now(owner_row)
         else:
-            first = await activity_settings_now(session, found)
+            first = await activity_settings_now(session, owner_row)
     await place(workspace=workspace_id, files={SETTINGS: text_of(first)}, user=user, overwrite=False, warm=False)
     await get_backend().watcher.check(workspace_id)
     return workspace_id
@@ -582,7 +582,7 @@ async def author_for(session: AsyncSession, course_id: UUID) -> UUID | None:
     return (await session.exec(select(User.id).where(col(User.platform_admin)).order_by(col(User.id)))).first()
 
 
-async def written_at_start() -> None:
+async def write_first_settings_files() -> None:
     """Every course and activity that has no settings file yet gets one
     from its row (`ensure`), written as `author_for` its course. At start,
     so staff find the file in its files from the first. One that has nobody
@@ -594,7 +594,7 @@ async def written_at_start() -> None:
                 .join(WatchedFile, col(WatchedFile.workspace_id) == col(Workspace.id))
                 .where(col(WatchedFile.name) == SETTINGS)
                 # A row for a file that isn't there says so: no version.
-                .where(col(WatchedFile.looked_at).is_not(None))
+                .where(col(WatchedFile.checked_version).is_not(None))
             )
             activities = (
                 await session.exec(
@@ -621,11 +621,11 @@ async def written_at_start() -> None:
     except Exception:
         _log.exception("finding the courses and activities with no settings file yet")
         return
-    waiting: list[tuple[Kind, UUID, UUID]] = [
+    pending: list[tuple[Kind, UUID, UUID]] = [
         *(("course", course_id, course_id) for course_id in courses),
         *(("activity", activity_id, course_id) for activity_id, course_id in activities),
     ]
-    for kind, owner, course_id in waiting:
+    for kind, owner, course_id in pending:
         try:
             async with db.session() as session:
                 author = await author_for(session, course_id)

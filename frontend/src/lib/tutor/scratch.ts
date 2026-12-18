@@ -66,7 +66,7 @@ export type RunFile = {
   /** The folders whose changes are kept: `/tutor`, `/memory`. */
   writable: string[];
   /** Files too large to send, by whole path. */
-  left_out?: string[];
+  left_out_paths?: string[];
 };
 
 /** Where the tutor's folders are in the run's filesystem, beside the student's files. */
@@ -117,11 +117,11 @@ export const linkFolders = (folders: string[], root = "/home/pyodide") =>
 /** What a run changed, as the server is told it. */
 export type RunChanges = {
   /** Text written in a writable folder, by the tutor's path for it. */
-  written: Record<string, string>;
+  written_files: Record<string, string>;
   /** Files deleted from a writable folder, by the tutor's path. */
-  deleted: string[];
+  deleted_files: string[];
   /** Everything else it changed, which is not kept: the student's files, a read-only folder, bytes. */
-  not_kept: string[];
+  unkept_changes: string[];
 };
 
 /** The kernel's own leftovers, never anybody's change: compiled modules. */
@@ -137,22 +137,22 @@ export const changesOf = (
   writable: string[],
 ): RunChanges => {
   const isKept = (path: string) => writable.some((folder) => path.startsWith(`${placeOf(folder)}/`));
-  const changes: RunChanges = { written: {}, deleted: [], not_kept: [] };
+  const changes: RunChanges = { written_files: {}, deleted_files: [], unkept_changes: [] };
   for (const [path, value] of after) {
     const earlier = before.get(path);
     if (earlier !== undefined && sameContents(earlier, value)) continue;
     if (earlier === undefined && isLeftover(path)) continue;
-    if (isKept(path) && typeof value === "string") changes.written[tutorPathOf(path)] = value;
-    else changes.not_kept.push(tutorPathOf(path) + (typeof value === "string" ? "" : " (not text)"));
+    if (isKept(path) && typeof value === "string") changes.written_files[tutorPathOf(path)] = value;
+    else changes.unkept_changes.push(tutorPathOf(path) + (typeof value === "string" ? "" : " (not text)"));
   }
   for (const path of before.keys()) {
     if (after.has(path)) continue;
-    if (isKept(path)) changes.deleted.push(tutorPathOf(path));
-    else changes.not_kept.push(`${tutorPathOf(path)} (deleted)`);
+    if (isKept(path)) changes.deleted_files.push(tutorPathOf(path));
+    else changes.unkept_changes.push(`${tutorPathOf(path)} (deleted)`);
   }
-  changes.written = Object.fromEntries(Object.entries(changes.written).sort(([a], [b]) => (a < b ? -1 : 1)));
-  changes.deleted.sort();
-  changes.not_kept.sort();
+  changes.written_files = Object.fromEntries(Object.entries(changes.written_files).sort(([a], [b]) => (a < b ? -1 : 1)));
+  changes.deleted_files.sort();
+  changes.unkept_changes.sort();
   return changes;
 };
 
@@ -205,9 +205,9 @@ declare namespace changesOf {
     Invoke<typeof changeRunFiles, []>,
     "=",
     {
-      written: { "/tutor/check.py": "print(2)"; "/tutor/out.csv": "n\n1\n" };
-      deleted: ["/tutor/old.txt"];
-      not_kept: ["/course/README.md", "/tutor/plot.png (not text)", "data.csv (deleted)", "main.py"];
+      written_files: { "/tutor/check.py": "print(2)"; "/tutor/out.csv": "n\n1\n" };
+      deleted_files: ["/tutor/old.txt"];
+      unkept_changes: ["/course/README.md", "/tutor/plot.png (not text)", "data.csv (deleted)", "main.py"];
     }
   >;
 }

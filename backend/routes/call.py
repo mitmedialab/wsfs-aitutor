@@ -122,13 +122,13 @@ class CallToken(BaseModel):
 
 
 @router.get("/available", operation_id="call.available")
-async def call_available() -> CallAvailable:
+async def check_call_availability() -> CallAvailable:
     """Whether calls are configured, so the workspace can offer one or not."""
     return CallAvailable(available=_credentials() is not None)
 
 
 @router.get("/token", operation_id="call.token")
-async def call_token(
+async def get_call_token(
     workspace: str, user_id: UserIDDependency, db_session: DBSessionDependency
 ) -> CallToken:
     """What the browser needs to join the call of `workspace` (its encoded id).

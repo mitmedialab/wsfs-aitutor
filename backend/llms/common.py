@@ -24,7 +24,7 @@ class Usage(NamedTuple):
     cache_read_tokens: int | None = None
     cache_write_tokens: int | None = None
 
-    def merged(self, later: "Usage") -> "Usage":
+    def merge(self, later: "Usage") -> "Usage":
         """This, with every field `later` reports taking precedence."""
         return Usage(*(b if b is not None else a for a, b in zip(self, later)))
 
@@ -38,7 +38,7 @@ class Chunk:
 
         delta: str
         """What this chunk added."""
-        accumulated: str
+        accumulated_text: str
         """The whole answer so far, this chunk included."""
         i: int
         """This chunk's place in the stream, from 0."""

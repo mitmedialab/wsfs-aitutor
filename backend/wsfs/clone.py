@@ -4,7 +4,7 @@ A CLONE IS A COPY, not a share. The target gets its own entries, its own logs
 and its own positions, because two workspaces sharing a log would be one
 workspace under two names: a write in either would surface in both, which is
 the opposite of what somebody cloning a workspace wants. What copying loses is
-where each file came from, and that is exactly what `models.ClonedFrom` keeps.
+where each file came from, and that is exactly what `models.EntryClone` keeps.
 
 IT GOES THROUGH THE ORDINARY DOOR. Every file is created by an ordinary
 `Create`, adjudicated by `service.adjudicate` and stamped by the same choke
@@ -36,11 +36,11 @@ from uuid import UUID
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from . import service
-from .contract import BinaryBody, Body, Create, Kind, Refusal, Rejected, TextBody
+from .contract import BinaryBody, Body, Create, Kind, Refusal, Rejection, TextBody
 from .minted import mint
-from .models import BlobContent, ClonedFrom, Type
+from .models import BlobContent, EntryClone, Type
 from .service import Submission, Workspaces
-from .stream import Emitted
+from .stream import CommittedEvent
 from .tree import Node
 
 
@@ -72,7 +72,7 @@ class ClonedEntry:
 
 @final
 @dataclass(frozen=True)
-class NotCopied:
+class MissingEntry:
     """One entry of the source that the target does not now hold.
 
     NAMED BY ITS SOURCE ENTRY, not by the transaction that failed. A caller
@@ -89,14 +89,14 @@ class NotCopied:
 
 @final
 @dataclass
-class Cloned:
+class CloneResult:
     """What one clone did, in the order it did it."""
 
     source: UUID
     target: UUID
     entries: list[ClonedEntry] = field(default_factory=list)
 
-    refused: list[NotCopied] = field(default_factory=list)
+    missing_entries: list[MissingEntry] = field(default_factory=list)
     """Everything the source has that the target did not get, and why.
 
     REPORTED RATHER THAN RAISED, and the whole clone stands either way. A
@@ -109,7 +109,7 @@ class Cloned:
     IT ACCOUNTS FOR EVERYTHING, including the entries never attempted because
     a folder above them was refused. A file that is silently in neither list
     is a file whose absence the caller cannot even discover, which is the one
-    outcome a partial copy must not have: `entries` and `refused` together are
+    outcome a partial copy must not have: `entries` and `missing_entries` together are
     every live entry the source had.
 
     Empty is the ordinary outcome.
@@ -117,7 +117,7 @@ class Cloned:
 
     @property
     def complete(self) -> bool:
-        return not self.refused
+        return not self.missing_entries
 
     @property
     def files(self) -> list[UUID]:
@@ -151,13 +151,13 @@ def reachable(nodes: list[Node]) -> list[Node]:
             continue
         # Climb to the first rung with a known answer, remembering the way up.
         path_up: list[Node] = []
-        walking: set[UUID] = set()
+        climbed_ids: set[UUID] = set()
         at, keep = node, False
         while True:
-            if at.id in walking:  # a cycle reaches no root
+            if at.id in climbed_ids:  # a cycle reaches no root
                 break
             path_up.append(at)
-            walking.add(at.id)
+            climbed_ids.add(at.id)
             if at.parent is None:
                 keep = True
                 break
@@ -205,9 +205,9 @@ async def content_of(
 # -- the unit of work ------------------------------------------------------------------
 
 
-async def copied_into(
+async def copy_into(
     submission: Submission, source: UUID
-) -> tuple[Cloned, list[Emitted]]:
+) -> tuple[CloneResult, list[CommittedEvent]]:
     """Copy `source`'s live tree into the workspace this submission is for.
 
     ONE UNIT OF WORK, in the target's controller, for the same reason
@@ -223,8 +223,8 @@ async def copied_into(
     tree named; the boundary is simply where the read happened.
     """
     schema, session = submission.schema, submission.session
-    clone_result = Cloned(source=source, target=submission.workspace)
-    events: list[Emitted] = []
+    clone_result = CloneResult(source=source, target=submission.workspace)
+    events: list[CommittedEvent] = []
     copies: dict[UUID, UUID] = {}
     stillborn: set[UUID] = set()
     """Source entries the target did not take. Their descendants are reported
@@ -235,8 +235,8 @@ async def copied_into(
     for node in reachable(await schema.tree.nodes(session, source)):
         if node.parent is not None and node.parent in stillborn:
             stillborn.add(node.id)
-            clone_result.refused.append(
-                NotCopied(
+            clone_result.missing_entries.append(
+                MissingEntry(
                     source=node.id, name=node.name, reason=Refusal.CREATE_REFUSED
                 )
             )
@@ -252,10 +252,10 @@ async def copied_into(
         )
         outcome = await service.adjudicate(submission, request)
         events.extend(outcome.events)
-        if isinstance(outcome.response, Rejected):
+        if isinstance(outcome.response, Rejection):
             stillborn.add(node.id)
-            clone_result.refused.append(
-                NotCopied(
+            clone_result.missing_entries.append(
+                MissingEntry(
                     source=node.id, name=node.name, reason=outcome.response.reason
                 )
             )
@@ -271,7 +271,7 @@ async def copied_into(
             )
         )
         session.add(
-            ClonedFrom(
+            EntryClone(
                 source_workspace_id=source,
                 target_workspace_id=submission.workspace,
                 source_entry_id=node.id,

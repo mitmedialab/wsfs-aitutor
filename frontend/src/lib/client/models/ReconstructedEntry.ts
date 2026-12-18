@@ -12,12 +12,12 @@ import type { TextBody } from './TextBody';
  * its own queued work before the server has ruled on it. A transaction later
  * refused still described the screen at the moment it was taken.
  */
-export type Reconstructed = {
+export type ReconstructedEntry = {
     id: string;
     name?: (string | null);
     parent?: (string | null);
     deleted?: (boolean | null);
     content?: ((TextBody | BinaryBody) | null);
-    unresolved?: Array<string>;
+    unresolved_versions?: Array<string>;
 };
 

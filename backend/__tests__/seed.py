@@ -48,8 +48,8 @@ def forgotten_controllers() -> Iterator[None]:
     as a fresh process would have none."""
     yield
     registry = get_backend().registry
-    for held in (registry._controllers, registry._pending, registry._counts, registry._seeding):
-        held.clear()
+    for registry_state in (registry._controllers, registry._pending, registry._counts, registry._seeding_locks):
+        registry_state.clear()
 
 
 async def _counts(session: TestSession) -> dict[str, int]:

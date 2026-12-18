@@ -48,7 +48,7 @@ async def resolve_content(
         content_row = (
             await _newest_write(workspace_schema, session, workspace_id, entry_id)
             if content_id is None
-            else await _written(session, content_id)
+            else await _find_write(session, content_id)
         )
         if content_row is not None and content_row.entry_id != entry_id:
             content_row = None
@@ -63,7 +63,7 @@ async def resolve_content(
     return content_row
 
 
-async def _written(
+async def _find_write(
     session: AsyncSession, content_id: UUID
 ) -> TextContent | BlobContent | None:
     return await session.get(TextContent, content_id) or await session.get(
@@ -113,4 +113,4 @@ async def _newest_write(
     node = await workspace_schema.tree.node(session, workspace_id, entry_id)
     if node is None or node.content is None:
         return None
-    return await _written(session, node.content.version)
+    return await _find_write(session, node.content.version)

@@ -35,7 +35,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from database.sqlmodel_utils.associations import get_id, now
 
-from wsfs.contract import Executed, Occurrence
+from wsfs.contract import ExecutionRecord, Occurrence
 from wsfs.minted import minted_at
 from wsfs.models import Execution
 
@@ -75,7 +75,7 @@ willing to wait.
 
 WHICH OF THE FOUR A MODEL ACTUALLY HAS IS A QUESTION FOR THE TUTOR. Gemini
 cannot be told not to think, so it has no `off`; nothing in this package knows
-that, and `ITutor.thinking` is how a panel finds out what to draw.
+that, and `ITutor.list_thinking_levels` is how a panel finds out what to draw.
 """
 
 
@@ -145,7 +145,7 @@ class ITutor(Protocol):
         """
         ...
 
-    def thinking(self, model: str | None = None) -> Sequence[ThinkingEffort]:
+    def list_thinking_levels(self, model: str | None = None) -> Sequence[ThinkingEffort]:
         """Which levels that model offers, least first.
 
         EMPTY MEANS IT HAS NO SAY -- a model with nothing to choose between --
@@ -154,21 +154,21 @@ class ITutor(Protocol):
         """
         ...
 
-    def level(self, model: str | None = None) -> "ThinkingEffort | None":
+    def find_default_level(self, model: str | None = None) -> "ThinkingEffort | None":
         """What that model thinks at when a question names no level."""
         ...
 
-    def nearest(self, model: str | None, level: ThinkingEffort) -> ThinkingEffort:
+    def find_nearest_level(self, model: str | None, level: ThinkingEffort) -> ThinkingEffort:
         """The closest level that model has to the one asked for.
 
         For a level arriving from a configuration rather than from somebody's
-        click -- see `Offer.nearest` in `llm.py` for why that is clamped
+        click -- see `Offer.find_nearest_level` in `llm.py` for why that is clamped
         rather than refused.
         """
         ...
 
     @property
-    def offered(self) -> Sequence[str]:
+    def offered_models(self) -> Sequence[str]:
         """Every model a question is allowed to name, `model` among them.
 
         A LIST RATHER THAN A GUESS, because the alternative is finding out at
@@ -187,13 +187,13 @@ class ITutor(Protocol):
         self,
         conversation: Sequence[ChatMessage],
         model: str | None = None,
-        thinking: ThinkingEffort | None = None,
+        thinking_level: ThinkingEffort | None = None,
     ) -> AsyncIterator[str | Usage]:
         """Deltas, in order, until there are no more -- and, if the provider
         counts, one `Usage` among them, ordinarily last.
 
-        `model` is one of `offered`, and `thinking` one of that model's
-        `thinking` -- or nothing at all for either, which is the default and
+        `model` is one of `offered_models`, and `thinking_level` one of that model's
+        `list_thinking_levels` -- or nothing at all for either, which is the default and
         that model's own default level. Both are per-call rather than
         per-tutor because two people in the same workspace may be asking two
         different things of two different models, and one process answers
@@ -205,7 +205,7 @@ class ITutor(Protocol):
 SYSTEM = """\
 You are the tutor in a learning workspace. The person you are helping is \
 learning, in a course. Each question says where they are: their files, which \
-are open and which is in front, and a line about each one on their screen -- \
+are open and which is focused, and a line about each one on their screen -- \
 what its editor shows, or what a whiteboard or a document holds and how much. \
 It names most things rather than sending them: fetch what you need with your \
 tools, which see everything as it was when they asked.
@@ -276,7 +276,7 @@ def _abridge(text: str, name: str, most: int = MOST_CHARACTERS) -> str:
     lines = text.splitlines()
     half = most // 2
 
-    def kept(over: Iterable[str]) -> list[str]:
+    def keep_lines(over: Iterable[str]) -> list[str]:
         length, kept_lines = 0, []
         for line in over:
             length += len(line) + 1
@@ -285,8 +285,8 @@ def _abridge(text: str, name: str, most: int = MOST_CHARACTERS) -> str:
             kept_lines.append(line)
         return kept_lines
 
-    head = kept(lines)
-    tail = kept(reversed(lines))
+    head = keep_lines(lines)
+    tail = keep_lines(reversed(lines))
     tail.reverse()
 
     if not head and not tail:
@@ -694,9 +694,9 @@ async def transcript(
             Turn(
                 message_id=row.id,
                 at=Occurrence(
-                    minted=minted_at(row.id),
+                    minted_at=minted_at(row.id),
                     offset=row.utc_offset,
-                    accepted=row.timestamp,
+                    accepted_at=row.timestamp,
                 ),
                 text=row.text,
                 workspace_snapshot_id=row.snapshot,
@@ -704,8 +704,8 @@ async def transcript(
                 answer=None if row.id not in answers else answers[row.id].text,
                 failure=None if row.id not in answers else answers[row.id].failure,
                 model=None if row.id not in answers else answers[row.id].model,
-                thinking=(
-                    None if row.id not in answers else answers[row.id].thinking
+                thinking_level=(
+                    None if row.id not in answers else answers[row.id].thinking_level
                 ),
                 parts=None if row.id not in answers else answers[row.id].parts,
                 choices=choices.get(row.id, {}),
@@ -805,7 +805,7 @@ async def _read_screen_files(
 
 async def _executions(
     session: AsyncSession, execution_ids: Sequence[UUID]
-) -> dict[UUID, Executed]:
+) -> dict[UUID, ExecutionRecord]:
     if not execution_ids:
         return {}
     rows = (
@@ -814,14 +814,14 @@ async def _executions(
         )
     ).all()
     return {
-        row.id: Executed(
+        row.id: ExecutionRecord(
             transaction=row.id,
             snapshot=row.snapshot,
             entry=row.entry_id,
             at=Occurrence(
-                minted=minted_at(row.id),
+                minted_at=minted_at(row.id),
                 offset=row.utc_offset,
-                accepted=row.timestamp,
+                accepted_at=row.timestamp,
             ),
             outputs=row.outputs,
             ok=row.ok,
@@ -853,7 +853,7 @@ class AnswerRecord:
     model: str
     """Which model said it -- resolved, never the caller's `None`."""
 
-    thinking: "ThinkingEffort | None"
+    thinking_level: "ThinkingEffort | None"
     """How hard it was asked to think, or null if that model has no say."""
 
     first_ms: int | None
@@ -999,11 +999,11 @@ class Generations:
         self,
         tutor: ITutor,
         now: Any,
-        elapsed: Callable[[], float] = time.monotonic,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._tutor = tutor
         self._now = now
-        self._elapsed = elapsed
+        self._clock = clock
         """A MONOTONIC CLOCK, and separate from `now` on purpose. `now` says
         when a thing happened and has to be a wall clock to be comparable with
         every other timestamp here; a DURATION measured on a wall clock is
@@ -1012,7 +1012,7 @@ class Generations:
         as an argument for the same reason `now` is: so a test can say how long
         something took instead of waiting for it to take that long."""
         self._live: dict[str, Generation] = {}
-        self._running: set[asyncio.Task[None]] = set()
+        self._running_tasks: set[asyncio.Task[None]] = set()
 
     @property
     def model(self) -> str:
@@ -1020,17 +1020,17 @@ class Generations:
         return self._tutor.model
 
     @property
-    def offered(self) -> Sequence[str]:
-        """What a question may name. See `ITutor.offered`."""
-        return self._tutor.offered
+    def offered_models(self) -> Sequence[str]:
+        """What a question may name. See `ITutor.offered_models`."""
+        return self._tutor.offered_models
 
-    def thinking(self, model: str | None = None) -> Sequence[ThinkingEffort]:
-        """Which levels a model offers. See `ITutor.thinking`."""
-        return self._tutor.thinking(model)
+    def list_thinking_levels(self, model: str | None = None) -> Sequence[ThinkingEffort]:
+        """Which levels a model offers. See `ITutor.list_thinking_levels`."""
+        return self._tutor.list_thinking_levels(model)
 
-    def level(self, model: str | None = None) -> ThinkingEffort | None:
+    def find_default_level(self, model: str | None = None) -> ThinkingEffort | None:
         """A model's own default level. See `ITutor.level`."""
-        return self._tutor.level(model)
+        return self._tutor.find_default_level(model)
 
     @property
     def tutor(self) -> ITutor:
@@ -1042,7 +1042,7 @@ class Generations:
         conversation: Sequence[ChatMessage],
         record: Any,
         model: str | None = None,
-        thinking: ThinkingEffort | None = None,
+        thinking_level: ThinkingEffort | None = None,
     ) -> str:
         """Begin answering, and answer with the token to listen on.
 
@@ -1050,13 +1050,13 @@ class Generations:
         passed in rather than done here so this class owns the generation and
         nothing else -- it has no session, and should not have one.
 
-        `model` and `thinking` are what this question asked for, if it asked.
+        `model` and `thinking_level` are what this question asked for, if it asked.
         Nothing here checks either against what is offered: the route does,
         before this is reached, because a refusal is an answer to a REQUEST and
         by the time there is a generation there is nobody left to refuse.
         """
         return self._launch(
-            lambda generation: self._write(generation, conversation, record, model, thinking)
+            lambda generation: self._write(generation, conversation, record, model, thinking_level)
         )
 
     def start_with_tools(
@@ -1064,7 +1064,7 @@ class Generations:
         conversation: Sequence[ChatMessage],
         record: Any,
         model: str | None,
-        thinking: ThinkingEffort | None,
+        thinking_level: ThinkingEffort | None,
         tools: Sequence[Any],
         server: Mapping[str, ServerTool],
         pictures: Callable[[Sequence[str]], Awaitable[list[dict[str, Any]]]],
@@ -1082,7 +1082,7 @@ class Generations:
         """
         return self._launch(
             lambda generation: self._converse(
-                generation, conversation, record, model, thinking, tools, server, pictures, preparers or {}
+                generation, conversation, record, model, thinking_level, tools, server, pictures, preparers or {}
             )
         )
 
@@ -1092,18 +1092,18 @@ class Generations:
         conversation: Sequence[ChatMessage],
         record: Any,
         model: str | None,
-        thinking: ThinkingEffort | None,
+        thinking_level: ThinkingEffort | None,
         tools: Sequence[Any],
         server: Mapping[str, ServerTool],
         pictures: Callable[[Sequence[str]], Awaitable[list[dict[str, Any]]]],
         preparers: Mapping[str, Preparer],
     ) -> None:
         tutor = cast(Any, self._tutor)
-        offered = {tool.name for tool in tools}
+        offered_names = {tool.name for tool in tools}
         model_name = model or tutor.model
-        level = thinking or tutor.level(model)
+        level = thinking_level or tutor.find_default_level(model)
         failure: str | None = None
-        start_time = self._elapsed()
+        start_time = self._clock()
         first: float | None = None
         usage: Usage | None = None
         parts: list[dict[str, Any]] = []
@@ -1115,12 +1115,12 @@ class Generations:
                 text = ""
                 # The last round offers no tools, so the answer ends in words.
                 round_tools = tools if round_ < MOST_TOOL_ROUNDS else ()
-                async for piece in tutor.converse(messages, round_tools, model, thinking):
+                async for piece in tutor.converse(messages, round_tools, model, thinking_level):
                     if isinstance(piece, Usage):
                         usage = piece if usage is None else _add_usage(usage, piece)
                     elif isinstance(piece, str):
                         if first is None and piece:
-                            first = self._elapsed()
+                            first = self._clock()
                         text += piece
                         await generation.add(piece)
                     elif isinstance(piece, dict):
@@ -1143,7 +1143,7 @@ class Generations:
                     # tool it was not given -- one the course's settings left
                     # out, say -- and that call must not reach the browser,
                     # which would carry it out.
-                    is_offered = call.name in offered
+                    is_offered = call.name in offered_names
                     on_server = is_offered and call.name in server
                     browser_input, result_without_browser, finish = call.input, None, None
                     if not is_offered:
@@ -1217,7 +1217,7 @@ class Generations:
         finally:
             for pending in generation.pending_calls.values():
                 pending.cancel()
-            end_time = self._elapsed()
+            end_time = self._clock()
             await generation.end(failure, self._now())
             try:
                 await record(
@@ -1225,7 +1225,7 @@ class Generations:
                         text=generation.text,
                         failure=failure,
                         model=model_name,
-                        thinking=level,
+                        thinking_level=level,
                         first_ms=None if first is None else round((first - start_time) * 1000),
                         total_ms=round((end_time - start_time) * 1000),
                         usage=usage,
@@ -1249,8 +1249,8 @@ class Generations:
         generation = Generation()
         self._live[token] = generation
         task = asyncio.create_task(work(generation))
-        self._running.add(task)
-        task.add_done_callback(self._running.discard)
+        self._running_tasks.add(task)
+        task.add_done_callback(self._running_tasks.discard)
         return token
 
     async def _say(self, generation: Generation, text: str, record: Any) -> None:
@@ -1262,7 +1262,7 @@ class Generations:
                     text=text,
                     failure=None,
                     model=self._tutor.model,
-                    thinking=None,
+                    thinking_level=None,
                     first_ms=0,
                     total_ms=0,
                     usage=None,
@@ -1289,10 +1289,10 @@ class Generations:
         conversation: Sequence[ChatMessage],
         record: Any,
         model: str | None = None,
-        thinking: ThinkingEffort | None = None,
+        thinking_level: ThinkingEffort | None = None,
     ) -> None:
         model_name = model or self._tutor.model
-        level = thinking or self._tutor.level(model)
+        level = thinking_level or self._tutor.find_default_level(model)
         """WHAT IS RECORDED IS WHAT WAS ASKED FOR, resolved here rather than
         read off the tutor afterwards -- the tutor's own `model` is the default
         and would name the wrong one on every question that chose. Written down
@@ -1306,18 +1306,18 @@ class Generations:
         See `test_a_failed_answer_is_recorded_with_the_model_and_level_it_was_asked_for`.
         """
         failure: str | None = None
-        start_time = self._elapsed()
+        start_time = self._clock()
         first: float | None = None
         usage: Usage | None = None
         try:
-            async for delta in self._tutor.answer(conversation, model, thinking):
+            async for delta in self._tutor.answer(conversation, model, thinking_level):
                 if isinstance(delta, Usage):
                     usage = delta
                     continue
                 if first is None and delta:
                     # The first delta that says anything: providers open with
                     # empty frames. See `test_time_to_first_character_is_counted_from_the_first_that_says_something`.
-                    first = self._elapsed()
+                    first = self._clock()
                 await generation.add(delta)
         except asyncio.CancelledError:
             failure = "the answer was interrupted"
@@ -1325,7 +1325,7 @@ class Generations:
         except Exception as reason:  # noqa: BLE001 -- reported, not swallowed
             failure = str(reason) or reason.__class__.__name__
         finally:
-            end_time = self._elapsed()
+            end_time = self._clock()
             await generation.end(failure, self._now())
             try:
                 await record(
@@ -1333,7 +1333,7 @@ class Generations:
                         text=generation.text,
                         failure=failure,
                         model=model_name,
-                        thinking=level,
+                        thinking_level=level,
                         first_ms=None if first is None else round((first - start_time) * 1000),
                         total_ms=round((end_time - start_time) * 1000),
                         usage=usage,

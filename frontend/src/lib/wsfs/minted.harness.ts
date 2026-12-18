@@ -25,7 +25,7 @@ export const readingOf = (instant: string, minutes: number | null) => {
 };
 
 export const localizeToStamp = (mintedTime: string | null, offset: number) =>
-  localize({ minted: mintedTime, offset, accepted: null })?.stamp;
+  localize({ minted_at: mintedTime, offset, accepted_at: null })?.stamp;
 
 export const formatAcceptTime = (at: string | null) =>
-  readAcceptTime({ minted: null, offset: null, accepted: at })?.toISOString();
+  readAcceptTime({ minted_at: null, offset: null, accepted_at: at })?.toISOString();

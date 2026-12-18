@@ -27,7 +27,7 @@ export type Transaction = string;
 export type Metadata = Schemas["Metadata"];
 export type Occurrence = Schemas["Occurrence"];
 export type Type = Schemas["Type"];
-export type Seen = Schemas["Seen"];
+export type SeenVersions = Schemas["SeenVersions"];
 
 export type TextBody = Schemas["TextBody"];
 export type BinaryBody = Schemas["BinaryBody"];
@@ -40,11 +40,11 @@ export type Reparent = Schemas["Reparent"];
 export type Move = Schemas["Move"];
 export type Write = Schemas["Write"];
 export type SnapshotRequest = Schemas["Snapshot"];
-export type ExecuteRequest = Schemas["Execute"];
-export type Seen_ = Schemas["Seen_"];
+export type ExecutionRequest = Schemas["Execute"];
+export type SeenEntry = Schemas["SeenEntry"];
 
 /** Every request that goes through the outbox, told apart by `op`. */
-export type Submitted =
+export type SubmittedRequest =
   | Create
   | Delete
   | Rename
@@ -52,7 +52,7 @@ export type Submitted =
   | Move
   | Write
   | SnapshotRequest
-  | ExecuteRequest;
+  | ExecutionRequest;
 
 export type Initialize = Schemas["InitializeRequest"];
 /**
@@ -61,13 +61,13 @@ export type Initialize = Schemas["InitializeRequest"];
  * opens the event stream.
  */
 export type Snapshot = Schemas["InitializeResponse"];
-export type Rejection = Schemas["Rejection"];
+export type RejectedTransaction = Schemas["RejectedTransaction"];
 
 export type Versions = Schemas["Versions"];
 export type Standing = Schemas["Standing"];
 export type Version_ = Schemas["Version"];
 export type History = Schemas["History"];
-export type Reconstructed = Schemas["Reconstructed"];
+export type ReconstructedEntry = Schemas["ReconstructedEntry"];
 export type ReconstructionRequest = Schemas["ReconstructionRequest"];
 export type ReconstructionResponse = Schemas["ReconstructionResponse"];
 
@@ -77,7 +77,7 @@ export type StreamEvent = Schemas["StreamEvent"];
 /**
  * Where one of a workspace's watched files stands (`backend/wsfs/watch.py`):
  * the files the app acts on, such as a course's `settings.json`. The stream
- * says it as an `event: watched`, without `schema`; the route that lists
+ * says it as an `event: watched_state`, without `schema`; the route that lists
  * them gives `schema` as well.
  */
 export type WatchedState = Schemas["WatchedState"];
@@ -120,10 +120,10 @@ export const isFolder = (entry: Metadata) => entry.type === "folder";
 export const isLive = (entry: Metadata) => !entry.deleted;
 
 /** A create is the only request that carries no token to compare against. */
-export const isCreate = (request: Submitted): request is Create =>
+export const isCreate = (request: SubmittedRequest): request is Create =>
   request.op === "create";
 
-export const isWrite = (request: Submitted): request is Write =>
+export const isWrite = (request: SubmittedRequest): request is Write =>
   request.op === "write";
 
 /**
@@ -133,7 +133,7 @@ export const isWrite = (request: Submitted): request is Write =>
  * entry -- so anything reasoning about what a file HOLDS has to be able to
  * pass over them rather than treating an id it does not recognize as content.
  */
-export const changesNothing = (request: Submitted): boolean =>
+export const changesNothing = (request: SubmittedRequest): boolean =>
   request.op === "snapshot" || request.op === "execute";
 
 export type UserQuery = Schemas["UserQuery"];
@@ -152,7 +152,7 @@ export type CardChoice = Schemas["CardChoice"];
  *
  * DECLARED HERE RATHER THAN GENERATED, because the wire carries a plain
  * string: the server holds these as a union but the field it sends them in is
- * open, deliberately -- see `UserQuery.thinking` -- so that a level added on the
+ * open, deliberately -- see `UserQuery.thinking_level` -- so that a level added on the
  * server reaches a client that has not been rebuilt.
  *
  * WHICH OF THESE A MODEL ACTUALLY HAS IS NOT KNOWABLE HERE, and this client
@@ -172,7 +172,7 @@ export const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "low", "medium"
  * The trade is the whole reason the control exists, so it is written next to
  * the words rather than left for somebody to infer from their order.
  */
-export const THINKING_LABELS: Record<ThinkingLevel, { label: string; hint: string }> = {
+export const THINKING_LEVEL_LABELS: Record<ThinkingLevel, { label: string; hint: string }> = {
   off: { label: "Off", hint: "Answers fastest" },
   low: { label: "Low", hint: "Quick, thinks a little" },
   medium: { label: "Medium", hint: "Slower, thinks it through" },

@@ -7,7 +7,7 @@ read the file on every request: the file is where the thing is set, and the
 table is a copy this keeps.
 
 HOW A WRITE REACHES IT. `WorkspaceController.submit` hands each commit's
-events to `Watcher.committed`, inside the write lock, which notes the
+events to `Watcher.note_commit`, inside the write lock, which notes the
 workspace and returns at once. A task per workspace, outside the lock, waits
 `settle_seconds` for the writes to settle (an editor saves every second or so
 while somebody types), then reads each watched file, and, when its version is
@@ -38,7 +38,7 @@ and the check) is caught up. A check of a file that has not moved on since
 its row is two reads.
 
 PINNED. A watched file cannot be deleted, renamed or moved
-(`Refusal.PINNED`): its name at the root is how it is found. `pinned` answers
+(`Refusal.PINNED`): its name at the root is how it is found. `list_pinned` answers
 those names for a workspace, and every submission carries them.
 
 The watches themselves are the host's (`routes/watched.py`): which files, of
@@ -70,7 +70,7 @@ from .contract import Kind
 from .controller import Notice
 from .models import TextContent, WatchedFile
 from .service import Workspaces
-from .stream import Emitted
+from .stream import CommittedEvent
 from .tree import Node
 
 _log = logging.getLogger(__name__)
@@ -137,7 +137,7 @@ class Kinds(Protocol):
 class People(Protocol):
     """How the host shows a person, to say who saved a version."""
 
-    async def shown(self, session: AsyncSession, users: Collection[UUID]) -> dict[UUID, str]:
+    async def describe_people(self, session: AsyncSession, users: Collection[UUID]) -> dict[UUID, str]:
         """Each of these people as the host shows them; one it can't say is
         left out."""
         ...
@@ -152,11 +152,11 @@ Tell = Callable[[UUID, Notice], None]
 """Put a notice on every stream open on a workspace (`ControllerRegistry.tell`).
 It must not block: it is called inside a check."""
 
-WATCHED = "watched"
+WATCHED_STATE = "watched_state"
 """The stream's event that says where a watched file stands."""
 
 
-class Saved(BaseModel):
+class SavedVersion(BaseModel):
     """One version of a watched file, as the file's history has it."""
 
     version: UUID
@@ -171,24 +171,24 @@ class Saved(BaseModel):
 
 class WatchedState(BaseModel):
     """A watched file of one workspace, as an editor is told it: by the route,
-    with its schema, and by the stream (`WATCHED`), without."""
+    with its schema, and by the stream (`WATCHED_STATE`), without."""
 
     name: str
     title: str
     """What the people editing it call it (`Watch.title`)."""
     current: UUID | None
-    """The file's content version now. When it is not `looked_at`, a check
+    """The file's content version now. When it is not `checked_version`, a check
     is on its way."""
-    checked: datetime | None
+    checked_at: datetime | None
     """When the server last looked at it; None for never. Of two states of
     one file, the one checked later is the newer."""
-    looked_at: Saved | None
+    checked_version: SavedVersion | None
     """The version the server last looked at, which `problems` are about.
     None when it found no such file, or one holding bytes."""
     problems: list[Problem]
-    """What is wrong with `looked_at`. None that blocks means it took effect,
+    """What is wrong with `checked_version`. None that blocks means it took effect,
     and these are notes."""
-    in_effect: Saved | None
+    in_effect: SavedVersion | None
     """The version whose values hold; None when none has taken effect."""
     in_effect_since: datetime | None
     """When `in_effect` took effect."""
@@ -203,7 +203,7 @@ class WatchedState(BaseModel):
     def notice(self) -> Notice:
         """This state as a stream tells it: without the schema."""
         return Notice(
-            event=WATCHED, payload=self.model_dump(mode="json", by_alias=True, exclude={"schema_"})
+            event=WATCHED_STATE, payload=self.model_dump(mode="json", by_alias=True, exclude={"schema_"})
         )
 
 
@@ -216,7 +216,7 @@ def schema_hash(schema: dict[str, Any] | None) -> str | None:
     return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
 
-class _Refused(Exception):
+class _BlockingProblems(Exception):
     """A watch answered problems: unwinds its savepoint."""
 
     def __init__(self, problems: list[Problem]) -> None:
@@ -249,7 +249,7 @@ class Watcher:
 
     _kind_of: OrderedDict[UUID, str | None] = field(default_factory=OrderedDict)
     _dirty: set[UUID] = field(default_factory=set)
-    _running: dict[UUID, asyncio.Task[None]] = field(default_factory=dict)
+    _running_tasks: dict[UUID, asyncio.Task[None]] = field(default_factory=dict)
     _checking_now: dict[UUID, tuple[asyncio.Lock, list[int]]] = field(default_factory=dict)
     """One check at a time per workspace, whoever asks: the task a commit
     sets off, `reconcile`, or a route that writes a file and checks it at
@@ -263,7 +263,7 @@ class Watcher:
         """The watches workspaces of this kind have."""
         return [watch for watch in self.watches if watch.kind == kind]
 
-    async def pinned(self, session: AsyncSession, workspace_id: UUID) -> frozenset[str]:
+    async def list_pinned(self, session: AsyncSession, workspace_id: UUID) -> frozenset[str]:
         """The names at this workspace's root that may not be deleted, renamed
         or moved."""
         if not self.watches:
@@ -292,22 +292,22 @@ class Watcher:
         node = await self.schema.tree.at_root(session, workspace_id, watch.name)
         row = await self._row(session, workspace_id, watch.name)
         schema = watch.schema_now()
-        versions = [] if row is None else [v for v in (row.looked_at, row.in_effect) if v is not None]
-        saved = await self._saved(session, versions)
+        versions = [] if row is None else [v for v in (row.checked_version, row.in_effect) if v is not None]
+        saved_versions = await self._find_saved_versions(session, versions)
         return WatchedState(
             name=watch.name,
             title=watch.title,
             current=_version(node),
-            checked=None if row is None else row.checked,
-            looked_at=None if row is None or row.looked_at is None else saved[row.looked_at],
+            checked_at=None if row is None else row.checked_at,
+            checked_version=None if row is None or row.checked_version is None else saved_versions[row.checked_version],
             problems=[] if row is None else [Problem(**p) for p in row.problems],
-            in_effect=None if row is None or row.in_effect is None else saved[row.in_effect],
+            in_effect=None if row is None or row.in_effect is None else saved_versions[row.in_effect],
             in_effect_since=None if row is None else row.in_effect_since,
             schema_hash=schema_hash(schema),
             schema=schema if with_schema else None,
         )
 
-    async def _saved(self, session: AsyncSession, versions: Collection[UUID]) -> dict[UUID, Saved]:
+    async def _find_saved_versions(self, session: AsyncSession, versions: Collection[UUID]) -> dict[UUID, SavedVersion]:
         """When each of these versions was saved, and by whom, from the
         file's history."""
         if not versions:
@@ -319,34 +319,34 @@ class Watcher:
                 )
             )
         ).all()
-        shown = {} if self.people is None else await self.people.shown(session, {user for _, _, user in rows})
-        found = {
-            version: Saved(version=version, saved_at=at, saved_by=shown.get(user)) for version, at, user in rows
+        names_by_user = {} if self.people is None else await self.people.describe_people(session, {user for _, _, user in rows})
+        found_versions = {
+            version: SavedVersion(version=version, saved_at=at, saved_by=names_by_user.get(user)) for version, at, user in rows
         }
         return {
-            version: found.get(version, Saved(version=version, saved_at=None, saved_by=None))
+            version: found_versions.get(version, SavedVersion(version=version, saved_at=None, saved_by=None))
             for version in versions
         }
 
     # -- what a commit sets off ---------------------------------------------
 
-    def committed(self, workspace_id: UUID, events: list[Emitted]) -> None:
+    def note_commit(self, workspace_id: UUID, events: list[CommittedEvent]) -> None:
         """A write to this workspace committed. Called inside its write lock,
         so this only notes it: the check runs after, in a task of its own."""
         if not self.watches or not events:
             return
-        known = self._kind_of.get(workspace_id, _UNKNOWN)
-        if known is not _UNKNOWN and not self.of(known):  # type: ignore[arg-type]
+        known_kind = self._kind_of.get(workspace_id, _UNKNOWN)
+        if known_kind is not _UNKNOWN and not self.of(known_kind):  # type: ignore[arg-type]
             return
         self._dirty.add(workspace_id)
         loop = asyncio.get_running_loop()
-        task = self._running.get(workspace_id)
+        task = self._running_tasks.get(workspace_id)
         # One loop in a server; a task of another (a test's, ended) will
         # never run again, and stands for nothing.
         if task is None or task.done() or task.get_loop() is not loop:
-            self._running[workspace_id] = loop.create_task(self._checking(workspace_id))
+            self._running_tasks[workspace_id] = loop.create_task(self._check_until_clean(workspace_id))
 
-    async def _checking(self, workspace_id: UUID) -> None:
+    async def _check_until_clean(self, workspace_id: UUID) -> None:
         try:
             while workspace_id in self._dirty:
                 await asyncio.sleep(self.settle_seconds)
@@ -362,20 +362,20 @@ class Watcher:
                 this = asyncio.current_task()
             except RuntimeError:  # closed with its loop, which a server's never is
                 this = None
-            if this is not None and self._running.get(workspace_id) is this:
-                del self._running[workspace_id]
+            if this is not None and self._running_tasks.get(workspace_id) is this:
+                del self._running_tasks[workspace_id]
 
-    async def settled(self) -> None:
+    async def wait_until_settled(self) -> None:
         """Wait until no check is running or due: for tests, and shutdown."""
         loop = asyncio.get_running_loop()
         while True:
-            for workspace_id, task in list(self._running.items()):
+            for workspace_id, task in list(self._running_tasks.items()):
                 if task.get_loop() is not loop and task.get_loop().is_closed():
-                    del self._running[workspace_id]
-            waiting = [task for task in self._running.values() if task.get_loop() is loop and not task.done()]
-            if not waiting:
+                    del self._running_tasks[workspace_id]
+            pending_tasks = [task for task in self._running_tasks.values() if task.get_loop() is loop and not task.done()]
+            if not pending_tasks:
                 return
-            await asyncio.gather(*waiting, return_exceptions=True)
+            await asyncio.gather(*pending_tasks, return_exceptions=True)
 
     async def reconcile(self) -> None:
         """Check every workspace of each watched kind. At start."""
@@ -412,7 +412,7 @@ class Watcher:
         node = await self.schema.tree.at_root(session, workspace_id, watch.name)
         version = _version(node)
         row = await self._row(session, workspace_id, watch.name)
-        if row is not None and row.looked_at == version:
+        if row is not None and row.checked_version == version:
             return
         text = None
         if node is not None and version is not None:
@@ -423,9 +423,9 @@ class Watcher:
             async with session.begin_nested():
                 problems = await watch.apply(session, workspace_id, text)
                 if any(problem.blocks for problem in problems):
-                    raise _Refused(problems)
-        except _Refused as refused:
-            problems = refused.problems
+                    raise _BlockingProblems(problems)
+        except _BlockingProblems as blocking_problems:
+            problems = blocking_problems.problems
         except IntegrityError:
             # Two versions racing for something only one may have (a slug,
             # say): the check before the write passed for both.
@@ -434,12 +434,12 @@ class Watcher:
         if row is None:
             row = WatchedFile(workspace_id=workspace_id, name=watch.name)
             session.add(row)
-        row.looked_at = version
+        row.checked_version = version
         row.problems = [problem.model_dump() for problem in problems]
-        row.checked = now()
+        row.checked_at = now()
         if not any(problem.blocks for problem in problems):
             row.in_effect = version
-            row.in_effect_since = row.checked
+            row.in_effect_since = row.checked_at
         await session.commit()
         if self.tell is not None:
             # Inside the workspace's check, so its streams hear its checks in

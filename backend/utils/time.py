@@ -41,7 +41,7 @@ them now. Browsers name zones as CLDR does, and CLDR kept these old names
 doesn't have them. These are the 18 such names Node 24 lists."""
 
 
-def zone_named(name: str) -> ZoneInfo:
+def find_zone(name: str) -> ZoneInfo:
     """The IANA time zone called `name`: `America/New_York`, `UTC`. An old
     name a browser gives is read as the zone's name now (`RENAMED_ZONES`),
     so the answer's `key` is the name to store.
@@ -61,12 +61,12 @@ def zone_or_utc(name: str) -> ZoneInfo:
     """`zone_named(name)`, or UTC for a name the zone database no longer
     has: for SHOWING a zone stored earlier, where refusing helps nobody."""
     try:
-        return zone_named(name)
+        return find_zone(name)
     except ValueError:
         return ZoneInfo("UTC")
 
 
-def shown_in(instant: datetime, zone: str) -> str:
+def show_in_zone(instant: datetime, zone: str) -> str:
     """`instant` as a person reads it on a clock in `zone`, with the zone
     named: `2027-01-05 09:00 EST (America/New_York)`; `2027-01-05 14:00
     UTC` when the zone's abbreviation is its name."""
@@ -97,7 +97,7 @@ def wall_clock_to_instant(wall_clock: str, zone: str) -> datetime:
 
     See `test_a_wall_time_the_clocks_skip_lands_an_hour_later`.
     """
-    place = zone_named(zone)
+    place = find_zone(zone)
     try:
         local = datetime.fromisoformat(wall_clock)
     except ValueError:
@@ -116,7 +116,7 @@ def instant_to_wall_clock(instant: datetime, zone: str) -> str:
     """What a clock in `zone` reads at `instant`, to the minute
     (`2027-01-05T09:00`), or to the second if it has seconds. The other way
     from `wall_clock_to_instant`. `ValueError` for an unknown zone."""
-    local = instant.astimezone(zone_named(zone))
+    local = instant.astimezone(find_zone(zone))
     return local.replace(tzinfo=None, microsecond=0).isoformat(
         timespec="minutes" if local.second == 0 else "seconds"
     )

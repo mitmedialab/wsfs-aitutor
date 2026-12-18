@@ -18,7 +18,7 @@ export type routes__workspace__files__OpenFiles__Response = {
     starter_files: Array<StarterFile>;
     encoded_user_id: string;
     model?: (string | null);
-    thinking?: (Array<string> | null);
+    thinking_levels?: (Array<string> | null);
     tutor_changes?: ('never' | 'offer' | 'offer_or_apply' | null);
     tutor_notes?: (boolean | null);
     tutor: boolean;

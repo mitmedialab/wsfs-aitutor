@@ -58,7 +58,9 @@ it) is in [DEPLOY.md](DEPLOY.md): change those scripts and that page together.
   backend's OpenAPI. Change the backend, then run `npm run api` in
   `frontend/`.
 - **Migrations.** Write them with `./backend/cli/generate-migration.sh
-  --message "..."`.
+  --message "..."`. The history starts at `initial`;
+  [backend/README.md](backend/README.md#migrations) says how to write one and
+  how to recreate a dev database made before it.
 - **Vendored libraries.** `frontend/suede.*` are vendored with git-subrepo.
   Only `suede.schemer` is changed here, and its README lists how it differs
   from upstream.

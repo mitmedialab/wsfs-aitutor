@@ -71,16 +71,16 @@ class _Client:
             **more,
         )
 
-    async def snapshot(self, entry: UUID, created: UUID, content: UUID) -> tuple[UUID, dict]:
+    async def snapshot(self, entry: UUID, created_version: UUID, content: UUID) -> tuple[UUID, dict]:
         return await self.submit(
             op="snapshot",
             id=str(entry),
             entries=[
                 {
                     "id": str(entry),
-                    "name_version": str(created),
-                    "parent_version": str(created),
-                    "deleted_version": str(created),
+                    "name_version": str(created_version),
+                    "parent_version": str(created_version),
+                    "deleted_version": str(created_version),
                     "content_version": str(content),
                 }
             ],
@@ -161,8 +161,8 @@ async def test_a_snapshot_may_name_what_the_server_kept_but_did_not_apply(
         view = _view(test_workspace.id, test_student.id, snapshot)
         description = await screen.describe_screen(view, query)
         assert "\n- main.py, 1 line" in description, description
-        read = await view.read_file({"path": "main.py"})
-        assert read["text"].splitlines()[1:] == [f"1\t{text}"], read
+        read_result = await view.read_file({"path": "main.py"})
+        assert read_result["text"].splitlines()[1:] == [f"1\t{text}"], read_result
 
     # A version nobody sent is still a state that never existed.
     _, answer = await me.snapshot(entry, first_version, mint())

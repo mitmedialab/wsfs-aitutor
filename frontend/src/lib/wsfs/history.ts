@@ -10,7 +10,7 @@
  * there were two places to look.
  */
 import type { Id, Standing, Transaction, Version_ } from "./contract";
-import { isWrite, type Submitted } from "./contract";
+import { isWrite, type SubmittedRequest } from "./contract";
 import { readMintTime } from "./minted";
 import type { Entry } from "./outbox";
 
@@ -35,19 +35,19 @@ export type HistoryVersion = Omit<Version_, "standing" | "size"> & {
 /**
  * A queued write, described as a version.
  *
- * `accepted` is null and says so: nobody has accepted it, and inventing a
- * time here would sort unsent work among work that landed. `minted` is real
+ * `accepted_at` is null and says so: nobody has accepted it, and inventing a
+ * time here would sort unsent work among work that landed. `minted_at` is real
  * -- it is when the user acted, which is the only clock an outbox has.
  */
 const fromOutbox = (entry: Entry): HistoryVersion | undefined => {
-  const request = entry.request as Submitted;
+  const request = entry.request as SubmittedRequest;
   if (!isWrite(request)) return undefined;
   return {
     transaction: request.transaction,
     at: {
-      minted: readMintTime(request.transaction)?.toISOString() ?? null,
+      minted_at: readMintTime(request.transaction)?.toISOString() ?? null,
       offset: request.offset ?? null,
-      accepted: null,
+      accepted_at: null,
     },
     standing: "queued",
     kind: "text",
@@ -71,7 +71,7 @@ export const mergeHistory = (
 ): HistoryVersion[] => {
   const answeredTransactions = new Set<Transaction>(versions.map((one) => one.transaction));
   const mine = outboxEntries
-    .filter((item) => (item.request as Submitted).id === entry)
+    .filter((item) => (item.request as SubmittedRequest).id === entry)
     .map(fromOutbox)
     .filter((one): one is HistoryVersion => one !== undefined)
     .filter((one) => !answeredTransactions.has(one.transaction))
@@ -97,10 +97,10 @@ declare namespace mergeHistory {
     Invoke<typeof mergeOneFile, []>,
     "=",
     [
-      { transaction: "01a01976-a101-7000-8000-000000000002"; standing: "queued"; size: null; minted: "2026-08-19T10:00:00.001Z"; accepted: null },
-      { transaction: "01a01976-a100-7000-8000-000000000001"; standing: "queued"; size: null; minted: "2026-08-19T10:00:00.000Z"; accepted: null },
-      { transaction: "S-2"; standing: "applied"; size: 10; minted: null; accepted: "2026-08-19T09:00:00Z" },
-      { transaction: "S-1"; standing: "refused"; size: null; minted: null; accepted: "2026-08-19T08:00:00Z" },
+      { transaction: "01a01976-a101-7000-8000-000000000002"; standing: "queued"; size: null; minted_at: "2026-08-19T10:00:00.001Z"; accepted_at: null },
+      { transaction: "01a01976-a100-7000-8000-000000000001"; standing: "queued"; size: null; minted_at: "2026-08-19T10:00:00.000Z"; accepted_at: null },
+      { transaction: "S-2"; standing: "applied"; size: 10; minted_at: null; accepted_at: "2026-08-19T09:00:00Z" },
+      { transaction: "S-1"; standing: "refused"; size: null; minted_at: null; accepted_at: "2026-08-19T08:00:00Z" },
     ]
   >;
 

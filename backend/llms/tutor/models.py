@@ -2,8 +2,8 @@
 
 Beside the file system's tables rather than among them: the file system knows
 nothing of a tutor, and these point INTO it -- at an entry, an execution --
-never the other way round. They keep the `wsfs_` prefix they were created
-with, because renaming a table is a migration.
+never the other way round. They share the file system's `wsfs_` prefix,
+from `wsfs.models.name_table`.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 from database.sqlmodel_utils.associations import ID, WithID, WithTime, ForeignKeyField
-from wsfs.models import USERS, WORKSPACES, Entry, Execution, Minted, named
+from wsfs.models import USERS, WORKSPACES, Entry, Execution, WithMintedID, name_table
 
 
 # -- the tutor ------------------------------------------------------------------------
@@ -32,7 +32,7 @@ from wsfs.models import USERS, WORKSPACES, Entry, Execution, Minted, named
 
 
 class ChatQuestion(  # pyright: ignore[reportUnsafeMultipleInheritance]
-    Minted, WithTime, named("chat_asked"), table=True
+    WithMintedID, WithTime, name_table("chat_questions"), table=True
 ):
     """One question put to the tutor.
 
@@ -64,19 +64,19 @@ class ChatQuestion(  # pyright: ignore[reportUnsafeMultipleInheritance]
     """The clock the person was reading -- see `ActedRow.utc_offset`."""
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
-        Index("ix_wsfs_chat_asked_whose", "workspace_id", "user_id", "timestamp"),
+        Index("ix_wsfs_chat_questions_whose", "workspace_id", "user_id", "timestamp"),
     )
     """A transcript is read one person's at a time, newest first, and that
     is the only way it is ever read."""
 
 
-class ChatAttachment(WithID, named("chat_attachments"), table=True):
+class ChatAttachment(WithID, name_table("chat_attachments"), table=True):
     """One file that was on screen with a question (`UserQuery.files_on_screen`):
     a text file, a whiteboard or a structured document, each once however
     many panels showed it. The table keeps its old name.
 
     A ROW PER FILE, not a list on the question. The same argument as
-    `Snapshotted`: "which questions was this file on screen for" and "was this
+    `WorkspaceSnapshot`: "which questions was this file on screen for" and "was this
     run ever shown to the tutor" are the questions worth asking of these, and
     each is an index on a column -- inside a JSON blob each is a scan of every
     question anybody ever asked.
@@ -97,7 +97,7 @@ class ChatAttachment(WithID, named("chat_attachments"), table=True):
     )
 
 
-class ChatAnswer(WithID, WithTime, named("chat_answered"), table=True):
+class ChatAnswer(WithID, WithTime, name_table("chat_answers"), table=True):
     """What the tutor said back.
 
     ONE PER QUESTION, and written when the generation ENDS rather than when a
@@ -120,7 +120,7 @@ class ChatAnswer(WithID, WithTime, named("chat_answered"), table=True):
     model: str = Field(default="", nullable=False)
     """Which model said it, because the transcript outlives the choice."""
 
-    thinking: str | None = Field(default=None, nullable=True)
+    thinking_level: str | None = Field(default=None, nullable=True)
     """How hard it was asked to think, or null if nobody said.
 
     NULLABLE, AND THE NULLS ARE NOT ALL THE SAME THING. A row written before
@@ -157,7 +157,7 @@ class ChatAnswer(WithID, WithTime, named("chat_answered"), table=True):
     it would be two claims about what the tutor said."""
 
 
-class ChatChoice(WithID, WithTime, named("chat_choices"), table=True):
+class ChatChoice(WithID, WithTime, name_table("chat_choices"), table=True):
     """What the person did with a change the tutor offered: applied it, or
     dismissed it.
 
@@ -194,7 +194,7 @@ class ChatChoice(WithID, WithTime, named("chat_choices"), table=True):
     """One choice per card."""
 
 
-class ChatUsage(WithID, WithTime, named("chat_usage"), table=True):
+class ChatUsage(WithID, WithTime, name_table("chat_usage"), table=True):
     """What one answer cost in tokens, beside the answer it cost that much.
 
     Its own table, one row per answer, no workspace or user of its own --
@@ -221,7 +221,7 @@ class ChatUsage(WithID, WithTime, named("chat_usage"), table=True):
     """One count per answer, cascading with it, exactly as `ChatTiming`."""
 
 
-class ChatTiming(WithID, WithTime, named("chat_timings"), table=True):
+class ChatTiming(WithID, WithTime, name_table("chat_timings"), table=True):
     """How long one answer took, beside the answer it took that long to give.
 
     ITS OWN TABLE RATHER THAN TWO MORE COLUMNS, though it is strictly one row

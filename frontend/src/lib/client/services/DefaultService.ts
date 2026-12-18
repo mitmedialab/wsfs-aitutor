@@ -10,7 +10,7 @@ import type { AnswerEvent } from '../models/AnswerEvent';
 import type { CallAvailable } from '../models/CallAvailable';
 import type { CallToken } from '../models/CallToken';
 import type { CardChoice } from '../models/CardChoice';
-import type { Clearing } from '../models/Clearing';
+import type { ClearedDrafts } from '../models/ClearedDrafts';
 import type { CollaborationToken } from '../models/CollaborationToken';
 import type { ConnectContext } from '../models/ConnectContext';
 import type { Create } from '../models/Create';
@@ -31,8 +31,8 @@ import type { LoginProviders } from '../models/LoginProviders';
 import type { LtiOverview } from '../models/LtiOverview';
 import type { LtiPlatformEntry } from '../models/LtiPlatformEntry';
 import type { Move } from '../models/Move';
-import type { Placed } from '../models/Placed';
 import type { PlacementRequest } from '../models/PlacementRequest';
+import type { PlacementResult } from '../models/PlacementResult';
 import type { QueryReceipt } from '../models/QueryReceipt';
 import type { ReconstructionRequest } from '../models/ReconstructionRequest';
 import type { ReconstructionResponse } from '../models/ReconstructionResponse';
@@ -40,12 +40,11 @@ import type { Release } from '../models/Release';
 import type { Rename } from '../models/Rename';
 import type { Reparent } from '../models/Reparent';
 import type { RevokeAgentToken } from '../models/RevokeAgentToken';
-import type { RoomRead } from '../models/RoomRead';
-import type { RoomsChanged } from '../models/RoomsChanged';
-import type { RoomSent } from '../models/RoomSent';
+import type { RoomDifference } from '../models/RoomDifference';
+import type { RoomsChange } from '../models/RoomsChange';
 import type { RoomStanding } from '../models/RoomStanding';
-import type { RoomStored } from '../models/RoomStored';
-import type { RoomsWatched } from '../models/RoomsWatched';
+import type { RoomUpdateRequest } from '../models/RoomUpdateRequest';
+import type { RoomWatchRequest } from '../models/RoomWatchRequest';
 import type { routes__activity__GetAllActivities__Response } from '../models/routes__activity__GetAllActivities__Response';
 import type { routes__admin__activity__ActivityBlock__Request } from '../models/routes__admin__activity__ActivityBlock__Request';
 import type { routes__admin__activity__AssociateActivity__Request } from '../models/routes__admin__activity__AssociateActivity__Request';
@@ -74,13 +73,14 @@ import type { routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__R
 import type { routes__workspace__endpoints__GetWorkspace__Response } from '../models/routes__workspace__endpoints__GetWorkspace__Response';
 import type { routes__workspace__endpoints__SetWorkspaceReadonly__Request } from '../models/routes__workspace__endpoints__SetWorkspaceReadonly__Request';
 import type { routes__workspace__endpoints__ShareWorkspace__Request } from '../models/routes__workspace__endpoints__ShareWorkspace__Request';
-import type { routes__workspace__endpoints__Subscribed__Response } from '../models/routes__workspace__endpoints__Subscribed__Response';
+import type { routes__workspace__endpoints__SubscribedWorkspaces__Response } from '../models/routes__workspace__endpoints__SubscribedWorkspaces__Response';
 import type { routes__workspace__endpoints__SubscribeToWorkspace__Request } from '../models/routes__workspace__endpoints__SubscribeToWorkspace__Request';
 import type { routes__workspace__endpoints__SubscribeToWorkspace__Response } from '../models/routes__workspace__endpoints__SubscribeToWorkspace__Response';
 import type { routes__workspace__files__OpenFiles__Response } from '../models/routes__workspace__files__OpenFiles__Response';
 import type { SetConfigRequest } from '../models/SetConfigRequest';
 import type { Snapshot } from '../models/Snapshot';
-import type { SnapshotTaken } from '../models/SnapshotTaken';
+import type { SnapshotRecord } from '../models/SnapshotRecord';
+import type { StoredVersion } from '../models/StoredVersion';
 import type { StrandedDrafts } from '../models/StrandedDrafts';
 import type { StreamEvent } from '../models/StreamEvent';
 import type { ToolAnswer } from '../models/ToolAnswer';
@@ -121,7 +121,7 @@ export class DefaultService {
         });
     }
     /**
-     * Login Oidc
+     * Start Oidc Login
      * Begin signing in with the deployment's own OpenID Connect provider.
      *
      * `route` (base64url) is where to land afterwards. 404 unless the provider
@@ -129,7 +129,7 @@ export class DefaultService {
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static loginOidcLoginOidcGet({
+    public static startOidcLoginLoginOidcGet({
         route,
         autoconnect,
     }: {
@@ -149,7 +149,7 @@ export class DefaultService {
         });
     }
     /**
-     * Oidc Callback
+     * Finish Oidc Login
      * Where the OpenID Connect provider sends the browser back: sets the
      * refresh cookie and redirects on.
      *
@@ -159,7 +159,7 @@ export class DefaultService {
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static oidcCallbackLoginMitCallbackGet({
+    public static finishOidcLoginLoginMitCallbackGet({
         autoconnect,
     }: {
         autoconnect?: any,
@@ -176,14 +176,14 @@ export class DefaultService {
         });
     }
     /**
-     * Login Microsoft
+     * Start Microsoft Login
      * Begin signing in with Microsoft. `route` (base64url) is where to land
      * afterwards. 404 unless `MICROSOFT_CLIENT_ID` and `MICROSOFT_TENANT_ID`
      * are set.
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static loginMicrosoftLoginMicrosoftGet({
+    public static startMicrosoftLoginLoginMicrosoftGet({
         route,
         autoconnect,
     }: {
@@ -203,7 +203,7 @@ export class DefaultService {
         });
     }
     /**
-     * Microsoft Callback
+     * Finish Microsoft Login
      * Where Microsoft sends the browser back: sets the refresh cookie and
      * redirects on. 400 for a state that is not this browser's, or an email
      * with no account here.
@@ -215,7 +215,7 @@ export class DefaultService {
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static microsoftCallbackLoginMicrosoftCallbackGet({
+    public static finishMicrosoftLoginLoginMicrosoftCallbackGet({
         autoconnect,
     }: {
         autoconnect?: any,
@@ -232,13 +232,13 @@ export class DefaultService {
         });
     }
     /**
-     * Login Github
+     * Start Github Login
      * Begin signing in with GitHub. `route` (base64url) is where to land
      * afterwards. 404 unless `GITHUB_CLIENT_ID` is set.
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static loginGithubLoginGithubGet({
+    public static startGithubLoginLoginGithubGet({
         route,
         autoconnect,
     }: {
@@ -258,7 +258,7 @@ export class DefaultService {
         });
     }
     /**
-     * Github Callback
+     * Finish Github Login
      * Where GitHub sends the browser back: sets the refresh cookie and
      * redirects on. The account is the one with the user's primary email on
      * GitHub, and only once GitHub has verified it: an address anybody may add
@@ -268,7 +268,7 @@ export class DefaultService {
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static githubCallbackLoginGithubCallbackGet({
+    public static finishGithubLoginLoginGithubCallbackGet({
         autoconnect,
     }: {
         autoconnect?: any,
@@ -285,7 +285,7 @@ export class DefaultService {
         });
     }
     /**
-     * Logout
+     * Log Out
      * End every session of this user's, on every device.
      *
      * Their refresh tokens stop working at once; access tokens already handed
@@ -315,7 +315,7 @@ export class DefaultService {
         });
     }
     /**
-     * Login Providers
+     * List Login Providers
      * The sign-in buttons to show: only the providers that have credentials,
      * and in development the form that signs in as anybody.
      * @returns LoginProviders Successful Response
@@ -544,7 +544,7 @@ export class DefaultService {
      * a slug made from its name (see `assign_slug`). 422 for a release that
      * can't be read (see the top of this module). A name the course has
      * already is answered as `error_on_duplicate` says, even when another
-     * write took it a moment before (`made`).
+     * write took it a moment before (`insert_activity`).
      * @returns routes__admin__activity__CreateActivity__Response Successful Response
      * @throws ApiError
      */
@@ -940,7 +940,7 @@ export class DefaultService {
      *
      * 400, before anything changes, for paths no workspace could hold: an
      * empty one, one spelled two ways, or a file at a path another file needs
-     * as a folder (`wsfs.place.parsed`).
+     * as a folder (`wsfs.place.parse_files`).
      * @returns routes__admin__file_system__SetStarterFiles__Response Successful Response
      * @throws ApiError
      */
@@ -992,7 +992,7 @@ export class DefaultService {
         });
     }
     /**
-     * Agent Tokens
+     * List Agent Tokens
      * Every agent token ever issued, revoked and expired ones too.
      * @returns AgentTokens Successful Response
      * @throws ApiError
@@ -1067,7 +1067,7 @@ export class DefaultService {
         });
     }
     /**
-     * Overview
+     * Get Lti Overview
      * Everything the LTI panel shows: this tool's addresses, the platforms
      * registered, and the LMS courses that have launched it.
      * @returns LtiOverview Successful Response
@@ -1171,7 +1171,7 @@ export class DefaultService {
         });
     }
     /**
-     * Call Available
+     * Check Call Availability
      * Whether calls are configured, so the workspace can offer one or not.
      * @returns CallAvailable Successful Response
      * @throws ApiError
@@ -1183,7 +1183,7 @@ export class DefaultService {
         });
     }
     /**
-     * Call Token
+     * Get Call Token
      * What the browser needs to join the call of `workspace` (its encoded id).
      *
      * 404 when calls are not configured. 403 unless the caller may be in the
@@ -1238,7 +1238,7 @@ export class DefaultService {
         });
     }
     /**
-     * Collaboration Token
+     * Get Collaboration Token
      * Which service this deployment uses and, with `room` (an entry's id),
      * what the browser needs to join that room. 403 unless the room is an
      * entry in a workspace the caller may read; somebody who may only read it
@@ -1263,10 +1263,10 @@ export class DefaultService {
         });
     }
     /**
-     * Room Read
+     * Read Room
      * What the room holds that a client at state vector `since` lacks, and
      * where the room itself stands.
-     * @returns RoomRead Successful Response
+     * @returns RoomDifference Successful Response
      * @throws ApiError
      */
     public static collaborationRoomRead({
@@ -1275,7 +1275,7 @@ export class DefaultService {
     }: {
         room: string,
         since?: string,
-    }): CancelablePromise<RoomRead> {
+    }): CancelablePromise<RoomDifference> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/collaboration/rooms/{room}',
@@ -1291,7 +1291,7 @@ export class DefaultService {
         });
     }
     /**
-     * Room Send
+     * Send To Room
      * Merge a client's update into its room, as the keeper hands one over.
      *
      * The room is in the body, not the path, so the generated client sends this
@@ -1302,7 +1302,7 @@ export class DefaultService {
     public static collaborationRoomSend({
         requestBody,
     }: {
-        requestBody: RoomSent,
+        requestBody: RoomUpdateRequest,
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -1315,23 +1315,23 @@ export class DefaultService {
         });
     }
     /**
-     * Rooms Watch
+     * Watch Rooms
      * Answer as soon as any of these rooms has changed since the version
      * given, rather than every time a tab asks.
      *
      * ONE PER TAB, for all its rooms: a browser keeps about six connections to
      * a host, the workspace's event stream holds one, and a watch per open file
      * would take the rest. Held open like a stream, so the admission gate waves
-     * it through (`utils.admission.LONG_LIVED`): it holds no connection to the
+     * it through (`utils.admission.LONG_LIVED_SUFFIXES`): it holds no connection to the
      * database while it waits.
-     * @returns RoomsChanged Successful Response
+     * @returns RoomsChange Successful Response
      * @throws ApiError
      */
     public static collaborationRoomsWatch({
         requestBody,
     }: {
-        requestBody: RoomsWatched,
-    }): CancelablePromise<RoomsChanged> {
+        requestBody: RoomWatchRequest,
+    }): CancelablePromise<RoomsChange> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/collaboration/rooms/watch',
@@ -1343,7 +1343,7 @@ export class DefaultService {
         });
     }
     /**
-     * Available
+     * Check Desmos Availability
      * Whether Desmos is configured, so the whiteboard can show its tool or not.
      * @returns DesmosAvailable Successful Response
      * @throws ApiError
@@ -1565,7 +1565,7 @@ export class DefaultService {
      *
      * SOMEBODY LET IN BY A GUEST LINK is not told the owner's email: it comes
      * back empty. The tutor's fields are the caller's, not the owner's
-     * (`tutor_shown`): from outside the course, no tutor (`tutor` false) and
+     * (`describe_tutor`): from outside the course, no tutor (`tutor` false) and
      * the layout without it. One of the course's own people who came by the
      * link has the tutor, told the activity's instructions by the server
      * (`llms/tutor/briefing.py`).
@@ -1630,14 +1630,14 @@ export class DefaultService {
      * they have joined, while they may still be in them
      * (`routes/filesystems.access_to`). A workspace whose activity has no slug
      * is left out.
-     * @returns routes__workspace__endpoints__Subscribed__Response Successful Response
+     * @returns routes__workspace__endpoints__SubscribedWorkspaces__Response Successful Response
      * @throws ApiError
      */
     public static workspaceSubscribed({
         autoconnect,
     }: {
         autoconnect?: any,
-    }): CancelablePromise<routes__workspace__endpoints__Subscribed__Response> {
+    }): CancelablePromise<routes__workspace__endpoints__SubscribedWorkspaces__Response> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/workspace/subscribed',
@@ -1705,7 +1705,7 @@ export class DefaultService {
         });
     }
     /**
-     * Guest Link Standing
+     * Get Guest Link Standing
      * Whether the owner may make a guest link for this workspace, and
      * whether one is live. Its owner only (403).
      * @returns GuestLinkStanding Successful Response
@@ -1913,7 +1913,7 @@ export class DefaultService {
      * answer, and five students arriving together forty. It is started
      * instead and left running (see `warm_later`), and files larger than
      * `WARM_AHEAD_MOST_CHARS` are left for their first open.
-     * @returns Placed Successful Response
+     * @returns PlacementResult Successful Response
      * @throws ApiError
      */
     public static addFilesWsfsWorkspacesWorkspaceIdFilesPost({
@@ -1922,7 +1922,7 @@ export class DefaultService {
     }: {
         workspaceId: string,
         requestBody: PlacementRequest,
-    }): CancelablePromise<Placed> {
+    }): CancelablePromise<PlacementResult> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/wsfs/workspaces/{workspace_id}/files',
@@ -2030,12 +2030,12 @@ export class DefaultService {
         });
     }
     /**
-     * Content
+     * Read Content
      * Omitting `content` asks for the entry's newest.
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static contentWsfsWorkspacesWorkspaceIdEntriesEntryIdContentGet({
+    public static readContentWsfsWorkspacesWorkspaceIdEntriesEntryIdContentGet({
         workspaceId,
         entryId,
         content,
@@ -2060,7 +2060,7 @@ export class DefaultService {
         });
     }
     /**
-     * History
+     * Read History
      * What this file has said, newest first.
      *
      * Scoped to the CALLER for everything except what the workspace
@@ -2078,7 +2078,7 @@ export class DefaultService {
      * @returns History Successful Response
      * @throws ApiError
      */
-    public static historyWsfsWorkspacesWorkspaceIdEntriesEntryIdHistoryGet({
+    public static readHistoryWsfsWorkspacesWorkspaceIdEntriesEntryIdHistoryGet({
         workspaceId,
         entryId,
         before,
@@ -2106,14 +2106,14 @@ export class DefaultService {
         });
     }
     /**
-     * Watched
+     * List Watched Files
      * The files of this workspace the app acts on (`watch.py`), each with
      * its schema, the version in effect and what is wrong with the version it
      * holds. Empty for a workspace with none.
      * @returns WatchedState Successful Response
      * @throws ApiError
      */
-    public static watchedWsfsWorkspacesWorkspaceIdWatchedGet({
+    public static listWatchedFilesWsfsWorkspacesWorkspaceIdWatchedGet({
         workspaceId,
     }: {
         workspaceId: string,
@@ -2130,12 +2130,12 @@ export class DefaultService {
         });
     }
     /**
-     * Executions
+     * List Executions
      * What running this file has produced, newest first.
      * @returns Executions Successful Response
      * @throws ApiError
      */
-    public static executionsWsfsWorkspacesWorkspaceIdEntriesEntryIdExecutionsGet({
+    public static listExecutionsWsfsWorkspacesWorkspaceIdEntriesEntryIdExecutionsGet({
         workspaceId,
         entryId,
         limit = 20,
@@ -2160,18 +2160,18 @@ export class DefaultService {
         });
     }
     /**
-     * Snapshot Taken
+     * Read Snapshot
      * Which entries a snapshot named, and at which versions.
-     * @returns SnapshotTaken Successful Response
+     * @returns SnapshotRecord Successful Response
      * @throws ApiError
      */
-    public static snapshotTakenWsfsWorkspacesWorkspaceIdSnapshotsSnapshotIdGet({
+    public static readSnapshotWsfsWorkspacesWorkspaceIdSnapshotsSnapshotIdGet({
         workspaceId,
         snapshotId,
     }: {
         workspaceId: string,
         snapshotId: string,
-    }): CancelablePromise<SnapshotTaken> {
+    }): CancelablePromise<SnapshotRecord> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/wsfs/workspaces/{workspace_id}/snapshots/{snapshot_id}',
@@ -2185,7 +2185,7 @@ export class DefaultService {
         });
     }
     /**
-     * Stranded Drafts
+     * List Stranded Drafts
      * Work that is still only where it was typed.
      *
      * Uncleared drafts, which is the one question a client cannot answer for
@@ -2194,7 +2194,7 @@ export class DefaultService {
      * @returns StrandedDrafts Successful Response
      * @throws ApiError
      */
-    public static strandedDraftsWsfsWorkspacesWorkspaceIdDraftsGet({
+    public static listStrandedDraftsWsfsWorkspacesWorkspaceIdDraftsGet({
         workspaceId,
     }: {
         workspaceId: string,
@@ -2224,7 +2224,7 @@ export class DefaultService {
         requestBody,
     }: {
         workspaceId: string,
-        requestBody: Clearing,
+        requestBody: ClearedDrafts,
     }): CancelablePromise<void> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -2240,20 +2240,20 @@ export class DefaultService {
         });
     }
     /**
-     * Reconstruction
+     * Reconstruct Entries
      * What a client was looking at, from the transactions it wrote down.
      *
      * A POST because the question is a list, and a long one -- a snapshot of
      * a whole workspace names four tokens per entry. Nothing is mutated.
      *
-     * The work is `reconstruct.reconstructed`, which anything inside this
+     * The work is `reconstruct.reconstruct_filesystem`, which anything inside this
      * process can call directly. An assistant assembling the files a user
      * could see when they asked a question wants the same answer this
      * returns, and should not have to make an HTTP request to itself for it.
      * @returns ReconstructionResponse Successful Response
      * @throws ApiError
      */
-    public static reconstructionWsfsWorkspacesWorkspaceIdReconstructionPost({
+    public static reconstructEntriesWsfsWorkspacesWorkspaceIdReconstructionPost({
         workspaceId,
         requestBody,
     }: {
@@ -2274,13 +2274,13 @@ export class DefaultService {
         });
     }
     /**
-     * Events
+     * Stream Events
      * The token is the credential here -- EventSource cannot carry a
      * header, which is why it is single-use and position-bound.
      * @returns StreamEvent One `data:` line per event, in position order, and a `: hb` comment every heartbeat. Declared here because this payload is what a client's confirmed map is mutated by -- an undeclared one could not be generated. Beside them, `event: watched` events, each a `WatchedState` without its schema: where a watched file stands, once for each as the stream opens and again whenever a check changes it.
      * @throws ApiError
      */
-    public static eventsWsfsWorkspacesWorkspaceIdStreamGet({
+    public static streamEventsWsfsWorkspacesWorkspaceIdStreamGet({
         workspaceId,
         token,
     }: {
@@ -2371,7 +2371,7 @@ export class DefaultService {
         });
     }
     /**
-     * Room Stored
+     * Record Stored Version
      * A member of this room wrote the file.
      *
      * The cheap half of the whole design: this host is told where the file
@@ -2381,14 +2381,14 @@ export class DefaultService {
      * @returns void
      * @throws ApiError
      */
-    public static roomStoredWsfsWorkspacesWorkspaceIdRoomsEntryIdStoredPost({
+    public static recordStoredVersionWsfsWorkspacesWorkspaceIdRoomsEntryIdStoredPost({
         workspaceId,
         entryId,
         requestBody,
     }: {
         workspaceId: string,
         entryId: string,
-        requestBody: RoomStored,
+        requestBody: StoredVersion,
     }): CancelablePromise<void> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -2496,7 +2496,7 @@ export class DefaultService {
         });
     }
     /**
-     * Conversation
+     * Read Conversation
      * This person's conversation here, newest first.
      *
      * Scoped to the caller as well as the workspace: a workspace can have
@@ -2504,7 +2504,7 @@ export class DefaultService {
      * @returns Transcript Successful Response
      * @throws ApiError
      */
-    public static conversationWsfsWorkspacesWorkspaceIdChatGet({
+    public static readConversationWsfsWorkspacesWorkspaceIdChatGet({
         workspaceId,
         before,
         limit = 10,
@@ -2626,7 +2626,7 @@ export class DefaultService {
         });
     }
     /**
-     * Development Login
+     * Log In For Development
      * A refresh token for `email`, made a user if new, in the body. For
      * scripts; a browser wants `/dev/session`. The email is lowercased, as every
      * sign-in does.
@@ -2653,7 +2653,7 @@ export class DefaultService {
         });
     }
     /**
-     * Development Session
+     * Start Development Session
      * Become `email` and land on `route`, creating the user if it is new.
      *
      * `dev.auth` above hands back a refresh token in the body, which leaves the
@@ -2697,7 +2697,7 @@ export class DefaultService {
         });
     }
     /**
-     * Code
+     * Respond With Status
      * Answer with `status_code`: a message for 2xx and 3xx, an error for
      * anything else. For trying how the client handles each.
      * @returns any Successful Response
@@ -2720,7 +2720,7 @@ export class DefaultService {
         });
     }
     /**
-     * Db
+     * Show Rows
      * An HTML table of every row of `model` (a class name in
      * `database.models.all`), optionally only those whose `column` contains
      * `value`, case-insensitively. Cells are cut at 100 characters unless

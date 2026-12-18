@@ -262,7 +262,7 @@ class Provider(ABC):
     """The environment variable holding its API key, for messages and docs."""
 
     @property
-    def configured(self) -> bool:
+    def is_configured(self) -> bool:
         """Whether its key is set. A provider without one takes no request, so
         its models are not offered and a question naming one falls back."""
         return True
@@ -270,7 +270,7 @@ class Provider(ABC):
     def serves(self, model: str) -> bool:
         """Whether this provider would answer `model`: one of its own, and it
         has the key to ask."""
-        return model.startswith(self.PREFIXES) and self.configured
+        return model.startswith(self.PREFIXES) and self.is_configured
 
     @staticmethod
     async def _Collect[ItemT](stream: AsyncIterator[ItemT]) -> list[ItemT]:
@@ -354,7 +354,7 @@ class Provider(ABC):
             `__tests__/streams.py`.
             """
             i = 0
-            accumulated = ""
+            accumulated_text = ""
             usage: TokenUsage | None = None
             interrupted = False
 
@@ -365,9 +365,9 @@ class Provider(ABC):
                         break
 
                     if usage_from_chunk is not None:
-                        counted = usage_from_chunk(chunk)
-                        if counted is not None:
-                            usage = counted if usage is None else usage.merged(counted)
+                        chunk_usage = usage_from_chunk(chunk)
+                        if chunk_usage is not None:
+                            usage = chunk_usage if usage is None else usage.merge(chunk_usage)
 
                     if events_from_chunk is not None:
                         for event in events_from_chunk(chunk):
@@ -377,10 +377,10 @@ class Provider(ABC):
                     if content is None:
                         continue
 
-                    accumulated += content
+                    accumulated_text += content
                     yield Event.Text(
                         type="chunk",
-                        payload=Chunk.Text(delta=content, accumulated=accumulated, i=i),
+                        payload=Chunk.Text(delta=content, accumulated_text=accumulated_text, i=i),
                     )
                     i += 1
                 if events_at_end is not None and not interrupted:

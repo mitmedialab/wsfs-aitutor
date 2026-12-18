@@ -138,14 +138,14 @@ class _Serving(Provider):
     def __init__(self, *models: str, reply: str = "") -> None:
         self.models = models
         self.reply = reply
-        self.started: list[str] = []
+        self.started_models: list[str] = []
 
     async def try_prepare_text_stream(self, request: Any) -> GetTextStream | None:
         if request.model not in self.models:
             return None
 
         async def start():
-            self.started.append(request.model)
+            self.started_models.append(request.model)
             return Provider.TextStream.FromChunks(
                 request,
                 raw_chunk_producer=_chunks(self.reply),
@@ -166,14 +166,14 @@ async def _answer(request: Provider.TextStream.Request, providers: Sequence[Prov
 async def test_the_first_provider_that_serves_the_model_answers_and_no_other_starts():
     first, second = _Serving("m", reply="first"), _Serving("m", reply="second")
     assert await _answer(_request(model="m"), [first, second]) == "first"
-    assert (first.started, second.started) == (["m"], [])
+    assert (first.started_models, second.started_models) == (["m"], [])
 
 
 async def test_a_model_nobody_serves_is_asked_of_the_fallback_model_once():
-    serving = _Serving("fallback", reply="from the fallback")
+    fallback_provider = _Serving("fallback", reply="from the fallback")
     request = _request(model="gone", fallback_model="fallback")
-    assert await _answer(request, [serving]) == "from the fallback"
+    assert await _answer(request, [fallback_provider]) == "from the fallback"
 
-    unserved = _request(model="gone", fallback_model="gone too")
+    unserved_request = _request(model="gone", fallback_model="gone too")
     with pytest.raises(ValueError, match="No provider accepted model=gone too"):
-        await Provider.TextStream.Select(unserved, serving)
+        await Provider.TextStream.Select(unserved_request, fallback_provider)

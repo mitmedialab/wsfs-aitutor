@@ -11,8 +11,8 @@ from __future__ import annotations
 from pycrdt import Text
 
 from wsfs.collaboration import InMemory
-from wsfs.collaboration.generation import unsaved
-from wsfs.rooms import CONTENT, Held, seeded
+from wsfs.collaboration.generation import find_unsaved_rooms
+from wsfs.rooms import CONTENT, StoredFile, build_seed_update
 
 FIRST = "print(1)\n"
 
@@ -23,9 +23,9 @@ class _Files:
     def __init__(self, now: dict[str, str]) -> None:
         self._now = now
 
-    async def now(self, entry: str) -> Held | None:
+    async def now(self, entry: str) -> StoredFile | None:
         text = self._now.get(entry)
-        return None if text is None else Held(text=text, version="v2")
+        return None if text is None else StoredFile(text=text, version="v2")
 
     async def at(self, entry: str, version: str) -> str | None:
         return FIRST if version == "v1" else None
@@ -36,11 +36,11 @@ async def test_only_a_room_holding_typing_no_stored_version_has_is_listed() -> N
     rooms = ("same", "typed", "written", "both", "gone")
     for entry in rooms:
         await service.create(entry)
-        await service.send(entry, seeded(FIRST))
+        await service.send(entry, build_seed_update(FIRST))
     # Tabs typed and crashed before they saved.
     for entry in ("typed", "both"):
-        typing = service.rooms[entry].get(CONTENT, type=Text)
-        typing += "print(2)\n"
+        typed_text = service.rooms[entry].get(CONTENT, type=Text)
+        typed_text += "print(2)\n"
     files = _Files(
         {
             "same": FIRST,
@@ -51,7 +51,7 @@ async def test_only_a_room_holding_typing_no_stored_version_has_is_listed() -> N
         }
     )
 
-    at_risk = await unsaved(service, files, [(entry, "v1") for entry in rooms])
+    at_risk = await find_unsaved_rooms(service, files, [(entry, "v1") for entry in rooms])
 
     # A file that is gone has nothing to keep.
     assert at_risk == ["typed", "both"]

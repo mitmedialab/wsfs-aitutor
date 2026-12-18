@@ -68,7 +68,7 @@ globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
         ? `INITIALIZE carrying [${body.outbox
             .map((o: any) => `${o.op} id=${o.id} tx=${o.transaction}`)
             .join(" ; ")}]`
-        : `${body.op}|${body.name ?? "-"}|tx=${body.transaction}|id=${body.id}|seen=${body.content_version ?? body.seen ?? "-"}`;
+        : `${body.op}|${body.name ?? "-"}|tx=${body.transaction}|id=${body.id}|seen=${body.content_version ?? body.seen_versions ?? "-"}`;
     } catch {
       said = "unparsed";
     }

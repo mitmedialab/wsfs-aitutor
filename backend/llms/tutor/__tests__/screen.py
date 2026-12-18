@@ -137,20 +137,20 @@ def test_two_boards_side_by_side_are_each_read_by_file_path():
     contents = screen.ScreenContents.from_query(_query(left, right, focused_path="main.py"))
 
     assert [file.path for file in contents.boards] == ["left.board", "right.board"]
-    read = contents.read_board({"file_path": "right.board"})
-    assert read["ok"] and "`right.board`" in read["text"] and "Only on the right" in read["text"]
-    assert "2x = 4" not in read["text"]
+    read_result = contents.read_board({"file_path": "right.board"})
+    assert read_result["ok"] and "`right.board`" in read_result["text"] and "Only on the right" in read_result["text"]
+    assert "2x = 4" not in read_result["text"]
     assert contents.read_board({"file_path": "left.board", "picture": True})["images"] == ["a" * 64]
 
-    unnamed = contents.read_board({})
-    assert unnamed["ok"] is False
-    assert unnamed["text"] == (
+    unnamed_result = contents.read_board({})
+    assert unnamed_result["ok"] is False
+    assert unnamed_result["text"] == (
         "More than one whiteboard is on their screen: left.board, right.board. Name the one you mean with file_path."
     )
 
     # The focused one, when the call names none.
-    focused = screen.ScreenContents.from_query(_query(left, right, focused_path="right.board"))
-    assert "Only on the right" in focused.read_board({})["text"]
+    focused_contents = screen.ScreenContents.from_query(_query(left, right, focused_path="right.board"))
+    assert "Only on the right" in focused_contents.read_board({})["text"]
 
 
 def test_a_board_beside_a_deck_is_read_with_its_own_tool():
@@ -160,8 +160,8 @@ def test_a_board_beside_a_deck_is_read_with_its_own_tool():
     assert set(contents.server_tools()) == {"read_board", "read_document"}
     assert "`algebra.board`" in contents.read_board({})["text"]
     # Not the focused one, but the only document on screen.
-    read = contents.read_document({})
-    assert read["ok"] and "`cells.cards` (cards)" in read["text"] and "organelle 1" in read["text"]
+    read_result = contents.read_document({})
+    assert read_result["ok"] and "`cells.cards` (cards)" in read_result["text"] and "organelle 1" in read_result["text"]
     assert contents.read_document({"file_path": "algebra.board"}) == {
         "ok": False,
         "text": "algebra.board is not a document on their screen. On their screen: cells.cards.",
@@ -226,7 +226,7 @@ async def test_a_question_says_where_they_are_and_not_what_is_in_their_files(
         f"  main.py  ({len(BUGGY)} bytes) -- def average(xs):",
         "  notes.md  (44 bytes) -- Loops",
         "On their screen (read_file reads these as they had them; read_run_output, what their runs printed):",
-        "- main.py (in front), 4 lines -- cursor on line 4",
+        "- main.py (focused), 4 lines -- cursor on line 4",
         "  its terminal shows 1 run; the latest raised: ZeroDivisionError: division by zero",
         f"- cells.cards, a structured document (cards), {len(deck_text)} characters of JSON -- Deck: Cells; 1 cards."
         " read_document reads it as they had it, in words and as its JSON; with picture: true,"
@@ -255,7 +255,7 @@ async def test_the_focused_board_comes_first_and_nothing_open_is_said(
         focused_path="algebra.board",
     )
     lines = (await screen.describe_screen(view, query)).splitlines()
-    assert lines[-2].startswith("- algebra.board (in front), a whiteboard, 3 items: 2 ink"), lines
+    assert lines[-2].startswith("- algebra.board (focused), a whiteboard, 3 items: 2 ink"), lines
     assert lines[-1] == "- main.py, 4 lines"
 
     nothing = await screen.describe_screen(view, _query(workspace_snapshot_id=snapshot))
@@ -415,10 +415,10 @@ async def _stored_picture(me: _Client, client: TestClient, header: tuple[str, st
     """A picture of the board, stored as the browser stores one as the person asks: one of the workspace's loose blobs."""
     data = _png(color)
     digest = hashlib.sha256(data).hexdigest()
-    stored = await client.put(
+    upload_response = await client.put(
         f"{me.at}/assets/{digest}?purpose=board", content=data, headers=[header, ("content-type", "image/png")]
     )
-    assert stored.json()["rejected"] is False, stored.text
+    assert upload_response.json()["rejected"] is False, upload_response.text
     return digest
 
 
@@ -472,7 +472,7 @@ async def test_two_small_boards_both_go_whole_and_each_is_named(
     left = context.text.index("[Everything on the board left.board, as read_board gives it.]")
     assert right < left  # the focused one first
     assert (
-        "- right.board (in front), a whiteboard, 1 item: 1 note. Everything on it is below, as they had it;"
+        "- right.board (focused), a whiteboard, 1 item: 1 note. Everything on it is below, as they had it;"
         ' read_board with file_path "right.board" and picture: true shows the picture of the board then.' in context.text
     )
 
@@ -574,8 +574,8 @@ async def _picture_in(me: _Client, client: TestClient, header: tuple[str, str], 
     """An image file, made as a client makes one: its bytes stored first, then the file naming them."""
     data = _png()
     digest = hashlib.sha256(data).hexdigest()
-    stored = await client.put(f"{me.at}/blobs/{digest}", content=data, headers=[header])
-    assert stored.json()["rejected"] is False, stored.text
+    upload_response = await client.put(f"{me.at}/blobs/{digest}", content=data, headers=[header])
+    assert upload_response.json()["rejected"] is False, upload_response.text
     entry = mint()
     version, answer = await me.submit(
         op="create",
@@ -606,9 +606,9 @@ async def test_an_image_on_screen_is_named_and_read_file_shows_it(
     description = await screen.describe_screen(view, _query(_code(entry, "plot.png"), workspace_snapshot_id=snapshot))
     assert "- plot.png, a picture (image/png): read_file shows it to you" in description
 
-    read = await view.read_file({"path": "plot.png"})
-    assert read["ok"] and read["images"] == [digest], read
-    assert read["text"].startswith("plot.png, a picture (image/png,")
+    read_result = await view.read_file({"path": "plot.png"})
+    assert read_result["ok"] and read_result["images"] == [digest], read_result
+    assert read_result["text"].startswith("plot.png, a picture (image/png,")
 
     # Shown only when a workspace of the question's holds it.
     [shown] = await briefing.pictures(get_backend(), [test_workspace.id], [digest])

@@ -208,8 +208,8 @@ export const connect = (options: Options): Workspace => {
          * a consumer asks before handing a snapshot to anybody else.
          */
         const answers = [
-          ...snapshot.applied,
-          ...snapshot.rejected.map(({ transaction }) => transaction),
+          ...snapshot.applied_transactions,
+          ...snapshot.rejected_transactions.map(({ transaction }) => transaction),
         ];
         answers.forEach(recordAnswer);
         bytes.forget(queue.evict(answers));

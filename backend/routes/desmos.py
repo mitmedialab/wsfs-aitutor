@@ -32,7 +32,7 @@ class DesmosAvailable(BaseModel):
 
 
 @router.get("/desmos/available", operation_id="desmos.available")
-async def available() -> DesmosAvailable:
+async def check_desmos_availability() -> DesmosAvailable:
     """Whether Desmos is configured, so the whiteboard can show its tool or not."""
     return DesmosAvailable(available=desmos_api_key is not None)
 

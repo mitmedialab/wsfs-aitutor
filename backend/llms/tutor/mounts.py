@@ -531,7 +531,7 @@ class FolderWriter:
         """The folder's workspace, made first if nobody has yet."""
         if mount.workspace is None:
             async with self.view.backend.database.session() as session:
-                mount.workspace = await filesystems.made(session, mount.kind, **mount.scope)
+                mount.workspace = await filesystems.ensure_workspace(session, mount.kind, **mount.scope)
         return mount.workspace
 
     async def _file_count(self, mount: Mount) -> int:
@@ -543,8 +543,8 @@ class FolderWriter:
             workspace=await self._workspace(mount), path=inside, edit=revision, user=self.asker
         )
         self.view.reload(mount.at)
-        if outcome.refused:
-            raise _Refusal(f"{mount.at}/{inside} was not written: {outcome.refused[0].reason}.")
+        if outcome.refused_paths:
+            raise _Refusal(f"{mount.at}/{inside} was not written: {outcome.refused_paths[0].reason}.")
 
     async def write_file(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -642,7 +642,7 @@ class FolderWriter:
                 "workspace": texts.get("", {}),
                 "folders": {mount.at: texts.get(mount.at, {}) for mount in eager},
                 "writable": [mount.at for mount in eager if mount.writable],
-                "left_out": overflow_paths,
+                "left_out_paths": overflow_paths,
             },
             "finish": self.finish_run,
         }
@@ -680,9 +680,9 @@ class FolderWriter:
     async def finish_run(self, result: dict[str, Any]) -> dict[str, Any]:
         """A run's result, with what it wrote in `/tutor` and `/memory` kept.
 
-        The browser reports the files the run wrote (`data.written`, whole
-        path to text) and deleted (`data.deleted`) in the writable folders,
-        and what else it changed (`data.not_kept`). Each write is made as
+        The browser reports the files the run wrote (`data.written_files`, whole
+        path to text) and deleted (`data.deleted_files`) in the writable folders,
+        and what else it changed (`data.unkept_changes`). Each write is made as
         `write_file` would make it, with its limits; the result says what was
         kept and what wasn't, and keeps the paths, not the text.
 
@@ -696,9 +696,9 @@ class FolderWriter:
         data = result.get("data") if isinstance(result.get("data"), dict) else None
         if data is None:
             return result
-        writes = data.get("written") if isinstance(data.get("written"), dict) else {}
-        deletions = [one for one in data.get("deleted") or [] if isinstance(one, str)]
-        other_changes = [one for one in data.get("not_kept") or [] if isinstance(one, str)]
+        writes = data.get("written_files") if isinstance(data.get("written_files"), dict) else {}
+        deletions = [one for one in data.get("deleted_files") or [] if isinstance(one, str)]
+        other_changes = [one for one in data.get("unkept_changes") or [] if isinstance(one, str)]
         successes: list[str] = []
         refusals: list[str] = []
         for path, content in sorted(writes.items())[:MOST_FILES]:
@@ -724,8 +724,8 @@ class FolderWriter:
                 + "."
             )
         result_data = {
-            **{key: value for key, value in data.items() if key not in ("written", "deleted")},
-            "kept": successes,
+            **{key: value for key, value in data.items() if key not in ("written_files", "deleted_files")},
+            "kept_changes": successes,
         }
         text = str(result.get("text") or "")
         return {**result, "text": "\n".join([text, *notes]).strip(), "data": result_data}

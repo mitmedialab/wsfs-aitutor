@@ -60,7 +60,7 @@ from routes import filesystems, roles
 
 Catalog = Any
 """Which models there are and which levels each has: `llms/tutor/tutor.ITutor`'s
-`model`, `offered`, `thinking` and `level`. The deployed tutor (`TUTOR`)
+`model`, `offered_models`, `list_thinking_levels` and `find_default_level`. The deployed tutor (`TUTOR`)
 unless a caller -- the tutor's routes, answering with another -- names its
 own, so a question is checked against the tutor that will answer it."""
 
@@ -110,7 +110,7 @@ class TutorSettings:
     """Which model answers, unless somebody allowed to (`may_choose_model`)
     names another."""
 
-    thinking: tuple[str, ...]
+    thinking_levels: tuple[str, ...]
     """The levels a question may ask that model for, least first. Empty: the
     model has no say, and no control is drawn."""
 
@@ -139,7 +139,7 @@ class TutorSettings:
     """What the empty question box says."""
 
 
-def merged(*configs: TutorConfig | None) -> TutorConfig:
+def merge_configs(*configs: TutorConfig | None) -> TutorConfig:
     """The settings of each, the later over the earlier: a field one leaves
     unset (None, or no levels) is the one before's."""
     result = TutorConfig()
@@ -158,15 +158,15 @@ def merged(*configs: TutorConfig | None) -> TutorConfig:
 
 
 def offered_levels(
-    model: str, configured: Sequence[ThinkingLevel], catalog: Catalog = None
+    model: str, configured_levels: Sequence[ThinkingLevel], catalog: Catalog = None
 ) -> tuple[str, ...]:
     """The levels a question may ask `model` for: those configured that it
     has, or every one it has when none is configured or none of those is
     one of its -- a course set to `off` and later pointed at a model with no
     `off` still gets a choice, not none."""
-    levels = tuple((catalog or TUTOR).thinking(model))
-    chosen = tuple(level for level in levels if level in configured)
-    return chosen or levels
+    levels = tuple((catalog or TUTOR).list_thinking_levels(model))
+    chosen_levels = tuple(level for level in levels if level in configured_levels)
+    return chosen_levels or levels
 
 
 async def activity_of(session: AsyncSession, workspace: Workspace) -> UUID | None:
@@ -197,34 +197,34 @@ async def tutor_settings(
             await session.exec(select(Course.tutor_config).where(col(Course.id) == course_id))
         ).one_or_none()
     event_config = await CourseActivity.Get_Config(session, event_id) if event_id is not None else None
-    resolved = merged(DEFAULTS, course_config, None if event_config is None else event_config.tutor)
-    model = resolved.model if resolved.model in catalog.offered else catalog.model
+    resolved_config = merge_configs(DEFAULTS, course_config, None if event_config is None else event_config.tutor)
+    model = resolved_config.model if resolved_config.model in catalog.offered_models else catalog.model
     """A model the server no longer offers is the server's own, rather than
     every question refused over a setting nobody is looking at."""
-    assert resolved.changes is not None and resolved.notes is not None and resolved.runs_code is not None
-    assert resolved.chat_title is not None and resolved.chat_description is not None
-    assert resolved.chat_placeholder is not None
-    shaped = event_config if workspace.kind == "work" else None
+    assert resolved_config.changes is not None and resolved_config.notes is not None and resolved_config.runs_code is not None
+    assert resolved_config.chat_title is not None and resolved_config.chat_description is not None
+    assert resolved_config.chat_placeholder is not None
+    layout_config = event_config if workspace.kind == "work" else None
     """The layout shapes a student's own work only: the activity's, the
     course's and the tutor's files always open whole, or an activity set to
     `chat` would show the people editing `/activity` nothing but the tutor."""
     return TutorSettings(
         enabled=event_config is None or event_config.tutor_enabled,
-        changes=resolved.changes,
-        notes=resolved.notes,
-        runs_code=resolved.runs_code,
+        changes=resolved_config.changes,
+        notes=resolved_config.notes,
+        runs_code=resolved_config.runs_code,
         model=model,
-        thinking=offered_levels(model, resolved.thinking, catalog),
+        thinking_levels=offered_levels(model, resolved_config.thinking, catalog),
         course_id=course_id,
         activity_id=event_id,
         instructions=tuple(
-            resolved.instructions if resolved.instructions is not None else DEFAULT_INSTRUCTIONS
+            resolved_config.instructions if resolved_config.instructions is not None else DEFAULT_INSTRUCTIONS
         ),
-        layout=shaped.layout if shaped is not None else "full",
-        layout_file=_in_work(shaped.layout_file) if shaped is not None else None,
-        chat_title=resolved.chat_title,
-        chat_description=resolved.chat_description,
-        chat_placeholder=resolved.chat_placeholder,
+        layout=layout_config.layout if layout_config is not None else "full",
+        layout_file=_in_work(layout_config.layout_file) if layout_config is not None else None,
+        chat_title=resolved_config.chat_title,
+        chat_description=resolved_config.chat_description,
+        chat_placeholder=resolved_config.chat_placeholder,
     )
 
 
@@ -270,11 +270,11 @@ async def require_model(
     answer from something other than what they think."""
     if model is None or model == settings.model:
         return settings.model
-    offered = (catalog or TUTOR).offered
-    if model not in offered:
+    offered_models = (catalog or TUTOR).offered_models
+    if model not in offered_models:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"no such model: {model}. Offered: {', '.join(offered)}",
+            detail=f"no such model: {model}. Offered: {', '.join(offered_models)}",
         )
     if not await may_choose_model(session, user_id, settings):
         raise HTTPException(
@@ -288,7 +288,7 @@ def thinking_for(settings: TutorSettings, model: str, catalog: Catalog = None) -
     """The levels a question may ask `model` for here: the configured ones
     when it is the configured model, or every level it has when somebody
     allowed to chose another."""
-    return settings.thinking if model == settings.model else tuple((catalog or TUTOR).thinking(model))
+    return settings.thinking_levels if model == settings.model else tuple((catalog or TUTOR).list_thinking_levels(model))
 
 
 LEVELS = ("off", "low", "medium", "high")
@@ -296,19 +296,19 @@ LEVELS = ("off", "low", "medium", "high")
 
 
 def level_for(
-    settings: TutorSettings, model: str, asked: str | None, catalog: Catalog = None
+    settings: TutorSettings, model: str, asked_level: str | None, catalog: Catalog = None
 ) -> str | None:
     """The level a question is answered at: the one it asked for -- already
     checked to be offered -- or, for one that asked none, the model's own
     default; but where the course offers only some levels and that is not
     one of them, the nearest that is, the lesser on a tie, or the least for a
     default that is no level (`default`)."""
-    if asked is not None:
-        return asked
+    if asked_level is not None:
+        return asked_level
     catalog = catalog or TUTOR
     levels = thinking_for(settings, model, catalog)
-    own = catalog.level(model)
-    if not levels or tuple(levels) == tuple(catalog.thinking(model)) or own in levels:
+    own = catalog.find_default_level(model)
+    if not levels or tuple(levels) == tuple(catalog.list_thinking_levels(model)) or own in levels:
         return own
     if own not in LEVELS:
         return levels[0]
@@ -320,10 +320,10 @@ def require_offered(config: TutorConfig) -> None:
     """Refuse (422) settings that name a model the server does not offer, as
     the admin routes store them: a typo would otherwise quietly answer with
     the server's own model (`tutor_settings`)."""
-    if config.model is not None and config.model not in TUTOR.offered:
+    if config.model is not None and config.model not in TUTOR.offered_models:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"no such model: {config.model}. Offered: {', '.join(TUTOR.offered)}",
+            detail=f"no such model: {config.model}. Offered: {', '.join(TUTOR.offered_models)}",
         )
 
 

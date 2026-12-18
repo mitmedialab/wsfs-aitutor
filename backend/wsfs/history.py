@@ -34,9 +34,9 @@ from .models import CONTENT, REFUSED_CONTENT, ContentRow, Entry, RefusedText, Te
 from .watch import People
 
 
-def _occurred(transaction: UUID, offset: int | None, accepted: datetime | None):
+def _build_occurrence(transaction: UUID, offset: int | None, accepted_at: datetime | None):
     return Occurrence(
-        minted=minted_at(transaction), offset=offset, accepted=accepted
+        minted_at=minted_at(transaction), offset=offset, accepted_at=accepted_at
     )
 
 
@@ -50,7 +50,7 @@ def _standing(reason: str) -> Standing:
     return Standing.DRAFT if reason == Refusal.NOT_SHARED else Standing.REFUSED
 
 
-async def _applied(
+async def _list_applied_versions(
     session: AsyncSession,
     entry_id: UUID,
     before: datetime | None,
@@ -65,9 +65,9 @@ async def _applied(
 
     Each names who saved it: every row records its writer (`user_id`), and
     the host says how to show them -- the same way a watched file's history
-    does (`watch.Saved`). Without `people`, nobody is named.
+    does (`watch.SavedVersion`). Without `people`, nobody is named.
     """
-    found: list[tuple[type[ContentRow], ContentRow]] = []
+    found_rows: list[tuple[type[ContentRow], ContentRow]] = []
     for log in CONTENT:
         where = [col(log.entry_id) == entry_id]
         if before is not None:
@@ -77,18 +77,18 @@ async def _applied(
                 select(log).where(*where).order_by(desc(col(log.timestamp))).limit(limit)
             )
         ).all()
-        found.extend((log, row) for row in rows)
-    shown = {} if people is None else await people.shown(session, {row.user_id for _, row in found})
+        found_rows.extend((log, row) for row in rows)
+    names_by_user = {} if people is None else await people.describe_people(session, {row.user_id for _, row in found_rows})
     return [
         Version(
             transaction=row.id,
-            at=_occurred(row.id, row.utc_offset, row.timestamp),
+            at=_build_occurrence(row.id, row.utc_offset, row.timestamp),
             standing=Standing.APPLIED,
             kind=Kind.TEXT if log is TextContent else Kind.BINARY,
-            size=_sized(row),
-            saved_by=shown.get(row.user_id),
+            size=_measure(row),
+            saved_by=names_by_user.get(row.user_id),
         )
-        for log, row in found
+        for log, row in found_rows
     ]
 
 
@@ -120,10 +120,10 @@ async def _mine(
         versions.extend(
             Version(
                 transaction=row.transaction,
-                at=_occurred(row.transaction, None, row.timestamp),
+                at=_build_occurrence(row.transaction, None, row.timestamp),
                 standing=_standing(row.reason),
                 kind=Kind.TEXT if table is RefusedText else Kind.BINARY,
-                size=_sized(row),
+                size=_measure(row),
                 why=None if row.reason == Refusal.NOT_SHARED else row.reason,
             )
             for row in rows
@@ -131,7 +131,7 @@ async def _mine(
     return versions
 
 
-def _sized(row: Any) -> int:
+def _measure(row: Any) -> int:
     """How big the file was, which every content row records directly.
 
     Not measured from what the row stores: a text row holds a DELTA against
@@ -170,7 +170,7 @@ async def of_entry(
 
     fetch_count = limit + 1
     versions = [
-        *await _applied(session, entry_id, before, fetch_count, people),
+        *await _list_applied_versions(session, entry_id, before, fetch_count, people),
         *await _mine(session, workspace_id, entry_id, user_id, before, fetch_count),
     ]
     versions.sort(key=_ordering, reverse=True)
@@ -184,4 +184,4 @@ def _ordering(version: Version) -> datetime:
     wrong one to sort by: two clients' clocks disagree, and a history that
     interleaved them would put a version before the one it was a change to.
     """
-    return version.at.accepted or datetime.min
+    return version.at.accepted_at or datetime.min

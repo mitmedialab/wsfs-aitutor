@@ -35,7 +35,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from typing import cast
 
-from utils.time import now, shown_in
+from utils.time import now, show_in_zone
 
 STAFF: frozenset[CourseRole] = frozenset({"assistant", "instructor"})
 """The course roles that administer their course."""
@@ -191,5 +191,5 @@ async def require_may_open(session: AsyncSession, user_id: ID, activity_id: ID) 
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"This activity opens at {shown_in(event.released_at, event.time_zone)}.",
+            detail=f"This activity opens at {show_in_zone(event.released_at, event.time_zone)}.",
         )

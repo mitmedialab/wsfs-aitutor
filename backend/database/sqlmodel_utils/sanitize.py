@@ -5,7 +5,7 @@ from inflection import underscore
 
 NON_ALPHANUMERIC_OR_UNDERSCORE = re.compile(r"[^a-zA-Z0-9_]")
 OPENING_LETTER_OR_UNDERSCORE = re.compile(r"^[a-zA-Z_]")
-COMBINED = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+IDENTIFIER_PATTERN = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 
 
 def sanitize(tablename: str, preserve_empty=False, automatically_truncate=True) -> str:
@@ -27,7 +27,7 @@ def sanitize(tablename: str, preserve_empty=False, automatically_truncate=True) 
         safe_name = "_" + safe_name
     if automatically_truncate and len(safe_name) > 63:
         safe_name = safe_name[:63]
-    if re.match(COMBINED, safe_name):
+    if re.match(IDENTIFIER_PATTERN, safe_name):
         return safe_name
     else:
         raise ValueError(

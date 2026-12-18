@@ -26,7 +26,7 @@
   named none at all, gets no control rather than a dead one.
 -->
 <script lang="ts">
-  import { THINKING_LABELS } from "../wsfs/contract";
+  import { THINKING_LEVEL_LABELS } from "../wsfs/contract";
   import type { ThinkingLevels } from "./thinking.svelte";
 
   let {
@@ -37,7 +37,7 @@
   } = $props();
 
   const description = $derived(
-    thinking.level === undefined ? undefined : THINKING_LABELS[thinking.level],
+    thinking.level === undefined ? undefined : THINKING_LEVEL_LABELS[thinking.level],
   );
   const title = $derived(
     description === undefined

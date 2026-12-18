@@ -16,7 +16,7 @@ export type Turn = {
     answer?: (string | null);
     failure?: (string | null);
     model?: (string | null);
-    thinking?: (string | null);
+    thinking_level?: (string | null);
     parts?: null;
     choices?: Record<string, 'applied' | 'dismissed'>;
 };

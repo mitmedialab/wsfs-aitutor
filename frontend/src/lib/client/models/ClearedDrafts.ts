@@ -3,10 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Where an entry went, and what it is called now.
+ * Drafts whose work has since reached everybody else.
  */
-export type Moved = {
-    name: string;
-    parent?: (string | null);
+export type ClearedDrafts = {
+    transactions: Array<string>;
 };
 

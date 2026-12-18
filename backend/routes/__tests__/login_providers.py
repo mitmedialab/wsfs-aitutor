@@ -8,14 +8,14 @@ matter of four environment variables, not of code.
 from conftest import TestClient
 from routes.__tests__.fixture import get_url_to_route_method
 import routes.auth as auth
-from routes.auth import router, login_providers
+from routes.auth import router, list_login_providers
 import utils.environment_variable
 from utils.jwt import JWT_Config, DEVELOPMENT_SIGNING_KEY
 
 from fastapi import status
 from pytest import MonkeyPatch, raises
 
-providers_endpoint = get_url_to_route_method(router, login_providers)
+providers_endpoint = get_url_to_route_method(router, list_login_providers)
 
 
 async def test_nothing_is_offered_without_credentials(

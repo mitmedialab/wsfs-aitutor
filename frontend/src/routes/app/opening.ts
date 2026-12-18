@@ -95,7 +95,7 @@ export const readPaneSettings = (
     OpenResponse,
     | "tutor"
     | "model"
-    | "thinking"
+    | "thinking_levels"
     | "tutor_changes"
     | "chat_title"
     | "chat_description"
@@ -117,7 +117,7 @@ export const readPaneSettings = (
   readonly: response.readonly ?? false,
   tutor: response.tutor,
   tutorModel: response.model ?? undefined,
-  tutorThinking: response.thinking ?? undefined,
+  tutorThinking: response.thinking_levels ?? undefined,
   tutorChanges: response.tutor_changes ?? undefined,
   chat: { title: response.chat_title, description: response.chat_description, placeholder: response.chat_placeholder },
   layout: { kind: response.layout ?? "full", file: response.layout_file },
@@ -157,7 +157,7 @@ declare namespace readPaneSettings {
         response: {
           tutor: true;
           model: "a-model";
-          thinking: ["low", "high"];
+          thinking_levels: ["low", "high"];
           tutor_changes: "offer";
           chat_title: "Ask Ada";
           chat_description: "She reads main.py.";
@@ -186,7 +186,7 @@ declare namespace readPaneSettings {
         response: {
           tutor: true;
           model: "a-model";
-          thinking: ["low"];
+          thinking_levels: ["low"];
           tutor_changes: "never";
           chat_title: "Ask the tutor";
           chat_description: "It can read your files in this activity.";
@@ -220,7 +220,7 @@ declare namespace readPaneSettings {
         response: {
           tutor: false;
           model: "a-model";
-          thinking: [];
+          thinking_levels: [];
           tutor_changes: "offer_or_apply";
           chat_title: "Ask the tutor";
           chat_description: "It can read your files in this activity.";

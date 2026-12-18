@@ -3,7 +3,7 @@
  * chose to send can be inspected. Imported by `writes.ts` as a type only.
  */
 import { inMemory, type Store } from "./bytes";
-import { UNSOUND, type Id, type Response, type Submitted, type Write } from "./contract";
+import { UNSOUND, type Id, type Response, type SubmittedRequest, type Write } from "./contract";
 import { queue as makeQueue } from "./outbox";
 import { pump, type Wiring } from "./writes";
 
@@ -23,9 +23,9 @@ const settle = (ms = 40) => new Promise((wake) => setTimeout(wake, ms));
 
 const APPLIED: Response = { rejected: false, draft: false };
 
-const rigPump = (more: Partial<Wiring> & { answer?: (request: Submitted) => Promise<Response> } = {}) => {
+const rigPump = (more: Partial<Wiring> & { answer?: (request: SubmittedRequest) => Promise<Response> } = {}) => {
   const queue = makeQueue();
-  const wire: Submitted[] = [];
+  const wire: SubmittedRequest[] = [];
   const counts = { announcements: 0, unsound: 0 };
   const rememberedVersions: string[] = [];
   const lostTransactions: string[] = [];

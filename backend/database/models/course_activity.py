@@ -110,7 +110,7 @@ class WorkspaceConfig(BaseModel):
 ONE_NAME_PER_COURSE = "course_activities_course_id_name_key"
 """The unique constraint on an activity's course and name. A write that
 breaks it lost a race to another that took the name first, and is answered
-as the check before it would have been (`database.sqlmodel_utils.locks.violated`)."""
+as the check before it would have been (`database.sqlmodel_utils.locks.find_violated_constraint`)."""
 
 
 class CourseActivity(

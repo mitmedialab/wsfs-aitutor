@@ -39,7 +39,7 @@ api_key = os.getenv("OPENAI_API_KEY")
 @functools.cache
 def client() -> AsyncOpenAI:
     """Built on first use, not on import: a deployment without this provider's key
-still starts, and simply does not offer its models (`configured` below)."""
+still starts, and simply does not offer its models (`is_configured` below)."""
     return AsyncOpenAI(api_key=api_key)
 
 
@@ -327,7 +327,7 @@ class OpenAIProvider(Provider):
     KEY = "OPENAI_API_KEY"
 
     @property
-    def configured(self) -> bool:
+    def is_configured(self) -> bool:
         """Whether `OPENAI_API_KEY` is set."""
         return bool(api_key)
 

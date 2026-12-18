@@ -370,7 +370,7 @@
 
 <!-- A new, empty file becomes an object at the first change. -->
 {#snippet anEmptyFileBeginsAtTheFirstChange(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
-  {@const fixture = h.createWatchedFiles([h.stateOf({ current: null, looked_at: null, in_effect: null, in_effect_since: null })])}
+  {@const fixture = h.createWatchedFiles([h.stateOf({ current: null, checked_version: null, in_effect: null, in_effect_since: null })])}
   {@const text = h.textOf("")}
   <div bind:this={pocket.root}>
     <SettingsView entry="entry-1" path="settings.json" {text} watchedFiles={fixture.watchedFiles} />
@@ -572,8 +572,8 @@
     const slugProblem = { where: "/slug", what: "A link name is lowercase letters, digits and dashes.", blocks: true };
     const refusedState = h.stateOf({
       current: h.LATER,
-      checked: h.LATER_SINCE,
-      looked_at: h.createSaved(h.LATER, h.BOB, h.LATER_SINCE),
+      checked_at: h.LATER_SINCE,
+      checked_version: h.createSaved(h.LATER, h.BOB, h.LATER_SINCE),
       problems: [slugProblem],
     });
     fixture.tell(refusedState);
@@ -592,7 +592,7 @@
 
     // Checked, and in effect: saved by whoever saved it.
     const inEffect = h.createSaved(h.LAST, h.BOB, h.LAST_SINCE);
-    fixture.tell(h.stateOf({ current: h.LAST, checked: h.LAST_SINCE, looked_at: inEffect, in_effect: inEffect, in_effect_since: h.LAST_SINCE }));
+    fixture.tell(h.stateOf({ current: h.LAST, checked_at: h.LAST_SINCE, checked_version: inEffect, in_effect: inEffect, in_effect_since: h.LAST_SINCE }));
     await waitFor(() => expect(h.standingIn(pocket.root)).toBe(`In effect since ${h.when(h.LAST_SINCE)}, saved by ${h.BOB}.`));
     expect(h.messagesAt(pocket.root, "slug")).toEqual([]);
     expect(h.aboutIn(pocket.root)).toBe("");
@@ -619,8 +619,8 @@
     await waitFor(() => expect(h.inputAt(pocket.root, "slug")).not.toBe(null));
     expect(h.fieldAt(pocket.root, "summary")).toBe(null);
     fixture.answer([h.stateOf({ schema_hash: "schema-2", schema: h.SCHEMA_WITH_A_SUMMARY })]);
-    fixture.tell(h.stateOf({ checked: h.LATER_SINCE, schema_hash: "schema-2", schema: undefined }));
-    fixture.tell(h.stateOf({ checked: h.LAST_SINCE, schema_hash: "schema-2", schema: undefined }));
+    fixture.tell(h.stateOf({ checked_at: h.LATER_SINCE, schema_hash: "schema-2", schema: undefined }));
+    fixture.tell(h.stateOf({ checked_at: h.LAST_SINCE, schema_hash: "schema-2", schema: undefined }));
     await waitFor(() => expect(h.fieldAt(pocket.root, "summary")).not.toBe(null));
     expect(fixture.countAsks()).toBe(2);
   })}

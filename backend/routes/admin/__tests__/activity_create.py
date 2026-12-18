@@ -9,7 +9,7 @@ from database.models.course import Course
 from database.models.course_activity import ONE_NAME_PER_COURSE, CourseActivity, ActivitySlug
 from database.models.file_system import GivenStarterFile
 from database.models.workspace import Workspace
-from database.sqlmodel_utils.locks import violated
+from database.sqlmodel_utils.locks import find_violated_constraint
 from database.sqlmodel_utils.management import create_tables_for_models
 from routes.admin import activity as admin_activity
 from routes.admin.activity import CreateActivity
@@ -147,21 +147,21 @@ async def test_the_database_holds_a_course_to_one_activity_of_a_name(
     course_id, other_id = test_course.id, other.id
     await CourseActivity(name=name, course_id=course_id).create(test_session)
 
-    async def refused(course: uuid.UUID, named: str) -> str | None:
+    async def find_broken_rule(course: uuid.UUID, name: str) -> str | None:
         """The rule a second row breaks; None for none."""
         try:
-            test_session.add(CourseActivity(name=named, course_id=course))
+            test_session.add(CourseActivity(name=name, course_id=course))
             await test_session.commit()
             return None
         except IntegrityError as error:
             await test_session.rollback()
-            return violated(error)
+            return find_violated_constraint(error)
 
     assert {
-        "the same name in the course": await refused(course_id, name),
-        "the same name in another course": await refused(other_id, name),
-        "the name in other letters' case": await refused(course_id, name.upper()),
-        "the name with a space after it": await refused(course_id, f"{name} "),
+        "the same name in the course": await find_broken_rule(course_id, name),
+        "the same name in another course": await find_broken_rule(other_id, name),
+        "the name in other letters' case": await find_broken_rule(course_id, name.upper()),
+        "the name with a space after it": await find_broken_rule(course_id, f"{name} "),
     } == {
         "the same name in the course": ONE_NAME_PER_COURSE,
         "the same name in another course": None,
@@ -189,23 +189,23 @@ async def test_a_create_that_loses_its_name_a_moment_before_answers_as_its_look_
         **(await create(test_client, test_admin_header, test_course, name)).json()
     )
     looks = []
-    found = admin_activity.namesake
+    real_namesake = admin_activity.namesake
 
     async def a_moment_too_soon(*args):
         looks.append(args[2])
-        return None if len(looks) == 1 else await found(*args)
+        return None if len(looks) == 1 else await real_namesake(*args)
 
     monkeypatch.setattr(admin_activity, "namesake", a_moment_too_soon)
 
-    raced = await create(
+    raced_response = await create(
         test_client, test_admin_header, test_course, name, error_on_duplicate=error_on_duplicate
     )
     assert looks == [name, name], "looked, missed, lost the insert, looked again"
     if error_on_duplicate:
-        assert (raced.status_code, raced.json()["detail"]) == (409, "Activity already exists")
+        assert (raced_response.status_code, raced_response.json()["detail"]) == (409, "Activity already exists")
     else:
-        assert raced.status_code == 200, raced.text
-        assert CreateActivity.Response(**raced.json()) == first
+        assert raced_response.status_code == 200, raced_response.text
+        assert CreateActivity.Response(**raced_response.json()) == first
     named = (
         await test_session.exec(
             select(CourseActivity.id)

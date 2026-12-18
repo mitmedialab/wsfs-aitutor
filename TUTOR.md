@@ -66,7 +66,7 @@ would not have a student read.
 any role, and platform admins (`answers` in `routes/tutor_settings.py`).
 Somebody a guest link let in from outside the course, a guest or a visitor
 signed in as themselves, has no tutor. The workspace's load says so up front
-(`tutor: false`, from `tutor_shown` in `routes/workspace/endpoints.py`), and
+(`tutor: false`, from `describe_tutor` in `routes/workspace/endpoints.py`), and
 their page draws no tutor panel: no chat, no "Edits on" switch, no thinking
 control. Their layout is the one without the tutor (`layout_for`): `chat`
 is `full`, and `file_and_chat` is `file`, the one file alone, with the files
@@ -115,7 +115,7 @@ chat alone, it is offered nothing that changes the work. A layout is about
 a student's work only: asked in `/activity` or `/course`, the tutor is never
 limited by one, and those files always open whole. The workspace's load
 answers with what was resolved for whoever opened it (`tutor`, `model`,
-`thinking`, `tutor_changes`, `tutor_notes`, `chat_title`,
+`thinking_levels`, `tutor_changes`, `tutor_notes`, `chat_title`,
 `chat_description`, `chat_placeholder`, `layout`, `layout_file`), and the
 browser draws from that.
 
@@ -133,7 +133,7 @@ tabs behind (`background_tab_paths`). The question the model gets carries:
   way the tutor's folders are listed (at most 60; `list_files` lists the
   rest);
 - every file on their screen, side by side included, the focused one first
-  and marked "(in front)", each with a line:
+  and marked "(focused)", each with a line:
   - its length in lines, or its type when it is not text ("a picture
     (image/png): read_file shows it to you");
   - for a starter file with a markdown file shown above it, that file's

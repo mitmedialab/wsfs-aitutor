@@ -32,7 +32,7 @@ const entryAt = (
   parent_version: id,
   deleted_version: id,
   content_version: null,
-  modified: null as never,
+  modified_at: null as never,
 });
 
 const workspaceWith = (view: ReadonlyMap<string, Metadata>) => {

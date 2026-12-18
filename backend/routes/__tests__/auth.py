@@ -14,7 +14,7 @@ from database.sqlmodel_utils.management import create_tables_for_models
 from database.models.user import User
 from routes.auth import (
     get_access_token,
-    logout,
+    log_out,
     get_refresh_token,
     create_access_token,
     router,
@@ -30,7 +30,7 @@ from datetime import timedelta
 import logging
 
 access_token_endpoint = get_url_to_route_method(router, get_access_token)
-logout_endpoint = get_url_to_route_method(auth_router, logout)
+logout_endpoint = get_url_to_route_method(auth_router, log_out)
 user_info_endpoint = get_url_to_route_method(user_router, get_info)
 
 
@@ -78,7 +78,7 @@ async def test_logging_out_stops_every_device_renewing(
 ):
     """The case a client cannot tell you it is in.
 
-    `logout` bumps the user's refresh token version, and the version is not
+    `log_out` bumps the user's refresh token version, and the version is not
     per-device -- so a tab that was not the one that logged out keeps an
     access token that still looks fine to it, and finds every renewal refused
     from then on. A client that treats that as a temporary failure retries
@@ -118,7 +118,7 @@ async def test_a_refresh_cookie_that_has_aged_out_is_refused(
 ):
     await create_tables_for_models(test_session, User)
 
-    expired = create_token(
+    expired_token = create_token(
         {
             user_id_in_token_key: str(test_student.id),
             "version": test_student.refresh_token_version,
@@ -128,7 +128,7 @@ async def test_a_refresh_cookie_that_has_aged_out_is_refused(
 
     with caplog.at_level(logging.WARNING, logger="routes.auth"):
         response = await test_client.get(
-            access_token_endpoint, headers=carrying(expired)
+            access_token_endpoint, headers=carrying(expired_token)
         )
 
     assert response.status_code == status.HTTP_401_UNAUTHORIZED
@@ -160,14 +160,14 @@ async def test_each_kind_of_bad_access_token_says_which_it_was(
     """
     await create_tables_for_models(test_session, User)
 
-    expired = create_token(
+    expired_token = create_token(
         {user_id_in_token_key: str(test_student.id)}, timedelta(minutes=-1)
     )
 
     cases = [
         ({}, "no bearer token"),
         ({"Authorization": "Bearer undefined"}, "access token rejected"),
-        (bearing(expired), "access token expired"),
+        (bearing(expired_token), "access token expired"),
         (
             bearing(create_token({}, timedelta(minutes=5))),
             "token carries no subject",

@@ -22,7 +22,7 @@ KEEP = "public, max-age=31536000, immutable"
 ASK_AGAIN = "no-cache"
 
 
-def hashed(path: str) -> bool:
+def is_hashed(path: str) -> bool:
     """Whether the file at `path` (relative to the build) is named after
     its content."""
     return PurePath(path).parts[:2] == ("_app", "immutable")
@@ -38,5 +38,5 @@ class Frontend(StaticFiles):
     async def get_response(self, path: str, scope: Scope) -> Response:
         response = await super().get_response(path, scope)
         found = response.status_code in (200, 304)
-        response.headers["Cache-Control"] = KEEP if found and hashed(path) else ASK_AGAIN
+        response.headers["Cache-Control"] = KEEP if found and is_hashed(path) else ASK_AGAIN
         return response

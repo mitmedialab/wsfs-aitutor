@@ -20,10 +20,10 @@ async def _admins(session: TestSession, email: str) -> list[bool]:
 async def test_the_first_admin_is_made_and_running_it_again_changes_nothing(test_session: TestSession):
     await create_tables_for_models(test_session, User)
 
-    made = await set_platform_admin("  First.Admin@Example.edu ")
-    assert (made.email, made.platform_admin) == ("first.admin@example.edu", True)
+    first_admin = await set_platform_admin("  First.Admin@Example.edu ")
+    assert (first_admin.email, first_admin.platform_admin) == ("first.admin@example.edu", True)
     again = await set_platform_admin("first.admin@example.edu")
-    assert again.id == made.id
+    assert again.id == first_admin.id
     assert await _admins(test_session, "first.admin@example.edu") == [True]
 
 

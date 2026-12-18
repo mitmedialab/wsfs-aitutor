@@ -48,12 +48,12 @@ async def test_get_info(
 
         assert response.status_code == status.HTTP_200_OK
 
-        expected = UserInfo.Response(
+        expected_info = UserInfo.Response(
             email=user.email,
             platform_admin=platform_admin,
             encoded_id=encode_uuid(user.id),
         )
 
-        assert response.json() == expected.model_dump()
+        assert response.json() == expected_info.model_dump()
 
         await user.delete(test_session)

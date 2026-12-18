@@ -4,7 +4,7 @@ The rooms are pycrdt documents this backend keeps itself, one row each in
 `wsfs_local_rooms`, and a browser reaches them through this backend's own
 routes (`routes/collaboration.py`) instead of through a service. Meant for
 development and for trying the app out; a deployment uses a real service, and
-the backend refuses to start one with `none` (see `chosen`).
+the backend refuses to start one with `none` (see `read_collaboration_kind`).
 
 IN THE DATABASE, NOT IN THE PROCESS. The keeper's own table of rooms
 (`wsfs.models.Room`) remembers that a room was created and where its text
@@ -75,7 +75,7 @@ class Local:
         self._writes: dict[str, int] = {}
         """Writes per room since this process started: one int for each room
         written, which is what `none` (development) can afford."""
-        self._watching: set[tuple[frozenset[str], asyncio.Future[None]]] = set()
+        self._registrations: set[tuple[frozenset[str], asyncio.Future[None]]] = set()
 
     def version(self, room: str) -> str:
         """An opaque token that changes with every write to the room, and with
@@ -84,9 +84,9 @@ class Local:
         See `test_a_restart_never_looks_like_no_change`."""
         return f"{self._epoch}.{self._writes.get(room, 0)}"
 
-    def _written(self, room: str) -> None:
+    def _count_write(self, room: str) -> None:
         self._writes[room] = self._writes.get(room, 0) + 1
-        for rooms, waiter in list(self._watching):
+        for rooms, waiter in list(self._registrations):
             if room in rooms and not waiter.done():
                 waiter.set_result(None)
 
@@ -98,21 +98,21 @@ class Local:
         Holds no session while it waits; the writes it waits for open their
         own."""
 
-        def changed() -> dict[str, str]:
+        def find_changed() -> dict[str, str]:
             now = {room: self.version(room) for room in versions}
             return {room: version for room, version in now.items() if version != versions[room]}
 
-        already = changed()
+        already = find_changed()
         if already or wait <= 0:
             return already
         waiter: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        watching = (frozenset(versions), waiter)
-        self._watching.add(watching)
+        registration = (frozenset(versions), waiter)
+        self._registrations.add(registration)
         try:
             await asyncio.wait({waiter}, timeout=wait)
         finally:
-            self._watching.discard(watching)
-        return changed()
+            self._registrations.discard(registration)
+        return find_changed()
 
     async def create(self, room: str) -> None:
         """Insert the room's row, empty, unless it already has one."""
@@ -157,7 +157,7 @@ class Local:
             session.add(row)
             await session.commit()
         # Once committed, so a watch it wakes reads what it was woken for.
-        self._written(room)
+        self._count_write(room)
 
     async def since(self, room: str, state: bytes) -> tuple[bytes, bytes]:
         """What the room holds that a client at `state` (a Yjs state vector)

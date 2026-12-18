@@ -46,7 +46,7 @@ try {
         workspace: given,
         folders: { "/course": course, "/activity": {}, "/tutor": tutor, "/memory": memory },
         writable: ["/tutor", "/memory"],
-        left_out: [],
+        left_out_paths: [],
       });
       return { ...answer, ms: Math.round(performance.now() - started) };
     };
@@ -98,14 +98,14 @@ try {
   const data = ran.writes.data ?? {};
   check(
     ran.writes.printed === "done" &&
-      JSON.stringify(data.written) ===
+      JSON.stringify(data.written_files) ===
         JSON.stringify({ "/memory/progress.md": "Can do: averages (I saw)\n", "/tutor/table.csv": "n,mean\n2,1.5\n" }) &&
-      JSON.stringify(data.deleted) === JSON.stringify(["/tutor/old.txt"]),
+      JSON.stringify(data.deleted_files) === JSON.stringify(["/tutor/old.txt"]),
     "what it writes and deletes in /tutor and /memory comes back to be kept, an empty folder included",
     JSON.stringify(ran.writes),
   );
   check(
-    JSON.stringify(data.not_kept) === JSON.stringify(["/course/README.md", "grades.py"]) &&
+    JSON.stringify(data.unkept_changes) === JSON.stringify(["/course/README.md", "grades.py"]) &&
       /It wrote: \/memory\/progress\.md, \/tutor\/table\.csv/.test(ran.writes.text),
     "what it changes elsewhere is reported, to be left alone",
     JSON.stringify(data),

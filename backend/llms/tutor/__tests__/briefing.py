@@ -29,7 +29,7 @@ from llms.tutor.__tests__.folders import _Here
 from llms.tutor.contract import EditorView, ScreenFile, UserQuery
 from routes import filesystems
 from routes.__tests__.filesystems import someone, work_of
-from routes.tutor_settings import TutorSettings, level_for, merged, offered_levels, tutor_settings
+from routes.tutor_settings import TutorSettings, level_for, merge_configs, offered_levels, tutor_settings
 from wsfs import main as wsfs
 from wsfs.backend import get_backend
 
@@ -39,12 +39,12 @@ class _Catalog:
     only two."""
 
     model = "plain"
-    offered = ("plain", "deep")
+    offered_models = ("plain", "deep")
 
-    def thinking(self, model: str | None = None) -> tuple[str, ...]:
+    def list_thinking_levels(self, model: str | None = None) -> tuple[str, ...]:
         return {"plain": ("off", "low", "medium", "high"), "deep": ("low", "high")}.get(model or self.model, ())
 
-    def level(self, model: str | None = None) -> str | None:
+    def find_default_level(self, model: str | None = None) -> str | None:
         return {"plain": "medium", "deep": "high"}.get(model or self.model)
 
 
@@ -111,13 +111,13 @@ def _call(tutor_briefing: briefing.Briefing, name: str, tool_input: dict[str, An
 
 
 def test_a_later_setting_holds_over_an_earlier_and_unset_falls_through():
-    resolved = merged(
+    resolved_config = merge_configs(
         TutorConfig(changes="offer_or_apply", notes=True, runs_code=True),
         TutorConfig(changes="offer", thinking=["low"]),
         TutorConfig(notes=False),
         None,
     )
-    assert (resolved.changes, resolved.notes, resolved.runs_code, resolved.thinking) == ("offer", False, True, ["low"])
+    assert (resolved_config.changes, resolved_config.notes, resolved_config.runs_code, resolved_config.thinking) == ("offer", False, True, ["low"])
 
 
 def test_levels_offered_are_those_configured_that_the_model_has():
@@ -141,7 +141,7 @@ async def test_unset_everywhere_is_the_default(test_session: TestSession):
     here = await _Here.create(test_session)
     settings = await _settings(test_session, here.work)
     assert (settings.enabled, settings.changes, settings.notes, settings.runs_code) == (True, "offer_or_apply", True, True)
-    assert (settings.model, settings.thinking) == ("plain", ("off", "low", "medium", "high"))
+    assert (settings.model, settings.thinking_levels) == ("plain", ("off", "low", "medium", "high"))
     assert (settings.course_id, settings.activity_id) == (here.course.id, here.event.id)
 
 
@@ -155,7 +155,7 @@ async def test_the_activitys_settings_hold_over_the_courses(test_session: TestSe
     )
     settings = await _settings(test_session, here.work)
     assert (settings.changes, settings.notes, settings.runs_code) == ("offer", True, False)
-    assert (settings.model, settings.thinking) == ("deep", ("high",))
+    assert (settings.model, settings.thinking_levels) == ("deep", ("high",))
 
     # The course's files belong to no activity: the course's settings alone.
     course_files = await test_session.get(Workspace, here.course_files)
@@ -237,8 +237,8 @@ async def test_the_layout_says_which_files_the_tutor_may_change(test_session: Te
     assert any("it is the only file you may change" in text and "main.py" in text for text in _systems(tutor_briefing))
     edit = {"path": "main.py", "find": "a", "replace": "b", "why": "c"}
     assert await tutor_briefing.preparers["propose_edit"](edit) == {"input": edit}
-    refused = await tutor_briefing.preparers["propose_edit"]({**edit, "path": "other.py"})
-    assert refused["result"]["ok"] is False and "main.py" in refused["result"]["text"]
+    refusal = await tutor_briefing.preparers["propose_edit"]({**edit, "path": "other.py"})
+    assert refusal["result"]["ok"] is False and "main.py" in refusal["result"]["text"]
 
     event = await test_session.get(CourseActivity, here.event.id)
     assert event is not None
@@ -259,13 +259,13 @@ async def test_the_layout_shapes_only_a_students_work(test_session: TestSession)
     event.workspace_config = WorkspaceConfig(layout="chat")
     await test_session.commit()
     activity_files = await test_session.get(
-        Workspace, await filesystems.made(test_session, "activity", activity_id=here.event.id)
+        Workspace, await filesystems.ensure_workspace(test_session, "activity", activity_id=here.event.id)
     )
     assert activity_files is not None
 
     assert (await _settings(test_session, here.work)).layout == "chat"
-    shown = await _settings(test_session, activity_files)
-    assert shown.layout == "full" and shown.layout_file is None
+    shown_settings = await _settings(test_session, activity_files)
+    assert shown_settings.layout == "full" and shown_settings.layout_file is None
     tutor_briefing = await _brief(test_session, here, asker=here.staff, workspace=activity_files)
     assert {"propose_edit", "create_file"} <= set(_names(tutor_briefing))
 
@@ -282,8 +282,8 @@ async def test_what_is_on_screen_brings_its_kit_first_and_the_settings_still_hol
     question = on_board.conversation[-1]
     assert "- sketch.tldr, a whiteboard, 1 item: 1 math." in question.text
     assert '"latex":"x^2 = 49"' in question.text and question.images == ()
-    read = _call(on_board, "read_board", {"picture": True})
-    assert "x^2 = 49" in read["text"] and read["images"] == ["b" * 64]
+    read_result = _call(on_board, "read_board", {"picture": True})
+    assert "x^2 = 49" in read_result["text"] and read_result["images"] == ["b" * 64]
 
     await _set(test_session, here, course=TutorConfig(changes="never"))
     empty_board = await _brief(test_session, here, files_on_screen=[_board("sketch.tldr", {"items": []})])
@@ -323,7 +323,7 @@ async def test_a_board_beside_a_deck_brings_both_kits_and_both_are_listed(test_s
     assert _systems(both)[1:3] == [board.kit(True).system, document.kit(True).system]
     assert {"show_graph", "read_board", "read_document"} <= set(both.server)
     question = both.conversation[-1].text
-    assert "- sketch.board (in front), a whiteboard, 1 item: 1 math." in question
+    assert "- sketch.board (focused), a whiteboard, 1 item: 1 math." in question
     assert "- cells.cards, a structured document (cards), 13 characters of JSON -- Deck: Cells." in question
     # One of each kind: no tool needs file_path, so the lines name none.
     assert "file_path" not in question
@@ -335,8 +335,8 @@ async def test_a_board_beside_a_deck_brings_both_kits_and_both_are_listed(test_s
     two = await _brief(test_session, here, files_on_screen=[_board("a.board", summary), _board("b.board", summary)])
     assert 'read_board with file_path "a.board"' in two.conversation[-1].text
     assert 'read_board with file_path "b.board"' in two.conversation[-1].text
-    refused = _call(two, "read_board", {})
-    assert refused["ok"] is False and "a.board, b.board" in refused["text"]
+    refusal = _call(two, "read_board", {})
+    assert refusal["ok"] is False and "a.board, b.board" in refusal["text"]
     for tool in two.tools:
         if tool.name in ("read_board", "view_board", *board.CHANGE_TOOLS):
             assert "file_path" in tool.input_schema["properties"], tool.name
@@ -365,7 +365,7 @@ async def test_the_courses_then_the_activitys_instructions_are_said_last(test_se
     assert not any(text.startswith("THIS ACTIVITY'S INSTRUCTIONS") for text in systems)
 
     # The activity's own TUTOR.md, once there is one, after the course's.
-    activity_files = await filesystems.made(test_session, "activity", activity_id=here.event.id)
+    activity_files = await filesystems.ensure_workspace(test_session, "activity", activity_id=here.event.id)
     await wsfs.place(
         workspace=activity_files, files={"TUTOR.md": "Ask about loops first.\n"}, user=here.staff.id, warm=False
     )
@@ -386,7 +386,7 @@ async def test_the_instructions_are_the_files_the_settings_list_in_order(test_se
         user=here.staff.id,
         warm=False,
     )
-    activity_files = await filesystems.made(test_session, "activity", activity_id=here.event.id)
+    activity_files = await filesystems.ensure_workspace(test_session, "activity", activity_id=here.event.id)
     await wsfs.place(workspace=activity_files, files={"DETAILS.md": "Week details.\n"}, user=here.staff.id, warm=False)
 
     paths = ["/course/STYLE.md", "/activity/DETAILS.md", "/course/MISSING.md", "/course/TUTOR.md"]
@@ -418,7 +418,7 @@ async def test_someone_who_may_not_open_the_courses_files_is_not_taught_by_them(
     await wsfs.place(
         workspace=here.course_files, files={"TUTOR.md": "Made-up course rule.\n"}, user=here.staff.id, warm=False
     )
-    activity_files = await filesystems.made(test_session, "activity", activity_id=here.event.id)
+    activity_files = await filesystems.ensure_workspace(test_session, "activity", activity_id=here.event.id)
     await wsfs.place(
         workspace=activity_files, files={"TUTOR.md": "Made-up activity rule.\n"}, user=here.staff.id, warm=False
     )

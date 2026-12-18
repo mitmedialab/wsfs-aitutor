@@ -1,5 +1,5 @@
 """What a room owes its file (`plan`), and how a change is carried into a
-room that has moved on since (`carried`).
+room that has moved on since (`build_carry_update`).
 
 Pure: the room is a pycrdt document built here, the file is two strings.
 `keeper.py` checks the same rules through the keeper and each service.
@@ -13,30 +13,30 @@ from wsfs.rooms import (
     CONTENT,
     Carry,
     Change,
-    Held,
+    StoredFile,
     Rebase,
-    Replace,
+    Replacement,
     Seed,
-    Settled,
+    NothingToDo,
     Standing,
-    carried,
+    build_carry_update,
     plan,
-    seeded,
+    build_seed_update,
     standing_of,
 )
 
 
 def _room(text: str) -> bytes:
     """A room saying `text`, as an update."""
-    return seeded(text)
+    return build_seed_update(text)
 
 
 def _after(live: bytes, change: Change) -> str:
-    """What the room says once `carried` has been applied to it."""
+    """What the room says once `build_carry_update` has been applied to it."""
     doc: Doc = Doc()
     doc[CONTENT] = Text()
     doc.apply_update(live)
-    doc.apply_update(carried(live, change))
+    doc.apply_update(build_carry_update(live, change))
     return str(doc[CONTENT])
 
 
@@ -44,9 +44,9 @@ def _after(live: bytes, change: Change) -> str:
 
 
 def test_a_room_with_no_base_is_seeded_and_one_with_a_base_never_is():
-    file = Held(text="print(1)\n", version="v2")
+    file = StoredFile(text="print(1)\n", version="v2")
     assert plan(Standing(text="", base=None), file) == Seed(text="print(1)\n", version="v2")
-    assert plan(Standing(text="print(1)\n", base="v2"), file) == Settled()
+    assert plan(Standing(text="print(1)\n", base="v2"), file) == NothingToDo()
     assert plan(Standing(text="print(1)\n", base="v1"), file) == Rebase(version="v2")
     assert plan(Standing(text="", base="v1"), file) == Carry(since="v1", version="v2")
 
@@ -55,18 +55,18 @@ def test_the_room_of_an_empty_file_is_not_seeded_again():
     """A file may be empty, so an empty room may be a filled one. Judged by
     its text, it would be seeded on every settle, its text put in again each
     time somebody typed into the file."""
-    emptied = Standing(text="", base="v1")
-    assert plan(emptied, Held(text="", version="v1")) == Settled()
-    assert plan(emptied, Held(text="print(1)\n", version="v2")) == Carry(since="v1", version="v2")
+    empty_room = Standing(text="", base="v1")
+    assert plan(empty_room, StoredFile(text="", version="v1")) == NothingToDo()
+    assert plan(empty_room, StoredFile(text="print(1)\n", version="v2")) == Carry(since="v1", version="v2")
 
 
 def test_a_room_this_host_never_filled_but_that_holds_text_is_not_seeded_on_top():
     """A room the service kept from before (a switch away and back) is
     rebased when it already says the file, and replaced when it says
     anything else: seeding it would say both."""
-    file = Held(text="print(1)\n", version="v2")
+    file = StoredFile(text="print(1)\n", version="v2")
     assert plan(Standing(text="print(1)\n", base=None), file) == Rebase(version="v2")
-    assert plan(Standing(text="print(0)\n", base=None), file) == Replace(text="print(1)\n", version="v2")
+    assert plan(Standing(text="print(0)\n", base=None), file) == Replacement(text="print(1)\n", version="v2")
 
 
 # -- carried ---------------------------------------------------------------------------

@@ -6,9 +6,9 @@ import { inMemory } from "./bytes";
 import { create, enqueue, rename, write } from "./fixtures.harness";
 import type { Change, OutboxStore } from "./kept";
 import { encodeDelta, presentQueue, queue, textOf, type Entry } from "./outbox";
-import type { Submitted } from "./contract";
+import type { SubmittedRequest } from "./contract";
 
-const request = (item: Entry) => item.request as Submitted;
+const request = (item: Entry) => item.request as SubmittedRequest;
 
 const recordChanges = () => {
   const changes: Change[] = [];

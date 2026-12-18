@@ -2,11 +2,11 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { NotPlaced } from './NotPlaced';
 import type { PlacedEntry } from './PlacedEntry';
-export type Placed = {
+import type { RefusedPath } from './RefusedPath';
+export type PlacementResult = {
     workspace: string;
     entries?: Array<PlacedEntry>;
-    refused?: Array<NotPlaced>;
+    refused_paths?: Array<RefusedPath>;
 };
 

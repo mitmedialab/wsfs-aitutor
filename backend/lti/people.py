@@ -58,7 +58,7 @@ from database.models.course_activity import CourseActivity, ActivitySlug
 from database.models.user import User
 from database.sqlmodel_utils.associations import ID
 from database.sqlmodel_utils.locks import one_at_a_time
-from lti.launch import Launch, Refused
+from lti.launch import Launch, LaunchRefusal
 from lti.models import LtiContext, LtiPerson, LtiPlatform
 from utils.time import now
 
@@ -69,7 +69,7 @@ def made_up_email(platform_id: ID, sub: str) -> str:
     return f"lti-{digest}@lti.invalid"
 
 
-async def _linked(session: AsyncSession, platform_id: ID, sub: str) -> User | None:
+async def _find_linked_user(session: AsyncSession, platform_id: ID, sub: str) -> User | None:
     return (
         await session.exec(
             select(User)
@@ -80,24 +80,24 @@ async def _linked(session: AsyncSession, platform_id: ID, sub: str) -> User | No
     ).first()
 
 
-ADMIN_REFUSED = (
+ADMIN_REFUSAL = (
     "This is an administrator's account here, which can't be signed in to from a "
     "course. Sign in to this site directly."
 )
 
-GUEST_REFUSED = "This is a guest's account here, which can't be signed in to from a course."
+GUEST_REFUSAL = "This is a guest's account here, which can't be signed in to from a course."
 
 
 async def person(session: AsyncSession, platform: LtiPlatform, launch: Launch) -> User:
     """The account this launch signs in, made or matched on a first launch."""
     platform_id, platform_name, trusts_email = platform.id, platform.name, platform.trust_email
     await one_at_a_time(session, "lti-person", platform_id, launch.sub)
-    linked_user = await _linked(session, platform_id, launch.sub)
+    linked_user = await _find_linked_user(session, platform_id, launch.sub)
     if linked_user is not None:
         if linked_user.platform_admin:
-            raise Refused(ADMIN_REFUSED, 403)
+            raise LaunchRefusal(ADMIN_REFUSAL, 403)
         if linked_user.guest:
-            raise Refused(GUEST_REFUSED, 403)
+            raise LaunchRefusal(GUEST_REFUSAL, 403)
         await session.commit()
         return linked_user
 
@@ -108,17 +108,17 @@ async def person(session: AsyncSession, platform: LtiPlatform, launch: Launch) -
         (await session.exec(select(User).where(func.lower(User.email) == email))).all() if email else []
     )
     if matches and not trusts_email:
-        raise Refused(
+        raise LaunchRefusal(
             "An account with your email already exists here. Ask an administrator to "
             f"let {platform_name} sign you in to it.",
             409,
         )
     if any(match.platform_admin for match in matches):
-        raise Refused(ADMIN_REFUSED, 403)
+        raise LaunchRefusal(ADMIN_REFUSAL, 403)
     if any(match.guest for match in matches):
-        raise Refused(GUEST_REFUSED, 403)
+        raise LaunchRefusal(GUEST_REFUSAL, 403)
     if len(matches) > 1:
-        raise Refused(
+        raise LaunchRefusal(
             "More than one account here has your email. Ask an administrator to sort them out.",
             409,
         )
@@ -134,7 +134,7 @@ async def person(session: AsyncSession, platform: LtiPlatform, launch: Launch) -
     except IntegrityError:
         # Its email was taken at this moment by an account made another way.
         await session.rollback()
-        raise Refused("Your account here couldn't be made just now. Launch again.", 409)
+        raise LaunchRefusal("Your account here couldn't be made just now. Launch again.", 409)
     await session.refresh(user)
     return user
 
@@ -169,7 +169,7 @@ async def enroll(session: AsyncSession, user: User, course_id: ID) -> None:
     there already, in whatever role. Commits. Refuses a guest, who is
     enrolled nowhere (403)."""
     if user.guest:
-        raise Refused(GUEST_REFUSED, 403)
+        raise LaunchRefusal(GUEST_REFUSAL, 403)
     user_id = user.id
     await one_at_a_time(session, "enroll", user_id, course_id)
     enrollment = (
@@ -199,7 +199,7 @@ Landing = tuple[Literal["go"], str] | tuple[Literal["say"], str]
 tell the person something instead."""
 
 
-async def landing(
+async def choose_landing(
     session: AsyncSession, launch: Launch, lti_context: LtiContext | None, platform: LtiPlatform
 ) -> Landing:
     """Where the person goes: a page of the app, or something to be told."""

@@ -43,7 +43,7 @@ router = APIRouter(prefix="/workspace")
 logger = logging.getLogger(__name__)
 
 
-async def tutor_shown(
+async def describe_tutor(
     db_session: AsyncSession, viewer: UUID, workspace: Workspace, model: str | None
 ) -> dict[str, Any]:
     """The tutor's settings a workspace load tells the page
@@ -60,7 +60,7 @@ async def tutor_shown(
     neither the chat nor the tutor's place in the layout (`layout_for`).
     Course staff opening somebody else's work get the whole of it."""
     settings = await tutor_settings(db_session, workspace)
-    chosen = await require_model(db_session, viewer, settings, model)
+    chosen_model = await require_model(db_session, viewer, settings, model)
     answered = await answers(db_session, viewer, settings)
     # A `work` workspace names its activity, not its course.
     course_id = (
@@ -75,8 +75,8 @@ async def tutor_shown(
     )
     return {
         "tutor": answered,
-        "model": chosen,
-        "thinking": list(thinking_for(settings, chosen)),
+        "model": chosen_model,
+        "thinking_levels": list(thinking_for(settings, chosen_model)),
         "tutor_changes": settings.changes,
         "tutor_notes": settings.notes,
         "chat_title": settings.chat_title,
@@ -410,19 +410,19 @@ class DefaultWorkspaceForActivity:
                 """The files the activity's settings name as starter files,
                 as they are in its files now: folders opened out, and a path
                 that names nothing there yet left out."""
-                entries, held = await starter_files.held_in_activity(db_session, activity_id)
-                described = starter_files.described(entries, held)
+                entries, held_nodes = await starter_files.read_activity_files(db_session, activity_id)
+                metadata_files = starter_files.find_metadata_files(entries, held_nodes)
                 schema = get_backend().schema
                 texts: dict[UUID, str | None] = {}
-                for _, node in described.values():
+                for _, node in metadata_files.values():
                     if node.id not in texts:
                         texts[node.id] = await placing.text_of(schema, db_session, node)
                 return [
                     cls(
-                        path=placing.joined(path),
-                        metadata_text=texts[described[path][1].id] if path in described else None,
+                        path=placing.join_path(path),
+                        metadata_text=texts[metadata_files[path][1].id] if path in metadata_files else None,
                     )
-                    for path in sorted(starter_files.chosen(entries, held))
+                    for path in sorted(starter_files.select_named_files(entries, held_nodes))
                 ]
 
         workspace_id: str
@@ -443,11 +443,11 @@ class DefaultWorkspaceForActivity:
         the activity's, or the one the request's `model` named, when the
         caller may choose one (`routes/tutor_settings.py`).
 
-        Nullable in the schema, but `tutor_shown`, the one place that
+        Nullable in the schema, but `describe_tutor`, the one place that
         decides, always names a model.
         """
 
-        thinking: list[str] | None = None
+        thinking_levels: list[str] | None = None
         """The thinking levels `model` may be asked for, least first.
 
         SENT RATHER THAN LOOKED UP BY THE CLIENT, which is the whole reason
@@ -584,7 +584,7 @@ async def _default_workspace(
         activity_id, db_session
     )
 
-    tutor = await tutor_shown(
+    tutor = await describe_tutor(
         db_session,
         viewer,
         Workspace(kind="work", name="", activity_id=activity_id, user_id=user_id),
@@ -596,7 +596,7 @@ async def _default_workspace(
     Which levels a model has is settled long before anybody opens a workspace,
     and the load that already carries the starter files' headers can carry it
     too -- which is what spares the client a second round trip to find out.
-    See `tutor_shown`.
+    See `describe_tutor`.
     """
 
     workspace_id, new = await _work_for(db_session, user_id, activity_id)
@@ -646,7 +646,7 @@ async def _work_for(
     if existing is not None:
         await db_session.commit()
         return existing, False
-    made = (
+    inserted_row = (
         await db_session.exec(
             insert(Workspace)
             .values(id=get_id(), kind="work", user_id=user_id, activity_id=activity_id, name="default")
@@ -656,12 +656,12 @@ async def _work_for(
             .returning(col(Workspace.id))
         )
     ).first()
-    if made is None:
+    if inserted_row is None:
         await db_session.commit()
         existing = await filesystems.work_of(db_session, user_id, activity_id)
         assert existing is not None, "no work after another request made it"
         return existing, False
-    workspace_id = made[0]
+    workspace_id = inserted_row[0]
     db_session.add(WorkspaceSubscription(user_id=user_id, workspace_id=workspace_id))
     await db_session.commit()
     return workspace_id, True
@@ -708,7 +708,7 @@ class DefaultWorkspaceForActivityOfUser:
             response: DefaultWorkspaceForActivity.Response,
         ):
             """`response`, every field of it, with the two only this
-            answer has. Every field: the tutor's (`tutor_shown`) decide what
+            answer has. Every field: the tutor's (`describe_tutor`) decide what
             the page draws, for whoever opened it."""
             return DefaultWorkspaceForActivityOfUser.Response(
                 **{**dict(response), "email": email, "readonly": readonly}
@@ -743,7 +743,7 @@ async def get_activity_default_for_owner(
 
     SOMEBODY LET IN BY A GUEST LINK is not told the owner's email: it comes
     back empty. The tutor's fields are the caller's, not the owner's
-    (`tutor_shown`): from outside the course, no tutor (`tutor` false) and
+    (`describe_tutor`): from outside the course, no tutor (`tutor` false) and
     the layout without it. One of the course's own people who came by the
     link has the tutor, told the activity's instructions by the server
     (`llms/tutor/briefing.py`).
@@ -835,7 +835,7 @@ async def set_workspace_readonly(
     await db_session.commit()
 
 
-class Subscribed:
+class SubscribedWorkspaces:
     class Workspace(BaseModel):
         """One workspace the caller is in."""
 
@@ -848,7 +848,7 @@ class Subscribed:
         `/workspace/default/owner` opens it by."""
 
     class Response(BaseModel):
-        byCourse: dict[str, list["Subscribed.Workspace"]]
+        byCourse: dict[str, list["SubscribedWorkspaces.Workspace"]]
         """Keyed by course name; each list by owner's email."""
 
 
@@ -856,7 +856,7 @@ class Subscribed:
 async def get_subscribed_workspaces(
     user_id: UserIDDependency,
     db_session: DBSessionDependency,
-) -> Subscribed.Response:
+) -> SubscribedWorkspaces.Response:
     """Every workspace this user may move to from here: their own and those
     they have joined, while they may still be in them
     (`routes/filesystems.access_to`). A workspace whose activity has no slug
@@ -881,12 +881,12 @@ async def get_subscribed_workspaces(
         )
     ).all()
 
-    byCourse: dict[str, list[Subscribed.Workspace]] = {}
+    byCourse: dict[str, list[SubscribedWorkspaces.Workspace]] = {}
     for course_name, slug, owner, workspace in rows:
         if await filesystems.access_to(db_session, user_id, workspace) is None:
             continue
         byCourse.setdefault(course_name, []).append(
-            Subscribed.Workspace(
+            SubscribedWorkspaces.Workspace(
                 owner_email=owner.email,
                 is_owner=owner.id == user_id,
                 owner_encoded_id=encode_uuid(owner.id),
@@ -894,4 +894,4 @@ async def get_subscribed_workspaces(
             )
         )
 
-    return Subscribed.Response(byCourse=byCourse)
+    return SubscribedWorkspaces.Response(byCourse=byCourse)

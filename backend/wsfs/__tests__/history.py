@@ -35,16 +35,16 @@ async def test_each_saved_version_says_who_saved_it(
     partner = await User(email=f"history-partner-{uuid4().hex}@example.edu").create(test_session)
     guest = await User(email=f"guest-{uuid4().hex}@guest.invalid", guest=True).create(test_session)
 
-    entry, created = await me.create("main.py", "one")
+    entry, created_version = await me.create("main.py", "one")
     await place(workspace=test_workspace.id, files={"main.py": "two"}, user=partner.id, warm=False)
     await place(workspace=test_workspace.id, files={"main.py": "three"}, user=guest.id, warm=False)
-    refused, answer = await me.write(entry, created, "four, against a stale token")
+    refused_version, answer = await me.write(entry, created_version, "four, against a stale token")
     assert answer["rejected"] is True, answer
 
     response = await test_client.get(f"{me.at}/entries/{entry}/history", headers=[test_student_header])
     assert response.status_code == 200, response.text
     versions = response.json()["versions"]
-    assert (versions[0]["transaction"], versions[-1]["transaction"]) == (str(refused), str(created))
+    assert (versions[0]["transaction"], versions[-1]["transaction"]) == (str(refused_version), str(created_version))
     assert [(one["standing"], one["saved_by"]) for one in versions] == [
         ("refused", None),
         ("applied", "a guest"),
@@ -73,8 +73,8 @@ async def test_somebody_in_by_a_guest_link_is_told_nobodys_name(
     entry, _ = await me.create("main.py", "one")
     await place(workspace=test_workspace.id, files={"main.py": "two"}, user=guest.id, warm=False)
 
-    asking = ("Authorization", f"Bearer {create_access_token(guest.id)}")
-    response = await test_client.get(f"{me.at}/entries/{entry}/history", headers=[asking])
+    guest_header = ("Authorization", f"Bearer {create_access_token(guest.id)}")
+    response = await test_client.get(f"{me.at}/entries/{entry}/history", headers=[guest_header])
     assert response.status_code == 200, response.text
     assert [(one["standing"], one["saved_by"]) for one in response.json()["versions"]] == [
         ("applied", None),

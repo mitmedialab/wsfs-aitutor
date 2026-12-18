@@ -29,7 +29,7 @@ import {
   isWrite,
   type Body,
   type Id,
-  type Submitted,
+  type SubmittedRequest,
   type Transaction,
   type Write,
 } from "./contract";
@@ -44,7 +44,7 @@ import { readMintTime } from "./minted";
  */
 export type ElidedWrite = Omit<Write, "content"> & { content: Body | null };
 
-export type HeldRequest = Exclude<Submitted, Write> | ElidedWrite;
+export type HeldRequest = Exclude<SubmittedRequest, Write> | ElidedWrite;
 
 /**
  * What a chained write's stored bytes are a delta against.
@@ -79,7 +79,7 @@ export type Entry = {
 
 export type Queue = {
   entries: () => Entry[];
-  capture: (request: Submitted, content?: Digest, basis?: Transaction) => Entry;
+  capture: (request: SubmittedRequest, content?: Digest, basis?: Transaction) => Entry;
   evict: (transactions: Iterable<Transaction>) => Digest[];
   /** Every queued write for one entry, oldest first. */
   chain: (entry: Id) => Entry[];
@@ -110,13 +110,13 @@ const stampEntry = (
  * its body is ALREADY a pointer -- a hash, a size and a mime type -- so there
  * is no bulk on the request to take off it.
  */
-const elide = (request: Submitted): HeldRequest =>
+const elide = (request: SubmittedRequest): HeldRequest =>
   isWrite(request) && request.content.type === "text"
     ? { ...request, content: null }
     : request;
 
 export const isElided = (request: HeldRequest): request is ElidedWrite =>
-  isWrite(request as Submitted) && (request as ElidedWrite).content === null;
+  isWrite(request as SubmittedRequest) && (request as ElidedWrite).content === null;
 
 /**
  * `store` is told by the queue rather than by its callers.
@@ -154,7 +154,7 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
       items.find((item) => item.request.transaction === transaction),
     chain: (entry) =>
       items.filter(
-        (item) => isWrite(item.request as Submitted) && item.request.id === entry,
+        (item) => isWrite(item.request as SubmittedRequest) && item.request.id === entry,
       ),
 
     capture: (request, content, basis) => {
@@ -309,7 +309,7 @@ export const encodeDelta = (before: string, after: string): string =>
 export type Unreadable = { transaction: Transaction; why: string };
 
 
-export type Presentation = { requests: Submitted[]; unreadable: Unreadable[] };
+export type Presentation = { requests: SubmittedRequest[]; unreadable: Unreadable[] };
 
 /**
  * What Initialize is given: the requests themselves, in the order they were
@@ -335,15 +335,15 @@ export const presentQueue = async (
   bytes: Store,
 ): Promise<Presentation> => {
   const writeIds = new Set<Id>();
-  const submissions: Submitted[] = [];
+  const submissions: SubmittedRequest[] = [];
   const unreadable: Unreadable[] = [];
   for (const item of items) {
-    if (isWrite(item.request as Submitted)) {
+    if (isWrite(item.request as SubmittedRequest)) {
       if (writeIds.has(item.request.id)) continue;
       writeIds.add(item.request.id);
     }
     if (!isElided(item.request)) {
-      submissions.push(item.request as Submitted);
+      submissions.push(item.request as SubmittedRequest);
       continue;
     }
     try {

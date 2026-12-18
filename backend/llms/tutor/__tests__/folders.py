@@ -75,7 +75,7 @@ class _Here:
         here.student, here.student_header = await someone(session, (here.course, "student"))
         here.staff, _ = await someone(session, (here.course, "instructor"))
         here.work = await work_of(session, here.student, here.event)
-        here.course_files = await filesystems.made(session, "course", course_id=here.course.id)
+        here.course_files = await filesystems.ensure_workspace(session, "course", course_id=here.course.id)
         await wsfs.place(
             workspace=here.course_files,
             files={"README.md": README, "skills/hints/SKILL.md": SKILL, "syllabus.md": SYLLABUS},
@@ -138,7 +138,7 @@ async def test_the_folders_a_question_has_follow_where_it_is_asked_and_who_asks(
 
     # Asked in the course's own files: nothing beside them, nothing to write.
     assert await mounts.mounts_for(test_session, here.staff.id, here.course_files) == []
-    activity = await filesystems.made(test_session, "activity", activity_id=here.event.id)
+    activity = await filesystems.ensure_workspace(test_session, "activity", activity_id=here.event.id)
     assert [m.at for m in await mounts.mounts_for(test_session, here.staff.id, activity)] == ["/course"]
 
     # Only what the asker may open: an activity not released yet is not
@@ -249,7 +249,7 @@ async def test_changes_that_come_at_once_all_land(test_session: TestSession):
     """`revise` reads and writes inside the workspace's controller, so no
     change is made to text another has already replaced."""
     here = await _Here.create(test_session)
-    notes = await filesystems.made(test_session, "tutor", for_workspace_id=here.work.id, user_id=here.student.id)
+    notes = await filesystems.ensure_workspace(test_session, "tutor", for_workspace_id=here.work.id, user_id=here.student.id)
 
     def appended(line: str):
         return lambda now: (now or "") + line + "\n"
@@ -298,7 +298,7 @@ async def test_a_run_is_sent_every_folder_and_a_copy_of_the_students_files(test_
             "/memory": {},
         },
         "writable": ["/tutor", "/memory"],
-        "left_out": [],
+        "left_out_paths": [],
     }
 
     # Past the limit, what comes last is left out first -- the course's files,
@@ -308,7 +308,7 @@ async def test_a_run_is_sent_every_folder_and_a_copy_of_the_students_files(test_
     _, writer = await here.prepare_question(test_session)
     monkeypatch.setattr(mounts, "MOST_BYTES_RUN_WITH", len(check) + 22 + len(MAIN))
     run_input = (await writer.prepare_run({"path": "/tutor/check.py"}))["input"]
-    assert (sorted(run_input["folders"]["/tutor"]), sorted(run_input["workspace"]), sorted(run_input["left_out"])) == (
+    assert (sorted(run_input["folders"]["/tutor"]), sorted(run_input["workspace"]), sorted(run_input["left_out_paths"])) == (
         ["check.py", "helpers.py"],
         ["main.py"],
         ["/course/README.md", "/course/skills/hints/SKILL.md", "/course/syllabus.md", "data.csv"],
@@ -325,9 +325,9 @@ async def test_what_a_run_writes_in_the_tutors_folders_is_kept_and_nothing_else(
             "ok": True,
             "text": "Printed: 3.0",
             "data": {
-                "written": {"/tutor/table.csv": "n,mean\n2,1.5\n", "/course/README.md": "defaced", "/memory/progress.md": "x\n"},
-                "deleted": ["/tutor/old.txt"],
-                "not_kept": ["main.py"],
+                "written_files": {"/tutor/table.csv": "n,mean\n2,1.5\n", "/course/README.md": "defaced", "/memory/progress.md": "x\n"},
+                "deleted_files": ["/tutor/old.txt"],
+                "unkept_changes": ["main.py"],
             },
         }
     )
@@ -339,8 +339,8 @@ async def test_what_a_run_writes_in_the_tutors_folders_is_kept_and_nothing_else(
     assert "not kept" in text and "main.py" in text
     # What is recorded names what was kept, not the text of it.
     assert result["data"] == {
-        "not_kept": ["main.py"],
-        "kept": ["wrote /memory/progress.md", "wrote /tutor/table.csv", "deleted /tutor/old.txt"],
+        "unkept_changes": ["main.py"],
+        "kept_changes": ["wrote /memory/progress.md", "wrote /tutor/table.csv", "deleted /tutor/old.txt"],
     }
     assert await _text(view, "/tutor/table.csv") == "n,mean\n2,1.5\n"
     assert await _text(view, "/tutor/old.txt") is None
@@ -405,7 +405,7 @@ async def test_another_activitys_folders_are_read_only_when_asked_for(test_sessi
     await ActivitySlug(activity_id=earlier.id, slug="week-0").create(test_session)
     work = await work_of(test_session, here.student, earlier)
     await wsfs.place(workspace=work.id, files={"hello.py": "print('hi')\n"}, user=here.student.id, warm=False)
-    notes = await filesystems.made(test_session, "tutor", for_workspace_id=work.id, user_id=here.student.id)
+    notes = await filesystems.ensure_workspace(test_session, "tutor", for_workspace_id=work.id, user_id=here.student.id)
     await wsfs.place(workspace=notes, files={"progress.md": "Can do: print (I saw)\n"}, user=here.student.id, warm=False)
 
     view, writer = await here.prepare_question(test_session)
@@ -576,8 +576,8 @@ async def test_a_question_carries_the_folders_and_the_tutors_note_lands(
             f"{at}/chat", headers=header, json={"message_id": str(uuid4()), "text": "why does it crash?"}
         )
         assert response.status_code == 200, response.text
-        heard = await test_client.get(f"{at}/chat/stream", params={"token": response.json()["token"]}, headers=header)
-        assert heard.status_code == 200
+        stream_response = await test_client.get(f"{at}/chat/stream", params={"token": response.json()["token"]}, headers=header)
+        assert stream_response.status_code == 200
 
     first = json.dumps(vendor.requests[0])
     assert json.dumps(mounts.FOLDERS_SYSTEM)[1:60] in first

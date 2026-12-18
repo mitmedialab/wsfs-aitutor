@@ -1,7 +1,7 @@
 # The backend
 
 FastAPI, SQLModel and Postgres. The [root README](../README.md) says how to
-run the whole app; this page is about the backend's tests.
+run the whole app; this page is about the backend's tests and its migrations.
 
 ## Tests
 
@@ -94,3 +94,41 @@ with pytest's status, and passes any arguments on to pytest
 the worktree's id, so worktrees can run it at the same time; two runs in one
 checkout can't. The warm server wins on one test, about half a second against
 about 18, and that is the run you repeat while you work.
+
+## Migrations
+
+The tables are the models under `database/models/` (and `wsfs/models.py`,
+`llms/tutor/models.py`, `lti/models.py`, all imported by
+`database/models/all.py`). Alembic's migrations, in `alembic/versions/`, build
+them; the backend runs `alembic upgrade head` every time it starts.
+
+**The history starts at `initial`,** which builds every table at once, with
+the one row `wsfs_rooms_generation` starts with. The migrations written while
+the app was being built were squashed into it before its first release.
+
+**To change a table,** change its model, then run:
+
+```bash
+./backend/cli/generate-migration.sh --message "what is now true"
+```
+
+It stops this checkout's stack, starts its database alone, and has alembic
+autogenerate the new revision into `alembic/versions/` by comparing the
+models with that database. The database must be at head, as any `./dev.sh`
+since the last migration leaves it. Read the revision before committing: rename the file and
+its `revision` to a word or two that say what it does, as `initial` does, and
+add by hand what autogenerate cannot see, such as rows to insert or rewrite, a
+check constraint changed in place, or a type to drop on the way down.
+`database/__tests__/migrations.py` upgrades an empty database to head, asks
+`alembic check` whether the models hold anything it lacks, and takes it down
+to nothing and up again. A migration that rewrites stored rows also gets a
+test there of its own.
+
+**A dev database made before `initial`** stops the backend at start with
+`Can't locate revision identified by '...'`: its revision is one alembic no
+longer has. Start it again empty. `./dev.sh down`, then remove
+`backend/docker/.local_db/`, or, with `AI_TUTOR_DB_DATA=ai_tutor_db` (the
+devcontainer sets it), the stack's volume: `docker volume rm
+wsfs-aitutor_ai_tutor_db`, or `wsfs-aitutor-<id>_ai_tutor_db` for a stack with
+an id (`cli/instance.sh`). The next `./dev.sh` makes the tables and seeds the
+people again.

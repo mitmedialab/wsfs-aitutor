@@ -64,7 +64,7 @@ PLATFORM_ADMINS = {"admin@example.edu"}
 """Which of `USER_ROLES` are also platform admins (they reach `/admin`)."""
 
 
-def seeded_people() -> list[tuple[str, str]]:
+def list_seeded_people() -> list[tuple[str, str]]:
     """`(email, who they are)` for each seeded person, in order: what the
     login page lists in development, e.g.
     `("student1@example.edu", "Student in Intro to Programming")`."""
@@ -220,16 +220,16 @@ async def populate_for_development():
             overwrite=False,
             warm=False,
         )
-        named = f"/activity/{activity.starter_path}"
+        starter_file_path = f"/activity/{activity.starter_path}"
 
-        def naming(settings: dict[str, Any], named: str = named) -> None:
+        def name_starter_file(settings: dict[str, Any], starter_file_path: str = starter_file_path) -> None:
             starters = settings.get("starter_files", [])
-            if not any(isinstance(entry, dict) and entry.get("path") == named for entry in starters):
-                settings["starter_files"] = [*starters, {"path": named}]
+            if not any(isinstance(entry, dict) and entry.get("path") == starter_file_path for entry in starters):
+                settings["starter_files"] = [*starters, {"path": starter_file_path}]
 
         try:
-            await settings_files.edit("activity", event.id, admin_user.id, naming)
-        except HTTPException as refused:
+            await settings_files.edit("activity", event.id, admin_user.id, name_starter_file)
+        except HTTPException as refusal:
             # Its settings file as staff left it says what it says: the seed
             # doesn't keep the server from starting over it.
-            _log.warning("%s's settings don't name its starter file: %s", activity.name, refused.detail)
+            _log.warning("%s's settings don't name its starter file: %s", activity.name, refusal.detail)

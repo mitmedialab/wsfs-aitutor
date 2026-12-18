@@ -47,7 +47,7 @@
       tutorInstructionsPreview: () => ({
         parts: [{ path: "/course/TUTOR.md", text: "Ask before you tell." }],
         characters: 20,
-        skipped: [],
+        skipped_paths: [],
       }),
     });
     const panel = h.mountPanel(Panel);

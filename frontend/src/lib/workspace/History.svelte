@@ -108,8 +108,8 @@
    * row the server actually gave us, and unsent work never moves the window.
    */
   const oldest = () =>
-    [...versions].reverse().find((one) => one.at.accepted !== null)?.at
-      .accepted;
+    [...versions].reverse().find((one) => one.at.accepted_at !== null)?.at
+      .accepted_at;
 
   const read = async (again: boolean) => {
     if (isReading) return;
@@ -164,16 +164,16 @@
   /**
    * When the USER acted, shown on the clock they were looking at.
    *
-   * `minted` rather than `accepted`: after a week offline the two are days
+   * `minted_at` rather than `accepted_at`: after a week offline the two are days
    * apart, and the one a person recognizes is the moment they typed it. Falls
    * back to the server's only when the client said nothing.
    */
   const when = (one: HistoryVersion) => {
     const stamp = localize(one.at);
     if (stamp !== undefined) return stamp.local.toUTCString().slice(0, 22);
-    return one.at.accepted === null
+    return one.at.accepted_at === null
       ? "just now"
-      : new Date(one.at.accepted).toUTCString().slice(0, 22);
+      : new Date(one.at.accepted_at).toUTCString().slice(0, 22);
   };
 
   const standingLabels: Record<HistoryVersion["standing"], string> = {

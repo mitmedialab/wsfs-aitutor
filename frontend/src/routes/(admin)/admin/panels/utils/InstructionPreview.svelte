@@ -108,11 +108,11 @@
           </li>
         {/each}
       </ol>
-      {#if preview.skipped.length}
+      {#if preview.skipped_paths.length}
         <div class="text-sm" data-region="instruction-skipped">
           <p>Listed, and not told:</p>
           <ul class="list-inside list-disc">
-            {#each preview.skipped as path (path)}
+            {#each preview.skipped_paths as path (path)}
               <li><code class="break-all">{path}</code></li>
             {/each}
           </ul>

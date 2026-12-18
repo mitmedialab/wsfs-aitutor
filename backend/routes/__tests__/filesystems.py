@@ -156,7 +156,7 @@ async def test_made_twice_at_once_is_made_once(test_session: TestSession, test_d
 
     async def make(kind, **scope) -> UUID:
         async with test_db.session() as session:
-            return await filesystems.made(session, kind, **scope)
+            return await filesystems.ensure_workspace(session, kind, **scope)
 
     for kind, scope in [
         ("course", {"course_id": course.id}),
@@ -171,9 +171,9 @@ async def test_made_twice_at_once_is_made_once(test_session: TestSession, test_d
         assert await make(kind, **scope) == ids[0]
 
     with pytest.raises(ValueError):
-        await filesystems.made(test_session, "memory", course_id=course.id)
+        await filesystems.ensure_workspace(test_session, "memory", course_id=course.id)
     with pytest.raises(ValueError):
-        await filesystems.made(test_session, "work", activity_id=uuid4(), user_id=uuid4())
+        await filesystems.ensure_workspace(test_session, "work", activity_id=uuid4(), user_id=uuid4())
 
 
 async def test_who_may_read_and_write_each_kind(test_session: TestSession):
@@ -188,18 +188,18 @@ async def test_who_may_read_and_write_each_kind(test_session: TestSession):
     admin, _ = await someone(test_session, platform_admin=True)
     staff_elsewhere, _ = await someone(test_session, (course, "student"), (elsewhere, "instructor"))
     stranger, _ = await someone(test_session, (elsewhere, "student"))
-    blocked, _ = await someone(test_session, (course, "student"))
-    await ActivityUserAccessBlock(activity_id=open_event.id, user_id=blocked.id).create(test_session)
+    blocked_student, _ = await someone(test_session, (course, "student"))
+    await ActivityUserAccessBlock(activity_id=open_event.id, user_id=blocked_student.id).create(test_session)
 
     anas_work = await work_of(test_session, ana, open_event)
     ids = {
-        "course": await filesystems.made(test_session, "course", course_id=course.id),
-        "open activity": await filesystems.made(test_session, "activity", activity_id=open_event.id),
-        "later activity": await filesystems.made(test_session, "activity", activity_id=later_event.id),
-        "ana's tutor": await filesystems.made(
+        "course": await filesystems.ensure_workspace(test_session, "course", course_id=course.id),
+        "open activity": await filesystems.ensure_workspace(test_session, "activity", activity_id=open_event.id),
+        "later activity": await filesystems.ensure_workspace(test_session, "activity", activity_id=later_event.id),
+        "ana's tutor": await filesystems.ensure_workspace(
             test_session, "tutor", for_workspace_id=anas_work.id, user_id=ana.id
         ),
-        "ana's memory": await filesystems.made(
+        "ana's memory": await filesystems.ensure_workspace(
             test_session, "memory", course_id=course.id, user_id=ana.id
         ),
     }
@@ -230,7 +230,7 @@ async def test_who_may_read_and_write_each_kind(test_session: TestSession):
     assert await table(admin) == staff
     assert await table(staff_elsewhere) == await table(ben)
     assert await table(stranger) == {name: None for name in ids}
-    assert (await table(blocked))["open activity"] is None
+    assert (await table(blocked_student))["open activity"] is None
     assert await filesystems.access(test_session, ana.id, uuid4()) is None
 
     # A person's work: whoever joined it writes it, unless its owner made it
@@ -279,7 +279,7 @@ async def test_a_reader_is_refused_every_change(
     course, event, _ = await a_course(test_session)
     student, students = await someone(test_session, (course, "student"))
     _, instructors = await someone(test_session, (course, "instructor"))
-    files = await filesystems.made(test_session, "course", course_id=course.id)
+    files = await filesystems.ensure_workspace(test_session, "course", course_id=course.id)
     at = f"/wsfs/workspaces/{files}"
 
     # Staff write the course's files ...
@@ -300,13 +300,13 @@ async def test_a_reader_is_refused_every_change(
     assert refusal.status_code == 409, refusal.text
     assert refusal.json()["reason"] == Refusal.READ_ONLY
 
-    queued = created(uuid4(), "queued.md")
+    queued_create = created(uuid4(), "queued.md")
     replay = await test_client.post(
-        f"{at}/initialize", headers=students, json={"outbox": [queued]}
+        f"{at}/initialize", headers=students, json={"outbox": [queued_create]}
     )
     assert replay.status_code == 200, replay.text
-    assert replay.json()["rejected"] == [
-        {"transaction": queued["transaction"], "reason": Refusal.READ_ONLY}
+    assert replay.json()["rejected_transactions"] == [
+        {"transaction": queued_create["transaction"], "reason": Refusal.READ_ONLY}
     ]
     assert [entry["name"] for entry in replay.json()["entries"]] == ["syllabus.md"]
 
@@ -341,7 +341,7 @@ async def test_a_room_is_entered_read_only_by_a_reader(
     student, _ = await someone(test_session, (course, "student"))
     instructor, instructors = await someone(test_session, (course, "instructor"))
     stranger, _ = await someone(test_session)
-    files = await filesystems.made(test_session, "activity", activity_id=event.id)
+    files = await filesystems.ensure_workspace(test_session, "activity", activity_id=event.id)
     entry = uuid4()
     write_response = await test_client.post(
         f"/wsfs/workspaces/{files}/transactions",
@@ -367,8 +367,8 @@ async def test_only_a_persons_work_is_shared_joined_or_made_read_only(
     course, _, _ = await a_course(test_session)
     student, students = await someone(test_session, (course, "student"))
     _, instructors = await someone(test_session, (course, "instructor"))
-    memory = await filesystems.made(test_session, "memory", course_id=course.id, user_id=student.id)
-    files = await filesystems.made(test_session, "course", course_id=course.id)
+    memory = await filesystems.ensure_workspace(test_session, "memory", course_id=course.id, user_id=student.id)
+    files = await filesystems.ensure_workspace(test_session, "course", course_id=course.id)
 
     for header, route, workspace, extra in [
         (students, "/workspace/share", memory, {}),
@@ -513,19 +513,19 @@ async def test_the_owner_unenrolled_or_blocked_loses_their_own_work(test_session
     await tables(test_session)
     course, event, _ = await a_course(test_session)
     owner, _ = await someone(test_session, (course, "student"))
-    blocked, _ = await someone(test_session, (course, "student"))
+    blocked_student, _ = await someone(test_session, (course, "student"))
     admin, _ = await someone(test_session, platform_admin=True)
     owners_work = await work_of(test_session, owner, event)
-    blockeds_work = await work_of(test_session, blocked, event)
+    blockeds_work = await work_of(test_session, blocked_student, event)
     admins_work = await work_of(test_session, admin, event)
 
     assert await filesystems.access(test_session, owner.id, owners_work.id) == "write"
     await drop(test_session, owner, course)
     assert await filesystems.access(test_session, owner.id, owners_work.id) is None
 
-    assert await filesystems.access(test_session, blocked.id, blockeds_work.id) == "write"
-    await ActivityUserAccessBlock(activity_id=event.id, user_id=blocked.id).create(test_session)
-    assert await filesystems.access(test_session, blocked.id, blockeds_work.id) is None
+    assert await filesystems.access(test_session, blocked_student.id, blockeds_work.id) == "write"
+    await ActivityUserAccessBlock(activity_id=event.id, user_id=blocked_student.id).create(test_session)
+    assert await filesystems.access(test_session, blocked_student.id, blockeds_work.id) is None
 
     # A platform admin administers every course, enrolled or not.
     assert await filesystems.access(test_session, admin.id, admins_work.id) == "write"
@@ -552,8 +552,8 @@ async def test_the_tutors_folders_are_for_people_in_the_course(test_session: Tes
     course, event, _ = await a_course(test_session)
     student, _ = await someone(test_session, (course, "student"))
     work = await work_of(test_session, student, event)
-    notes = await filesystems.made(test_session, "tutor", for_workspace_id=work.id, user_id=student.id)
-    memory = await filesystems.made(test_session, "memory", course_id=course.id, user_id=student.id)
+    notes = await filesystems.ensure_workspace(test_session, "tutor", for_workspace_id=work.id, user_id=student.id)
+    memory = await filesystems.ensure_workspace(test_session, "memory", course_id=course.id, user_id=student.id)
     assert await filesystems.access(test_session, student.id, notes) == "read"
     assert await filesystems.access(test_session, student.id, memory) == "read"
 

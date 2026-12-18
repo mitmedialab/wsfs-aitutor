@@ -32,7 +32,7 @@ router = APIRouter(prefix="/dev")
 
 
 @router.get("/login", operation_id="dev.auth")
-async def development_login(email: str, db_session: DBSessionDependency):
+async def log_in_for_development(email: str, db_session: DBSessionDependency):
     """A refresh token for `email`, made a user if new, in the body. For
     scripts; a browser wants `/dev/session`. The email is lowercased, as every
     sign-in does."""
@@ -45,7 +45,7 @@ async def development_login(email: str, db_session: DBSessionDependency):
 
 
 @router.get("/session", operation_id="dev.session")
-async def development_session(
+async def start_development_session(
     email: str,
     db_session: DBSessionDependency,
     route: str = "/",
@@ -83,7 +83,7 @@ async def development_session(
 
 
 @router.get("/code", operation_id="dev.status")
-async def code(status_code: int, response: Response):
+async def respond_with_status(status_code: int, response: Response):
     """Answer with `status_code`: a message for 2xx and 3xx, an error for
     anything else. For trying how the client handles each."""
     if 200 <= status_code < 400:
@@ -96,7 +96,7 @@ async def code(status_code: int, response: Response):
 
 
 @router.get("/db", operation_id="dev.db", response_class=HTMLResponse)
-async def db(
+async def show_rows(
     model: str,
     db_session: DBSessionDependency,
     column: str | None = Query(None, description="Column to filter by"),

@@ -23,15 +23,15 @@ from .collaboration import ICollaboration
 from .rooms import (
     Carry,
     Change,
-    Held,
+    StoredFile,
     Plan,
     Rebase,
-    Replace,
+    Replacement,
     Seed,
-    Settled,
-    carried,
+    NothingToDo,
+    build_carry_update,
     plan,
-    seeded,
+    build_seed_update,
     standing_of,
 )
 from .models import Entry, Room, TextContent
@@ -56,7 +56,7 @@ _ROOMS = 2_000
 class Files(Protocol):
     """What the keeper reads of the files: their text now, and at a version."""
 
-    async def now(self, entry: str) -> Held | None:
+    async def now(self, entry: str) -> StoredFile | None:
         """What the file says, or None when it is not text a room can hold."""
 
     async def at(self, entry: str, version: str) -> str | None:
@@ -79,7 +79,7 @@ class Standings(Protocol):
 class Keeper:
     """Keeps each entry's room saying what its file says. One per process.
 
-    `ensure` is how a room is filled and brought up to date; `stored` is how
+    `ensure` is how a room is filled and brought up to date; `note_stored` is how
     it hears that a member of the room wrote the file; `hand_over` puts a
     client's update in for it. Each entry is settled under its own lock, and
     a room is filled exactly once.
@@ -146,18 +146,18 @@ class Keeper:
         async with self._alone_with(entry):
             if await self._standing(entry) == file.version:
                 return file.version
-            await self._created_once(entry)
-            if self._written_by_room(entry, file.version):
+            await self._create_once(entry)
+            if self._is_written_by_room(entry, file.version):
                 _log.warning("room %s: standing put back behind its own write %s; moved, not carried", entry, file.version)
-                await self._moved(entry, file.version)
+                await self._move_base(entry, file.version)
             else:
                 await self._settle(entry, file)
         return await self._standing(entry)
 
-    def _written_by_room(self, entry: str, version: str) -> bool:
+    def _is_written_by_room(self, entry: str, version: str) -> bool:
         return version in self._own.get(entry, ())
 
-    async def stored(self, entry: str, version: str) -> None:
+    async def note_stored(self, entry: str, version: str) -> None:
         """A room member wrote the file, so the room already holds its text.
 
         Nothing is sent to the collaboration server. This is the whole
@@ -185,15 +185,15 @@ class Keeper:
         await self._standings.remember(entry, version)
 
     async def _standing(self, entry: str) -> str | None:
-        return (await self._remembered(entry))[1]
+        return (await self._recall(entry))[1]
 
-    async def _remembered(self, entry: str) -> tuple[bool, str | None]:
+    async def _recall(self, entry: str) -> tuple[bool, str | None]:
         if entry not in self._room_states:
             self._room_states[entry] = await self._standings.standing(entry)
         return self._room_states[entry]
 
-    async def _moved(self, entry: str, base: str | None) -> None:
-        room_exists, _ = await self._remembered(entry)
+    async def _move_base(self, entry: str, base: str | None) -> None:
+        room_exists, _ = await self._recall(entry)
         self._room_states[entry] = (room_exists, base)
         await self._standings.remember(entry, base)
 
@@ -212,7 +212,7 @@ class Keeper:
         (`test_a_hand_over_to_a_room_nobody_opened_creates_it_first`).
         """
         async with self._alone_with(entry):
-            await self._created_once(entry)
+            await self._create_once(entry)
             await self._collaboration.send(entry, update)
 
     def _alone_with(self, entry: str) -> asyncio.Lock:
@@ -223,7 +223,7 @@ class Keeper:
         """
         return self._alone.setdefault(entry, asyncio.Lock())
 
-    async def _created_once(self, entry: str) -> None:
+    async def _create_once(self, entry: str) -> None:
         """Created there once, ever.
 
         Nothing here destroys a room, so this is a fact rather than a state --
@@ -231,40 +231,40 @@ class Keeper:
         about again on the first file anybody opens
         (`test_a_room_is_created_once_ever_even_after_a_restart`).
         """
-        room_exists, base = await self._remembered(entry)
+        room_exists, base = await self._recall(entry)
         if room_exists:
             return
         await self._collaboration.create(entry)
         self._room_states[entry] = (True, base)
         await self._standings.remember(entry, base)
 
-    async def _settle(self, entry: str, file: Held) -> None:
+    async def _settle(self, entry: str, file: StoredFile) -> None:
         room = standing_of(
             await self._collaboration.document(entry), await self._standing(entry)
         )
         await self._act(entry, plan(room, file))
-        await self._moved(entry, file.version)
+        await self._move_base(entry, file.version)
 
     async def _act(self, entry: str, action: Plan) -> None:
-        if isinstance(action, Settled):
+        if isinstance(action, NothingToDo):
             return
         if isinstance(action, Seed):
-            await self._collaboration.send(entry, seeded(action.text))
+            await self._collaboration.send(entry, build_seed_update(action.text))
             return
         if isinstance(action, Rebase):
             return  # the room already says it; only this host had to be told
-        if isinstance(action, Replace):
+        if isinstance(action, Replacement):
             await self._replace(entry, action)
             return
         await self._carry(entry, action)
 
-    async def _replace(self, entry: str, replacement: Replace) -> None:
+    async def _replace(self, entry: str, replacement: Replacement) -> None:
         """The room's own text, whatever it is, taken to the file's by a
         diff against the room as it stands now."""
         live = await self._collaboration.document(entry)
         room_text = standing_of(live, None).text
         _log.warning("room %s: held text this host never put there; replaced with the file's", entry)
-        update = self._closing(live, Change(before=room_text, after=replacement.text))
+        update = self._decide_update(live, Change(before=room_text, after=replacement.text))
         if update is not None:
             await self._collaboration.send(entry, update)
 
@@ -283,11 +283,11 @@ class Keeper:
         _log.warning("room %s: carrying a write from %s to %s", entry, carry.since, now.version)
         change = Change(before=before, after=now.text)
         live = await self._collaboration.document(entry)
-        update = self._closing(live, change)
+        update = self._decide_update(live, change)
         if update is not None:
             await self._collaboration.send(entry, update)
 
-    def _closing(self, live: bytes, change: Change) -> bytes | None:
+    def _decide_update(self, live: bytes, change: Change) -> bytes | None:
         """What to send, decided against the read it is built on.
 
         The decision was taken on an EARLIER read, and a room that caught up in
@@ -298,7 +298,7 @@ class Keeper:
         """
         if standing_of(live, None).text == change.after:
             return None
-        return carried(live, change)
+        return build_carry_update(live, change)
 
 
 @final
@@ -344,7 +344,7 @@ class WsfsFiles:
         self._workspace_schema = workspace_schema
         self._database = database
 
-    async def now(self, entry: str) -> Held | None:
+    async def now(self, entry: str) -> StoredFile | None:
         """See `Files.now`. The version is the id of the write's transaction."""
         async with self._database.session() as session:
             content = await self._content_row(session, UUID(entry))
@@ -352,7 +352,7 @@ class WsfsFiles:
                 return None
             if not self._is_text(content):
                 return None
-            return Held(text=await self._text_of(session, content), version=str(content.id))
+            return StoredFile(text=await self._text_of(session, content), version=str(content.id))
 
     async def at(self, entry: str, version: str) -> str | None:
         """See `Files.at`."""
@@ -376,7 +376,7 @@ class WsfsFiles:
         return isinstance(content, TextContent)
 
     async def _text_of(self, session: AsyncSession, content) -> str:
-        """`committed` and not `at`, which is sound because BOTH callers open
+        """`read_committed` and not `at`, which is sound because BOTH callers open
         their own session above and neither is inside a write.
 
         Worth doing because of how often this runs: `ensure` asks what the
@@ -386,7 +386,7 @@ class WsfsFiles:
         for is almost always the one this process reconstructed a moment ago
         for somebody else, or one write along from it.
         """
-        return await self._workspace_schema.text.committed(
+        return await self._workspace_schema.text.read_committed(
             session, content.entry_id, content.position
         )
 

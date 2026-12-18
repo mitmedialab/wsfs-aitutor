@@ -8,7 +8,7 @@
  * them out on the `Workspace` it returns.
  */
 import type { ConfirmedView } from "./confirmed";
-import type { Id, Metadata, Response, Submitted, Transaction } from "./contract";
+import type { Id, Metadata, Response, SubmittedRequest, Transaction } from "./contract";
 import type * as effective from "./effective";
 import { mint } from "./identity";
 import type * as outbox from "./outbox";
@@ -55,7 +55,7 @@ export type Wiring = {
   recordedTransactions: Answers["answeredTransactions"];
   waitUntilHeard: Answers["awaitAnswer"];
   /** Queue a transaction and send it: `submit` in `mutations.ts`. */
-  submit: (request: Submitted) => Promise<Response>;
+  submit: (request: SubmittedRequest) => Promise<Response>;
   /** What `connect` was given: `snapshotWaitMs` is read from it for each snapshot. */
   options: Options;
 };
@@ -99,7 +99,7 @@ export const createRecorder = (
            */
           id: versions[0]?.id ?? transaction,
           entries: versions,
-        } as Submitted);
+        } as SubmittedRequest);
 
       /** This client's own work, named here, that the server has not answered. */
       const unansweredVersions = [
@@ -152,7 +152,7 @@ export const createRecorder = (
         snapshot,
         outputs: makeStorable(outputs),
         ok,
-      } as Submitted);
+      } as SubmittedRequest);
       return { transaction, settled };
     },
 

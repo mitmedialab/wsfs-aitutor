@@ -15,10 +15,10 @@ in the refused ones, and the answer does not say which it came from.
 
 What the answer DOES say is when a token cannot be found at all. That is not
 the same as an entry with no name: it is work that never reached this server,
-sitting in an outbox or gone with the tab that held it. `unresolved` names
+sitting in an outbox or gone with the tab that held it. `unresolved_versions` names
 those, so a caller rebuilding a tree can tell a hole from a fact.
 
-The route is a wrapper over `reconstructed`. Everything is here so that
+The route is a wrapper over `reconstruct_filesystem`. Everything is here so that
 anything else wanting a filesystem as of a snapshot -- and there will be more
 of them -- calls a function rather than an endpoint.
 """
@@ -33,7 +33,7 @@ from sqlmodel import col, desc, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from . import refusals
-from .contract import BinaryBody, Body, Reconstructed, TextBody, Versions
+from .contract import BinaryBody, Body, ReconstructedEntry, TextBody, Versions
 from .models import (
     BlobContent,
     Deletion,
@@ -49,7 +49,7 @@ from .models import (
 )
 from .text import Text
 
-NAME, PARENT, DELETED, CONTENT = (
+NAME, PARENT, DELETION, CONTENT = (
     "name_version",
     "parent_version",
     "deleted_version",
@@ -58,11 +58,11 @@ NAME, PARENT, DELETED, CONTENT = (
 
 
 @dataclass(frozen=True)
-class _Found:
+class _PropertyRows:
     """One property's rows, applied and refused, by the token naming them."""
 
-    applied: dict[UUID, Any]
-    refused: dict[UUID, Any]
+    applied_rows: dict[UUID, Any]
+    refused_rows: dict[UUID, Any]
 
     def at(self, token: UUID | None) -> Any | None:
         """Applied first.
@@ -73,10 +73,10 @@ class _Found:
         """
         if token is None:
             return None
-        return self.applied.get(token) or self.refused.get(token)
+        return self.applied_rows.get(token) or self.refused_rows.get(token)
 
 
-async def _applied(
+async def _find_applied_rows(
     session: AsyncSession,
     log: Any,
     workspace_id: UUID,
@@ -95,7 +95,7 @@ async def _applied(
     return {row.id: row for row in rows}
 
 
-async def _refused(
+async def _find_refused_rows(
     session: AsyncSession, table: Any, workspace_id: UUID, tokens: set[UUID]
 ) -> dict[UUID, Any]:
     """Scoped by the row's own column, because a refused create left no entry
@@ -145,12 +145,12 @@ async def _content(
     return BinaryBody(hash=row.hash, size=row.size, mime=row.mime)
 
 
-async def reconstructed(
+async def reconstruct_filesystem(
     session: AsyncSession,
     text: Text,
     workspace_id: UUID,
     versions: Sequence[Versions],
-) -> list[Reconstructed]:
+) -> list[ReconstructedEntry]:
     """The filesystem those tokens describe, one answer per entry asked about.
 
     Rows are gathered a property at a time rather than an entry at a time, so
@@ -158,42 +158,42 @@ async def reconstructed(
     of two thousand. Content is the exception: folding a delta chain is per
     file, and there is no batching that away.
     """
-    names = _Found(
-        applied=await _applied(session, Name, workspace_id, _tokens(versions, NAME)),
-        refused=await _refused(
+    names = _PropertyRows(
+        applied_rows=await _find_applied_rows(session, Name, workspace_id, _tokens(versions, NAME)),
+        refused_rows=await _find_refused_rows(
             session, RefusedName, workspace_id, _tokens(versions, NAME)
         ),
     )
-    parents = _Found(
-        applied=await _applied(
+    parents = _PropertyRows(
+        applied_rows=await _find_applied_rows(
             session, Parent, workspace_id, _tokens(versions, PARENT)
         ),
-        refused=await _refused(
+        refused_rows=await _find_refused_rows(
             session, RefusedParent, workspace_id, _tokens(versions, PARENT)
         ),
     )
-    deletions = _Found(
-        applied=await _applied(
-            session, Deletion, workspace_id, _tokens(versions, DELETED)
+    deletions = _PropertyRows(
+        applied_rows=await _find_applied_rows(
+            session, Deletion, workspace_id, _tokens(versions, DELETION)
         ),
-        refused=await _refused(
-            session, RefusedDeletion, workspace_id, _tokens(versions, DELETED)
+        refused_rows=await _find_refused_rows(
+            session, RefusedDeletion, workspace_id, _tokens(versions, DELETION)
         ),
     )
 
     content_tokens = _tokens(versions, CONTENT)
-    contents = _Found(
-        applied={
-            **await _applied(session, TextContent, workspace_id, content_tokens),
-            **await _applied(session, BlobContent, workspace_id, content_tokens),
+    contents = _PropertyRows(
+        applied_rows={
+            **await _find_applied_rows(session, TextContent, workspace_id, content_tokens),
+            **await _find_applied_rows(session, BlobContent, workspace_id, content_tokens),
         },
-        refused={
-            **await _refused(session, RefusedText, workspace_id, content_tokens),
-            **await _refused(session, RefusedBlob, workspace_id, content_tokens),
+        refused_rows={
+            **await _find_refused_rows(session, RefusedText, workspace_id, content_tokens),
+            **await _find_refused_rows(session, RefusedBlob, workspace_id, content_tokens),
         },
     )
 
-    answers: list[Reconstructed] = []
+    answers: list[ReconstructedEntry] = []
     for entry in versions:
         name = names.at(entry.name_version)
         parent = parents.at(entry.parent_version)
@@ -201,7 +201,7 @@ async def reconstructed(
         content = contents.at(entry.content_version)
 
         answers.append(
-            Reconstructed(
+            ReconstructedEntry(
                 id=entry.id,
                 name=None if name is None else name.name,
                 parent=None if parent is None else parent.parent_entry_id,
@@ -211,12 +211,12 @@ async def reconstructed(
                     if content is None
                     else await _content(session, text, content)
                 ),
-                unresolved=[
+                unresolved_versions=[
                     field
                     for field, token, row in (
                         (NAME, entry.name_version, name),
                         (PARENT, entry.parent_version, parent),
-                        (DELETED, entry.deleted_version, deletion),
+                        (DELETION, entry.deleted_version, deletion),
                         (CONTENT, entry.content_version, content),
                     )
                     if token is not None and row is None

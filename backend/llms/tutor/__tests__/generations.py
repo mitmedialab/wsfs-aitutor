@@ -62,9 +62,9 @@ class _Scripted:
         self.script = script
         self.clock = clock or _Clock()
         self.rounds = rounds
-        self.conversed: list[tuple[list[Any], Sequence[Any]]] = []
+        self.conversations: list[tuple[list[Any], Sequence[Any]]] = []
 
-    def level(self, model: str | None = None) -> str:
+    def find_default_level(self, model: str | None = None) -> str:
         return "low" if model == "other-model" else "default"
 
     def messages(self, conversation: Sequence[ChatMessage]) -> list[Any]:
@@ -79,11 +79,11 @@ class _Scripted:
             else:
                 yield piece
 
-    def answer(self, conversation: Sequence[ChatMessage], model: str | None = None, thinking: Any = None) -> AsyncIterator[Any]:
+    def answer(self, conversation: Sequence[ChatMessage], model: str | None = None, thinking_level: Any = None) -> AsyncIterator[Any]:
         return self._said(self.script)
 
-    def converse(self, messages: list[Any], tools: Sequence[Any], model: Any, thinking: Any) -> AsyncIterator[Any]:
-        self.conversed.append((list(messages), tools))
+    def converse(self, messages: list[Any], tools: Sequence[Any], model: Any, thinking_level: Any) -> AsyncIterator[Any]:
+        self.conversations.append((list(messages), tools))
         return self._said(self.rounds(tools))
 
 
@@ -91,17 +91,17 @@ class _Recorded:
     """`record`, keeping what it was handed."""
 
     def __init__(self) -> None:
-        self.finished: asyncio.Future[AnswerRecord] = asyncio.get_running_loop().create_future()
+        self.answer_record: asyncio.Future[AnswerRecord] = asyncio.get_running_loop().create_future()
 
     async def __call__(self, result: AnswerRecord) -> None:
-        self.finished.set_result(result)
+        self.answer_record.set_result(result)
 
     async def wait(self) -> AnswerRecord:
-        return await asyncio.wait_for(self.finished, 5)
+        return await asyncio.wait_for(self.answer_record, 5)
 
 
-async def _heard(tutoring: Generations, token: str) -> list[Any]:
-    generation = tutoring.claim(token)
+async def _heard(generations: Generations, token: str) -> list[Any]:
+    generation = generations.claim(token)
     assert generation is not None
     return [piece async for piece in generation.follow()]
 
@@ -113,12 +113,12 @@ async def test_a_listener_who_attaches_after_the_end_still_hears_all_of_it():
     """The answer is kept, not queued. The request that asks returns before
     anybody listens, so attaching late is the ordinary case, and a second
     listener hears the same."""
-    answering, recorder = Generations(_Scripted("It ", "never ", "ends."), now=_Wall()), _Recorded()
-    token = answering.start(ASKED, recorder)
+    generations, recorder = Generations(_Scripted("It ", "never ", "ends."), now=_Wall()), _Recorded()
+    token = generations.start(ASKED, recorder)
     await recorder.wait()
 
-    assert await _heard(answering, token) == ["It ", "never ", "ends."]
-    assert await _heard(answering, token) == ["It ", "never ", "ends."]
+    assert await _heard(generations, token) == ["It ", "never ", "ends."]
+    assert await _heard(generations, token) == ["It ", "never ", "ends."]
 
 
 async def test_a_token_names_its_answer_until_the_answer_is_old():
@@ -126,19 +126,19 @@ async def test_a_token_names_its_answer_until_the_answer_is_old():
     for `LIFETIME_AFTER_END` after it ends; forgotten when the next answer
     starts after that."""
     wall = _Wall()
-    answering, recorder = Generations(_Scripted("Hi."), now=wall), _Recorded()
-    token = answering.start(ASKED, recorder)
+    generations, recorder = Generations(_Scripted("Hi."), now=wall), _Recorded()
+    token = generations.start(ASKED, recorder)
     await recorder.wait()
-    assert answering.claim(token) is not None
-    assert answering.claim(token) is answering.claim(token)
+    assert generations.claim(token) is not None
+    assert generations.claim(token) is generations.claim(token)
 
     wall.at += LIFETIME_AFTER_END - timedelta(seconds=1)
-    answering.start(ASKED, _Recorded())
-    assert answering.claim(token) is not None
+    generations.start(ASKED, _Recorded())
+    assert generations.claim(token) is not None
 
     wall.at += timedelta(seconds=2)
-    answering.start(ASKED, _Recorded())
-    assert answering.claim(token) is None
+    generations.start(ASKED, _Recorded())
+    assert generations.claim(token) is None
 
 
 async def test_time_to_first_character_is_counted_from_the_first_that_says_something():
@@ -146,8 +146,8 @@ async def test_time_to_first_character_is_counted_from_the_first_that_says_somet
     time would say when the connection opened, not when the answer began."""
     clock = _Clock()
     tutor = _Scripted(Tick(1), "", Tick(2), "Hi", Tick(4), "!", clock=clock)
-    answering, recorder = Generations(tutor, now=_Wall(), elapsed=clock), _Recorded()
-    answering.start(ASKED, recorder)
+    generations, recorder = Generations(tutor, now=_Wall(), clock=clock), _Recorded()
+    generations.start(ASKED, recorder)
 
     result = await recorder.wait()
     assert (result.first_ms, result.total_ms) == (3000, 7000)
@@ -158,12 +158,12 @@ async def test_a_failed_answer_is_recorded_with_the_model_and_level_it_was_asked
     `model` is only the default. A failed turn is the one a comparison most
     wants to tell apart."""
     tutor = _Scripted("Partly", RuntimeError("overloaded"))
-    answering, recorder = Generations(tutor, now=_Wall()), _Recorded()
-    answering.start(ASKED, recorder, model="other-model")
+    generations, recorder = Generations(tutor, now=_Wall()), _Recorded()
+    generations.start(ASKED, recorder, model="other-model")
 
     result = await recorder.wait()
     assert (result.text, result.failure) == ("Partly", "overloaded")
-    assert (result.model, result.thinking) == ("other-model", "low")
+    assert (result.model, result.thinking_level) == ("other-model", "low")
 
 
 # -- an answer that uses tools ---------------------------------------------------------
@@ -182,8 +182,8 @@ async def _with_tools(tutor: _Scripted, server: dict[str, Any]) -> AnswerRecord:
     async def pictures(_: Any) -> list[dict[str, Any]]:
         return []
 
-    answering, recorder = Generations(tutor, now=_Wall()), _Recorded()
-    answering.start_with_tools(ASKED, recorder, None, None, [DRAWING], server, pictures)
+    generations, recorder = Generations(tutor, now=_Wall()), _Recorded()
+    generations.start_with_tools(ASKED, recorder, None, None, [DRAWING], server, pictures)
     return await recorder.wait()
 
 
@@ -192,8 +192,8 @@ async def test_the_last_round_offers_no_tools_so_the_answer_ends_in_words():
     tutor = _Scripted(rounds=_always_a_call)
     result = await _with_tools(tutor, {"draw": lambda _: {"ok": True}})
 
-    assert len(tutor.conversed) == tutoring.MOST_TOOL_ROUNDS + 1
-    assert [bool(tools) for _, tools in tutor.conversed][-2:] == [True, False]
+    assert len(tutor.conversations) == tutoring.MOST_TOOL_ROUNDS + 1
+    assert [bool(tools) for _, tools in tutor.conversations][-2:] == [True, False]
     assert result.text == "In words."
 
 
@@ -212,7 +212,7 @@ async def test_the_model_s_turn_goes_back_as_the_provider_gave_it():
     tutor = _Scripted(rounds=lambda offered: [DRAW, turn] if offered else ["Done."])
     await _with_tools(tutor, {"draw": lambda _: {"ok": True, "text": "drawn"}})
 
-    second, _ = tutor.conversed[1]
+    second, _ = tutor.conversations[1]
     assert second[-2] is turn
     assert second[-1] == {
         "role": "tool",
@@ -224,7 +224,7 @@ async def test_the_model_s_turn_goes_back_as_the_provider_gave_it():
 async def test_a_browser_that_never_answers_a_call_is_given_up_on(monkeypatch: pytest.MonkeyPatch):
     """The model is told to carry on without it, and the answer goes on."""
     monkeypatch.setattr(tutoring, "TOOL_WAIT_SECONDS", 0.01)
-    tutor = _Scripted(rounds=lambda offered: [DRAW] if len(tutor.conversed) == 1 else ["Without it."])
+    tutor = _Scripted(rounds=lambda offered: [DRAW] if len(tutor.conversations) == 1 else ["Without it."])
     result = await _with_tools(tutor, server={})  # `draw` is the browser's
 
     assert result.failure is None
@@ -242,16 +242,16 @@ async def test_a_tool_that_was_not_offered_is_refused_and_never_reaches_the_brow
     events: list[dict[str, Any]] = []
     tutor = _Scripted(
         rounds=lambda offered: [ToolCall(id="c1", name="propose_edit", input={"path": "main.py"})]
-        if len(tutor.conversed) == 1
+        if len(tutor.conversations) == 1
         else ["Without it."]
     )
 
     async def pictures(_: Any) -> list[dict[str, Any]]:
         return []
 
-    answering, recorder = Generations(tutor, now=_Wall()), _Recorded()
-    token = answering.start_with_tools(ASKED, recorder, None, None, [DRAWING], {}, pictures)
-    generation = answering.claim(token)
+    generations, recorder = Generations(tutor, now=_Wall()), _Recorded()
+    token = generations.start_with_tools(ASKED, recorder, None, None, [DRAWING], {}, pictures)
+    generation = generations.claim(token)
     assert generation is not None
     async for delta in generation.follow():
         if isinstance(delta, dict):
@@ -273,11 +273,11 @@ async def test_a_server_tool_that_fails_is_told_to_the_model_and_the_answer_goes
     async def broken(_: Any) -> dict[str, Any]:
         raise RuntimeError("the database went away")
 
-    tutor = _Scripted(rounds=lambda offered: [DRAW] if len(tutor.conversed) == 1 else ["Without it."])
+    tutor = _Scripted(rounds=lambda offered: [DRAW] if len(tutor.conversations) == 1 else ["Without it."])
     result = await _with_tools(tutor, {"draw": broken})
 
     assert (result.failure, result.text) == (None, "Without it.")
-    second, _ = tutor.conversed[1]
+    second, _ = tutor.conversations[1]
     assert second[-1] == {
         "role": "tool",
         "tool_call_id": "c1",

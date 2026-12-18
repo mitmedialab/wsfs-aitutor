@@ -7,7 +7,7 @@
  * writes a model's JSON Schema (`$defs`, `$ref`, `anyOf` with null).
  */
 import * as Y from "yjs";
-import type { Problem, Saved, WatchedState } from "../../client";
+import type { Problem, SavedVersion, WatchedState } from "../../client";
 import { layout } from "../../json/document";
 import type { Json } from "../../json/parse";
 import { WatchedFiles } from "./watched.svelte";
@@ -122,15 +122,15 @@ export const ADA = "ada@example.edu";
 export const BOB = "bob@example.edu";
 
 /** A version as the server says it: saved then, by them. */
-export const createSaved = (version: string, by = ADA, at = SINCE): Saved => ({ version, saved_at: at, saved_by: by });
+export const createSaved = (version: string, by = ADA, at = SINCE): SavedVersion => ({ version, saved_at: at, saved_by: by });
 
 /** `settings.json` as the server would say it stands: in effect now, saved by Ada, unless told otherwise. */
 export const stateOf = (overrides: Partial<WatchedState> = {}): WatchedState => ({
   name: "settings.json",
   title: "Activity settings",
   current: NOW,
-  checked: SINCE,
-  looked_at: createSaved(NOW),
+  checked_at: SINCE,
+  checked_version: createSaved(NOW),
   problems: [],
   in_effect: createSaved(NOW),
   in_effect_since: SINCE,

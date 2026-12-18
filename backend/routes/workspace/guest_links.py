@@ -135,7 +135,7 @@ class GuestLinkLanding(BaseModel):
     """Whether opening it made a new guest, now signed in on this browser."""
 
 
-async def _owned(
+async def _require_own_workspace(
     session: AsyncSession, user_id: ID, workspace_id: str, *, lock: bool = False, in_it: bool = True
 ) -> Workspace:
     """The caller's own `work` workspace, which (with `in_it`) they may still
@@ -167,14 +167,14 @@ async def _is_guest(session: AsyncSession, user_id: ID) -> bool:
 
 
 @router.get("/guest-link", operation_id="workspace.guest_link.get")
-async def guest_link_standing(
+async def get_guest_link_standing(
     workspace_id: str, db_session: DBSessionDependency, user_id: UserIDDependency
 ) -> GuestLinkStanding:
     """Whether the owner may make a guest link for this workspace, and
     whether one is live. Its owner only (403)."""
-    workspace = await _owned(db_session, user_id, workspace_id)
+    workspace = await _require_own_workspace(db_session, user_id, workspace_id)
     assert workspace.activity_id is not None
-    is_allowed = await filesystems.guest_links_allowed(db_session, workspace.activity_id)
+    is_allowed = await filesystems.are_guest_links_allowed(db_session, workspace.activity_id)
     return GuestLinkStanding(
         allowed=is_allowed and not await _is_guest(db_session, user_id),
         exists=is_allowed and workspace.guest_link_hash is not None,
@@ -196,11 +196,11 @@ async def make_guest_link(
     403 unless the caller owns it and is no guest, and its activity allows
     guest links. Refused to an agent's session, since a link is a
     credential of its own (`refuse_agent_sessions`)."""
-    workspace = await _owned(db_session, user_id, request.workspace_id, lock=True)
+    workspace = await _require_own_workspace(db_session, user_id, request.workspace_id, lock=True)
     assert workspace.activity_id is not None
     if await _is_guest(db_session, user_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="A guest can't make guest links.")
-    if not await filesystems.guest_links_allowed(db_session, workspace.activity_id):
+    if not await filesystems.are_guest_links_allowed(db_session, workspace.activity_id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="This activity doesn't allow guest links."
         )
@@ -221,7 +221,7 @@ async def revoke_guest_link(
     """End this workspace's guest link, and the access of everybody who came
     in by one. Harmless when there is none. Its owner only (403), whether or
     not they may still be in it."""
-    workspace = await _owned(db_session, user_id, workspace_id, in_it=False)
+    workspace = await _require_own_workspace(db_session, user_id, workspace_id, in_it=False)
     await revoke(db_session, [workspace.id])
     await db_session.commit()
 
@@ -327,7 +327,7 @@ async def redeem_guest_link(
         )
     assert workspace.activity_id is not None and workspace.user_id is not None
     workspace_id, owner_id, activity_id = workspace.id, workspace.user_id, workspace.activity_id
-    if not await filesystems.guest_links_allowed(db_session, activity_id):
+    if not await filesystems.are_guest_links_allowed(db_session, activity_id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="This activity no longer allows guest links."
         )

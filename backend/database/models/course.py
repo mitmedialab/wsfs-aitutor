@@ -232,14 +232,14 @@ class TutorConfig(BaseModel):
         return [level for level in order if level in levels]
 
 
-def with_models(schema: dict, offered: list[str]) -> dict:
+def with_models(schema: dict, offered_models: list[str]) -> dict:
     """`TutorConfig`'s JSON schema, or one holding it, with the models the
     server offers as the model field's choices: they are known only when the
     server runs, not when the class is written."""
     choices = {
         "title": "Model",
         "description": "Which model answers. The default is the server's.",
-        "oneOf": [_choice(None, NOT_SET), *(_choice(name, name) for name in offered)],
+        "oneOf": [_choice(None, NOT_SET), *(_choice(name, name) for name in offered_models)],
         "default": None,
     }
     tutor_schema = schema.get("$defs", {}).get("TutorConfig", schema)

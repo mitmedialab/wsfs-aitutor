@@ -2,8 +2,8 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { Executed } from './Executed';
+import type { ExecutionRecord } from './ExecutionRecord';
 export type Executions = {
-    executions: Array<Executed>;
+    executions: Array<ExecutionRecord>;
 };
 

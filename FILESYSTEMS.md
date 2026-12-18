@@ -35,9 +35,8 @@ requests that make the same one at once get the same workspace. A person's
 first open makes their work under a lock, so a second open at the same
 moment waits and finds it; were anything to pass the lock by, the insert
 does nothing on the index, and both get the one there is. The model is
-`backend/database/models/workspace.py`, and the migrations are
-`backend/alembic/versions/workspace_kinds.py` and, for `work`,
-`one_work_and_activity_name.py`.
+`backend/database/models/workspace.py`, and its migration is
+`backend/alembic/versions/initial.py`.
 
 Every existing workspace is `work`. Its scope columns kept their names, so
 nothing that reads a person's work changed. Routes that only make sense for
@@ -222,7 +221,7 @@ Schema when an editor can draw it as a form.
   guest as "a guest": `PEOPLE` in `routes/watched.py`).
 - **Told, not asked.** Each check that changes where a file stands is told to
   every page that has the workspace open, over its event stream (`GET
-  /wsfs/workspaces/{id}/stream`): an `event: watched` beside the file events,
+  /wsfs/workspaces/{id}/stream`): an `event: watched_state` beside the file events,
   holding the same state without the schema, only its hash. A stream also
   says where each watched file stands as it opens, after its replay, so a
   page that connects (or reconnects) after a change still has it. These have
@@ -298,13 +297,13 @@ and the editor draws them as a form from their schema.
   slug to the platform, and a course's name to the platform. A version
   whose check passed, but whose name or slug another write took a moment
   later, is refused by the database, with the same problem the check gives
-  (`settings_files.TAKEN`).
+  (`settings_files.UNIQUENESS_PROBLEMS`).
 - **Paths** in the settings name files in `/course/` or `/activity/`. A
   path to a file that isn't there yet is a note, and skipped until it is
   there; the rest of the version takes effect.
 - **The first file.** Making a course or an activity writes its file.
   One made before settings were files gets its file from its row at the
-  next start (`settings_files.written_at_start`), written as its course's
+  next start (`settings_files.write_first_settings_files`), written as its course's
   first instructor. Anything that sets one before then writes it first
   (`settings_files.ensure`).
 - **Copying an activity** copies its `/activity` files, settings and all,

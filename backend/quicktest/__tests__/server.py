@@ -175,5 +175,5 @@ def test_only_the_apps_own_modules_are_watched(tmp_path: pathlib.Path):
     ):
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text("")
-    watched = {os.path.relpath(p, tmp_path) for p in project_sources(str(tmp_path))}
-    assert watched == {"main.py", "routes/auth.py"}
+    watched_paths = {os.path.relpath(p, tmp_path) for p in project_sources(str(tmp_path))}
+    assert watched_paths == {"main.py", "routes/auth.py"}

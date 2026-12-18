@@ -285,7 +285,7 @@ async def get_access_token(
     user = (await User.Get(db_session, lambda cls: cls.id == user_id)).one_or_none()
     if user is None or user.refresh_token_version != version:
         # A version behind the user's own is a session that was ENDED rather
-        # than one that expired: `logout` bumps the version, and it bumps it
+        # than one that expired: `log_out` bumps the version, and it bumps it
         # for every device at once. That is the case that leaves somebody
         # else's tab holding a token it can never renew -- worth being able
         # to count, because a client cannot tell you it is in that state.
@@ -414,13 +414,13 @@ async def oidc_endpoints(client: AsyncClient) -> OIDCConfig:
 
 
 @router.get("/oidc")
-async def login_oidc(route: Optional[str], db_session: DBSessionDependency):
+async def start_oidc_login(route: Optional[str], db_session: DBSessionDependency):
     """Begin signing in with the deployment's own OpenID Connect provider.
 
     `route` (base64url) is where to land afterwards. 404 unless the provider
     is configured.
     """
-    if not oidc_offered():
+    if not is_oidc_offered():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     state = await create_state(db_session, route)
     async with AsyncClient() as client:
@@ -433,7 +433,7 @@ async def login_oidc(route: Optional[str], db_session: DBSessionDependency):
 
 
 @router.get(oidc_redirect_path)
-async def oidc_callback(
+async def finish_oidc_login(
     request: Request, db_session: DBSessionDependency, background_tasks: BackgroundTasks
 ):
     """Where the OpenID Connect provider sends the browser back: sets the
@@ -443,7 +443,7 @@ async def oidc_callback(
     and this client. 400 for a state that is not this browser's, or an email
     with no account here. See `routes/__tests__/oidc.py`.
     """
-    if not oidc_offered():
+    if not is_oidc_offered():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     async with AsyncClient() as client:
         check_state(request)
@@ -536,17 +536,17 @@ microsoft_config = OIDCConfig(
 )
 
 
-def microsoft_offered() -> bool:
+def is_microsoft_offered() -> bool:
     """Whether the deployment names a Microsoft client and its tenant."""
     return bool(microsoft_config.client_id and microsoft_tenant)
 
 
 @router.get("/microsoft")
-async def login_microsoft(route: Optional[str], db_session: DBSessionDependency):
+async def start_microsoft_login(route: Optional[str], db_session: DBSessionDependency):
     """Begin signing in with Microsoft. `route` (base64url) is where to land
     afterwards. 404 unless `MICROSOFT_CLIENT_ID` and `MICROSOFT_TENANT_ID`
     are set."""
-    if not microsoft_offered():
+    if not is_microsoft_offered():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Microsoft sign-in is not set up.")
     state = await create_state(db_session, route)
     response = RedirectResponse(
@@ -557,7 +557,7 @@ async def login_microsoft(route: Optional[str], db_session: DBSessionDependency)
 
 
 @router.get(microsoft_redirect_path)
-async def microsoft_callback(
+async def finish_microsoft_login(
     request: Request, db_session: DBSessionDependency, background_tasks: BackgroundTasks
 ):
     """Where Microsoft sends the browser back: sets the refresh cookie and
@@ -568,7 +568,7 @@ async def microsoft_callback(
     client, and issued by the configured tenant (`microsoft_tenant`); anything
     else is refused, whatever the token's own header says. See
     `routes/__tests__/microsoft.py`."""
-    if not microsoft_offered():
+    if not is_microsoft_offered():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Microsoft sign-in is not set up.")
     async with AsyncClient() as client:
         check_state(request)
@@ -634,7 +634,7 @@ github_config = OIDCConfig(
 
 
 @router.get("/github")
-async def login_github(route: Optional[str], db_session: DBSessionDependency):
+async def start_github_login(route: Optional[str], db_session: DBSessionDependency):
     """Begin signing in with GitHub. `route` (base64url) is where to land
     afterwards. 404 unless `GITHUB_CLIENT_ID` is set."""
     if not github_config.client_id:
@@ -648,7 +648,7 @@ async def login_github(route: Optional[str], db_session: DBSessionDependency):
 
 
 @router.get(github_redirect_path)
-async def github_callback(
+async def finish_github_login(
     request: Request, db_session: DBSessionDependency, background_tasks: BackgroundTasks
 ):
     """Where GitHub sends the browser back: sets the refresh cookie and
@@ -726,7 +726,7 @@ class DevRefreshToken:
 
 
 @router.post("/logout", operation_id="auth.logout", dependencies=[Depends(refuse_agent_sessions)])
-async def logout(
+async def log_out(
     response: Response, db_session: DBSessionDependency, user_id: UserIDDependency
 ):
     """End every session of this user's, on every device.
@@ -756,7 +756,7 @@ async def logout(
 # -- which providers to offer ----------------------------------------------------
 
 
-def oidc_offered() -> bool:
+def is_oidc_offered() -> bool:
     """Whether the deployment names an OpenID Connect issuer and client."""
     return bool(oidc_issuer and oidc_config.client_id)
 
@@ -799,23 +799,23 @@ def development_sign_in() -> DevelopmentSignIn | None:
     development."""
     if not mode.dev_mode:
         return None
-    from dev import seeded_people
+    from dev import list_seeded_people
 
     return DevelopmentSignIn(
-        people=[SeededPerson(email=email, about=about) for email, about in seeded_people()]
+        people=[SeededPerson(email=email, about=about) for email, about in list_seeded_people()]
     )
 
 
 @router.get("/providers", operation_id="auth.providers")
-async def login_providers() -> LoginProviders:
+async def list_login_providers() -> LoginProviders:
     """The sign-in buttons to show: only the providers that have credentials,
     and in development the form that signs in as anybody."""
     providers: list[LoginProvider] = []
-    if oidc_offered():
+    if is_oidc_offered():
         providers.append(LoginProvider(path="oidc", label=oidc_button_label))
     if github_config.client_id:
         providers.append(LoginProvider(path="github", label="Sign in with GitHub"))
-    if microsoft_offered():
+    if is_microsoft_offered():
         providers.append(
             LoginProvider(path="microsoft", label="Sign in with Microsoft")
         )

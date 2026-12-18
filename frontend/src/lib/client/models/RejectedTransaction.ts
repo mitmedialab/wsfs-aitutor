@@ -2,10 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-/**
- * Drafts whose work has since reached everybody else.
- */
-export type Clearing = {
-    transactions: Array<string>;
+export type RejectedTransaction = {
+    transaction: string;
+    reason: string;
+    version?: (string | null);
 };
 

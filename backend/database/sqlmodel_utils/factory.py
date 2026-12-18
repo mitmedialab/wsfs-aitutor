@@ -56,7 +56,7 @@ async def try_create_all(
 TSomeModelWithID = TypeVar("TSomeModelWithID", bound=WithID)
 
 
-async def repeated_try_create(
+async def create_with_retries(
     db: AsyncSession, element: TSomeModelWithID, max_attempts=5
 ) -> TSomeModelWithID | None:
     """`try_create`, retried with a new id after each `IntegrityError`, up to
@@ -124,9 +124,9 @@ class Factory(WithID, IsAbstractClass):
         instance: Self,
         max_attempts=DEFAULT_TRY_CREATE_MAX_ATTEMPTS,
     ) -> Coroutine[Any, Any, Self | None]:
-        """Insert `instance`: see `repeated_try_create`. None if it could
+        """Insert `instance`: see `create_with_retries`. None if it could
         not be made."""
-        return repeated_try_create(
+        return create_with_retries(
             db_session,
             instance,
             max_attempts,
@@ -197,7 +197,7 @@ class Factory(WithID, IsAbstractClass):
 
         Still None at runtime if every attempt hit an integrity error. An id
         colliding five times is the case nobody writes code for; a clash on
-        another unique column is not (see `repeated_try_create`).
+        another unique column is not (see `create_with_retries`).
         """
         return await self.Try_Create(  # pyright: ignore[reportReturnType]
             db_session, self, max_attempts

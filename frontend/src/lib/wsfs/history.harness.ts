@@ -10,7 +10,7 @@ const A = "01a01976-a100-7000-8000-000000000001";
 const B = "01a01976-a101-7000-8000-000000000002";
 
 const server = (transaction: string, standing: string, acceptedAt: string, size: number | null): Version_ =>
-  ({ transaction, standing, kind: "text", size, why: null, at: { minted: null, offset: null, accepted: acceptedAt } }) as never;
+  ({ transaction, standing, kind: "text", size, why: null, at: { minted_at: null, offset: null, accepted_at: acceptedAt } }) as never;
 
 export const mergeOneFile = (alsoAnswered = false) =>
   mergeHistory(
@@ -31,6 +31,6 @@ export const mergeOneFile = (alsoAnswered = false) =>
     transaction: one.transaction,
     standing: one.standing,
     size: one.size,
-    minted: one.at.minted ?? null,
-    accepted: one.at.accepted ?? null,
+    minted_at: one.at.minted_at ?? null,
+    accepted_at: one.at.accepted_at ?? null,
   }));

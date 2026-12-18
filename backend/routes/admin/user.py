@@ -76,7 +76,7 @@ class EnrollUser:
         """The enrollment's encoded id."""
 
 
-async def enrolled(
+async def save_enrollment(
     db: AsyncSession, user_id: str, course_id: str, role: CourseRole
 ) -> CourseEnrollment:
     """Enroll, or change the role of an enrollment there already is. 400 for
@@ -105,5 +105,5 @@ async def enroll_user(
 ) -> EnrollUser.Response:
     """Enroll a user in a course with a role, or change the role they have
     there. Platform admins only."""
-    enrollment = await enrolled(db, request.user_id, request.course_id, request.role)
+    enrollment = await save_enrollment(db, request.user_id, request.course_id, request.role)
     return EnrollUser.Response(id=encode_uuid(enrollment.id))

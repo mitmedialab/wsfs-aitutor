@@ -40,17 +40,17 @@ from .models import (
 BEFORE_ANY_POSITION = 0
 
 
-def occurred(transaction: UUID, offset: int | None, accepted: datetime) -> Occurrence:
+def build_occurrence(transaction: UUID, offset: int | None, accepted_at: datetime) -> Occurrence:
     """Both clocks that saw one transaction, from the three things a row holds.
 
     Taken apart rather than taking a row, because content reaches this through
     a union of two logs and arrives as columns rather than as an object.
     """
-    return Occurrence(minted=minted_at(transaction), offset=offset, accepted=accepted)
+    return Occurrence(minted_at=minted_at(transaction), offset=offset, accepted_at=accepted_at)
 
 
 def occurrence_of(row: TransactionRow) -> Occurrence:
-    return occurred(row.id, row.utc_offset, row.timestamp)
+    return build_occurrence(row.id, row.utc_offset, row.timestamp)
 
 
 Lookup = Callable[[UUID], Awaitable["Node | None"]]
@@ -59,7 +59,7 @@ Lookup = Callable[[UUID], Awaitable["Node | None"]]
 
 @final
 @dataclass(frozen=True)
-class Held:
+class HoldingWrite:
     """Which write currently holds an entry's content, and where it landed."""
 
     version: UUID
@@ -81,8 +81,8 @@ class Node:
     parent_version: UUID
     deleted: bool
     deleted_version: UUID
-    content: Held | None
-    modified: Occurrence
+    content: HoldingWrite | None
+    modified_at: Occurrence
     """Whichever of the four rows above landed last -- the entry's mtime."""
 
     @property
@@ -113,7 +113,7 @@ class Node:
             parent_version=self.parent_version,
             deleted_version=self.deleted_version,
             content_version=self.content_version,
-            modified=self.modified,
+            modified_at=self.modified_at,
         )
 
 
@@ -126,11 +126,11 @@ class Namespace(NamedTuple):
     deletion: type[Deletion]
 
 
-def modified_of(
+def find_last_modification(
     name: Name,
     parent: Parent,
     deletion: Deletion,
-    content: Held | None,
+    content: HoldingWrite | None,
 ) -> Occurrence:
     """Of the rows that currently place an entry, when the last of them landed.
 
@@ -149,11 +149,11 @@ def modified_of(
 
 
 def node_of(row: Row[Any]) -> Node:
-    entry, name, parent, deletion, version, position, kind, accepted, offset = row
+    entry, name, parent, deletion, version, position, kind, accepted_at, offset = row
     content = (
         None
         if version is None
-        else Held(version, position, Kind(kind), occurred(version, offset, accepted))
+        else HoldingWrite(version, position, Kind(kind), build_occurrence(version, offset, accepted_at))
     )
     return Node(
         entry=entry,
@@ -165,7 +165,7 @@ def node_of(row: Row[Any]) -> Node:
         deleted=deletion.deleted,
         deleted_version=deletion.id,
         content=content,
-        modified=modified_of(name, parent, deletion, content),
+        modified_at=find_last_modification(name, parent, deletion, content),
     )
 
 
@@ -224,14 +224,14 @@ class Tree:
     def _newest_content(self, workspace_id: UUID, entry_id: UUID | None = None) -> Any:
         """Content lives in two logs, and the newer row is the entry's kind:
         there is no kind field anywhere, so there is none to fall out of step."""
-        def written(log: type[ContentRow], kind: Kind):
+        def select_writes(log: type[ContentRow], kind: Kind):
             rows = (
                 select(
                     col(log.entry_id).label("entry_id"),
                     col(log.id).label("version"),
                     col(log.position).label("position"),
                     literal(kind.value).label("kind"),
-                    col(log.timestamp).label("accepted"),
+                    col(log.timestamp).label("accepted_at"),
                     col(log.utc_offset).label("offset"),
                 )
                 .join(Entry, col(Entry.id) == col(log.entry_id))
@@ -240,8 +240,8 @@ class Tree:
             return rows if entry_id is None else rows.where(col(log.entry_id) == entry_id)
 
         both = union_all(
-            written(TextContent, Kind.TEXT),
-            written(BlobContent, Kind.BINARY),
+            select_writes(TextContent, Kind.TEXT),
+            select_writes(BlobContent, Kind.BINARY),
         ).subquery()
         return (
             select(
@@ -249,7 +249,7 @@ class Tree:
                 both.c.version,
                 both.c.position,
                 both.c.kind,
-                both.c.accepted,
+                both.c.accepted_at,
                 both.c.offset,
             )
             .distinct(both.c.entry_id)
@@ -264,7 +264,7 @@ class Tree:
             content.c.version,
             content.c.position,
             content.c.kind,
-            content.c.accepted,
+            content.c.accepted_at,
             content.c.offset,
         ).outerjoin(content, content.c.entry_id == Entry.id)
 
@@ -288,14 +288,14 @@ class Tree:
             col(namespace.deletion.deleted) == False,  # noqa: E712
         )
 
-    async def name_taken(
+    async def is_name_taken(
         self,
         session: AsyncSession,
         workspace_id: UUID,
         *,
         parent: UUID | None,
         name: str,
-        excluding: UUID | None,
+        excluded_id: UUID | None,
     ) -> bool:
         """Uniqueness among LIVE siblings, case-sensitively.
 
@@ -308,10 +308,10 @@ class Tree:
         controller -- one writer at a time, per workspace.
         """
         namespace, siblings = self._live_children(workspace_id, parent)
-        conflicting = siblings.where(
-            col(namespace.name.name) == name, self._other_than(excluding)
+        conflicts = siblings.where(
+            col(namespace.name.name) == name, self._other_than(excluded_id)
         )
-        return (await session.exec(conflicting)).first() is not None
+        return (await session.exec(conflicts)).first() is not None
 
     async def at_root(
         self, session: AsyncSession, workspace_id: UUID, name: str
@@ -324,7 +324,7 @@ class Tree:
         ).first()
         return None if row is None else await self.node(session, workspace_id, row[0].id)
 
-    async def claimed_first(
+    async def is_claimed_first(
         self,
         session: AsyncSession,
         workspace_id: UUID,
@@ -332,7 +332,7 @@ class Tree:
         parent: UUID | None,
         name: str,
         before: int,
-        excluding: UUID,
+        excluded_id: UUID,
     ) -> bool:
         """Whether a live sibling took this name earlier than `before`.
 
@@ -344,7 +344,7 @@ class Tree:
         earlier = siblings.where(
             col(namespace.name.name) == name,
             col(namespace.name.position) < before,
-            col(Entry.id) != excluding,
+            col(Entry.id) != excluded_id,
         )
         return (await session.exec(earlier)).first() is not None
 

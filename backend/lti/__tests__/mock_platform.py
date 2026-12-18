@@ -64,12 +64,12 @@ class MockPlatform:
         self.sub = f"lms-user-{self.suffix}"
         self.email = f"ada-{self.suffix}@example.edu"
         self.signer = Signer("platform-key-1")
-        self.published = [self.signer]
+        self.published_signers = [self.signer]
         self.fetches = 0
         self.clock = 0.0
         self.down = False
         """Its keyset can't be had."""
-        self.held: asyncio.Event | None = None
+        self.fetch_gate: asyncio.Event | None = None
         """Set, a fetch waits for it: to have several launches want one at once."""
         self.extra: list[dict[str, Any]] = []
         """Published beside its signers' keys."""
@@ -77,11 +77,11 @@ class MockPlatform:
     async def fetch(self, url: str) -> dict[str, Any]:
         assert url == self.jwks_url, url
         self.fetches += 1
-        if self.held is not None:
-            await self.held.wait()
+        if self.fetch_gate is not None:
+            await self.fetch_gate.wait()
         if self.down:
             raise KeysetUnavailable("down")
-        return {"keys": [signer.jwk for signer in self.published] + self.extra}
+        return {"keys": [signer.jwk for signer in self.published_signers] + self.extra}
 
     def keys(self) -> PlatformKeys:
         return PlatformKeys(fetch=self.fetch, clock=lambda: self.clock)

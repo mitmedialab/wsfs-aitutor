@@ -6,7 +6,7 @@ deployment it serves the built frontend from `./static` at `/`.
 """
 
 from database.root import db, CAPACITY
-from utils.admission import Admission, RESERVED
+from utils.admission import Admission, RESERVED_CONNECTIONS
 from routes import (
     activity,
     agent_login,
@@ -30,7 +30,7 @@ from mode import test_mode, dev_mode
 from utils.base58 import NotAnId
 from utils.frontend import Frontend
 from utils.jwt import JWT_Config
-from wsfs.collaboration import chosen as collaboration_chosen
+from wsfs.collaboration import read_collaboration_kind as collaboration_chosen
 from wsfs.collaboration import generation as rooms_generation
 
 from wsfs.main import router as wsfs_router
@@ -73,15 +73,15 @@ async def lifespan(app: FastAPI):
     # app acts on that committed while nothing was watching (wsfs/watch.py).
     # In the background: a check of a file that hasn't moved on is two
     # reads, but there is one per course and activity.
-    reconciling = asyncio.create_task(_at_start())
+    reconciliation = asyncio.create_task(_at_start())
     yield
-    _ = reconciling.cancel()
+    _ = reconciliation.cancel()
 
 
 async def _at_start() -> None:
     from routes import settings_files
 
-    await settings_files.written_at_start()
+    await settings_files.write_first_settings_files()
     await get_backend().watcher.reconcile()
 
 
@@ -116,7 +116,7 @@ class CrossOriginIsolationHeaders(BaseHTTPMiddleware):
 
 app.add_middleware(CrossOriginIsolationHeaders)
 
-app.add_middleware(Admission, limit=CAPACITY - RESERVED)
+app.add_middleware(Admission, limit=CAPACITY - RESERVED_CONNECTIONS)
 """ADDED BEFORE CORS, which means CORS wraps it (see
 `test_cors_wraps_the_admission_gate`): middleware added later sits
 further out, and a 503 that reaches a browser without the CORS headers cannot
