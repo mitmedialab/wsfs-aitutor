@@ -121,6 +121,10 @@ The files on screen are named, not sent (`_shown` in `tutor.py`). Each one
 gets a line:
 - its path, as the student sees it;
 - its length in lines, or its type when it is not text;
+- for a starter file with a markdown file shown above it, that file's path:
+  "(its metadata, shown above it: /activity/INSTRUCTIONS.md)"
+  (`metadata_in_work` in `backend/routes/workspace/starter_files.py`). The
+  path, not the text: the tutor reads it with `read_file` when it needs it;
 - what its editor shows of it: the lines in view, the cursor, a selection
   (`frontend/src/lib/workspace/editor-view.ts`);
 - for each file whose terminal shows runs, how many, and how the latest

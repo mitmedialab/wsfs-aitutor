@@ -57,6 +57,45 @@ export const SETTINGS = {
   tutor: { mode: "hints" },
 };
 
+/**
+ * A list of objects, as pydantic describes `starter_files` in an activity's
+ * settings: each a required path and an optional path of what is shown
+ * above it, titled for staff.
+ */
+export const STARTERS_SCHEMA = {
+  $defs: {
+    StarterFileSetting: {
+      additionalProperties: false,
+      properties: {
+        path: { title: "File or folder", type: "string", description: "A file in this activity's files." },
+        metadata: {
+          anyOf: [{ type: "string" }, { type: "null" }],
+          default: null,
+          title: "Shown above it",
+          description: "A markdown file shown above it.",
+        },
+      },
+      required: ["path"],
+      title: "Starter file",
+      type: "object",
+    },
+  },
+  properties: {
+    starter_files: {
+      items: { $ref: "#/$defs/StarterFileSetting" },
+      title: "Starter files",
+      type: "array",
+    },
+  },
+  title: "ActivitySettings",
+  type: "object",
+} as const;
+
+/** Two starter files, one with a file shown above it. */
+export const STARTERS: { starter_files: Record<string, string>[] } = {
+  starter_files: [{ path: "/activity/main.py", metadata: "/activity/INSTRUCTIONS.md" }, { path: "/activity/data/" }],
+};
+
 /** A file's shared text, holding `content` (laid out as the app writes JSON, when it isn't already text). */
 export const textOf = (content: Json | string = SETTINGS) => {
   const text = new Y.Doc().getText("file");

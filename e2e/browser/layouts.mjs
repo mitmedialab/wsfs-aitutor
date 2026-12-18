@@ -6,13 +6,17 @@
  *   node browser/layouts.mjs
  *
  * Signs in as the seeded admin, makes a new activity in the seeded course
- * with two starter files, and sets its layout through the admin route,
- * which writes it into the activity's `settings.json`
+ * with two starter files, `main.py` with `INSTRUCTIONS.md` shown above it
+ * (its `metadata`), and sets its layout through the admin route, which
+ * writes it into the activity's `settings.json`
  * (`backend/routes/settings_files.py`). A new student then opens it:
  *
  *   full           the explorer, the open files and the tutor, whose empty
- *                  chat says the defaults ("Ask the tutor");
- *   file_and_chat  `main.py` open beside the tutor, and no explorer;
+ *                  chat says the defaults ("Ask the tutor"); `main.py`,
+ *                  opened, has the instructions' text above it, and
+ *                  `notes.md` has nothing;
+ *   file_and_chat  `main.py` open beside the tutor, the instructions' text
+ *                  above it, and no explorer;
  *   chat           the tutor alone, saying what the activity's settings
  *                  set (`tutor.chat_title` and the rest).
  *
@@ -52,6 +56,32 @@ const api = (page, method, path, body) =>
     },
     { method, path, body },
   );
+
+/** What `INSTRUCTIONS.md` says, which the student sees above `main.py`. */
+const INSTRUCTIONS = "# Count to ten\n\nPrint the numbers from 1 to 10, one per line.\n";
+
+/**
+ * The panel above the file on screen (`ProblemHeader.svelte`): its text,
+ * and whether it sits above the editor. Null when none is on screen.
+ */
+const problemShown = (page) =>
+  page.evaluate(() => {
+    const visible = (element) => {
+      if (!element) return false;
+      const box = element.getBoundingClientRect();
+      if (box.width === 0 || box.height === 0) return false;
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return hit !== null && (element === hit || element.contains(hit));
+    };
+    const header = [...document.querySelectorAll('[data-region="problem-header"]')].find(visible);
+    if (!header) return null;
+    const editor = [...document.querySelectorAll(".monaco-editor")].find(visible);
+    const body = header.querySelector('[data-region="problem-header-body"]');
+    return {
+      text: (body?.textContent ?? "").replace(/\s+/g, " ").trim(),
+      above: editor !== undefined && header.getBoundingClientRect().bottom <= editor.getBoundingClientRect().top + 1,
+    };
+  });
 
 /** Whether each part of the workspace is on screen. */
 const shown = (page) =>
@@ -108,11 +138,30 @@ try {
     time_zone: "UTC",
   });
   check("a new activity", made.status === 200 && made.body?.slug, JSON.stringify(made));
+  // All three are written into the activity's files; then its settings
+  // name two of them, with the third shown above `main.py`.
   const placed = await api(admin, "POST", "/admin/fs/starter_files", {
     activity_id: made.body.id,
-    starter_files: { "main.py": { content: 'print("one file")\n' }, "notes.md": { content: "# Notes\n" } },
+    starter_files: {
+      "main.py": { content: 'print("one file")\n' },
+      "notes.md": { content: "# Notes\n" },
+      "INSTRUCTIONS.md": { content: INSTRUCTIONS },
+    },
   });
-  check("its starter files are set", placed.status === 200, JSON.stringify(placed));
+  check("its files are written", placed.status === 200, JSON.stringify(placed));
+  const written = (await api(admin, "GET", `/admin/workspace/config?activity_id=${made.body.id}`)).body;
+  const named = await api(admin, "POST", "/admin/workspace/config", {
+    activity_id: made.body.id,
+    config: {
+      ...written,
+      starter_files: [{ path: "/activity/main.py", metadata: "/activity/INSTRUCTIONS.md" }, { path: "/activity/notes.md" }],
+    },
+  });
+  check(
+    "its starter files are main.py, with INSTRUCTIONS.md shown above it, and notes.md",
+    named.status === 200 && named.body?.starter_files?.[0]?.metadata === "/activity/INSTRUCTIONS.md",
+    JSON.stringify(named).slice(0, 300),
+  );
 
   const layout = async (kind, file = null, tutor = {}) => {
     const config = (await api(admin, "GET", `/admin/workspace/config?activity_id=${made.body.id}`)).body;
@@ -140,6 +189,35 @@ try {
       full.placeholder === "Ask a question…",
     JSON.stringify(full),
   );
+  await student.getByRole("treeitem", { name: "main.py", exact: true }).waitFor({ timeout: 60_000 }).catch(() => undefined);
+  const tree = await student.evaluate(() =>
+    [...(document.querySelector("file-tree-container")?.shadowRoot?.querySelectorAll("[role=treeitem]") ?? [])].map((row) =>
+      row.getAttribute("aria-label"),
+    ),
+  );
+  check(
+    "full: the student is given main.py and notes.md, and not INSTRUCTIONS.md",
+    tree.includes("main.py") && tree.includes("notes.md") && !tree.includes("INSTRUCTIONS.md"),
+    JSON.stringify(tree),
+  );
+
+  // notes.md first, while nothing else is open: no file beside it can be
+  // the one with the panel.
+  await student.getByRole("treeitem", { name: "notes.md", exact: true }).click({ timeout: 30_000 });
+  await student.waitForSelector(".monaco-editor", { timeout: 60_000 }).catch(() => undefined);
+  await student.waitForTimeout(2_000);
+  const aboveNotes = await problemShown(student);
+  check("full: notes.md, with no metadata, has nothing above it", aboveNotes === null, JSON.stringify(aboveNotes));
+
+  await student.getByRole("treeitem", { name: "main.py", exact: true }).click({ timeout: 30_000 });
+  await student.waitForSelector('[data-region="problem-header"]', { timeout: 60_000 }).catch(() => undefined);
+  await student.waitForTimeout(1_500);
+  const aboveMain = await problemShown(student);
+  check(
+    "full: main.py opened has the instructions' text above it",
+    aboveMain?.text.includes("Print the numbers from 1 to 10") && aboveMain.above,
+    JSON.stringify(aboveMain),
+  );
   if (process.env.SHOTS) await student.screenshot({ path: `${process.env.SHOTS}/layout-full.png` });
 
   const notAStarter = await layout("file_and_chat", "/activity/settings.json");
@@ -158,6 +236,12 @@ try {
   check("file_and_chat: the file and the tutor, and no explorer", !single.explorer && single.editor && single.tutor, JSON.stringify(single));
   const tab = await student.getByText("main.py", { exact: true }).first().isVisible().catch(() => false);
   check("the file shown is main.py", tab);
+  const aboveTheOne = await problemShown(student);
+  check(
+    "file_and_chat: the instructions' text is above main.py",
+    aboveTheOne?.text.includes("Print the numbers from 1 to 10") && aboveTheOne.above,
+    JSON.stringify(aboveTheOne),
+  );
   if (process.env.SHOTS) await student.screenshot({ path: `${process.env.SHOTS}/layout-file-and-chat.png` });
 
   // A guest, by the student's guest link: no tutor, so the one file alone.

@@ -4,7 +4,7 @@
  */
 import { Model } from "./FileTree.svelte";
 import { index as indexOf } from "../wsfs/paths";
-import { setHeaderFor } from "./headers";
+import { setHeaders } from "./headers";
 import type { Metadata } from "../wsfs/contract";
 import { entriesFor, type Spec } from "./tree-drops.harness";
 
@@ -76,15 +76,15 @@ export const writable = () => new Model(workspace());
 export const sealed = () => new Model(workspace(), { readonly: true });
 
 /**
- * A tree whose file has a problem attached to it.
+ * A tree whose file has text shown above it, as a starter file does.
  *
- * The header table is by NAME and global to the module, with no way to take
- * an entry back out -- so this uses a name no other test's tree has, rather
- * than `main.py`, and every other test keeps an unclaimed file.
+ * The header table is global to the module, and stays as the last test set
+ * it -- so this uses a path no other test's tree has, rather than `main.py`,
+ * and every other test keeps an unclaimed file.
  */
 export const SPOKEN_FOR = "greet.py";
 export const spokenFor = () => {
-  setHeaderFor(SPOKEN_FOR, "## Write a program that greets somebody");
+  setHeaders([{ path: SPOKEN_FOR, metadata_text: "## Write a program that greets somebody" }]);
   return new Model(workspace(SPOKEN_FOR));
 };
 

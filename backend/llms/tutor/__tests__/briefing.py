@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from conftest import TestSession
 from database.models.course import Course, TutorConfig
-from database.models.course_activity import CourseActivity, WorkspaceConfig
+from database.models.course_activity import CourseActivity, StarterFileSetting, WorkspaceConfig
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
 from llms.tutor import board, briefing, document, mounts, scratch
@@ -209,7 +209,7 @@ async def test_the_layout_says_which_files_the_tutor_may_change(test_session: Te
     event = await test_session.get(CourseActivity, here.event.id)
     assert event is not None
     event.workspace_config = WorkspaceConfig(
-        starter_files=["/activity/main.py"], layout="file_and_chat", layout_file="/activity/main.py"
+        starter_files=[StarterFileSetting(path="/activity/main.py")], layout="file_and_chat", layout_file="/activity/main.py"
     )
     await test_session.commit()
 

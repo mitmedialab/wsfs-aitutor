@@ -7,10 +7,10 @@
  *
  * The server has already placed the files themselves in the
  * workspace (`routes/workspace/starter_files.py`); this is what the
- * client shows beside them.
+ * page shows above them.
  */
 export type StarterFile = {
     path: string;
-    metadata?: (string | null);
+    metadata_text?: (string | null);
 };
 

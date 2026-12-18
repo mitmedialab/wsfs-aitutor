@@ -14,8 +14,8 @@ from sqlmodel import col, select
 
 from conftest import TestClient, TestSession
 from database.models.course import Course
-from database.models.course_activity import ActivitySlug, CourseActivity
-from database.models.file_system import GivenStarterFile, StarterFile, StarterFileMetaData, StarterFilePlacement
+from database.models.course_activity import ActivitySlug, CourseActivity, StarterFileSetting
+from database.models.file_system import GivenStarterFile
 from database.sqlmodel_utils.management import create_tables_for_models
 from routes import filesystems, settings_files
 from routes.__tests__.roles import course_with_events, someone
@@ -35,8 +35,7 @@ PAST = -1
 async def _course(session: TestSession):
     await role_tables(session)
     await create_tables_for_models(
-        session, ActivitySlug, StarterFile, StarterFileMetaData, StarterFilePlacement, GivenStarterFile,
-        *wsfs_models.TABLES,
+        session, ActivitySlug, GivenStarterFile, *wsfs_models.TABLES,
     )
     course, [event] = await course_with_events(session, PAST)
     staff, header = await someone(session, (course, "instructor"))
@@ -128,11 +127,12 @@ async def test_what_the_file_says_takes_effect(test_client: TestClient, test_ses
     activity_id = decode_uuid((await _made(test_client, header, course, "Loops"))["id"])
     workspace = await _files_of(test_session, activity_id)
 
-    await _write(workspace, staff, {"main.py": "print(1)\n"})
+    await _write(workspace, staff, {"main.py": "print(1)\n", "INSTRUCTIONS.md": "# Count to ten\n"})
     await _changed(
         workspace, staff,
         name="Loops, again", slug="loops-again", peer_to_peer=True, release="2027-02-01T10:30",
-        starter_files=["/activity/main.py"], layout="file_and_chat", layout_file="/activity/main.py",
+        starter_files=[{"path": "/activity/main.py", "metadata": "/activity/INSTRUCTIONS.md"}],
+        layout="file_and_chat", layout_file="/activity/main.py",
         tutor={"answers": False, "model": None, "changes": "never"},
     )
 
@@ -142,7 +142,9 @@ async def test_what_the_file_says_takes_effect(test_client: TestClient, test_ses
     assert await _slug(test_session, activity_id) == "loops-again"
     assert row.workspace_config is not None
     assert row.workspace_config.tutor_enabled is False and row.workspace_config.tutor.changes == "never"
-    assert row.workspace_config.starter_files == ["/activity/main.py"]
+    assert row.workspace_config.starter_files == [
+        StarterFileSetting(path="/activity/main.py", metadata="/activity/INSTRUCTIONS.md")
+    ]
     settings = await tutor_settings(test_session, Workspace(kind="work", name="", activity_id=activity_id))
     assert (settings.layout, settings.layout_file) == ("file_and_chat", "main.py")
 
@@ -197,14 +199,15 @@ async def test_a_path_not_there_yet_is_a_note_and_the_rest_takes_effect(
     await _changed(
         workspace, staff,
         name="Loops 2",
-        starter_files=["/activity/later.py"],
+        starter_files=[{"path": "/activity/later.py", "metadata": "/activity/LATER.md"}],
         tutor={"instructions": ["/course/STYLE.md", "/activity/DETAILS.md"]},
     )
 
     state = await _state(workspace)
     assert state.in_effect == state.current
     assert {(problem.where, problem.blocks) for problem in state.problems} == {
-        ("/starter_files/0", False),
+        ("/starter_files/0/path", False),
+        ("/starter_files/0/metadata", False),
         ("/tutor/instructions/0", False),
         ("/tutor/instructions/1", False),
     }
@@ -224,15 +227,25 @@ async def test_paths_outside_the_course_and_the_activity_and_odd_layouts_are_ref
         return {problem.where for problem in (await _state(workspace)).problems if problem.blocks}
 
     assert await wheres(tutor={"instructions": ["/etc/hosts"]}) == {"/tutor/instructions/0"}
-    assert await wheres(tutor={}, starter_files=["main.py", "/activity/settings.json"]) == {
-        "/starter_files/0",
-        "/starter_files/1",
+    assert await wheres(tutor={}, starter_files=[{"path": "main.py"}, {"path": "/activity/settings.json"}]) == {
+        "/starter_files/0/path",
+        "/starter_files/1/path",
     }
-    assert await wheres(starter_files=["/activity/main.py"], layout="file_and_chat", layout_file=None) == {
+    assert await wheres(
+        starter_files=[
+            {"path": "/activity/main.py", "metadata": "/course/README.md"},
+            {"path": "/activity/notes.md", "metadata": "/activity/data/"},
+        ]
+    ) == {"/starter_files/0/metadata", "/starter_files/1/metadata"}
+    assert await wheres(starter_files=["/activity/main.py"]) == {"/starter_files/0"}, "an object, not a path"
+    assert await wheres(starter_files=[{"path": "/activity/main.py", "notes": "/activity/notes.md"}]) == {
+        "/starter_files/0/notes"
+    }
+    assert await wheres(starter_files=[{"path": "/activity/main.py"}], layout="file_and_chat", layout_file=None) == {
         "/layout_file"
     }
     assert await wheres(layout="file_and_chat", layout_file="/activity/notes.md") == {"/layout_file"}
-    assert await wheres(starter_files=["/activity/data/"], layout_file="/activity/data") == {"/layout_file"}
+    assert await wheres(starter_files=[{"path": "/activity/data/"}], layout_file="/activity/data") == {"/layout_file"}
     assert await wheres(layout_file="/activity/data/a.csv") == set()
     config = (await _row(test_session, activity_id)).workspace_config
     assert config is not None and (config.layout, config.layout_file) == ("file_and_chat", "/activity/data/a.csv")
@@ -352,11 +365,9 @@ async def test_old_settings_get_their_first_file_from_the_database(test_session:
 
 
 async def test_at_start_every_course_and_activity_gets_its_settings_file(test_session: TestSession):
-    """Made before settings were files: written from their rows at start,
-    and the activity's old starter files move with them."""
+    """Made before settings were files: written from their rows at start."""
     course, event, _, _ = await _course(test_session)
-    course_id, course_name, event_id = course.id, course.name, event.id
-    await StarterFile(activity_id=event_id, path="main.py", content="print('old')\n").create(test_session)
+    course_id, course_name, event_id, event_name = course.id, course.name, event.id, event.name
     # The course's files made already, and looked at: a row that says
     # there is no settings file is not a settings file.
     await get_backend().watcher.check(await filesystems.made(test_session, "course", course_id=course_id))
@@ -367,8 +378,7 @@ async def test_at_start_every_course_and_activity_gets_its_settings_file(test_se
     assert course_files is not None
     assert (await _settings(course_files))["name"] == course_name
     activity_files = await _files_of(test_session, event_id)
-    assert (await _settings(activity_files))["starter_files"] == ["/activity/main.py"]
-    assert await _text(activity_files, "main.py") == "print('old')\n"
+    assert (await _settings(activity_files))["name"] == event_name
 
     # A second start writes nothing more.
     before = await _state(activity_files)

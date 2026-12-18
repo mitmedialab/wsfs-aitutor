@@ -25,8 +25,6 @@ class SetStarterFiles:
         """One starter file."""
 
         content: str
-        metadata: str | None = None
-        """No longer kept: taken and ignored, so an older caller still works."""
 
     class Request(BaseModel):
         activity_id: str
@@ -53,8 +51,9 @@ async def populate_starter_files(
     the activity's files (`/activity`) at its path, and the activity's
     settings name exactly these as its starter files (`settings_files.edit`).
     A file it named before and not now stays in `/activity`, no longer a
-    starter file. Metadata is no longer kept. 403 unless the caller
-    administers the activity's course.
+    starter file. One named before and now keeps what its settings show
+    above it (`metadata`). 403 unless the caller administers the activity's
+    course.
 
     WHAT REACHES A WORKSPACE. The server gives each workspace every starter
     file it has not been given yet, when its owner next opens it
@@ -103,8 +102,13 @@ async def populate_starter_files(
     dropped: list[str] = []
 
     def change(data: dict[str, Any]) -> None:
-        dropped.extend(path for path in data.get("starter_files", []) if path not in wanted)
-        data["starter_files"] = wanted
+        before = {
+            entry["path"]: entry
+            for entry in data.get("starter_files", [])
+            if isinstance(entry, dict) and isinstance(entry.get("path"), str)
+        }
+        dropped.extend(path for path in before if path not in wanted)
+        data["starter_files"] = [before.get(path, {"path": path}) for path in wanted]
 
     await settings_files.edit("activity", activity_id, admin_id, change)
     response.actions.extend(f"No longer a starter file: {path}" for path in dropped)

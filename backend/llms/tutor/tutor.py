@@ -382,11 +382,14 @@ async def _shown(
     blobs: Blobs,
     workspace_id: UUID,
     request: Asking,
+    starter_metadata: Mapping[str, str] | None = None,
 ) -> tuple[str, list[Image]]:
     """What was on the person's screen when they asked, for the current
     question only: each file named, with its size and what its editor showed
     of it, and each run its terminal showed, in a line. The images among
-    them go along as images.
+    them go along as images. A starter file whose settings show a markdown
+    file above it (`starter_metadata`: its path in the work, to that file's
+    path) says that file's path, for the tutor to read.
 
     NAMED, NOT WRITTEN OUT. The tutor reads what it needs with its tools,
     which read the files as they were when the question was asked: a file
@@ -414,6 +417,9 @@ async def _shown(
         name = one.path or (entry.name if entry else None) or str(one.entry)
         body = entry.content if entry else None
         view_note = f" -- {one.seen.strip()}" if one.seen and one.seen.strip() else ""
+        metadata = (starter_metadata or {}).get(one.path or "")
+        if metadata is not None:
+            view_note = f" (its metadata, shown above it: {metadata}){view_note}"
         if body is None:
             lines.append(f"- {name}{view_note}")
         elif body.type == "text":
@@ -700,6 +706,7 @@ async def prompt(
     user_id: UUID,
     request: Asking,
     until: datetime,
+    starter_metadata: Mapping[str, str] | None = None,
 ) -> list[Said]:
     """Everything the model is given, in the order it is given it.
 
@@ -710,7 +717,7 @@ async def prompt(
     because instructions that arrive halfway through a conversation read as
     something somebody said in it.
     """
-    screen_summary, images = await _shown(session, text, blobs, workspace_id, request)
+    screen_summary, images = await _shown(session, text, blobs, workspace_id, request, starter_metadata)
     context = (request.context or "").strip()
     asking = "\n\n".join(part for part in (request.text, screen_summary, context) if part)
     standing = (request.system or "").strip()

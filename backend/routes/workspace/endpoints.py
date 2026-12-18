@@ -452,14 +452,16 @@ class DefaultWorkspaceForActivity:
 
             The server has already placed the files themselves in the
             workspace (`routes/workspace/starter_files.py`); this is what the
-            client shows beside them.
+            page shows above them.
             """
 
             path: str
             """Its path in the activity's files, and in the workspace."""
-            metadata: str | None = None
-            """Always null: starter files are files in the activity's own
-            files now, with nothing attached. Kept for older pages."""
+            metadata_text: str | None = None
+            """The text of the markdown file its settings name as its
+            `metadata`, as `/activity` held it when the workspace was opened:
+            what the page shows above the file. Null when they name none, or
+            the file isn't there or isn't text."""
 
             @classmethod
             async def FromQuery(
@@ -470,16 +472,19 @@ class DefaultWorkspaceForActivity:
                 """The files the activity's settings name as starter files,
                 as they are in its files now: folders opened out, and a path
                 that names nothing there yet left out."""
-                config = await CourseActivity.Get_Config(db_session, activity_id)
-                if config is None or not config.starter_files:
-                    return []
-                files = await filesystems.find(db_session, "activity", activity_id=activity_id)
-                if files is None:
-                    return []
-                held = placing.held_paths(await get_backend().schema.tree.nodes(db_session, files))
+                entries, held = await starter_files.held_in_activity(db_session, activity_id)
+                described = starter_files.described(entries, held)
+                schema = get_backend().schema
+                texts: dict[UUID, str | None] = {}
+                for _, node in described.values():
+                    if node.id not in texts:
+                        texts[node.id] = await placing.text_of(schema, db_session, node)
                 return [
-                    cls(path=placing.joined(path))
-                    for path in sorted(starter_files.chosen(config.starter_files, held))
+                    cls(
+                        path=placing.joined(path),
+                        metadata_text=texts[described[path][1].id] if path in described else None,
+                    )
+                    for path in sorted(starter_files.chosen(entries, held))
                 ]
 
         workspace_id: str
@@ -586,7 +591,8 @@ async def get_activity_default(
     workspace, and one an admin added since the last open for an old one. A
     file once given is not given again, and a student's own file is never
     overwritten. See `routes/workspace/starter_files.py`. The answer names
-    each starter file's path and metadata, not its text.
+    each starter file's path, not its text, with the text of the markdown
+    file its settings show above it (`metadata_text`).
 
     `model` forces which model answers here, instead of the configured one,
     and the response carries THAT model's thinking levels back with it.

@@ -6,6 +6,12 @@ settings name (`starter_files` in `/activity/settings.json`, projected to
 Each lands in a student's work at the same path it has in `/activity`, text
 or bytes alike.
 
+WHAT IS SHOWN ABOVE ONE. An entry may name a markdown file in `/activity`
+as its `metadata`. The page shows that file's text above the starter file
+(above each file of a folder), by the starter file's path in the student's
+work, as `/workspace/default` read it (`described`); and the tutor is told
+its path when the starter file is on screen (`metadata_in_work`).
+
 THE RULE. Each time a workspace's OWNER opens it (`/workspace/default`), the
 server places every starter file this workspace has never been given, and
 records that it gave it (`GivenStarterFile`), by the file's ENTRY in
@@ -39,8 +45,9 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from database.models.course_activity import CourseActivity
+from database.models.course_activity import CourseActivity, StarterFileSetting
 from database.models.file_system import GivenStarterFile
+from database.models.workspace import Workspace
 from database.sqlmodel_utils.associations import get_id
 from routes import filesystems
 from wsfs import place as placing
@@ -53,22 +60,28 @@ from wsfs.tree import Node
 logger = logging.getLogger(__name__)
 
 
+def in_activity(path: str) -> placing.Segments | None:
+    """A path the settings name (`/activity/main.py`, `/activity/data/`) as
+    a path in the activity's files; None for one that isn't one."""
+    if not path.startswith("/activity/"):
+        return None
+    try:
+        return placing.segments(path[len("/activity/") :].rstrip("/"))
+    except placing.Unusable:
+        return None
+
+
 def chosen(
-    entries: Sequence[str], held: Mapping[placing.Segments, Node]
+    entries: Sequence[StarterFileSetting], held: Mapping[placing.Segments, Node]
 ) -> dict[placing.Segments, Node]:
     """The files the settings' entries name in `/activity` (`held`), by
     their path there: a file named, and every file under a folder named. An
     entry that names nothing there yet names nothing."""
     files: dict[placing.Segments, Node] = {}
     for entry in entries:
-        if not entry.startswith("/activity/"):
-            continue
-        try:
-            at = placing.segments(entry[len("/activity/") :].rstrip("/"))
-        except placing.Unusable:
-            continue
-        node = held.get(at)
-        if node is None:
+        at = in_activity(entry.path)
+        node = None if at is None else held.get(at)
+        if at is None or node is None:
             continue
         if not node.is_folder:
             files[at] = node
@@ -77,6 +90,55 @@ def chosen(
             if path[: len(at)] == at and len(path) > len(at) and not under.is_folder:
                 files[path] = under
     return files
+
+
+def described(
+    entries: Sequence[StarterFileSetting], held: Mapping[placing.Segments, Node]
+) -> dict[placing.Segments, tuple[placing.Segments, Node]]:
+    """Each starter file whose entry names a `metadata` file that is there,
+    by its path in `/activity`, with that file's path and node there. A
+    folder's metadata goes with each file in it, but not with the metadata
+    file itself, were it one of them. The first entry that gives a file
+    metadata is the one it has."""
+    found: dict[placing.Segments, tuple[placing.Segments, Node]] = {}
+    for entry in entries:
+        at = None if entry.metadata is None else in_activity(entry.metadata)
+        node = None if at is None else held.get(at)
+        if at is None or node is None or node.is_folder:
+            continue
+        for path in chosen([entry], held):
+            if path != at:
+                found.setdefault(path, (at, node))
+    return found
+
+
+async def held_in_activity(
+    db_session: AsyncSession, activity_id: UUID
+) -> tuple[Sequence[StarterFileSetting], dict[placing.Segments, Node]]:
+    """The activity's starter files as its settings name them, and every
+    path in its files; nothing when it names none."""
+    config = await CourseActivity.Get_Config(db_session, activity_id)
+    if config is None or not config.starter_files:
+        return [], {}
+    activity_files = await filesystems.find(db_session, "activity", activity_id=activity_id)
+    if activity_files is None:
+        return [], {}
+    nodes = await get_backend().schema.tree.nodes(db_session, activity_files)
+    return config.starter_files, placing.held_paths(nodes)
+
+
+async def metadata_in_work(db_session: AsyncSession, workspace_id: UUID) -> dict[str, str]:
+    """For a person's work, each starter file's path there that has
+    metadata (`main.py`), with the metadata file's path as the tutor reads
+    it (`/activity/INSTRUCTIONS.md`). Empty for any other workspace."""
+    workspace = await db_session.get(Workspace, workspace_id)
+    if workspace is None or workspace.kind != "work" or workspace.activity_id is None:
+        return {}
+    entries, held = await held_in_activity(db_session, workspace.activity_id)
+    return {
+        placing.joined(path): f"/activity/{placing.joined(at)}"
+        for path, (at, _) in described(entries, held).items()
+    }
 
 
 async def give(
@@ -93,15 +155,8 @@ async def give(
     workspace; nothing here checks that. Rooms are filled afterwards,
     unawaited (`warm_later`).
     """
-    config = await CourseActivity.Get_Config(db_session, activity_id)
-    if config is None or not config.starter_files:
-        return
-    activity_files = await filesystems.find(db_session, "activity", activity_id=activity_id)
-    if activity_files is None:
-        return
-    schema = get_backend().schema
-    held = placing.held_paths(await schema.tree.nodes(db_session, activity_files))
-    files = chosen(config.starter_files, held)
+    entries, held = await held_in_activity(db_session, activity_id)
+    files = chosen(entries, held)
     if not files:
         return
     given = set(
@@ -117,6 +172,7 @@ async def give(
     if not ungiven:
         return
 
+    schema = get_backend().schema
     contents: dict[str, placing.Content] = {}
     for path, node in ungiven.items():
         body = await content_of(schema, db_session, node)

@@ -36,7 +36,6 @@ from database.models.course_activity import (
     ActivityUserAccessBlock,
     WorkspaceConfig,
 )
-from database.models.file_system import StarterFile, StarterFileMetaData
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
@@ -60,7 +59,7 @@ async def browser(test_client: TestClient, test_session: TestSession):
     """The test client, with no cookie left over from another test or for
     the next one: each request here names its own."""
     await tables(test_session)
-    await create_tables_for_models(test_session, StarterFile, StarterFileMetaData, *tutor_models.TABLES)
+    await create_tables_for_models(test_session, *tutor_models.TABLES)
     test_client.cookies.clear()
     yield test_client
     test_client.cookies.clear()

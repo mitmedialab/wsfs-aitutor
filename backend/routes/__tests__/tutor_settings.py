@@ -27,7 +27,6 @@ import routes.tutor_settings as tutor_settings
 from conftest import TestClient, TestSession
 from database.models.course import CHAT_DESCRIPTION, CHAT_PLACEHOLDER, CHAT_TITLE, Course, TutorConfig
 from database.models.course_activity import CourseActivity, WorkspaceConfig
-from database.models.file_system import StarterFile, StarterFileMetaData, StarterFilePlacement
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
@@ -59,7 +58,7 @@ def catalog(monkeypatch: pytest.MonkeyPatch) -> _Catalog:
 
 async def _sitting(session: TestSession):
     await tables(session)
-    await create_tables_for_models(session, StarterFile, StarterFileMetaData, StarterFilePlacement, *tutor_models.TABLES)
+    await create_tables_for_models(session, *tutor_models.TABLES)
     course, event, _ = await a_course(session)
     student, students = await someone(session, (course, "student"))
     staff, instructors = await someone(session, (course, "instructor"))

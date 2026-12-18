@@ -7,6 +7,5 @@
  */
 export type Entry_Input = {
     content: string;
-    metadata?: (string | null);
 };
 

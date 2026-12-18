@@ -3,13 +3,13 @@
  *
  * The workspace writes a folder's path without a trailing separator and the
  * tree with one, so both spellings name the same row; a name already taken
- * is numbered the way the tree numbers a draft; and a file whose problem
- * statement is held by its name (`headers.ts`) keeps that name. Shared by
+ * is numbered the way the tree numbers a draft; and a starter file with
+ * text above it, held by its path (`headers.ts`), keeps that path. Shared by
  * the tree's model (`tree-model.ts`), its bridge to the workspace
  * (`tree-sync.svelte.ts`) and its menu (`tree-menu.svelte.ts`).
  */
 import type { Workspace } from "../wsfs";
-import { headerFor } from "./headers";
+import { headerFor, headerIn } from "./headers";
 
 /** A workspace entry's id. */
 export type Id = string;
@@ -101,37 +101,32 @@ export const pathInWorkspace = (
 };
 
 /**
- * WHETHER SOMETHING IS WRITTEN DOWN ABOUT THIS FILE.
+ * WHETHER SOMETHING IS WRITTEN DOWN ABOUT THIS FILE, or about a file in this
+ * folder.
  *
- * The problem a file is an answer to is held BY NAME -- see `headers.ts` --
- * so renaming the file is how a student loses the question they were asked,
- * silently and with no way back from inside the panel. The name is load
- * bearing, so it is not theirs to change.
- *
- * Only the name. Moving it into a folder is still allowed, because that
- * changes the path and not the name, and the table is keyed by the half
- * that did not move.
+ * What is shown above a starter file is held BY PATH -- see `headers.ts` --
+ * so renaming or moving the file, or a folder it is in, is how a student
+ * loses what they were asked, silently and with no way back from inside the
+ * panel. The path is load bearing, so it is not theirs to change.
  */
-export const spokenFor = (path: Path) => headerFor(path) !== undefined;
+export const spokenFor = (path: Path) =>
+  path.endsWith("/") ? headerIn(path) : headerFor(path) !== undefined;
 
 /**
- * Whether a change would take a spoken-for file's NAME away from it.
+ * Whether a change would take a spoken-for file's PATH away from it.
  *
  * Asked of the paths rather than of which event carried them, because the
- * tree has two that can arrive here and the distinction it draws is not the
- * one that matters: its `renamed` is the rename input, its `moved` is a
- * drag -- and a drag into a folder keeps the name, while a `move` that
- * changes the last segment is a rename whatever it was called on the way
- * in. The table is keyed by name, so the name is the only thing to guard.
+ * tree has two that can arrive here and both change a path: its `renamed`
+ * is the rename input, its `moved` is a drag. Either takes the file, or the
+ * folder holding it, somewhere its text is not.
  */
-export const renames = (from: Path, to: Path) =>
-  spokenFor(from) && nameIn(from) !== nameIn(to);
+export const renames = (from: Path, to: Path) => spokenFor(from) && from !== to;
 
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `tree-paths.harness.ts`.
 import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { placedAmong } from "./tree-paths.harness";
+import type { guarded, placedAmong } from "./tree-paths.harness";
 
 declare namespace placing {
   /** At the root, as the Upload button has always placed what it is given. */
@@ -166,6 +161,26 @@ declare namespace placing {
     [
       [args: [paths: ["notes"], into: "", uploads: ["notes/a.md"]], expected: ["notes-1/a.md"]],
       [args: [paths: [], into: "", uploads: ["notes", "notes/a.md"]], expected: ["notes", "notes-1/a.md"]],
+    ]
+  >;
+}
+
+declare namespace renames {
+  /**
+   * A starter file with text above it (`main.py`, `week1/hello.py`) keeps
+   * its path: not renamed, not moved, and its folder neither. Anything else
+   * goes where it is put.
+   */
+  export type ByPath = Table<
+    typeof guarded,
+    [
+      [args: [from: "main.py", to: "answer.py"], expected: true],
+      [args: [from: "main.py", to: "done/main.py"], expected: true],
+      [args: [from: "week1/", to: "week2/"], expected: true],
+      [args: [from: "week1/hello.py", to: "hello.py"], expected: true],
+      [args: [from: "notes.md", to: "old/notes.md"], expected: false],
+      [args: [from: "lib/", to: "src/"], expected: false],
+      [args: [from: "week1", to: "week2"], expected: false],
     ]
   >;
 }

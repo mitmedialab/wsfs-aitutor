@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { StarterFileSetting } from './StarterFileSetting';
 import type { TutorConfig } from './TutorConfig';
 /**
  * Settings an instructor sets per activity, stored as JSON.
@@ -23,7 +24,7 @@ export type WorkspaceConfig = {
      * How the tutor behaves in this activity. A setting left unset here is the course's. How it teaches is in the activity's TUTOR.md file, and the course's.
      */
     tutor?: TutorConfig;
-    starter_files?: Array<string>;
+    starter_files?: Array<StarterFileSetting>;
     layout?: 'full' | 'file_and_chat' | 'chat';
     layout_file?: (string | null);
 };

@@ -1160,8 +1160,9 @@ export class DefaultService {
      * the activity's files (`/activity`) at its path, and the activity's
      * settings name exactly these as its starter files (`settings_files.edit`).
      * A file it named before and not now stays in `/activity`, no longer a
-     * starter file. Metadata is no longer kept. 403 unless the caller
-     * administers the activity's course.
+     * starter file. One named before and now keeps what its settings show
+     * above it (`metadata`). 403 unless the caller administers the activity's
+     * course.
      *
      * WHAT REACHES A WORKSPACE. The server gives each workspace every starter
      * file it has not been given yet, when its owner next opens it
@@ -1764,7 +1765,8 @@ export class DefaultService {
      * workspace, and one an admin added since the last open for an old one. A
      * file once given is not given again, and a student's own file is never
      * overwritten. See `routes/workspace/starter_files.py`. The answer names
-     * each starter file's path and metadata, not its text.
+     * each starter file's path, not its text, with the text of the markdown
+     * file its settings show above it (`metadata_text`).
      *
      * `model` forces which model answers here, instead of the configured one,
      * and the response carries THAT model's thinking levels back with it.

@@ -3,24 +3,26 @@ what is refused."""
 
 import json
 
-from conftest import TestSession, TestClient, TestAdminHeader, TestCourse
+from conftest import TestSession, TestClient, TestAdmin, TestAdminHeader, TestCourse
 from database.models.course import Course
 from database.models.course_activity import (
     CourseActivity,
     ActivityRoleAccessBlock,
     ActivitySlug,
+    StarterFileSetting,
     WorkspaceConfig,
 )
-from database.models.file_system import GivenStarterFile, StarterFile, StarterFileMetaData, StarterFilePlacement
+from database.models.file_system import GivenStarterFile
 from database.models.workspace import Workspace
 from database.models.relationships import ActivityAssociation
 from database.sqlmodel_utils.management import create_tables_for_models
-from routes import filesystems
+from routes import filesystems, settings_files
 from routes.admin.activity import CloneActivity
 from utils.base58 import encode_uuid, decode_uuid
 from wsfs import models as wsfs
 from wsfs import place as placing
 from wsfs.backend import get_backend
+from wsfs.main import place
 
 from sqlmodel import select
 
@@ -40,19 +42,16 @@ async def tables(session: TestSession):
         ActivitySlug,
         ActivityRoleAccessBlock,
         ActivityAssociation,
-        StarterFile,
-        StarterFileMetaData,
-        StarterFilePlacement,
         GivenStarterFile,
         Workspace,
         *wsfs.TABLES,
     )
 
 
-async def source_event(session: TestSession, course: Course) -> CourseActivity:
-    """An activity with everything a clone could carry: settings, starter
-    files from before they were files (one with metadata, which is not
-    carried), a slug, an access block and an association."""
+async def source_event(session: TestSession, course: Course, author: uuid.UUID | None = None) -> CourseActivity:
+    """An activity with everything a clone could carry: settings, a slug,
+    an access block, an association and, written by `author`, starter
+    files in its own files (one with a file shown above it)."""
     event = await CourseActivity(
         name=unique_name("Week 3"),
         course_id=course.id,
@@ -63,15 +62,26 @@ async def source_event(session: TestSession, course: Course) -> CourseActivity:
     await ActivitySlug(
         activity_id=event.id, slug=f"source-{uuid.uuid4().hex[:10]}"
     ).create(session)
-    main = await StarterFile(
-        activity_id=event.id, path="main.py", content='print("hello")\n'
-    ).create(session)
-    await StarterFileMetaData(starter_file_id=main.id, content='{"pinned": true}').create(
-        session
-    )
-    await StarterFile(
-        activity_id=event.id, path="notes/readme.md", content="# Week 3\n"
-    ).create(session)
+    if author is not None:
+        files = await settings_files.ensure("activity", event.id, author)
+        await place(
+            workspace=files,
+            files={"main.py": 'print("hello")\n', "notes/readme.md": "# Week 3\n", "INSTRUCTIONS.md": "# Say hello\n"},
+            user=author,
+            warm=False,
+        )
+        await settings_files.edit(
+            "activity",
+            event.id,
+            author,
+            lambda data: data.update(
+                starter_files=[
+                    {"path": "/activity/main.py", "metadata": "/activity/INSTRUCTIONS.md"},
+                    {"path": "/activity/notes/readme.md"},
+                ]
+            ),
+        )
+        await session.refresh(event)
     await ActivityRoleAccessBlock(activity_id=event.id, role="student").create(
         session
     )
@@ -115,11 +125,12 @@ def starter_files(files: dict[str, str | None]) -> dict[str, str | None]:
 async def test_clone_copies_settings_and_starter_files(
     test_session: TestSession,
     test_client: TestClient,
+    test_admin: TestAdmin,
     test_admin_header: TestAdminHeader,
     test_course: TestCourse,
 ):
     await tables(test_session)
-    source = await source_event(test_session, test_course)
+    source = await source_event(test_session, test_course, test_admin.id)
     source_id = encode_uuid(source.id)
     name = unique_name("Week 3, again")
 
@@ -145,7 +156,10 @@ async def test_clone_copies_settings_and_starter_files(
     assert copy.chat_endpoint == "tutor"
     assert copy.peer_to_peer is True
     assert copy.workspace_config is not None
-    assert sorted(copy.workspace_config.starter_files) == ["/activity/main.py", "/activity/notes/readme.md"]
+    assert copy.workspace_config.starter_files == [
+        StarterFileSetting(path="/activity/main.py", metadata="/activity/INSTRUCTIONS.md"),
+        StarterFileSetting(path="/activity/notes/readme.md"),
+    ]
     assert copy.workspace_config.model_copy(update={"starter_files": []}) == WorkspaceConfig(tutor_enabled=False)
     assert copy.released_at == datetime(2027, 1, 11, 9, tzinfo=timezone.utc)
 
@@ -153,6 +167,7 @@ async def test_clone_copies_settings_and_starter_files(
         "main.py": 'print("hello")\n',
         "notes": None,
         "notes/readme.md": "# Week 3\n",
+        "INSTRUCTIONS.md": "# Say hello\n",
     }
     copied = await files_of(test_session, data.id)
     assert starter_files(copied) == expected
@@ -186,11 +201,12 @@ async def test_clone_copies_settings_and_starter_files(
 async def test_clone_into_another_course(
     test_session: TestSession,
     test_client: TestClient,
+    test_admin: TestAdmin,
     test_admin_header: TestAdminHeader,
     test_course: TestCourse,
 ):
     await tables(test_session)
-    source = await source_event(test_session, test_course)
+    source = await source_event(test_session, test_course, test_admin.id)
     other = await Course(name=unique_name("Next term"), description="").create(
         test_session
     )
@@ -214,7 +230,12 @@ async def test_clone_into_another_course(
     ).one()
     assert copy.course_id == other.id
     assert copy.name == source.name
-    assert set(starter_files(await files_of(test_session, data.id))) == {"main.py", "notes", "notes/readme.md"}
+    assert set(starter_files(await files_of(test_session, data.id))) == {
+        "main.py",
+        "notes",
+        "notes/readme.md",
+        "INSTRUCTIONS.md",
+    }
 
 
 async def test_clone_refuses_what_it_cannot_do(

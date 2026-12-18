@@ -14,17 +14,16 @@ another activity in the course has, a slug any activity has, a model the
 server doesn't offer). Any of those, and nothing of that version takes
 effect: the version before stays, and the problems are kept beside the file
 for the editor to show, each at its JSON pointer. A path the settings name
-that isn't there yet (an instruction file, a starter file) is a note: it is
-skipped until it is there, and the rest takes effect.
+that isn't there yet (an instruction file, a starter file, what is shown
+above one) is a note: it is skipped until it is there, and the rest takes
+effect.
 
 PEOPLE ARE NOT HERE. Enrollments, blocks, LTI and who is a platform admin
 are about people, and stay in the admin page's panels.
 
 THE FIRST FILE. Making a course or an activity writes its file (`ensure`,
 from its row). One made before settings were files gets its file at the next
-start (`written_at_start`), or sooner, when anything sets it; that is also
-when an activity's old starter files (`StarterFile`) move into its
-`/activity`.
+start (`written_at_start`), or sooner, when anything sets it.
 """
 
 from __future__ import annotations
@@ -38,22 +37,20 @@ from uuid import UUID
 from fastapi import HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import case
-from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from database.models.course import Course, TutorConfig, with_models
-from database.models.course_activity import ActivitySlug, CourseActivity, WorkspaceConfig
+from database.models.course_activity import ActivitySlug, CourseActivity, StarterFileSetting, WorkspaceConfig
 from database.models.course_enrollment import CourseEnrollment
-from database.models.file_system import GivenStarterFile, StarterFile, StarterFilePlacement
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.root import db
-from database.sqlmodel_utils.associations import get_id
 from routes import filesystems
 from routes import tutor_settings
 from routes.activity import release_of
 from routes.workspace import guest_links
+from routes.workspace.starter_files import in_activity
 from utils.time import wall_clock_to_instant, zone_named
 from wsfs import place as placing
 from wsfs.backend import get_backend
@@ -131,12 +128,13 @@ class ActivitySettings(BaseModel):
             "workspace, account or not. Turning this off ends every guest link in the activity."
         ),
     )
-    starter_files: list[str] = Field(
+    starter_files: list[StarterFileSetting] = Field(
         default_factory=list,
         title="Starter files",
         description=(
             "Files in this activity's files each student's work is given once, at the same "
-            "path: /activity/main.py, or a folder and all of it: /activity/data/."
+            "path: /activity/main.py, or a folder and all of it: /activity/data/. Each may "
+            "have a markdown file shown above it."
         ),
     )
     layout: Literal["full", "file_and_chat", "chat"] = Field(
@@ -293,14 +291,6 @@ def _model_problems(tutor: TutorConfig, at: str) -> list[Problem]:
     return []
 
 
-def starter(path: str) -> placing.Segments | None:
-    """A starter file's path in the activity's files, from the settings'
-    `/activity/...`; None for one that isn't."""
-    if not path.startswith("/activity/"):
-        return None
-    return _segments(path[len("/activity/") :].rstrip("/"))
-
-
 # -- making it so ------------------------------------------------------------------
 
 
@@ -356,20 +346,38 @@ async def apply_activity(session: AsyncSession, workspace_id: UUID, text: str | 
     )
 
     given: list[placing.Segments] = []
-    for index, path in enumerate(settings.starter_files):
-        at = starter(path)
+    for index, entry in enumerate(settings.starter_files):
+        where = f"/starter_files/{index}"
+        at = in_activity(entry.path)
         if at is None:
-            problems.append(Problem(where=f"/starter_files/{index}", what="A path in /activity/, as /activity/main.py."))
+            problems.append(Problem(where=f"{where}/path", what="A path in /activity/, as /activity/main.py."))
         elif at == (SETTINGS,):
-            problems.append(Problem(where=f"/starter_files/{index}", what="The settings aren't a starter file."))
+            problems.append(Problem(where=f"{where}/path", what="The settings aren't a starter file."))
         elif at not in own:
             problems.append(
-                Problem(where=f"/starter_files/{index}", what=f"{path} isn't there yet: skipped until it is.", blocks=False)
+                Problem(where=f"{where}/path", what=f"{entry.path} isn't there yet: skipped until it is.", blocks=False)
             )
         else:
             given.append(at)
+        if entry.metadata is None:
+            continue
+        shown_above = in_activity(entry.metadata)
+        if shown_above is None:
+            problems.append(
+                Problem(where=f"{where}/metadata", what="A markdown file in /activity/, as /activity/INSTRUCTIONS.md.")
+            )
+        elif shown_above in own and own[shown_above].is_folder:
+            problems.append(Problem(where=f"{where}/metadata", what="A file, not a folder."))
+        elif shown_above not in own:
+            problems.append(
+                Problem(
+                    where=f"{where}/metadata",
+                    what=f"{entry.metadata} isn't there yet: nothing is shown above it until it is.",
+                    blocks=False,
+                )
+            )
 
-    shown = None if settings.layout_file is None else starter(settings.layout_file)
+    shown = None if settings.layout_file is None else in_activity(settings.layout_file)
     if settings.layout == "file_and_chat":
         if settings.layout_file is None:
             problems.append(Problem(where="/layout_file", what="Which starter file to show, as /activity/main.py."))
@@ -386,7 +394,7 @@ async def apply_activity(session: AsyncSession, workspace_id: UUID, text: str | 
         tutor_enabled=settings.tutor.answers,
         guest_links=settings.guest_links,
         tutor=TutorConfig(**settings.tutor.model_dump(exclude={"answers"})),
-        starter_files=[path for path in settings.starter_files],
+        starter_files=list(settings.starter_files),
         layout=settings.layout,
         layout_file=settings.layout_file,
     )
@@ -492,8 +500,7 @@ Kind = Literal["course", "activity"]
 async def ensure(kind: Kind, owner: UUID, user: UUID) -> UUID:
     """The course's or the activity's files, holding a settings file: made
     from the database the first time, on behalf of `user`. Answers the
-    workspace's id. For an activity, its old starter files move into its
-    files first, and its settings name them."""
+    workspace's id."""
     async with db.session() as session:
         found = await session.get(Course if kind == "course" else CourseActivity, owner)
         if found is None:
@@ -507,10 +514,6 @@ async def ensure(kind: Kind, owner: UUID, user: UUID) -> UUID:
             first = course_settings_now(found)
         else:
             first = await activity_settings_now(session, found)
-    if kind == "activity":
-        moved = await _starter_files_moved(owner, workspace_id, user)
-        assert isinstance(first, ActivitySettings)
-        first.starter_files = [*first.starter_files, *(p for p in moved if p not in first.starter_files)]
     await place(workspace=workspace_id, files={SETTINGS: text_of(first)}, user=user, overwrite=False, warm=False)
     await get_backend().watcher.check(workspace_id)
     return workspace_id
@@ -535,12 +538,9 @@ async def author_for(session: AsyncSession, course_id: UUID) -> UUID | None:
 
 async def written_at_start() -> None:
     """Every course and activity that has no settings file yet gets one
-    from its row (`ensure`), written as `author_for` its course, and an
-    activity's old starter files move into its files with it. At start, so
-    staff find the file in its files from the first, and before any
-    student's work is given the starter files: until they move they are
-    given to nobody, and nothing records that they were, so nothing is lost
-    by the wait. One that has nobody to write as keeps waiting, and says so."""
+    from its row (`ensure`), written as `author_for` its course. At start,
+    so staff find the file in its files from the first. One that has nobody
+    to write as keeps waiting, and says so."""
     try:
         async with db.session() as session:
             has_file = (
@@ -558,7 +558,6 @@ async def written_at_start() -> None:
                         .where(col(Workspace.activity_id) == col(CourseActivity.id))
                         .where(col(Workspace.id).in_(has_file))
                         .exists()
-                        | col(CourseActivity.id).in_(select(StarterFile.activity_id))
                     )
                 )
             ).all()
@@ -590,50 +589,6 @@ async def written_at_start() -> None:
             await ensure(kind, owner, author)
         except Exception:
             _log.exception("writing the first settings file of %s %s", kind, owner)
-
-
-async def _starter_files_moved(activity_id: UUID, workspace_id: UUID, user: UUID) -> list[str]:
-    """Move an activity's old starter files (`StarterFile`) into its files,
-    and who was given each into `GivenStarterFile`. Answers their paths, as
-    the settings name them."""
-    async with db.session() as session:
-        rows = (
-            await session.exec(select(StarterFile).where(col(StarterFile.activity_id) == activity_id))
-        ).all()
-        files = {row.path: row.content for row in rows if _segments(row.path) is not None}
-        placements = (
-            await session.exec(
-                select(StarterFilePlacement.workspace_id, StarterFile.path)
-                .join(StarterFile, col(StarterFile.id) == col(StarterFilePlacement.starter_file_id))
-                .where(col(StarterFile.activity_id) == activity_id)
-            )
-        ).all()
-    if not files:
-        return []
-    placed = await place(workspace=workspace_id, files=files, user=user, overwrite=False, warm=False)
-    entry_of = {entry.path: entry.entry for entry in placed.entries}
-    async with db.session() as session:
-        given = [
-            {"id": get_id(), "workspace_id": work, "source_entry_id": entry_of[placing.joined(placing.segments(path))]}
-            for work, path in placements
-            if _segments(path) is not None and placing.joined(placing.segments(path)) in entry_of
-        ]
-        if given:
-            await session.exec(
-                insert(GivenStarterFile)
-                .values(given)
-                .on_conflict_do_nothing(index_elements=["workspace_id", "source_entry_id"])
-            )
-        # Only those that landed: one refused (staff had put other text at
-        # its path already) keeps its row, and its text, rather than vanish.
-        for row in (
-            await session.exec(select(StarterFile).where(col(StarterFile.activity_id) == activity_id))
-        ).all():
-            if _segments(row.path) is not None and placing.joined(placing.segments(row.path)) in entry_of:
-                await session.delete(row)
-        await session.commit()
-    landed = (placing.joined(placing.segments(path)) for path in files)
-    return [f"/activity/{path}" for path in landed if path in entry_of]
 
 
 async def dry_run(kind: Kind, workspace_id: UUID, text: str) -> list[Problem]:

@@ -378,6 +378,45 @@
 {/snippet}
 
 <!--
+  A list of objects (an activity's starter files): each item draws each of
+  its fields by its title, an optional one offered rather than drawn empty;
+  the list's button adds an item with what it requires; and a problem with
+  one item's field is at that field.
+-->
+{#snippet aListOfObjectsDrawsEachField(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
+  {@const watched = h.watchedWith([
+    h.stateOf({
+      schema: h.STARTERS_SCHEMA as unknown as Record<string, unknown>,
+      problems: [{ where: "/starter_files/0/metadata", what: "/activity/INSTRUCTIONS.md isn't there yet.", blocks: false }],
+    }),
+  ])}
+  {@const text = h.textOf(h.STARTERS)}
+  <div bind:this={pocket.root}>
+    <SettingsView entry="entry-1" path="settings.json" {text} watched={watched.watched} />
+  </div>
+  {test(async ({ expect, waitFor, user }) => {
+    await waitFor(() => expect(h.inputAt(pocket.root, "starter_files.0.path")).not.toBe(null));
+    expect(h.inputAt(pocket.root, "starter_files.0.path")?.value).toBe("/activity/main.py");
+    expect(h.inputAt(pocket.root, "starter_files.0.metadata")?.value).toBe("/activity/INSTRUCTIONS.md");
+    expect(h.inputAt(pocket.root, "starter_files.1.path")?.value).toBe("/activity/data/");
+    expect(h.inputAt(pocket.root, "starter_files.1.metadata")).toBe(null);
+    const second = h.fieldAt(pocket.root, "starter_files.1")!;
+    expect(second.querySelector('[data-action="opt-in"]')?.textContent).toContain("Shown above it");
+    const first = h.fieldAt(pocket.root, "starter_files.0")!.textContent ?? "";
+    expect(first).toContain("File or folder");
+    expect(first).toContain("Shown above it");
+    expect(h.messagesAt(pocket.root, "starter_files.0.metadata")).toEqual([
+      { text: "Note: /activity/INSTRUCTIONS.md isn't there yet.", blocks: "false" },
+    ]);
+
+    await user.click(h.fieldAt(pocket.root, "starter_files")!.querySelector('[data-action="push"]')!);
+    await waitFor(() => expect(h.inputAt(pocket.root, "starter_files.2.path")).not.toBe(null));
+    await user.type(h.inputAt(pocket.root, "starter_files.2.path")!, "/activity/notes.md");
+    expect(h.valueIn(text).starter_files).toEqual([...h.STARTERS.starter_files, { path: "/activity/notes.md" }]);
+  })}
+{/snippet}
+
+<!--
   A version that was refused: not in effect, the one before it is, and each
   problem is at its field; one about the whole file, or a part the form does
   not draw, is at the top.

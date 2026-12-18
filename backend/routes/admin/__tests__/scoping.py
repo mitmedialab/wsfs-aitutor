@@ -14,7 +14,6 @@ from database.models.course_activity import (
     ActivitySlug,
     ActivityUserAccessBlock,
 )
-from database.models.file_system import StarterFile, StarterFileMetaData
 from database.models.relationships import ActivityAssociation
 from database.models.user import User
 from database.sqlmodel_utils.management import create_tables_for_models
@@ -41,8 +40,6 @@ async def tables(session: TestSession):
         ActivityUserAccessBlock,
         ActivitySlug,
         ActivityAssociation,
-        StarterFile,
-        StarterFileMetaData,
     )
 
 

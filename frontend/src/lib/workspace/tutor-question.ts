@@ -2,9 +2,10 @@
  * A question put to the tutor, with what the person is looking at.
  *
  * What goes with it: a snapshot naming the files on screen (`snapshot.ts`),
- * the runs their terminals are showing, the problem each file answers
- * (`headers.ts`), and a whiteboard or structured document on screen as
- * itself rather than as a file. The conversation it joins is
+ * the runs their terminals are showing, and a whiteboard or structured
+ * document on screen as itself rather than as a file. What is shown above a
+ * starter file is not sent: the server names its path to the tutor, which
+ * reads it (`_shown` in `backend/llms/tutor/tutor.py`). The conversation it joins is
  * `tutor/conversation.svelte.ts`; the assistant panel and an add-on's
  * `tutor.ask` both ask through here.
  */
@@ -15,7 +16,6 @@ import { boardShown, documentShown } from "../tutor/tools";
 import { documents } from "../documents/registry.svelte";
 import type { Conversation } from "../tutor/conversation.svelte";
 import type { Id } from "./tree-model";
-import { headerFor } from "./headers";
 import type { OpenFile } from "./open-file.svelte";
 import type { RunHistory } from "./runs.svelte";
 import { submitted, type Snapshot, type Taking } from "./snapshot";
@@ -101,21 +101,6 @@ export const questionsToTheTutor = ({
     } catch {
       /** Unsent. The question goes without it -- see above. */
     }
-    const problemDescription = attachments
-      .map(({ path }) => {
-        const header = headerFor(path);
-        if (header)
-          return `The user is currently working on the following problem: ${header}`;
-      })
-      .join("\n\n");
-    /**
-     * The problem travels WITH the question, not in the system prompt: it changes
-     * from one question to the next, and a system prompt that changes is
-     * one no provider can serve from its cache.
-     */
-    const context = [problemDescription, extra.context]
-      .filter(Boolean)
-      .join("\n\n");
     /**
      * A WHITEBOARD ON SCREEN goes along as itself -- a description and a
      * picture -- rather than as a file, whose text is empty. Only when one
@@ -146,7 +131,7 @@ export const questionsToTheTutor = ({
       snapshotTransaction,
       model,
       thinking,
-      context || undefined,
+      extra.context || undefined,
       extra.message,
       board,
       shownDocument,

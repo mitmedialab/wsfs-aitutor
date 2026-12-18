@@ -285,9 +285,10 @@
   let textSize = $derived(params.textSize ?? alone);
 
   /**
-   * The problem this file is an answer to, for the files somebody wrote one
-   * down for. Derived from the path rather than read once, so a file that is
-   * renamed stops -- or starts -- carrying a header along with the name.
+   * What the activity's settings show above this file, when it is a starter
+   * file that has some (`headers.ts`): the problem it is an answer to, say.
+   * Derived from the path rather than read once, so a file that moves stops
+   * -- or starts -- carrying a header along with the path.
    */
   let problem = $derived(headerFor(params.opened.path));
 

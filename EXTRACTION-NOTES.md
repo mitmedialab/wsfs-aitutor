@@ -437,7 +437,7 @@ here too.
   `e2e/browser/course-roles.mjs` signs in as someone on the staff of two courses.
 - **Starter files are placed by the server, once each.** The browser no longer
   places them. The owner's open (`/workspace/default`) places every starter file
-  the workspace has never been given and records it in `starter_file_placements`,
+  the workspace has never been given and records it (`given_starter_files`),
   so a file the student deleted doesn't come back, and one an admin adds later
   arrives. See `backend/routes/workspace/starter_files.py`.
   `e2e/browser/starter-folders.mjs`.

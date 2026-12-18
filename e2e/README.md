@@ -416,18 +416,21 @@ node e2e/browser/tutor-config.mjs
 ```
 
 `browser/layouts.mjs` is an activity's layout: what a student sees of their
-work. It makes a new activity with two starter files and sets its layout
-through the admin route, which writes it into the activity's
+work. It makes a new activity with two starter files, `main.py` with
+`INSTRUCTIONS.md` shown above it (its `metadata` in the settings), and sets
+its layout through the admin route, which writes it into the activity's
 `settings.json`. A new student then sees everything under `full`, with the
-empty chat saying the defaults ("Ask the tutor"); `main.py` open beside the
-tutor and no explorer under `file_and_chat`; and the tutor alone, the width
-of the page, under `chat`, saying the words the activity's settings set
-(`tutor.chat_title` and the rest). The student makes a guest link, and a
-browser with no account opens it: the guest has no tutor panel at all, and
-the files reach the page's right edge where it would have been, with
-`main.py` alone under `file_and_chat` and the explorer and files under
-`chat`. Staff opening the activity's own files see all of them whatever its
-layout, because a layout shapes only a student's work. A layout naming a
+empty chat saying the defaults ("Ask the tutor"), is not given
+`INSTRUCTIONS.md`, and finds its text in the panel above `main.py` when they
+open it, and nothing above `notes.md`. Under `file_and_chat`, `main.py` is
+open beside the tutor with the same text above it, and no explorer. Under
+`chat`, the tutor is alone, the width of the page, saying the words the
+activity's settings set (`tutor.chat_title` and the rest). The student makes
+a guest link, and a browser with no account opens it: the guest has no tutor
+panel at all, and the files reach the page's right edge where it would have
+been, with `main.py` alone under `file_and_chat` and the explorer and files
+under `chat`. Staff opening the activity's own files see all of them whatever
+its layout, because a layout shapes only a student's work. A layout naming a
 file that isn't a starter file is refused and changes nothing. Needs no
 model. Each run adds an activity to the seeded course.
 

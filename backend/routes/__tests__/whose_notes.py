@@ -20,10 +20,8 @@ from fastapi import status
 from sqlmodel import col, select
 
 from conftest import TestClient, TestSession
-from database.models.file_system import StarterFile, StarterFileMetaData, StarterFilePlacement
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
-from database.sqlmodel_utils.management import create_tables_for_models
 from routes import filesystems
 from routes.__tests__.filesystems import a_course, someone, tables, work_of
 from routes.__tests__.roles import course_with_events
@@ -32,7 +30,6 @@ from utils.base58 import decode_uuid, encode_uuid
 
 async def _tables(session: TestSession):
     await tables(session)
-    await create_tables_for_models(session, StarterFile, StarterFileMetaData, StarterFilePlacement)
 
 
 async def test_a_persons_work_is_the_same_one_every_time(test_session: TestSession, test_client: TestClient):

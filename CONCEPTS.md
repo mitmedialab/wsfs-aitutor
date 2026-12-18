@@ -112,6 +112,9 @@ given once, at the same path, on its owner's next open.
 - A file the student deleted or renamed is not given again.
 - Changing a starter file changes no workspace that already has it.
 - Other files in `/activity` (instructions, say) are given to nobody.
+- Each may have a markdown file in `/activity` shown above it in the
+  student's work (its `metadata`), and named to the tutor when the file is
+  on screen ([FILESYSTEMS.md](FILESYSTEMS.md#settingsjson)).
 
 **Layout** (`layout`). What a student sees in an activity: `full`, their
 files and editors with the tutor beside them; `file_and_chat`, one starter

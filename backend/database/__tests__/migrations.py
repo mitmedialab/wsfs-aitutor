@@ -256,3 +256,84 @@ async def test_course_activities_renames_in_place_and_its_downgrade_renames_back
         assert await db.fetchval("SELECT description FROM course_events WHERE id = $1", event) == ""
         assert await db.fetchval("SELECT course_event_id FROM course_event_slugs WHERE id = $1", slug) == event
         assert await db.fetchval("SELECT course_event_id FROM workspaces WHERE id = $1", workspace) == event
+
+
+async def test_starter_file_metadata_makes_each_starter_file_an_object_and_drops_the_old_tables():
+    """`starter_file_metadata` turns each path in an activity's
+    `starter_files` into an object holding it, in order, and drops the old
+    starter file tables with their rows. Its downgrade makes each a path
+    again, and the tables again, empty."""
+    async with _fresh_database() as (env, db):
+        _alembic(env, "upgrade", "given_starter_files")
+
+        user, course, event, bare, workspace, old = (uuid.uuid4() for _ in range(6))
+        await db.execute(
+            "INSERT INTO users (id, email, refresh_token_version) VALUES ($1, 'starting@example.edu', 0)",
+            user,
+        )
+        await db.execute("INSERT INTO courses (id, name) VALUES ($1, 'Starting')", course)
+        settings = {"tutor_enabled": True, "starter_files": ["/activity/main.py", "/activity/data/"], "layout": "full"}
+        for activity, name, config in ((event, "Week 1", json.dumps(settings)), (bare, "Week 2", "null")):
+            await db.execute(
+                "INSERT INTO course_activities (id, timestamp, released_at, course_id, name, chat_endpoint, peer_to_peer, workspace_config)"
+                " VALUES ($1, now(), now(), $2, $3, '', false, $4::json)",
+                activity,
+                course,
+                name,
+                config,
+            )
+        await db.execute(
+            "INSERT INTO workspaces (id, kind, user_id, activity_id, shared, name) VALUES ($1, 'work', $2, $3, false, 'w')",
+            workspace,
+            user,
+            event,
+        )
+        await db.execute(
+            "INSERT INTO starter_files (id, activity_id, path, content) VALUES ($1, $2, 'main.py', 'print(1)')", old, event
+        )
+        await db.execute(
+            "INSERT INTO starter_file_meta_data (id, starter_file_id, content) VALUES ($1, $2, '# Made up')", uuid.uuid4(), old
+        )
+        await db.execute(
+            "INSERT INTO starter_file_placements (id, starter_file_id, workspace_id) VALUES ($1, $2, $3)",
+            uuid.uuid4(),
+            old,
+            workspace,
+        )
+
+        async def config_of(activity: uuid.UUID):
+            return json.loads(await db.fetchval("SELECT workspace_config::text FROM course_activities WHERE id = $1", activity))
+
+        async def tables() -> set[str]:
+            return {
+                row["table_name"]
+                for row in await db.fetch(
+                    "SELECT table_name FROM information_schema.tables WHERE table_name LIKE 'starter_file%'"
+                )
+            }
+
+        _alembic(env, "upgrade", "starter_file_metadata")
+        assert await config_of(event) == {
+            **settings,
+            "starter_files": [{"path": "/activity/main.py"}, {"path": "/activity/data/"}],
+        }
+        assert await config_of(bare) is None
+        assert await tables() == set()
+
+        await db.execute(
+            "UPDATE course_activities SET workspace_config = $1::json WHERE id = $2",
+            json.dumps(
+                {
+                    **settings,
+                    "starter_files": [
+                        {"path": "/activity/main.py", "metadata": "/activity/INSTRUCTIONS.md"},
+                        {"path": "/activity/data/", "metadata": None},
+                    ],
+                }
+            ),
+            event,
+        )
+        _alembic(env, "downgrade", "given_starter_files")
+        assert await config_of(event) == settings
+        assert await tables() == {"starter_files", "starter_file_meta_data", "starter_file_placements"}
+        assert await db.fetchval("SELECT count(*) FROM starter_files") == 0

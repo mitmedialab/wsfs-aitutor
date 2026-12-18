@@ -13,7 +13,6 @@ from fastapi import status
 
 from conftest import TestClient, TestSession
 from database.models.course_activity import ActivityRoleAccessBlock, ActivitySlug, ActivityUserAccessBlock
-from database.models.file_system import StarterFile, StarterFileMetaData
 from database.sqlmodel_utils.management import create_tables_for_models
 from routes import roles
 from routes.__tests__.roles import course_with_events, listed, someone
@@ -25,7 +24,7 @@ PAST, FUTURE = -1, 1
 
 async def tables(session: TestSession):
     await role_tables(session)
-    await create_tables_for_models(session, ActivitySlug, StarterFile, StarterFileMetaData)
+    await create_tables_for_models(session, ActivitySlug)
 
 
 async def _open(test_client: TestClient, header, event):
