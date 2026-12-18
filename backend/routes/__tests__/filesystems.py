@@ -449,7 +449,7 @@ async def test_opening_each_kind_of_files(test_session: TestSession, test_client
 
 
 async def drop(session: TestSession, user: User, course: Course) -> None:
-    """Take somebody out of a course, as `/admin/user/enroll/drop` does."""
+    """Take somebody out of a course: their enrollment goes."""
     enrollment = (
         await session.exec(
             select(CourseEnrollment)

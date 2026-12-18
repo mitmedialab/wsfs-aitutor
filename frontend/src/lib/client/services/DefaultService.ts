@@ -65,7 +65,6 @@ import type { routes__admin__file_system__SetStarterFiles__Request } from '../mo
 import type { routes__admin__file_system__SetStarterFiles__Response } from '../models/routes__admin__file_system__SetStarterFiles__Response';
 import type { routes__admin__user__CreateUser__Request } from '../models/routes__admin__user__CreateUser__Request';
 import type { routes__admin__user__CreateUser__Response } from '../models/routes__admin__user__CreateUser__Response';
-import type { routes__admin__user__DropUser__Request } from '../models/routes__admin__user__DropUser__Request';
 import type { routes__admin__user__EnrollUser__Request } from '../models/routes__admin__user__EnrollUser__Request';
 import type { routes__admin__user__EnrollUser__Response } from '../models/routes__admin__user__EnrollUser__Response';
 import type { routes__auth__AccessToken__Response } from '../models/routes__auth__AccessToken__Response';
@@ -916,60 +915,6 @@ export class DefaultService {
             },
             body: requestBody,
             mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Drop User
-     * Take a user out of a course; the answer names the enrollment that went.
-     * Their workspaces stay. 404 if they were not enrolled. Platform admins
-     * only.
-     * @returns routes__admin__user__EnrollUser__Response Successful Response
-     * @throws ApiError
-     */
-    public static userDropCourse({
-        requestBody,
-        autoconnect,
-    }: {
-        requestBody: routes__admin__user__DropUser__Request,
-        autoconnect?: any,
-    }): CancelablePromise<routes__admin__user__EnrollUser__Response> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/admin/user/enroll/drop',
-            query: {
-                'autoconnect': autoconnect,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Get User Id
-     * The encoded id of the user with exactly this email (no lowercasing).
-     * 404 if there is none. Platform admins only.
-     * @returns string Successful Response
-     * @throws ApiError
-     */
-    public static userGetId({
-        email,
-        autoconnect,
-    }: {
-        email: string,
-        autoconnect?: any,
-    }): CancelablePromise<string> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/admin/user/id',
-            query: {
-                'email': email,
-                'autoconnect': autoconnect,
-            },
             errors: {
                 422: `Validation Error`,
             },

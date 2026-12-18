@@ -176,8 +176,6 @@ async def test_running_the_platform_is_for_platform_admins_only(
             ("post", "/admin/course/create", {"json": {"name": f"New {uuid4().hex}"}}),
             ("post", "/admin/user/create", {"json": {"email": f"new-{uuid4().hex}@example.edu"}}),
             ("post", "/admin/user/enroll", {"json": enrollment}),
-            ("post", "/admin/user/enroll/drop", {"json": enrollment}),
-            ("get", "/admin/user/id", {"params": {"email": f"nobody-{uuid4().hex}"}}),
             ("get", "/admin/encode", {"params": {"uuid": str(uuid4())}}),
             ("get", "/admin/decode", {"params": {"encoded": encode_uuid(uuid4())}}),
         ]
@@ -191,8 +189,7 @@ async def test_running_the_platform_is_for_platform_admins_only(
     _, admin = await someone(test_session, platform_admin=True)
     for method, path, kwargs in calls():
         response = await getattr(test_client, method)(path, headers=admin, **kwargs)
-        # the made-up email in /user/id is a 404: past the gate
-        assert (path, response.status_code) in {(path, 200), (path, 404)}, (path, response.text)
+        assert (path, response.status_code) == (path, 200), (path, response.text)
 
 
 async def test_only_students_wait_for_an_activitys_release_and_only_in_that_course(

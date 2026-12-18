@@ -95,7 +95,6 @@ export type { routes__admin__file_system__SetStarterFiles__Request } from './mod
 export type { routes__admin__file_system__SetStarterFiles__Response } from './models/routes__admin__file_system__SetStarterFiles__Response';
 export type { routes__admin__user__CreateUser__Request } from './models/routes__admin__user__CreateUser__Request';
 export type { routes__admin__user__CreateUser__Response } from './models/routes__admin__user__CreateUser__Response';
-export type { routes__admin__user__DropUser__Request } from './models/routes__admin__user__DropUser__Request';
 export type { routes__admin__user__EnrollUser__Request } from './models/routes__admin__user__EnrollUser__Request';
 export type { routes__admin__user__EnrollUser__Response } from './models/routes__admin__user__EnrollUser__Response';
 export type { routes__auth__AccessToken__Response } from './models/routes__auth__AccessToken__Response';
