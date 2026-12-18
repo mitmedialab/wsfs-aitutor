@@ -678,6 +678,10 @@ export interface components {
             snapshot?: string | null;
             /** Attached */
             attached?: components["schemas"]["Attaching"][];
+            /** Front */
+            front?: string | null;
+            /** Open Behind */
+            open_behind?: string[];
             /** Offset */
             offset?: number | null;
             /** System */
@@ -737,8 +741,13 @@ export interface components {
         };
         /**
          * BoardShown
-         * @description A whiteboard the person had open when they asked, as the tutor is to
-         *     see it: a short description of every shape on it, and a picture.
+         * @description A whiteboard the person had open when they asked: a short description
+         *     of every shape on it, and a picture of it, both as they were then.
+         *
+         *     SENT WHOLE ONLY WHEN SMALL. The question tells the tutor what the board
+         *     is and how many items of each kind it holds, and carries the items of a
+         *     small board, and the picture of one with handwriting on it; the tutor
+         *     reads the rest with `read_board` (`screen.py`), which answers from this.
          *
          *     PRESENT ONLY WHEN A BOARD IS OPEN, and its presence is what turns on the
          *     board's tools (graphs, figures, editing the board), beside the workspace
@@ -856,13 +865,18 @@ export interface components {
         /**
          * DocumentShown
          * @description A structured document the person had on screen when they asked -- a
-         *     flashcard deck, a beat, a notebook, a JSON file -- as the tutor is to see
-         *     it: the file's own JSON text, what it says in words, and a picture of
-         *     the editor the person is looking at.
+         *     flashcard deck, a beat, a notebook, a JSON file: the file's own JSON
+         *     text, what it says in words, and a picture of the editor the person is
+         *     looking at, all as they were then.
          *
          *     THE SAME DOCUMENT, TWO WAYS. A person works in an editor made for the
          *     format; the tutor works on the text underneath, which models read and
          *     write well, and looks at the picture to see what the person sees.
+         *
+         *     SENT WHOLE ONLY WHEN SMALL. The question tells the tutor what the
+         *     document is and how big, and carries a small one in words and as its
+         *     text; the tutor reads the rest, and sees the picture, with
+         *     `read_document` (`screen.py`), which answers from this.
          *
          *     PRESENT ONLY WHEN SUCH A DOCUMENT IS OPEN (and no board is), and its
          *     presence is what brings the document kit. See `document.py`.

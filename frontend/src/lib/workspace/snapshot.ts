@@ -6,7 +6,9 @@
  * `snapshotTaker` builds the one function that takes them, over the open
  * files of one workspace (`open-file.svelte.ts`); `submitted` is the step
  * every sender shares: store what is on screen, then name it on the server.
- * `recording.ts` and `tutor-question.ts` are its two senders.
+ * `recording.ts` and `tutor-question.ts` are its two senders. `whereFrom`
+ * reads from one what a question says besides: the file in front, and the
+ * ones open behind.
  */
 import type { Submitting, Workspace } from "../wsfs";
 import type { Id } from "./tree-model";
@@ -219,3 +221,40 @@ export const submitted = (
   const submission = workspace.snapshot(files, { stored: storedIn(snapshot) });
   return { snapshot, files, submission };
 };
+
+/**
+ * WHERE THEY ARE, besides what is on screen: the path of the file in front
+ * (the dock's active panel), and the paths open in tabs behind the ones on
+ * screen. Named only: the tutor reads one if it needs it.
+ */
+export const whereFrom = (
+  entries: readonly Pick<EntrySnapshot, "entry" | "path" | "open" | "visible">[],
+  front: Id | undefined,
+): { front?: string; behind: string[] } => ({
+  front: entries.find((one) => one.entry === front)?.path,
+  behind: entries.filter((one) => one.open && !one.visible).map((one) => one.path),
+});
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build. See `snapshot.harness.ts`.
+import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { whereOf } from "./snapshot.harness";
+
+declare namespace whereFrom {
+  /**
+   * The file in front by its path, a board or a document included; the
+   * files open but not on screen; nothing in front when no panel is active.
+   */
+  export type Said = Table<
+    typeof whereOf,
+    [
+      [
+        args: [front: "b", entries: [["a", "main.py", "on screen"], ["b", "deck.cards", "on screen"], ["c", "notes.md", "behind"], ["d", "data.csv", "closed"]]],
+        expected: { front: "deck.cards"; behind: ["notes.md"] },
+      ],
+      [args: [front: null, entries: [["a", "main.py", "behind"], ["c", "notes.md", "behind"]]], expected: { front: null; behind: ["main.py", "notes.md"] }],
+      [args: [front: "gone", entries: [["a", "main.py", "on screen"]]], expected: { front: null; behind: [] }],
+    ]
+  >;
+}

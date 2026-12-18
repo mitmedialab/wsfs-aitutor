@@ -7,7 +7,7 @@ mounts both routers), so neither side can drift without the build saying so.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -37,8 +37,13 @@ class Attaching(BaseModel):
 
 
 class BoardShown(BaseModel):
-    """A whiteboard the person had open when they asked, as the tutor is to
-    see it: a short description of every shape on it, and a picture.
+    """A whiteboard the person had open when they asked: a short description
+    of every shape on it, and a picture of it, both as they were then.
+
+    SENT WHOLE ONLY WHEN SMALL. The question tells the tutor what the board
+    is and how many items of each kind it holds, and carries the items of a
+    small board, and the picture of one with handwriting on it; the tutor
+    reads the rest with `read_board` (`screen.py`), which answers from this.
 
     PRESENT ONLY WHEN A BOARD IS OPEN, and its presence is what turns on the
     board's tools (graphs, figures, editing the board), beside the workspace
@@ -50,19 +55,26 @@ class BoardShown(BaseModel):
     summary: dict[str, Any] = Field(default_factory=dict)
     """`BoardSummary` from `frontend/src/lib/editors/whiteboard/operations.ts`."""
     picture: str | None = Field(default=None, max_length=64)
-    """The sha256 of a PNG of the board, stored as one of the workspace's
-    loose blobs before asking. Null for an empty board."""
+    """The sha256 of a PNG of the board, taken and stored as one of the
+    workspace's loose blobs as they asked. Null for an empty board. The
+    model is shown it with the question when the board holds handwriting,
+    and otherwise only when it asks for it."""
 
 
 class DocumentShown(BaseModel):
     """A structured document the person had on screen when they asked -- a
-    flashcard deck, a beat, a notebook, a JSON file -- as the tutor is to see
-    it: the file's own JSON text, what it says in words, and a picture of
-    the editor the person is looking at.
+    flashcard deck, a beat, a notebook, a JSON file: the file's own JSON
+    text, what it says in words, and a picture of the editor the person is
+    looking at, all as they were then.
 
     THE SAME DOCUMENT, TWO WAYS. A person works in an editor made for the
     format; the tutor works on the text underneath, which models read and
     write well, and looks at the picture to see what the person sees.
+
+    SENT WHOLE ONLY WHEN SMALL. The question tells the tutor what the
+    document is and how big, and carries a small one in words and as its
+    text; the tutor reads the rest, and sees the picture, with
+    `read_document` (`screen.py`), which answers from this.
 
     PRESENT ONLY WHEN SUCH A DOCUMENT IS OPEN (and no board is), and its
     presence is what brings the document kit. See `document.py`.
@@ -77,8 +89,9 @@ class DocumentShown(BaseModel):
     description: str = Field(default="", max_length=100_000)
     """The document in words, as its editor shows it."""
     picture: str | None = Field(default=None, max_length=64)
-    """The sha256 of a PNG of the editor, stored as one of the workspace's
-    loose blobs before asking. Null when none could be taken."""
+    """The sha256 of a PNG of the editor, taken and stored as one of the
+    workspace's loose blobs as they asked. Null when none could be taken.
+    The model is shown it only when it asks for it."""
 
 
 class ToolAnswer(BaseModel):
@@ -112,6 +125,18 @@ class Asking(BaseModel):
     """
 
     attached: list[Attaching] = Field(default_factory=list, max_length=50)
+    """The files on screen: every panel showing one, side by side. Not a
+    board or a document, which go as `board` and `document`."""
+
+    front: str | None = Field(default=None, max_length=1_000)
+    """The path of the file in front: the panel the person last worked in.
+    One of those on screen, a board's or a document's included. A label, as
+    `Attaching.path` is: the tutor is told which one it is."""
+
+    open_behind: list[Annotated[str, Field(max_length=1_000)]] = Field(default_factory=list, max_length=100)
+    """The paths of the other files open in tabs, behind the ones on screen.
+    Named only: the tutor reads one if it needs to."""
+
     offset: int | None = None
 
     system: str | None = Field(default=None, min_length=1, max_length=32_000)
@@ -130,8 +155,8 @@ class Asking(BaseModel):
     NOT WRITTEN DOWN, deliberately. What a transcript holds is what was said
     to and by the tutor, and instructions nobody uttered are neither. A caller
     that wants the same standing instructions on the next question sends them
-    again, exactly as it sends the files again -- see `_shown` in `tutor.py`
-    for the same rule and the same reason: the copy carried forward is the one
+    again, exactly as it sends the files again -- see `screen.where` for
+    the same rule and the same reason: the copy carried forward is the one
     that is out of date.
     """
 

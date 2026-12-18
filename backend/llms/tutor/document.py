@@ -10,11 +10,16 @@ document in words, and a picture of the editor.
 
 Offered with a question that arrives with a document (`Asking.document`) and
 no board, beside every other kit (`briefing.py`). It says how to read and
-change each format -- never how to teach, or what the subject is. Every tool
-here is carried out in the browser, through the document's own model, so a
-change the tutor makes merges with the person's typing exactly as a second
-person's would, appears in their editor as it is made, and can be taken back
-on its own with one button. See `frontend/src/lib/documents/registry.svelte.ts`.
+change each format -- never how to teach, or what the subject is.
+
+The question says what the document is and how big (`brief`), and carries a
+small one whole. The tutor reads the rest with `read_document`
+(`describe_document`, and the picture taken when the person asked), carried
+out on the server from what the question carried: see `screen.py`. Every
+other tool here is carried out in the browser, through the document's own
+model, so a change the tutor makes merges with the person's typing exactly
+as a second person's would, appears in their editor as it is made, and can
+be taken back on its own with one button. See `frontend/src/lib/documents/registry.svelte.ts`.
 `edit_document` is offered only when the tutor may change the student's work
 (`TutorSettings.changes`).
 """
@@ -26,13 +31,15 @@ from llms.providers.base import Tool
 from .kit import Kit
 
 SYSTEM = """\
-A STRUCTURED DOCUMENT IS OPEN, in an editor made for it. With each question \
-you are given three things about it: the file's JSON text (which is the \
-document -- the editor only draws it), the document described in words the \
-way its editor shows it, and usually a picture of the editor exactly as the \
-student sees it.
-- view_document: look at it again (after you or they changed it): the JSON, \
-the description and a fresh picture.
+A STRUCTURED DOCUMENT IS OPEN, in an editor made for it. Each question says \
+which it is and how big; a small one comes with it whole, as read_document \
+gives it: do not read it again.
+- read_document: the document as it was when they asked -- described in words \
+the way its editor shows it, and the file's JSON text (which is the document \
+-- the editor only draws it); with picture: true, also the picture of the \
+editor exactly as the student saw it.
+- view_document: the same, as it is now, with a fresh picture (after you or \
+they changed it).
 
 Talk about the document the way the student sees it ("your third card", "the \
 hi-hat on the off-beats", "the second cell"), not in paths or JSON, unless \
@@ -114,10 +121,27 @@ _PATH = {
 
 TOOLS: list[Tool] = [
     Tool(
+        name="read_document",
+        description=(
+            "The open document as it was when the student asked: the document in words, as their "
+            "editor showed it, and its JSON text. With picture: true, also the picture of their "
+            "editor taken then."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "picture": {
+                    "type": "boolean",
+                    "description": "Also the picture of their editor taken when they asked. Default false.",
+                },
+            },
+        },
+    ),
+    Tool(
         name="view_document",
         description=(
-            "Look at the open document as it is now: its JSON text, the document in words, "
-            "and a picture of the editor the student sees."
+            "Look at the open document as it is now, after you or they changed it: its JSON text, "
+            "the document in words, and a fresh picture of the editor the student sees."
         ),
         input_schema={"type": "object", "properties": {}},
     ),
@@ -166,18 +190,29 @@ def kit(changes: bool) -> Kit:
 
 
 MOST_TEXT = 60_000
+"""How much of the document's JSON text `read_document` answers with."""
+
+MOST_WORDS = 20_000
+"""How much of the document's description `read_document` answers with."""
 
 
-def describe_document(
-    path: str, format: str, text: str, description: str, has_picture: bool
-) -> str:
-    """What the model reads about the document with a question."""
+def describe_document(path: str, format: str, text: str, description: str) -> str:
+    """What `read_document` answers with: the document in words and as its
+    JSON text, as the question carried it."""
     name = path.rsplit("/", 1)[-1] or "the document"
     body = text if len(text) <= MOST_TEXT else text[:MOST_TEXT] + "\n…(cut)"
-    picture = " A picture of the editor as they see it is attached." if has_picture else ""
     editor_view = description.strip()
     return (
-        f"The student has `{name}` open ({format}).{picture}\n"
-        + (f"As the editor shows it:\n```\n{editor_view[:20_000]}\n```\n" if editor_view else "")
+        f"`{name}` ({format}) as it was when they asked.\n"
+        + (f"As their editor showed it:\n```\n{editor_view[:MOST_WORDS]}\n```\n" if editor_view else "")
         + f"The file's JSON text:\n```json\n{body}\n```"
     )
+
+
+def brief(format: str, text: str, description: str) -> str:
+    """What the question says of a document: its format and size, and the
+    first lines of its description, which say what it holds ("Deck: Cell
+    biology; 3 cards; in boxes 1-5: 1, 0, 1, 1, 0")."""
+    heading = [line.strip() for line in description.splitlines() if line.strip()][:2]
+    said = "; ".join(line if len(line) <= 160 else line[:159] + "…" for line in heading)
+    return f"a structured document ({format}), {len(text):,} characters of JSON" + (f" -- {said}" if said else "")

@@ -253,22 +253,35 @@ async def test_the_layout_shapes_only_a_students_work(test_session: TestSession)
 
 async def test_what_is_open_brings_its_kit_first_and_the_settings_still_hold(test_session: TestSession):
     here = await _Here.made(test_session)
-    on_board = await _briefed(test_session, here, board=BoardShown(path="sketch.tldr", summary={"items": []}))
-    assert _names(on_board)[:6] == ["show_graph", "view_board", *board.CHANGE_TOOLS]
+    summary = {"items": [{"id": "shape:a", "type": "math", "latex": "x^2 = 49"}]}
+    on_board = await _briefed(test_session, here, board=BoardShown(path="sketch.tldr", summary=summary, picture="b" * 64))
+    assert _names(on_board)[:7] == ["show_graph", "read_board", "view_board", *board.CHANGE_TOOLS]
     assert _systems(on_board)[1] == board.kit(True).system
-    assert "show_graph" in on_board.server
-    assert "The student has the whiteboard `sketch.tldr` open." in on_board.conversation[-1].text
+    assert {"show_graph", "read_board"} <= set(on_board.server)
+    # A small board goes whole (`screen.chosen`), its picture only on
+    # request; read_board is offered all the same.
+    question = on_board.conversation[-1]
+    assert "- sketch.tldr, a whiteboard, 1 item: 1 math." in question.text
+    assert '"latex":"x^2 = 49"' in question.text and question.images == ()
+    read = on_board.server["read_board"]({"picture": True})
+    assert "x^2 = 49" in read["text"] and read["images"] == ["b" * 64]
 
     await _set(test_session, here, course=TutorConfig(changes="never"))
     looking = await _briefed(test_session, here, board=BoardShown(path="sketch.tldr", summary={"items": []}))
-    assert _names(looking)[:3] == ["show_graph", "view_board", "list_files"]
+    assert _names(looking)[:4] == ["show_graph", "read_board", "view_board", "list_files"]
     with_document = await _briefed(
         test_session,
         here,
-        document=DocumentShown(entry=uuid4(), path="cells.cards", format="cards", text="{}", description="Deck"),
+        document=DocumentShown(
+            entry=uuid4(), path="cells.cards", format="cards", text='{"cards": []}', description="Deck: Cells"
+        ),
     )
-    assert _names(with_document)[:2] == ["view_document", "list_files"]
+    assert _names(with_document)[:3] == ["read_document", "view_document", "list_files"]
     assert _systems(with_document)[1] == document.kit(False).system
+    assert "read_document" in with_document.server and "read_board" not in with_document.server
+    question = with_document.conversation[-1]
+    assert "- cells.cards, a structured document (cards), 13 characters of JSON -- Deck: Cells." in question.text
+    assert '{"cards": []}' in question.text  # small, so whole
 
 
 async def test_no_kit_says_how_to_teach_or_what_the_subject_is():

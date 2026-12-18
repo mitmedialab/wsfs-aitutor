@@ -61,7 +61,6 @@ export type Turn = {
   parts?: Part[];
 };
 
-/** What a question carries: the files on screen, and what has been run. */
 /** A file on screen as a question goes: named, with where the person is in it, and its runs shown. */
 export type Attachment = { entry: Id; path: string; executions: string[]; seen?: string };
 
@@ -257,6 +256,9 @@ export class Conversation {
     /** The structured document on screen when no board is -- a deck, a
      *  beat, a notebook, a JSON file -- which offers the document tools. */
     document?: DocumentShown,
+    /** Where they are besides: the path of the file in front, and the paths
+     *  open in tabs behind the ones on screen. */
+    where?: { front?: string; behind?: string[] },
   ) {
     const question = text.trim();
     const workspace = this.#workspace;
@@ -302,6 +304,8 @@ export class Conversation {
         snapshot: snapshot ?? null,
         ...(board ? { board } : {}),
         ...(document && !board ? { document } : {}),
+        ...(where?.front ? { front: where.front } : {}),
+        ...(where?.behind?.length ? { open_behind: where.behind.slice(0, 100) } : {}),
         attached: attached.map(
           ({ entry, executions, path, seen }): Attaching => ({
             entry,

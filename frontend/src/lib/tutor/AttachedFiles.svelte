@@ -5,8 +5,8 @@
   TOLD, NOT SENT. The tutor gets each file's name, its size and where the
   person is in it (the lines in view, the cursor, a selection), and reads
   what it needs with its tools, as the files were when the question was
-  asked (`llms/tutor/tutor.py`, `_shown`). So this shows what the tutor will
-  know the person is looking at, not a parcel of files.
+  asked (`llms/tutor/screen.py`). So this shows what the tutor will know the
+  person is looking at, not a parcel of files.
 
   Named rather than counted, and shown against the input rather than in the
   transcript, because the question it answers is asked before sending: is

@@ -57,14 +57,15 @@ from . import tutor as tutoring
 from .kit import Kit
 
 SYSTEM = """\
-YOU CAN LOOK AROUND THE STUDENT'S WORKSPACE, with tools. Each question names \
-the files on their screen and what their editor shows of each -- the lines in \
-view, the cursor, a selection -- but not what is in them: read what you need. \
-Their files are named as they see them: `main.py`, `src/util.py`.
+YOU CAN LOOK AROUND THE STUDENT'S WORKSPACE, with tools. Each question lists \
+their files, names the ones on their screen and says what their editor shows \
+of each -- the lines in view, the cursor, a selection -- but not what is in \
+them: read what you need. Their files are named as they see them: `main.py`, \
+`src/util.py`.
 - list_files: every file, with its size; or the files in one folder.
 - read_file: a file's lines, numbered. The number and the tab after it are not \
 part of the file. Read part of a long file with start_line and end_line, and \
-an earlier version with `version`.
+an earlier version with `version`. An image file comes back as the picture.
 - search_files: find text, or a regular expression, in every text file.
 - file_history: a file's saved versions, newest first (numbered from 1, the \
 oldest): when, by whom, how big.
@@ -117,7 +118,8 @@ TOOLS: list[Tool] = [
             "Read a text file in the student's workspace or your other folders, as it was when they "
             "asked. Each line comes numbered: the number and a tab, then the line. Long files come "
             "a part at a time; ask for more with start_line and end_line. With `version`, an earlier "
-            "version, numbered as file_history lists them."
+            "version, numbered as file_history lists them. An image file (PNG, JPEG, GIF, WebP) "
+            "comes back as the picture."
         ),
         input_schema={
             "type": "object",
@@ -361,6 +363,9 @@ class _Content:
     kind: Literal["text", "binary"]
     size: int
     mime: str
+    digest: str | None = None
+    """The sha256 of the bytes, for a binary file: what `read_file` names to
+    show an image."""
 
 
 @dataclass(frozen=True)
@@ -648,6 +653,15 @@ class TutorView:
             body = await self._read(file, version.content_version)
             as_of = f"version {number} of {len(versions)}, saved {_time_before_question(version.saved_at, self.asked_at)}"
         else:
+            if file.content.kind != "text" and file.content.mime in tutoring.IMAGE_MIMES and file.content.digest:
+                # A picture is shown as one: the tool loop puts it before the
+                # model once it is sure a workspace here holds it.
+                return {
+                    "ok": True,
+                    "text": f"{file.path}, a picture ({file.content.mime}, {file.content.size:,} bytes), {as_of}:",
+                    "images": [file.content.digest],
+                    "data": {"path": file.path},
+                }
             if file.content.kind != "text":
                 return _refused(
                     f"{file.path} is not text ({file.content.mime}, {file.content.size:,} bytes),"
@@ -991,25 +1005,39 @@ async def _content_infos(
     if not tokens:
         return {}
     infos: dict[UUID, _Content] = {}
-    for log, kind in ((TextContent, "text"), (BlobContent, "binary")):
-        rows = await session.exec(
-            select(log.id, log.size, log.mime)
-            .join(Entry, col(Entry.id) == col(log.entry_id))
-            .where(col(Entry.workspace_id) == workspace_id, col(log.id).in_(tokens))
-        )
-        for token, size, mime in rows:
-            infos.setdefault(token, _Content(kind, size, mime))  # pyright: ignore[reportArgumentType]
+    texts = await session.exec(
+        select(TextContent.id, TextContent.size, TextContent.mime)
+        .join(Entry, col(Entry.id) == col(TextContent.entry_id))
+        .where(col(Entry.workspace_id) == workspace_id, col(TextContent.id).in_(tokens))
+    )
+    for token, size, mime in texts:
+        infos.setdefault(token, _Content("text", size, mime))
+    blobs = await session.exec(
+        select(BlobContent.id, BlobContent.size, BlobContent.mime, BlobContent.hash)
+        .join(Entry, col(Entry.id) == col(BlobContent.entry_id))
+        .where(col(Entry.workspace_id) == workspace_id, col(BlobContent.id).in_(tokens))
+    )
+    for token, size, mime, digest in blobs:
+        infos.setdefault(token, _Content("binary", size, mime, digest))
     if user_id is not None:
-        for table, kind in ((RefusedText, "text"), (RefusedBlob, "binary")):
-            rows = await session.exec(
-                select(table.transaction, table.size, table.mime).where(
-                    col(table.workspace_id) == workspace_id,
-                    col(table.user_id) == user_id,
-                    col(table.transaction).in_(tokens),
-                )
+        refused_texts = await session.exec(
+            select(RefusedText.transaction, RefusedText.size, RefusedText.mime).where(
+                col(RefusedText.workspace_id) == workspace_id,
+                col(RefusedText.user_id) == user_id,
+                col(RefusedText.transaction).in_(tokens),
             )
-            for token, size, mime in rows:
-                infos.setdefault(token, _Content(kind, size, mime))  # pyright: ignore[reportArgumentType]
+        )
+        for token, size, mime in refused_texts:
+            infos.setdefault(token, _Content("text", size, mime))
+        refused_blobs = await session.exec(
+            select(RefusedBlob.transaction, RefusedBlob.size, RefusedBlob.mime, RefusedBlob.hash).where(
+                col(RefusedBlob.workspace_id) == workspace_id,
+                col(RefusedBlob.user_id) == user_id,
+                col(RefusedBlob.transaction).in_(tokens),
+            )
+        )
+        for token, size, mime, digest in refused_blobs:
+            infos.setdefault(token, _Content("binary", size, mime, digest))
     return infos
 
 

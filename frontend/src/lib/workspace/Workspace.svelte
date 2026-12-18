@@ -559,6 +559,8 @@
       conversation,
       acted,
       settings: () => ({ model: tutorModel, thinking: thinking.level }),
+      /** The dock's active panel: the file the person last worked in. */
+      front: () => tabsAPI.activePanel?.id,
     });
 
     const editorProps: EditorHooks = {

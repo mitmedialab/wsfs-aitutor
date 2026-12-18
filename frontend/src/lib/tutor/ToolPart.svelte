@@ -138,6 +138,8 @@
   };
   const doing: Record<string, string> = {
     view_board: "Looking at the board…",
+    read_board: "Reading your board…",
+    read_document: "Reading your document…",
     run_python: "Running Python…",
     view_document: "Looking at your document…",
     list_files: "Looking at your files…",
@@ -181,6 +183,10 @@
         return `Searched your files for “${input.pattern ?? ""}”`;
       case "read_run_output":
         return input.path ? `Read what ${input.path} printed` : "Read what your program printed";
+      case "read_board":
+        return input.picture ? "Read your board, and looked at it as you had it" : "Read your board as you had it";
+      case "read_document":
+        return input.picture ? "Read your document, and looked at it as you had it" : "Read your document as you had it";
     }
   };
 
