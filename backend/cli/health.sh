@@ -45,7 +45,7 @@ APP="${AI_TUTOR_BACKEND_CONTAINER:-wsfs-aitutor-backend}"
 DB="${AI_TUTOR_DB_CONTAINER:-wsfs-aitutor-db}"
 CADDY_LOG="${CADDY_LOG:-$BACKEND_DIR/caddy_logs/access.log}"
 STATIC_DIR="${HOST_STATIC_DIR:-$BACKEND_DIR/static}"
-# In the home directory: `backend_logs` is the container's, written as root.
+# In the home directory, out of the checkout.
 SAMPLES="${HEALTH_SAMPLES:-$HOME/wsfs-aitutor-health-samples.log}"
 HEALTH_TZ="${HEALTH_TZ:-UTC}"
 
@@ -87,7 +87,7 @@ else
     echo "  frontend: no BUILD_INFO in $STATIC_DIR"
 fi
 echo "  checkout: $(git -C "$REPO_DIR" log -1 --format='%h %s (%cr)') on $(git -C "$REPO_DIR" rev-parse --abbrev-ref HEAD)"
-for c in "$APP" "$DB" wsfs-aitutor-caddy-server; do
+for c in "$APP" "$DB" "${AI_TUTOR_CADDY_CONTAINER:-wsfs-aitutor-caddy-server}"; do
     printf '  %-24s %s\n' "$c" "$(state "$c")"
 done
 echo "  memory now: $($DOCKER stats --no-stream --format '{{.Name}} {{.MemUsage}} (cpu {{.CPUPerc}})' "$APP" 2>/dev/null || echo down)"

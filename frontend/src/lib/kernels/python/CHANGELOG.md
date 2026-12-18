@@ -7,6 +7,19 @@ changes are listed here rather than signaled by a version bump.
 
 ### Fixed
 
+- **A run writes no `__init__.py`.** Putting a folder on `sys.path` wrote an
+  empty `__init__.py` into it: the top of the filesystem, and every folder
+  from the run file's up. The filesystem is the host's, so in an app it was
+  the person's work that gained them. Imports don't need them: a folder
+  without one is a namespace package, so `import folder.module` and
+  `from folder import module` work as before, and so do a module beside the
+  run file, a folder with an `__init__.py` of its own, a run file in a folder
+  importing from the top, and the packages a run's imports install. One
+  thing changes, for the better: a folder named like a module elsewhere on
+  `sys.path` no longer hides it once a file in it has been run. A folder
+  `statistics/`, run in, used to make `import statistics` the empty folder
+  rather than the standard library's.
+
 - **Interactive and animated matplotlib works.** Code written for a desktop
   window -- `plt.ion()`, `plt.show(block=False)`, then a loop of
   `fig.canvas.draw_idle()` / `flush_events()` / `plt.pause(t)` redrawing one

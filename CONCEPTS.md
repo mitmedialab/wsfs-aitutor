@@ -402,7 +402,8 @@ student's progress, and `file_history` reads that story back.
 
 - When the tutor changes code, a document or the board, the change is a card
   with Apply and Dismiss. Nothing changes until the student presses Apply
-  (`ProposedChange`, `ProposedAction`).
+  (`ProposedChange`, `ProposedAction`). What they pressed is kept with the
+  conversation, so a reload shows each card as they left it.
 - Where the activity's **tutor settings** allow it (`offer_or_apply`), a
   student who would rather the tutor just did it switches on "let the tutor
   change my files without asking". The switch is kept in their browser

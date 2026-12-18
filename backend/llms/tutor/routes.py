@@ -1,4 +1,5 @@
-"""The tutor's routes: asking, hearing, and the transcript.
+"""The tutor's routes: asking, hearing, the transcript, and what was done with
+the changes it offered.
 
 Included beside the file system's router and at the same prefix, so every URL
 is the one it was when these lived in `wsfs/main.py`. The file system is reached
@@ -42,6 +43,7 @@ from .contract import (
     Answering,
     Asked,
     Asking,
+    Choosing,
     ToolAnswer,
     Transcript,
 )
@@ -278,6 +280,26 @@ async def tool_answered(
     if generation is None or not generation.answered(call, answer.model_dump()):
         raise HTTPException(404, "nothing is waiting for that")
     return JSONResponse({"ok": True})
+
+
+@router.post("/workspaces/{workspace_id}/chat/choices", status_code=204)
+async def chose(
+    workspace_id: Annotated[UUID, APIPath()],
+    choosing: Choosing,
+    user: UUID = Depends(authorize_workspace_access),
+    backend: Backend = Depends(backend_dependency),
+) -> Response:
+    """The person applied, or dismissed, a change the tutor offered them.
+
+    Kept so the card reads back as it was left (`Turn.choices`). 404 for a
+    question that is not theirs in this workspace: a transcript is its
+    asker's own. Saying it again is answered the same way, so a client may
+    resend it.
+    """
+    async with backend.database.session() as session:
+        if not await tutoring.chose(session, workspace_id, user, choosing):
+            raise HTTPException(404, "no such question")
+    return Response(status_code=204)
 
 
 @router.get(

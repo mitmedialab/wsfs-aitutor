@@ -142,6 +142,11 @@ class People(Protocol):
         left out."""
         ...
 
+    async def tells(self, session: AsyncSession, workspace_id: UUID, viewer: UUID) -> bool:
+        """Whether `viewer`, who may read this workspace, is told who people
+        are in it: a file's history names nobody to somebody it is not."""
+        ...
+
 
 Tell = Callable[[UUID, Notice], None]
 """Put a notice on every stream open on a workspace (`ControllerRegistry.tell`).

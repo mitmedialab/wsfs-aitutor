@@ -204,7 +204,11 @@
                 {#if part.type === "text"}
                   <MessageResponse content={part.text} class={LISTS} />
                 {:else}
-                  <ToolPart {part} workspace={conversation.workspace} />
+                  <ToolPart
+                    {part}
+                    workspace={conversation.workspace}
+                    chose={(choice) => conversation.chose(turn.id, part.id, choice)}
+                  />
                 {/if}
               {/each}
             {:else}

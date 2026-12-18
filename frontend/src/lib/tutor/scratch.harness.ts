@@ -73,9 +73,7 @@ export const changed = () => {
   files.set(".folders/course/README.md", "# Defaced");
   files.set("main.py", "x = 2");
   files.delete("data.csv");
-  // The kernel's own, made by putting folders on sys.path and importing.
-  files.set(".folders/tutor/__init__.py", "");
-  files.set("__init__.py", "");
+  // The kernel's own, made by importing.
   files.set("__pycache__/main.cpython-312.pyc", new Uint8Array([1]));
   return changesOf(before, files, ["/tutor", "/memory"]);
 };

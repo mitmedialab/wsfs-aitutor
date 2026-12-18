@@ -6,11 +6,12 @@
  * needs a Yjs provider that can say four things -- synced, still holding
  * changes the server has not confirmed (`ahead`), a promise for when it no
  * longer is (`handedOver`), and a way to be told when that changes (`watch`)
- * -- plus, for the whiteboard's cursors, a Yjs awareness. Any provider that
- * can say them is a drop-in replacement: `ysweet.ts` and `local.ts` beside
- * this one are two, and Hocuspocus (`unsyncedChanges`) or y-websocket with an
- * acknowledgment would be others. `index.ts` picks one, as the backend's
- * `COLLABORATION` says. See `COLLABORATION.md`.
+ * -- plus, for other people's carets in code and cursors on the whiteboard,
+ * a Yjs awareness. Any provider that can say them is a drop-in replacement:
+ * `ysweet.ts` and `local.ts` beside this one are two, and Hocuspocus
+ * (`unsyncedChanges`) or y-websocket with an acknowledgment would be others.
+ * `index.ts` picks one, as the backend's `COLLABORATION` says. See
+ * `COLLABORATION.md`.
  *
  * The backend's half is `backend/wsfs/collaboration/` -- create a room, read
  * its document, send it an update -- and is just as replaceable.

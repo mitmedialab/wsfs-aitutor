@@ -11,7 +11,9 @@
  *      note on the pick; changed and checked again: right
  *   3. a select-all answered with one too many, checked, and put right
  *   4. a short answer and a code exercise typed and checked: each shown
- *      beside what was expected
+ *      beside what was expected, and neither drawn in the red of a wrong
+ *      pick (they aren't graded; typed as expected, they were once shown
+ *      as wrong)
  *   5. the stored file differs from what it started as only in the
  *      answered exercises' `answer` and `checked` lines
  *   6. one exercise left wrong, the tutor is asked for a hint: it sees the
@@ -82,6 +84,9 @@ const checkIt = async (id) => {
   await a.waitForTimeout(1600);
 };
 const verdict = (id) => section(id).locator('[data-region="verdict"]').innerText().catch(() => "");
+/** The color Check's word under an exercise is drawn in. */
+const colorOf = (id) =>
+  section(id).locator('[data-region="verdict"]').evaluate((element) => getComputedStyle(element).color).catch(() => "");
 const typeInto = async (id, value) => {
   const box = section(id).locator("textarea");
   await box.click();
@@ -129,6 +134,7 @@ try {
   await pick(choice.id, wrong(choice));
   await checkIt(choice.id);
   const wasWrong = (await verdict(choice.id)).startsWith("Not quite");
+  const wrongColor = await colorOf(choice.id);
   await a.waitForTimeout(1200);
   await pick(choice.id, right(choice)[0]);
   await checkIt(choice.id);
@@ -159,6 +165,12 @@ try {
   check(
     (await verdict(short.id)).length > 0 && (await verdict(code.id)).length > 0,
     `4. exercises ${short.id} and ${code.id}: typed and checked`,
+  );
+  const colors = { wrong: wrongColor, [short.id]: await colorOf(short.id), [code.id]: await colorOf(code.id) };
+  check(
+    wrongColor !== "" && colors[short.id] !== wrongColor && colors[code.id] !== wrongColor,
+    `4. and neither is drawn in the red of a wrong pick`,
+    JSON.stringify(colors),
   );
 
   // ── 5 ───────────────────────────────────────────────────────────────────

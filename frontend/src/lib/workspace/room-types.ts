@@ -28,7 +28,8 @@ export type Provider = {
   destroy: () => void;
   /**
    * Who else is here and where they are pointing, when the provider carries
-   * it -- the whiteboard's cursors ride on this. Never stored.
+   * it -- the carets in a code editor (`editors/code/presence.ts`) and the
+   * whiteboard's cursors ride on this. Never stored.
    */
   awareness?: unknown;
 };

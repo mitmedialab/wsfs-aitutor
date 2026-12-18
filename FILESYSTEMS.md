@@ -165,6 +165,14 @@ make guests up to that cap. A guest's account is never deleted, nor what
 they wrote, because the sessions they took part in are research data; it is
 simply never signed in to again.
 
+**Who saved what.** A file's history (the History dialog, `GET
+/wsfs/workspaces/{id}/entries/{entry}/history`) names who saved each version
+the workspace took, as the app shows a person: by email, a guest as "a
+guest" (`PEOPLE` in `routes/watched.py`). An unsent write, a draft and a
+refusal are always the reader's own and name nobody. Somebody who came by a
+guest link is told nobody's name, as they are not told the owner's email
+(`PEOPLE.tells`).
+
 ## Opening one
 
 `GET /workspace/files?kind=course|activity|tutor|memory&activity=…` opens the

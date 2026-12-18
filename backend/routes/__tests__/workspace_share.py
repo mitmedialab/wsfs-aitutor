@@ -130,3 +130,15 @@ async def test_a_classmate_who_joined_is_out_once_peer_to_peer_is_turned_off(
         "/workspace/", headers=classmates, params={"workspace_id": encode_uuid(work.id)}
     )
     assert reopen_response.status_code == status.HTTP_403_FORBIDDEN, reopen_response.text
+
+
+async def test_an_id_that_is_not_one_names_nothing(
+    test_client: TestClient, test_session: TestSession
+):
+    """A malformed id answers as an id of nothing does: 404, not a 500."""
+    _, owner = await unshared_workspace(test_session)
+
+    for malformed in ("not-an-id", "0OIl", ""):
+        response = await share(test_client, owner, malformed)
+        assert response.status_code == status.HTTP_404_NOT_FOUND, (malformed, response.text)
+        assert response.json() == {"detail": "Not found."}

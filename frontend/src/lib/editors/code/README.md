@@ -22,6 +22,26 @@ download at startup.
 <Editor.Component {file} />
 ```
 
+## A shared file, and the other people in it
+
+Set `file.sourceSync` to a `Y.Text`, and the editor shows and edits that
+(y-monaco's `MonacoBinding`). Ctrl+Z then steps through the editor's own
+edits only (`undo.ts`). Set `file.presence` as well, to an awareness of the
+text's document and the name this person gave, and the editor draws everybody
+else's caret and selection in their color, with their name, and sends this
+person's (`presence.ts`). Both are read as they change: a workspace's file sets
+them from its room, whose awareness is a new one after every reconnect.
+
+```ts
+file.sourceSync = room.text;
+file.presence = {
+  get awareness() {
+    return room.awareness;
+  },
+  name: "Ada",
+};
+```
+
 ---
 
 ## Bringing your own filesystem

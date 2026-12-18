@@ -12,6 +12,7 @@ import type {
   ToolAnswer,
   Asked,
   Asking,
+  Choosing,
   Id,
   Response,
   Transaction,
@@ -296,6 +297,12 @@ export type Workspace = {
     hear: (token: string) => AsyncIterable<Answering>;
     /** Report on a tool the tutor asked this page to use. */
     toolAnswered: (token: string, call: string, answer: ToolAnswer) => Promise<void>;
+    /**
+     * Keep what the person did with a change the tutor offered as a card:
+     * applied or dismissed. The transcript gives it back (`Turn.choices`), so
+     * a reload shows the card as it was left. Saying it again is harmless.
+     */
+    chose: (choosing: Choosing) => Promise<void>;
     /** This person's conversation in this workspace, newest first, a page at a time. */
     transcript: (asking: { before?: string; limit?: number }) => Promise<Transcript>;
   };

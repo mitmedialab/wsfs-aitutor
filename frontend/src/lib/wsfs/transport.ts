@@ -20,6 +20,7 @@ import type {
   ToolAnswer,
   Asked,
   Asking,
+  Choosing,
   Transcript,
   Watched,
 } from "./contract";
@@ -198,6 +199,8 @@ export type Transport = {
     call: string,
     answer: ToolAnswer,
   ) => Promise<void>;
+  /** What the person did with a change the tutor offered: applied or dismissed. */
+  chose: (workspace: Id, choosing: Choosing) => Promise<void>;
   /** This person's conversation here, newest first. */
   conversation: (
     workspace: Id,
@@ -699,6 +702,15 @@ export const http = (
       );
     },
 
+    /**
+     * REPLAYABLE, unlike the tool's answer above: the server keeps one choice
+     * per card and answers the same one again the same way, so a resend can
+     * only say what was already said.
+     */
+    chose: async (workspace, choosing) => {
+      await posted(`${workspaces(workspace)}/chat/choices`, choosing, { replayable: true });
+    },
+
     storeAsset: async (workspace, digest, bytes, mime, purpose) => {
       const response = await send(
         `${workspaces(workspace)}/assets/${digest}?purpose=${encodeURIComponent(purpose)}`,
@@ -1082,6 +1094,11 @@ declare namespace http {
         args: [call: "toolAnswered"],
         expected: Json<"/wsfs/workspaces/WS-1/chat/tools?token=T%2F1%20%26&call=C-1", { ok: true; text: "ran" }>,
       ],
+      /** What the person did with an offered change is its `Choosing`, verbatim, at `/chat/choices`. */
+      [
+        args: [call: "chose"],
+        expected: Json<"/wsfs/workspaces/WS-1/chat/choices", { message: "M-1"; call: "C-1"; choice: "applied" }>,
+      ],
       /**
        * The event stream is a GET at `/stream`, the single-use token in the
        * query. The authorization goes too, though the route does not read it:
@@ -1270,6 +1287,10 @@ declare namespace http {
        * already claimed 404 anyway.
        */
       [args: [call: "toolAnswered", script: [503]], expected: { sent: 1; thrown: "POST /workspaces/WS-1/chat/tools?token=T%2F1%20%26&call=C-1: 503" }],
+      /** A choice IS sent again when the server is busy: saying it twice says it once. */
+      [args: [call: "chose", script: [503, 204]], expected: { sent: 2; got: null }],
+      /** A question that is not the caller's (404) is thrown at once. */
+      [args: [call: "chose", script: [404]], expected: { sent: 1; thrown: "POST /workspaces/WS-1/chat/choices: 404" }],
       /** reading the conversation is a GET, so a busy one is asked again */
       [
         args: [call: "conversation", script: [503, { status: 200; json: { turns: []; more: false } }]],

@@ -144,6 +144,21 @@ never stored.
 node e2e/browser/typed-at-once.mjs
 ```
 
+`browser/run-imports.mjs` checks that running Python leaves no file the
+student didn't write, and that every kind of import still works. It runs the
+kernel from the app's source over files in memory, a fresh kernel a run:
+a module beside the run file, a folder with its own `__init__.py` and one
+without, a run file in a folder importing from the top and from beside it,
+numpy imported by the run file, by a module beside it and by one in a
+folder, and a run file in a folder named `statistics`, which still gets the
+standard library's. After each run the files are exactly the ones it was
+given. Then, in a student's workspace, `main.py` imports a file beside it,
+and no `__init__.py` appears in the tree or on the server. It calls no model.
+
+```bash
+node e2e/browser/run-imports.mjs
+```
+
 `browser/call.mjs` is a shared workspace's call, in two browsers with
 Chromium's fake camera and microphone. An unshared workspace offers no call,
 and sharing it brings the Call button. The owner is signed as the host and the
@@ -160,6 +175,19 @@ needs `ZOOM_VIDEO_SDK_KEY` and `ZOOM_VIDEO_SDK_SECRET` in `backend/.env`. Then:
 
 ```bash
 SECRET=<the secret> node e2e/browser/call.mjs   # checked absent from all the browsers received
+```
+
+`browser/code-cursors.mjs` opens one Python file in two tabs, one of them
+named as the call remembers a name, and checks that each tab draws the
+other's caret: at once, before anybody has moved; with the selection shaded
+and the name beside the caret, in one color; following the caret to another
+line, and down when a line is added above it; and gone when its tab closes.
+The tab that gave no name is drawn by its color alone. Under
+`COLLABORATION=none`, which carries no cursors, it checks that nobody's caret
+is drawn and that typing still reaches the other tab.
+
+```bash
+node e2e/browser/code-cursors.mjs
 ```
 
 `browser/json-dual-editing.mjs` opens one `.tree.json` file in two tabs -- two
@@ -233,8 +261,9 @@ character; that adding, deleting and moving cards reach the other tab, and
 both moving one card at once move it once; that the deck's text, in Monaco,
 edits the cards; that studying (an attempt, the answer beside it, Got it /
 Not yet) moves cards between boxes in the file; that both tabs and the
-server hold one deck; and that the file's history lists its versions and
-restoring one brings its cards back in both tabs.
+server hold one deck; and that the file's history lists its versions, each
+saved one with who saved it, and restoring one brings its cards back in both
+tabs.
 
 ```bash
 node e2e/browser/cards.mjs
@@ -308,7 +337,8 @@ exercises unanswered, so it ships as a starter file, and answering writes
 only that exercise's `answer` and `checked` -- one line each. The script
 opens a new empty `.reading` (it becomes an empty reading that says how to
 write one), then answers a multiple choice wrong and then right, a select-all with one too
-many, a short answer and a code exercise; checks the stored file differs from
+many, a short answer and a code exercise (as expected, and neither drawn in
+the red of a wrong pick); checks the stored file differs from
 the starter only in those lines; and asks the tutor for a hint on one left
 wrong, which it gives without changing the answer. It makes its own small
 reading; `ACTIVITY=<slug> READING=<file>.reading` runs it on one an activity
@@ -395,6 +425,7 @@ expected, and the test student answers. Asked "can you fix it?", a card
 offers the change, and nothing changes until it is clicked. (Both may be
 answered from the traceback alone, which shows the failing line.) Apply
 changes the file on the server, and one Ctrl-Z in the editor puts it back.
+After a reload every card is drawn as it was left, the applied one applied.
 Last, asked what a third file defines -- one nothing opens, imports or
 attaches -- the answer names its function, and the answers show the
 `read_file` or `search_files` call it came from. With "let the tutor change

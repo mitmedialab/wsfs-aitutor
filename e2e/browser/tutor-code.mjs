@@ -18,7 +18,9 @@
  *      in the workspace changes until the student clicks. (It may write the
  *      change from the traceback too: the edit tool checks its text is in
  *      the file, and the traceback shows the line.)
- *   3. Apply changes the file; one Ctrl-Z in the editor takes it back
+ *   3. Apply changes the file; one Ctrl-Z in the editor takes it back. After
+ *      a reload every card is drawn as it was left: the applied one applied,
+ *      with no Apply or Dismiss
  *   4. asked what a third file defines -- one nothing opens, imports or
  *      attaches -- it names the function there, and the answers show the
  *      server read (`read_file` or `search_files`) it came from, in this
@@ -106,7 +108,7 @@ try {
   );
 
   // ── 3 ───────────────────────────────────────────────────────────────────
-  console.log("\nApply changes the file; one Ctrl-Z takes it back");
+  console.log("\nApply changes the file; one Ctrl-Z takes it back; a reload shows it applied");
   await card.locator('[data-region="proposal-apply"]').click();
   const applied = a.locator('[data-region="tool-proposal"][data-state="applied"]');
   check(
@@ -126,6 +128,20 @@ try {
     await until(a, async () => (await stored(name)) === before[name], 20_000),
     "one Ctrl-Z puts the file back as it was",
     await stored(name),
+  );
+  // What was pressed is kept with the transcript, not only in the page.
+  const proposals = a.locator('[data-region="tool-proposal"]');
+  const states = () => proposals.evaluateAll((all) => all.map((one) => one.getAttribute("data-state")));
+  const left = JSON.stringify(await states());
+  await a.reload({ waitUntil: "domcontentloaded" });
+  check(
+    await until(a, async () => JSON.stringify(await states()) === left, 60_000),
+    "after a reload every card is drawn as it was left, the applied one applied",
+    `${left} then ${JSON.stringify(await states())}`,
+  );
+  check(
+    (await applied.first().locator('[data-region="proposal-apply"], [data-region="proposal-dismiss"]').count()) === 0,
+    "and it offers no Apply or Dismiss",
   );
 
   // ── 4 ───────────────────────────────────────────────────────────────────

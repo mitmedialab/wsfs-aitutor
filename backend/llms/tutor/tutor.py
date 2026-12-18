@@ -29,15 +29,18 @@ from datetime import datetime, timedelta
 from typing import Any, AsyncIterator, Awaitable, Callable, Iterable, Iterator, Literal, Mapping, Protocol, Sequence, cast
 from uuid import UUID
 
+from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import col, desc, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
+
+from database.sqlmodel_utils.associations import get_id, now
 
 from wsfs.contract import Executed, Occurrence
 from wsfs.minted import minted_at
 from wsfs.models import Execution
 
-from .contract import Asking, Attached, Transcript, Turn
-from .models import ChatAnswered, ChatAsked, ChatAttachment
+from .contract import Asking, Attached, Choice, Choosing, Transcript, Turn
+from .models import ChatAnswered, ChatAsked, ChatAttachment, ChatChoice
 
 TOKEN_TTL = timedelta(minutes=10)
 """How long a token to listen may go unclaimed. Generous: a slow page load
@@ -689,6 +692,7 @@ async def transcript(
 
     answers = await _answers(session, [row.id for row in rows])
     attachments = await _attached(session, [row.id for row in rows])
+    choices = await _choices(session, [row.id for row in rows])
 
     return Transcript(
         turns=[
@@ -709,11 +713,66 @@ async def transcript(
                     None if row.id not in answers else answers[row.id].thinking
                 ),
                 parts=None if row.id not in answers else answers[row.id].parts,
+                choices=choices.get(row.id, {}),
             )
             for row in rows
         ],
         more=more,
     )
+
+
+async def _choices(session: AsyncSession, messages: Sequence[UUID]) -> dict[UUID, dict[str, Choice]]:
+    """What the person did with each change these questions' answers
+    offered, by question and then by tool call. See `ChatChoice`."""
+    if not messages:
+        return {}
+    rows = (
+        await session.exec(select(ChatChoice).where(col(ChatChoice.message_id).in_(messages)))
+    ).all()
+    by_message: dict[UUID, dict[str, Choice]] = {}
+    for row in rows:
+        by_message.setdefault(row.message_id, {})[row.call] = cast(Choice, row.choice)
+    return by_message
+
+
+async def chose(session: AsyncSession, workspace_id: UUID, user_id: UUID, choosing: Choosing) -> bool:
+    """Keep what the person did with a change the tutor offered them; False,
+    keeping nothing, when the question is not theirs in this workspace.
+
+    WHETHER OR NOT THE ANSWER IS WRITTEN YET: a card can be pressed while the
+    answer it is in is still being given (`ChatChoice`).
+
+    APPLIED STAYS APPLIED. Applying changed a file, and a dismissal after it
+    -- from another tab, still showing the card -- does not change that back.
+    Anything else replaces nothing: the first word on a card is its word, and
+    saying it again (a resent request) is answered the same way.
+    """
+    asker = (
+        await session.exec(
+            select(ChatAsked.user_id).where(
+                col(ChatAsked.id) == choosing.message,
+                col(ChatAsked.workspace_id) == workspace_id,
+            )
+        )
+    ).first()
+    if asker != user_id:
+        return False
+    statement = insert(ChatChoice).values(
+        id=get_id(),
+        timestamp=now(),
+        message_id=choosing.message,
+        call=choosing.call,
+        choice=choosing.choice,
+    )
+    await session.exec(
+        statement.on_conflict_do_update(
+            index_elements=["message_id", "call"],
+            set_={"choice": statement.excluded.choice, "timestamp": statement.excluded.timestamp},
+            where=(statement.excluded.choice == "applied") & (col(ChatChoice.choice) != "applied"),
+        )
+    )
+    await session.commit()
+    return True
 
 
 async def _attached(

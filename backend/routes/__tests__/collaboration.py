@@ -27,6 +27,7 @@ from conftest import (
     TestStudentHeader,
     TestWorkspace,
 )
+from database.models.course_activity import ActivityRoleAccessBlock, ActivityUserAccessBlock
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
 from wsfs.backend import get_backend
@@ -35,7 +36,10 @@ from wsfs.models import Entry, Type
 
 
 async def _entry_of(session: TestSession, workspace: TestWorkspace) -> str:
-    await create_tables_for_models(session, WorkspaceSubscription, *wsfs.TABLES)
+    # Who may open the activity is read on the way in, blocks included.
+    await create_tables_for_models(
+        session, WorkspaceSubscription, ActivityRoleAccessBlock, ActivityUserAccessBlock, *wsfs.TABLES
+    )
     entry = Entry(id=uuid4(), workspace_id=workspace.id, type=Type.FILE)
     session.add(entry)
     await session.commit()

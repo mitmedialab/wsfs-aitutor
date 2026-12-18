@@ -1,0 +1,52 @@
+/**
+ * What `History.svelte`'s test snippets are handed, as `h`.
+ *
+ * Imported by the component as a type only, so it never reaches a build.
+ */
+import type { Workspace } from "../wsfs";
+import type { Told } from "../wsfs/history";
+
+export { sleep } from "$lib/harness";
+
+const at = (accepted: string | null) => ({ minted: null, offset: null, accepted });
+
+/**
+ * A file two people wrote, newest first: a write of mine not sent yet, one
+ * the server refused, then the versions it took -- the newest by a partner,
+ * the first by me.
+ */
+export const VERSIONS: Told[] = [
+  { transaction: "Q-1", at: at(null), standing: "queued", kind: "text", size: null, why: null },
+  { transaction: "R-1", at: at("2026-12-18T10:03:00Z"), standing: "refused", kind: "text", size: 5, why: "stale" },
+  {
+    transaction: "V-2",
+    at: at("2026-12-18T10:02:00Z"),
+    standing: "applied",
+    kind: "text",
+    size: 4,
+    why: null,
+    saved_by: "bob@example.edu",
+  },
+  {
+    transaction: "V-1",
+    at: at("2026-12-18T10:01:00Z"),
+    standing: "applied",
+    kind: "text",
+    size: 3,
+    why: null,
+    saved_by: "ada@example.edu",
+  },
+];
+
+/** A workspace whose one file has `versions` as its history, all on one page. */
+export const workspace = (versions: Told[] = VERSIONS) =>
+  ({
+    history: async () => ({ versions, more: false, told: true }),
+  }) as unknown as Workspace;
+
+/** Each version listed, as `[transaction, who saved it]`: null where it names nobody. */
+export const listed = (): [string | undefined, string | null][] =>
+  [...document.querySelectorAll<HTMLElement>('[data-region="version"]')].map((row) => [
+    row.dataset.transaction,
+    row.querySelector('[data-region="saved-by"]')?.textContent?.replace(/\s+/g, " ").trim() ?? null,
+  ]);

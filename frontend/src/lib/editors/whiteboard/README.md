@@ -8,7 +8,7 @@
 | `board-file.ts` | The file's layout (one record per line, the document record first) and reading it fast: `scan`, `byLines`, and the `Shape` both give. |
 | `edits.ts` | A change written as the tokens and entries it changed (`tokenEdits`, `entryEdits`), and merged onto a change it was not read with (`mergedOnto`). |
 | `settling.ts` | What people did at once, settled the same way on every client: glued values, entries added at once, the last resort. |
-| `binding.ts` | `bindStore` (tldraw store <-> text records) and `bindPresence` (cursors, over the file room's awareness). |
+| `binding.ts` | `bindStore` (tldraw store <-> text records) and `bindPresence` (cursors, over the file room's awareness, in the colors of `../people.ts`, which the board's text beside it draws carets in too). |
 | `assets.ts` | tldraw asset store over the workspace's blobs: images are `asset:wsfs-<sha256>`, never base64 in the doc. |
 | `desmos.ts`, `shapes/desmos.tsx` | A live, editable Desmos graph shape (double-click to edit). |
 | `shapes/math.tsx` | A KaTeX math shape. |

@@ -27,6 +27,8 @@ from routes.admin import (
     lti as admin_lti,
 )
 from mode import test_mode, dev_mode
+from utils.base58 import NotAnId
+from utils.frontend import Frontend
 from utils.jwt import JWT_Config
 from wsfs.collaboration import chosen as collaboration_chosen
 from wsfs.collaboration import generation as rooms_generation
@@ -36,8 +38,8 @@ from wsfs.backend import get_backend
 from llms.tutor.routes import router as tutor_router
 
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 
 from contextlib import asynccontextmanager
 import asyncio
@@ -84,6 +86,13 @@ async def _at_start() -> None:
 
 
 app = FastAPI(lifespan=lifespan)
+
+
+@app.exception_handler(NotAnId)
+async def not_an_id(request: Request, error: NotAnId) -> JSONResponse:
+    """An id that isn't one names nothing: 404, as for one that names nothing
+    that exists, rather than the 500 an uncaught `ValueError` would be."""
+    return JSONResponse(status_code=404, content={"detail": "Not found."})
 
 
 class CrossOriginIsolationHeaders(BaseHTTPMiddleware):
@@ -182,4 +191,4 @@ if dev_mode:
 elif not os.path.exists(static_frontend):
     print("No static directory -- could this be a mistake?")
 elif not test_mode:
-    app.mount("/", StaticFiles(directory=static_frontend, html=True), name="frontend")
+    app.mount("/", Frontend(directory=static_frontend, html=True), name="frontend")

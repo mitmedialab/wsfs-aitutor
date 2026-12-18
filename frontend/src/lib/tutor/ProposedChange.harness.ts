@@ -5,7 +5,7 @@
  */
 import { flushSync, tick } from "svelte";
 import type { Applied, CodeHands } from "./code.svelte";
-import type { Part } from "./conversation.svelte";
+import type { Choice, Part } from "./conversation.svelte";
 
 type ToolPart = Extract<Part, { type: "tool" }>;
 
@@ -46,9 +46,22 @@ export const CREATE: ToolPart = {
   result: { ok: true, text: "Offered.", images: [], data: { status: "proposed", path: "tests/test_main.py" } },
 };
 
-/** Hands that keep every apply and create, answering each with `answer`. */
+/** The fix, applied on an earlier visit: the transcript read back says so. */
+export const APPLIED: ToolPart = { ...EDIT, id: "c5", choice: "applied" };
+
+/** The fix, dismissed on an earlier visit. */
+export const DISMISSED: ToolPart = { ...EDIT, id: "c6", choice: "dismissed" };
+
+/** The new file, made on an earlier visit. */
+export const CREATED: ToolPart = { ...CREATE, id: "c7", choice: "applied" };
+
+/**
+ * Hands that keep every apply and create, answering each with `answer`, and
+ * `chose`, which keeps what the card said the student did.
+ */
 export const recording = (answer: Applied = { ok: true }) => {
   const calls: unknown[][] = [];
+  const chosen: Choice[] = [];
   const hands: CodeHands = {
     files: () => ["main.py"],
     refusal: () => undefined,
@@ -57,8 +70,13 @@ export const recording = (answer: Applied = { ok: true }) => {
     apply: async (...args) => (calls.push(["apply", ...args]), answer),
     create: async (...args) => (calls.push(["create", ...args]), answer),
   };
-  return { hands, calls };
+  return { hands, calls, chose: (choice: Choice) => void chosen.push(choice), chosen };
 };
+
+/** Whether the card offers its buttons. */
+export const offers = (card: HTMLElement) =>
+  card.querySelector('[data-region="proposal-apply"]') !== null ||
+  card.querySelector('[data-region="proposal-dismiss"]') !== null;
 
 /** Click the button with this `data-region`. */
 export const press = (card: HTMLElement, region: string) => {

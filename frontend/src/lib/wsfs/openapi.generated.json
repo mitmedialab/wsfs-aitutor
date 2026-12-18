@@ -403,7 +403,7 @@
     "/wsfs/workspaces/{workspace_id}/entries/{entry_id}/history": {
       "get": {
         "summary": "History",
-        "description": "What this file has said, newest first.\n\nScoped to the CALLER for everything except what the workspace\naccepted: a draft is work that reached nobody, so the author is the\nonly person who has ever seen it, and listing somebody else's would\npublish typing they never shared.\n\nPaged by `before` rather than by an offset, because rows arrive while\nsomebody is reading and an offset would show one twice or skip one.",
+        "description": "What this file has said, newest first.\n\nScoped to the CALLER for everything except what the workspace\naccepted: a draft is work that reached nobody, so the author is the\nonly person who has ever seen it, and listing somebody else's would\npublish typing they never shared.\n\nPaged by `before` rather than by an offset, because rows arrive while\nsomebody is reading and an offset would show one twice or skip one.\n\nEach accepted version names who saved it, as the host shows a person:\nthe watcher's `people`, which says the same of a watched file's versions.\nNobody is named to a caller the host says is not told who people are\nhere (`People.tells`).",
         "operationId": "history_wsfs_workspaces__workspace_id__entries__entry_id__history_get",
         "parameters": [
           {
@@ -1204,6 +1204,50 @@
         }
       }
     },
+    "/wsfs/workspaces/{workspace_id}/chat/choices": {
+      "post": {
+        "summary": "Chose",
+        "description": "The person applied, or dismissed, a change the tutor offered them.\n\nKept so the card reads back as it was left (`Turn.choices`). 404 for a\nquestion that is not theirs in this workspace: a transcript is its\nasker's own. Saying it again is answered the same way, so a client may\nresend it.",
+        "operationId": "chose_wsfs_workspaces__workspace_id__chat_choices_post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Choosing"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/wsfs/workspaces/{workspace_id}/chat/stream": {
       "get": {
         "summary": "Hear",
@@ -1626,6 +1670,37 @@
         ],
         "title": "Change",
         "description": "What one path needed doing to it.\n\nUNCHANGED is the one worth having a word for. It is not a failure and not\na no-op the caller should ignore -- it is this function's whole claim to\nbeing safe to run repeatedly, and a caller watching for churn wants to see\nthat the second run was all of these."
+      },
+      "Choosing": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Message"
+          },
+          "call": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Call"
+          },
+          "choice": {
+            "type": "string",
+            "enum": [
+              "applied",
+              "dismissed"
+            ],
+            "title": "Choice"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message",
+          "call",
+          "choice"
+        ],
+        "title": "Choosing",
+        "description": "The person pressed Apply (and it worked) or Dismiss on a card the\ntutor offered. See `ChatChoice`."
       },
       "Clearing": {
         "properties": {
@@ -3252,6 +3327,17 @@
               }
             ],
             "title": "Parts"
+          },
+          "choices": {
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "applied",
+                "dismissed"
+              ]
+            },
+            "type": "object",
+            "title": "Choices"
           }
         },
         "type": "object",
@@ -3348,6 +3434,17 @@
               }
             ],
             "title": "Why"
+          },
+          "saved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved By"
           }
         },
         "type": "object",

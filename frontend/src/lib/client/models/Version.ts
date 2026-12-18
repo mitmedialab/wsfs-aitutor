@@ -15,5 +15,6 @@ export type Version = {
     kind: Kind;
     size?: (number | null);
     why?: (string | null);
+    saved_by?: (string | null);
 };
 

@@ -138,7 +138,7 @@ for the next build.
 ```
 
 It refuses to start while `backend/.env` lacks what production needs, and
-says what is missing. Then it builds the backend's image, starts Postgres,
+says what is missing, or while another program listens on port 80 or 443. Then it builds the backend's image, starts Postgres,
 the backend and Caddy, and waits until the backend answers. The backend
 brings the database up to date (its migrations) every time it starts. The
 first start also has Caddy get the certificate, which takes a few seconds once
@@ -183,7 +183,10 @@ git pull
 
 `prod.sh` rebuilds the backend's image and, when it changed, replaces its
 container: a few seconds in which requests fail, which the app retries. A new frontend
-build is served at once. Pages already open are offered a refresh.
+build is served at once. Pages already open are offered a refresh. Browsers
+keep the build's hashed files (`_app/immutable/`) for good, and ask again for
+everything else, so no browser keeps a page from the build before
+(`backend/utils/frontend.py`).
 
 ### Building the frontend elsewhere
 
@@ -246,8 +249,8 @@ Never run `down -v`: `-v` deletes the database's volume. `prod-compose.sh`
 refuses it.
 
 Logs are kept: Docker's own for each container (rolled at 50 MB, five
-kept), the backend's in `backend/backend_logs`, and Caddy's access log in
-`backend/caddy_logs` (rolled at 100 MB).
+kept), which hold the backend's (`prod-compose.sh logs app`), and Caddy's
+access log in `backend/caddy_logs` (rolled at 100 MB).
 
 To change collaboration service later (to Y-Sweet, say), follow
 [COLLABORATION.md](COLLABORATION.md#changing-service): it is more than a

@@ -146,6 +146,7 @@ export type Attaching = Schemas["Attaching"];
 export type Attached = Schemas["Attached"];
 export type Turn = Schemas["Turn"];
 export type Transcript = Schemas["Transcript"];
+export type Choosing = Schemas["Choosing"];
 
 /**
  * How hard the model is asked to think, least first.
