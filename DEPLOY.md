@@ -183,7 +183,10 @@ git pull
 
 `prod.sh` rebuilds the backend's image and, when it changed, replaces its
 container: a few seconds in which requests fail, which the app retries. A new frontend
-build is served at once. Pages already open are offered a refresh.
+build is served at once. Pages already open are offered a refresh. Browsers
+keep the build's hashed files (`_app/immutable/`) for good, and ask again for
+everything else, so no browser keeps a page from the build before
+(`backend/utils/frontend.py`).
 
 ### Building the frontend elsewhere
 

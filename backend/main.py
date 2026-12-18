@@ -28,6 +28,7 @@ from routes.admin import (
 )
 from mode import test_mode, dev_mode
 from utils.base58 import NotAnId
+from utils.frontend import Frontend
 from utils.jwt import JWT_Config
 from wsfs.collaboration import chosen as collaboration_chosen
 from wsfs.collaboration import generation as rooms_generation
@@ -39,7 +40,6 @@ from llms.tutor.routes import router as tutor_router
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 
 from contextlib import asynccontextmanager
 import asyncio
@@ -191,4 +191,4 @@ if dev_mode:
 elif not os.path.exists(static_frontend):
     print("No static directory -- could this be a mistake?")
 elif not test_mode:
-    app.mount("/", StaticFiles(directory=static_frontend, html=True), name="frontend")
+    app.mount("/", Frontend(directory=static_frontend, html=True), name="frontend")
