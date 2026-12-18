@@ -33,7 +33,7 @@ services:
 
   ephemeral-db:
     extends: db-credentials
-    container_name: wsfs-aitutor-ephemeral-db
+    container_name: ${AI_TUTOR_EPHEMERAL_DB_CONTAINER:-wsfs-aitutor-ephemeral-db}
     image: *db-image
     environment:
       POSTGRES_USER: *db-user

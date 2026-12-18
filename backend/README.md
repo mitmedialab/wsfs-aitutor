@@ -88,7 +88,9 @@ Then run _Developer: Reload Window_.
 
 This builds a fresh test image and database in containers of their own, and
 runs everything there. It is the most faithful run, and the one to trust
-before pushing. For the whole suite it is no slower than the warm server:
-about a minute and a half, against about two. The warm server wins on one
-test, about half a second against about 18, and that is the run you repeat
-while you work.
+before pushing: about five and a half minutes for the whole suite. It exits
+with pytest's status, and passes any arguments on to pytest
+(`./backend/cli/test.sh -x -k refresh`). In a worktree, its containers carry
+the worktree's id, so worktrees can run it at the same time; two runs in one
+checkout can't. The warm server wins on one test, about half a second against
+about 18, and that is the run you repeat while you work.
