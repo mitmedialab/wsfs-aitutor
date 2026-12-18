@@ -1,25 +1,26 @@
-"""Administering activities: making, copying and changing
-them, their settings, slugs, associations and access blocks.
+"""Administering activities: making and copying them, their associations
+and access blocks.
 
 Every route here answers a platform admin, or the staff of the activity's
 course (`routes.roles.require_course` / `require_activity`), and 403s anybody
 else. Ids are encoded (`utils.base58`).
 
 RELEASES ARE SET AS A WALL CLOCK READS THEM. A route that sets when an
-activity opens to students takes `release_local` (`2027-01-05T09:00`, no
-offset) and `time_zone` (`America/New_York`), and the server works out the
-instant (`utils.time.wall_clock_to_instant`, which also says what happens
-to a time the clocks skip or repeat). The browser does no time-zone
-arithmetic. An unknown zone, or a time that isn't one, is a 422 that says
-what was wrong. Answers carry the stored release as `routes.activity.Release`.
+activity opens to students (making or copying one) takes `release_local`
+(`2027-01-05T09:00`, no offset) and `time_zone` (`America/New_York`), and
+the server works out the instant (`utils.time.wall_clock_to_instant`, which
+also says what happens to a time the clocks skip or repeat). The browser
+does no time-zone arithmetic. An unknown zone, or a time that isn't one, is
+a 422 that says what was wrong. Answers carry the stored release as
+`routes.activity.Release`.
 
-SETTINGS ARE A FILE. What these routes set of an activity's settings (its
-name, release, slug, peer-to-peer, guest links, starter files, layout,
-tutor) they set by writing its `/activity/settings.json`
-(`routes.settings_files.edit`), which takes effect before they answer. A
-change the file would refuse (a name another activity in the course has, a
-link name another activity has) is a 422 whose detail is the problems,
-each at its JSON pointer in the file.
+SETTINGS ARE A FILE. An activity's settings are its `/activity/settings.json`,
+which staff edit in the admin page as any other file. Making or copying an
+activity writes its first one. The one route here that sets some of them,
+for scripts (`/admin/workspace/config`: guest links, starter files, layout,
+tutor), does so by writing the file (`routes.settings_files.edit`), which
+takes effect before it answers; a change the file would refuse is a 422
+whose detail is the problems, each at its JSON pointer in the file.
 """
 
 from database.models.course import Course
@@ -612,8 +613,8 @@ async def add_activity_block(
             await model.delete(db_session)
 
 
-class UpdatableActivityDetails(BaseModel):
-    """The details that can be updated for an activity."""
+class ActivityDetails(BaseModel):
+    """An activity's details as stored."""
 
     name: str
     peer2peer: bool
@@ -624,18 +625,13 @@ class UpdatableActivityDetails(BaseModel):
     `2027-01-05T09:00`, no offset."""
     time_zone: str
     """The IANA zone `release_local` is read in: `America/New_York`."""
-
-
-class ActivityDetails(UpdatableActivityDetails):
-    """An activity's details as stored."""
-
     released_at: str
     """The instant it opens to students, ISO 8601 with the offset
     `time_zone` has then (`routes.activity.Release`)."""
 
 
 def details_of(activity: CourseActivity) -> ActivityDetails:
-    """`activity`'s details, as the update routes answer them."""
+    """`activity`'s details, as `GET /admin/activity/update` answers them."""
     return ActivityDetails(
         name=activity.name,
         peer2peer=activity.peer_to_peer,
@@ -649,8 +645,9 @@ async def get_activity_details_to_update(
     db_session: DBSessionDependency,
     user_id: CourseAdminIDDependency,
 ) -> ActivityDetails:
-    """An activity's name, peer-to-peer setting and release, to edit. 404 if
-    there is no such activity."""
+    """An activity's name, peer-to-peer setting and release: what the copy
+    panel starts a copy's from. They are changed in its settings file. 404
+    if there is no such activity."""
     activity_id = decode_uuid(activity_id_str)
     await roles.require_activity(db_session, user_id, activity_id)
     activity = (
@@ -661,76 +658,6 @@ async def get_activity_details_to_update(
         raise HTTPException(status_code=404, detail="Activity not found")
 
     return details_of(activity)
-
-
-class UpdateActivity:
-    class Request(UpdatableActivityDetails):
-        activity_id: str
-        """The activity's encoded id."""
-
-
-@router.post("/activity/update", operation_id="activity.update")
-async def update_activity(
-    request: UpdateActivity.Request,
-    db_session: DBSessionDependency,
-    user_id: CourseAdminIDDependency,
-) -> ActivityDetails:
-    """Replace an activity's name, peer-to-peer setting and release, by
-    writing them into its settings file, and answer them as stored. Its slug
-    stays. 404 if there is no such activity; 422 for a release that can't be
-    read, or a name another activity in the course has."""
-    activity_id = decode_uuid(request.activity_id)
-    await roles.require_activity(db_session, user_id, activity_id)
-    _, time_zone = release_from(request.release_local, request.time_zone)
-
-    def change(data: dict[str, Any]) -> None:
-        data["name"] = request.name
-        data["peer_to_peer"] = request.peer2peer
-        data["release"] = request.release_local
-        data["time_zone"] = time_zone
-
-    await settings_files.edit("activity", activity_id, user_id, change)
-    db_session.expire_all()
-    activity = await db_session.get(CourseActivity, activity_id)
-    if not activity:
-        raise HTTPException(status_code=404, detail="Activity not found")
-    return details_of(activity)
-
-
-class SetRelease:
-    class Request(BaseModel):
-        activity_id: str
-        """The activity's encoded id."""
-        release_local: str
-        """When students may open it, as a clock in `time_zone` reads it:
-        `2027-01-05T09:00`, no offset."""
-        time_zone: str
-        """The IANA zone `release_local` is read in: `America/New_York`."""
-
-
-@router.post("/activity/release", operation_id="activity.release.set")
-async def set_activity_release(
-    request: SetRelease.Request,
-    db_session: DBSessionDependency,
-    user_id: CourseAdminIDDependency,
-) -> Release:
-    """Set when an activity opens to students, and nothing else about it,
-    by writing it into its settings file, and answer it as stored. 404 if
-    there is no such activity; 422 for a release that can't be read."""
-    activity_id = decode_uuid(request.activity_id)
-    await roles.require_activity(db_session, user_id, activity_id)
-    _, time_zone = release_from(request.release_local, request.time_zone)
-
-    def change(data: dict[str, Any]) -> None:
-        data["release"] = request.release_local
-        data["time_zone"] = time_zone
-
-    await settings_files.edit("activity", activity_id, user_id, change)
-    db_session.expire_all()
-    activity = await db_session.get(CourseActivity, activity_id)
-    if not activity:
-        raise HTTPException(status_code=404, detail="Activity not found")
-    return Release(**release_of(activity))
 
 
 @router.get("/release", operation_id="release.preview")
@@ -799,47 +726,3 @@ async def batch_activity_block(
                     await model.delete(db_session)
             except Exception as e:
                 print(e)
-
-
-@router.get("/activity/slug", operation_id="activity.slug.get")
-async def get_activity_slug(
-    activity_id: str,
-    db_session: DBSessionDependency,
-    user_id: CourseAdminIDDependency,
-):
-    """An activity's slug, or null if it has none."""
-    event_id = decode_uuid(activity_id)
-    await roles.require_activity(db_session, user_id, event_id)
-    activity_slug = (
-        await ActivitySlug.Get(
-            db_session, lambda cls: cls.activity_id == event_id
-        )
-    ).one_or_none()
-    return activity_slug.slug if activity_slug is not None else None
-
-
-@router.post("/activity/slug", operation_id="activity.slug.set")
-async def set_activity_slug(
-    activity_id: str,
-    slug: str,
-    db_session: DBSessionDependency,
-    user_id: CourseAdminIDDependency,
-):
-    """Give an activity this slug, replacing any it had, by writing it into
-    its settings file. Links made with the old slug stop working. 400 if any
-    activity already has it, this one included; 422 for one that isn't
-    lowercase letters, digits and dashes. Answers `{"status": "ok"}`."""
-    event_id = decode_uuid(activity_id)
-    await roles.require_activity(db_session, user_id, event_id)
-    same_slug = (
-        await ActivitySlug.Get(db_session, lambda cls: cls.slug == slug)
-    ).one_or_none()
-
-    if same_slug is not None:
-        raise HTTPException(status_code=400, detail="Slug is already taken")
-
-    def change(data: dict[str, Any]) -> None:
-        data["slug"] = slug
-
-    await settings_files.edit("activity", event_id, user_id, change)
-    return {"status": "ok"}

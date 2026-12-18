@@ -56,13 +56,10 @@ import type { routes__admin__activity__CreateActivity__Request } from '../models
 import type { routes__admin__activity__CreateActivity__Response } from '../models/routes__admin__activity__CreateActivity__Response';
 import type { routes__admin__activity__PreviewInstructions__Request } from '../models/routes__admin__activity__PreviewInstructions__Request';
 import type { routes__admin__activity__PreviewInstructions__Response } from '../models/routes__admin__activity__PreviewInstructions__Response';
-import type { routes__admin__activity__SetRelease__Request } from '../models/routes__admin__activity__SetRelease__Request';
-import type { routes__admin__activity__UpdateActivity__Request } from '../models/routes__admin__activity__UpdateActivity__Request';
 import type { routes__admin__auth__AdminCheck__Response } from '../models/routes__admin__auth__AdminCheck__Response';
 import type { routes__admin__course__CreateCourse__Request } from '../models/routes__admin__course__CreateCourse__Request';
 import type { routes__admin__course__CreateCourse__Response } from '../models/routes__admin__course__CreateCourse__Response';
 import type { routes__admin__course__ListCourses__Response } from '../models/routes__admin__course__ListCourses__Response';
-import type { routes__admin__course__SetCourseTutorConfig__Request } from '../models/routes__admin__course__SetCourseTutorConfig__Request';
 import type { routes__admin__file_system__SetStarterFiles__Entry } from '../models/routes__admin__file_system__SetStarterFiles__Entry';
 import type { routes__admin__file_system__SetStarterFiles__Request } from '../models/routes__admin__file_system__SetStarterFiles__Request';
 import type { routes__admin__file_system__SetStarterFiles__Response } from '../models/routes__admin__file_system__SetStarterFiles__Response';
@@ -516,36 +513,6 @@ export class DefaultService {
         });
     }
     /**
-     * Set Course Tutor Config
-     * Replace how the tutor behaves across a course, by writing it into the
-     * course's settings file (`routes.settings_files.edit`), and answer it as
-     * stored. Each activity's own settings hold over these
-     * (`routes/tutor_settings.py`). 403 unless the caller administers the
-     * course; 404 if there is none; 422 for a model the server does not offer.
-     * @returns TutorConfig Successful Response
-     * @throws ApiError
-     */
-    public static courseTutorConfigSet({
-        requestBody,
-        autoconnect,
-    }: {
-        requestBody: routes__admin__course__SetCourseTutorConfig__Request,
-        autoconnect?: any,
-    }): CancelablePromise<TutorConfig> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/admin/course/tutor-config',
-            query: {
-                'autoconnect': autoconnect,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
      * Get Activities For Course
      * A course's activities, every one marked available, whatever its
      * release.
@@ -809,8 +776,9 @@ export class DefaultService {
     }
     /**
      * Get Activity Details To Update
-     * An activity's name, peer-to-peer setting and release, to edit. 404 if
-     * there is no such activity.
+     * An activity's name, peer-to-peer setting and release: what the copy
+     * panel starts a copy's from. They are changed in its settings file. 404
+     * if there is no such activity.
      * @returns ActivityDetails Successful Response
      * @throws ApiError
      */
@@ -828,63 +796,6 @@ export class DefaultService {
                 'activity_id_str': activityIdStr,
                 'autoconnect': autoconnect,
             },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Update Activity
-     * Replace an activity's name, peer-to-peer setting and release, by
-     * writing them into its settings file, and answer them as stored. Its slug
-     * stays. 404 if there is no such activity; 422 for a release that can't be
-     * read, or a name another activity in the course has.
-     * @returns ActivityDetails Successful Response
-     * @throws ApiError
-     */
-    public static activityUpdate({
-        requestBody,
-        autoconnect,
-    }: {
-        requestBody: routes__admin__activity__UpdateActivity__Request,
-        autoconnect?: any,
-    }): CancelablePromise<ActivityDetails> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/admin/activity/update',
-            query: {
-                'autoconnect': autoconnect,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Set Activity Release
-     * Set when an activity opens to students, and nothing else about it,
-     * by writing it into its settings file, and answer it as stored. 404 if
-     * there is no such activity; 422 for a release that can't be read.
-     * @returns Release Successful Response
-     * @throws ApiError
-     */
-    public static activityReleaseSet({
-        requestBody,
-        autoconnect,
-    }: {
-        requestBody: routes__admin__activity__SetRelease__Request,
-        autoconnect?: any,
-    }): CancelablePromise<Release> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/admin/activity/release',
-            query: {
-                'autoconnect': autoconnect,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },
@@ -946,62 +857,6 @@ export class DefaultService {
             },
             body: requestBody,
             mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Get Activity Slug
-     * An activity's slug, or null if it has none.
-     * @returns any Successful Response
-     * @throws ApiError
-     */
-    public static activitySlugGet({
-        activityId,
-        autoconnect,
-    }: {
-        activityId: string,
-        autoconnect?: any,
-    }): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/admin/activity/slug',
-            query: {
-                'activity_id': activityId,
-                'autoconnect': autoconnect,
-            },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Set Activity Slug
-     * Give an activity this slug, replacing any it had, by writing it into
-     * its settings file. Links made with the old slug stop working. 400 if any
-     * activity already has it, this one included; 422 for one that isn't
-     * lowercase letters, digits and dashes. Answers `{"status": "ok"}`.
-     * @returns any Successful Response
-     * @throws ApiError
-     */
-    public static activitySlugSet({
-        activityId,
-        slug,
-        autoconnect,
-    }: {
-        activityId: string,
-        slug: string,
-        autoconnect?: any,
-    }): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/admin/activity/slug',
-            query: {
-                'activity_id': activityId,
-                'slug': slug,
-                'autoconnect': autoconnect,
-            },
             errors: {
                 422: `Validation Error`,
             },

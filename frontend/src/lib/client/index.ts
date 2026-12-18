@@ -85,14 +85,11 @@ export type { routes__admin__activity__CreateActivity__Request } from './models/
 export type { routes__admin__activity__CreateActivity__Response } from './models/routes__admin__activity__CreateActivity__Response';
 export type { routes__admin__activity__PreviewInstructions__Request } from './models/routes__admin__activity__PreviewInstructions__Request';
 export type { routes__admin__activity__PreviewInstructions__Response } from './models/routes__admin__activity__PreviewInstructions__Response';
-export type { routes__admin__activity__SetRelease__Request } from './models/routes__admin__activity__SetRelease__Request';
-export type { routes__admin__activity__UpdateActivity__Request } from './models/routes__admin__activity__UpdateActivity__Request';
 export type { routes__admin__auth__AdminCheck__Response } from './models/routes__admin__auth__AdminCheck__Response';
 export type { routes__admin__course__CreateCourse__Request } from './models/routes__admin__course__CreateCourse__Request';
 export type { routes__admin__course__CreateCourse__Response } from './models/routes__admin__course__CreateCourse__Response';
 export type { routes__admin__course__ListCourses__Response } from './models/routes__admin__course__ListCourses__Response';
 export type { routes__admin__course__ListCourses__Response__Entry } from './models/routes__admin__course__ListCourses__Response__Entry';
-export type { routes__admin__course__SetCourseTutorConfig__Request } from './models/routes__admin__course__SetCourseTutorConfig__Request';
 export type { routes__admin__file_system__SetStarterFiles__Entry } from './models/routes__admin__file_system__SetStarterFiles__Entry';
 export type { routes__admin__file_system__SetStarterFiles__Request } from './models/routes__admin__file_system__SetStarterFiles__Request';
 export type { routes__admin__file_system__SetStarterFiles__Response } from './models/routes__admin__file_system__SetStarterFiles__Response';

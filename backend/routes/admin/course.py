@@ -1,6 +1,5 @@
 from database.models.course import Course, TutorConfig
 from routes import roles, settings_files
-from routes.tutor_settings import require_offered
 from routes.admin.auth import admin_prefix
 from routes.dependencies import (
     DBSessionDependency,
@@ -13,7 +12,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlmodel import col, select
 
-from typing import Any, List
+from typing import List
 
 router = APIRouter(prefix=admin_prefix)
 
@@ -92,39 +91,3 @@ async def get_course_tutor_config(
     if course is None:
         raise HTTPException(status_code=404, detail="Course not found")
     return TutorConfig(**course.tutor_config.model_dump()) if course.tutor_config is not None else TutorConfig()
-
-
-class SetCourseTutorConfig:
-    class Request(BaseModel):
-        course_id: str
-        """The course's encoded id."""
-        config: TutorConfig
-        """The whole of the new settings: a field left out is not set."""
-
-
-@router.post("/course/tutor-config", operation_id="course.tutor_config.set")
-async def set_course_tutor_config(
-    request: SetCourseTutorConfig.Request,
-    db: DBSessionDependency,
-    user_id: CourseAdminIDDependency,
-) -> TutorConfig:
-    """Replace how the tutor behaves across a course, by writing it into the
-    course's settings file (`routes.settings_files.edit`), and answer it as
-    stored. Each activity's own settings hold over these
-    (`routes/tutor_settings.py`). 403 unless the caller administers the
-    course; 404 if there is none; 422 for a model the server does not offer."""
-    course_uuid = decode_uuid(request.course_id)
-    await roles.require_course(db, user_id, course_uuid)
-    require_offered(request.config)
-    if await db.get(Course, course_uuid) is None:
-        raise HTTPException(status_code=404, detail="Course not found")
-    config = request.config
-
-    def change(data: dict[str, Any]) -> None:
-        data["tutor"] = config.model_dump(mode="json", exclude_defaults=True)
-
-    await settings_files.edit("course", course_uuid, user_id, change)
-    db.expire_all()
-    course = await db.get(Course, course_uuid)
-    assert course is not None and course.tutor_config is not None
-    return course.tutor_config

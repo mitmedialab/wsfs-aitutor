@@ -10,6 +10,7 @@ it at any time. `timestamp` is only when the activity was made.
 from conftest import TestClient, TestSession
 from database.models.course import Course
 from database.models.course_activity import CourseActivity
+from routes import settings_files
 from routes.__tests__.opening import _open, tables
 from routes.__tests__.roles import listed, someone
 from utils.base58 import decode_uuid, encode_uuid
@@ -226,52 +227,42 @@ async def test_a_wall_time_the_clocks_repeat_is_the_first_of_the_two(
     assert creation.json()["released_at"] == "2027-11-07T01:30:00-04:00"
 
 
-async def test_staff_change_a_release_with_the_details_or_alone(
+async def test_staff_change_a_release_in_the_activitys_settings(
     test_client: TestClient, test_session: TestSession
 ):
     await tables(test_session)
     course, staff, student = await a_course(test_session)
+    instructor, _ = await someone(test_session, (course, "instructor"))
     creation = await create(test_client, staff, course, release_local="2099-01-05T09:00", time_zone="UTC")
     event_id = creation.json()["id"]
 
-    details = await test_client.get(
-        "/admin/activity/update", params={"activity_id_str": event_id}, headers=staff
-    )
-    assert {key: details.json()[key] for key in ("release_local", "time_zone", "released_at")} == {
+    async def details() -> dict[str, str]:
+        answer = await test_client.get(
+            "/admin/activity/update", params={"activity_id_str": event_id}, headers=staff
+        )
+        assert answer.status_code == 200, answer.text
+        return {key: answer.json()[key] for key in ("name", "release_local", "time_zone", "released_at")}
+
+    async def released(release: str, time_zone: str) -> None:
+        def change(data: dict) -> None:
+            data.update(release=release, time_zone=time_zone)
+
+        await settings_files.edit("activity", decode_uuid(event_id), instructor.id, change)
+
+    before = await details()
+    assert {key: before[key] for key in ("release_local", "time_zone", "released_at")} == {
         "release_local": "2099-01-05T09:00",
         "time_zone": "UTC",
         "released_at": "2099-01-05T09:00:00+00:00",
     }
 
-    update = await test_client.post(
-        "/admin/activity/update",
-        headers=staff,
-        json={
-            **details.json(),
-            "activity_id": event_id,
-            "release_local": "2099-06-01T08:00",
-            "time_zone": "Europe/Berlin",
-        },
-    )
-    assert update.status_code == 200, update.text
-    assert update.json()["released_at"] == "2099-06-01T08:00:00+02:00"
+    await released("2099-06-01T08:00", "Europe/Berlin")
+    assert (await details())["released_at"] == "2099-06-01T08:00:00+02:00"
 
-    alone = await test_client.post(
-        "/admin/activity/release",
-        headers=staff,
-        json={"activity_id": event_id, "release_local": wall_clock(now() - timedelta(minutes=1)), "time_zone": "UTC"},
-    )
-    assert alone.status_code == 200, alone.text
+    await released(wall_clock(now() - timedelta(minutes=1)), "UTC")
     event = await stored(test_session, event_id)
-    assert (event.time_zone, event.name) == ("UTC", details.json()["name"])
+    assert (event.time_zone, event.name) == ("UTC", before["name"])
     assert (await listed(test_client, student, course))[event_id].available is True
-
-    refusal = await test_client.post(
-        "/admin/activity/release",
-        headers=student,
-        json={"activity_id": event_id, "release_local": "2099-01-05T09:00", "time_zone": "UTC"},
-    )
-    assert refusal.status_code == status.HTTP_403_FORBIDDEN
 
 
 async def test_a_copy_reads_its_release_in_the_originals_zone_unless_told(

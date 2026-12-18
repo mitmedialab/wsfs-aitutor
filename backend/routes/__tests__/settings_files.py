@@ -285,57 +285,46 @@ async def test_the_settings_file_cant_be_deleted_or_renamed(test_client: TestCli
 
 async def test_the_admin_routes_write_the_file(test_client: TestClient, test_session: TestSession):
     course, _, _, header = await _course(test_session)
-    await _made(test_client, header, course, "Recursion")
     made = await _made(test_client, header, course, "Loops")
     workspace = await _files_of(test_session, decode_uuid(made["id"]))
 
-    updated = await test_client.post(
-        "/admin/activity/update",
-        json={
-            "activity_id": made["id"],
-            "name": "Loops and lists",
-            "peer2peer": True,
-            "release_local": "2027-03-01T08:00",
-            "time_zone": "UTC",
-        },
-        headers=header,
-    )
-    assert updated.status_code == status.HTTP_200_OK, updated.text
-    settings = await _settings(workspace)
-    assert (settings["name"], settings["peer_to_peer"], settings["release"], settings["time_zone"]) == (
-        "Loops and lists", True, "2027-03-01T08:00", "UTC",
-    )
-
-    clash = await test_client.post(
-        "/admin/activity/update",
-        json={**updated.json(), "activity_id": made["id"], "name": "Recursion"},
-        headers=header,
-    )
-    assert clash.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, clash.text
-    assert [problem["where"] for problem in clash.json()["detail"]] == ["/name"]
-    assert (await _settings(workspace))["name"] == "Loops and lists", "refused, and not written"
-
-    slug = await test_client.post(
-        "/admin/activity/slug", params={"activity_id": made["id"], "slug": "loops-and-lists"}, headers=header
-    )
-    assert slug.status_code == status.HTTP_200_OK, slug.text
-    assert (await _settings(workspace))["slug"] == "loops-and-lists"
-    assert await _slug(test_session, decode_uuid(made["id"])) == "loops-and-lists"
-
-
-async def test_a_courses_settings_are_its_file_too(test_client: TestClient, test_session: TestSession):
-    course, _, staff, header = await _course(test_session)
-    course_id = course.id
-
     saved = await test_client.post(
-        "/admin/course/tutor-config",
-        json={"course_id": encode_uuid(course_id), "config": {"changes": "never"}},
+        "/admin/workspace/config",
+        json={"activity_id": made["id"], "config": {"guest_links": True, "tutor": {"changes": "offer"}}},
         headers=header,
     )
     assert saved.status_code == status.HTTP_200_OK, saved.text
-    workspace = await filesystems.find(test_session, "course", course_id=course_id)
-    assert workspace is not None
-    assert (await _settings(workspace))["tutor"] == {"changes": "never"}, "only what is set"
+    settings = await _settings(workspace)
+    assert (settings["guest_links"], settings["tutor"]["changes"]) == (True, "offer")
+
+    refused = await test_client.post(
+        "/admin/workspace/config",
+        json={"activity_id": made["id"], "config": {"layout": "file_and_chat"}},
+        headers=header,
+    )
+    assert refused.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, refused.text
+    assert [problem["where"] for problem in refused.json()["detail"]] == ["/layout_file"]
+    assert (await _settings(workspace))["layout"] == "full", "refused, and not written"
+
+
+async def test_turning_peer_to_peer_on_holds_from_the_next_request(
+    test_client: TestClient, test_session: TestSession
+):
+    course, _, staff, header = await _course(test_session)
+    activity_id = decode_uuid((await _made(test_client, header, course, "Loops"))["id"])
+    assert not await CourseActivity.Supports_Peer_to_Peer(test_session, activity_id)
+
+    await _changed(await _files_of(test_session, activity_id), staff, peer_to_peer=True)
+
+    assert await CourseActivity.Supports_Peer_to_Peer(test_session, activity_id)
+
+
+async def test_a_courses_settings_are_its_file_too(test_client: TestClient, test_session: TestSession):
+    course, _, staff, _ = await _course(test_session)
+    course_id = course.id
+
+    workspace = await settings_files.ensure("course", course_id, staff)
+    assert (await _settings(workspace))["name"] == course.name
 
     await _write(workspace, staff, {"STYLE.md": "Answer briefly.\n"})
     await _changed(workspace, staff, tutor={"changes": "offer", "instructions": ["/course/STYLE.md"]})
