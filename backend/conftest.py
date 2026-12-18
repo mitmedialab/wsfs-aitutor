@@ -164,7 +164,6 @@ async def test_activity(
     activity = await CourseActivity(
         name=f"Test Activity{encode_uuid(uuid.uuid4())}",
         course_id=test_course.id,
-        chat_endpoint="",
     ).create(test_session)
     (await test_model_tracker.refresh()).track(activity)
     yield activity

@@ -13,10 +13,11 @@ changed: the JSON, the schema, and what only the database can say (a name
 another activity in the course has, a slug any activity has, a model the
 server doesn't offer). Any of those, and nothing of that version takes
 effect: the version before stays, and the problems are kept beside the file
-for the editor to show, each at its JSON pointer. A path the settings name
-that isn't there yet (an instruction file, a starter file, what is shown
-above one) is a note: it is skipped until it is there, and the rest takes
-effect.
+for the editor to show, each at its JSON pointer. A name or link name another
+write takes between the check and this version's write is refused by the
+database, and is the same problem (`TAKEN`). A path the settings name that
+isn't there yet (an instruction file, a starter file, what is shown above
+one) is a note: it is skipped until it is there, and the rest takes effect.
 
 PEOPLE ARE NOT HERE. Enrollments, blocks, LTI and who is a platform admin
 are about people, and stay in the admin page's panels.
@@ -37,15 +38,23 @@ from uuid import UUID
 from fastapi import HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import case
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from database.models.course import Course, TutorConfig, with_models
-from database.models.course_activity import ActivitySlug, CourseActivity, StarterFileSetting, WorkspaceConfig
+from database.models.course_activity import (
+    ONE_NAME_PER_COURSE,
+    ActivitySlug,
+    CourseActivity,
+    StarterFileSetting,
+    WorkspaceConfig,
+)
 from database.models.course_enrollment import CourseEnrollment
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.root import db
+from database.sqlmodel_utils.locks import violated
 from routes import filesystems
 from routes import tutor_settings
 from routes.activity import release_of
@@ -294,6 +303,19 @@ def _model_problems(tutor: TutorConfig, at: str) -> list[Problem]:
 # -- making it so ------------------------------------------------------------------
 
 
+async def _namesake(session: AsyncSession, activity: CourseActivity, name: str) -> UUID | None:
+    """Another activity in `activity`'s course with this name, compared
+    exactly as written, as the database compares them (`ONE_NAME_PER_COURSE`)."""
+    return (
+        await session.exec(
+            select(CourseActivity.id)
+            .where(col(CourseActivity.course_id) == activity.course_id)
+            .where(col(CourseActivity.name) == name)
+            .where(col(CourseActivity.id) != activity.id)
+        )
+    ).first()
+
+
 async def apply_activity(session: AsyncSession, workspace_id: UUID, text: str | None) -> list[Problem]:
     """Project an activity's settings file into its row (`Watch.apply`)."""
     workspace = await session.get(Workspace, workspace_id)
@@ -318,23 +340,15 @@ async def apply_activity(session: AsyncSession, workspace_id: UUID, text: str | 
         except ValueError as reason:
             problems.append(Problem(where="/release", what=str(reason)))
 
-    namesake = (
-        await session.exec(
-            select(CourseActivity.id)
-            .where(col(CourseActivity.course_id) == activity.course_id)
-            .where(col(CourseActivity.name) == settings.name)
-            .where(col(CourseActivity.id) != activity.id)
-        )
-    ).first()
-    if namesake is not None:
-        problems.append(Problem(where="/name", what="Another activity in this course has this name."))
+    if await _namesake(session, activity, settings.name) is not None:
+        problems.append(TAKEN[ONE_NAME_PER_COURSE].model_copy())
     slug_holder = (
         await session.exec(
             select(ActivitySlug.activity_id).where(col(ActivitySlug.slug) == settings.slug)
         )
     ).first()
     if slug_holder is not None and slug_holder != activity.id:
-        problems.append(Problem(where="/slug", what="Another activity has this link name."))
+        problems.append(TAKEN[ONE_SLUG].model_copy())
 
     problems += _model_problems(settings.tutor, "/tutor")
     own = await _paths(session, workspace_id)
@@ -398,28 +412,32 @@ async def apply_activity(session: AsyncSession, workspace_id: UUID, text: str | 
         layout=settings.layout,
         layout_file=settings.layout_file,
     )
-    if before is not None and before.guest_links and not config.guest_links:
-        await guest_links.revoke_in_activity(session, activity.id)
-    activity.name = settings.name
-    # The file says the release to the minute, as a clock reads it; the row
-    # may hold it closer (an activity made to open "now"). The same reading
-    # keeps the row's instant.
-    shown = release_of(activity)
-    if (shown["release_local"], shown["time_zone"]) != (settings.release, zone):
-        activity.released_at = released_at
-    activity.time_zone = zone
-    activity.peer_to_peer = settings.peer_to_peer
-    activity.workspace_config = config
-    session.add(activity)
-    slug_row = (
-        await session.exec(select(ActivitySlug).where(col(ActivitySlug.activity_id) == activity.id))
-    ).first()
-    if slug_row is None:
-        session.add(ActivitySlug(activity_id=activity.id, slug=settings.slug))
-    else:
-        slug_row.slug = settings.slug
-        session.add(slug_row)
-    await session.flush()
+    try:
+        async with session.begin_nested():
+            if before is not None and before.guest_links and not config.guest_links:
+                await guest_links.revoke_in_activity(session, activity.id)
+            activity.name = settings.name
+            # The file says the release to the minute, as a clock reads it; the
+            # row may hold it closer (an activity made to open "now"). The same
+            # reading keeps the row's instant.
+            shown = release_of(activity)
+            if (shown["release_local"], shown["time_zone"]) != (settings.release, zone):
+                activity.released_at = released_at
+            activity.time_zone = zone
+            activity.peer_to_peer = settings.peer_to_peer
+            activity.workspace_config = config
+            session.add(activity)
+            slug_row = (
+                await session.exec(select(ActivitySlug).where(col(ActivitySlug.activity_id) == activity.id))
+            ).first()
+            if slug_row is None:
+                session.add(ActivitySlug(activity_id=activity.id, slug=settings.slug))
+            else:
+                slug_row.slug = settings.slug
+                session.add(slug_row)
+            await session.flush()
+    except IntegrityError as error:
+        return [*problems, _taken(error)]
     return problems
 
 
@@ -441,7 +459,7 @@ async def apply_course(session: AsyncSession, workspace_id: UUID, text: str | No
         )
     ).first()
     if namesake is not None:
-        problems.append(Problem(where="/name", what="Another course has this name."))
+        problems.append(TAKEN[ONE_COURSE_NAME].model_copy())
     problems += _model_problems(settings.tutor, "/tutor")
     problems += _instruction_problems(
         settings.tutor.instructions,
@@ -451,11 +469,39 @@ async def apply_course(session: AsyncSession, workspace_id: UUID, text: str | No
     if any(problem.blocks for problem in problems):
         return problems
 
-    course.name = settings.name
-    course.tutor_config = settings.tutor
-    session.add(course)
-    await session.flush()
+    try:
+        async with session.begin_nested():
+            course.name = settings.name
+            course.tutor_config = settings.tutor
+            session.add(course)
+            await session.flush()
+    except IntegrityError as error:
+        return [*problems, _taken(error)]
     return problems
+
+
+ONE_SLUG = "ix_activity_slugs_slug"
+"""The unique index on activities' slugs, across every course."""
+ONE_COURSE_NAME = "ix_courses_name"
+"""The unique index on courses' names."""
+TAKEN: dict[str, Problem] = {
+    ONE_NAME_PER_COURSE: Problem(where="/name", what="Another activity in this course has this name."),
+    ONE_SLUG: Problem(where="/slug", what="Another activity has this link name."),
+    ONE_COURSE_NAME: Problem(where="/name", what="Another course has this name."),
+}
+"""Each rule of the database's that a settings file may break, by name, and
+the problem it is: the check before the write says the same."""
+
+
+def _taken(error: IntegrityError) -> Problem:
+    """The problem for a version whose checks passed but whose write broke
+    a rule of the database's: another write took the same name or link name
+    a moment before, between the check and the write. Said as the check
+    would have said it, had it looked a moment later."""
+    taken = TAKEN.get(violated(error) or "")
+    if taken is not None:
+        return taken.model_copy()
+    return Problem(where="", what="Something else took one of these values first. Try again.")
 
 
 WATCHES: tuple[Watch, ...] = (

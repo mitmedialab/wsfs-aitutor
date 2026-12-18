@@ -470,9 +470,9 @@ here too.
   settings are not forms of their own any more: "Activity settings and files"
   and "Course settings and files" show the activity's or the course's own
   files as the workspace does (in a frame, `/app/embed/`), with `settings.json`
-  open first as its form and what the tutor is told beside them. A link to a
-  panel they replaced opens the one that took its place (`RETIRED` in
-  `catalog.ts`).
+  open first as its form and what the tutor is told beside them. (A link to a
+  panel they replaced opened the one that took its place, until those
+  redirects and the retired forms' schema routes were deleted.)
 - **Long frontend files are split.** `Workspace.svelte`, `FileView.svelte` and
   `FileTree.svelte` are split into single-job modules under `lib/workspace/`
   (listed in its README); `json/document.ts` into `paths`, `rebase`,
@@ -653,7 +653,9 @@ caught it; it fails without the fix often but not always.
   `/workspace/create` will make a second, and `e2e/clients/setup.py` does: each
   person's own workspace plus the shared one in the same activity. Checked by asking
   for the first `setup.py` user's link. The route is the source's, unchanged.
-  `usage.mjs` uses its own users, so it isn't affected.
+  `usage.mjs` uses its own users, so it isn't affected. Since then a person has one
+  work per activity, which the database holds them to, `/workspace/create` is gone,
+  and `setup.py`'s shared workspace is one more user's.
 - **Running Python writes an empty `__init__.py`** into the workspace, and the file
   tree shows it. The kernel's `add_to_sys_path` does this, and it is the same in the
   source.

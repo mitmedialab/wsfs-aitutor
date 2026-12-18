@@ -23,7 +23,7 @@ async def unshared_workspace(session: TestSession):
     owner, header = await add_user_and_get_auth_header(session, f"owner-{uuid4().hex}")
     course = await Course(name=f"Course {uuid4().hex}", description="").create(session)
     event = await CourseActivity(
-        name="Event", course_id=course.id, chat_endpoint=""
+        name="Event", course_id=course.id
     ).create(session)
     workspace = await Workspace(
         name="w", user_id=owner.id, activity_id=event.id

@@ -1,5 +1,5 @@
-"""A person's workspaces: opening one, making one, sharing one, and joining
-somebody else's.
+"""A person's workspaces: opening one (which makes it, the first time),
+sharing one, and joining somebody else's.
 
 Ids travel base58-encoded (`utils.base58`). A user reaches a workspace
 through a `WorkspaceSubscription`: its owner holds one from the start, and
@@ -17,6 +17,7 @@ from database.models.course_activity import CourseActivity, ActivitySlug, Worksp
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
+from database.sqlmodel_utils.associations import get_id
 from database.sqlmodel_utils.locks import one_at_a_time
 from routes.dependencies import DBSessionDependency, UserIDDependency
 from routes import filesystems, roles
@@ -32,6 +33,8 @@ import logging
 
 from fastapi import APIRouter, HTTPException, status, Depends
 from pydantic import BaseModel
+from sqlalchemy import text
+from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import col, select, and_
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -191,83 +194,6 @@ async def get_workspace(
         config=config if config is not None else WorkspaceConfig(),
         user_id=encode_uuid(workspace.user_id),
         readonly_filesystem=readonly_filesystem,
-    )
-
-
-class CreateWorkspace:
-    class Request(BaseModel):
-        activity_id: str
-        """The activity's encoded id."""
-        name: str
-
-    class Response(GetWorkspace.Response):
-        pass
-
-
-@router.post("/create", operation_id="workspace.create")
-async def create_workspace(
-    request: CreateWorkspace.Request,
-    db_session: DBSessionDependency,
-    user_id: UserIDDependency,
-) -> CreateWorkspace.Response:
-    """A new workspace for the caller in an activity, and their subscription to it.
-
-    403 unless they may open the activity (`roles.require_may_open`: enrolled,
-    not blocked, and for a student, once its date has passed). Nothing stops
-    a second workspace in the same activity; `/workspace/default` opens the
-    one `filesystems.work_of` finds, the same one every time.
-    """
-    activity_id = decode_uuid(request.activity_id)
-    await roles.require_may_open(db_session, user_id, activity_id)
-
-    workspace = await Workspace.Try_Create(
-        db_session,
-        Workspace(
-            user_id=user_id,
-            activity_id=activity_id,
-            name=request.name,
-        ),
-    )
-
-    if workspace is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Failed to create workspace.",
-        )
-
-    # extract values to avoid needing to refresh the workspace model
-    is_shared = workspace.shared
-    name = workspace.name
-    workspace_id = workspace.id
-    is_owner = True
-
-    subscription = await WorkspaceSubscription.Try_Create(
-        db_session,
-        WorkspaceSubscription(
-            user_id=user_id,
-            workspace_id=workspace.id,
-        ),
-    )
-
-    if subscription is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Failed to create workspace subscription.",
-        )
-
-    peer_to_peer = await CourseActivity.Supports_Peer_to_Peer(db_session, activity_id)
-    config = await CourseActivity.Get_Config(db_session, activity_id)
-
-    return CreateWorkspace.Response(
-        shared=is_shared,
-        peer_to_peer=peer_to_peer,
-        public=encode_uuid(workspace_id),
-        private=encode_uuid(subscription.id),
-        name=name,
-        is_owner=is_owner,
-        config=config if config is not None else WorkspaceConfig(),
-        user_id=encode_uuid(user_id),
-        readonly_filesystem=False,
     )
 
 
@@ -701,13 +627,16 @@ async def _work_for(
     """The person's work in the activity (`filesystems.work_of`), made with
     their subscription to it if they have none; and whether this made it.
 
-    ONE AT A TIME PER PERSON AND ACTIVITY. A first open in two tabs at once
-    would otherwise have both find none and both make one, and the person
-    would have two workspaces, opened by turns. So a request that finds none
-    takes a lock (`one_at_a_time`) and looks again; the workspace and its
-    owner's subscription are made in the one commit that ends the lock, so
-    the second request, let through, finds both. An open that finds its
-    workspace, which is every open but the first, takes no lock.
+    ONE PER PERSON AND ACTIVITY, which the database holds every row to
+    (`ix_workspaces_one_work`). A first open in two tabs at once would have
+    both find none and both make one, and the second would break that rule.
+    So a request that finds none takes a lock (`one_at_a_time`) and looks
+    again; the workspace and its owner's subscription are made in the one
+    commit that ends the lock, so the second request, let through, finds
+    both. An open that finds its workspace, which is every open but the
+    first, takes no lock. Should anything make one without the lock, the
+    insert does nothing on the index (`ON CONFLICT DO NOTHING`) and this
+    answers the one that is there.
     """
     existing = await filesystems.work_of(db_session, user_id, activity_id)
     if existing is not None:
@@ -717,10 +646,22 @@ async def _work_for(
     if existing is not None:
         await db_session.commit()
         return existing, False
-    workspace = Workspace(user_id=user_id, activity_id=activity_id, name="default")
-    workspace_id = workspace.id
-    db_session.add(workspace)
-    await db_session.flush()
+    made = (
+        await db_session.exec(
+            insert(Workspace)
+            .values(id=get_id(), kind="work", user_id=user_id, activity_id=activity_id, name="default")
+            .on_conflict_do_nothing(
+                index_elements=["activity_id", "user_id"], index_where=text("kind = 'work'")
+            )
+            .returning(col(Workspace.id))
+        )
+    ).first()
+    if made is None:
+        await db_session.commit()
+        existing = await filesystems.work_of(db_session, user_id, activity_id)
+        assert existing is not None, "no work after another request made it"
+        return existing, False
+    workspace_id = made[0]
     db_session.add(WorkspaceSubscription(user_id=user_id, workspace_id=workspace_id))
     await db_session.commit()
     return workspace_id, True

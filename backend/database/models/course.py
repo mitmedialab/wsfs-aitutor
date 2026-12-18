@@ -142,8 +142,9 @@ class TutorConfig(BaseModel):
             }
         ),
     ] = None
-    """A model the server offers, by its provider's id. The admin routes
-    refuse any other and fill the form's choices in (`with_models`)."""
+    """A model the server offers, by its provider's id. Any other is refused
+    (`routes/settings_files.py`, `require_offered`), and the settings form
+    offers these as its choices (`with_models`)."""
 
     thinking: Annotated[
         list[ThinkingLevel],

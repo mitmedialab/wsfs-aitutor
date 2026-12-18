@@ -46,17 +46,19 @@ and under what names, is decided each time somebody looks (`mounts_for`).
   OpenID Connect provider (`routes/auth.py`). Also by an **LTI launch**, or
   by an **agent login**.
 - The email is stored as given.
-- `User.is_admin` makes a **platform admin**.
+- `User.platform_admin` makes a **platform admin**.
 
 **Platform admin.** A user who may make courses and users, enroll people, and
-staff every course. It is set in the database, not through the app.
+staff every course. A platform admin makes another in the admin page's
+"Create User" panel (`POST /admin/user/create`); the first is set in the
+database.
 
 **Course.** A class: its people (**enrollments**), its **activities**, its
 own **course workspace**, and its **settings** (`/course/settings.json`):
 its name and its **tutor settings** (`tutor_config`), which its activities'
 hold over.
 
-**Enrollment** (`CourseUser`). One user in one course, with a **role**:
+**Enrollment** (`CourseEnrollment`). One user in one course, with a **role**:
 
 - `student`;
 - `assistant` or `instructor`: **course staff**.
@@ -77,12 +79,14 @@ instructors, and platform admins. Staff:
 reading, a problem set.
 
 - Its **settings** are a file, `/activity/settings.json`: its name (unique
-  in the course), its **slug** (unique everywhere), its **release**,
+  in the course, exactly as written: the database holds every activity to
+  it), its **slug** (unique everywhere), its **release**,
   peer-to-peer, guest links, its **starter files**, its **layout**, and its
   **tutor settings**, which hold over its course's. The file is applied to
   the activity's row (`workspace_config` and the rest) when a version of it
   is valid ([FILESYSTEMS.md](FILESYSTEMS.md#settingsjson)).
-- Each student gets their own **work** workspace in it.
+- Each student gets their own **work** workspace in it, and only one: the
+  database holds every person to one per activity.
 
 **Slug.** The short name in an activity's link (`?activity=week-1-python`),
 in place of its encoded id. One link serves a whole class: each person who

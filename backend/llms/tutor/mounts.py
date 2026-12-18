@@ -213,18 +213,15 @@ async def _other_activities(
     works: dict[UUID, UUID] = {}
     for work_id, event_id in (
         await session.exec(
-            select(Workspace.id, Workspace.activity_id)
-            .where(
+            select(Workspace.id, Workspace.activity_id).where(
                 Workspace.kind == "work",
                 Workspace.user_id == learner,
                 col(Workspace.activity_id).in_(event_ids),
             )
-            # The lowest id first, so each is the one `filesystems.work_of` finds.
-            .order_by(col(Workspace.id))
         )
     ).all():
         assert event_id is not None
-        works.setdefault(event_id, work_id)
+        works[event_id] = work_id
     activity_files: dict[UUID, UUID] = {}
     for files_id, event_id in (
         await session.exec(

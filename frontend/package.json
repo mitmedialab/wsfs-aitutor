@@ -79,7 +79,6 @@
     "@yowasp/clang": "^22.0.0-git20542-10",
     "@zoom/videosdk": "2.6.10",
     "ai": "^6.0.263",
-    "ajv": "^8.17.1",
     "bits-ui": "^2.19.0",
     "browser-basedpyright": "1.39.10",
     "clsx": "^2.1.1",

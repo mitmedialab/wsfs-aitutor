@@ -82,7 +82,6 @@ async def a_course(session: TestSession):
         return await CourseActivity(
             name=f"Event {uuid4().hex[:8]}",
             course_id=course.id,
-            chat_endpoint="",
             released_at=now() + timedelta(days=days),
         ).create(session)
 
@@ -99,9 +98,10 @@ async def test_the_database_holds_each_kind_to_its_own_scope(test_session: TestS
     await tables(test_session)
     course, event, _ = await a_course(test_session)
     student, _ = await someone(test_session, (course, "student"))
+    classmate, _ = await someone(test_session, (course, "student"))
     work = await work_of(test_session, student, event)
     # Plain ids: a rollback expires every object the session holds.
-    course, event, student, work = course.id, event.id, student.id, work.id
+    course, event, student, classmate, work = course.id, event.id, student.id, classmate.id, work.id
 
     async def refused(**columns) -> bool:
         try:
@@ -129,6 +129,8 @@ async def test_the_database_holds_each_kind_to_its_own_scope(test_session: TestS
         "memory": await refused(kind="memory", course_id=course, user_id=student),
         "a second course": await refused(kind="course", course_id=course),
         "a second memory": await refused(kind="memory", course_id=course, user_id=student),
+        "a second work": await refused(kind="work", activity_id=event, user_id=student),
+        "a classmate's work": await refused(kind="work", activity_id=event, user_id=classmate),
     } == {
         "work without an owner": True,
         "course with an owner": True,
@@ -142,6 +144,8 @@ async def test_the_database_holds_each_kind_to_its_own_scope(test_session: TestS
         "memory": False,
         "a second course": True,
         "a second memory": True,
+        "a second work": True,
+        "a classmate's work": False,
     }
 
 
@@ -169,7 +173,7 @@ async def test_made_twice_at_once_is_made_once(test_session: TestSession, test_d
     with pytest.raises(ValueError):
         await filesystems.made(test_session, "memory", course_id=course.id)
     with pytest.raises(ValueError):
-        await filesystems.find(test_session, "work", activity_id=uuid4(), user_id=uuid4())
+        await filesystems.made(test_session, "work", activity_id=uuid4(), user_id=uuid4())
 
 
 async def test_who_may_read_and_write_each_kind(test_session: TestSession):
@@ -444,7 +448,7 @@ async def test_opening_each_kind_of_files(test_session: TestSession, test_client
 
 
 async def drop(session: TestSession, user: User, course: Course) -> None:
-    """Take somebody out of a course, as `/admin/user/enroll/drop` does."""
+    """Take somebody out of a course: their enrollment goes."""
     enrollment = (
         await session.exec(
             select(CourseEnrollment)

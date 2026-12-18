@@ -59,7 +59,7 @@ from typing import Literal
 from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
-from sqlmodel import col, select
+from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from database.models.course import Course
@@ -241,12 +241,9 @@ def _scope(kind: WorkspaceKind, scope: dict[str, ID]) -> dict[str, ID]:
 
 
 async def find(session: AsyncSession, kind: WorkspaceKind, **scope: ID) -> ID | None:
-    """The workspace of this kind for this scope, if it has been made.
-
-    Not for `work`, which has no rule of one per scope: a person's work in
-    an activity is `work_of`."""
-    if kind == "work":
-        raise ValueError("a person's work in an activity is found by work_of")
+    """The workspace of this kind for this scope, if it has been made. There
+    is one at most: the database holds every kind to that (`_one_per` in
+    `database/models/workspace.py`)."""
     query = select(Workspace.id).where(Workspace.kind == kind)
     for column, value in _scope(kind, scope).items():
         query = query.where(getattr(Workspace, column) == value)
@@ -255,28 +252,10 @@ async def find(session: AsyncSession, kind: WorkspaceKind, **scope: ID) -> ID | 
 
 async def work_of(session: AsyncSession, user_id: ID, activity_id: ID) -> ID | None:
     """A person's work in an activity, if they have any: the one
-    `/workspace/default` opens, staff are shown, and the tutor reads from
-    another activity. Every one of those finds it here, so they agree.
-
-    THE SAME ONE EVERY TIME, even where there are two. The app makes one per
-    person per activity (`/workspace/default`, one open at a time), but the
-    database does not hold anybody to one: `/workspace/create` makes another,
-    and so did two first opens at once before `/workspace/default` took a
-    lock. Unordered, which of two came back would be whichever Postgres read
-    first -- a row moves when it is updated, so sharing one could swap them.
-    Ordered by id, it is always the same one: not the oldest (an id says
-    nothing of when), but never a different one from one request to the
-    next."""
-    return (
-        await session.exec(
-            select(Workspace.id)
-            .where(Workspace.kind == "work")
-            .where(Workspace.activity_id == activity_id)
-            .where(Workspace.user_id == user_id)
-            .order_by(col(Workspace.id))
-            .limit(1)
-        )
-    ).first()
+    `/workspace/default` opens (and makes, the first time), staff are shown,
+    and the tutor reads from another activity. A person has one at most in
+    each activity, so all of those find the same one."""
+    return await find(session, "work", activity_id=activity_id, user_id=user_id)
 
 
 async def learner(session: AsyncSession, viewer: ID, owner: ID, course_id: ID | None) -> ID:
@@ -309,7 +288,12 @@ async def made(session: AsyncSession, kind: WorkspaceKind, **scope: ID) -> ID:
     Two callers that both find none both make it, and both get the same one:
     the insert does nothing on the kind's unique index, and the second read
     finds the first's. Commits. Does not check that anybody may have it; the
-    caller has done that."""
+    caller has done that.
+
+    Not for `work`, which is made with its owner's subscription to it, by
+    the person's first open (`/workspace/default`)."""
+    if kind == "work":
+        raise ValueError("a person's work is made by their first open, with their subscription")
     workspace_id = await find(session, kind, **scope)
     if workspace_id is not None:
         return workspace_id

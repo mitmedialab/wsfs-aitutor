@@ -9,9 +9,9 @@
  *      first (`/app/embed/`, what the admin page frames): its tab says
  *      "Activity settings", and its top says it is in effect, saved by the
  *      admin who made the activity
- *   3. the admin changes when it opens, through the admin route, from
- *      another browser: the instructor's page shows the new value and a new
- *      version in effect, with no reload
+ *   3. the admin changes what the chat is titled, through the admin route,
+ *      from another browser: the instructor's page shows the new value and
+ *      a new version in effect, with no reload
  *   4. the instructor types a link name that isn't one: the page says it
  *      isn't in effect and marks the field, with no reload
  *   5. a second page opened after that says the same at once
@@ -107,7 +107,6 @@ try {
   const event = await api(admin, "POST", "/admin/activity/create", {
     course_id: courseId,
     name: `Status ${RUN}`,
-    chat_endpoint: "",
     release_local: new Date(Date.now() - 86_400_000).toISOString().slice(0, 16),
     time_zone: "UTC",
   });
@@ -133,12 +132,11 @@ try {
   check(opened.words.includes(`saved by ${ADMIN}`), "saved by the admin who made the activity", opened.words);
 
   // ── 3 ───────────────────────────────────────────────────────────────────
-  console.log("\nthe admin changes when it opens, elsewhere");
-  const release = "2027-03-04T10:15";
-  const set = await api(admin, "POST", "/admin/activity/release", {
+  console.log("\nthe admin changes what the chat is titled, elsewhere");
+  const title = `Ask about status ${RUN}`;
+  const set = await api(admin, "POST", "/admin/workspace/config", {
     activity_id: activity,
-    release_local: release,
-    time_zone: "UTC",
+    config: { tutor_enabled: true, tutor: { chat_title: title } },
   });
   check(set.status === 200, "the admin route takes it", set);
   check(
@@ -146,12 +144,12 @@ try {
       first,
       async () => {
         const now = await standing(first);
-        return now.kind === "in-effect" && now.inEffect !== opened.inEffect && (await valueAt(first, "release")) === release;
+        return now.kind === "in-effect" && now.inEffect !== opened.inEffect && (await valueAt(first, "tutor.chat_title")) === title;
       },
       30_000,
     ),
     "the instructor's page shows it, and a new version in effect, with no reload",
-    { ...(await standing(first)), release: await valueAt(first, "release") },
+    { ...(await standing(first)), title: await valueAt(first, "tutor.chat_title") },
   );
 
   // ── 4 ───────────────────────────────────────────────────────────────────

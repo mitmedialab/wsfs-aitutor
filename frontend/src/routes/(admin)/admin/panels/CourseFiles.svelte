@@ -7,8 +7,6 @@
   the tutor is told about teaching across the course, from the course's
   files alone, asked again after the files change.
 
-  What "Course tutor settings" did is this file now.
-
   **Calls** `GET /admin/course/list` and `POST /admin/tutor/instructions/preview`;
   the frame opens `GET /workspace/files?kind=course` (`/app/embed/`).
   **For** platform admins, and a course's assistants and instructors for that course.

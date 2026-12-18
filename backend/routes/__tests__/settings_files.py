@@ -9,12 +9,13 @@ import json
 from typing import Any
 from uuid import UUID
 
-from fastapi import status
+import pytest
+from fastapi import HTTPException, status
 from sqlmodel import col, select
 
 from conftest import TestClient, TestSession
 from database.models.course import Course
-from database.models.course_activity import ActivitySlug, CourseActivity, StarterFileSetting
+from database.models.course_activity import ONE_NAME_PER_COURSE, ActivitySlug, CourseActivity, StarterFileSetting
 from database.models.file_system import GivenStarterFile
 from database.sqlmodel_utils.management import create_tables_for_models
 from routes import filesystems, settings_files
@@ -48,7 +49,6 @@ async def _made(client: TestClient, header: dict[str, str], course: Course, name
         json={
             "course_id": encode_uuid(course.id),
             "name": name,
-            "chat_endpoint": "",
             "release_local": "2027-01-05T09:00",
             "time_zone": "America/New_York",
         },
@@ -181,6 +181,40 @@ async def test_a_version_with_a_problem_changes_nothing_and_says_where(
     assert (await _row(test_session, activity_id)).peer_to_peer is True
 
 
+async def test_a_name_taken_between_the_check_and_the_write_is_the_same_problem(
+    test_client: TestClient, test_session: TestSession, monkeypatch: pytest.MonkeyPatch
+):
+    """Another write takes the name after this version's check looked: the
+    database refuses the write, and the version is refused with the problem
+    the check gives -- in the editor, and from a route that writes the file
+    (a 422, not a 500)."""
+    course, _, staff, header = await _course(test_session)
+    await _made(test_client, header, course, "Recursion")
+    activity_id = decode_uuid((await _made(test_client, header, course, "Loops"))["id"])
+    workspace = await _files_of(test_session, activity_id)
+    in_effect = (await _state(workspace)).in_effect
+
+    async def a_moment_too_soon(*_: object) -> None:
+        return None
+
+    monkeypatch.setattr(settings_files, "_namesake", a_moment_too_soon)
+    await _changed(workspace, staff, name="Recursion", peer_to_peer=True)
+
+    state = await _state(workspace)
+    taken = settings_files.TAKEN[ONE_NAME_PER_COURSE]
+    assert state.in_effect == in_effect
+    assert [(problem.where, problem.what, problem.blocks) for problem in state.problems] == [
+        ("/name", "Another activity in this course has this name.", True)
+    ] == [(taken.where, taken.what, taken.blocks)]
+    row = await _row(test_session, activity_id)
+    assert (row.name, row.peer_to_peer) == ("Loops", False)
+
+    with pytest.raises(HTTPException) as refused:
+        await settings_files.edit("activity", activity_id, staff, lambda data: data.update(name="Recursion"))
+    assert refused.value.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert [problem["where"] for problem in refused.value.detail] == ["/name"]
+
+
 async def test_what_the_file_cant_be_is_said_at_its_place(test_client: TestClient, test_session: TestSession):
     course, _, staff, header = await _course(test_session)
     activity_id = decode_uuid((await _made(test_client, header, course, "Loops"))["id"])
@@ -269,57 +303,46 @@ async def test_the_settings_file_cant_be_deleted_or_renamed(test_client: TestCli
 
 async def test_the_admin_routes_write_the_file(test_client: TestClient, test_session: TestSession):
     course, _, _, header = await _course(test_session)
-    await _made(test_client, header, course, "Recursion")
     made = await _made(test_client, header, course, "Loops")
     workspace = await _files_of(test_session, decode_uuid(made["id"]))
 
-    updated = await test_client.post(
-        "/admin/activity/update",
-        json={
-            "activity_id": made["id"],
-            "name": "Loops and lists",
-            "peer2peer": True,
-            "release_local": "2027-03-01T08:00",
-            "time_zone": "UTC",
-        },
-        headers=header,
-    )
-    assert updated.status_code == status.HTTP_200_OK, updated.text
-    settings = await _settings(workspace)
-    assert (settings["name"], settings["peer_to_peer"], settings["release"], settings["time_zone"]) == (
-        "Loops and lists", True, "2027-03-01T08:00", "UTC",
-    )
-
-    clash = await test_client.post(
-        "/admin/activity/update",
-        json={**updated.json(), "activity_id": made["id"], "name": "Recursion"},
-        headers=header,
-    )
-    assert clash.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, clash.text
-    assert [problem["where"] for problem in clash.json()["detail"]] == ["/name"]
-    assert (await _settings(workspace))["name"] == "Loops and lists", "refused, and not written"
-
-    slug = await test_client.post(
-        "/admin/activity/slug", params={"activity_id": made["id"], "slug": "loops-and-lists"}, headers=header
-    )
-    assert slug.status_code == status.HTTP_200_OK, slug.text
-    assert (await _settings(workspace))["slug"] == "loops-and-lists"
-    assert await _slug(test_session, decode_uuid(made["id"])) == "loops-and-lists"
-
-
-async def test_a_courses_settings_are_its_file_too(test_client: TestClient, test_session: TestSession):
-    course, _, staff, header = await _course(test_session)
-    course_id = course.id
-
     saved = await test_client.post(
-        "/admin/course/tutor-config",
-        json={"course_id": encode_uuid(course_id), "config": {"changes": "never"}},
+        "/admin/workspace/config",
+        json={"activity_id": made["id"], "config": {"guest_links": True, "tutor": {"changes": "offer"}}},
         headers=header,
     )
     assert saved.status_code == status.HTTP_200_OK, saved.text
-    workspace = await filesystems.find(test_session, "course", course_id=course_id)
-    assert workspace is not None
-    assert (await _settings(workspace))["tutor"] == {"changes": "never"}, "only what is set"
+    settings = await _settings(workspace)
+    assert (settings["guest_links"], settings["tutor"]["changes"]) == (True, "offer")
+
+    refused = await test_client.post(
+        "/admin/workspace/config",
+        json={"activity_id": made["id"], "config": {"layout": "file_and_chat"}},
+        headers=header,
+    )
+    assert refused.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, refused.text
+    assert [problem["where"] for problem in refused.json()["detail"]] == ["/layout_file"]
+    assert (await _settings(workspace))["layout"] == "full", "refused, and not written"
+
+
+async def test_turning_peer_to_peer_on_holds_from_the_next_request(
+    test_client: TestClient, test_session: TestSession
+):
+    course, _, staff, header = await _course(test_session)
+    activity_id = decode_uuid((await _made(test_client, header, course, "Loops"))["id"])
+    assert not await CourseActivity.Supports_Peer_to_Peer(test_session, activity_id)
+
+    await _changed(await _files_of(test_session, activity_id), staff, peer_to_peer=True)
+
+    assert await CourseActivity.Supports_Peer_to_Peer(test_session, activity_id)
+
+
+async def test_a_courses_settings_are_its_file_too(test_client: TestClient, test_session: TestSession):
+    course, _, staff, _ = await _course(test_session)
+    course_id = course.id
+
+    workspace = await settings_files.ensure("course", course_id, staff)
+    assert (await _settings(workspace))["name"] == course.name
 
     await _write(workspace, staff, {"STYLE.md": "Answer briefly.\n"})
     await _changed(workspace, staff, tutor={"changes": "offer", "instructions": ["/course/STYLE.md"]})
@@ -331,9 +354,10 @@ async def test_a_courses_settings_are_its_file_too(test_client: TestClient, test
 
 async def test_the_preview_says_what_the_tutor_is_told(test_client: TestClient, test_session: TestSession):
     course, _, staff, header = await _course(test_session)
+    course_id = course.id
     made = await _made(test_client, header, course, "Loops")
     activity = await _files_of(test_session, decode_uuid(made["id"]))
-    course_files = await filesystems.made(test_session, "course", course_id=course.id)
+    course_files = await filesystems.made(test_session, "course", course_id=course_id)
     await _write(course_files, staff, {"TUTOR.md": "Answer in haiku.\n"})
     await _write(activity, staff, {"DETAILS.md": "This week: loops.\n"})
 
@@ -346,13 +370,16 @@ async def test_the_preview_says_what_the_tutor_is_told(test_client: TestClient, 
     assert [part["path"] for part in in_effect["parts"]] == ["/course/TUTOR.md"]
     assert in_effect["skipped"] == ["/activity/TUTOR.md"]
 
-    draft = await preview(activity_id=made["id"], instructions=["/activity/DETAILS.md", "/course/NOPE.md"])
-    assert [part["path"] for part in draft["parts"]] == [None, "/activity/DETAILS.md"]
-    assert "This week: loops." in draft["parts"][1]["text"]
-    assert draft["characters"] == sum(len(part["text"]) for part in draft["parts"])
-    assert draft["skipped"] == ["/course/NOPE.md"]
+    await _changed(activity, staff, tutor={"instructions": ["/activity/DETAILS.md", "/course/NOPE.md"]})
+    listed = await preview(activity_id=made["id"])
+    assert [part["path"] for part in listed["parts"]] == [None, "/activity/DETAILS.md"]
+    assert "This week: loops." in listed["parts"][1]["text"]
+    assert listed["characters"] == sum(len(part["text"]) for part in listed["parts"])
+    assert listed["skipped"] == ["/course/NOPE.md"]
 
-    across = await preview(course_id=encode_uuid(course.id), instructions=["/course/TUTOR.md", "/activity/DETAILS.md"])
+    course_settings = await settings_files.ensure("course", course_id, staff)
+    await _changed(course_settings, staff, tutor={"instructions": ["/course/TUTOR.md", "/activity/DETAILS.md"]})
+    across = await preview(course_id=encode_uuid(course_id))
     assert [part["path"] for part in across["parts"]] == ["/course/TUTOR.md"]
 
 

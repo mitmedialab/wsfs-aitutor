@@ -3,8 +3,8 @@
 - a workspace load tells the page the settings it needs, as resolved now;
 - the model is the course's: a student may not name another, on load or
   when asking, and staff may;
-- staff set a course's settings, and an activity's, and a model the server
-  does not offer is refused.
+- staff set a course's settings (in its settings file), and an activity's,
+  and a model the server does not offer is refused.
 - the tutor answers the course's own people (and platform admins), not a
   visitor a guest link let in, and a workspace load says so: that visitor's
   page has no tutor, and its layout is the one without;
@@ -16,14 +16,15 @@ A stand-in catalog of models keeps the names the test's own.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
 from uuid import uuid4
 
 import pytest
-from fastapi import status
+from fastapi import HTTPException, status
 
-import routes.admin.course as admin_course
-import routes.admin.activity as admin_activity
 import routes.tutor_settings as tutor_settings
+from routes import settings_files
 from conftest import TestClient, TestSession
 from database.models.course import CHAT_DESCRIPTION, CHAT_PLACEHOLDER, CHAT_TITLE, Course, TutorConfig
 from database.models.course_activity import CourseActivity, WorkspaceConfig
@@ -51,8 +52,6 @@ def catalog(monkeypatch: pytest.MonkeyPatch) -> _Catalog:
     """The server offering `plain` and `deep`, everywhere settings are read."""
     one = _Catalog()
     monkeypatch.setattr(tutor_settings, "TUTOR", one)
-    monkeypatch.setattr(admin_course, "TUTOR", one)
-    monkeypatch.setattr(admin_activity, "TUTOR", one)
     return one
 
 
@@ -136,34 +135,26 @@ async def test_asking_with_another_model_is_refused_for_a_student_before_anythin
         assert transcript.json()["turns"] == []
 
 
-async def test_staff_set_a_courses_tutor_settings_and_students_may_not(
+async def test_staff_set_a_courses_tutor_settings_and_students_may_not_read_them(
     test_session: TestSession, test_client: TestClient, catalog: _Catalog
 ):
-    course, _, _, students, _, instructors = await _sitting(test_session)
+    course, _, _, students, staff, instructors = await _sitting(test_session)
     course_id = encode_uuid(course.id)
 
-    schema = (await test_client.get("/admin/course/tutor-config/schema")).json()
-    assert [choice["enum"][0] for choice in schema["properties"]["model"]["oneOf"]] == [None, "plain", "deep"]
-    assert [choice["enum"][0] for choice in schema["properties"]["changes"]["oneOf"]] == [
-        None,
-        "never",
-        "offer",
-        "offer_or_apply",
-    ]
-    # Told to staff, in their words: not the class's docstring.
-    assert schema["title"] == "Tutor settings for the course"
-    assert "TUTOR.md" in schema["description"] and "`" not in schema["description"]
+    async def read(header) -> Any:
+        return await test_client.get("/admin/course/tutor-config", headers=header, params={"course_id": course_id})
 
-    unset = await test_client.get("/admin/course/tutor-config", headers=instructors, params={"course_id": course_id})
+    unset = await read(instructors)
     assert unset.status_code == status.HTTP_200_OK, unset.text
     assert unset.json() == TutorConfig().model_dump()
 
     config = {"changes": "never", "notes": False, "runs_code": None, "model": "deep", "thinking": ["high", "low"]}
-    saved = await test_client.post(
-        "/admin/course/tutor-config", headers=instructors, json={"course_id": course_id, "config": config}
-    )
-    assert saved.status_code == status.HTTP_200_OK, saved.text
-    assert saved.json() == {
+
+    def setting(tutor: dict[str, Any]) -> Callable[[dict[str, Any]], None]:
+        return lambda data: data.update(tutor=tutor)
+
+    await settings_files.edit("course", course.id, staff.id, setting(config))
+    assert (await read(instructors)).json() == {
         **config,
         "thinking": ["low", "high"],
         "instructions": None,
@@ -171,19 +162,13 @@ async def test_staff_set_a_courses_tutor_settings_and_students_may_not(
         "chat_description": None,
         "chat_placeholder": None,
     }
-    read = await test_client.get("/admin/course/tutor-config", headers=instructors, params={"course_id": course_id})
-    assert read.json() == saved.json()
+    assert (await read(students)).status_code == status.HTTP_403_FORBIDDEN
 
-    not_theirs = await test_client.post(
-        "/admin/course/tutor-config", headers=students, json={"course_id": course_id, "config": config}
-    )
-    assert not_theirs.status_code == status.HTTP_403_FORBIDDEN, not_theirs.text
-    unknown = await test_client.post(
-        "/admin/course/tutor-config",
-        headers=instructors,
-        json={"course_id": course_id, "config": {**config, "model": "nope"}},
-    )
-    assert unknown.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, unknown.text
+    with pytest.raises(HTTPException) as unknown:
+        await settings_files.edit("course", course.id, staff.id, setting({**config, "model": "nope"}))
+    assert unknown.value.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert [problem["where"] for problem in unknown.value.detail] == ["/tutor/model"]
+    assert (await read(instructors)).json()["model"] == "deep"
 
 
 async def test_an_activitys_tutor_settings_are_saved_with_its_others_and_checked(
@@ -191,12 +176,6 @@ async def test_an_activitys_tutor_settings_are_saved_with_its_others_and_checked
 ):
     _, event, _, _, _, instructors = await _sitting(test_session)
     activity = encode_uuid(event.id)
-
-    schema = (await test_client.get("/admin/workspace/config/schema")).json()
-    model = schema["$defs"]["TutorConfig"]["properties"]["model"]
-    assert [choice["enum"][0] for choice in model["oneOf"]] == [None, "plain", "deep"]
-    assert schema["title"] == "Workspace settings for the activity"
-    assert schema["properties"]["tutor_enabled"]["title"] == "The tutor answers"
 
     saved = await test_client.post(
         "/admin/workspace/config",

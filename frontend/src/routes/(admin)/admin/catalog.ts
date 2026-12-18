@@ -3,10 +3,8 @@
  * listed under, as a person reads them.
  *
  * KEYED BY COMPONENT NAME, which is also what `?panel=` takes
- * (`/admin/?panel=ActivityFiles`), so links written before the panels had
- * titles keep working. `offered.ts` decides which of them a person sees.
- * A panel retired since is opened by the one that does its job now
- * (`RETIRED`).
+ * (`/admin/?panel=ActivityFiles`). `offered.ts` decides which of them a
+ * person sees.
  *
  * An activity is one piece of coursework, with its own workspace per student.
  * Its settings, and a course's, are files (`settings.json`), which the
@@ -166,26 +164,6 @@ export const PANELS = {
 export type PanelName = keyof typeof PANELS;
 
 /**
- * Panels that are gone, by the panel that does their job now, so a link to
- * one still opens something. Each set what is now in an activity's or a
- * course's `settings.json`, or its starter files, which are files beside it.
- * "Set up an activity" made one and set it up; making one is "New activity",
- * and setting it up the activity's settings and files.
- */
-export const RETIRED = {
-  ActivitySetup: "CreateActivity",
-  StarterFiles: "ActivityFiles",
-  UpdateActivityDetails: "ActivityFiles",
-  ActivitySlug: "ActivityFiles",
-  UpdateWorkspaceConfig: "ActivityFiles",
-  CourseTutorSettings: "CourseFiles",
-} as const satisfies Record<string, PanelName>;
-
-/** The panel `?panel=` names: a retired one's successor, any other name as it is. */
-export const panelNamed = (name: string | null): string | null =>
-  name !== null && Object.hasOwn(RETIRED, name) ? RETIRED[name as keyof typeof RETIRED] : name;
-
-/**
  * The panels named, under their headings, in the order given; a heading with
  * none of them is left out.
  */
@@ -208,19 +186,4 @@ declare namespace grouped {
       { group: "Platform"; names: ["EncodeDecode"] },
     ]
   >;
-}
-
-declare namespace panelNamed {
-  /** a retired panel's link opens the one that does its job now */
-  export type Retired = Expect<Invoke<typeof panelNamed, ["StarterFiles"]>, "=", "ActivityFiles">;
-  /** the course's tutor settings are the course's settings file */
-  export type CourseTutor = Expect<Invoke<typeof panelNamed, ["CourseTutorSettings"]>, "=", "CourseFiles">;
-  /** making and setting up an activity starts with making it */
-  export type Setup = Expect<Invoke<typeof panelNamed, ["ActivitySetup"]>, "=", "CreateActivity">;
-  /** any other name is as it was, whether there is such a panel or not */
-  export type Others = Expect<Invoke<typeof panelNamed, ["CloneActivity"]>, "=", "CloneActivity">;
-  /** a name that is nobody's, too: the page shows no panel for it */
-  export type Unknown = Expect<Invoke<typeof panelNamed, ["toString"]>, "=", "toString">;
-  /** no name, no panel */
-  export type None = Expect<Invoke<typeof panelNamed, [null]>, "=", null>;
 }

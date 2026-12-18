@@ -8,9 +8,7 @@
   drag files or folders onto the tree to add them. Beside the files, what the
   tutor is told about teaching here, asked again after the files change.
 
-  What "Set up an activity", "Starter files", "Activity details", "Activity
-  link" and "Workspace settings" did, each in a form of its own, is this file
-  now. Making an activity is still "New activity" (`CreateActivity`).
+  Making an activity is "New activity" (`CreateActivity`).
 
   **Calls** `GET /admin/course/list`, `GET /admin/for_course`, and
   `POST /admin/tutor/instructions/preview`; the frame opens

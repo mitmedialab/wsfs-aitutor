@@ -3,8 +3,8 @@
   every word typed, in any case and any order. Arrow keys move, Enter chooses,
   Escape puts it back as it was; a click chooses too.
 
-  For the admin panels' lists that grow (courses, activities, the panels
-  themselves), where a native <select> means scrolling through all of them.
+  For the admin panels' lists that grow (courses, activities), where a
+  native <select> means scrolling through all of them.
 -->
 <script module lang="ts">
   /** One choice: `label` is shown and searched, `value` is what choosing it sets. */
@@ -36,8 +36,6 @@
     placeholder?: string;
     /** What it chooses ("Course"), for screen readers and tests: its accessible name. */
     label?: string;
-    /** Told when a choice changes the value, with the value chosen. */
-    onchange?: (value: string) => void;
   }
 
   let {
@@ -45,7 +43,6 @@
     value = $bindable(),
     placeholder = "Type to search",
     label,
-    onchange,
   }: Props = $props();
 
   const id = `search-select-${++instances}`;
@@ -70,13 +67,10 @@
     query = "";
   };
 
-  // As a native select: told only of a change, not of choosing again what is chosen.
   const choose = (option: Option | undefined) => {
     if (!option) return;
     close();
-    if (option.value === value) return;
     value = option.value;
-    onchange?.(option.value);
   };
 
   const keydown = (event: KeyboardEvent) => {
@@ -205,17 +199,15 @@
   })}
 {/snippet}
 
-<!-- Arrow keys and Enter choose; the box then shows the choice, and onchange hears it, once. -->
+<!-- Arrow keys and Enter choose; the box then shows the choice. -->
 {#snippet keysChoose(
   SearchSelect: typeof Self,
   pocket: { el: HTMLDivElement; value: Widen<""> },
   test: Test,
 )}
-  {@const picks = [] as string[]}
   <div bind:this={pocket.el}>
     <SearchSelect
       bind:value={pocket.value}
-      onchange={(value) => picks.push(value)}
       options={[
         { value: "a", label: "Intro to Programming" },
         { value: "b", label: "Data Structures" },
@@ -233,13 +225,11 @@
     expect(pocket.value).toBe("c");
     expect(box.value).toBe("Intro to Data Science");
     expect(pocket.el.querySelector('[role="listbox"]')).toBeNull();
-    expect(picks).toEqual(["c"]);
 
     await user.click(box);
     await user.type(box, "science");
     await user.keyboard("{Enter}");
     expect(pocket.value).toBe("c");
-    expect(picks).toEqual(["c"]);
   })}
 {/snippet}
 

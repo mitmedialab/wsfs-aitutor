@@ -1,10 +1,10 @@
 <!--
   @component
   Blocks, or unblocks, one activity for one user (by their encoded id) or
-  for one role in the event's course.
+  for one role in the activity's course.
 
   **Calls** `POST /admin/activity/block`.
-  **For** platform admins, and a course's assistants and instructors for that course's events.
+  **For** platform admins, and a course's assistants and instructors for that course's activities.
 -->
 <script lang="ts">
   import { request } from "$lib/api";

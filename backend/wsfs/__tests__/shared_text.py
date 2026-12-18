@@ -23,6 +23,7 @@ from conftest import (
     TestStudentHeader,
     TestWorkspace,
 )
+from database.models.course_activity import CourseActivity
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
@@ -216,9 +217,9 @@ async def test_a_clone_of_a_seeded_file_reads_correctly(
     placement = await place(
         workspace=test_workspace.id, files={"main.py": starter}, user=test_student.id, warm=False
     )
-    target = await Workspace(
-        name="copy", user_id=test_student.id, activity_id=test_activity.id
-    ).create(test_session)
+    # The copy is the student's work in another activity: one work each.
+    other = await CourseActivity(name=f"copy {uuid4()}", course_id=test_activity.course_id).create(test_session)
+    target = await Workspace(name="copy", user_id=test_student.id, activity_id=other.id).create(test_session)
     copy = await _student_in(test_session, test_client, test_student, test_student_header, target.id)
 
     clone_result = await clone(source=test_workspace.id, target=target.id, user=test_student.id, warm=False)

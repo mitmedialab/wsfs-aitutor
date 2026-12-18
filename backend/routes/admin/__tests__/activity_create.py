@@ -1,14 +1,24 @@
 """Making an activity: its slug comes from its name, numbered when taken,
-and making it twice answers the first."""
+and making it twice answers the first. Its name is unique in its course,
+which the database holds every row to, exactly as written; a create that
+loses its name to another write a moment before answers as its own look
+would have."""
 
 from conftest import TestSession, TestClient, TestAdminHeader, TestCourse
 from database.models.course import Course
-from database.models.course_activity import CourseActivity, ActivitySlug
+from database.models.course_activity import ONE_NAME_PER_COURSE, CourseActivity, ActivitySlug
+from database.models.file_system import GivenStarterFile
+from database.models.workspace import Workspace
+from database.sqlmodel_utils.locks import violated
 from database.sqlmodel_utils.management import create_tables_for_models
+from routes.admin import activity as admin_activity
 from routes.admin.activity import CreateActivity
 from utils.base58 import encode_uuid
+from wsfs import models as wsfs
 
-from sqlmodel import select
+import pytest
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import col, select
 
 import uuid
 
@@ -18,7 +28,17 @@ def unique_name(prefix: str) -> str:
 
 
 async def tables(session: TestSession):
-    await create_tables_for_models(session, Course, CourseActivity, ActivitySlug)
+    """What making an activity writes: its row, its slug, and its files,
+    which hold its settings."""
+    await create_tables_for_models(
+        session,
+        Course,
+        CourseActivity,
+        ActivitySlug,
+        GivenStarterFile,
+        Workspace,
+        *wsfs.TABLES,
+    )
 
 
 async def create(
@@ -31,7 +51,6 @@ async def create(
     request = CreateActivity.Request(
         course_id=encode_uuid(course.id),
         name=name,
-        chat_endpoint="",
         release_local="2026-01-05T09:00",
         time_zone="UTC",
         error_on_duplicate=error_on_duplicate,
@@ -116,3 +135,82 @@ async def test_create_twice_in_one_course_returns_the_first(
         )
     ).all()
     assert [slug.slug for slug in slugs] == [first.slug]
+
+
+async def test_the_database_holds_a_course_to_one_activity_of_a_name(
+    test_session: TestSession,
+    test_course: TestCourse,
+):
+    await tables(test_session)
+    other = await Course(name=unique_name("Other course"), description="").create(test_session)
+    name = unique_name("Loops")
+    course_id, other_id = test_course.id, other.id
+    await CourseActivity(name=name, course_id=course_id).create(test_session)
+
+    async def refused(course: uuid.UUID, named: str) -> str | None:
+        """The rule a second row breaks; None for none."""
+        try:
+            test_session.add(CourseActivity(name=named, course_id=course))
+            await test_session.commit()
+            return None
+        except IntegrityError as error:
+            await test_session.rollback()
+            return violated(error)
+
+    assert {
+        "the same name in the course": await refused(course_id, name),
+        "the same name in another course": await refused(other_id, name),
+        "the name in other letters' case": await refused(course_id, name.upper()),
+        "the name with a space after it": await refused(course_id, f"{name} "),
+    } == {
+        "the same name in the course": ONE_NAME_PER_COURSE,
+        "the same name in another course": None,
+        "the name in other letters' case": None,
+        "the name with a space after it": None,
+    }, "compared exactly as written, as the routes and the settings file compare names"
+
+
+@pytest.mark.parametrize("error_on_duplicate", [False, True])
+async def test_a_create_that_loses_its_name_a_moment_before_answers_as_its_look_would(
+    error_on_duplicate: bool,
+    test_session: TestSession,
+    test_client: TestClient,
+    test_admin_header: TestAdminHeader,
+    test_course: TestCourse,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Another write (a settings file renaming another activity, which takes
+    no lock on the name) takes the name between this create's look and its
+    insert: the database refuses the insert, and the answer is the one its
+    look would have given had it found the other -- never a 500."""
+    await tables(test_session)
+    name = unique_name("Raced")
+    first = CreateActivity.Response(
+        **(await create(test_client, test_admin_header, test_course, name)).json()
+    )
+    looks = []
+    found = admin_activity.namesake
+
+    async def a_moment_too_soon(*args):
+        looks.append(args[2])
+        return None if len(looks) == 1 else await found(*args)
+
+    monkeypatch.setattr(admin_activity, "namesake", a_moment_too_soon)
+
+    raced = await create(
+        test_client, test_admin_header, test_course, name, error_on_duplicate=error_on_duplicate
+    )
+    assert looks == [name, name], "looked, missed, lost the insert, looked again"
+    if error_on_duplicate:
+        assert (raced.status_code, raced.json()["detail"]) == (409, "Activity already exists")
+    else:
+        assert raced.status_code == 200, raced.text
+        assert CreateActivity.Response(**raced.json()) == first
+    named = (
+        await test_session.exec(
+            select(CourseActivity.id)
+            .where(col(CourseActivity.course_id) == test_course.id)
+            .where(col(CourseActivity.name) == name)
+        )
+    ).all()
+    assert len(named) == 1

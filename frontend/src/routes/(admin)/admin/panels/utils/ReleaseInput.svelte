@@ -14,7 +14,8 @@
 
   The zones offered are this browser's (`Intl.supportedValuesOf`), with UTC
   and the current `zone` added when it doesn't list them. Start a new
-  activity with `defaultRelease()`; a panel editing one sets both from it.
+  activity, or a copy of one, with `defaultRelease()`; a copy takes the
+  original's zone (`CloneActivity`).
 
   **Calls** `GET /admin/release`.
 -->

@@ -47,7 +47,6 @@ async def event_in(session: TestSession, course: Course):
     return await CourseActivity(
         name=f"Event {uuid4().hex[:8]}",
         course_id=course.id,
-        chat_endpoint="",
         released_at=now(),
     ).create(session)
 
@@ -80,7 +79,7 @@ def calls(course: Course, event: CourseActivity, other_event: CourseActivity, us
         "create event": (
             "post",
             "/admin/activity/create",
-            {"json": {"course_id": encode_uuid(course.id), "name": f"New {uuid4().hex[:8]}", "chat_endpoint": "", "release_local": "2027-01-05T09:00", "time_zone": "America/New_York"}},
+            {"json": {"course_id": encode_uuid(course.id), "name": f"New {uuid4().hex[:8]}", "release_local": "2027-01-05T09:00", "time_zone": "America/New_York"}},
         ),
         "associate": ("post", "/admin/activity/associate", {"json": {"support": encode_uuid(other_event.id), "target": e}}),
         "associations": ("get", "/admin/activity/associations", {"params": {"activity_id_str": e}}),
@@ -88,11 +87,7 @@ def calls(course: Course, event: CourseActivity, other_event: CourseActivity, us
         "set config": ("post", "/admin/workspace/config", {"json": {"activity_id": e, "config": {}}}),
         "block": ("post", "/admin/activity/block", {"json": {"activity_id": e, "type": "user", "value": encode_uuid(user.id), "action": "add"}}),
         "details": ("get", "/admin/activity/update", {"params": {"activity_id_str": e}}),
-        "update": ("post", "/admin/activity/update", {"json": {"activity_id": e, "name": f"Renamed {uuid4().hex[:8]}", "peer2peer": False, "release_local": "2027-01-05T09:00", "time_zone": "UTC"}}),
-        "set release": ("post", "/admin/activity/release", {"json": {"activity_id": e, "release_local": "2027-01-05T09:00", "time_zone": "Europe/Berlin"}}),
         "batch block": ("post", "/admin/activity/block/batch", {"json": {"activity_id": e, "emails": [user.email], "action": "add"}}),
-        "slug": ("get", "/admin/activity/slug", {"params": {"activity_id": e}}),
-        "set slug": ("post", "/admin/activity/slug", {"params": {"activity_id": e, "slug": f"slug-{uuid4().hex[:8]}"}}),
         "starter files": ("get", "/admin/fs/starter_files", {"params": {"activity_id": e}}),
         "set starter files": ("post", "/admin/fs/starter_files", {"json": {"activity_id": e, "starter_files": {}}}),
         "clone": ("post", "/admin/activity/clone", {"json": {"activity_id": e, "name": f"Copy {uuid4().hex[:8]}"}}),

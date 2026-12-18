@@ -56,25 +56,19 @@ import type { routes__admin__activity__CreateActivity__Request } from '../models
 import type { routes__admin__activity__CreateActivity__Response } from '../models/routes__admin__activity__CreateActivity__Response';
 import type { routes__admin__activity__PreviewInstructions__Request } from '../models/routes__admin__activity__PreviewInstructions__Request';
 import type { routes__admin__activity__PreviewInstructions__Response } from '../models/routes__admin__activity__PreviewInstructions__Response';
-import type { routes__admin__activity__SetRelease__Request } from '../models/routes__admin__activity__SetRelease__Request';
-import type { routes__admin__activity__UpdateActivity__Request } from '../models/routes__admin__activity__UpdateActivity__Request';
 import type { routes__admin__auth__AdminCheck__Response } from '../models/routes__admin__auth__AdminCheck__Response';
 import type { routes__admin__course__CreateCourse__Request } from '../models/routes__admin__course__CreateCourse__Request';
 import type { routes__admin__course__CreateCourse__Response } from '../models/routes__admin__course__CreateCourse__Response';
 import type { routes__admin__course__ListCourses__Response } from '../models/routes__admin__course__ListCourses__Response';
-import type { routes__admin__course__SetCourseTutorConfig__Request } from '../models/routes__admin__course__SetCourseTutorConfig__Request';
 import type { routes__admin__file_system__SetStarterFiles__Entry } from '../models/routes__admin__file_system__SetStarterFiles__Entry';
 import type { routes__admin__file_system__SetStarterFiles__Request } from '../models/routes__admin__file_system__SetStarterFiles__Request';
 import type { routes__admin__file_system__SetStarterFiles__Response } from '../models/routes__admin__file_system__SetStarterFiles__Response';
 import type { routes__admin__user__CreateUser__Request } from '../models/routes__admin__user__CreateUser__Request';
 import type { routes__admin__user__CreateUser__Response } from '../models/routes__admin__user__CreateUser__Response';
-import type { routes__admin__user__DropUser__Request } from '../models/routes__admin__user__DropUser__Request';
 import type { routes__admin__user__EnrollUser__Request } from '../models/routes__admin__user__EnrollUser__Request';
 import type { routes__admin__user__EnrollUser__Response } from '../models/routes__admin__user__EnrollUser__Response';
 import type { routes__auth__AccessToken__Response } from '../models/routes__auth__AccessToken__Response';
 import type { routes__user__UserInfo__Response } from '../models/routes__user__UserInfo__Response';
-import type { routes__workspace__endpoints__CreateWorkspace__Request } from '../models/routes__workspace__endpoints__CreateWorkspace__Request';
-import type { routes__workspace__endpoints__CreateWorkspace__Response } from '../models/routes__workspace__endpoints__CreateWorkspace__Response';
 import type { routes__workspace__endpoints__DefaultWorkspaceForActivity__Response } from '../models/routes__workspace__endpoints__DefaultWorkspaceForActivity__Response';
 import type { routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response } from '../models/routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response';
 import type { routes__workspace__endpoints__GetWorkspace__Response } from '../models/routes__workspace__endpoints__GetWorkspace__Response';
@@ -491,23 +485,6 @@ export class DefaultService {
         });
     }
     /**
-     * Get Course Tutor Config Schema
-     * `TutorConfig`'s JSON schema, with the models this server offers as the
-     * model's choices: what the admin page draws a course's tutor settings
-     * form from. Asks for no sign-in.
-     *
-     * Titled and described for the staff who read the form, not with the
-     * class's docstring, which is written for whoever reads the code.
-     * @returns any Successful Response
-     * @throws ApiError
-     */
-    public static courseTutorConfigSchema(): CancelablePromise<Record<string, any>> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/admin/course/tutor-config/schema',
-        });
-    }
-    /**
      * Get Course Tutor Config
      * How the tutor behaves across a course (`TutorConfig`): nothing set,
      * when the course has set nothing. 403 unless the caller administers the
@@ -529,36 +506,6 @@ export class DefaultService {
                 'course_id': courseId,
                 'autoconnect': autoconnect,
             },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Set Course Tutor Config
-     * Replace how the tutor behaves across a course, by writing it into the
-     * course's settings file (`routes.settings_files.edit`), and answer it as
-     * stored. Each activity's own settings hold over these
-     * (`routes/tutor_settings.py`). 403 unless the caller administers the
-     * course; 404 if there is none; 422 for a model the server does not offer.
-     * @returns TutorConfig Successful Response
-     * @throws ApiError
-     */
-    public static courseTutorConfigSet({
-        requestBody,
-        autoconnect,
-    }: {
-        requestBody: routes__admin__course__SetCourseTutorConfig__Request,
-        autoconnect?: any,
-    }): CancelablePromise<TutorConfig> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/admin/course/tutor-config',
-            query: {
-                'autoconnect': autoconnect,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },
@@ -594,7 +541,9 @@ export class DefaultService {
      * Create Activity
      * A new activity in a course, released when `release_local` says, with
      * a slug made from its name (see `assign_slug`). 422 for a release that
-     * can't be read (see the top of this module).
+     * can't be read (see the top of this module). A name the course has
+     * already is answered as `error_on_duplicate` says, even when another
+     * write took it a moment before (`made`).
      * @returns routes__admin__activity__CreateActivity__Response Successful Response
      * @throws ApiError
      */
@@ -703,23 +652,6 @@ export class DefaultService {
             errors: {
                 422: `Validation Error`,
             },
-        });
-    }
-    /**
-     * Get Workspace Config Schema
-     * `WorkspaceConfig`'s JSON schema, which the admin page draws its form
-     * from, with the models this server offers as the tutor's model's choices.
-     * Asks for no sign-in.
-     *
-     * Titled and described for the staff who read the form, not with the
-     * class's docstring, which is written for whoever reads the code.
-     * @returns any Successful Response
-     * @throws ApiError
-     */
-    public static workspaceConfigSchema(): CancelablePromise<Record<string, any>> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/admin/workspace/config/schema',
         });
     }
     /**
@@ -843,8 +775,9 @@ export class DefaultService {
     }
     /**
      * Get Activity Details To Update
-     * An activity's name, peer-to-peer setting and release, to edit. 404 if
-     * there is no such activity.
+     * An activity's name, peer-to-peer setting and release: what the copy
+     * panel starts a copy's from. They are changed in its settings file. 404
+     * if there is no such activity.
      * @returns ActivityDetails Successful Response
      * @throws ApiError
      */
@@ -862,63 +795,6 @@ export class DefaultService {
                 'activity_id_str': activityIdStr,
                 'autoconnect': autoconnect,
             },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Update Activity
-     * Replace an activity's name, peer-to-peer setting and release, by
-     * writing them into its settings file, and answer them as stored. Its slug
-     * stays. 404 if there is no such activity; 422 for a release that can't be
-     * read, or a name another activity in the course has.
-     * @returns ActivityDetails Successful Response
-     * @throws ApiError
-     */
-    public static activityUpdate({
-        requestBody,
-        autoconnect,
-    }: {
-        requestBody: routes__admin__activity__UpdateActivity__Request,
-        autoconnect?: any,
-    }): CancelablePromise<ActivityDetails> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/admin/activity/update',
-            query: {
-                'autoconnect': autoconnect,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Set Activity Release
-     * Set when an activity opens to students, and nothing else about it,
-     * by writing it into its settings file, and answer it as stored. 404 if
-     * there is no such activity; 422 for a release that can't be read.
-     * @returns Release Successful Response
-     * @throws ApiError
-     */
-    public static activityReleaseSet({
-        requestBody,
-        autoconnect,
-    }: {
-        requestBody: routes__admin__activity__SetRelease__Request,
-        autoconnect?: any,
-    }): CancelablePromise<Release> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/admin/activity/release',
-            query: {
-                'autoconnect': autoconnect,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },
@@ -986,62 +862,6 @@ export class DefaultService {
         });
     }
     /**
-     * Get Activity Slug
-     * An activity's slug, or null if it has none.
-     * @returns any Successful Response
-     * @throws ApiError
-     */
-    public static activitySlugGet({
-        activityId,
-        autoconnect,
-    }: {
-        activityId: string,
-        autoconnect?: any,
-    }): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/admin/activity/slug',
-            query: {
-                'activity_id': activityId,
-                'autoconnect': autoconnect,
-            },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Set Activity Slug
-     * Give an activity this slug, replacing any it had, by writing it into
-     * its settings file. Links made with the old slug stop working. 400 if any
-     * activity already has it, this one included; 422 for one that isn't
-     * lowercase letters, digits and dashes. Answers `{"status": "ok"}`.
-     * @returns any Successful Response
-     * @throws ApiError
-     */
-    public static activitySlugSet({
-        activityId,
-        slug,
-        autoconnect,
-    }: {
-        activityId: string,
-        slug: string,
-        autoconnect?: any,
-    }): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/admin/activity/slug',
-            query: {
-                'activity_id': activityId,
-                'slug': slug,
-                'autoconnect': autoconnect,
-            },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
      * Create User
      * The user with this email, made if there is none. Platform admins only.
      * Emails are stored lowercased, and found whatever their case.
@@ -1095,60 +915,6 @@ export class DefaultService {
             },
             body: requestBody,
             mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Drop User
-     * Take a user out of a course; the answer names the enrollment that went.
-     * Their workspaces stay. 404 if they were not enrolled. Platform admins
-     * only.
-     * @returns routes__admin__user__EnrollUser__Response Successful Response
-     * @throws ApiError
-     */
-    public static userDropCourse({
-        requestBody,
-        autoconnect,
-    }: {
-        requestBody: routes__admin__user__DropUser__Request,
-        autoconnect?: any,
-    }): CancelablePromise<routes__admin__user__EnrollUser__Response> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/admin/user/enroll/drop',
-            query: {
-                'autoconnect': autoconnect,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Get User Id
-     * The encoded id of the user with exactly this email (no lowercasing).
-     * 404 if there is none. Platform admins only.
-     * @returns string Successful Response
-     * @throws ApiError
-     */
-    public static userGetId({
-        email,
-        autoconnect,
-    }: {
-        email: string,
-        autoconnect?: any,
-    }): CancelablePromise<string> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/admin/user/id',
-            query: {
-                'email': email,
-                'autoconnect': autoconnect,
-            },
             errors: {
                 422: `Validation Error`,
             },
@@ -1648,37 +1414,6 @@ export class DefaultService {
                 'workspace_id': workspaceId,
                 'autoconnect': autoconnect,
             },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Create Workspace
-     * A new workspace for the caller in an activity, and their subscription to it.
-     *
-     * 403 unless they may open the activity (`roles.require_may_open`: enrolled,
-     * not blocked, and for a student, once its date has passed). Nothing stops
-     * a second workspace in the same activity; `/workspace/default` opens the
-     * one `filesystems.work_of` finds, the same one every time.
-     * @returns routes__workspace__endpoints__CreateWorkspace__Response Successful Response
-     * @throws ApiError
-     */
-    public static workspaceCreate({
-        requestBody,
-        autoconnect,
-    }: {
-        requestBody: routes__workspace__endpoints__CreateWorkspace__Request,
-        autoconnect?: any,
-    }): CancelablePromise<routes__workspace__endpoints__CreateWorkspace__Response> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/workspace/create',
-            query: {
-                'autoconnect': autoconnect,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

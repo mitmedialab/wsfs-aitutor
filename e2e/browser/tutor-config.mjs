@@ -187,7 +187,6 @@ try {
   const event = await api(admin, "POST", "/admin/activity/create", {
     course_id: courseId,
     name: `Averages ${RUN}`,
-    chat_endpoint: "",
     release_local: new Date(Date.now() - 86_400_000).toISOString().slice(0, 16),
     time_zone: "UTC",
   });
@@ -368,8 +367,14 @@ try {
   const named = (model) => `/workspace/default?slug_or_activity_id=${activity}&model=${encodeURIComponent(model)}`;
   const unknown = await api(closed.page, "GET", named("no-such-model"));
   check(unknown.status === 422, "a model the server does not offer is refused", unknown.status);
-  const schema = await api(admin, "GET", "/admin/course/tutor-config/schema");
-  const models = (schema.body?.properties?.model?.oneOf ?? []).map((one) => one.enum?.[0]).filter(Boolean);
+  // The models offered are the choices the course's settings form draws,
+  // from its settings.json's schema.
+  const courseSettings = await api(admin, "GET", `/workspace/files?kind=course&course=${courseId}`);
+  const watched = await api(admin, "GET", `/wsfs/workspaces/${courseSettings.body?.raw_workspace_id}/watched`);
+  const schema = (watched.body ?? []).find((one) => one.name === "settings.json")?.schema;
+  const modelChoices = schema?.$defs?.TutorConfig?.properties?.model?.oneOf;
+  check(Array.isArray(modelChoices), "the course's settings say which models are offered", watched);
+  const models = (modelChoices ?? []).map((one) => one.enum?.[0]).filter(Boolean);
   const other = models.find((one) => one !== closed.seen.loaded?.model);
   if (!other) console.log(`  skip: this server offers one model (${models.join(", ")}), so there is no other to name`);
   else {

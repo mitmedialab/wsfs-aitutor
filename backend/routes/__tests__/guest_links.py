@@ -79,7 +79,6 @@ async def a_session(session: TestSession, *, guest_links_allowed: bool = True) -
     event = await CourseActivity(
         name=f"Session {uuid4().hex[:8]}",
         course_id=course.id,
-        chat_endpoint="",
         workspace_config=WorkspaceConfig(guest_links=guest_links_allowed),
     ).create(session)
     slug = f"session-{uuid4().hex[:8]}"
@@ -664,8 +663,6 @@ NEEDS_NO_SIGN_IN = {
     ("GET", "/desmos/available"),
     ("GET", "/desmos.js"),
     ("GET", "/call/available"),
-    ("GET", "/admin/workspace/config/schema"),
-    ("GET", "/admin/course/tutor-config/schema"),
     ("POST", "/workspace/guest-link/redeem"),
 }
 """Routes that ask nobody who they are: a guest is nobody special to them."""
@@ -720,7 +717,6 @@ async def test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to(
     )
     assert write_response.status_code == status.HTTP_200_OK, write_response.text
     course_files = await filesystems.made(test_session, "course", course_id=sitting.course.id)
-    activity = encode_uuid(sitting.event.id)
 
     async def ask(method: str, path: str, **options) -> int:
         return (await browser.request(method, path, headers=guest, **options)).status_code
@@ -758,9 +754,6 @@ async def test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to(
     refused = {
         ("GET", "/workspace/default"): await ask(
             "GET", "/workspace/default", params={"slug_or_activity_id": sitting.slug}
-        ),
-        ("POST", "/workspace/create"): await ask(
-            "POST", "/workspace/create", json={"activity_id": activity, "name": "mine"}
         ),
         ("POST", "/workspace/share"): await ask("POST", "/workspace/share", json={"workspace_id": invited}),
         ("POST", "/workspace/set-readonly"): await ask(

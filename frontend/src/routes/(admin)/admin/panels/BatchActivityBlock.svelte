@@ -5,7 +5,7 @@
   account here are skipped by the server without a word.
 
   **Calls** `POST /admin/activity/block/batch`.
-  **For** platform admins, and a course's assistants and instructors for that course's events.
+  **For** platform admins, and a course's assistants and instructors for that course's activities.
 -->
 <script lang="ts">
   import { request } from "$lib/api";

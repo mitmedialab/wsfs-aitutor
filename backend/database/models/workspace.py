@@ -56,8 +56,10 @@ def _scope_rule() -> str:
 
 
 def _one_per(kind: WorkspaceKind, *columns: str) -> Index:
-    """At most one workspace of this kind per scope, which is what lets two
-    requests that both find none both make it (`ON CONFLICT DO NOTHING`)."""
+    """At most one workspace of this kind per scope: one person's work per
+    activity, one set of files per course, and so on. It is also what lets
+    two requests that both find none both make it (`ON CONFLICT DO
+    NOTHING`)."""
     return Index(
         f"ix_workspaces_one_{kind}",
         *columns,
@@ -74,15 +76,18 @@ class Workspace(
     """A file system: wsfs keeps its files under its id.
 
     `kind` says what it is for and the scope columns say whose it is (see
-    `WorkspaceKind`). A `work` workspace is one person's files and tutor
-    conversation in one activity: `user_id` is its owner, and who else may
-    open it is who holds a `WorkspaceSubscription` to it, which joining a
-    shared one makes. Every other kind is opened by course role alone
+    `WorkspaceKind`); the database holds at most one of each kind per scope
+    (`_one_per`). A `work` workspace is one person's files and tutor
+    conversation in one activity, the only one they have there: `user_id`
+    is its owner, and who else may open it is who holds a
+    `WorkspaceSubscription` to it, which joining a shared one makes. Every
+    other kind is opened by course role alone
     (`routes/filesystems.py`), so it has no subscriptions and is never shared.
     """
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         CheckConstraint(_scope_rule(), name="scope"),
+        _one_per("work", "activity_id", "user_id"),
         _one_per("course", "course_id"),
         _one_per("activity", "activity_id"),
         _one_per("tutor", "for_workspace_id", "user_id"),
