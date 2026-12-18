@@ -59,11 +59,16 @@ async def tutor_shown(
     settings = await tutor_settings(db_session, workspace)
     chosen = await require_model(db_session, viewer, settings, model)
     answered = await answers(db_session, viewer, settings)
-    reviewing = (
-        workspace.kind == "work"
-        and workspace.user_id != viewer
-        and workspace.course_id is not None
-        and await roles.may_administer_course(db_session, viewer, workspace.course_id)
+    # A `work` workspace names its activity, not its course.
+    course_id = (
+        await roles.course_of_activity(db_session, workspace.activity_id)
+        if workspace.kind == "work"
+        and workspace.activity_id is not None
+        and workspace.user_id not in (None, viewer)
+        else None
+    )
+    reviewing = course_id is not None and await roles.may_administer_course(
+        db_session, viewer, course_id
     )
     return {
         "tutor": answered,
@@ -654,7 +659,10 @@ async def _default_workspace(
     )
 
     tutor = await tutor_shown(
-        db_session, viewer, Workspace(kind="work", name="", activity_id=activity_id), model
+        db_session,
+        viewer,
+        Workspace(kind="work", name="", activity_id=activity_id, user_id=user_id),
+        model,
     )
     """Decided here rather than by the panel that draws the control, and
     before any workspace is made, so a model refused makes nothing.
