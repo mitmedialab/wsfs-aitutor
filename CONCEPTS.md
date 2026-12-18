@@ -121,10 +121,12 @@ files and editors with the tutor beside them; `file_and_chat`, one starter
 file (`layout_file`) with the tutor beside it, and the tutor may change only
 that file; or `chat`, the tutor alone, across the whole page. Only a
 student's own work is shaped this way: the activity's, the course's and the
-tutor's files always open whole. Whoever else opens that work, a classmate
-or staff, sees it in the same layout. Somebody with no tutor (a guest,
-below) sees the layout without it, as the server answers: `chat` is `full`,
-and `file_and_chat` is the one file alone.
+tutor's files always open whole. A classmate who joins that work sees it
+in the same layout. Course staff opening it see all of it (`full`), since
+they came to see the work; in their own work they see the layout as a
+student would. Somebody with no tutor (a guest, below) sees the layout
+without it, as the server answers: `chat` is `full`, and `file_and_chat` is
+the one file alone.
 
 ## Workspaces
 

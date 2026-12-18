@@ -345,12 +345,18 @@ is everything (`full`), and one file beside the tutor is that file alone
 (`file`). `full` has nothing to take the tutor's place, and stays."""
 
 
-def layout_for(settings: TutorSettings, answered: bool) -> str:
+def layout_for(settings: TutorSettings, answered: bool, reviewing: bool = False) -> str:
     """What the page shows this person of the workspace: the layout, or, for
     somebody the tutor does not answer (`answers`), the same without the
     tutor (`WITHOUT_THE_TUTOR`), since their page has none. `file` is only
     ever this: no setting names it.
 
+    Course staff opening somebody else's work (`reviewing`) always get
+    `full`: they came to see the work, and a layout of the tutor alone would
+    hide it. In their own work they see the layout as a student would.
+
     Only the page's: the tutor's own limits (`llms/tutor/briefing.py`) go by
     `settings.layout`, as set."""
+    if reviewing:
+        return "full"
     return settings.layout if answered else WITHOUT_THE_TUTOR.get(settings.layout, settings.layout)

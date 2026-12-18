@@ -54,10 +54,17 @@ async def tutor_shown(
     THE ONE PLACE THE PAGE LEARNS WHETHER IT HAS A TUTOR. Every route that
     opens a workspace answers with this, so somebody a guest link let in
     from outside the course is told before they ask, and their page draws
-    neither the chat nor the tutor's place in the layout (`layout_for`)."""
+    neither the chat nor the tutor's place in the layout (`layout_for`).
+    Course staff opening somebody else's work get the whole of it."""
     settings = await tutor_settings(db_session, workspace)
     chosen = await require_model(db_session, viewer, settings, model)
     answered = await answers(db_session, viewer, settings)
+    reviewing = (
+        workspace.kind == "work"
+        and workspace.user_id != viewer
+        and workspace.course_id is not None
+        and await roles.may_administer_course(db_session, viewer, workspace.course_id)
+    )
     return {
         "tutor": answered,
         "model": chosen,
@@ -67,7 +74,7 @@ async def tutor_shown(
         "chat_title": settings.chat_title,
         "chat_description": settings.chat_description,
         "chat_placeholder": settings.chat_placeholder,
-        "layout": layout_for(settings, answered),
+        "layout": layout_for(settings, answered, reviewing),
         "layout_file": settings.layout_file,
     }
 

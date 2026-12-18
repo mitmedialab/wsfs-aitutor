@@ -256,7 +256,8 @@ async def test_a_load_says_whether_the_tutor_is_there_for_whoever_opened_it(
     """The course's own people, staff and platform admins have the tutor; a
     guest link's visitor from outside the course, with an account or none,
     does not, and is shown the layout without it: the tutor alone is
-    everything, and one file beside it is that file alone."""
+    everything, and one file beside it is that file alone. Staff opening the
+    student's work see all of it."""
     from routes.__tests__.guest_links import a_guest, made, redeem
 
     course, event, student, students, staff, instructors = await _sitting(test_session)
@@ -291,21 +292,25 @@ async def test_a_load_says_whether_the_tutor_is_there_for_whoever_opened_it(
         body = response.json()
         return body["tutor"], body["layout"], body["layout_file"]
 
-    members = (students, instructors, admins)
+    # Staff and platform admins opening the student's work came to see it,
+    # so they get the whole of it whatever the layout.
+    reviewers = (instructors, admins)
     outsiders = (visitors, guests)
-    for one in members:
-        assert await opened(one) == (True, "chat", None)
+    assert await opened(students) == (True, "chat", None)
+    for one in reviewers:
+        assert await opened(one) == (True, "full", None)
     for one in outsiders:
         assert await opened(one) == (False, "full", None)
 
     await laid_out("file_and_chat", "/activity/main.py")
-    for one in members:
-        assert await opened(one) == (True, "file_and_chat", "main.py")
+    assert await opened(students) == (True, "file_and_chat", "main.py")
+    for one in reviewers:
+        assert await opened(one) == (True, "full", "main.py")
     for one in outsiders:
         assert await opened(one) == (False, "file", "main.py")
 
     await laid_out("full")
-    for one in members:
+    for one in (students, *reviewers):
         assert await opened(one) == (True, "full", None)
     for one in outsiders:
         assert await opened(one) == (False, "full", None)
