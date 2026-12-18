@@ -128,11 +128,13 @@ refuses them: other workspaces, course and activity files, course lists,
 the admin pages, making or sharing a workspace. A test calls every route as
 a guest to keep it so (`backend/routes/__tests__/guest_links.py`). Opening
 the workspace, somebody who came by a guest link is not told the owner's
-email. A guest has the tutor panel where the activity has the tutor, with no
-folders beside the workspace, because they may open none, but the tutor
-answers only the course's own people: anybody who came by a link from
-outside the course is told so, and no model is asked (`answers` in
-`backend/routes/tutor_settings.py`).
+email. The tutor answers only the course's own people (`answers` in
+`backend/routes/tutor_settings.py`), so anybody who came by a link from
+outside the course has no tutor: the load says so (`tutor: false`), their
+page has no chat, and the layout is the one without the tutor, with the
+files in its room (`chat` is `full`, `file_and_chat` the one file alone). A
+question sent anyway is refused, and no model is asked. They have no
+folders beside the workspace either, because they may open none.
 
 **Turning it off.** The owner's "Turn off" (`DELETE /workspace/guest-link`)
 deletes every subscription the link made, and ends the session of every
@@ -238,11 +240,17 @@ and the editor draws them as a form from their schema.
   (`routes/app/OpenWorkspace.svelte`): a frame because the admin page's
   stylesheet and the workspace's share class names (`.menu`, `.input`,
   `.label`) that mean different things in each. An activity's layout is for
-  its students' work; its own files are always shown whole.
+  its students' work; its own files are always shown whole. Somebody with
+  no tutor there (a guest, above) sees the layout without it.
 - **What is in them.** For a course: its name and its tutor settings. For an
   activity: its name, its link name (slug), when it opens (a wall-clock time
   and an IANA time zone), peer-to-peer, guest links, its starter files, its
-  layout, and its tutor settings, with whether the tutor answers there.
+  layout, and its tutor settings, with whether the tutor answers there. The
+  tutor settings include the words its empty chat shows: `chat_title`,
+  `chat_description` and `chat_placeholder`, the activity's over the
+  course's over the defaults, each on its own ("Ask the tutor", "It can
+  read your files in this activity.", "Ask a question…"; see
+  [TUTOR.md](TUTOR.md#how-a-course-sets-its-tutor-up)).
 - **What isn't.** Who is in the course, blocks, LTI and platform admins are
   about people, and stay in the admin page's panels.
 - **One direction.** The file is projected into the course's or the

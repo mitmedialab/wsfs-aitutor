@@ -216,6 +216,9 @@ async def ask(
     # Asked (user, workspace) before each question. A string is a refusal to
     # show the student instead of an answer; None lets the question through.
     # A server with no model provider's key refuses every question, saying so.
+    # Somebody from outside the course has no chat on their page (`tutor`
+    # false on the workspace's load), so `NOT_A_MEMBER` is the backstop for
+    # a question sent anyway.
     refusal = (
         NOT_CONFIGURED
         if not is_configured

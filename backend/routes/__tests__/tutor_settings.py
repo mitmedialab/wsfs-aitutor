@@ -6,7 +6,10 @@
 - staff set a course's settings, and an activity's, and a model the server
   does not offer is refused.
 - the tutor answers the course's own people (and platform admins), not a
-  visitor a guest link let in.
+  visitor a guest link let in, and a workspace load says so: that visitor's
+  page has no tutor, and its layout is the one without;
+- what the chat says is the activity's settings', over the course's, over
+  the defaults.
 
 A stand-in catalog of models keeps the names the test's own.
 """
@@ -22,7 +25,7 @@ import routes.admin.course as admin_course
 import routes.admin.activity as admin_activity
 import routes.tutor_settings as tutor_settings
 from conftest import TestClient, TestSession
-from database.models.course import Course, TutorConfig
+from database.models.course import CHAT_DESCRIPTION, CHAT_PLACEHOLDER, CHAT_TITLE, Course, TutorConfig
 from database.models.course_activity import CourseActivity, WorkspaceConfig
 from database.models.file_system import StarterFile, StarterFileMetaData, StarterFilePlacement
 from database.models.workspace import Workspace
@@ -161,7 +164,14 @@ async def test_staff_set_a_courses_tutor_settings_and_students_may_not(
         "/admin/course/tutor-config", headers=instructors, json={"course_id": course_id, "config": config}
     )
     assert saved.status_code == status.HTTP_200_OK, saved.text
-    assert saved.json() == {**config, "thinking": ["low", "high"], "instructions": None}
+    assert saved.json() == {
+        **config,
+        "thinking": ["low", "high"],
+        "instructions": None,
+        "chat_title": None,
+        "chat_description": None,
+        "chat_placeholder": None,
+    }
     read = await test_client.get("/admin/course/tutor-config", headers=instructors, params={"course_id": course_id})
     assert read.json() == saved.json()
 
@@ -239,3 +249,113 @@ async def test_somebody_outside_the_course_is_not_answered_and_its_people_are(
     assert not await tutor_settings.answers(test_session, visitor.id, settings)
     for one in (student, staff, admin):
         assert await tutor_settings.answers(test_session, one.id, settings)
+
+
+async def test_a_load_says_whether_the_tutor_is_there_for_whoever_opened_it(
+    test_session: TestSession, test_client: TestClient, catalog: _Catalog
+):
+    """The course's own people, staff and platform admins have the tutor; a
+    guest link's visitor from outside the course, with an account or none,
+    does not, and is shown the layout without it: the tutor alone is
+    everything, and one file beside it is that file alone."""
+    from routes.__tests__.guest_links import a_guest, made, redeem
+
+    course, event, student, students, staff, instructors = await _sitting(test_session)
+    work = await work_of(test_session, student, event)
+    _, admins = await someone(test_session, platform_admin=True)
+    _, visitors = await someone(test_session)  # enrolled nowhere
+    activity = encode_uuid(event.id)
+
+    async def laid_out(layout: str, layout_file: str | None = None) -> None:
+        row = await test_session.get(CourseActivity, event.id)
+        assert row is not None
+        row.workspace_config = WorkspaceConfig(guest_links=True, layout=layout, layout_file=layout_file)  # type: ignore[arg-type]
+        await test_session.commit()
+
+    await laid_out("chat")
+    secret = await made(test_client, students, work)  # shares the work, too
+    assert (await redeem(test_client, secret, visitors)).status_code == status.HTTP_200_OK
+    test_client.cookies.clear()
+    try:
+        _, _, guests = await a_guest(test_client, secret)
+    finally:
+        test_client.cookies.clear()
+
+    async def opened(headers: dict[str, str]) -> tuple[bool, str, str | None]:
+        own = headers is students
+        response = await test_client.get(
+            "/workspace/default" if own else "/workspace/default/owner",
+            headers=headers,
+            params={"slug_or_activity_id": activity, **({} if own else {"owner": encode_uuid(student.id)})},
+        )
+        assert response.status_code == status.HTTP_200_OK, response.text
+        body = response.json()
+        return body["tutor"], body["layout"], body["layout_file"]
+
+    members = (students, instructors, admins)
+    outsiders = (visitors, guests)
+    for one in members:
+        assert await opened(one) == (True, "chat", None)
+    for one in outsiders:
+        assert await opened(one) == (False, "full", None)
+
+    await laid_out("file_and_chat", "/activity/main.py")
+    for one in members:
+        assert await opened(one) == (True, "file_and_chat", "main.py")
+    for one in outsiders:
+        assert await opened(one) == (False, "file", "main.py")
+
+    await laid_out("full")
+    for one in members:
+        assert await opened(one) == (True, "full", None)
+    for one in outsiders:
+        assert await opened(one) == (False, "full", None)
+
+
+async def test_what_the_chat_says_is_the_activitys_over_the_courses_over_the_default(
+    test_session: TestSession, test_client: TestClient, catalog: _Catalog
+):
+    """Set in `/course/settings.json` and `/activity/settings.json`, field by
+    field: one the activity leaves unset is the course's, and one neither
+    sets is the default. Set empty, it is empty."""
+    from routes import settings_files
+    from routes.__tests__.settings_files import _changed
+
+    course, event, _, students, staff, _ = await _sitting(test_session)
+    activity = encode_uuid(event.id)
+
+    async def said() -> tuple[str, str, str]:
+        response = await test_client.get(
+            "/workspace/default", headers=students, params={"slug_or_activity_id": activity}
+        )
+        assert response.status_code == status.HTTP_200_OK, response.text
+        body = response.json()
+        return body["chat_title"], body["chat_description"], body["chat_placeholder"]
+
+    assert await said() == (CHAT_TITLE, CHAT_DESCRIPTION, CHAT_PLACEHOLDER)
+
+    course_files = await settings_files.ensure("course", course.id, staff.id)
+    await _changed(course_files, staff.id, tutor={"chat_title": "Ask Ada", "chat_placeholder": "Type here"})
+    assert await said() == ("Ask Ada", CHAT_DESCRIPTION, "Type here")
+
+    activity_files = await settings_files.ensure("activity", event.id, staff.id)
+    await _changed(
+        activity_files, staff.id, tutor={"answers": True, "chat_title": "Ask about lab 2", "chat_description": ""}
+    )
+    assert await said() == ("Ask about lab 2", "", "Type here")
+
+    # The course's own files have only the course's.
+    settings = await tutor_settings.tutor_settings(test_session, Workspace(kind="course", name="", course_id=course.id))
+    assert (settings.chat_title, settings.chat_description) == ("Ask Ada", CHAT_DESCRIPTION)
+
+    # The form says what each is, to staff, with its default.
+    for schema in (settings_files.course_schema(), settings_files.activity_schema()):
+        fields = {
+            name: one["properties"][name]
+            for one in schema["$defs"].values()
+            for name in tutor_settings.TEXTS
+            if name in one.get("properties", {})
+        }
+        assert fields["chat_title"]["title"] == "Empty chat's title"
+        assert CHAT_TITLE in fields["chat_title"]["description"]
+        assert CHAT_PLACEHOLDER in fields["chat_placeholder"]["description"]

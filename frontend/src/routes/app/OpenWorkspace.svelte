@@ -46,6 +46,7 @@
   import { setDesmosAvailable, setDesmosScript } from "$lib/editors/whiteboard/desmos";
   import type { WorkspaceAddOn } from "$lib/addons";
   import type { Changes } from "$lib/tutor/consent.svelte";
+  import type { ChatText } from "$lib/tutor/Assistant.svelte";
   import { load, openedAtStart, said, shown, type Opened, type Target } from "./opening";
 
   let {
@@ -119,6 +120,9 @@
 
   let entering = $state<Enter>();
   let readonly = $state(false);
+  /** Whether this person has the tutor here. See `shown` in `opening.ts`. */
+  let tutor = $state(true);
+  let chat = $state<ChatText | undefined>(undefined);
   let tutorModel = $state<string | undefined>(undefined);
   let tutorThinking = $state<string[] | undefined>(undefined);
   let tutorChanges = $state<Changes | undefined>(undefined);
@@ -135,6 +139,8 @@
       onopened?.(opened);
       const shows = shown(opened);
       readonly = shows.readonly;
+      tutor = shows.tutor;
+      chat = shows.chat;
       tutorModel = shows.tutorModel;
       tutorThinking = shows.tutorThinking;
       tutorChanges = shows.tutorChanges;
@@ -274,6 +280,8 @@
     {entering}
     {storage}
     {room}
+    {tutor}
+    {chat}
     {tutorModel}
     {tutorThinking}
     {tutorChanges}

@@ -21,7 +21,7 @@ from database.sqlmodel_utils.locks import one_at_a_time
 from routes.dependencies import DBSessionDependency, UserIDDependency
 from routes import filesystems, roles
 from routes.workspace import starter_files
-from routes.tutor_settings import require_model, thinking_for, tutor_settings
+from routes.tutor_settings import answers, layout_for, require_model, thinking_for, tutor_settings
 from utils.base58 import encode_uuid, decode_uuid
 from wsfs import place as placing
 from wsfs.backend import get_backend
@@ -44,19 +44,30 @@ async def tutor_shown(
     db_session: AsyncSession, viewer: UUID, workspace: Workspace, model: str | None
 ) -> dict[str, Any]:
     """The tutor's settings a workspace load tells the page
-    (`routes/tutor_settings.py`): which model answers -- the configured one,
-    or `model` when the viewer may choose it -- its levels, and what the
-    tutor may change and whether it keeps notes, and the layout the page
-    draws. Refuses (422, 403) a model
-    the viewer may not have, as a question naming it would be."""
+    (`routes/tutor_settings.py`): whether the tutor is there for `viewer` at
+    all, which model answers -- the configured one, or `model` when the
+    viewer may choose it -- its levels, what the tutor may change and
+    whether it keeps notes, what the chat says, and the layout the page
+    draws, for this viewer. Refuses (422, 403) a model the viewer may not
+    have, as a question naming it would be.
+
+    THE ONE PLACE THE PAGE LEARNS WHETHER IT HAS A TUTOR. Every route that
+    opens a workspace answers with this, so somebody a guest link let in
+    from outside the course is told before they ask, and their page draws
+    neither the chat nor the tutor's place in the layout (`layout_for`)."""
     settings = await tutor_settings(db_session, workspace)
     chosen = await require_model(db_session, viewer, settings, model)
+    answered = await answers(db_session, viewer, settings)
     return {
+        "tutor": answered,
         "model": chosen,
         "thinking": list(thinking_for(settings, chosen)),
         "tutor_changes": settings.changes,
         "tutor_notes": settings.notes,
-        "layout": settings.layout,
+        "chat_title": settings.chat_title,
+        "chat_description": settings.chat_description,
+        "chat_placeholder": settings.chat_placeholder,
+        "layout": layout_for(settings, answered),
         "layout_file": settings.layout_file,
     }
 
@@ -521,14 +532,39 @@ class DefaultWorkspaceForActivity:
         """Whether the tutor keeps notes here (`TutorConfig.notes`), and so
         whether the Files menu offers them. Null from an older server: on."""
 
-        layout: Literal["full", "file_and_chat", "chat"] = "full"
+        tutor: bool
+        """Whether the tutor is there for the person who opened this: one of
+        the course's own people, or a platform admin
+        (`tutor_settings.answers`). False for somebody a guest link let in
+        from outside the course: the page draws no chat, no switch and no
+        model or thinking control, and `layout` is already the one without
+        the tutor. The server refuses their questions all the same.
+
+        Not whether the activity's tutor is switched on: one switched off
+        (`tutor.answers` false in its settings) is still drawn, and says it
+        is unavailable when asked."""
+
+        chat_title: str
+        """What the empty chat says, before the first question: the activity's
+        `tutor.chat_title`, else the course's, else "Ask the tutor"."""
+
+        chat_description: str
+        """The line under `chat_title`, resolved the same way."""
+
+        chat_placeholder: str
+        """What the empty question box says, resolved the same way."""
+
+        layout: Literal["full", "file", "file_and_chat", "chat"] = "full"
         """What the page shows (`WorkspaceConfig.layout`): the files and
         editors with the tutor beside them; one file with the tutor beside
-        it (`layout_file`); or the tutor alone."""
+        it (`layout_file`); or the tutor alone. Without the tutor (`tutor`
+        false), `full` has none beside the files, `chat` is `full`, and
+        `file_and_chat` is `file`, the one file alone
+        (`tutor_settings.layout_for`)."""
 
         layout_file: str | None = None
-        """For `file_and_chat`, the one file shown, as a path in the
-        workspace: `main.py`. A starter file, so it is there unless the
+        """For `file_and_chat` and `file`, the one file shown, as a path in
+        the workspace: `main.py`. A starter file, so it is there unless the
         student deleted it before the layout was set."""
 
 
@@ -709,21 +745,11 @@ class DefaultWorkspaceForActivityOfUser:
             readonly: bool,
             response: DefaultWorkspaceForActivity.Response,
         ):
+            """`response`, every field of it, with the two only this
+            answer has. Every field: the tutor's (`tutor_shown`) decide what
+            the page draws, for whoever opened it."""
             return DefaultWorkspaceForActivityOfUser.Response(
-                ## begin -- specific to subscribed workspace
-                email=email,
-                readonly=readonly,
-                ## end
-                activity_name=response.activity_name,
-                model=response.model,
-                thinking=response.thinking,
-                course_name=response.course_name,
-                new=response.new,
-                raw_workspace_id=response.raw_workspace_id,
-                starter_files=response.starter_files,
-                workspace_id=response.workspace_id,
-                workspace=response.workspace,
-                encoded_user_id=response.encoded_user_id,
+                **{**dict(response), "email": email, "readonly": readonly}
             )
 
 
@@ -754,8 +780,11 @@ async def get_activity_default_for_owner(
     nobody.
 
     SOMEBODY LET IN BY A GUEST LINK is not told the owner's email: it comes
-    back empty. Their tutor is still told the activity's instructions, by the
-    server (`llms/tutor/briefing.py`).
+    back empty. The tutor's fields are the caller's, not the owner's
+    (`tutor_shown`): from outside the course, no tutor (`tutor` false) and
+    the layout without it. One of the course's own people who came by the
+    link has the tutor, told the activity's instructions by the server
+    (`llms/tutor/briefing.py`).
     """
     owner_id = decode_uuid(owner)
     if owner_id == user_id:

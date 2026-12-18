@@ -26,12 +26,15 @@
   import type { WorkspaceAddOn } from "../../addons";
   import type { Enter } from "../room.svelte";
   import type { Changes } from "../../tutor/consent.svelte";
+  import type { ChatText } from "../../tutor/Assistant.svelte";
 
   let {
     workspace,
     entering,
     storage,
     room,
+    tutor = true,
+    chat,
     tutorModel,
     tutorThinking,
     tutorChanges,
@@ -47,6 +50,10 @@
     storage?: Faltering;
     /** What the last pass at making room found. */
     room?: Reclamation;
+    /** Whether this person has the tutor here. See `Workspace.svelte`. */
+    tutor?: boolean;
+    /** What the chat says before anything is asked. See `Assistant.svelte`. */
+    chat?: ChatText;
     /**
      * Which model answers here, or nothing for the server's default.
      *
@@ -136,6 +143,8 @@
       {workspace}
       {entering}
       {model}
+      {tutor}
+      {chat}
       {tutorModel}
       {tutorThinking}
       {tutorChanges}

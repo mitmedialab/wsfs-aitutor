@@ -118,7 +118,10 @@ files and editors with the tutor beside them; `file_and_chat`, one starter
 file (`layout_file`) with the tutor beside it, and the tutor may change only
 that file; or `chat`, the tutor alone, across the whole page. Only a
 student's own work is shaped this way: the activity's, the course's and the
-tutor's files always open whole.
+tutor's files always open whole. Whoever else opens that work, a classmate
+or staff, sees it in the same layout. Somebody with no tutor (a guest,
+below) sees the layout without it, as the server answers: `chat` is `full`,
+and `file_and_chat` is the one file alone.
 
 ## Workspaces
 
@@ -315,17 +318,22 @@ could read them: students can open both, and a guest cannot.
 
 **Who the tutor answers** (`answers`, `routes/tutor_settings.py`). The
 course's own people: enrolled in it in any role, or a platform admin.
-Somebody a guest link let in from outside the course is told so, with no
-model asked.
+Somebody a guest link let in from outside the course has no tutor: the
+workspace's load says so (`tutor: false`), and their page has no chat. A
+question they send anyway is refused, with no model asked.
 
 **Tutor settings** (`TutorConfig`, `routes/tutor_settings.py`). The switches
-for how the tutor behaves, set for a course and for an activity, the
-activity's over the course's over the default:
+for how the tutor behaves, and the words its chat shows, set for a course
+and for an activity, the activity's over the course's over the default,
+one setting at a time:
 - **changes**: `never`, `offer` (always a card), or `offer_or_apply` (the
   default: a card, or made at once if the student allows);
 - **notes**: whether it keeps `/tutor` and `/memory`;
 - **runs code**: whether it may run Python of its own;
-- **model** and **thinking levels**. Only staff may name another model.
+- **model** and **thinking levels**. Only staff may name another model;
+- **the chat's words**: the empty chat's title and the line under it, and
+  the question box's hint (`chat_title`, `chat_description`,
+  `chat_placeholder`).
 
 **Conversation.** One person's questions and the tutor's answers in one
 workspace, kept on the server. Each question carries:
@@ -438,8 +446,9 @@ no session.
   every write still has a real user behind it.
 - It is enrolled nowhere and cannot be enrolled.
 - It reaches only the one workspace: no course, no other workspace, no admin
-  route, and no tutor's folders. The tutor does not answer it, nor anybody
-  else from outside the course who came by a link.
+  route, and no tutor's folders. It has no tutor, nor has anybody else from
+  outside the course who came by a link: no chat on their page, and the
+  layout without the tutor.
 - The app shows it as "Guest", never by the made-up email.
 - Its account and what it wrote are kept, as the session's data.
 

@@ -21,7 +21,11 @@ export type routes__workspace__files__OpenFiles__Response = {
     thinking?: (Array<string> | null);
     tutor_changes?: ('never' | 'offer' | 'offer_or_apply' | null);
     tutor_notes?: (boolean | null);
-    layout?: 'full' | 'file_and_chat' | 'chat';
+    tutor: boolean;
+    chat_title: string;
+    chat_description: string;
+    chat_placeholder: string;
+    layout?: 'full' | 'file' | 'file_and_chat' | 'chat';
     layout_file?: (string | null);
     email?: (string | null);
     readonly?: boolean;

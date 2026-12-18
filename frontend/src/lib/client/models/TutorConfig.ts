@@ -3,14 +3,14 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * How the tutor behaves, set for a course and for each activity. An
- * activity's setting holds over its course's, and a course's over the
- * default; a setting left unset (None, or no levels) is not set there.
- * Resolved for a workspace by `routes/tutor_settings.py`.
+ * How the tutor behaves, and what its chat says, set for a course and
+ * for each activity. An activity's setting holds over its course's, and a
+ * course's over the default; a setting left unset (None, or no levels) is
+ * not set there. Resolved for a workspace by `routes/tutor_settings.py`.
  *
  * How the tutor TEACHES is not here: that is prose, in the course's and the
  * activity's `TUTOR.md` files (`llms/tutor/briefing.py`). These are the
- * switches.
+ * switches, and the few words the chat shows a student before they ask.
  *
  * Each field's JSON schema is written out (`WithJsonSchema`) so the admin
  * form draws a choice for it, "not set" included, rather than a nullable
@@ -43,5 +43,17 @@ export type TutorConfig = {
      * The files that say how the tutor teaches, read in this order: paths in the course's files (/course/...) or the activity's (/activity/...). A file that isn't there yet is skipped. Not set: the course's list, or else /course/TUTOR.md then /activity/TUTOR.md.
      */
     instructions?: (Array<string> | null);
+    /**
+     * What the chat says before the first question is asked. "Ask the tutor" by default.
+     */
+    chat_title?: (string | null);
+    /**
+     * The line under that title. "It can read your files in this activity." by default.
+     */
+    chat_description?: (string | null);
+    /**
+     * What the box a question is typed in says while it is empty. "Ask a question…" by default.
+     */
+    chat_placeholder?: (string | null);
 };
 

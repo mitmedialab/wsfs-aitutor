@@ -6,7 +6,27 @@
   It is handed the files rather than asking for them, so what a question
   carries is decided by whoever knows what is on screen -- and so this can
   be looked at, in a test, with any set of files at all.
+
+  WHAT IT SAYS BEFORE THE FIRST QUESTION is handed in too (`chat`): the
+  course's and the activity's settings say it (`chat_title` and the rest,
+  `backend/routes/tutor_settings.py`), and the workspace's load carries it.
 -->
+<script lang="ts" module>
+  /** What the chat says before anything is asked: its title, the line under it, and the empty box's hint. */
+  export type ChatText = { title: string; description: string; placeholder: string };
+
+  /**
+   * The server's own defaults (`CHAT_TITLE` and the rest in
+   * `backend/database/models/course.py`), for a host that asked no server.
+   * The workspace page always has the server's words, defaults or not.
+   */
+  export const CHAT_TEXT: ChatText = {
+    title: "Ask the tutor",
+    description: "It can read your files in this activity.",
+    placeholder: "Ask a question…",
+  };
+</script>
+
 <script lang="ts">
   import MessagesSquare from "@lucide/svelte/icons/messages-square";
   import {
@@ -51,6 +71,7 @@
     oninput,
     onAsk,
     textSize = new TextSize("assistant"),
+    chat = CHAT_TEXT,
   }: {
     /** The transcript shown, and where a question asked here goes. */
     conversation: Conversation;
@@ -81,6 +102,8 @@
      * other host, can put on a page by itself.
      */
     textSize?: TextSize;
+    /** What the chat says before anything is asked. `CHAT_TEXT` when nobody says. */
+    chat?: ChatText;
   } = $props();
 
   /** Streamdown's shadcn base leaves lists unmarked. These are the markers. */
@@ -199,8 +222,9 @@
         </Message>
       {:else}
         <ConversationEmptyState
-          title="Ask about what you are looking at"
-          description="Whatever is open in the dock goes along with your question."
+          data-region="chat-empty"
+          title={chat.title}
+          description={chat.description}
         >
           {#snippet icon()}
             <MessagesSquare class="size-6" />
@@ -231,10 +255,7 @@
         <AttachedFiles {attached} />
       </PromptInputHeader>
       <PromptInputBody>
-        <PromptInputTextarea
-          placeholder="Ask about the files in view…"
-          {oninput}
-        />
+        <PromptInputTextarea placeholder={chat.placeholder} {oninput} />
       </PromptInputBody>
       <!--
         `flex-1 min-w-0` on the tools, because the toolbar lays its two

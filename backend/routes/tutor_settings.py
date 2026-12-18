@@ -14,6 +14,7 @@ which editor's tools come with a question, never how the tutor behaves.
 | `notes` | on | the course, then the activity |
 | `runs_code` | on | the course, then the activity |
 | `model`, `thinking` | the server's model, every level it has | the course, then the activity |
+| `chat_title`, `chat_description`, `chat_placeholder` | `CHAT_TITLE` and the rest (`database/models/course.py`) | the course, then the activity |
 
 A setting left unset in the activity is the course's, and one left unset in
 the course is the default. Read from the database for every question and
@@ -25,8 +26,11 @@ the course's settings. One that belongs to no course has the defaults.
 THE TUTOR ANSWERS THE COURSE'S OWN PEOPLE (`answers`): anybody enrolled in
 it, in any role, and platform admins. Somebody who came in by a guest link --
 with no account, or with one but enrolled nowhere here -- may work in the
-workspace, but gets `NOT_A_MEMBER` instead of an answer, so a link passed
-around is not a way to spend the course's model budget.
+workspace, but has no tutor there: the workspace's load says so
+(`routes/workspace/endpoints.tutor_shown`), the page draws no chat, and the
+layout is the same without the tutor (`layout_for`). A question they send
+anyway gets `NOT_A_MEMBER` instead of an answer, so a link passed around is
+not a way to spend the course's model budget.
 """
 
 from __future__ import annotations
@@ -40,7 +44,15 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 import mode
-from database.models.course import Changes, Course, ThinkingLevel, TutorConfig
+from database.models.course import (
+    CHAT_DESCRIPTION,
+    CHAT_PLACEHOLDER,
+    CHAT_TITLE,
+    Changes,
+    Course,
+    ThinkingLevel,
+    TutorConfig,
+)
 from database.models.course_activity import CourseActivity
 from database.models.workspace import Workspace
 from llms.tutor.deployed import TUTOR
@@ -59,9 +71,19 @@ NOT_A_MEMBER = "The tutor answers the people in this course, so it can't answer 
 """What a question is answered with when the asker is not in the course: a
 guest, come by a guest link. See `answers`."""
 
-DEFAULTS = TutorConfig(changes="offer_or_apply", notes=True, runs_code=True)
+DEFAULTS = TutorConfig(
+    changes="offer_or_apply",
+    notes=True,
+    runs_code=True,
+    chat_title=CHAT_TITLE,
+    chat_description=CHAT_DESCRIPTION,
+    chat_placeholder=CHAT_PLACEHOLDER,
+)
 """Every setting as it is when nobody has set it. `model` and `thinking` are
 left unset: the server's model, with every level it has."""
+
+TEXTS = ("chat_title", "chat_description", "chat_placeholder")
+"""The settings that are words the chat shows, not switches."""
 
 DEFAULT_INSTRUCTIONS = ("/course/TUTOR.md", "/activity/TUTOR.md")
 """The files the tutor is taught by when neither the activity nor the course
@@ -100,11 +122,21 @@ class TutorSettings:
     course's, else `DEFAULT_INSTRUCTIONS` (`llms/tutor/briefing.instructions`)."""
 
     layout: str = "full"
-    """What the student sees (`WorkspaceConfig.layout`)."""
+    """What the student sees (`WorkspaceConfig.layout`). Somebody the tutor
+    does not answer sees it without the tutor (`layout_for`)."""
 
     layout_file: str | None = None
     """The one file `file_and_chat` shows, as a path in the student's work
     (`main.py`, not `/activity/main.py`): the only file the tutor may change."""
+
+    chat_title: str = CHAT_TITLE
+    """What the empty chat says, before the first question."""
+
+    chat_description: str = CHAT_DESCRIPTION
+    """The line under `chat_title`."""
+
+    chat_placeholder: str = CHAT_PLACEHOLDER
+    """What the empty question box says."""
 
 
 def merged(*configs: TutorConfig | None) -> TutorConfig:
@@ -114,7 +146,7 @@ def merged(*configs: TutorConfig | None) -> TutorConfig:
     for config in configs:
         if config is None:
             continue
-        for name in ("changes", "notes", "runs_code", "model"):
+        for name in ("changes", "notes", "runs_code", "model", *TEXTS):
             value = getattr(config, name)
             if value is not None:
                 setattr(result, name, value)
@@ -170,6 +202,8 @@ async def tutor_settings(
     """A model the server no longer offers is the server's own, rather than
     every question refused over a setting nobody is looking at."""
     assert resolved.changes is not None and resolved.notes is not None and resolved.runs_code is not None
+    assert resolved.chat_title is not None and resolved.chat_description is not None
+    assert resolved.chat_placeholder is not None
     shaped = event_config if workspace.kind == "work" else None
     """The layout shapes a student's own work only: the activity's, the
     course's and the tutor's files always open whole, or an activity set to
@@ -188,6 +222,9 @@ async def tutor_settings(
         ),
         layout=shaped.layout if shaped is not None else "full",
         layout_file=_in_work(shaped.layout_file) if shaped is not None else None,
+        chat_title=resolved.chat_title,
+        chat_description=resolved.chat_description,
+        chat_placeholder=resolved.chat_placeholder,
     )
 
 
@@ -300,3 +337,20 @@ async def answers(session: AsyncSession, user_id: UUID, settings: TutorSettings)
     if await roles.role_in_course(session, user_id, settings.course_id) is not None:
         return True
     return await roles.is_platform_admin(session, user_id)
+
+
+WITHOUT_THE_TUTOR = {"chat": "full", "file_and_chat": "file"}
+"""Each layout that has the tutor in it, as it is without: the tutor alone
+is everything (`full`), and one file beside the tutor is that file alone
+(`file`). `full` has nothing to take the tutor's place, and stays."""
+
+
+def layout_for(settings: TutorSettings, answered: bool) -> str:
+    """What the page shows this person of the workspace: the layout, or, for
+    somebody the tutor does not answer (`answers`), the same without the
+    tutor (`WITHOUT_THE_TUTOR`), since their page has none. `file` is only
+    ever this: no setting names it.
+
+    Only the page's: the tutor's own limits (`llms/tutor/briefing.py`) go by
+    `settings.layout`, as set."""
+    return settings.layout if answered else WITHOUT_THE_TUTOR.get(settings.layout, settings.layout)
