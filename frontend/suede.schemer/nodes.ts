@@ -146,6 +146,22 @@ const node = (raw: JSONSchema7, path: string, ctx: Context): RenderNode => {
   }
 };
 
+/** Whether a value can be the default of a schema of this type: a primitive must be of its kind. */
+const fits = (value: unknown, schema: JSONSchema7) => {
+  switch (infer(schema)) {
+    case "string":
+    case "boolean":
+      return typeof value === infer(schema);
+    case "number":
+    case "integer":
+      return typeof value === "number";
+    case "null":
+      return value === null;
+    default:
+      return true;
+  }
+};
+
 const variant = (schema: JSONSchema7, path: string, ctx: Context) => {
   const { oneOf, anyOf, title, description } = schema;
   const branches = (oneOf ?? anyOf)!;
@@ -154,8 +170,13 @@ const variant = (schema: JSONSchema7, path: string, ctx: Context) => {
     const resolved = resolve(branch as JSONSchema7, ctx);
     // Merge parent-level constraints into each variant so
     // shared properties (title, description, base fields) propagate
-    const { oneOf, anyOf, ...parentFields } = schema;
+    const { oneOf, anyOf, default: fallback, ...parentFields } = schema;
     const effective = mergeSchemas(parentFields, resolved);
+    // The union's default is a value of one variant, not of each: only a
+    // variant it fits takes it (pydantic's `x: str | None = None` is a string
+    // variant and a null one, with `default: null` beside them).
+    if (fallback !== undefined && fits(fallback, effective))
+      effective.default ??= fallback;
     return node(effective, path, ctx);
   });
 

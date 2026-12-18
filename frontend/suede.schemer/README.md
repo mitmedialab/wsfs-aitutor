@@ -14,8 +14,6 @@ tests run in this app's Vitest suite.
 
 ## Changes here
 
-Everything else is as upstream has it.
-
 - **The array buttons go through the model.** `SchemaModel` has two more
   methods, `insert(node, index, value)` and `removeAt(node, index)`, and the
   push, insert and splice actions (`components/defaults/common.ts`) call them,
@@ -23,3 +21,10 @@ Everything else is as upstream has it.
   that keeps its data somewhere else (the settings editor's writes into a
   shared JSON text) sees every change by overriding `set`, `remove`,
   `insert` and `removeAt`. A plain `Model` behaves as before.
+- **A union's default goes only to the variants it fits** (`variant` in
+  `nodes.ts`). It went to each, so pydantic's `x: str | None = None`
+  (`anyOf` a string and a null, `default: null`) gave the string variant a
+  null default, and `root` threw "Invalid default value" for the whole
+  schema.
+
+Everything else is as upstream has it.
