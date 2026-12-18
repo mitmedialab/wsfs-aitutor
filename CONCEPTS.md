@@ -85,7 +85,11 @@ reading, a problem set.
 - Each student gets their own **work** workspace in it.
 
 **Slug.** The short name in an activity's link (`?activity=week-1-python`),
-in place of its encoded id.
+in place of its encoded id. One link serves a whole class: each person who
+opens `/app/?activity=<slug>` gets their own work in the activity, made the
+first time they open it, so staff hand out a single URL for everyone. A slug
+is unique across the platform, not only in its course, so a link never names
+two activities.
 
 **Release** (`released_at`, `time_zone`). When students may open an activity.
 
