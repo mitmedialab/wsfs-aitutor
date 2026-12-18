@@ -58,7 +58,6 @@ async def source_event(session: TestSession, course: Course) -> CourseActivity:
     event = await CourseActivity(
         name=unique_name("Week 3"),
         course_id=course.id,
-        chat_endpoint="tutor",
         peer_to_peer=True,
         workspace_config=WorkspaceConfig(tutor_enabled=False),
     ).create(session)
@@ -78,7 +77,7 @@ async def source_event(session: TestSession, course: Course) -> CourseActivity:
         session
     )
     supporting = await CourseActivity(
-        name=unique_name("Week 2"), course_id=course.id, chat_endpoint=""
+        name=unique_name("Week 2"), course_id=course.id
     ).create(session)
     await ActivityAssociation(
         activity_id=event.id, supporting_activity_id=supporting.id
@@ -144,7 +143,6 @@ async def test_clone_copies_settings_and_starter_files(
     ).one()
     assert copy.name == name
     assert copy.course_id == test_course.id
-    assert copy.chat_endpoint == "tutor"
     assert copy.peer_to_peer is True
     assert copy.workspace_config is not None
     assert sorted(copy.workspace_config.starter_files) == ["/activity/main.py", "/activity/notes/readme.md"]

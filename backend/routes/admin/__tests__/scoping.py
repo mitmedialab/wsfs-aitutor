@@ -50,7 +50,6 @@ async def event_in(session: TestSession, course: Course):
     return await CourseActivity(
         name=f"Event {uuid4().hex[:8]}",
         course_id=course.id,
-        chat_endpoint="",
         released_at=now(),
     ).create(session)
 
@@ -83,7 +82,7 @@ def calls(course: Course, event: CourseActivity, other_event: CourseActivity, us
         "create event": (
             "post",
             "/admin/activity/create",
-            {"json": {"course_id": encode_uuid(course.id), "name": f"New {uuid4().hex[:8]}", "chat_endpoint": "", "release_local": "2027-01-05T09:00", "time_zone": "America/New_York"}},
+            {"json": {"course_id": encode_uuid(course.id), "name": f"New {uuid4().hex[:8]}", "release_local": "2027-01-05T09:00", "time_zone": "America/New_York"}},
         ),
         "associate": ("post", "/admin/activity/associate", {"json": {"support": encode_uuid(other_event.id), "target": e}}),
         "associations": ("get", "/admin/activity/associations", {"params": {"activity_id_str": e}}),

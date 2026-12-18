@@ -129,15 +129,6 @@ class CourseActivity(
     `released_at` holds; it says how to show and edit that instant: `09:00
     EST`, not `14:00 UTC`."""
 
-    chat_endpoint: str = Field(
-        nullable=False,
-        description="The endpoint for the chat associated with the activity.",
-    )
-    """
-    @deprecated thought that it would be used to specify different chat endpoints for different activities, 
-    but that seems now better suited for the workspace config (if that is even necessary)
-    """
-
     peer_to_peer: bool = Field(
         default=False,
         description="Whether the activity can be shared peer-to-peer or not.",

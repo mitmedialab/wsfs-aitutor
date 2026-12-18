@@ -18,9 +18,9 @@ async def test_family(test_session: TestSession):
     course = await Course(name=f"Test Course{dummy_uuid()}", description="").create(test_session)
     course_id = course.id
 
-    grandparent = await CourseActivity(name=f"grandparent{dummy_uuid()}", course_id=course_id, chat_endpoint="").create(test_session)
-    parent = await CourseActivity(name=f"parent{dummy_uuid()}", course_id=course_id, chat_endpoint="").create(test_session)
-    child = await CourseActivity(name=f"child{dummy_uuid()}", course_id=course_id, chat_endpoint="").create(test_session)
+    grandparent = await CourseActivity(name=f"grandparent{dummy_uuid()}", course_id=course_id).create(test_session)
+    parent = await CourseActivity(name=f"parent{dummy_uuid()}", course_id=course_id).create(test_session)
+    child = await CourseActivity(name=f"child{dummy_uuid()}", course_id=course_id).create(test_session)
 
     await refresh_all(test_session, grandparent, parent, child)
 

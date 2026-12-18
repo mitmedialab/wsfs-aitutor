@@ -123,8 +123,6 @@ class CreateActivity:
         """The course's encoded id."""
         name: str
         """Unique within the course."""
-        chat_endpoint: str = ""
-        """Unused: kept for the column of the same name."""
         release_local: str | None = None
         """When students may open it, as a clock in `time_zone` reads it:
         `2027-01-05T09:00`, no offset. Left out: now."""
@@ -220,7 +218,6 @@ async def create_activity(
         activity = CourseActivity(
             course_id=course_id,
             name=request.name,
-            chat_endpoint=request.chat_endpoint,
             released_at=released_at,
             time_zone=time_zone,
         )
@@ -327,7 +324,6 @@ async def clone_activity(
     copy = CourseActivity(
         course_id=course_id,
         name=name,
-        chat_endpoint=source.chat_endpoint,
         peer_to_peer=source.peer_to_peer,
         workspace_config=config,
         released_at=released_at,

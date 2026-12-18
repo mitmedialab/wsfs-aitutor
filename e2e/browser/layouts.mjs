@@ -85,7 +85,6 @@ try {
   const made = await api(admin, "POST", "/admin/activity/create", {
     course_id: course.id,
     name: `Layouts ${stamp}`,
-    chat_endpoint: "",
     release_local: new Date(Date.now() - 60_000).toISOString().slice(0, 16),
     time_zone: "UTC",
   });

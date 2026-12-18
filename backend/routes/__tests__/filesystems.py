@@ -82,7 +82,6 @@ async def a_course(session: TestSession):
         return await CourseActivity(
             name=f"Event {uuid4().hex[:8]}",
             course_id=course.id,
-            chat_endpoint="",
             released_at=now() + timedelta(days=days),
         ).create(session)
 

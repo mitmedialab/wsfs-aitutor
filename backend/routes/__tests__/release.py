@@ -40,7 +40,6 @@ async def create(test_client: TestClient, header, course: Course, **release):
         json={
             "course_id": encode_uuid(course.id),
             "name": f"Week {uuid4().hex[:8]}",
-            "chat_endpoint": "",
             "error_on_duplicate": True,
             **release,
         },
@@ -348,7 +347,6 @@ async def test_activities_made_at_once_each_get_their_own_slug_and_name(
             json={
                 "course_id": encode_uuid(course.id),
                 "name": name,
-                "chat_endpoint": "",
                 "error_on_duplicate": True,
             },
         )

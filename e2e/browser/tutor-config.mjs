@@ -186,7 +186,6 @@ try {
   const event = await api(admin, "POST", "/admin/activity/create", {
     course_id: courseId,
     name: `Averages ${RUN}`,
-    chat_endpoint: "",
     release_local: new Date(Date.now() - 86_400_000).toISOString().slice(0, 16),
     time_zone: "UTC",
   });

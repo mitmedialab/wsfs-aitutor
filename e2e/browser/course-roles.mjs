@@ -190,7 +190,6 @@ try {
   const inB = await api(admin, "POST", "/admin/activity/create", {
     course_id: idOf[B],
     name: `B work ${RUN}`,
-    chat_endpoint: "",
     release_local: new Date(Date.now() - 86_400_000).toISOString().slice(0, 16),
     time_zone: "UTC",
   });
@@ -227,7 +226,6 @@ try {
   const later = await api(instructor, "POST", "/admin/activity/create", {
     course_id: idOf[A],
     name: `Later ${RUN}`,
-    chat_endpoint: "",
     release_local: new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 16),
     time_zone: "UTC",
   });
@@ -236,7 +234,6 @@ try {
   const open = await api(instructor, "POST", "/admin/activity/create", {
     course_id: idOf[A],
     name: `Open ${RUN}`,
-    chat_endpoint: "",
     release_local: new Date(Date.now() - 86_400_000).toISOString().slice(0, 16),
     time_zone: "UTC",
   });
@@ -249,7 +246,6 @@ try {
   const refused = await api(instructor, "POST", "/admin/activity/create", {
     course_id: idOf[B],
     name: `Not mine ${RUN}`,
-    chat_endpoint: "",
     release_local: new Date().toISOString().slice(0, 16),
     time_zone: "UTC",
   });

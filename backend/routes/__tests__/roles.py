@@ -85,7 +85,6 @@ async def course_with_events(session: TestSession, *days_from_now: int, peer_to_
         await CourseActivity(
             name=f"Event {uuid4().hex[:8]}",
             course_id=course.id,
-            chat_endpoint="",
             peer_to_peer=peer_to_peer,
             released_at=now() + timedelta(days=days),
         ).create(session)
@@ -264,14 +263,12 @@ async def test_who_may_join_a_shared_workspace(
     pairs = await CourseActivity(
         name=f"Pairs {uuid4().hex[:8]}",
         course_id=course.id,
-        chat_endpoint="",
         peer_to_peer=True,
         released_at=now() - timedelta(days=1),
     ).create(test_session)
     later = await CourseActivity(
         name=f"Later {uuid4().hex[:8]}",
         course_id=course.id,
-        chat_endpoint="",
         peer_to_peer=True,
         released_at=now() + timedelta(days=7),
     ).create(test_session)

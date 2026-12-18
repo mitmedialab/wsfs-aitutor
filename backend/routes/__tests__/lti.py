@@ -315,7 +315,7 @@ async def test_where_a_launch_lands(
 
     other = await Course(name=f"Other {uuid.uuid4().hex[:6]}", description="").create(test_session)
     elsewhere_event = await CourseActivity(
-        name="Elsewhere", course_id=other.id, chat_endpoint=""
+        name="Elsewhere", course_id=other.id
     ).create(test_session)
     elsewhere = await _activity(test_session, elsewhere_event)
     crossed, _, _ = await _launch(test_client, lti, **{claim("custom"): {"activity": elsewhere}})

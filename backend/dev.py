@@ -145,7 +145,6 @@ async def populate_for_development():
             await CourseActivity(
                 name=event.name,
                 course_id=course.id,
-                chat_endpoint="",
                 peer_to_peer=True,
             ).get_or_create(
                 session,

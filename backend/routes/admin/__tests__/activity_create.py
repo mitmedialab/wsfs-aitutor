@@ -54,7 +54,6 @@ async def create(
     request = CreateActivity.Request(
         course_id=encode_uuid(course.id),
         name=name,
-        chat_endpoint="",
         release_local="2026-01-05T09:00",
         time_zone="UTC",
         error_on_duplicate=error_on_duplicate,
@@ -149,12 +148,12 @@ async def test_the_database_holds_a_course_to_one_activity_of_a_name(
     other = await Course(name=unique_name("Other course"), description="").create(test_session)
     name = unique_name("Loops")
     course_id, other_id = test_course.id, other.id
-    await CourseActivity(name=name, course_id=course_id, chat_endpoint="").create(test_session)
+    await CourseActivity(name=name, course_id=course_id).create(test_session)
 
     async def refused(course: uuid.UUID, named: str) -> str | None:
         """The rule a second row breaks; None for none."""
         try:
-            test_session.add(CourseActivity(name=named, course_id=course, chat_endpoint=""))
+            test_session.add(CourseActivity(name=named, course_id=course))
             await test_session.commit()
             return None
         except IntegrityError as error:

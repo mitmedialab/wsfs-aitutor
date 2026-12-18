@@ -80,7 +80,6 @@ async def a_session(session: TestSession, *, guest_links_allowed: bool = True) -
     event = await CourseActivity(
         name=f"Session {uuid4().hex[:8]}",
         course_id=course.id,
-        chat_endpoint="",
         workspace_config=WorkspaceConfig(guest_links=guest_links_allowed),
     ).create(session)
     slug = f"session-{uuid4().hex[:8]}"

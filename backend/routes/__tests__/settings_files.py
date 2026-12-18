@@ -50,7 +50,6 @@ async def _made(client: TestClient, header: dict[str, str], course: Course, name
         json={
             "course_id": encode_uuid(course.id),
             "name": name,
-            "chat_endpoint": "",
             "release_local": "2027-01-05T09:00",
             "time_zone": "America/New_York",
         },
