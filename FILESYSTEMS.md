@@ -229,6 +229,16 @@ A course's and an activity's settings are files the app acts on:
 (`backend/routes/settings_files.py`). Staff edit them like any other file,
 and the editor draws them as a form from their schema.
 
+- **Where staff find them.** In the workspace (`/app/?activity=…&files=course`
+  or `files=activity`), and in the admin page, whose "Course settings and
+  files" and "Activity settings and files" show those same files with
+  `settings.json` open first, and what the tutor is told beside them. The
+  admin page shows them in a frame of `/app/embed/`, which opens a course's or
+  an activity's files and nothing around them, as `/app` does
+  (`routes/app/OpenWorkspace.svelte`): a frame because the admin page's
+  stylesheet and the workspace's share class names (`.menu`, `.input`,
+  `.label`) that mean different things in each. An activity's layout is for
+  its students' work; its own files are always shown whole.
 - **What is in them.** For a course: its name and its tutor settings. For an
   activity: its name, its link name (slug), when it opens (a wall-clock time
   and an IANA time zone), peer-to-peer, guest links, its starter files, its

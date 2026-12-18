@@ -34,8 +34,10 @@ the course's to say, in its `TUTOR.md`, or the default: hint first.
 ## Writing a reading
 
 Staff hand a reading out as a **starter file** on the activity. In the admin
-page, open **Starter files**, add a file named `something.reading`, and paste
-in its JSON. `POST /admin/fs/starter_files` does the same from a script.
+page, open **Activity settings and files** and pick the activity: add a file
+named `something.reading` to its files (or drag one onto the file tree), paste
+in its JSON, and add `/activity/something.reading` to the settings' starter
+files. `POST /admin/fs/starter_files` does the same from a script.
 Each student is given it the next time they open their workspace.
 
 The easiest way to write one is in a workspace:
