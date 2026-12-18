@@ -40,7 +40,7 @@ export class Rooms {
    */
   speaksFor = (entry: string): boolean => this.byEntry.has(entry);
 
-  #watching: () => void;
+  #unwatch: () => void;
 
   constructor(
     readonly workspace: Workspace,
@@ -48,7 +48,7 @@ export class Rooms {
     readonly host: Host,
     readonly persist: Persist,
   ) {
-    this.#watching = workspace.watch((changes) => {
+    this.#unwatch = workspace.watch((changes) => {
       for (const change of changes) this.#tell(change);
     });
   }
@@ -66,7 +66,7 @@ export class Rooms {
     if (room === undefined) return;
     if (change.kind === "appearance") return void room.catchUp();
     if (change.kind === "removal") return void room.standDown(change.by, null);
-    if (change.kind === "write") room.heard(change.by);
+    if (change.kind === "write") room.hear(change.by);
   }
 
   /** The version the workspace believes this entry's content is at. */
@@ -105,15 +105,15 @@ export class Rooms {
    */
   async open(entry: string): Promise<Room> {
     const already = this.byEntry.get(entry);
-    /** Never one that is being put down -- see `Room.going`. */
+    /** Never one that is being put down -- see `Room.isClosing`. */
     const room =
-      already !== undefined && !already.going ? already : new Room(entry, this);
+      already !== undefined && !already.isClosing ? already : new Room(entry, this);
     this.byEntry.set(entry, room);
-    room.opening = "recalling";
+    room.openStage = "recalling";
     await room.recall();
-    room.opening = "settling";
+    room.openStage = "settling";
     room.base = await this.host.settle(entry);
-    room.opening = "attaching";
+    room.openStage = "attaching";
     await room.attach();
     /**
      * Catching up on whatever arrived while it was opening.
@@ -125,12 +125,12 @@ export class Rooms {
      * it: without this the room stays behind for ever, refuses to write the
      * file back, and every save quietly becomes a draft.
      */
-    room.opening = "catching up";
+    room.openStage = "catching up";
     await room.catchUp();
     room.ready = true;
-    room.opening = "storing what nobody stored";
+    room.openStage = "storing what nobody stored";
     await room.storeWhatNobodyStored();
-    room.opening = "open";
+    room.openStage = "open";
     return room;
   }
 
@@ -140,8 +140,8 @@ export class Rooms {
    *
    * Shutting a tab and opening the same file again inside the flush is
    * ordinary. The reopen builds a fresh room, because the closing one is
-   * marked `going`, and the close leaves that fresh room registered. See
-   * `Rooms.ReopenedWhileClosing`.
+   * marked `isClosing`, and the close leaves that fresh room registered. See
+   * `Rooms.ReopenWhileClosing`.
    */
   async close(entry: string): Promise<void> {
     const room = this.byEntry.get(entry);
@@ -174,7 +174,7 @@ export class Rooms {
    */
   async dispose(): Promise<void> {
     this.#gone = true;
-    this.#watching();
+    this.#unwatch();
     /**
      * ALL of them, whatever any one of them does.
      *
@@ -195,7 +195,7 @@ export class Rooms {
 // with every other type from a build. The service, host and disk they talk to
 // answer in memory: see `room.harness.ts`.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { disposedWithOneBrokenFlush, reopenedWhileClosing } from "./room.harness";
+import type { disposeWithOneBrokenFlush, reopenWhileClosing } from "./room.harness";
 
 declare namespace Rooms {
   /**
@@ -205,8 +205,8 @@ declare namespace Rooms {
    * bound to a room nothing tells about changes, and text free to be written
    * around it.
    */
-  export type ReopenedWhileClosing = Expect<
-    Invoke<typeof reopenedWhileClosing, []>,
+  export type ReopenWhileClosing = Expect<
+    Invoke<typeof reopenWhileClosing, []>,
     "=",
     { fresh: true; registered: true; speaksFor: true }
   >;
@@ -217,8 +217,8 @@ declare namespace Rooms {
    * it, and does not make the teardown fail.
    */
   export type OneBrokenFlush = Expect<
-    Invoke<typeof disposedWithOneBrokenFlush, []>,
+    Invoke<typeof disposeWithOneBrokenFlush, []>,
     "=",
-    { settled: "resolved"; flushed: ["E-2"]; held: 0; gone: true }
+    { outcome: "resolved"; flushedEntries: ["E-2"]; roomCount: 0; gone: true }
   >;
 }

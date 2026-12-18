@@ -32,7 +32,7 @@ export const bothSpellings = (path: string) => [
  * upload that lands beside an entry of the same name reads like every other
  * duplicate here rather than like a second convention.
  */
-export const numbered = (path: string, suffix: number) => {
+export const numberPath = (path: string, suffix: number) => {
   if (path.endsWith("/")) return `${path.slice(0, -1)}-${suffix}/`;
   const dot = path.lastIndexOf(".");
   return dot > path.lastIndexOf("/")
@@ -42,7 +42,7 @@ export const numbered = (path: string, suffix: number) => {
 
 /**
  * Where the paths of one upload land inside `into` (`""` is the root, a
- * folder ends in `/`), given which paths are `taken` already.
+ * folder ends in `/`), given which paths are `isTaken` already.
  *
  * Only a path's FIRST segment can collide with anything already there --
  * what is below that is inside something this upload is bringing with it --
@@ -55,17 +55,17 @@ export const numbered = (path: string, suffix: number) => {
  * yet, because nothing has been added yet, so the names this upload has
  * already spoken for are only written down here.
  */
-export const placing = (taken: (path: Path) => boolean, into: Path = "") => {
+export const createPlacer = (isTaken: (path: Path) => boolean, into: Path = "") => {
   const placements = new Map<Path, Path>();
   const reservations = new Set<Path>();
   const vacant = (path: Path): Path => {
-    const used = (candidate: Path) =>
+    const isUsed = (candidate: Path) =>
       bothSpellings(candidate).some(
-        (spelling) => taken(spelling) || reservations.has(spelling),
+        (spelling) => isTaken(spelling) || reservations.has(spelling),
       );
     let suffix = 0;
     let candidate = path;
-    while (used(candidate)) candidate = numbered(path, ++suffix);
+    while (isUsed(candidate)) candidate = numberPath(path, ++suffix);
     return candidate;
   };
   return (path: Path): Path => {
@@ -109,7 +109,7 @@ export const pathInWorkspace = (
  * loses what they were asked, silently and with no way back from inside the
  * panel. The path is load bearing, so it is not theirs to change.
  */
-export const spokenFor = (path: Path) =>
+export const isSpokenFor = (path: Path) =>
   path.endsWith("/") ? headerIn(path) : headerFor(path) !== undefined;
 
 /**
@@ -120,18 +120,18 @@ export const spokenFor = (path: Path) =>
  * is the rename input, its `moved` is a drag. Either takes the file, or the
  * folder holding it, somewhere its text is not.
  */
-export const renames = (from: Path, to: Path) => spokenFor(from) && from !== to;
+export const renames = (from: Path, to: Path) => isSpokenFor(from) && from !== to;
 
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `tree-paths.harness.ts`.
 import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { guarded, placedAmong } from "./tree-paths.harness";
+import type { checkGuard, placeAmong } from "./tree-paths.harness";
 
 declare namespace placing {
   /** At the root, as the Upload button has always placed what it is given. */
   export type AtTheRoot = Table<
-    typeof placedAmong,
+    typeof placeAmong,
     [
       [args: [paths: ["lib/"], into: "", uploads: ["main.py"]], expected: ["main.py"]],
       [args: [paths: ["main.py"], into: "", uploads: ["main.py"]], expected: ["main-1.py"]],
@@ -144,7 +144,7 @@ declare namespace placing {
    * a name the root uses is free one level down.
    */
   export type IntoAFolder = Table<
-    typeof placedAmong,
+    typeof placeAmong,
     [
       [args: [paths: ["main.py", "lib/"], into: "lib/", uploads: ["main.py"]], expected: ["lib/main.py"]],
       [args: [paths: ["lib/", "lib/util.py"], into: "lib/", uploads: ["util.py"]], expected: ["lib/util-1.py"]],
@@ -157,7 +157,7 @@ declare namespace placing {
    * two parts of the same upload.
    */
   export type EitherKind = Table<
-    typeof placedAmong,
+    typeof placeAmong,
     [
       [args: [paths: ["notes"], into: "", uploads: ["notes/a.md"]], expected: ["notes-1/a.md"]],
       [args: [paths: [], into: "", uploads: ["notes", "notes/a.md"]], expected: ["notes", "notes-1/a.md"]],
@@ -172,7 +172,7 @@ declare namespace renames {
    * goes where it is put.
    */
   export type ByPath = Table<
-    typeof guarded,
+    typeof checkGuard,
     [
       [args: [from: "main.py", to: "answer.py"], expected: true],
       [args: [from: "main.py", to: "done/main.py"], expected: true],

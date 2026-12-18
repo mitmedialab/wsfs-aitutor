@@ -9,7 +9,7 @@
  */
 import { ContextMenu, Tree, entries } from "../filetree";
 import { pointAsRect } from "./utils";
-import { nameIn, spokenFor, type Path } from "./tree-paths";
+import { nameIn, isSpokenFor, type Path } from "./tree-paths";
 
 type Context = ContextMenu.Props["context"];
 type Item = Tree.ContextMenu["item"];
@@ -39,7 +39,7 @@ const inMenu = (event: Event): boolean =>
 
 /**
  * The menu of one tree's panel. Read `context` to know whether it is open
- * and where; hand `asked` the surface's `contextmenu` events. Call it while
+ * and where; hand `openMenu` the surface's `contextmenu` events. Call it while
  * the component is being set up: it closes itself on a click elsewhere or
  * Escape.
  */
@@ -106,7 +106,7 @@ export const treeMenu = ({
     };
   };
 
-  const asked = (event: MouseEvent) => {
+  const openMenu = (event: MouseEvent) => {
     dismiss();
     event.preventDefault();
     const row = rowUnder(event);
@@ -180,12 +180,12 @@ export const treeMenu = ({
       open.close({ restoreFocus: false });
       act();
     };
-    const keeping: ContextMenu.Action = {
+    const downloadAction: ContextMenu.Action = {
       label: "Download",
       divided: !readonly,
       run: handOver(() => keepACopy("")),
     };
-    const keepActions = downloadable ? [keeping] : [];
+    const keepActions = downloadable ? [downloadAction] : [];
     if (readonly) return [{ label: READ_ONLY, note: true }, ...keepActions];
     return [
       {
@@ -210,7 +210,7 @@ export const treeMenu = ({
    * upstream turns this back into today's behavior rather than into an
    * error, which is the right way for it to fail: visible, and not a crash.
    */
-  const containing = new Set(["New file", "New folder"]);
+  const creationLabels = new Set(["New file", "New folder"]);
 
   /**
    * The tree's four, plus a copy of this entry to keep.
@@ -228,27 +228,27 @@ export const treeMenu = ({
    * that keep them.
    */
   const entryActions = (item: Item, open: Context): ContextMenu.Action[] => {
-    const keeping: ContextMenu.Action = {
+    const downloadAction: ContextMenu.Action = {
       label: "Download",
       run: () => {
         open.close({ restoreFocus: false });
         keepACopy(item.path);
       },
     };
-    const keepActions = downloadable ? [keeping] : [];
+    const keepActions = downloadable ? [downloadAction] : [];
     // The one thing a read-only panel can do to an entry, and the reason the
     // other four are not here.
     if (readonly) return [{ label: READ_ONLY, note: true }, ...keepActions];
 
     const actions = ContextMenu.actions({ model: tree, item, context: open });
-    const withheld = new Set<string>();
+    const withheldLabels = new Set<string>();
     if (item.kind !== "directory")
-      for (const one of containing) withheld.add(one);
-    if (spokenFor(item.path)) {
-      withheld.add("Rename");
-      withheld.add("Delete");
+      for (const one of creationLabels) withheldLabels.add(one);
+    if (isSpokenFor(item.path)) {
+      withheldLabels.add("Rename");
+      withheldLabels.add("Delete");
     }
-    const standard = actions.filter((action) => !withheld.has(action.label));
+    const standard = actions.filter((action) => !withheldLabels.has(action.label));
     const destructive = standard.findIndex(
       (action) => !ContextMenu.isNote(action) && action.danger === true,
     );
@@ -259,13 +259,13 @@ export const treeMenu = ({
   $effect(() => {
     if (!at) return;
     const elsewhere = (event: Event) => void (inMenu(event) || dismiss());
-    const escaped = (event: KeyboardEvent) =>
+    const dismissOnEscape = (event: KeyboardEvent) =>
       event.key === "Escape" && dismiss();
     window.addEventListener("pointerdown", elsewhere, true);
-    window.addEventListener("keydown", escaped, true);
+    window.addEventListener("keydown", dismissOnEscape, true);
     return () => {
       window.removeEventListener("pointerdown", elsewhere, true);
-      window.removeEventListener("keydown", escaped, true);
+      window.removeEventListener("keydown", dismissOnEscape, true);
     };
   });
 
@@ -285,7 +285,7 @@ export const treeMenu = ({
     set surface(element: HTMLElement | undefined) {
       surface = element;
     },
-    asked,
+    openMenu,
     actionsOn,
   };
 };

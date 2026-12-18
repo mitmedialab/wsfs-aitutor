@@ -23,9 +23,9 @@ export type { Id };
  * impossible for one direction to announce and the other to forget.
  */
 type Announce = {
-  added: (entry: Entry) => void;
-  removed: (entry: Entry) => void;
-  renamed: (entry: Entry, from: Path) => void;
+  onAddition: (entry: Entry) => void;
+  onRemoval: (entry: Entry) => void;
+  onRename: (entry: Entry, from: Path) => void;
 };
 
 /**
@@ -58,10 +58,10 @@ class EntryMapping {
    * Add or update an entry's place in the mapping.
    *
    * If `entry` already had a place in the mapping,
-   * a `renamed` will be announced.
+   * a `rename` will be announced.
    *
    * If `entry` was never in the mapping,
-   * a `added` will be announced.
+   * an `addition` will be announced.
    */
   set(entry: Id, path: Path): void {
     const existing = this.#byId.get(entry);
@@ -69,14 +69,14 @@ class EntryMapping {
     if (existing !== undefined) this.#byPath.delete(existing);
     this.#byId.set(entry, path);
     this.#byPath.set(path, entry);
-    if (existing === undefined) this.#on.added({ id: entry, path });
-    else this.#on.renamed({ id: entry, path }, existing);
+    if (existing === undefined) this.#on.onAddition({ id: entry, path });
+    else this.#on.onRename({ id: entry, path }, existing);
   }
 
   /**
    * Drops an entry and everything the tree keeps under it.
    *
-   * Each of them is announced `removed`, deepest first.
+   * Each of them is announced `removal`, deepest first.
    *
    * The deletion of a folder only triggers a workspace change
    * (via `workspace.watch`) to that specific entry,
@@ -109,7 +109,7 @@ class EntryMapping {
   #remove(id: Id, path: string) {
     this.#byId.delete(id);
     this.#byPath.delete(path);
-    this.#on.removed({ id, path });
+    this.#on.onRemoval({ id, path });
   }
 }
 
@@ -145,9 +145,9 @@ type MinimalWorkspace = Pick<
  * had to work out which was which would get it wrong.
  */
 export class Model extends WithEvents<{
-  added: [entry: Entry];
-  removed: [entry: Entry];
-  renamed: [entry: Entry, from: Path];
+  addition: [entry: Entry];
+  removal: [entry: Entry];
+  rename: [entry: Entry, from: Path];
   open: [entry: Entry];
 }> {
   readonly workspace: MinimalWorkspace;
@@ -157,7 +157,7 @@ export class Model extends WithEvents<{
 
   /** What has happened here that the workspace has not been told yet. */
   #deferredAnnouncements: (() => void)[] | undefined;
-  #selecting = false;
+  #isSelecting = false;
 
   /**
    * Whether this workspace may be changed from the panel at all.
@@ -192,12 +192,12 @@ export class Model extends WithEvents<{
     this.downloadable = options?.downloadable ?? true;
     this.workspace = workspace;
     this.mapping = new EntryMapping({
-      added: (entry) =>
-        this.enqueueAnnouncement(() => this.fire("added", entry)),
-      removed: (entry) =>
-        this.enqueueAnnouncement(() => this.fire("removed", entry)),
-      renamed: (entry, from) =>
-        this.enqueueAnnouncement(() => this.fire("renamed", entry, from)),
+      onAddition: (entry) =>
+        this.enqueueAnnouncement(() => this.fire("addition", entry)),
+      onRemoval: (entry) =>
+        this.enqueueAnnouncement(() => this.fire("removal", entry)),
+      onRename: (entry, from) =>
+        this.enqueueAnnouncement(() => this.fire("rename", entry, from)),
     });
     this.tree = new Tree.Model({
       paths: [],
@@ -238,9 +238,9 @@ export class Model extends WithEvents<{
 
   /** Says everything `performAndDeferAnyAnnouncements` put off, now that it is true. */
   announceDeferred(): void {
-    const deferred = this.#deferredAnnouncements;
+    const announcements = this.#deferredAnnouncements;
     this.#deferredAnnouncements = undefined;
-    deferred?.forEach((announce) => announce());
+    announcements?.forEach((announce) => announce());
   }
 
   /**
@@ -278,16 +278,16 @@ export class Model extends WithEvents<{
   }
 
   /** Whether the selection is being set from outside rather than by hand. */
-  get selecting(): boolean {
-    return this.#selecting;
+  get isSelecting(): boolean {
+    return this.#isSelecting;
   }
 
   #quietly(act: () => void): void {
-    this.#selecting = true;
+    this.#isSelecting = true;
     try {
       act();
     } finally {
-      this.#selecting = false;
+      this.#isSelecting = false;
     }
   }
 

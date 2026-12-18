@@ -7,13 +7,13 @@
  * One per room, made by the room (`room.svelte.ts`). It keeps its own
  * bookkeeping -- the drafts waiting, the refusals in a row -- and reads and
  * sets only what the room shows anybody: its entry, text and document, the
- * host and workspace it is held by, `trouble`, `replaced` and `base`.
+ * host and workspace it is held by, `trouble`, `replacement` and `base`.
  */
 import * as Y from "yjs";
 
 import type { contract } from "../wsfs";
 import type { Room } from "./room.svelte";
-import type { Held, Sending } from "./room-types";
+import type { HeldWrite, OutgoingWrite } from "./room-types";
 
 /** How long after a refused store to look again, in ms -- times how many refusals in a row. */
 const AFTER_REFUSAL = 400;
@@ -21,7 +21,7 @@ const AFTER_REFUSAL = 400;
 const REFUSALS = 5;
 
 /** One room's storing. See `Room.send` and `Room.store`. */
-export class Storing {
+export class RoomStore {
   constructor(readonly room: Room) {}
 
   /**
@@ -32,12 +32,12 @@ export class Storing {
    * being this room's text -- that work never got out and never will, and
    * saying otherwise would hide the one thing worth reporting.
    */
-  #waiting: contract.Transaction[] = [];
+  #pendingDrafts: contract.Transaction[] = [];
 
   /** What `Room.send` does. */
-  send(): Sending {
+  send(): OutgoingWrite {
     const trouble = this.room.trouble;
-    if (trouble !== undefined) return this.#kept(trouble.message);
+    if (trouble !== undefined) return this.#keepAsDraft(trouble.message);
 
     /**
      * Marked as the room's own. The host moves the room's standing in the
@@ -59,14 +59,14 @@ export class Storing {
      */
     void settled.then(
       (answer) => {
-        if (answer.rejected) return void this.#refused();
+        if (answer.rejected) return void this.#retryAfterRefusal();
         this.#refusals = 0;
         this.room.base = transaction;
         // The host already knows; this keeps its durable copy level.
-        void this.room.rooms.host.stored(this.room.entry, transaction);
+        void this.room.rooms.host.markStored(this.room.entry, transaction);
       },
       // Never answered: its bytes were lost on this machine. The room still holds the text, so it is stored again.
-      () => void this.#refused(),
+      () => void this.#retryAfterRefusal(),
     );
     return { held: false, transaction, settled };
   }
@@ -89,10 +89,10 @@ export class Storing {
    * edit here stores as usual.
    */
   #refusals = 0;
-  async #refused(): Promise<void> {
+  async #retryAfterRefusal(): Promise<void> {
     if ((this.#refusals += 1) > REFUSALS) return;
     await new Promise((resolve) => setTimeout(resolve, AFTER_REFUSAL * this.#refusals));
-    if (this.room.replaced !== undefined) return;
+    if (this.room.replacement !== undefined) return;
     await this.room.storeWhatNobodyStored().catch(() => undefined);
   }
 
@@ -104,14 +104,14 @@ export class Storing {
    * -- or have the server carry it into their documents, where this client's
    * own copy would arrive and say it twice.
    */
-  #kept(why: string): Held {
+  #keepAsDraft(why: string): HeldWrite {
     const { transaction, settled } = this.room.rooms.workspace.keep(
       this.room.entry,
       this.room.text.toString(),
     );
-    if (this.room.replaced === undefined) {
-      this.#waiting.push(transaction);
-      void this.#carriedByTheHost();
+    if (this.room.replacement === undefined) {
+      this.#pendingDrafts.push(transaction);
+      void this.#carryThroughHost();
     }
     return { held: true, why, draft: transaction, settled };
   }
@@ -124,8 +124,8 @@ export class Storing {
    * text, so it merges exactly once however many ways it arrives, including
    * this client's own connection when that comes back.
    */
-  async #carriedByTheHost(): Promise<void> {
-    if (this.room.replaced !== undefined) return;
+  async #carryThroughHost(): Promise<void> {
+    if (this.room.replacement !== undefined) return;
     try {
       await this.room.rooms.host.handOver(this.room.entry, Y.encodeStateAsUpdate(this.room.doc));
     } catch {
@@ -152,10 +152,10 @@ export class Storing {
    * is a machine that never comes back, and a note kept only on that machine
    * goes with it.
    */
-  async handedOn(): Promise<void> {
-    if (this.#waiting.length === 0) return;
-    const batch = this.#waiting;
-    this.#waiting = [];
+  async clearDrafts(): Promise<void> {
+    if (this.#pendingDrafts.length === 0) return;
+    const batch = this.#pendingDrafts;
+    this.#pendingDrafts = [];
     await this.room.rooms.workspace.clearDrafts(batch);
   }
 
@@ -164,11 +164,11 @@ export class Storing {
    * showing, as a draft, or `null` when it was showing nothing.
    */
   async keepWhatWasShowing(): Promise<contract.Transaction | null> {
-    const showing = this.room.text.toString();
-    if (showing.length === 0) return null;
+    const shownText = this.room.text.toString();
+    if (shownText.length === 0) return null;
     const { transaction, settled } = this.room.rooms.workspace.keep(
       this.room.entry,
-      showing,
+      shownText,
     );
     await settled;
     return transaction;

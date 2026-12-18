@@ -9,7 +9,7 @@
    * built out of, and nothing else: three columns with the dock in the
    * middle, the tree and the tutor standing in as colored boxes, and the
    * dock's tab drawn by our own `DefaultDockTab` so a double-click on it
-   * reaches `maximized.toggle`.
+   * reaches `maximization.toggle`.
    *
    * IT EXISTS FOR ITS TESTS, below. Nothing in the app imports it, so it is
    * never built; it is here because the two library behaviors it proves are
@@ -33,7 +33,7 @@
   } from "../dockview";
   import "../dockview/styles/dockview.css";
   import { LayoutPriority } from "dockview";
-  import type { Maximized } from "./maximized.svelte";
+  import type { Maximization } from "./maximized.svelte";
   import type Self from "./MaximizeArrangement.svelte";
   import type {
     Test,
@@ -42,10 +42,10 @@
   import type * as harness from "./MaximizeArrangement.harness";
 
   let {
-    maximized,
+    maximization,
     onready,
   }: {
-    maximized: Maximized;
+    maximization: Maximization;
     /** Once the grid has built itself, so a test knows when to look. */
     onready?: () => void;
   } = $props();
@@ -62,7 +62,7 @@
   </div>
 {/snippet}
 {#snippet fileTab(props: AuxiliaryDockPanelProps["tab"])}
-  <DefaultDockTab {...props} ondblclick={maximized.toggle} />
+  <DefaultDockTab {...props} ondblclick={maximization.toggle} />
 {/snippet}
 {#snippet file()}
   <div class="grid h-full place-items-center" data-region="file">
@@ -118,7 +118,7 @@
           },
         ),
       ]);
-      maximized.apply = (to) => {
+      maximization.apply = (to) => {
         left.panel.api.setVisible(!to);
         right.panel.api.setVisible(!to);
       };
@@ -130,7 +130,7 @@
 
 <!--
   The tab's double-click is ours, and reaches the workspace. What it toggles
-  is `Maximized`, and what `apply` does is dockview's -- this is the half
+  is `Maximization`, and what `apply` does is dockview's -- this is the half
   that needs no layout: the gesture arrives, and the grid is told.
 -->
 {#snippet doubleClickToggles(
@@ -139,20 +139,20 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const maximized = h.maximized()}
-  {@const recorder = h.recording(maximized)}
+  {@const maximization = h.createMaximization()}
+  {@const recorder = h.recordApplies(maximization)}
   <div bind:this={pocket.shell}>
-    <MaximizeArrangement {maximized} onready={() => (pocket.ready = true)} />
+    <MaximizeArrangement {maximization} onready={() => (pocket.ready = true)} />
   </div>
   {test(async ({ expect, waitFor }) => {
     await waitFor(() => expect(pocket.ready).toBe(true), { timeout: 2_000 });
 
     h.doubleClick(pocket.shell);
-    expect(maximized.on).toBe(true);
+    expect(maximization.on).toBe(true);
     expect(recorder).toEqual([true]);
 
     h.doubleClick(pocket.shell);
-    expect(maximized.on).toBe(false);
+    expect(maximization.on).toBe(false);
     expect(recorder).toEqual([true, false]);
   })}
 {/snippet}
@@ -168,9 +168,9 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const maximized = h.maximized()}
+  {@const maximization = h.createMaximization()}
   <div bind:this={pocket.shell}>
-    <MaximizeArrangement {maximized} onready={() => (pocket.ready = true)} />
+    <MaximizeArrangement {maximization} onready={() => (pocket.ready = true)} />
   </div>
   {test(async ({ expect, note, capture, context, waitFor }) => {
     h.needsRealLayout(context, "it measures the columns' widths");
@@ -194,7 +194,7 @@
     );
     await capture(pocket.shell, "maximized");
 
-    expect(maximized.on).toBe(true);
+    expect(maximization.on).toBe(true);
     expect(during.tree).toBe(0);
     expect(during.tutor).toBe(0);
     // The width the two gave up went to the documents, which is the whole ask
@@ -209,7 +209,7 @@
     note(`restored: tree ${after.tree}, tutor ${after.tutor}`);
     await capture(pocket.shell, "restored");
 
-    expect(maximized.on).toBe(false);
+    expect(maximization.on).toBe(false);
     // BACK AT THE SIZE THEY WERE, which is dockview's doing rather than a
     // number kept here: a restore that guessed would be a workspace that
     // drifted a little every time somebody used this.

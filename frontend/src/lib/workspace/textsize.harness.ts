@@ -18,7 +18,7 @@ export const setTo = (to: number) => {
  * One panel's size set, then the page "reloaded": what each panel opens at.
  * A value stored by an older, wider range is read back too.
  */
-export const reloaded = () => {
+export const reloadSizes = () => {
   clean();
   new TextSize("documents").scale = 1.5;
   localStorage.setItem("wsfs:text-size:assistant", "8");
@@ -31,13 +31,13 @@ export const reloaded = () => {
 };
 
 /** A browser that refuses to store anything: whether the size still changes. */
-export const storageRefused = () => {
+export const refuseStorage = () => {
   clean();
-  const refusing = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+  const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
     throw new DOMException("quota", "QuotaExceededError");
   });
-  onTestFinished(() => refusing.mockRestore());
+  onTestFinished(() => setItemSpy.mockRestore());
   const size = new TextSize("documents");
   size.scale = 2;
-  return { scale: size.scale, percent: size.percent, changed: size.changed };
+  return { scale: size.scale, percent: size.percent, hasChanged: size.hasChanged };
 };

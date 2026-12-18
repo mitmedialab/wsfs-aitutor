@@ -62,7 +62,7 @@ export const openFilesOverride = ({
      * was right; what was missing was something that could answer it,
      * and `Room.ready` -- synced AND reconciled -- is that.
      */
-    if (sharedText?.shared?.ready !== true) return false;
+    if (sharedText?.room?.ready !== true) return false;
 
     // Only if it actually said something new. The editor writes what it
     // is showing back through here as it opens a file, and storing that
@@ -84,7 +84,7 @@ export const openFilesOverride = ({
   replace: async (path, bytes, mime) => {
     const id = mapping.of(path);
     if (!id) return false;
-    const room = openFiles.get(id)?.sharedText?.shared;
+    const room = openFiles.get(id)?.sharedText?.room;
     if (room === undefined) return false;
 
     /**
@@ -101,7 +101,7 @@ export const openFilesOverride = ({
      */
     const { transaction, settled } = workspace.write(path, bytes, mime);
     const answer = await settled;
-    if (!answer.rejected) room.tookAway(transaction, mime);
+    if (!answer.rejected) room.yieldToBytes(transaction, mime);
     return true;
   },
 });

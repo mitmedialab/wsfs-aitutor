@@ -50,12 +50,12 @@ import { steppedBy } from "../editors/code/undo";
 /** The editor as the rest of the app already has it -- see `Editor.Props`. */
 type CodeEditor = Parameters<NonNullable<Editor.Props["onEditor"]>>[0];
 
-type ContentChanged = Parameters<
+type ContentChange = Parameters<
   Parameters<CodeEditor["onDidChangeModelContent"]>[0]
 >[0];
 
 /** One replaced span, as Monaco reports it. */
-export type ModelChange = ContentChanged["changes"][number];
+export type ModelChange = ContentChange["changes"][number];
 
 /**
  * What VS Code says caused an edit.
@@ -75,7 +75,7 @@ type EditSource = {
   };
 };
 
-type Reported = ContentChanged & {
+type ReportedChange = ContentChange & {
   readonly detailedReasons?: readonly EditSource[];
 };
 
@@ -104,9 +104,9 @@ export type UserEdit<D extends Did = Did> = {
   /** The gesture. */
   did: D;
   /** Everything this edit inserted, in the order the document reads it. */
-  inserted: string;
+  insertedText: string;
   /** How much text it removed. */
-  removed: number;
+  removedLength: number;
   /** The offset of the earliest span it touched. */
   at: number;
   /** The command or trigger behind it, when the editor named one. */
@@ -133,7 +133,7 @@ export type UserEdit<D extends Did = Did> = {
 };
 
 /** Why a change was not reported as the person's. */
-export type Ignored =
+export type IgnoreReason =
   | "remote"
   | "programmatic"
   | "reset"
@@ -144,16 +144,16 @@ type Gestures = { [K in Did]: [edit: UserEdit<K>] };
 
 type Events = Gestures & {
   /** Every user edit, whatever the gesture. The one to reach for first. */
-  edited: [edit: UserEdit];
+  edit: [edit: UserEdit];
   /**
    * A model change that was somebody or something else. Not an error -- this
    * is the majority of traffic in a busy room -- but it is the only window
    * onto what is being filtered out, which is what makes the filtering
    * testable rather than merely trusted.
    */
-  ignored: [why: Ignored, event: ContentChanged];
-  attached: [text: Text];
-  detached: [];
+  ignoredChange: [why: IgnoreReason, event: ContentChange];
+  attachment: [text: Text];
+  detachment: [];
 };
 
 /**
@@ -166,7 +166,7 @@ type Events = Gestures & {
  */
 const gestureOf = (
   source: EditSource,
-): { did: Did; via?: string } | Ignored => {
+): { did: Did; via?: string } | IgnoreReason => {
   const { source: what, kind, detailedSource } = source.metadata;
   const via = detailedSource ?? undefined;
   switch (what) {
@@ -228,20 +228,20 @@ const bindsModel = (origin: unknown, model: unknown) =>
 
 /**
  * Watches one Monaco editor and reports only the edits its own user made,
- * each named by gesture: `edited` for every one, and `typed`, `pasted`, …
+ * each named by gesture: `edit` for every one, and `typed`, `pasted`, …
  * for each kind. Everything else -- a peer's keystrokes, a formatter, the
- * binding seeding the model -- is reported as `ignored`, with why.
+ * binding seeding the model -- is reported as `ignoredChange`, with why.
  *
  * @example
  * const edits = new UserEdits(editor, room.text);
- * edits.subscribe({ edited: (edit) => log(edit.did, edit.inserted) });
+ * edits.subscribe({ edit: (edit) => log(edit.did, edit.insertedText) });
  */
 export class UserEdits extends WithEvents<Events> {
   readonly editor: CodeEditor;
 
   #text: Text | undefined;
   #doc: Doc | undefined;
-  #attached: { dispose: () => void }[] = [];
+  #subscriptions: { dispose: () => void }[] = [];
 
   /**
    * The Yjs transactions currently in flight that are not the binding's own,
@@ -255,22 +255,22 @@ export class UserEdits extends WithEvents<Events> {
    * through `callAll`, which runs the remaining callbacks even when one
    * throws -- so this cannot be left stuck open by a listener that fails.
    */
-  #applying: { transaction: Transaction; did?: "undid" | "redid" }[] = [];
+  #openTransactions: { transaction: Transaction; did?: "undid" | "redid" }[] = [];
 
   /**
    * A paste announces itself just before the change it causes. Only used when
    * the editor did not name the gesture itself; see `reported`.
    */
-  #pasted = false;
+  #pastePending = false;
 
   #disposed = false;
 
   constructor(editor: CodeEditor, text?: Text) {
     super();
     this.editor = editor;
-    this.#attached.push(
-      editor.onDidPaste(() => (this.#pasted = true)),
-      editor.onDidChangeModelContent((event) => this.#changed(event)),
+    this.#subscriptions.push(
+      editor.onDidPaste(() => (this.#pastePending = true)),
+      editor.onDidChangeModelContent((event) => this.#handleChange(event)),
     );
     if (text) this.attach(text);
   }
@@ -301,9 +301,9 @@ export class UserEdits extends WithEvents<Events> {
     this.#unwire();
     this.#text = text;
     this.#doc = doc;
-    doc.on("beforeTransaction", this.#opened);
-    doc.on("afterTransaction", this.#closed);
-    this.fire("attached", text);
+    doc.on("beforeTransaction", this.#trackTransaction);
+    doc.on("afterTransaction", this.#untrackTransaction);
+    this.fire("attachment", text);
     return this;
   }
 
@@ -311,37 +311,37 @@ export class UserEdits extends WithEvents<Events> {
   detach() {
     if (this.#text === undefined) return this;
     this.#unwire();
-    this.fire("detached");
+    this.fire("detachment");
     return this;
   }
 
   dispose() {
     if (this.#disposed) return;
     this.#disposed = true;
-    for (const attachment of this.#attached) attachment.dispose();
-    this.#attached = [];
+    for (const attachment of this.#subscriptions) attachment.dispose();
+    this.#subscriptions = [];
     this.#unwire();
     this.clear();
   }
 
   #unwire() {
-    this.#doc?.off("beforeTransaction", this.#opened);
-    this.#doc?.off("afterTransaction", this.#closed);
-    this.#applying = [];
+    this.#doc?.off("beforeTransaction", this.#trackTransaction);
+    this.#doc?.off("afterTransaction", this.#untrackTransaction);
+    this.#openTransactions = [];
     this.#text = undefined;
     this.#doc = undefined;
   }
 
-  #opened = (transaction: Transaction) => {
+  #trackTransaction = (transaction: Transaction) => {
     const model = this.editor.getModel();
     if (bindsModel(transaction.origin, model)) return;
     const direction = steppedBy(transaction.origin, (origin) => bindsModel(origin, model));
-    this.#applying.push(direction ? { transaction, did: direction } : { transaction });
+    this.#openTransactions.push(direction ? { transaction, did: direction } : { transaction });
   };
 
-  #closed = (transaction: Transaction) => {
-    const at = this.#applying.findIndex((one) => one.transaction === transaction);
-    if (at >= 0) this.#applying.splice(at, 1);
+  #untrackTransaction = (transaction: Transaction) => {
+    const at = this.#openTransactions.findIndex((one) => one.transaction === transaction);
+    if (at >= 0) this.#openTransactions.splice(at, 1);
   };
 
   /**
@@ -358,46 +358,46 @@ export class UserEdits extends WithEvents<Events> {
    * up after it. Asking the newest named that empty read, and a person's
    * Ctrl+Z came out as nobody's: shown, and never stored.
    */
-  get #foreign(): Ignored | { did: "undid" | "redid" } | undefined {
-    const applying = this.#applying[0];
-    if (applying === undefined) return undefined;
-    if (applying.did) return { did: applying.did };
-    return applying.transaction.local ? "programmatic" : "remote";
+  get #foreign(): IgnoreReason | { did: "undid" | "redid" } | undefined {
+    const oldest = this.#openTransactions[0];
+    if (oldest === undefined) return undefined;
+    if (oldest.did) return { did: oldest.did };
+    return oldest.transaction.local ? "programmatic" : "remote";
   }
 
-  #changed(event: ContentChanged) {
-    const pasted = this.#pasted;
-    this.#pasted = false;
+  #handleChange(event: ContentChange) {
+    const wasPasted = this.#pastePending;
+    this.#pastePending = false;
 
     // Signal 2 first: it is the one that cannot be fooled, and it is the only
     // one that stays true if the reasons below ever stop being reported.
     const foreign = this.#foreign;
-    if (typeof foreign === "string") return this.fire("ignored", foreign, event);
+    if (typeof foreign === "string") return this.fire("ignoredChange", foreign, event);
     if (foreign !== undefined) return this.#report(event, foreign);
 
     // The whole buffer replaced. `setValue` says the same thing, but this flag
     // is public API and so worth checking on its own.
-    if (event.isFlush) return this.fire("ignored", "reset", event);
+    if (event.isFlush) return this.fire("ignoredChange", "reset", event);
 
     // Undo and redo are flagged on the event, and they have to be read before
     // the reasons below: VS Code routes both through a plain `applyEdits`,
     // which is indistinguishable by source from a peer's edit landing.
-    const undone = event.isUndoing
+    const undoDirection = event.isUndoing
       ? "undid"
       : event.isRedoing
         ? "redid"
         : undefined;
 
-    const attribution = undone
-      ? { did: undone as Did }
-      : this.#name(event as Reported, pasted);
-    if (typeof attribution === "string") return this.fire("ignored", attribution, event);
+    const attribution = undoDirection
+      ? { did: undoDirection as Did }
+      : this.#name(event as ReportedChange, wasPasted);
+    if (typeof attribution === "string") return this.fire("ignoredChange", attribution, event);
     this.#report(event, attribution);
   }
 
-  #report(event: ContentChanged, attribution: { did: Did; via?: string; reported?: false }) {
+  #report(event: ContentChange, attribution: { did: Did; via?: string; reported?: false }) {
     const edit = this.#describe(event, attribution);
-    this.fire("edited", edit);
+    this.fire("edit", edit);
     // Fired second, and separately, so a subscriber can take the whole stream
     // or just the one gesture it cares about without filtering.
     this.fire(edit.did, edit as never);
@@ -405,9 +405,9 @@ export class UserEdits extends WithEvents<Events> {
 
   /** Signal 1, with the fallback for when it is not there. */
   #name(
-    event: Reported,
-    pasted: boolean,
-  ): { did: Did; via?: string; reported?: false } | Ignored {
+    event: ReportedChange,
+    wasPasted: boolean,
+  ): { did: Did; via?: string; reported?: false } | IgnoreReason {
     const reasons = event.detailedReasons;
 
     if (reasons === undefined || reasons.length === 0) {
@@ -415,12 +415,12 @@ export class UserEdits extends WithEvents<Events> {
       // that a paste happened and that the caret is here -- the old heuristic,
       // kept only as the floor rather than as the mechanism.
       if (!this.editor.hasTextFocus()) return "unwitnessed";
-      return { did: pasted ? "pasted" : "changed", reported: false };
+      return { did: wasPasted ? "pasted" : "changed", reported: false };
     }
 
     // One event can carry several reasons. The person's gesture wins if any
     // of them is one; otherwise the first reason explains the refusal.
-    let firstRefusal: Ignored | undefined;
+    let firstRefusal: IgnoreReason | undefined;
     for (const reason of reasons) {
       const gesture = gestureOf(reason);
       if (typeof gesture !== "string") return gesture;
@@ -430,7 +430,7 @@ export class UserEdits extends WithEvents<Events> {
   }
 
   #describe(
-    event: ContentChanged,
+    event: ContentChange,
     attribution: { did: Did; via?: string; reported?: false },
   ): UserEdit {
     const { changes } = event;
@@ -442,8 +442,8 @@ export class UserEdits extends WithEvents<Events> {
 
     return {
       did: attribution.did,
-      inserted: insertedText,
-      removed: changes.reduce((total, change) => total + change.rangeLength, 0),
+      insertedText: insertedText,
+      removedLength: changes.reduce((total, change) => total + change.rangeLength, 0),
       at: changes.at(-1)?.rangeOffset ?? 0,
       ...(attribution.via === undefined ? {} : { via: attribution.via }),
       shared: this.shared,
@@ -460,8 +460,8 @@ export class UserEdits extends WithEvents<Events> {
  * ```ts
  * const edits = watchEdits(editor);          // before the room has answered
  * edits.subscribe({
- *   edited: (edit) => store(edit),
- *   pasted: (edit) => noticeThatMuchArrivedAtOnce(edit.inserted),
+ *   edit: (edit) => store(edit),
+ *   pasted: (edit) => noticeThatMuchArrivedAtOnce(edit.insertedText),
  * });
  * provider.once("synced", () => edits.attach(text));   // and now it is shared
  * ```
@@ -475,7 +475,7 @@ export const watchEdits = (editor: CodeEditor, text?: Text) =>
 // Types, run by Vitest through suede.nests. The editor is stood in for by what
 // it reports, and bound the way y-monaco binds one: see `edits.harness.ts`.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { namedInTurn } from "./edits.harness";
+import type { nameEachInTurn } from "./edits.harness";
 
 declare namespace UserEdits {
   /**
@@ -484,5 +484,5 @@ declare namespace UserEdits {
    * through the shared text like a peer's edit, are theirs again, so they
    * are stored like typing.
    */
-  export type NamedInTurn = Expect<Invoke<typeof namedInTurn, []>, "=", ["typed", "remote", "programmatic", "undid", "redid"]>;
+  export type GesturesInTurn = Expect<Invoke<typeof nameEachInTurn, []>, "=", ["typed", "remote", "programmatic", "undid", "redid"]>;
 }

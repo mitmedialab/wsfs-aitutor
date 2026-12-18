@@ -7,7 +7,7 @@
   holds, so nothing moves when the content arrives.
 
   ```svelte
-  <FileToolbar {opened} visual={false} {textSize} bind:showingHistory />
+  <FileToolbar {openFile} visual={false} {textSize} bind:historyShown />
   ```
 -->
 <script lang="ts">
@@ -22,25 +22,25 @@
   import { Button } from "../components/ui/button";
   import type { Dialect } from "../json";
   import type { DocumentView } from "../documents/views";
-  import type { Maximized } from "./maximized.svelte";
+  import type { Maximization } from "./maximized.svelte";
   import type { OpenFile } from "./open-file.svelte";
   import type { TextSize } from "./textsize.svelte";
 
   let {
-    opened,
+    openFile,
     visual,
     opensIn = undefined,
     form = false,
     board = false,
     dialect = undefined,
     textSize,
-    maximized = undefined,
-    showingHistory = $bindable(false),
-    showingText = $bindable(false),
-    showingStructure = $bindable(true),
+    maximization = undefined,
+    historyShown = $bindable(false),
+    textShown = $bindable(false),
+    structureShown = $bindable(true),
   }: {
     /** The file this row is about. Most of the row waits for its text. */
-    opened: OpenFile;
+    openFile: OpenFile;
     /** Drawn by an editor of its own, whose text is shown only when asked. */
     visual: boolean;
     /** That editor, if it has one. */
@@ -54,13 +54,13 @@
     /** The size the panel's text is drawn at, which the slider sets. */
     textSize: TextSize;
     /** Whether the documents have the whole workspace; no button without it. */
-    maximized?: Maximized;
+    maximization?: Maximization;
     /** Whether the file's history is open: set by the offer. */
-    showingHistory?: boolean;
+    historyShown?: boolean;
     /** Whether a drawn document's text is shown beside it. */
-    showingText?: boolean;
+    textShown?: boolean;
     /** Whether a JSON file's structure is shown beside its text. */
-    showingStructure?: boolean;
+    structureShown?: boolean;
   } = $props();
 </script>
 
@@ -71,12 +71,12 @@
   data-region="file-toolbar"
   data-text-scale="chrome"
 >
-  {#if opened.sharedText}
+  {#if openFile.sharedText}
     <button
       type="button"
       class="text-muted-foreground hover:bg-muted/60 flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left text-xs"
       data-region="history-offer"
-      onclick={() => (showingHistory = true)}
+      onclick={() => (historyShown = true)}
     >
       <HistoryIcon class="size-3.5 shrink-0" />
       <span class="truncate">
@@ -99,9 +99,9 @@
     over the editor is what interrupts, and this is what is simply always
     true.
   -->
-  <SyncState room={opened.sharedText?.shared ?? opened.sharedText?.opening} />
+  <SyncState room={openFile.sharedText?.room ?? openFile.sharedText?.openingRoom} />
 
-  {#if opened.sharedText && (!visual || showingText)}
+  {#if openFile.sharedText && (!visual || textShown)}
     <!-- One setting for every editor, so it sits in each file's toolbar
          rather than being hunted for elsewhere. See `features.svelte.ts`. -->
     <label
@@ -120,43 +120,43 @@
       Language features
     </label>
   {/if}
-  {#if dialect && opened.sharedText}
+  {#if dialect && openFile.sharedText}
     <Button
       size="icon-xs"
       variant="ghost"
       class="shrink-0"
-      aria-pressed={showingStructure}
-      title={showingStructure ? "Hide the structure of this file" : "Show the structure of this file beside the text"}
-      onclick={() => (showingStructure = !showingStructure)}
+      aria-pressed={structureShown}
+      title={structureShown ? "Hide the structure of this file" : "Show the structure of this file beside the text"}
+      onclick={() => (structureShown = !structureShown)}
       data-region="structure-toggle"
     >
       <ListTree />
     </Button>
   {/if}
-  {#if (opensIn || form) && opened.sharedText}
+  {#if (opensIn || form) && openFile.sharedText}
     <Button
       size="icon-xs"
       variant="ghost"
       class="shrink-0"
-      aria-pressed={showingText}
+      aria-pressed={textShown}
       title={board
-        ? showingText
+        ? textShown
           ? "Hide this board's text"
           : "Show this board's text beside it -- the JSON the drawing is made of"
         : !opensIn
-          ? showingText
+          ? textShown
             ? "Hide this file's text"
             : "Show this file's text beside the form -- the JSON it is"
-          : showingText
+          : textShown
             ? `Hide this ${opensIn.name}'s text`
             : `Show this ${opensIn.name}'s text beside it -- the JSON it is`}
-      onclick={() => (showingText = !showingText)}
+      onclick={() => (textShown = !textShown)}
       data-region="board-text-toggle"
     >
       <Braces />
     </Button>
   {/if}
-  {#if !visual || showingText}
+  {#if !visual || textShown}
     <TextSizeSlider size={textSize} label="File text size" />
   {/if}
   <!--
@@ -169,8 +169,8 @@
     still on screen, but a person who does not know what they double-clicked
     is a person looking for a button.
   -->
-  {#if maximized}
-    {@const on = maximized.on}
+  {#if maximization}
+    {@const on = maximization.on}
     <Button
       size="icon-xs"
       variant="ghost"
@@ -179,7 +179,7 @@
       title={on
         ? "Show the explorer and the tutor again (or double-click the tab)"
         : "Give the editor the whole workspace (or double-click the tab)"}
-      onclick={maximized.toggle}
+      onclick={maximization.toggle}
       data-region="maximize"
     >
       {#if on}

@@ -16,7 +16,7 @@ const STIR = 2_000;
 /** One workspace's activity, said through its add-ons' `events`. */
 export class Activity {
   readonly #events: Events<WorkspaceEvents>;
-  #stirred = 0;
+  #lastStir = 0;
 
   constructor(events: Events<WorkspaceEvents>) {
     this.#events = events;
@@ -36,13 +36,13 @@ export class Activity {
     this.#events.say("action", { kind, what });
 
   /** Typing is acting: an edit of the person's own, said as `edit`. */
-  readonly edited = (edit: UserEdit) => {
+  readonly reportEdit = (edit: UserEdit) => {
     this.reportAction("edit", {
       did: edit.did,
       via: edit.via,
       offset: edit.at,
-      removed: edit.removed,
-      inserted: edit.inserted.slice(0, 1_000),
+      removed: edit.removedLength,
+      inserted: edit.insertedText.slice(0, 1_000),
       shared: edit.shared,
       version: edit.version,
     });
@@ -61,8 +61,8 @@ export class Activity {
    */
   #stir(how: string) {
     const at = Date.now();
-    if (at - this.#stirred < STIR) return;
-    this.#stirred = at;
+    if (at - this.#lastStir < STIR) return;
+    this.#lastStir = at;
     this.reportAction("interaction", { how });
   }
 

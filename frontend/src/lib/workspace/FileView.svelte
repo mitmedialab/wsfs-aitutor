@@ -36,7 +36,7 @@
     type PanelProps,
   } from "../dockview";
   import type { Workspace } from "../wsfs";
-  import type { Maximized } from "./maximized.svelte";
+  import type { Maximization } from "./maximized.svelte";
   import type { CppRunner, KernelPool } from "./kernels";
   import type { OpenFile } from "./open-file.svelte";
   import type { Payload } from "../wsfs/content";
@@ -50,7 +50,7 @@
   import { SettingsView, atRoot, watchedFiles, type WatchedFiles } from "../editors/settings";
   import type { Lease } from "./pool";
   import type { Kernel } from "../kernels/python";
-  import { settlingJson, storingLocalWrites } from "./structured.svelte";
+  import { settleJson, storeLocalWrites } from "./structured.svelte";
   import { runOnKeys, TerminalSplit } from "./terminal.svelte";
   import type Self from "./FileView.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
@@ -58,7 +58,7 @@
 
   type Params = {
     /** The file this panel shows, with its room and editor wiring. */
-    opened: OpenFile;
+    openFile: OpenFile;
     /** The open workspace. */
     workspace: Workspace;
     /** Where the terminal's Python kernels come from. */
@@ -80,11 +80,11 @@
      * to give -- a test, or a host that draws its own chrome -- and then the
      * toolbar simply does not offer it.
      */
-    maximized?: Maximized;
+    maximization?: Maximization;
     /** Every run, as it ends. */
-    onFinished: (outcome: Outcome) => void;
+    onRunEnd: (outcome: Outcome) => void;
     /** Every run as it starts, with the promise it will finish by. */
-    onRun?: (started: {
+    onRun?: (runStart: {
       entry: string | undefined;
       at: string;
       result: Promise<Outcome>;
@@ -94,7 +94,7 @@
      * at its root opens as a form. The workspace's own, fetched once and then
      * told by its stream, when not given.
      */
-    watched?: WatchedFiles;
+    watchedFiles?: WatchedFiles;
   };
 
   let { params, api }: IDockviewPanelProps<Params> = $props();
@@ -110,9 +110,9 @@
    * is opened, shared, stored and restored the way text is, and its text can
    * be shown beside it and edited there.
    */
-  const opensIn = untrack(() => viewFor(params.opened.path));
+  const opensIn = untrack(() => viewFor(params.openFile.path));
   const board = opensIn?.name === "board";
-  let showingBoardText = $state(false);
+  let boardTextShown = $state(false);
 
   /**
    * A NOTEBOOK, likewise decided by name: its cells, edited where they
@@ -133,14 +133,14 @@
    * workspace, before it is drawn as anything. Not read once, as the name
    * is: the list arrives after the panel is up.
    */
-  const watched = $derived(
-    opensIn === undefined && atRoot(params.opened.path)
-      ? (params.watched ?? watchedFiles(params.workspace))
+  const watchList = $derived(
+    opensIn === undefined && atRoot(params.openFile.path)
+      ? (params.watchedFiles ?? watchedFiles(params.workspace))
       : undefined,
   );
-  const settings = $derived(watched?.formAt(params.opened.path));
+  const settings = $derived(watchList?.formAt(params.openFile.path));
   /** A file at the root, while the list that says what it is is on its way. */
-  const deciding = $derived(watched?.pending ?? false);
+  const isDeciding = $derived(watchList?.pending ?? false);
   /**
    * Its tab says what its people call it ("Activity settings"), not its bare
    * name. A watched file can't be renamed, so nothing names the tab again.
@@ -148,8 +148,8 @@
    */
   const title = $derived(settings?.title);
   $effect(() => {
-    const named = title;
-    if (named) untrack(() => api?.setTitle(named));
+    const currentTitle = title;
+    if (currentTitle) untrack(() => api?.setTitle(currentTitle));
   });
 
   /** Files drawn by an editor of their own, whose text is shown only when asked. */
@@ -186,15 +186,15 @@
    * against a workspace nobody is holding any more, and answering it would
    * be answering to nothing.
    */
-  let showing = true;
-  onDestroy(() => (showing = false));
+  let isOnScreen = true;
+  onDestroy(() => (isOnScreen = false));
 
   const read = () => {
     params.workspace
-      .read(params.opened.path)
+      .read(params.openFile.path)
       .then((content) => {
-        if (!showing || !content) return;
-        if (content.kind === "text") params.opened.share(content.text);
+        if (!isOnScreen || !content) return;
+        if (content.kind === "text") params.openFile.share(content.text);
         else binary = content;
       })
       /**
@@ -213,12 +213,12 @@
    * which is the assumption a two-browser test disproved: somebody with the
    * file closed -- another client, a script, a kernel writing an image where
    * a `.py` used to be -- can write bytes over it, and the write lands. The
-   * room finds out and records it as `replaced`; this is what turns that into
+   * room finds out and records it as `replacement`; this is what turns that into
    * something the person looking at the editor can see.
    */
   $effect(() => {
-    const { opened, workspace } = params;
-    const { id } = opened;
+    const { openFile, workspace } = params;
+    const { id } = openFile;
     return workspace.watch((changes) => {
       const mine = changes.filter(({ entry }) => entry === id);
       if (mine.length === 0) return;
@@ -228,12 +228,12 @@
        * on its way -- is not in the workspace's index yet, so the first read
        * fails; the change that puts it there is the moment it can succeed.
        */
-      if (binary === undefined && !opened.sharedText?.shared) return read();
+      if (binary === undefined && !openFile.sharedText?.room) return read();
       if (!mine.some(({ kind }) => kind === "write")) return;
       // A shared file only re-reads once its room says it is no longer text.
       // Otherwise every keystroke anybody stores would pull the whole file
       // back over the document that already has it.
-      if (opened.sharedText && opened.sharedText.shared?.replaced === undefined)
+      if (openFile.sharedText && openFile.sharedText.room?.replacement === undefined)
         return;
       read();
     });
@@ -244,8 +244,8 @@
   });
 
   let runnable = $derived(
-    params.opened.path.endsWith(".py") ||
-    (params.cppRunner !== undefined && isCpp(params.opened.path)),
+    params.openFile.path.endsWith(".py") ||
+    (params.cppRunner !== undefined && isCpp(params.openFile.path)),
   );
 
   /**
@@ -264,24 +264,24 @@
    * the toolbar hides it. Decided by the name, like a board, since that is
    * what says the text is meant to be JSON.
    */
-  const dialect = $derived(dialectOf(params.opened.path));
-  let showingStructure = $state(true);
+  const dialect = $derived(dialectOf(params.openFile.path));
+  let structureShown = $state(true);
 
   let panelElement = $state<HTMLElement>();
 
   /** A JSON file settles its conflicts, and the tutor can read and edit it. See `structured.svelte.ts`. */
-  settlingJson({
-    opened: () => params.opened,
+  settleJson({
+    openFile: () => params.openFile,
     dialect: () => dialect,
     panel: () => panelElement,
   });
 
   /** Every write this tab makes into a drawn file's text is stored. See `structured.svelte.ts`. */
-  storingLocalWrites({ opened: () => params.opened, visual: () => visual });
+  storeLocalWrites({ openFile: () => params.openFile, visual: () => visual });
 
   /** Put the text editor's cursor at `offset` and show it -- where the tree says to look. */
   const revealInText = (offset: number) => {
-    const editor = params.opened.sharedText?.editor;
+    const editor = params.openFile.sharedText?.editor;
     const model = editor?.getModel();
     if (!editor || !model) return;
     const position = model.getPositionAt(offset);
@@ -300,7 +300,7 @@
    * Derived from the path rather than read once, so a file that moves stops
    * -- or starts -- carrying a header along with the path.
    */
-  let problem = $derived(headerFor(params.opened.path));
+  let problem = $derived(headerFor(params.openFile.path));
 
   /**
    * Offered on every open file, not only when something looks wrong.
@@ -309,7 +309,7 @@
    * and that is the worst moment to go looking for where it lives. A line
    * that is always there costs one row and is already known when it matters.
    */
-  let showingHistory = $state(false);
+  let historyShown = $state(false);
 
   /**
    * The terminal underneath, while there is one.
@@ -329,7 +329,7 @@
   const split = new TerminalSplit(() => runnable, () => textSize);
 
   /** Ctrl/Cmd+S and Shift+Enter in the editor run the file. See `runOnKeys`. */
-  runOnKeys(() => params.opened.sharedText?.editor, () => runner);
+  runOnKeys(() => params.openFile.sharedText?.editor, () => runner);
 </script>
 
 <!--
@@ -348,30 +348,30 @@
 >
     <!-- The row about the file, rather than part of it. -->
     <FileToolbar
-      opened={params.opened}
+      openFile={params.openFile}
       {visual}
       {opensIn}
       form={settings !== undefined}
       {board}
       {dialect}
       {textSize}
-      maximized={params.maximized}
-      bind:showingHistory
-      bind:showingText={showingBoardText}
-      bind:showingStructure
+      maximization={params.maximization}
+      bind:historyShown
+      bind:textShown={boardTextShown}
+      bind:structureShown
     />
 
-    {#if params.opened.sharedText}
+    {#if params.openFile.sharedText}
       <History
         workspace={params.workspace}
-        entry={params.opened.id}
-        path={params.opened.path}
-        bind:open={showingHistory}
+        entry={params.openFile.id}
+        path={params.openFile.path}
+        bind:open={historyShown}
       />
     {/if}
 
     {#if board}
-      {@const room = params.opened.sharedText?.shared}
+      {@const room = params.openFile.sharedText?.room}
       <div class="body">
         <!--
           Only once the room is open: the board reads and writes the room's
@@ -379,72 +379,72 @@
           -- drawing on an unsynchronized document would write a new, empty
           board over the real one.
         -->
-        {#if room?.ready && params.opened.sharedText}
+        {#if room?.ready && params.openFile.sharedText}
           <div class="board-document">
             <div class="board-pane">
               {#key room}
                 <BoardView
-                  entry={params.opened.id}
-                  path={params.opened.path}
+                  entry={params.openFile.id}
+                  path={params.openFile.path}
                   text={room.text}
                   awareness={room.awareness as never}
-                  wrote={() => params.opened.sharedText?.wrote()}
-                  readonly={params.opened.readonly}
+                  wrote={() => params.openFile.sharedText?.reportWrite()}
+                  readonly={params.openFile.readonly}
                   assets={params.workspace.assets}
                   reveal={(offset) => {
-                    showingBoardText = true;
+                    boardTextShown = true;
                     // Once the editor is mounted beside it.
                     requestAnimationFrame(() => revealInText(offset));
                   }}
                 />
               {/key}
             </div>
-            {#if showingBoardText}
+            {#if boardTextShown}
               <div class="board-text" data-region="board-text">
                 <Editor.Component
-                  {...params.opened.sharedText.props}
-                  file={params.opened.sharedText.file}
+                  {...params.openFile.sharedText.props}
+                  file={params.openFile.sharedText.file}
                   size={textSize.px(EDITOR)}
                 />
               </div>
             {/if}
           </div>
-        {:else if params.opened.sharedText?.shared?.replaced}
+        {:else if params.openFile.sharedText?.room?.replacement}
           <p class="text-destructive p-4 text-sm" data-region="replaced">
-            Somebody wrote {params.opened.sharedText.shared.replaced.mime} over this board.
+            Somebody wrote {params.openFile.sharedText.room.replacement.mime} over this board.
           </p>
         {:else}
           <p class="text-muted-foreground p-4 text-sm">Opening the board…</p>
         {/if}
       </div>
     {:else if notebook}
-      {@const room = params.opened.sharedText?.shared}
+      {@const room = params.openFile.sharedText?.room}
       <div class="body">
-        {#if room?.ready && params.opened.sharedText}
+        {#if room?.ready && params.openFile.sharedText}
           <div class="board-document">
             <div class="board-pane">
               {#key room}
                 <NotebookView
                   text={room.text}
-                  readonly={params.opened.readonly}
-                  wrote={() => params.opened.sharedText?.wrote()}
+                  readonly={params.openFile.readonly}
+                  wrote={() => params.openFile.sharedText?.reportWrite()}
                   run={runCell}
                   kernel={kernelName}
-                  entry={params.opened.id}
-                  path={params.opened.path}
+                  entry={params.openFile.id}
+                  path={params.openFile.path}
                   assets={params.workspace.assets}
                   reveal={(offset) => {
-                    showingBoardText = true;
+                    boardTextShown = true;
                     requestAnimationFrame(() => revealInText(offset));
                   }}
                 />
               {/key}
             </div>
-            {#if showingBoardText}
+            {#if boardTextShown}
               <div class="board-text" data-region="notebook-text">
                 <Editor.Component
-                  {...params.opened.sharedText.props}
-                  file={params.opened.sharedText.file}
+                  {...params.openFile.sharedText.props}
+                  file={params.openFile.sharedText.file}
                   size={textSize.px(EDITOR)}
                 />
               </div>
@@ -455,31 +455,31 @@
         {/if}
       </div>
     {:else if opensIn?.editor}
-      {@const room = params.opened.sharedText?.shared}
+      {@const room = params.openFile.sharedText?.room}
       <div class="body">
-        {#if room?.ready && params.opened.sharedText}
+        {#if room?.ready && params.openFile.sharedText}
           <div class="board-document">
             <div class="board-pane">
               {#key room}
                 {@const DocumentEditor = opensIn.editor}
                 <DocumentEditor
-                  entry={params.opened.id}
-                  path={params.opened.path}
+                  entry={params.openFile.id}
+                  path={params.openFile.path}
                   text={room.text}
-                  readonly={params.opened.readonly}
-                  wrote={() => params.opened.sharedText?.wrote()}
+                  readonly={params.openFile.readonly}
+                  wrote={() => params.openFile.sharedText?.reportWrite()}
                   reveal={(offset: number) => {
-                    showingBoardText = true;
+                    boardTextShown = true;
                     requestAnimationFrame(() => revealInText(offset));
                   }}
                 />
               {/key}
             </div>
-            {#if showingBoardText}
+            {#if boardTextShown}
               <div class="board-text" data-region="document-text">
                 <Editor.Component
-                  {...params.opened.sharedText.props}
-                  file={params.opened.sharedText.file}
+                  {...params.openFile.sharedText.props}
+                  file={params.openFile.sharedText.file}
                   size={textSize.px(EDITOR)}
                 />
               </div>
@@ -489,32 +489,32 @@
           <p class="text-muted-foreground p-4 text-sm">Opening…</p>
         {/if}
       </div>
-    {:else if settings && watched}
-      {@const room = params.opened.sharedText?.shared}
+    {:else if settings && watchList}
+      {@const room = params.openFile.sharedText?.room}
       <div class="body">
-        {#if room?.ready && params.opened.sharedText}
+        {#if room?.ready && params.openFile.sharedText}
           <div class="board-document">
             <div class="board-pane">
               {#key room}
                 <SettingsView
-                  entry={params.opened.id}
-                  path={params.opened.path}
+                  entry={params.openFile.id}
+                  path={params.openFile.path}
                   text={room.text}
-                  readonly={params.opened.readonly}
-                  wrote={() => params.opened.sharedText?.wrote()}
+                  readonly={params.openFile.readonly}
+                  wrote={() => params.openFile.sharedText?.reportWrite()}
                   reveal={(offset: number) => {
-                    showingBoardText = true;
+                    boardTextShown = true;
                     requestAnimationFrame(() => revealInText(offset));
                   }}
-                  {watched}
+                  watched={watchList}
                 />
               {/key}
             </div>
-            {#if showingBoardText}
+            {#if boardTextShown}
               <div class="board-text" data-region="settings-text">
                 <Editor.Component
-                  {...params.opened.sharedText.props}
-                  file={params.opened.sharedText.file}
+                  {...params.openFile.sharedText.props}
+                  file={params.openFile.sharedText.file}
                   size={textSize.px(EDITOR)}
                 />
               </div>
@@ -524,18 +524,18 @@
           <p class="text-muted-foreground p-4 text-sm">Opening…</p>
         {/if}
       </div>
-    {:else if deciding}
+    {:else if isDeciding}
       <p class="text-muted-foreground p-4 text-sm">
-        Opening {params.opened.path}…
+        Opening {params.openFile.path}…
       </p>
     {:else if binary}
       <div class="body">
-        {#if params.opened.sharedText?.shared?.replaced}
+        {#if params.openFile.sharedText?.room?.replacement}
           <p
             class="bg-destructive/10 text-destructive border-destructive/30 shrink-0 border-b px-3 py-2 text-sm"
             data-region="replaced"
           >
-            Somebody wrote {params.opened.sharedText.shared.replaced.mime} over this
+            Somebody wrote {params.openFile.sharedText.room.replacement.mime} over this
             file. What you were editing is no longer what it holds.
           </p>
         {/if}
@@ -543,10 +543,10 @@
            whole panel: `h-full` under a row that is also in the panel is a
            panel and a bit, and the bottom of the picture goes off the end. -->
         <div class="min-h-0 flex-1">
-          <Preview path={params.opened.path} payload={binary} />
+          <Preview path={params.openFile.path} payload={binary} />
         </div>
       </div>
-    {:else if params.opened.sharedText}
+    {:else if params.openFile.sharedText}
       <div class="text">
         {#if problem !== undefined}
           <ProblemHeader content={problem} />
@@ -559,8 +559,8 @@
           their own schedule, not the reader's. Floating it means the thing being
           read never moves, which is the only way a transient notice is bearable.
         -->
-          {#if params.opened.sharedText.shared?.trouble}
-            {@const trouble = params.opened.sharedText.shared.trouble}
+          {#if params.openFile.sharedText.room?.trouble}
+            {@const trouble = params.openFile.sharedText.room.trouble}
             <p
               class="pointer-events-none absolute top-2 right-2 z-[100] rounded-md border px-2 py-1 text-xs shadow-sm {trouble.passing
                 ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400'
@@ -580,7 +580,7 @@
       </div>
     {:else}
       <p class="text-muted-foreground p-4 text-sm">
-        Opening {params.opened.path}…
+        Opening {params.openFile.path}…
       </p>
     {/if}
 </div>
@@ -603,18 +603,18 @@
   `addSnippetPanel`, which is why neither takes any parameters.
 -->
 {#snippet documentPane(_pane: PanelProps<"split", {}>)}
-  {#if params.opened.sharedText}
+  {#if params.openFile.sharedText}
     <!-- `props` is everything the editor was configured with and the file is
          the one thing that differs per panel. Spreading is what makes
          `onEditor` reach anybody -- it was being carried this far and dropped.
          `size` comes after it because the panel's slider outranks whatever
          the workspace configured every editor with. -->
-    {@const room = params.opened.sharedText.shared}
+    {@const room = params.openFile.sharedText.room}
     <div class="document">
       <div class="text-editor">
         <Editor.Component
-          {...params.opened.sharedText.props}
-          file={params.opened.sharedText.file}
+          {...params.openFile.sharedText.props}
+          file={params.openFile.sharedText.file}
           size={textSize.px(EDITOR)}
         />
       </div>
@@ -622,14 +622,14 @@
         Only once the room is open: the tree reads and writes the room's
         `Y.Text`, and before that there is no shared text to be a view of.
       -->
-      {#if dialect && showingStructure && room?.ready}
+      {#if dialect && structureShown && room?.ready}
         <div class="structure">
           {#key room}
             <JsonTree
               text={room.text}
               {dialect}
-              readonly={params.opened.readonly}
-              wrote={() => params.opened.sharedText?.wrote()}
+              readonly={params.openFile.readonly}
+              wrote={() => params.openFile.sharedText?.reportWrite()}
               reveal={revealInText}
             />
           {/key}
@@ -640,16 +640,16 @@
 {/snippet}
 
 {#snippet terminalPane(_pane: PanelProps<"split", {}>)}
-  {#if params.opened.sharedText}
+  {#if params.openFile.sharedText}
     <Runner
       bind:this={runner}
       kernelPool={params.kernelPool}
       cppRunner={params.cppRunner}
-      shared={params.opened.sharedText}
+      sharedText={params.openFile.sharedText}
       runs={params.runs}
       collapsed={split.collapsed}
       onCollapse={split.collapse}
-      onFinished={params.onFinished}
+      onRunEnd={params.onRunEnd}
       onRun={params.onRun}
     />
   {/if}
@@ -780,14 +780,14 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const mounted = h.panel("exercise.py")}
+  {@const fixture = h.panel("exercise.py")}
   <!-- A definite height: the panel splits what it is given, and a page has
        none to give an element sized by percentage. -->
   <div bind:this={pocket.panel} style="height: 480px; width: 100%">
-    <FileView {...mounted.props} />
+    <FileView {...fixture.props} />
   </div>
   {test(async ({ expect, note, capture, user }) => {
-    await h.settled();
+    await h.waitForLayout();
     const sashes = h.sashesIn(pocket.panel);
     note(`runner ${h.heightOf(pocket.panel, "runner")}px, ${sashes.length} handle(s)`);
     await capture(pocket.panel);
@@ -809,26 +809,26 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const mounted = h.panel("exercise.py")}
+  {@const fixture = h.panel("exercise.py")}
   <!-- A definite height: the panel splits what it is given, and a page has
        none to give an element sized by percentage. -->
   <div bind:this={pocket.panel} style="height: 480px; width: 100%">
-    <FileView {...mounted.props} />
+    <FileView {...fixture.props} />
   </div>
   {test(async ({ expect, note, capture, user }) => {
-    await h.settled();
-    const opened = h.heightOf(pocket.panel, "runner");
+    await h.waitForLayout();
+    const openHeight = h.heightOf(pocket.panel, "runner");
     await capture(pocket.panel, "open");
 
     await user.click(h.mustFind(pocket.panel, "run-collapse"));
     await h.sleep(300);
 
-    const shut = h.heightOf(pocket.panel, "runner");
-    note(`${opened}px open, ${shut}px shut`);
+    const shutHeight = h.heightOf(pocket.panel, "runner");
+    note(`${openHeight}px open, ${shutHeight}px shut`);
     await capture(pocket.panel, "shut");
 
-    expect(shut).toBeLessThan(opened);
-    expect(shut).toBeGreaterThan(0);
+    expect(shutHeight).toBeLessThan(openHeight);
+    expect(shutHeight).toBeGreaterThan(0);
     expect(h.mustFind(pocket.panel, "outputs").hidden).toBe(true);
 
     await user.click(h.mustFind(pocket.panel, "run-collapse"));
@@ -838,7 +838,7 @@
     note(`${reopenedHeight}px reopened`);
     await capture(pocket.panel, "reopened");
 
-    expect(reopenedHeight).toBeGreaterThan(shut);
+    expect(reopenedHeight).toBeGreaterThan(shutHeight);
     expect(h.mustFind(pocket.panel, "outputs").hidden).toBe(false);
   })}
 {/snippet}
@@ -854,14 +854,14 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const mounted = h.panel("exercise.py", (to) => (pocket.hidden = to))}
+  {@const fixture = h.panel("exercise.py", (to) => (pocket.hidden = to))}
   <!-- A definite height: the panel splits what it is given, and a page has
        none to give an element sized by percentage. -->
   <div bind:this={pocket.panel} style="height: 480px; width: 100%">
-    <FileView {...mounted.props} />
+    <FileView {...fixture.props} />
   </div>
   {test(async ({ expect, note, capture, user }) => {
-    await h.settled();
+    await h.waitForLayout();
     const button = h.mustFind(pocket.panel, "maximize");
     expect(button.getAttribute("aria-pressed")).toBe("false");
 
@@ -871,7 +871,7 @@
     note(`asked to hide the neighbors: ${pocket.hidden}`);
     await capture(pocket.panel);
 
-    expect(mounted.maximized.on).toBe(true);
+    expect(fixture.maximization.on).toBe(true);
     expect(pocket.hidden).toBe(true);
     expect(h.mustFind(pocket.panel, "maximize").getAttribute("aria-pressed")).toBe(
       "true",
@@ -880,7 +880,7 @@
     await user.click(h.mustFind(pocket.panel, "maximize"));
     await h.frames(2);
 
-    expect(mounted.maximized.on).toBe(false);
+    expect(fixture.maximization.on).toBe(false);
     expect(pocket.hidden).toBe(false);
   })}
 {/snippet}
@@ -895,17 +895,17 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const mounted = h.panel("settings.json", undefined, {
+  {@const fixture = h.panel("settings.json", undefined, {
     path: "settings.json",
     source: h.SETTINGS_TEXT,
     room: true,
-    watched: h.WATCHED,
+    watchedStates: h.WATCHED_STATES,
   })}
   <div bind:this={pocket.panel} style="height: 480px; width: 100%">
-    <FileView {...mounted.props} />
+    <FileView {...fixture.props} />
   </div>
   {test(async ({ expect, capture, user }) => {
-    await h.settled();
+    await h.waitForLayout();
     expect(h.regionIn(pocket.panel, "settings-form")).not.toBe(null);
     expect(h.regionIn(pocket.panel, "settings-text")).toBe(null);
     await capture(pocket.panel, "form");
@@ -931,13 +931,13 @@
     path: "week-1/settings.json",
     source: h.SETTINGS_TEXT,
     room: true,
-    watched: h.WATCHED,
+    watchedStates: h.WATCHED_STATES,
   })}
   {@const unnamed = h.panel("settings.json", undefined, {
     path: "settings.json",
     source: h.SETTINGS_TEXT,
     room: true,
-    watched: [],
+    watchedStates: [],
   })}
   <div bind:this={pocket.deeper} style="height: 240px; width: 100%">
     <FileView {...deeper.props} />
@@ -946,7 +946,7 @@
     <FileView {...unnamed.props} />
   </div>
   {test(async ({ expect }) => {
-    await h.settled();
+    await h.waitForLayout();
     for (const panel of [pocket.deeper, pocket.unnamed]) {
       expect(h.regionIn(panel, "settings")).toBe(null);
       expect(panel.querySelector(".monaco-editor")).not.toBe(null);
@@ -964,14 +964,14 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const mounted = h.panel("notes.txt")}
+  {@const fixture = h.panel("notes.txt")}
   <!-- A definite height: the panel splits what it is given, and a page has
        none to give an element sized by percentage. -->
   <div bind:this={pocket.panel} style="height: 480px; width: 100%">
-    <FileView {...mounted.props} />
+    <FileView {...fixture.props} />
   </div>
   {test(async ({ expect, note, capture, user }) => {
-    await h.settled();
+    await h.waitForLayout();
     note(`${h.sashesIn(pocket.panel).length} handle(s)`);
     await capture(pocket.panel);
 

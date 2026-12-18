@@ -4,7 +4,7 @@
  * deliver. Imported by `tree-drops.ts` as a type only; `FileTree.harness.ts`
  * uses `entriesFor` to drop folders on the panel.
  */
-import { droppedIn, walked, type Entry } from "./tree-drops";
+import { readDropItems, walkDrop, type Entry } from "./tree-drops";
 
 /** A string is a file holding that text; an object is a folder. */
 export type Spec = { [name: string]: string | Spec };
@@ -20,7 +20,7 @@ export const entriesFor = (spec: Spec, batch = 100): Entry[] =>
         isFile: true,
         isDirectory: false,
         name,
-        file: (found) => found(new File([inside], name)),
+        file: (onFile) => onFile(new File([inside], name)),
       };
     return {
       isFile: false,
@@ -29,19 +29,19 @@ export const entriesFor = (spec: Spec, batch = 100): Entry[] =>
       createReader: () => {
         let rest = entriesFor(inside, batch);
         return {
-          readEntries: (found) => {
+          readEntries: (onEntries) => {
             const now = rest.slice(0, batch);
             rest = rest.slice(batch);
-            setTimeout(() => found(now));
+            setTimeout(() => onEntries(now));
           },
         };
       },
     };
   });
 
-/** What walking a drop of `dropped` finds: each file's path and text, and every folder. */
-export const walkedFrom = async (dropped: Spec, batch?: number) => {
-  const { files, folders } = await walked(entriesFor(dropped, batch));
+/** What walking a drop of `droppedSpec` finds: each file's path and text, and every folder. */
+export const walkDropOf = async (droppedSpec: Spec, batch?: number) => {
+  const { files, folders } = await walkDrop(entriesFor(droppedSpec, batch));
   return {
     files: await Promise.all(
       files.map(async ({ path, file }): Promise<[string, string]> => [path, await file.text()]),
@@ -73,8 +73,8 @@ const shapes = {
   "text only": () => ({ items: [item(null, null, "string")], files: [] }),
 };
 
-/** What `droppedIn` takes out of a transfer of `shape`, each as `entry:` or `file:` and its name. */
-export const carriedBy = (shape: keyof typeof shapes) =>
-  droppedIn(shapes[shape]() as never).map((one) =>
+/** What `readDropItems` takes out of a transfer of `shape`, each as `entry:` or `file:` and its name. */
+export const readTransferOfShape = (shape: keyof typeof shapes) =>
+  readDropItems(shapes[shape]() as never).map((one) =>
     "isFile" in one ? `entry:${one.name}` : `file:${one.name}`,
   );

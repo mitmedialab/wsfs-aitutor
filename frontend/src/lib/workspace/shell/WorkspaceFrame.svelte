@@ -5,7 +5,7 @@
 
   ```svelte
   <WorkspaceFrame title="hello.py" event="Week 1" course="Intro to Python">
-    <WorkspacePane {workspace} {entering} />
+    <WorkspacePane {workspace} {enter} />
   </WorkspaceFrame>
   ```
 -->

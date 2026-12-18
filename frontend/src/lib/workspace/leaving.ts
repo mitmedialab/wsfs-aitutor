@@ -14,7 +14,7 @@ import type { OpenFile } from "./open-file.svelte";
  * Keep every open file's typing when the page is hidden or goes; returns what
  * stops listening. Nothing happens outside a browser.
  */
-export const keepingOnLeaving = (openFiles: ReadonlyMap<Id, OpenFile>): (() => void) => {
+export const keepOnLeaving = (openFiles: ReadonlyMap<Id, OpenFile>): (() => void) => {
   /**
    * The page going away is a close that nobody clicked.
    *

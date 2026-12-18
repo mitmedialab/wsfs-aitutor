@@ -1,7 +1,7 @@
 /**
  * A room's shared text made to say something: changing as little as
  * possible (`become`), two people's changes to one text merged as Yjs merges
- * them (`merged`), and what a person typed before their editor was bound
+ * them (`merge`), and what a person typed before their editor was bound
  * carried into the room (`carryIn`, which `open-file.svelte.ts` calls).
  */
 import * as Y from "yjs";
@@ -31,27 +31,27 @@ export const become = (text: Y.Text, next: string) => {
 };
 
 /**
- * Two texts made from `opened` without either seeing the other, as one: each
+ * Two texts made from `base` without either seeing the other, as one: each
  * change where it was made, as Yjs merges two people typing at once.
  *
- * Done in two scratch documents that both begin as `opened`, because the
- * changes are known only as texts: the difference from `opened` to each is
+ * Done in two scratch documents that both begin as `base`, because the
+ * changes are known only as texts: the difference from `base` to each is
  * what each person did.
  */
-export const merged = (opened: string, ours: string, theirs: string): string => {
-  const base = new Y.Doc();
-  base.getText(CONTENT).insert(0, opened);
-  const start = Y.encodeStateAsUpdate(base);
-  const made = (text: string) => {
+export const merge = (base: string, ours: string, theirs: string): string => {
+  const baseDoc = new Y.Doc();
+  baseDoc.getText(CONTENT).insert(0, base);
+  const start = Y.encodeStateAsUpdate(baseDoc);
+  const createDoc = (text: string) => {
     const doc = new Y.Doc();
     Y.applyUpdate(doc, start);
     become(doc.getText(CONTENT), text);
     return doc;
   };
-  const [mine, others] = [made(ours), made(theirs)];
+  const [mine, others] = [createDoc(ours), createDoc(theirs)];
   Y.applyUpdate(mine, Y.encodeStateAsUpdate(others, Y.encodeStateVector(mine)));
   const out = mine.getText(CONTENT).toString();
-  for (const doc of [base, mine, others]) doc.destroy();
+  for (const doc of [baseDoc, mine, others]) doc.destroy();
   return out;
 };
 
@@ -74,36 +74,36 @@ export const merged = (opened: string, ours: string, theirs: string): string => 
 export const carryIn = (text: Y.Text, base: string, ours: string) => {
   const theirs = text.toString();
   if (ours === base || theirs === ours) return;
-  become(text, theirs === base ? ours : merged(base, ours, theirs));
+  become(text, theirs === base ? ours : merge(base, ours, theirs));
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `room-text.harness.ts`.
 import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { carriedIn } from "./room-text.harness";
+import type { carryIntoRoom } from "./room-text.harness";
 
-declare namespace CarryingIn {
+declare namespace CarryIn {
   /**
    * Typing done in an editor before it was bound to its room reaches the
    * room, whatever reached the room meanwhile, and only once.
    */
-  export type Carried = Table<
-    typeof carriedIn,
+  export type CarriedTyping = Table<
+    typeof carryIntoRoom,
     [
       /** the room still says what the editor opened on: the typing goes in as it is */
-      [args: [opened: "a = 1\n", typed: "a = 12\n", holds: "a = 1\n"], expected: "a = 12\n"],
+      [args: [base: "a = 1\n", ours: "a = 12\n", theirs: "a = 1\n"], expected: "a = 12\n"],
       /** somebody added a line above while it opened: both are kept */
       [
-        args: [opened: "a = 1\nb = 2\n", typed: "a = 1\nb = 2\nc = 3\n", holds: "# sums\na = 1\nb = 2\n"],
+        args: [base: "a = 1\nb = 2\n", ours: "a = 1\nb = 2\nc = 3\n", theirs: "# sums\na = 1\nb = 2\n"],
         expected: "# sums\na = 1\nb = 2\nc = 3\n",
       ],
       /** somebody took a line out while it opened, and the person changed another: both changes stand */
-      [args: [opened: "a = 1\nb = 2\n", typed: "a = 1\nb = 20\n", holds: "b = 2\n"], expected: "b = 20\n"],
+      [args: [base: "a = 1\nb = 2\n", ours: "a = 1\nb = 20\n", theirs: "b = 2\n"], expected: "b = 20\n"],
       /** the room already says what was typed: it is not added twice */
-      [args: [opened: "a = 1\n", typed: "a = 12\n", holds: "a = 12\n"], expected: "a = 12\n"],
+      [args: [base: "a = 1\n", ours: "a = 12\n", theirs: "a = 12\n"], expected: "a = 12\n"],
       /** nothing was typed: the room is left as it is */
-      [args: [opened: "a = 1\n", typed: "a = 1\n", holds: "a = 1\nb = 2\n"], expected: "a = 1\nb = 2\n"],
+      [args: [base: "a = 1\n", ours: "a = 1\n", theirs: "a = 1\nb = 2\n"], expected: "a = 1\nb = 2\n"],
     ]
   >;
 }

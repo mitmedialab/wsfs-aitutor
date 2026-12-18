@@ -12,7 +12,7 @@
  * they open -- is asking them to re-answer a question they have answered.
  *
  * NOT ONLY A VIEW. What the panel shows is also what a question to the tutor
- * carries: `tutor-question.ts` builds the runs it attaches through `shown`,
+ * carries: `tutor-question.ts` builds the runs it attaches through `selectShown`,
  * so a student who has hidden eight runs is not quietly sending them anyway.
  * The runs themselves are kept either way -- turning this back off brings the
  * history back, because nothing was thrown away to hide it.
@@ -25,7 +25,7 @@ const KEY = "wsfs:runs:only-latest";
  * rendered on a server and a browser that has been told to keep nothing.
  * Neither is a reason to fail to draw a terminal.
  */
-const stored = (): boolean | undefined => {
+const readStored = (): boolean | undefined => {
   try {
     const storedValue = globalThis.localStorage?.getItem(KEY);
     if (storedValue === null || storedValue === undefined) return undefined;
@@ -54,7 +54,7 @@ export class RunHistory {
 
   constructor({ remember = true }: { remember?: boolean } = {}) {
     this.#remember = remember;
-    if (remember) this.#onlyLatest = stored() ?? false;
+    if (remember) this.#onlyLatest = readStored() ?? false;
   }
 
   /** Whether only the most recent run is shown. */
@@ -77,7 +77,7 @@ export class RunHistory {
    * has the runs themselves. Both want the same slice of the same list, and
    * the rule for which slice lives here so they cannot drift apart.
    */
-  shown<T>(runs: readonly T[]): T[] {
+  selectShown<T>(runs: readonly T[]): T[] {
     return this.#onlyLatest ? runs.slice(-1) : [...runs];
   }
 }
@@ -100,7 +100,7 @@ declare namespace RunHistory {
     {
       before: ["run 1", "run 2", "run 3"];
       after: ["run 3"];
-      unremembered: ["run 1", "run 2", "run 3"];
+      withoutMemory: ["run 1", "run 2", "run 3"];
     }
   >;
 }

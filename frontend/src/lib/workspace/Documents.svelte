@@ -6,7 +6,7 @@
   what fills it is `tabs.ts`.
 
   ```svelte
-  <Documents components={{ file: FileView }} {maximized} onready={(api) => ...} />
+  <Documents components={{ file: FileView }} {maximization} onready={(api) => ...} />
   ```
 -->
 <script lang="ts">
@@ -19,19 +19,19 @@
   import FileText from "@lucide/svelte/icons/file-text";
   import { appearance } from "./appearance.svelte";
   import type FileView from "./FileView.svelte";
-  import type { Maximized } from "./maximized.svelte";
+  import type { Maximization } from "./maximized.svelte";
 
   type Components = { file: typeof FileView };
 
   let {
     components,
-    maximized,
+    maximization,
     onready,
   }: {
     /** What draws each tab: a `FileView`. */
     components: Components;
     /** What a double-click on a tab toggles. */
-    maximized: Maximized;
+    maximization: Maximization;
     /** Handed the dock's api once it is up. */
     onready: (api: ViewAPI<"dock", Components>) => void;
   } = $props();
@@ -48,7 +48,7 @@
   behavior that makes two files sit side by side.
 -->
 {#snippet fileTab(props: AuxiliaryDockPanelProps["tab"])}
-  <DefaultDockTab {...props} ondblclick={maximized.toggle} />
+  <DefaultDockTab {...props} ondblclick={maximization.toggle} />
 {/snippet}
 
 {#snippet nothingOpen()}

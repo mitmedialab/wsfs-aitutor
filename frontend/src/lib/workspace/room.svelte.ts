@@ -25,22 +25,22 @@ import * as Y from "yjs";
 
 import { contract, rooms } from "../wsfs";
 import { record } from "./room-record";
-import { Storing } from "./room-store";
+import { RoomStore } from "./room-store";
 import { CONTENT } from "./room-text";
-import type { Provider, Replacement, Sending, Trouble, Written } from "./room-types";
+import type { Provider, Replacement, OutgoingWrite, Trouble, WriteResult } from "./room-types";
 import type { Rooms } from "./rooms";
 
-export { become, carryIn, merged } from "./room-text";
+export { become, carryIn, merge } from "./room-text";
 export type {
   Enter,
-  Held,
+  HeldWrite,
   Host,
   Persist,
   Provider,
   Replacement,
-  Sending,
+  OutgoingWrite,
   Trouble,
-  Written,
+  WriteResult,
 } from "./room-types";
 
 /** One file's room, and what it knows about the file underneath it. */
@@ -65,7 +65,7 @@ export class Room {
    * bytes into. What the user is looking at is now a picture of a file that no
    * longer exists, and this is what says so.
    */
-  replaced = $state<Replacement | undefined>(undefined);
+  replacement = $state<Replacement | undefined>(undefined);
 
   /** Reaching the others right now. Reactive, because a banner depends on it. */
   attached = $state(false);
@@ -84,7 +84,7 @@ export class Room {
    * finishes. Without this, all four look identical from outside: a promise
    * that has not settled and a file that never binds.
    */
-  opening = $state("not started");
+  openStage = $state("not started");
 
   /**
    * Heard something while detached, and has not caught up since.
@@ -93,7 +93,7 @@ export class Room {
    * was away is ONE gap between what it holds and what the file says, and the
    * server closes a gap of any size in one go.
    */
-  #missed = $state(false);
+  #behind = $state(false);
 
   #provider: Provider | undefined;
   #leave: (() => void) | undefined;
@@ -101,7 +101,7 @@ export class Room {
   #stopKeeping: (() => Promise<void>) | undefined;
 
   /** Its text written back, or kept when it may not be: see `room-store.ts`. */
-  readonly #storing = new Storing(this);
+  readonly #roomStore = new RoomStore(this);
   /**
    * The attach in flight, so that a second caller waits for the first.
    *
@@ -109,7 +109,7 @@ export class Room {
    * provider that has been constructed but has not yet received the document
    * is exactly the state everything here is careful not to act in.
    */
-  #attaching: Promise<void> | undefined;
+  #pendingAttach: Promise<void> | undefined;
 
   constructor(
     readonly entry: string,
@@ -151,7 +151,7 @@ export class Room {
    * conflating them is what made the editor jump on every keystroke.
    */
   get #withheld(): (Trouble & { sayable: boolean }) | undefined {
-    if (this.replaced !== undefined)
+    if (this.replacement !== undefined)
       return {
         message: "this file is not text any more",
         passing: false,
@@ -170,7 +170,7 @@ export class Room {
          */
         sayable: false,
       };
-    if (rooms.isSpeaking({ attached: this.attached, behind: this.#missed }))
+    if (rooms.isSpeaking({ attached: this.attached, behind: this.#behind }))
       return undefined;
     return {
       message: this.attached ? "catching up" : "not reaching anybody",
@@ -211,13 +211,13 @@ export class Room {
    * on the way back in, and doing it now would act on a document that is about
    * to be merged with everybody else's.
    */
-  heard(transaction: contract.Transaction) {
-    // See `Room.HeardWhileDetached`.
+  hear(transaction: contract.Transaction) {
+    // See `Room.WriteWhileDetached`.
     if (!this.attached) {
-      this.#missed = true;
+      this.#behind = true;
       return;
     }
-    void this.#told(transaction).catch(() => this.#findOut());
+    void this.#checkWrite(transaction).catch(() => this.#findOut());
   }
 
   /**
@@ -226,7 +226,7 @@ export class Room {
    * anybody here can know -- and it is the only reason a client reads a
    * version it did not ask for.
    */
-  async #told(transaction: contract.Transaction) {
+  async #checkWrite(transaction: contract.Transaction) {
     const payload = await this.rooms.workspace.at(this.entry, transaction);
     if (payload.kind === "binary") {
       await this.standDown(transaction, payload.mime);
@@ -253,7 +253,7 @@ export class Room {
     try {
       await this.catchUp();
     } catch {
-      this.#missed = true;
+      this.#behind = true;
     }
   }
 
@@ -266,9 +266,9 @@ export class Room {
    */
   async recall(): Promise<void> {
     if (this.#stopKeeping !== undefined) return;
-    const { loaded, stop } = this.rooms.persist(this.entry, this.doc);
+    const { whenLoaded, stop } = this.rooms.persist(this.entry, this.doc);
     this.#stopKeeping = stop;
-    await loaded;
+    await whenLoaded;
   }
 
   /**
@@ -293,14 +293,14 @@ export class Room {
   }
 
   /** Resolves once everything typed here has reached the room. */
-  async handedOver(): Promise<void> {
-    await this.#provider?.handedOver();
+  async waitForHandOver(): Promise<void> {
+    await this.#provider?.waitForHandOver();
   }
 
   /** Have the server bring this room up to whatever the file now says. */
   async catchUp(): Promise<void> {
     this.base = await this.rooms.host.settle(this.entry);
-    this.#missed = false;
+    this.#behind = false;
   }
 
   /**
@@ -310,8 +310,8 @@ export class Room {
    * -- and the server reads that claim to tell a write the room made from one
    * it did not, which is what stops its own text being carried back in.
    */
-  send(): Sending {
-    return this.#storing.send();
+  send(): OutgoingWrite {
+    return this.#roomStore.send();
   }
 
   /**
@@ -324,17 +324,17 @@ export class Room {
    * refusing -- `send` is the one that refuses, and by then there is nothing
    * left to wait for.
    */
-  async store(): Promise<Written> {
-    if (this.attached) await this.#provider?.handedOver();
-    const sending = this.send();
-    if (sending.held) {
-      await sending.settled;
-      return sending;
+  async store(): Promise<WriteResult> {
+    if (this.attached) await this.#provider?.waitForHandOver();
+    const outgoing = this.send();
+    if (outgoing.held) {
+      await outgoing.settled;
+      return outgoing;
     }
-    const answer = await sending.settled;
+    const answer = await outgoing.settled;
     return {
       held: false,
-      transaction: sending.transaction,
+      transaction: outgoing.transaction,
       rejected: answer.rejected,
     };
   }
@@ -342,11 +342,11 @@ export class Room {
   /**
    * Bytes landing over this file from somewhere local -- a kernel, a tool.
    *
-   * The remote case arrives through `heard` and is found out by reading the
+   * The remote case arrives through `hear` and is found out by reading the
    * file. This is the same conclusion reached one step earlier, by a caller
    * that already has the bytes in its hand and knows they are not text.
    */
-  tookAway(at: contract.Version, mime: string): Promise<void> {
+  yieldToBytes(at: contract.Version, mime: string): Promise<void> {
     return this.standDown(at, mime);
   }
 
@@ -360,22 +360,22 @@ export class Room {
    * stored. Nobody chose that; it just happened to them.
    */
   async standDown(at: contract.Version, mime: string | null): Promise<void> {
-    if (this.replaced !== undefined) return;
-    const kept = await this.#storing.keepWhatWasShowing();
-    this.replaced = { entry: this.entry, at, mime, kept };
+    if (this.replacement !== undefined) return;
+    const keptTransaction = await this.#roomStore.keepWhatWasShowing();
+    this.replacement = { entry: this.entry, at, mime, keptTransaction };
   }
 
   /**
    * Join the collaboration service and wait for the document, up to 30s.
    *
    * Callers at the same time share one attempt; after a failed one, the next
-   * call tries again. See `Room.AttachedOnce` and `Room.AgainAfterGivingUp`.
+   * call tries again. See `Room.SharedAttach` and `Room.AgainAfterGivingUp`.
    */
   attach(): Promise<void> {
-    return (this.#attaching ??= this.#attached());
+    return (this.#pendingAttach ??= this.#attachProvider());
   }
 
-  async #attached(): Promise<void> {
+  async #attachProvider(): Promise<void> {
     const { provider, leave } = this.rooms.enter(this.entry, this.doc);
     this.#provider = provider;
     this.#leave = leave;
@@ -383,20 +383,20 @@ export class Room {
     this.#ahead = provider.ahead();
     this.#unwatch = provider.watch(() => (this.#ahead = provider.ahead()));
     try {
-      await this.#syncing(provider);
+      await this.#waitForSync(provider);
     } catch (reason) {
       // Cleared so a later attempt is allowed to try again rather than
       // resolving instantly against the promise that failed.
-      this.#attaching = undefined;
+      this.#pendingAttach = undefined;
       throw reason;
     }
     this.attached = true;
   }
 
-  #syncing(provider: Provider): Promise<void> {
-    return new Promise<void>((synced, gaveUp) => {
-      const timer = setTimeout(() => gaveUp(new Error("never synced")), 30_000);
-      const ready = () => (clearTimeout(timer), synced());
+  #waitForSync(provider: Provider): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("never synced")), 30_000);
+      const ready = () => (clearTimeout(timer), resolve());
       if (provider.synced) return ready();
       provider.once("synced", ready);
     });
@@ -418,7 +418,7 @@ export class Room {
     this.#provider = undefined;
     this.awareness = undefined;
     this.#leave = undefined;
-    this.#attaching = undefined;
+    this.#pendingAttach = undefined;
     this.attached = false;
   }
 
@@ -431,8 +431,8 @@ export class Room {
    */
   async reattach(): Promise<void> {
     await this.attach();
-    await this.#provider?.handedOver();
-    await this.#storing.handedOn();
+    await this.#provider?.waitForHandOver();
+    await this.#roomStore.clearDrafts();
     await this.catchUp();
   }
 
@@ -444,7 +444,7 @@ export class Room {
    * person does inside it. Anybody who finds this room in the register during
    * that window is finding one that is going, and must build its own.
    */
-  going = false;
+  isClosing = false;
 
   /**
    * Put the document down, having finished writing it.
@@ -455,7 +455,7 @@ export class Room {
    * document is torn down is exactly that loss.
    */
   async dispose(): Promise<void> {
-    this.going = true;
+    this.isClosing = true;
     this.detach();
     await this.#stopKeeping?.();
     this.#stopKeeping = undefined;
@@ -468,14 +468,14 @@ export class Room {
 // with every other type from a build. The service, host and disk they talk to
 // answer in memory: see `room.harness.ts`.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { attachedAgainAfterGivingUp, attachedTwiceAtOnce, heardWhileDetached } from "./room.harness";
+import type { attachAgainAfterGivingUp, attachTwiceAtOnce, hearWhileDetached } from "./room.harness";
 
 declare namespace Room {
   /** two callers attaching at once share one attempt, and join the service once */
-  export type AttachedOnce = Expect<
-    Invoke<typeof attachedTwiceAtOnce, []>,
+  export type SharedAttach = Expect<
+    Invoke<typeof attachTwiceAtOnce, []>,
     "=",
-    { entered: 1; attached: true }
+    { enterCount: 1; attached: true }
   >;
 
   /**
@@ -483,9 +483,9 @@ declare namespace Room {
    * and the NEXT attach tries again rather than being handed the same failure.
    */
   export type AgainAfterGivingUp = Expect<
-    Invoke<typeof attachedAgainAfterGivingUp, []>,
+    Invoke<typeof attachAgainAfterGivingUp, []>,
     "=",
-    { first: "never synced"; second: "attached"; entered: 2; attached: true }
+    { first: "never synced"; second: "attached"; enterCount: 2; attached: true }
   >;
 
   /**
@@ -493,8 +493,8 @@ declare namespace Room {
    * reads nothing -- and may not write the file back until it has attached
    * AND caught up.
    */
-  export type HeardWhileDetached = Expect<
-    Invoke<typeof heardWhileDetached, []>,
+  export type WriteWhileDetached = Expect<
+    Invoke<typeof hearWhileDetached, []>,
     "=",
     { readThen: 0; speaksOnAttaching: false; speaksAfterCatchingUp: true }
   >;

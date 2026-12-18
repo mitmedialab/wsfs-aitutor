@@ -41,7 +41,7 @@ export const shared = (name: string, source = "print('hi')\n") => {
     onEditor: (editor: monaco.editor.IStandaloneCodeEditor) => {
       happened.push("watched");
       const watching = new UserEdits(editor, text);
-      watching.subscribe({ edited: (edit) => edits.push(edit) });
+      watching.subscribe({ edit: (edit) => edits.push(edit) });
       return watching;
     },
     onBinding: () => void happened.push("bound"),

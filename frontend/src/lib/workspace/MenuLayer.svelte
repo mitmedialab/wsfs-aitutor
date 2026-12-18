@@ -22,7 +22,7 @@
     children: Snippet;
   };
 
-  const supported = () =>
+  const isSupported = () =>
     typeof HTMLElement !== "undefined" && "popover" in HTMLElement.prototype;
 </script>
 
@@ -56,7 +56,7 @@
 
   $effect(() => {
     const element = layer;
-    if (element === undefined || !supported()) return;
+    if (element === undefined || !isSupported()) return;
     try {
       element.showPopover();
     } catch {

@@ -6,7 +6,7 @@
   Each open text file is bound to a shared document (a room), so what is
   typed reaches the file and everybody else with it open. Runs are recorded
   against a snapshot of what was on screen, and announced on `model` as
-  `executed`. Most hosts want `shell/WorkspacePane.svelte`, which wraps this
+  `execution`. Most hosts want `shell/WorkspacePane.svelte`, which wraps this
   with the notices that belong above it.
 
   This component lays out the panels and wires the parts together; each part
@@ -19,7 +19,7 @@
   `activity.ts`. Keeping typing as the page goes: `leaving.ts`.
 
   ```svelte
-  <Workspace {workspace} {entering} model={new Model()} />
+  <Workspace {workspace} {enter} model={new Model()} />
   ```
 -->
 <script lang="ts" module>
@@ -39,7 +39,7 @@
    * `maximized.svelte.ts`. Its own module so it can be made (and tested)
    * without loading everything this component does.
    */
-  export { Maximized } from "./maximized.svelte";
+  export { Maximization } from "./maximized.svelte";
 
   /**
    * What a person is shown of a workspace: everything (`full`), one file
@@ -63,7 +63,7 @@
   import "../dockview/styles/dockview.css";
   import { LayoutPriority } from "dockview";
   import FileTree, { Model as FileTreeModel, type Id } from "./FileTree.svelte";
-  import { Maximized } from "./maximized.svelte";
+  import { Maximization } from "./maximized.svelte";
   import { appearance } from "./appearance.svelte";
   import FileView from "./FileView.svelte";
   import Documents from "./Documents.svelte";
@@ -73,7 +73,7 @@
   import FolderTree from "@lucide/svelte/icons/folder-tree";
   import type { Enter } from "./room.svelte";
   import { Rooms } from "./rooms";
-  import { hostedIn, persisting } from "./collaborator";
+  import { createHost, persist } from "./collaborator";
   import { InView } from "./inview.svelte";
   import PanelHeading from "./shell/PanelHeading.svelte";
   import TextSizeSlider from "./shell/TextSizeSlider.svelte";
@@ -92,16 +92,16 @@
   import { openFilesOverride } from "./override";
   import { cppRunnerFor, kernelPoolFor } from "./kernels";
   import { addonHandle, codeHands, createReach } from "./handles";
-  import { recordingRuns, type Model } from "./recording";
+  import { createRunRecorder, type Model } from "./recording";
   import { createTutorAsker } from "./tutor-question";
-  import { keepingOnLeaving } from "./leaving";
+  import { keepOnLeaving } from "./leaving";
   import { fileTabs } from "./tabs";
   import { Activity } from "./activity";
 
   let {
     model,
     workspace,
-    entering,
+    enter,
     onEditor,
     onSnapshot,
     oneFileAtATime = false,
@@ -127,7 +127,7 @@
      * that wants to say "given a room reaching nobody" answers the
      * provider's questions itself.
      */
-    entering: Enter;
+    enter: Enter;
     /** Every editor as it mounts -- for type tracking later, and for a test
      *  that wants to drive one the way a person does. */
     onEditor?: NonModelEditorProps["onEditor"];
@@ -241,7 +241,7 @@
    */
   const aside = $derived(addons.find((addon) => addon.aside)?.aside);
 
-  let studying = $state.raw<WorkspaceHandle>();
+  let asideHandle = $state.raw<WorkspaceHandle>();
 
   /** What the add-ons hear. See `activity.ts`, `reportRunEnd` and `tabs.ts`. */
   const events = new Events<WorkspaceEvents>();
@@ -268,9 +268,9 @@
 
   /**
    * Whether the documents have been given the whole workspace, shared between
-   * every open file's toolbar and every one of their tabs. See `Maximized`.
+   * every open file's toolbar and every one of their tabs. See `Maximization`.
    */
-  const maximized = new Maximized();
+  const maximization = new Maximization();
 
   const conversation = new Conversation();
 
@@ -345,9 +345,9 @@
      */
     const rooms = new Rooms(
       workspace,
-      entering,
-      hostedIn(workspace),
-      persisting,
+      enter,
+      createHost(workspace),
+      persist,
     );
 
     const openFiles = new Map<Id, OpenFile>();
@@ -375,12 +375,12 @@
      * -- an upload still on its way -- is on screen before it is in the
      * index, so it would be left out until something else moved.
      */
-    let workspaceChanged = $state(0);
-    cleanup.add(workspace.watch(() => workspaceChanged++));
+    let workspaceChanges = $state(0);
+    cleanup.add(workspace.watch(() => workspaceChanges++));
 
     /** What the assistant panel lists as going with the next question: every file on screen. */
     const listFilesOnScreen = () => {
-      void workspaceChanged;
+      void workspaceChanges;
       const current = snapshot();
       return current.visible.map(({ entry, path, executions }) => ({
         entry,
@@ -439,7 +439,7 @@
                * The LENGTH is said and the text is not: what a student is
                * drafting to a tutor is theirs until they send it.
                */
-              typed: (length: number) => reportAction("prompt typing", { length }),
+              reportTyping: (length: number) => reportAction("prompt typing", { length }),
             },
             {
               /* A host's own panel gets more room than the assistant. */
@@ -458,12 +458,12 @@
 
     const tabsAPI: TabsAPI = _tabsAPI!;
 
-    /** Maximizing hides the tree and the tutor. See `Maximized.over`. */
-    const shown = [
+    /** Maximizing hides the tree and the tutor. See `Maximization.over`. */
+    const sidePanels = [
       ...(layout.kind === "full" ? [explorer.panel.api] : []),
       ...(assistant ? [assistant.panel.api] : []),
     ];
-    cleanup.add(maximized.over(shown, tabsAPI));
+    cleanup.add(maximization.over(sidePanels, tabsAPI));
     if (layout.kind !== "full") explorer.panel.api.setVisible(false);
     /* The tutor alone; with no tutor, the server never answers `chat`, and the files stay. */
     if (layout.kind === "chat" && assistant) dock.panel.api.setVisible(false);
@@ -517,7 +517,7 @@
       askTheTutor: (text, extra) => askTheTutor(text, extra),
       kernels: () => kernelPool,
     });
-    studying = handle;
+    asideHandle = handle;
 
     /** What the tutor's code tools may do here, for as long as this is open. See `handles.ts`. */
     cleanup.add(
@@ -548,7 +548,7 @@
     const pathOf = (entry: Id) => openFiles.get(entry)?.path ?? workspace.index().of(entry) ?? "";
 
     /** A run, recorded against what was on screen as it started. See `recording.ts`. */
-    const onCodeExecution = recordingRuns({ workspace, snapshot, openFiles, model, reportAction });
+    const onCodeExecution = createRunRecorder({ workspace, snapshot, openFiles, model, reportAction });
 
     /** A question, sent with what the person is looking at. See `tutor-question.ts`. */
     const askTheTutor = createTutorAsker({
@@ -566,7 +566,7 @@
     const editorProps: EditorHooks = {
       onEditor,
       /** Typing is acting. */
-      onUserEdit: activity.edited,
+      onUserEdit: activity.reportEdit,
     };
 
     /**
@@ -580,7 +580,7 @@
       rooms,
       openFiles,
       inView,
-      maximized,
+      maximization,
       snapshot,
       events,
       reportAction,
@@ -594,8 +594,8 @@
         workspace,
         textSize: textSizes.documents,
         runs,
-        maximized,
-        onFinished: (outcome: Outcome) => reportRunEnd(id, outcome),
+        maximization,
+        onRunEnd: (outcome: Outcome) => reportRunEnd(id, outcome),
         onRun: onCodeExecution,
       }),
     });
@@ -610,9 +610,9 @@
     );
 
     /** Leaving the page, or hiding it, keeps what was typed. See `leaving.ts`. */
-    cleanup.add(keepingOnLeaving(openFiles));
+    cleanup.add(keepOnLeaving(openFiles));
 
-    cleanup.add(...dockTabs.following());
+    cleanup.add(...dockTabs.keepInStep());
 
     /**
      * The one file this layout shows, open from the start: as soon as the
@@ -620,14 +620,14 @@
      */
     if ((layout.kind === "file_and_chat" || layout.kind === "file") && layout.file) {
       const path = layout.file;
-      const opened = () => {
-        const found = workspace.index().at(path);
-        if (found) void openEntry({ id: found.id, path });
-        return found !== undefined;
+      const openLayoutFile = () => {
+        const entry = workspace.index().at(path);
+        if (entry) void openEntry({ id: entry.id, path });
+        return entry !== undefined;
       };
-      if (!opened()) {
+      if (!openLayoutFile()) {
         const stop = workspace.watch(() => {
-          if (opened()) stop();
+          if (openLayoutFile()) stop();
         });
         cleanup.add(stop);
       }
@@ -683,11 +683,11 @@
   "grid",
   { onready: (api: ViewAPI<"dock", typeof tabs>) => void }
 >)}
-  <Documents components={tabs} {maximized} {onready} />
+  <Documents components={tabs} {maximization} {onready} />
 {/snippet}
 
 {#snippet assistant({
-  params: { snapshot, filesOnScreen, conversation, ask, typed },
+  params: { snapshot, filesOnScreen, conversation, ask, reportTyping },
 }: PanelProps<
   "grid",
   {
@@ -695,12 +695,12 @@
     filesOnScreen: () => { entry: Id; path: string; executions: number }[];
     conversation: Conversation;
     ask: (text: string) => void;
-    typed: (length: number) => void;
+    reportTyping: (length: number) => void;
   }
 >)}
   <div class="h-full min-h-0 border-l" data-region="assistant">
     {#if aside}
-      {#if studying}{@render aside(studying)}{/if}
+      {#if asideHandle}{@render aside(asideHandle)}{/if}
     {:else}
     <Assistant
       {conversation}
@@ -709,7 +709,7 @@
       textSize={textSizes.assistant}
       onAsk={ask}
       oninput={(event: Event) =>
-        typed(
+        reportTyping(
           (event.currentTarget as HTMLTextAreaElement | null)?.value.length ??
             0,
         )}

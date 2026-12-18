@@ -5,7 +5,7 @@
   parent's height.
 
   ```svelte
-  <WorkspacePane {workspace} {entering} {storage} {room} />
+  <WorkspacePane {workspace} {enter} {storage} {room} />
   ```
 -->
 <script lang="ts">
@@ -30,7 +30,7 @@
 
   let {
     workspace,
-    entering,
+    enter,
     storage,
     room,
     tutor = true,
@@ -45,7 +45,7 @@
     /** The open workspace, from `connect`. */
     workspace: WSFS;
     /** How a room joins its shared document: the collaboration service. */
-    entering: Enter;
+    enter: Enter;
     /** What is wrong with writing the queue down, if anything. */
     storage?: StorageTrouble;
     /** What the last pass at making room found. */
@@ -141,7 +141,7 @@
   <div class="min-h-0 flex-1" data-region="workspace-body">
     <Workspace
       {workspace}
-      {entering}
+      {enter}
       {model}
       {tutor}
       {chat}

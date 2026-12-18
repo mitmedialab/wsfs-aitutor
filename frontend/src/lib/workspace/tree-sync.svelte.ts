@@ -12,7 +12,7 @@
 import { Tree } from "../filetree";
 import type { Change, Submission } from "../wsfs";
 import { warmRoom } from "./collaborator";
-import type { Chosen } from "./transfer";
+import type { ChosenFile } from "./transfer";
 import type { Model } from "./tree-model";
 import { depth, pathInWorkspace, type Id, type Path } from "./tree-paths";
 
@@ -41,7 +41,7 @@ const trackOwnSubmissions = () => {
   const untrack = ({ transaction }: Submission) =>
     transactions.delete(transaction);
   return {
-    tracked: ({ by }: Change) => transactions.has(by),
+    isTracked: ({ by }: Change) => transactions.has(by),
     trackUntilSettled: <T extends Submission>(submission: T) => {
       track(submission);
       const off = untrack.bind(null, submission);
@@ -56,7 +56,7 @@ const trackOwnSubmissions = () => {
  * component goes; returns how an upload adds its rows. Call it while the
  * component is being set up.
  */
-export const syncingTree = ({
+export const syncTree = ({
   model: modelOf,
   readonly: readonlyOf,
   renames,
@@ -84,7 +84,7 @@ export const syncingTree = ({
    * Held by id rather than by path: a rename landing in the same breath would
    * lose a path, and cannot lose an id.
    */
-  const awaiting = new Set<Id>();
+  const entriesToOpen = new Set<Id>();
 
   /**
    * What an uploaded file holds, waiting for the tree to ask for it.
@@ -96,7 +96,7 @@ export const syncingTree = ({
    * and the outbox in step. So the upload adds a row like a person does, and
    * `add` finds the content here when it goes to create it.
    */
-  const uploading = new Map<Path, Chosen>();
+  const pendingUploads = new Map<Path, ChosenFile>();
 
   /**
    * What the create `add` last made is waiting for.
@@ -110,7 +110,7 @@ export const syncingTree = ({
    * Everywhere else these are seconds apart, because a person is typing
    * between them, and nothing has ever had to wait.
    */
-  let lastSubmitted: Submission | undefined;
+  let lastSubmission: Submission | undefined;
 
   /**
    * What it is waiting for, read through a call.
@@ -119,20 +119,20 @@ export const syncingTree = ({
    * it is not one the compiler can see -- and a plain read straight after
    * clearing it is narrowed to `undefined` and refuses to have a `settled`.
    */
-  const settling = (): Promise<unknown> | undefined => lastSubmitted?.settled;
+  const readLastSettled = (): Promise<unknown> | undefined => lastSubmission?.settled;
 
   const workspaceToTreeOperation = {
-    removed: (entry: Id): Tree.BatchOperation | undefined => {
+    remove: (entry: Id): Tree.BatchOperation | undefined => {
       const path = mapping.at(entry);
       if (path === undefined) return;
       mapping.uproot(entry);
       return { type: "remove", path, recursive: true };
     },
-    modified: (entry: Id): Tree.BatchOperation | undefined => {
+    modify: (entry: Id): Tree.BatchOperation | undefined => {
       const to = pathInWorkspace(workspace, entry);
-      if (to === undefined) return workspaceToTreeOperation.removed(entry);
+      if (to === undefined) return workspaceToTreeOperation.remove(entry);
       const from = mapping.at(entry);
-      if (from === undefined || from === to) return; // missing in tree mapping, will be handled by `materialized`
+      if (from === undefined || from === to) return; // missing in tree mapping, will be handled by `materialize`
       mapping.carry(entry, from, to);
       return { type: "move", from, to, collision: "replace" };
     },
@@ -144,7 +144,7 @@ export const syncingTree = ({
      * @todo If this is just to handle appearances after folders are restored,
      * should we limit the search over `workspace.workspace.entries()` for efficiency?
      */
-    materialized: (): Tree.BatchOperation[] => {
+    materialize: (): Tree.BatchOperation[] => {
       const missing: [Id, string][] = [];
       for (const { id } of workspace.entries().values()) {
         if (mapping.at(id) !== undefined) continue;
@@ -168,9 +168,9 @@ export const syncingTree = ({
       const keptIds = new Set<Id>();
 
       for (const change of changes) {
-        const seen =
-          change.retraction === undefined && submissions.tracked(change);
-        if (seen || change.kind === "write") continue;
+        const isOwnEcho =
+          change.retraction === undefined && submissions.isTracked(change);
+        if (isOwnEcho || change.kind === "write") continue;
         if (change.kind === "removal" || change.kind === "disappearance")
           removedIds.add(change.entry);
         else keptIds.add(change.entry);
@@ -178,9 +178,9 @@ export const syncingTree = ({
       if (removedIds.size === 0 && keptIds.size === 0) return;
 
       const operations = [
-        ...[...removedIds].map(workspaceToTreeOperation.removed),
-        ...[...keptIds].map(workspaceToTreeOperation.modified),
-        ...workspaceToTreeOperation.materialized(),
+        ...[...removedIds].map(workspaceToTreeOperation.remove),
+        ...[...keptIds].map(workspaceToTreeOperation.modify),
+        ...workspaceToTreeOperation.materialize(),
       ].filter((operation) => operation !== undefined);
 
       if (operations.length === 0) return;
@@ -210,7 +210,7 @@ export const syncingTree = ({
    * under `holding` -- see `Model.holding` for why it is both of those.
    *
    * A create is the one that cannot square first: its id does not exist until
-   * the workspace has been asked for it. `materialized` covers that by asking
+   * the workspace has been asked for it. `materialize` covers that by asking
    * the TREE what is already drawn rather than asking the mapping.
    */
   /**
@@ -237,22 +237,22 @@ export const syncingTree = ({
 
   const add = (path: string) => {
     const isFolder = path.endsWith("/");
-    const upload = uploading.get(path);
-    uploading.delete(path);
+    const upload = pendingUploads.get(path);
+    pendingUploads.delete(path);
     const submission = submissions.trackUntilSettled(
       isFolder
         ? workspace.folder(path)
         : workspace.create(path, upload?.content ?? "", upload?.mime),
     );
     const { entry } = submission;
-    lastSubmitted = submission;
+    lastSubmission = submission;
     model.performAndDeferAnyAnnouncements(() => mapping.set(entry, path));
     if (isFolder) return;
     // An uploaded file is neither opened nor warmed. A person naming a file
     // is about to type into it, and one choosing forty of them is not -- and
     // forty rooms nobody has asked for is forty round trips to the host.
     if (upload !== undefined) return;
-    awaiting.add(entry);
+    entriesToOpen.add(entry);
     void warmOnceMade(submission);
   };
 
@@ -291,10 +291,10 @@ export const syncingTree = ({
    * on that would fling every file in the workspace onto the screen.
    */
   const openWhatWasNamed = () => {
-    for (const entry of [...awaiting]) {
+    for (const entry of [...entriesToOpen]) {
       const path = pathInWorkspace(workspace, entry);
       if (path === undefined) continue;
-      awaiting.delete(entry);
+      entriesToOpen.delete(entry);
       model.fire("open", { id: entry, path });
     }
   };
@@ -331,12 +331,12 @@ export const syncingTree = ({
           applyWorkspaceChanges.guard(() =>
             readonly
               ? applyWorkspaceChanges.wrap(() =>
-                  tree.batch(workspaceToTreeOperation.materialized()),
+                  tree.batch(workspaceToTreeOperation.materialize()),
                 )
               : remove(path),
           ),
         "selection changed": ([path]) => {
-          if (model.selecting) return;
+          if (model.isSelecting) return;
           if (path === undefined || Tree.isDirectory(tree.item(path))) return;
           const entry = mapping.of(path);
           if (entry !== undefined) model.fire("open", { id: entry, path });
@@ -345,9 +345,9 @@ export const syncingTree = ({
       }),
     ];
 
-    const planting = workspaceToTreeOperation.materialized();
-    if (planting.length > 0)
-      applyWorkspaceChanges.wrap(() => tree.batch(planting));
+    const initialOperations = workspaceToTreeOperation.materialize();
+    if (initialOperations.length > 0)
+      applyWorkspaceChanges.wrap(() => tree.batch(initialOperations));
 
     return () => stop.forEach((end) => end());
   });
@@ -358,17 +358,17 @@ export const syncingTree = ({
    * draw is a file that will never be created, so what it carried is not
    * kept either way.
    */
-  const addRow = (path: Path, upload?: Chosen) => {
-    if (upload !== undefined) uploading.set(path, upload);
+  const addRow = (path: Path, upload?: ChosenFile) => {
+    if (upload !== undefined) pendingUploads.set(path, upload);
     tree.add(path);
-    uploading.delete(path);
+    pendingUploads.delete(path);
   };
 
-  /** A folder's row, added, and the server's answer to its create waited for. See `lastSubmitted`. */
+  /** A folder's row, added, and the server's answer to its create waited for. See `lastSubmission`. */
   const addFolderAndWait = async (folder: Path) => {
-    lastSubmitted = undefined;
+    lastSubmission = undefined;
     tree.add(folder);
-    await settling();
+    await readLastSettled();
   };
 
   return { addRow, addFolderAndWait };

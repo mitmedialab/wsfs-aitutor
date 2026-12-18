@@ -278,7 +278,7 @@
 {:else if workspace && entering}
   <WorkspacePane
     {workspace}
-    {entering}
+    enter={entering}
     {storage}
     {room}
     {tutor}
