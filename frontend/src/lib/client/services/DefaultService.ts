@@ -2069,6 +2069,11 @@ export class DefaultService {
      *
      * Paged by `before` rather than by an offset, because rows arrive while
      * somebody is reading and an offset would show one twice or skip one.
+     *
+     * Each accepted version names who saved it, as the host shows a person:
+     * the watcher's `people`, which says the same of a watched file's versions.
+     * Nobody is named to a caller the host says is not told who people are
+     * here (`People.tells`).
      * @returns History Successful Response
      * @throws ApiError
      */

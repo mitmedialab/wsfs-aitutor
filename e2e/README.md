@@ -233,8 +233,9 @@ character; that adding, deleting and moving cards reach the other tab, and
 both moving one card at once move it once; that the deck's text, in Monaco,
 edits the cards; that studying (an attempt, the answer beside it, Got it /
 Not yet) moves cards between boxes in the file; that both tabs and the
-server hold one deck; and that the file's history lists its versions and
-restoring one brings its cards back in both tabs.
+server hold one deck; and that the file's history lists its versions, each
+saved one with who saved it, and restoring one brings its cards back in both
+tabs.
 
 ```bash
 node e2e/browser/cards.mjs

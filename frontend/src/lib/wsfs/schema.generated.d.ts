@@ -195,6 +195,11 @@ export interface paths {
          *
          *     Paged by `before` rather than by an offset, because rows arrive while
          *     somebody is reading and an offset would show one twice or skip one.
+         *
+         *     Each accepted version names who saved it, as the host shows a person:
+         *     the watcher's `people`, which says the same of a watched file's versions.
+         *     Nobody is named to a caller the host says is not told who people are
+         *     here (`People.tells`).
          */
         get: operations["history_wsfs_workspaces__workspace_id__entries__entry_id__history_get"];
         put?: never;
@@ -1588,6 +1593,8 @@ export interface components {
             size?: number | null;
             /** Why */
             why?: string | null;
+            /** Saved By */
+            saved_by?: string | null;
         };
         /**
          * Versions

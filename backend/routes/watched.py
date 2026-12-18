@@ -18,6 +18,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from database.models.user import User
 from database.models.workspace import Workspace
+from database.models.workspace_subscription import WorkspaceSubscription
 from routes import settings_files
 from wsfs.watch import Watch
 
@@ -50,6 +51,19 @@ class _People:
             await session.exec(select(User.id, User.email, User.guest).where(col(User.id).in_(list(users))))
         ).all()
         return {user: "a guest" if guest else email for user, email, guest in rows}
+
+    async def tells(self, session: AsyncSession, workspace_id: UUID, viewer: UUID) -> bool:
+        """Everybody who may read the workspace, except somebody let in by a
+        guest link, who is not told even the owner's email when they open the
+        work (`FILESYSTEMS.md`, "Sharing a person's work")."""
+        by_guest_link = (
+            await session.exec(
+                select(WorkspaceSubscription.by_guest_link)
+                .where(col(WorkspaceSubscription.workspace_id) == workspace_id)
+                .where(col(WorkspaceSubscription.user_id) == viewer)
+            )
+        ).first()
+        return not by_guest_link
 
 
 PEOPLE = _People()

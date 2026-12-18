@@ -2,7 +2,8 @@
   @component
   A dialog listing what one file has said, newest first -- unsent work, then
   the server's versions, drafts and refusals -- with a way to look at any of
-  them and to restore one as a new write. Open it by binding `open`.
+  them and to restore one as a new write. Each version the server took says
+  who saved it. Open it by binding `open`.
 
   ```svelte
   <History {workspace} entry={id} path="main.py" bind:open />
@@ -34,6 +35,9 @@
   import * as Dialog from "../components/ui/dialog";
   import { localized } from "../wsfs/minted";
   import { untrack } from "svelte";
+  import type Self from "./History.svelte";
+  import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type * as harness from "./History.harness";
 
   let {
     workspace,
@@ -266,6 +270,18 @@
                   {version.why}
                 </p>
               {/if}
+              {#if version.saved_by}
+                <!-- Who saved it, as the app shows a person. Only a version
+                     the workspace took names anybody: an unsent write, a
+                     draft and a refusal are always the reader's own. -->
+                <p
+                  class="text-muted-foreground mt-1 truncate text-xs"
+                  data-region="saved-by"
+                  title={version.saved_by}
+                >
+                  by {version.saved_by}
+                </p>
+              {/if}
             </div>
             <span
               class="text-muted-foreground shrink-0 font-mono text-[0.7rem]"
@@ -333,3 +349,29 @@
     </div>
   </Dialog.Content>
 </Dialog.Root>
+
+<!--
+  TESTS. Each version the workspace took names who saved it; a refusal and an
+  unsent write are the reader's own, and name nobody.
+-->
+{#snippet eachSavedVersionSaysWhoSavedIt(
+  History: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  <div bind:this={pocket.panel}>
+    <History workspace={h.workspace()} entry="E-1" path="main.py" open={true} />
+  </div>
+  {test(async ({ expect, user }) => {
+    await h.sleep(100);
+    expect(h.listed()).toEqual([
+      ["Q-1", null],
+      ["R-1", null],
+      ["V-2", "by bob@example.edu"],
+      ["V-1", "by ada@example.edu"],
+    ]);
+    await user.keyboard("{Escape}");
+    await h.sleep(300);
+  })}
+{/snippet}

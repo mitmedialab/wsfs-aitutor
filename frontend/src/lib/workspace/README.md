@@ -27,6 +27,7 @@ the shadcn-svelte components are `../components`.
 | file | what it holds |
 |---|---|
 | `FileToolbar.svelte` | the row along the top: history, sync state, and the file's switches |
+| `History.svelte` | the file's versions, each saved one with who saved it, to look at or restore |
 | `terminal.svelte.ts` | the editor/terminal splitview, and the keys that run the file |
 | `structured.svelte.ts` | a JSON file settling and offered to the tutor; a drawn file's writes stored |
 

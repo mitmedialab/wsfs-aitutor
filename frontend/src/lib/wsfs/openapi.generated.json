@@ -403,7 +403,7 @@
     "/wsfs/workspaces/{workspace_id}/entries/{entry_id}/history": {
       "get": {
         "summary": "History",
-        "description": "What this file has said, newest first.\n\nScoped to the CALLER for everything except what the workspace\naccepted: a draft is work that reached nobody, so the author is the\nonly person who has ever seen it, and listing somebody else's would\npublish typing they never shared.\n\nPaged by `before` rather than by an offset, because rows arrive while\nsomebody is reading and an offset would show one twice or skip one.",
+        "description": "What this file has said, newest first.\n\nScoped to the CALLER for everything except what the workspace\naccepted: a draft is work that reached nobody, so the author is the\nonly person who has ever seen it, and listing somebody else's would\npublish typing they never shared.\n\nPaged by `before` rather than by an offset, because rows arrive while\nsomebody is reading and an offset would show one twice or skip one.\n\nEach accepted version names who saved it, as the host shows a person:\nthe watcher's `people`, which says the same of a watched file's versions.\nNobody is named to a caller the host says is not told who people are\nhere (`People.tells`).",
         "operationId": "history_wsfs_workspaces__workspace_id__entries__entry_id__history_get",
         "parameters": [
           {
@@ -3327,6 +3327,17 @@
               }
             ],
             "title": "Why"
+          },
+          "saved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved By"
           }
         },
         "type": "object",
