@@ -1,8 +1,9 @@
 # The tutor
 
 The tutor answers in the chat panel beside the student's workspace. A
-question carries the chat so far, and names the files on the student's
-screen (`backend/llms/tutor/routes.py`). The model answers in up to twelve
+question carries the chat so far, and says where the student is: their
+files, and which are on their screen (`backend/llms/tutor/screen.py`). The
+tutor reads what is in them with its tools. The model answers in up to twelve
 rounds of tool calls (`MOST_TOOL_ROUNDS` in `tutor.py`), then in words.
 
 ## One tutor
@@ -117,35 +118,74 @@ browser draws from that.
 
 ## What a question carries
 
-The files on screen are named, not sent (`_shown` in `tutor.py`). Each one
-gets a line:
-- its path, as the student sees it;
-- its length in lines, or its type when it is not text;
-- for a starter file with a markdown file shown above it, that file's path:
-  "(its metadata, shown above it: /activity/INSTRUCTIONS.md)"
-  (`metadata_in_work` in `backend/routes/workspace/starter_files.py`). The
-  path, not the text: the tutor reads it with `read_file` when it needs it;
-- what its editor shows of it: the lines in view, the cursor, a selection
-  (`frontend/src/lib/workspace/editor-view.ts`);
-- for each file whose terminal shows runs, how many, and how the latest
-  ended: "ran without error", or "raised" and its error line.
+A question says where the student is, not what is in their files
+(`where` in `backend/llms/tutor/screen.py`). It carries:
+- the workspace's files, as of the snapshot the question was asked at: each
+  one's path and size, and its first line when that says what it is, the
+  way the tutor's folders are listed (at most 60; `list_files` lists the
+  rest);
+- the files on their screen, the one in front first and marked
+  "(in front)", each with a line:
+  - its length in lines, or its type when it is not text ("a picture
+    (image/png): read_file shows it to you");
+  - for a starter file with a markdown file shown above it, that file's
+    path: "(its metadata, shown above it: /activity/INSTRUCTIONS.md)"
+    (`metadata_in_work` in `backend/routes/workspace/starter_files.py`);
+  - what its editor shows of it: the lines in view, the cursor, a selection
+    (`frontend/src/lib/workspace/editor-view.ts`);
+  - for a file whose terminal shows runs, how many, and how the latest
+    ended: "ran without error", or "raised" and its error line;
+  - for a whiteboard, how many items of each kind are on it ("3 items: 2
+    ink (handwriting: only the picture shows it), 1 steps",
+    `board.brief`); for a structured document, its format, its size and the
+    first lines of its description (`document.brief`);
+- the files open in tabs behind those, by path;
+- the listing of the tutor's other folders (`/course`, `/activity`, and
+  `/tutor` and `/memory` when it keeps notes), as before (`mounts.listing`).
 
-The tutor reads what it needs with `read_file` and `read_run_output`, which
-read the files as they were when the question was asked. A 400-line file
-costs the lines the tutor reads, not 400, and nothing it does not need is
-sent. Images on screen still go along as images, since a read cannot show
-a picture. An open whiteboard or structured document still goes along whole
-(its description, its text, a picture), because that is how its tools are
-offered. The chip above the chat box (`AttachedFiles.svelte`) shows which
-files the tutor will be told are on screen.
+Everything else is fetched with a tool when the tutor needs it, and every
+one of them answers as the student had it when they asked:
+
+| What | Tool |
+| --- | --- |
+| a file's text, or an image file as the picture it is | `read_file` |
+| what a run printed | `read_run_output` |
+| a whiteboard's items, as JSON | `read_board` |
+| a structured document's description in words, and its JSON text | `read_document` |
+| the picture of the board, or of the document's editor, taken when they asked | `read_board` or `read_document` with `picture: true` |
+
+The pictures are still taken when the student asks. The browser draws the
+board or the editor and stores the PNG as one of the workspace's loose
+blobs, named by its sha256. The question names it by that hash
+(`BoardShown.picture`, `DocumentShown.picture`). The board's items and the
+document's text and description go with the question too, but the server
+keeps them for `read_board` and `read_document` (`Carried` in
+`screen.py`) and sends only the line above. So the student may go on
+working, or close the tab, while the tutor reads. A tool result names a
+picture by its hash. The model is shown it only when the workspace, or one
+of the tutor's folders, holds that blob (`pictures` in `briefing.py`).
+
+**One place decides what goes up front:** `up_front` in `screen.py`. A
+later model that guesses what an answer will need, and sends it with the
+question, belongs there.
+
+A 400-line file costs the lines the tutor reads, not 400, and a board or a
+document costs what the tutor reads of it. A question about code reads the
+file; one about a board usually reads the board; one about how a drawing
+looks asks for the picture. The chip above the chat box
+(`AttachedFiles.svelte`) shows which files the tutor will be told are on
+screen.
 
 ## Tutor tools
 
 Every question is offered the workspace's reads below, and the tools of the
 other kits it gets (see [One tutor](#one-tutor)). A question asked with the
-whiteboard open also gets the board's tools (`board.py`). One asked in a
-structured document (a deck, a beat, a notebook, a molecule, a reading) gets
-`view_document` and `edit_document` (`document.py`,
+whiteboard open also gets the board's tools (`board.py`): `read_board` (the
+board as it was when they asked), `view_board` (as it is now, with a fresh
+picture), `show_graph` and the changes. One asked in a structured document
+(a deck, a beat, a notebook, a molecule, a reading) gets `read_document` (as
+it was when they asked), `view_document` (as it is now, with a fresh
+picture) and `edit_document` (`document.py`,
 `frontend/src/lib/documents/README.md`). The tools that change the student's
 work (`propose_edit`, `create_file`, `edit_document`, the board's changes)
 are left out when the activity says `never`. The note tools are left out
@@ -155,7 +195,7 @@ when notes are off, `run_python` when the tutor does not run code, and
 | Tool | Runs | What it sees or does |
 | --- | --- | --- |
 | `list_files(path?)` | server | every file in the workspace and its folders, with its size; or one folder's, such as another activity's (`/activities/lab-2/work`) |
-| `read_file(path, start_line?, end_line?, version?)` | server | a text file's lines, numbered; at most 400 lines a call, and it says where to read on. With `version`, the file as it was at that version |
+| `read_file(path, start_line?, end_line?, version?)` | server | a text file's lines, numbered; at most 400 lines a call, and it says where to read on. An image file (PNG, JPEG, GIF, WebP) comes back as the picture. With `version`, the file as it was at that version |
 | `file_history(path, before_version?)` | server | a file's versions, newest first and numbered from 1 for the oldest: when, by whom, and its size; the newest 20, and `before_version` pages back |
 | `search_files(pattern, regex?, ignore_case?, path_glob?)` | server | matching lines in every text file, as `path:line: text`; at most 50 |
 | `read_run_output(path?, runs?)` | server | what the latest runs printed (at most 5), whether they raised, and whether the file has changed since |
@@ -279,7 +319,8 @@ files". Gemini offers no `off` because its API has none.
 
 Tests: `backend/llms/tutor/__tests__/briefing.py` (the one tutor: settings,
 kits by what is open and by the switches, the course's and the activity's
-instructions, staff and guests), `backend/routes/__tests__/tutor_settings.py`
+instructions, staff and guests), `screen.py` (what a question carries, and
+`read_board`, `read_document` and an image's `read_file`), `documents.py`, `backend/routes/__tests__/tutor_settings.py`
 (the routes: the load, `?model=`, the admin settings, who is answered and
 the layout without the tutor, what the chat says),
 `backend/llms/tutor/__tests__/workspace_tools.py` (the reads),

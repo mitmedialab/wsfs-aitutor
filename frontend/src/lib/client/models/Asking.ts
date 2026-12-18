@@ -13,6 +13,8 @@ export type Asking = {
     text: string;
     snapshot?: (string | null);
     attached?: Array<Attaching>;
+    front?: (string | null);
+    open_behind?: Array<string>;
     offset?: (number | null);
     system?: (string | null);
     context?: (string | null);

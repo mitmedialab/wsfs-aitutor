@@ -12,7 +12,7 @@ The rows these routes write (`chat_*`) are this package's own, in `models.py`.
 from __future__ import annotations
 
 import functools
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Annotated, Any, cast
 from uuid import UUID
@@ -154,18 +154,8 @@ async def ask(
     )
 
     async with backend.database.session() as session:
-        conversation = await tutoring.prompt(
-            session,
-            backend.schema.text,
-            backend.blobs,
-            workspace_id,
-            user,
-            request,
-            until=now(),
-            starter_metadata=(
-                await starter_files.metadata_in_work(session, workspace_id) if request.attached else None
-            ),
-        )
+        conversation = await tutoring.prompt(session, workspace_id, user, request, until=now())
+        starter_metadata = await starter_files.metadata_in_work(session, workspace_id) if request.attached else None
         if not await tutoring.already_asked(session, request.message):
             for row in tutoring.rows_for(workspace_id, user, request):
                 session.add(row)
@@ -240,8 +230,9 @@ async def ask(
 
     if not hasattr(answering.tutor, "converse"):
         """A TUTOR THAT CANNOT USE TOOLS answers in words alone, from what
-        the question carried. Every tutor in `llm.py` can; a stand-in in a
-        test may not."""
+        was asked: where the person is goes with the tools that read it
+        (`briefing.py`). Every tutor in `llm.py` can use them; a stand-in in
+        a test may not."""
         return Asked(
             message=request.message,
             token=answering.start(
@@ -254,10 +245,9 @@ async def ask(
 
     """ONE TUTOR (`briefing.py`): the same for every question, given the kits
     what is open calls for, and set up as the course and the activity say."""
-    briefed = await briefing.briefing_for(backend, conversation, request, user, workspace_id, settings)
-
-    async def pictures(digests: Sequence[str]) -> list[dict[str, Any]]:
-        return await briefing.pictures(backend, workspace_id, digests)
+    briefed = await briefing.briefing_for(
+        backend, conversation, request, user, workspace_id, settings, starter_metadata
+    )
 
     return Asked(
         message=request.message,
@@ -268,7 +258,7 @@ async def ask(
             cast(Any, thinking),
             briefed.tools,
             briefed.server,
-            pictures,
+            briefed.pictures,
             briefed.preparers,
         ),
     )

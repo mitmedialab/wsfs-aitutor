@@ -352,16 +352,23 @@ workspace, kept on the server. Each question carries:
 - the question;
 - the **snapshot**;
 - the names of the files on screen, with what each editor shows of its file
-  (the lines in view, the cursor, a selection).
+  (the lines in view, the cursor, a selection), which one is in front, and
+  which are open behind;
+- for an open whiteboard or document, a line saying what it is and how big,
+  and a picture of it, stored as a blob and named by its hash.
 
-The files themselves are not sent. The tutor reads what it needs with its
-tools, as the files were at the snapshot. An image on screen goes along as
-an image, and an open whiteboard or document goes along whole.
+The files themselves are not sent, and neither is a board's or a document's
+content or picture. The tutor reads what it needs with its tools, as it all
+was when the question was asked: `read_file` (an image file comes back as
+the picture), `read_board` and `read_document` (with `picture: true`, the
+picture too). See [TUTOR.md](TUTOR.md#what-a-question-carries).
 
 **Tool.** Something the tutor can do while answering. There are two kinds:
 
 - A **server tool** runs on the server:
   - `list_files`, `read_file` (any version), `search_files`;
+  - `read_board`, `read_document` (as they were when the question was
+    asked);
   - `file_history`, `read_run_output`;
   - `write_file`, `edit_file`, `delete_file` (in its own folders only).
 - A **browser tool** runs in the person's tab:

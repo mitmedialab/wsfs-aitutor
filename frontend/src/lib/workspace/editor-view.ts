@@ -3,7 +3,7 @@
  * in view, where the cursor is, what is selected. It goes with a question
  * beside the file's name (`tutor-question.ts`), so the tutor knows where the
  * person is looking without being sent the file or a picture of it -- and
- * reads from there (`llms/tutor/tutor.py`, `_shown`).
+ * reads from there (`llms/tutor/screen.py`, `where`).
  *
  * Over the few calls it needs of a Monaco editor, so any editor that can
  * answer them can say the same.

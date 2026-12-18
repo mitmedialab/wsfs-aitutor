@@ -32,12 +32,9 @@ from uuid import UUID
 from sqlmodel import col, desc, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from wsfs import reconstruct
-from wsfs.blobs import Blobs
-from wsfs.contract import Executed, Occurrence, Versions
+from wsfs.contract import Executed, Occurrence
 from wsfs.minted import minted_at
-from wsfs.models import Execution, Snapshotted
-from wsfs.text import Text
+from wsfs.models import Execution
 
 from .contract import Asking, Attached, Transcript, Turn
 from .models import ChatAnswered, ChatAsked, ChatAttachment
@@ -204,9 +201,11 @@ class ITutor(Protocol):
 
 SYSTEM = """\
 You are the tutor in a learning workspace. The person you are helping is \
-learning, in a course. Each question names what is on their screen: the files, \
-and what their editor shows of each, and a whiteboard or a document when one \
-is open.
+learning, in a course. Each question says where they are: their files, which \
+are open and which is in front, and a line about each one on their screen -- \
+what its editor shows, or what a whiteboard or a document holds and how much. \
+It names things rather than sending them: fetch what you need with your tools, \
+which see everything as it was when they asked.
 
 Help with whatever they have open, whatever the course is otherwise about, \
 unless the course's instructions say otherwise. Do not remark on the subject \
@@ -215,9 +214,9 @@ being different from the course.
 If a run on their screen raised, read its output before answering -- the \
 error is usually in it.
 
-If you have been shown an image, it is something they are looking at -- a \
-screenshot, a photo of a worksheet, a plot their code drew. Read it as \
-carefully as the files.
+A picture you look at -- an image file, their board, their editor, a plot \
+their code drew -- is something they were looking at. Read it as carefully as \
+the files.
 
 If you cannot see enough to answer, say what you would need to see.
 
@@ -229,7 +228,7 @@ for.\
 how to teach: that is the course's and the activity's (`briefing.py`)."""
 
 
-# -- what a question is shown ---------------------------------------------------------
+# -- what the model is shown ---------------------------------------------------------
 
 
 def _fenced(name: str, body: str) -> str:
@@ -376,149 +375,12 @@ def fitted(name: str, mime: str, data: bytes) -> Image | None:
     return None
 
 
-async def _shown(
-    session: AsyncSession,
-    text: Text,
-    blobs: Blobs,
-    workspace_id: UUID,
-    request: Asking,
-    starter_metadata: Mapping[str, str] | None = None,
-) -> tuple[str, list[Image]]:
-    """What was on the person's screen when they asked, for the current
-    question only: each file named, with its size and what its editor showed
-    of it, and each run its terminal showed, in a line. The images among
-    them go along as images. A starter file whose settings show a markdown
-    file above it (`starter_metadata`: its path in the work, to that file's
-    path) says that file's path, for the tutor to read.
-
-    NAMED, NOT WRITTEN OUT. The tutor reads what it needs with its tools,
-    which read the files as they were when the question was asked: a file
-    of four hundred lines costs the lines it reads, not four hundred, and a
-    question about one function in it costs that function.
-
-    ONLY THE CURRENT ONE, deliberately. What a past turn contributes is what
-    was said, and what its tools read.
-    """
-    if not request.attached:
-        return "", []
-
-    entry_ids = [one.entry for one in request.attached]
-    versions = await _versions_in(session, workspace_id, request, entry_ids)
-    reconstructions = {
-        entry.id: entry
-        for entry in await reconstruct.reconstructed(session, text, workspace_id, versions)
-    }
-    runs = await _runs(session, workspace_id, request)
-
-    lines: list[str] = []
-    images: list[Image] = []
-    for one in request.attached:
-        entry = reconstructions.get(one.entry)
-        name = one.path or (entry.name if entry else None) or str(one.entry)
-        body = entry.content if entry else None
-        view_note = f" -- {one.seen.strip()}" if one.seen and one.seen.strip() else ""
-        metadata = (starter_metadata or {}).get(one.path or "")
-        if metadata is not None:
-            view_note = f" (its metadata, shown above it: {metadata}){view_note}"
-        if body is None:
-            lines.append(f"- {name}{view_note}")
-        elif body.type == "text":
-            count = len(body.content.splitlines())
-            lines.append(f"- {name}, {_count_of(count, 'line')}{view_note}")
-        elif body.mime not in IMAGE_MIMES:
-            lines.append(f"- {name} ({body.mime}, not text){view_note}")
-        else:
-            image = None
-            try:
-                data = await blobs.read(body.hash)
-                image = await asyncio.to_thread(fitted, name, body.mime, data)
-            except FileNotFoundError:
-                pass
-            if image is None:
-                lines.append(f"- {name} ({body.mime}; it could not be shown to you){view_note}")
-            else:
-                images.append(image)
-                lines.append(f"- {name}: attached above as Image {len(images)}{view_note}")
-
-        terminal_runs = [runs[execution] for execution in one.executions if execution in runs]
-        if terminal_runs:
-            latest = max(terminal_runs, key=lambda run: run.timestamp)
-            outcome = (
-                f"raised: {_last_line(_outputs(latest.outputs))}"
-                if not latest.ok
-                else "ran without error"
-            )
-            lines.append(
-                f"  its terminal shows {_count_of(len(terminal_runs), 'run')}; the latest {outcome}"
-            )
-
-    return (
-        "On their screen when they asked (read_file reads these as they had them; "
-        "read_run_output, what their runs printed):\n" + "\n".join(lines),
-        images,
-    )
-
-
-def _count_of(count: int, thing: str) -> str:
-    return f"{count} {thing}" if count == 1 else f"{count} {thing}s"
-
-
 def _last_line(output: str) -> str:
     """The last line a run printed that says anything: a traceback's error."""
     for line in reversed(output.splitlines()):
         if line.strip():
             return line.strip()[:200]
     return "(it printed nothing)"
-
-
-async def _versions_in(
-    session: AsyncSession,
-    workspace_id: UUID,
-    request: Asking,
-    entry_ids: Sequence[UUID],
-) -> list[Versions]:
-    """The tokens the snapshot recorded for the entries being asked about.
-
-    A question with no snapshot has none, and is answered from its text alone.
-    """
-    if request.snapshot is None:
-        return []
-    rows = (
-        await session.exec(
-            select(Snapshotted).where(
-                col(Snapshotted.snapshot) == request.snapshot,
-                col(Snapshotted.workspace_id) == workspace_id,
-                col(Snapshotted.entry_id).in_(entry_ids),
-            )
-        )
-    ).all()
-    return [
-        Versions(
-            id=row.entry_id,
-            name_version=row.name_version,
-            parent_version=row.parent_version,
-            deleted_version=row.deleted_version,
-            content_version=row.content_version,
-        )
-        for row in rows
-    ]
-
-
-async def _runs(
-    session: AsyncSession, workspace_id: UUID, request: Asking
-) -> dict[UUID, Any]:
-    execution_ids = {one for attachment in request.attached for one in attachment.executions}
-    if not execution_ids:
-        return {}
-    rows = (
-        await session.exec(
-            select(Execution).where(
-                col(Execution.id).in_(execution_ids),
-                col(Execution.workspace_id) == workspace_id,
-            )
-        )
-    ).all()
-    return {row.id: row for row in rows}
 
 
 # -- what was asked before ------------------------------------------------------------
@@ -538,7 +400,8 @@ async def _before(
     private work.
 
     NO FILES OR PICTURES. What a past turn contributes is what was said and
-    what its tools did (`_replayed`), not what the question carried (`_shown`).
+    what its tools did (`_replayed`), not where the person was then
+    (`screen.where`).
     """
     mine = (
         col(ChatAsked.workspace_id) == workspace_id,
@@ -663,7 +526,8 @@ TURNS_CARRIED = 20
 
 A limit rather than the whole transcript, because context is paid for by the
 token and a conversation has no natural end. Twenty turns is a long tutoring
-session and still a small prompt, since only the current turn carries files.
+session and still a small prompt, since only the current turn says where the
+person is.
 """
 
 TURNS_DROPPED_AT_ONCE = 10
@@ -700,15 +564,13 @@ async def _answers(
 
 async def prompt(
     session: AsyncSession,
-    text: Text,
-    blobs: Blobs,
     workspace_id: UUID,
     user_id: UUID,
     request: Asking,
     until: datetime,
-    starter_metadata: Mapping[str, str] | None = None,
 ) -> list[Said]:
-    """Everything the model is given, in the order it is given it.
+    """The conversation, in the order the model is given it: what every
+    tutor is, the earlier turns, and the question with its `context`.
 
     THE CALLER'S SYSTEM MESSAGE, IF IT SENT ONE, goes after this package's and
     before the conversation. After, because `SYSTEM` says what a tutor is and
@@ -716,17 +578,20 @@ async def prompt(
     two instructions is the one that should be read last. Before the turns,
     because instructions that arrive halfway through a conversation read as
     something somebody said in it.
+
+    NOT WHERE THE PERSON IS. Their files, what is open and the rest go with
+    the question from the one place that decides what goes up front
+    (`screen.up_front`), added by `briefing.briefing_for`.
     """
-    screen_summary, images = await _shown(session, text, blobs, workspace_id, request, starter_metadata)
     context = (request.context or "").strip()
-    asking = "\n\n".join(part for part in (request.text, screen_summary, context) if part)
+    asking = "\n\n".join(part for part in (request.text, context) if part)
     standing = (request.system or "").strip()
     return [
         Said(role="system", text=SYSTEM),
         *([Said(role="system", text=standing)] if standing else []),
         *_replayed(
             await _before(session, workspace_id, user_id, until),
-            Said(role="user", text=asking, images=tuple(images)),
+            Said(role="user", text=asking),
         ),
     ]
 

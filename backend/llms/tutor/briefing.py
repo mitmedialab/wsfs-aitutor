@@ -24,8 +24,9 @@ prose), and never the editor's.
 THE SAME FOR EVERY QUESTION IN AN ACTIVITY: everything said before the
 conversation depends only on the activity, its settings, what kind of thing
 is open and who is asking, so a provider can serve it from its cache. What
-changes from one question to the next -- the board, the document, the
-listing of the folders -- goes with the question.
+changes from one question to the next -- where the person is, the listing
+of the folders -- goes with the question, decided in one place
+(`screen.up_front`): a slim picture, and tools that fetch the rest.
 
 THE INSTRUCTIONS ARE READ AS THE ASKER COULD READ THEM. They are files in
 the course's and the activity's folders, which every student in the course
@@ -37,9 +38,10 @@ answer a guest at all (`tutor_settings.answers`).
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from dataclasses import dataclass, replace
-from typing import Any, Sequence
+from typing import Any, Awaitable, Callable, Mapping, Sequence
 from uuid import UUID
 
 from database.models.workspace import Workspace, WorkspaceKind
@@ -51,9 +53,9 @@ from utils.time import now
 from wsfs.backend import Backend
 from wsfs.main import referenced_by
 
-from . import board, document, mounts, scratch, workspace
+from . import board, document, mounts, scratch, screen, workspace
 from . import tutor as tutoring
-from .contract import Asking, BoardShown, DocumentShown
+from .contract import Asking
 from .kit import Kit
 
 DEFAULT_TEACHING = """\
@@ -81,17 +83,17 @@ a change would help, say what to change and where, and let them make it.\
 THE STUDENT'S WORK IS THEIRS TO CHANGE. Each change you call for is offered \
 to them as a card with Apply and Dismiss, and the tool's result says so: \
 nothing has changed until they press Apply, and you will see whether they did \
-in what is open with their next message. Do not build on an offered change (a \
-new item's id, a line you added) before then. Never tell them something is \
+when you next read it. Do not build on an offered change (a new item's id, a \
+line you added) before then. Never tell them something is \
 done; say in a sentence what you suggest and that they can apply it.\
 """,
     "offer_or_apply": """\
 THE STUDENT'S WORK IS THEIRS TO CHANGE. Unless they have let you change their \
 files without asking, each change you call for is offered to them as a card \
 with Apply and Dismiss, and the tool's result says so: nothing has changed \
-until they press Apply, and you will see whether they did in what is open \
-with their next message. Do not build on an offered change (a new item's id, \
-a line you added) before then. When the result says the change was made, it \
+until they press Apply, and you will see whether they did when you next read \
+it. Do not build on an offered change (a new item's id, a line you added) \
+before then. When the result says the change was made, it \
 was. Either way, never tell them something is done unless the result said it \
 was made; when it was offered, say in a sentence what you suggest and that \
 they can apply it.\
@@ -227,6 +229,10 @@ class Briefing:
     preparers: dict[str, tutoring.Preparer]
     """The offered browser tools the server adds to first (`run_file`)."""
 
+    pictures: Callable[[Sequence[str]], Awaitable[list[dict[str, Any]]]]
+    """The pictures a tool's result names, as the model is shown them: only
+    those the question's workspace, or one of the tutor's folders, holds."""
+
 
 async def briefing_for(
     backend: Backend,
@@ -235,10 +241,13 @@ async def briefing_for(
     asker: UUID,
     workspace_id: UUID,
     settings: TutorSettings,
+    starter_metadata: Mapping[str, str] | None = None,
 ) -> Briefing:
     """The tutor for one question: its prompt, tools and where each is
     carried out, from what is open (`request`) and how the course and the
-    activity set it up (`settings`)."""
+    activity set it up (`settings`). Where the person is goes with the
+    question, as `screen.up_front` decides; `starter_metadata` names the
+    markdown shown above a starter file (`screen.where`)."""
     async with backend.database.session() as session:
         here = await session.get(Workspace, workspace_id)
         assert here is not None, "asked in a workspace the route found"
@@ -278,7 +287,12 @@ async def briefing_for(
     tools = [tool for one in kits for tool in one.tools]
     offered = {tool.name for tool in tools}
 
-    available: dict[str, tutoring.ServerTool] = {**workspace.server_tools(view), **mounts.server_tools(writer)}
+    held = screen.Carried(board=request.board, document=request.document if request.board is None else None)
+    available: dict[str, tutoring.ServerTool] = {
+        **workspace.server_tools(view),
+        **mounts.server_tools(writer),
+        **held.server_tools(),
+    }
     if request.board is not None:
         available["show_graph"] = board.shown_graph
     server = {name: carried for name, carried in available.items() if name in offered}
@@ -291,14 +305,14 @@ async def briefing_for(
         CHANGES[settings.changes],
         *await instructions(backend, here, settings, staff_asking, asker),
     ]
-    briefed = _with_systems(conversation, systems)
-    if folders:
-        briefed = _with_question(briefed, await mounts.listing(view, folders))
-    if request.board is not None:
-        briefed = await _with_board(backend, briefed, request.board, workspace_id)
-    elif request.document is not None:
-        briefed = await _with_document(backend, briefed, request.document, workspace_id)
-    return Briefing(conversation=briefed, tools=tools, server=server, preparers=preparers)
+    sent = await screen.up_front(view, request, folders, starter_metadata)
+    briefed = _with_question(_with_systems(conversation, systems), sent.text, sent.images)
+    holders = [workspace_id, *dict.fromkeys(one.workspace for one in folders if one.workspace is not None)]
+
+    async def shown(digests: Sequence[str]) -> list[dict[str, Any]]:
+        return await pictures(backend, holders, digests)
+
+    return Briefing(conversation=briefed, tools=tools, server=server, preparers=preparers, pictures=shown)
 
 
 def _with_systems(conversation: list[tutoring.Said], systems: Sequence[str]) -> list[tutoring.Said]:
@@ -322,45 +336,28 @@ def _with_question(
     ]
 
 
-async def _owned_picture(backend: Backend, workspace_id: UUID, digest: str) -> tutoring.Image | None:
-    """A picture this workspace holds, fitted for a model -- or nothing."""
+async def _owned_picture(backend: Backend, holders: Sequence[UUID], digest: str) -> tutoring.Image | None:
+    """A picture one of `holders` holds, fitted for a model -- or nothing."""
     async with backend.database.session() as session:
-        if not await referenced_by(backend, session, workspace_id, digest):
+        for holder in holders:
+            if await referenced_by(backend, session, holder, digest):
+                break
+        else:
             return None
     if not await backend.blobs.holds(digest):
         return None
-    return tutoring.fitted(f"{digest[:12]}.png", "image/png", await backend.blobs.read(digest))
+    return await asyncio.to_thread(tutoring.fitted, f"{digest[:12]}.png", "image/png", await backend.blobs.read(digest))
 
 
-async def pictures(backend: Backend, workspace_id: UUID, digests: Sequence[str]) -> list[dict[str, Any]]:
+async def pictures(backend: Backend, holders: Sequence[UUID], digests: Sequence[str]) -> list[dict[str, Any]]:
     """Pictures a tool's result names, as a model is shown them: only those
-    this workspace holds."""
+    one of `holders` holds -- the question's workspace, and the tutor's
+    folders, whose image files `read_file` shows."""
     parts: list[dict[str, Any]] = []
     for digest in digests:
-        image = await _owned_picture(backend, workspace_id, digest)
+        image = await _owned_picture(backend, holders, digest)
         if image is None:
             continue
         base64_text = base64.b64encode(image.data).decode()
         parts.append({"type": "image_url", "image_url": {"url": f"data:{image.mime};base64,{base64_text}"}})
     return parts
-
-
-async def _with_board(
-    backend: Backend, conversation: list[tutoring.Said], shown: BoardShown, workspace_id: UUID
-) -> list[tutoring.Said]:
-    """The prompt, with the board's description and picture on the question."""
-    picture = await _owned_picture(backend, workspace_id, shown.picture) if shown.picture else None
-    described = board.describe_board(shown.path, shown.summary, picture is not None)
-    return _with_question(conversation, described, [picture] if picture else [])
-
-
-async def _with_document(
-    backend: Backend, conversation: list[tutoring.Said], shown: DocumentShown, workspace_id: UUID
-) -> list[tutoring.Said]:
-    """The prompt, with the document's text, description and picture on the
-    question."""
-    picture = await _owned_picture(backend, workspace_id, shown.picture) if shown.picture else None
-    described = document.describe_document(
-        shown.path, shown.format, shown.text, shown.description, picture is not None
-    )
-    return _with_question(conversation, described, [picture] if picture else [])

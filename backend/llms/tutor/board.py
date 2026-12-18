@@ -5,10 +5,15 @@ every other kit (`briefing.py`). It says how to use the board and read what
 is on it -- never how to teach, or what the subject is: those are the
 course's to say.
 
+The question says only what is on the board, by kind (`brief`). The tutor
+reads the rest with `read_board` (`describe_board`, and the picture taken
+when the person asked): see `screen.py`.
+
 The tools are carried out in two places:
 
   SERVER   `show_graph` -- nothing to do but say it was shown; the browser
-           draws the graph from the call itself.
+           draws the graph from the call itself. `read_board` -- the board
+           as the question carried it (`screen.Carried`).
   BROWSER  everything else -- the board lives in the browser (tldraw, synced
            through its collaboration room). The call goes to the browser in
            the answer stream, and the answer waits for the browser to post the
@@ -27,7 +32,7 @@ from llms.providers.base import Tool
 
 from .kit import Kit
 
-SERVER_TOOLS = {"show_graph"}
+SERVER_TOOLS = {"show_graph", "read_board"}
 
 SYSTEM = """\
 A WHITEBOARD IS OPEN. It is a shared canvas: the student writes and draws on \
@@ -35,14 +40,17 @@ it by hand, and it can hold typeset math, sticky notes, live Desmos graphs, \
 WORKED STEPS (lines of math, each checked automatically against the line \
 before) and NUMBER LINES (points and intervals, each interval also written as \
 an inequality and in interval notation). \
-With each question you are given a description of everything on the board \
-(JSON, with each item's id, kind, position and content) and a picture of it. \
-Handwriting is only in the picture -- read it carefully.
+Each question says how many items of each kind are on the board.
+- read_board: the board as it was when they asked -- a description of every \
+item on it (JSON, with each item's id, kind, position and content); with \
+picture: true, also the picture of the board taken then. Handwriting (kind \
+"ink") is only in the picture -- read it carefully.
 - show_graph: an interactive Desmos graph in the chat. Use it when a picture \
 builds intuition (a function and its derivative, a tangent line, a Riemann \
 sum, a slider for a parameter). The student can drag sliders and add it to \
 their board.
-- view_board: look at the board again (after you or they changed it).
+- view_board: the board as it is now, and a fresh picture of it (after you \
+or they changed it).
 
 Write math in the chat with LaTeX between $...$ (inline) or $$...$$ (display). \
 Do not describe the ids, coordinates or JSON to the student; talk about what \
@@ -182,8 +190,25 @@ TOOLS: list[Tool] = [
         },
     ),
     Tool(
+        name="read_board",
+        description=(
+            "The board as it was when the student asked: a description of every item on it (JSON: "
+            "id, kind, position, content). With picture: true, also the picture of the whole board "
+            "taken then -- the only way to read handwriting."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "picture": {
+                    "type": "boolean",
+                    "description": "Also the picture of the board taken when they asked. Default false.",
+                },
+            },
+        },
+    ),
+    Tool(
         name="view_board",
-        description="Look at the board as it is now: the description of every item, and a picture.",
+        description="Look at the board as it is now, after you or they changed it: the description of every item, and a fresh picture.",
         input_schema={"type": "object", "properties": {}},
     ),
     Tool(
@@ -320,22 +345,41 @@ def kit(changes: bool) -> Kit:
     return Kit(system=SYSTEM, tools=tuple(tool for tool in TOOLS if tool.name not in CHANGE_TOOLS))
 
 
-def describe_board(path: str, summary: dict[str, Any], has_picture: bool) -> str:
-    """What the model reads about the board with a question."""
+MOST_DESCRIBED = 40_000
+"""How much of the board's items `read_board` answers with, in characters."""
+
+
+def describe_board(path: str, summary: dict[str, Any]) -> str:
+    """What `read_board` answers with: every item on the board, as the
+    question carried it."""
     name = path.rsplit("/", 1)[-1] or "the board"
     body = json.dumps(summary, ensure_ascii=False, separators=(",", ":"))
-    if len(body) > 40_000:
-        body = body[:40_000] + "…(cut)"
-    picture = (
-        " A picture of the whole board is attached."
-        if has_picture
-        else " The board is empty."
-    )
+    if len(body) > MOST_DESCRIBED:
+        body = body[:MOST_DESCRIBED] + "…(cut)"
     return (
-        f"The student has the whiteboard `{name}` open.{picture}\n"
-        f"Everything on it (viewport = what they are looking at right now):\n"
+        f"The whiteboard `{name}` as it was when they asked. "
+        f"Everything on it (viewport = what they were looking at):\n"
         f"```json\n{body}\n```"
     )
+
+
+def brief(summary: dict[str, Any]) -> str:
+    """What the question says of a board: how many items of each kind, most
+    first -- "7 items: 3 ink (handwriting: only the picture shows it), 2
+    math, 1 note, 1 steps" -- or that it is empty."""
+    items = summary.get("items") if isinstance(summary, dict) else None
+    kinds: dict[str, int] = {}
+    for item in items if isinstance(items, list) else []:
+        kind = str(item.get("type") or "item") if isinstance(item, dict) else "item"
+        kinds[kind] = kinds.get(kind, 0) + 1
+    if not kinds:
+        return "empty"
+    total = sum(kinds.values())
+    counted = ", ".join(
+        f"{count} {kind}" + (" (handwriting: only the picture shows it)" if kind == "ink" else "")
+        for kind, count in sorted(kinds.items(), key=lambda one: (-one[1], one[0]))
+    )
+    return f"{total} item{'' if total == 1 else 's'}: {counted}"
 
 
 def shown_graph(arguments: dict[str, Any]) -> dict[str, Any]:

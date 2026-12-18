@@ -22,10 +22,12 @@ from database.models.course_activity import CourseActivity
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
-from llms.tutor import tutor
+from llms.tutor import screen
 from llms.tutor.contract import Asking, Attaching
+from llms.tutor.workspace import TutorView
+from routes.__tests__.filesystems import tables as filesystem_tables
+from routes.dependencies import authorize_workspace_access
 from wsfs import models as wsfs
-from wsfs import reconstruct
 from wsfs.backend import get_backend
 from wsfs.minted import mint
 
@@ -94,6 +96,17 @@ class _Client:
         return body and body["content"]
 
 
+def _view(workspace: UUID, user: UUID, snapshot: UUID | None) -> TutorView:
+    """A question's view of the files, as `briefing.briefing_for` builds one."""
+    return TutorView(
+        backend=get_backend(),
+        workspace_id=workspace,
+        user_id=user,
+        snapshot=snapshot,
+        authorize=authorize_workspace_access,
+    )
+
+
 async def _student_in(
     session: TestSession,
     client: TestClient,
@@ -101,6 +114,7 @@ async def _student_in(
     header: tuple[str, str],
     workspace: UUID,
 ) -> _Client:
+    await filesystem_tables(session)  # who may open a workspace is asked of these
     await WorkspaceSubscription(user_id=student.id, workspace_id=workspace).create(session)
     return _Client(client, header, workspace)
 
@@ -130,7 +144,6 @@ async def test_a_snapshot_may_name_what_the_server_kept_but_did_not_apply(
     # Kept, and each reads back as the text that was on screen -- through
     # the route, and through what the tutor reads for a question asking with
     # that snapshot, which names the file on screen.
-    backend = get_backend()
     for version, text in [
         (second_version, "two"),
         (refused_version, "three, against a stale token"),
@@ -142,16 +155,11 @@ async def test_a_snapshot_may_name_what_the_server_kept_but_did_not_apply(
         asking = Asking(
             message=mint(), text="why?", snapshot=snapshot, attached=[Attaching(entry=entry, path="main.py")]
         )
-        async with backend.database.session() as session:
-            screen_summary, _ = await tutor._shown(  # pyright: ignore[reportPrivateUsage]
-                session, backend.schema.text, backend.blobs, test_workspace.id, asking
-            )
-            versions = await tutor._versions_in(  # pyright: ignore[reportPrivateUsage]
-                session, test_workspace.id, asking, [entry]
-            )
-            reconstructions = await reconstruct.reconstructed(session, backend.schema.text, test_workspace.id, versions)
-        assert "\n- main.py, 1 line" in screen_summary, screen_summary
-        assert [one.content.content for one in reconstructions if one.content and one.content.type == "text"] == [text]
+        view = _view(test_workspace.id, test_student.id, snapshot)
+        where = await screen.where(view, asking)
+        assert "\n- main.py, 1 line" in where, where
+        read = await view.read_file({"path": "main.py"})
+        assert read["text"].splitlines()[1:] == [f"1\t{text}"], read
 
     # A version nobody sent is still a state that never existed.
     _, answer = await me.snapshot(entry, first_version, mint())
@@ -190,7 +198,6 @@ async def test_a_question_names_the_files_on_screen_and_what_their_editor_shows(
     snapshot, answer = await me.snapshot(entry, first_version, first_version)
     assert answer["rejected"] is False, answer
 
-    backend = get_backend()
     asking = Asking(
         message=mint(),
         text="why?",
@@ -200,14 +207,12 @@ async def test_a_question_names_the_files_on_screen_and_what_their_editor_shows(
             Attaching(entry=other, path="notes.md"),
         ],
     )
-    async with backend.database.session() as session:
-        screen_summary, images = await tutor._shown(  # pyright: ignore[reportPrivateUsage]
-            session, backend.schema.text, backend.blobs, test_workspace.id, asking
-        )
+    where = await screen.where(_view(test_workspace.id, test_student.id, snapshot), asking)
     # notes.md is not in the snapshot, so it is named without its size.
-    assert screen_summary.splitlines()[1:] == [
+    on_screen = where.splitlines()
+    on_screen = on_screen[on_screen.index(next(line for line in on_screen if line.startswith("On their screen"))) + 1 :]
+    assert on_screen == [
         "- src/main.py, 4 lines -- lines 1-4 in view; cursor on line 2",
         "- notes.md",
-    ], screen_summary
-    assert "return 1 / 0" not in screen_summary and "secret" not in screen_summary
-    assert images == []
+    ], where
+    assert "return 1 / 0" not in where and "secret" not in where

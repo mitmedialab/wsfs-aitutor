@@ -4,13 +4,17 @@
 /* eslint-disable */
 /**
  * A structured document the person had on screen when they asked -- a
- * flashcard deck, a beat, a notebook, a JSON file -- as the tutor is to see
- * it: the file's own JSON text, what it says in words, and a picture of
- * the editor the person is looking at.
+ * flashcard deck, a beat, a notebook, a JSON file: the file's own JSON
+ * text, what it says in words, and a picture of the editor the person is
+ * looking at, all as they were then.
  *
  * THE SAME DOCUMENT, TWO WAYS. A person works in an editor made for the
  * format; the tutor works on the text underneath, which models read and
  * write well, and looks at the picture to see what the person sees.
+ *
+ * FETCHED, NOT SENT UP FRONT. The question tells the tutor what the
+ * document is and how big; the tutor reads it, and sees the picture, with
+ * `read_document` (`screen.py`), which answers from this.
  *
  * PRESENT ONLY WHEN SUCH A DOCUMENT IS OPEN (and no board is), and its
  * presence is what brings the document kit. See `document.py`.
