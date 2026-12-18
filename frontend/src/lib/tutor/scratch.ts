@@ -13,9 +13,8 @@ import type { Contents } from "../kernels/python";
 /**
  * A filesystem in memory, gone with the page, over `files` keyed by
  * `/`-separated path: folders are whatever paths hold files under them, and
- * those made empty with `mkdir`. Real enough for the kernel's own setup
- * (which writes a file into its root), for code that saves a figure, and for
- * importing one file from another.
+ * those made empty with `mkdir`. Real enough for code that saves a figure,
+ * and for importing one file from another.
  */
 export function scratch(files: Map<string, Contents>) {
   const emptyFolders = new Set<string>();
@@ -125,11 +124,8 @@ export type RunChanges = {
   not_kept: string[];
 };
 
-/** The kernel's own leftovers, never anybody's change: packages it marked, compiled modules. */
-const isLeftover = (path: string, value: Contents | undefined) =>
-  path.split("/").includes("__pycache__") ||
-  path.endsWith(".pyc") ||
-  (path.split("/").pop() === "__init__.py" && (value === "" || (value instanceof Uint8Array && value.byteLength === 0)));
+/** The kernel's own leftovers, never anybody's change: compiled modules. */
+const isLeftover = (path: string) => path.split("/").includes("__pycache__") || path.endsWith(".pyc");
 
 /**
  * What a run did to its files, by comparing them with `before`: what it
@@ -145,7 +141,7 @@ export const changesOf = (
   for (const [path, value] of after) {
     const earlier = before.get(path);
     if (earlier !== undefined && sameContents(earlier, value)) continue;
-    if (earlier === undefined && isLeftover(path, value)) continue;
+    if (earlier === undefined && isLeftover(path)) continue;
     if (keptIn(path) && typeof value === "string") changes.written[tutorPathOf(path)] = value;
     else changes.not_kept.push(tutorPathOf(path) + (typeof value === "string" ? "" : " (not text)"));
   }

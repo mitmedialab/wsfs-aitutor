@@ -61,7 +61,7 @@ try {
           "import os, helpers\n" +
           "print(helpers.X, os.path.exists('out.txt'), open('data/marks.csv').read().split(),\n" +
           "      open('/course/README.md').read().splitlines()[1], open('/course/data/scale.csv').read().strip(),\n" +
-          "      sorted(name for name in os.listdir('/tutor') if name != '__init__.py'), os.path.isdir('/memory'))\n",
+          "      sorted(os.listdir('/tutor')), os.path.isdir('/memory'))\n",
         "helpers.py": "X = 7\n",
       }),
       writes: await run(

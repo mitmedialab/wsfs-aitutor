@@ -144,6 +144,21 @@ never stored.
 node e2e/browser/typed-at-once.mjs
 ```
 
+`browser/run-imports.mjs` checks that running Python leaves no file the
+student didn't write, and that every kind of import still works. It runs the
+kernel from the app's source over files in memory, a fresh kernel a run:
+a module beside the run file, a folder with its own `__init__.py` and one
+without, a run file in a folder importing from the top and from beside it,
+numpy imported by the run file, by a module beside it and by one in a
+folder, and a run file in a folder named `statistics`, which still gets the
+standard library's. After each run the files are exactly the ones it was
+given. Then, in a student's workspace, `main.py` imports a file beside it,
+and no `__init__.py` appears in the tree or on the server. It calls no model.
+
+```bash
+node e2e/browser/run-imports.mjs
+```
+
 `browser/call.mjs` is a shared workspace's call, in two browsers with
 Chromium's fake camera and microphone. An unshared workspace offers no call,
 and sharing it brings the Call button. The owner is signed as the host and the
