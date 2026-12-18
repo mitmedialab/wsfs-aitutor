@@ -8,7 +8,7 @@ export type ExpandRecursively<T> = T extends object
     : never
   : T;
 
-export type Typed<T extends Record<string, any>> = {
+export type TaggedUnion<T extends Record<string, any>> = {
   [K in keyof T]: { type: K } & T[K];
 }[keyof T];
 
@@ -71,7 +71,7 @@ export type Awaitable<T> = T | Promise<T>;
 const isPromise = <T>(value: Awaitable<T>): value is Promise<T> =>
   typeof (value as any)?.then === "function";
 
-export const awaited = {
+export const awaitables = {
   is: isPromise,
   /** Continues with `then`, without making a synchronous value asynchronous. */
   map: <T, R>(

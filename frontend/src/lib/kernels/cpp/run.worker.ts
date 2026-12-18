@@ -26,13 +26,13 @@ export type RunRequest = {
 };
 
 /** A file the program created or changed. */
-export type Written = { path: string; bytes: Uint8Array };
+export type WrittenFile = { path: string; bytes: Uint8Array };
 
 export type RunResponse =
   | { type: "lines"; stream: "stdout" | "stderr"; text: string }
   | { type: "question"; prompt: string }
-  | { type: "exited"; code: number; written: Written[] }
-  | { type: "crashed"; message: string; written: Written[] };
+  | { type: "exit"; code: number; writtenFiles: WrittenFile[] }
+  | { type: "crash"; message: string; writtenFiles: WrittenFile[] };
 
 const send = (message: RunResponse) => postMessage(message);
 
@@ -157,7 +157,7 @@ const mount = (files: Record<string, Uint8Array>) => {
 
 /** What differs from what the program started with. */
 const changes = (root: Directory, before: Record<string, Uint8Array>) => {
-  const writes: Written[] = [];
+  const writes: WrittenFile[] = [];
   const walk = (directory: Directory, prefix: string) => {
     for (const [name, entry] of directory.contents) {
       const path = prefix + name;
@@ -175,7 +175,7 @@ const changes = (root: Directory, before: Record<string, Uint8Array>) => {
 
 addEventListener("message", async (event: MessageEvent<RunRequest>) => {
   const { wasm, args, control, data, files } = event.data;
-  const preopened = new PreopenDirectory(".", mount(files).contents);
+  const currentDirectory = new PreopenDirectory(".", mount(files).contents);
   const out = new Lines("stdout");
   const err = new Lines("stderr");
   try {
@@ -187,7 +187,7 @@ addEventListener("message", async (event: MessageEvent<RunRequest>) => {
         new Stdout(out),
         new Stdout(err),
         // "." is what a relative path in the program is looked up in.
-        preopened,
+        currentDirectory,
       ],
     );
     const module = await WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>);
@@ -201,14 +201,14 @@ addEventListener("message", async (event: MessageEvent<RunRequest>) => {
       out.end();
       err.end();
     }
-    send({ type: "exited", code, written: changes(preopened.dir as Directory, files) });
+    send({ type: "exit", code, writtenFiles: changes(currentDirectory.dir as Directory, files) });
   } catch (reason) {
     out.end();
     err.end();
     send({
-      type: "crashed",
+      type: "crash",
       message: reason instanceof Error ? reason.message : String(reason),
-      written: changes(preopened.dir as Directory, files),
+      writtenFiles: changes(currentDirectory.dir as Directory, files),
     });
   }
 });

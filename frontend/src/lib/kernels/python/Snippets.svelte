@@ -29,7 +29,7 @@
       });
 
   export const output = {
-    unrecognized,
+    unknownOutput,
     stream,
     displayData,
     executeResult,
@@ -38,7 +38,7 @@
   };
 </script>
 
-{#snippet unrecognized(identifier: string | Output.Any, detail: string)}
+{#snippet unknownOutput(identifier: string | Output.Any, detail: string)}
   <div>
     Unrecognized {typeof identifier === "string"
       ? identifier
@@ -58,7 +58,7 @@
   {:else if typeof text === "string"}
     {@render row(text)}
   {:else}
-    {@render unrecognized("stream", JSON.stringify(typeof text))}
+    {@render unknownOutput("stream", JSON.stringify(typeof text))}
   {/if}
 
   <!--
@@ -81,7 +81,7 @@
   {#if access.image}
     <img src={access.image} alt="display output" />
   {:else}
-    {@render unrecognized(output, JSON.stringify(Object.keys(output.data)))}
+    {@render unknownOutput(output, JSON.stringify(Object.keys(output.data)))}
   {/if}
 {/snippet}
 
@@ -96,7 +96,7 @@
       {oneLine(access.plain)}
     </div>
   {:else}
-    {@render unrecognized(output, JSON.stringify(Object.keys(output.data)))}
+    {@render unknownOutput(output, JSON.stringify(Object.keys(output.data)))}
   {/if}
 {/snippet}
 
@@ -122,6 +122,6 @@
   {:else if is(output, "error")}
     {@render errorResult(output)}
   {:else}
-    {@render unrecognized("output_type", output.output_type)}
+    {@render unknownOutput("output_type", output.output_type)}
   {/if}
 {/snippet}

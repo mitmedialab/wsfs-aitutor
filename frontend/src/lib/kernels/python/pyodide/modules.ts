@@ -86,9 +86,9 @@ export const endMatplotlibRun = (pyodide: PyodideAPI, draw: boolean) =>
   pyodide.runPython(matplotlibHook(`end_run(${draw ? "True" : "False"})`));
 
 export const unloadLocalModules = async (pyodide: PyodideAPI, root: string) => {
-  const unloaded = await pyodide.runPythonAsync(code.unloadLocalModules(root));
-  const report: string = unloaded.__str__();
-  if (unloaded instanceof pyodide.ffi.PyProxy) unloaded.destroy();
+  const unloadedModules = await pyodide.runPythonAsync(code.unloadLocalModules(root));
+  const report: string = unloadedModules.__str__();
+  if (unloadedModules instanceof pyodide.ffi.PyProxy) unloadedModules.destroy();
   return report;
 };
 
