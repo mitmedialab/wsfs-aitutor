@@ -25,6 +25,10 @@ const backend = process.env.BACKEND_URL ?? "http://localhost:8001";
  * What test discovery never walks into: the two test libraries themselves
  * (each carries tests of its own, which vendoring must not add to this
  * suite) and what a build or a copy leaves lying around.
+ *
+ * NOT `suede.schemer`, on purpose: it is a library this app draws forms with
+ * (`src/lib/editors/settings/`), changed a little here (its README.md), and
+ * its own tests are what say those changes kept it working.
  */
 const NOT_OURS = [
   "suede.sweater-vest/**",

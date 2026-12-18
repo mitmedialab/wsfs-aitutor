@@ -1,9 +1,10 @@
 <!--
   @component
   One open file, as a dock panel: text in an editor (with a terminal under a
-  `.py`, `.c` or `.cpp` file), bytes in a preview, and whiteboards, notebooks
-  and JSON in their own views. Mounted by the dock, which passes `params`;
-  page-only tests (it needs monaco).
+  `.py`, `.c` or `.cpp` file), bytes in a preview, whiteboards, notebooks
+  and JSON in their own views, and the files the app acts on as forms.
+  Mounted by the dock, which passes `params`; page-only tests (it needs
+  monaco).
 
   The row of controls along its top is `FileToolbar.svelte`. The editor and
   the terminal under it, and the keys that run the file, are
@@ -46,6 +47,7 @@
   import { JsonTree, dialectOf } from "../json";
   import { NotebookView, type Run as RunCell } from "../editors/notebook";
   import { viewFor } from "../documents/views";
+  import { SettingsView, atRoot, watchedFiles, type WatchedFiles } from "../editors/settings";
   import type { Lease } from "./pool";
   import type { Kernel } from "../kernels/python";
   import { settlingJson, storingLocalWrites } from "./structured.svelte";
@@ -87,6 +89,12 @@
       at: string;
       result: Promise<Outcome>;
     }) => void;
+    /**
+     * Where the workspace's watched files stand, which decides whether a file
+     * at its root opens as a form. The workspace's own, fetched once for the
+     * tab, when not given.
+     */
+    watched?: WatchedFiles;
   };
 
   let { params }: IDockviewPanelProps<Params> = $props();
@@ -117,8 +125,25 @@
    * own editor over the file's JSON text (`lib/json/document.ts`), with the
    * text beside it -- `opensIn.editor`, from the table in `lib/documents/views.ts`.
    */
+  /**
+   * A FILE THE APP ACTS ON, as a form (`lib/editors/settings`): a file at the
+   * workspace's root that the workspace's watched list names with a schema.
+   * NOT BY NAME ALONE -- a `settings.json` in a student's own work is just
+   * text -- so a file at the root waits for that list, fetched once per
+   * workspace, before it is drawn as anything. Not read once, as the name
+   * is: the list arrives after the panel is up.
+   */
+  const watched = $derived(
+    opensIn === undefined && atRoot(params.opened.path)
+      ? (params.watched ?? watchedFiles(params.workspace))
+      : undefined,
+  );
+  const settings = $derived(watched?.formAt(params.opened.path));
+  /** A file at the root, while the list that says what it is is on its way. */
+  const deciding = $derived(watched?.pending ?? false);
+
   /** Files drawn by an editor of their own, whose text is shown only when asked. */
-  const visual = opensIn !== undefined;
+  const visual = $derived(opensIn !== undefined || settings !== undefined);
 
   /**
    * ONE KERNEL FOR THE NOTEBOOK, held while it is open: cells share what
@@ -242,7 +267,7 @@
   });
 
   /** Every write this tab makes into a drawn file's text is stored. See `structured.svelte.ts`. */
-  storingLocalWrites({ opened: () => params.opened, visual });
+  storingLocalWrites({ opened: () => params.opened, visual: () => visual });
 
   /** Put the text editor's cursor at `offset` and show it -- where the tree says to look. */
   const revealInText = (offset: number) => {
@@ -315,6 +340,7 @@
       opened={params.opened}
       {visual}
       {opensIn}
+      form={settings !== undefined}
       {board}
       {dialect}
       {textSize}
@@ -452,6 +478,45 @@
           <p class="text-muted-foreground p-4 text-sm">Opening…</p>
         {/if}
       </div>
+    {:else if settings && watched}
+      {@const room = params.opened.sharedText?.shared}
+      <div class="body">
+        {#if room?.ready && params.opened.sharedText}
+          <div class="board-document">
+            <div class="board-pane">
+              {#key room}
+                <SettingsView
+                  entry={params.opened.id}
+                  path={params.opened.path}
+                  text={room.text}
+                  readonly={params.opened.readonly}
+                  wrote={() => params.opened.sharedText?.wrote()}
+                  reveal={(offset: number) => {
+                    showingBoardText = true;
+                    requestAnimationFrame(() => revealInText(offset));
+                  }}
+                  {watched}
+                />
+              {/key}
+            </div>
+            {#if showingBoardText}
+              <div class="board-text" data-region="settings-text">
+                <Editor.Component
+                  {...params.opened.sharedText.props}
+                  file={params.opened.sharedText.file}
+                  size={textSize.px(EDITOR)}
+                />
+              </div>
+            {/if}
+          </div>
+        {:else}
+          <p class="text-muted-foreground p-4 text-sm">Opening…</p>
+        {/if}
+      </div>
+    {:else if deciding}
+      <p class="text-muted-foreground p-4 text-sm">
+        Opening {params.opened.path}…
+      </p>
     {:else if binary}
       <div class="body">
         {#if params.opened.sharedText?.shared?.replaced}
@@ -806,6 +871,75 @@
 
     expect(mounted.maximized.on).toBe(false);
     expect(pocket.hidden).toBe(false);
+  })}
+{/snippet}
+
+<!--
+  A file the app acts on opens as a form: at the workspace's root, named by
+  the workspace's watched list with a schema. Its text is offered beside it.
+-->
+{#snippet aWatchedFileOpensAsAForm(
+  FileView: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const mounted = h.panel("settings.json", undefined, {
+    path: "settings.json",
+    source: h.SETTINGS_TEXT,
+    room: true,
+    watched: h.WATCHED,
+  })}
+  <div bind:this={pocket.panel} style="height: 480px; width: 100%">
+    <FileView {...mounted.props} />
+  </div>
+  {test(async ({ expect, capture, user }) => {
+    await h.settled();
+    expect(h.regionIn(pocket.panel, "settings-form")).not.toBe(null);
+    expect(h.regionIn(pocket.panel, "settings-text")).toBe(null);
+    await capture(pocket.panel, "form");
+
+    await user.click(h.mustFind(pocket.panel, "board-text-toggle"));
+    await h.sleep(500);
+    expect(h.regionIn(pocket.panel, "settings-text")).not.toBe(null);
+    await capture(pocket.panel, "with its text");
+  })}
+{/snippet}
+
+<!--
+  NOT BY NAME: the same name deeper in the workspace is text, and so is one
+  at the root that the watched list doesn't name.
+-->
+{#snippet theNameAloneIsText(
+  FileView: typeof Self,
+  pocket: { deeper: HTMLElement; unnamed: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const deeper = h.panel("settings.json", undefined, {
+    path: "week-1/settings.json",
+    source: h.SETTINGS_TEXT,
+    room: true,
+    watched: h.WATCHED,
+  })}
+  {@const unnamed = h.panel("settings.json", undefined, {
+    path: "settings.json",
+    source: h.SETTINGS_TEXT,
+    room: true,
+    watched: [],
+  })}
+  <div bind:this={pocket.deeper} style="height: 240px; width: 100%">
+    <FileView {...deeper.props} />
+  </div>
+  <div bind:this={pocket.unnamed} style="height: 240px; width: 100%">
+    <FileView {...unnamed.props} />
+  </div>
+  {test(async ({ expect }) => {
+    await h.settled();
+    for (const panel of [pocket.deeper, pocket.unnamed]) {
+      expect(h.regionIn(panel, "settings")).toBe(null);
+      expect(panel.querySelector(".monaco-editor")).not.toBe(null);
+    }
   })}
 {/snippet}
 
