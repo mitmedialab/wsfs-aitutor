@@ -11,7 +11,7 @@
  */
 import type { Id, Standing, Transaction, Version_ } from "./contract";
 import { isWrite, type Submitted } from "./contract";
-import { mintedAt } from "./minted";
+import { readMintTime } from "./minted";
 import type { Entry } from "./outbox";
 
 /**
@@ -45,7 +45,7 @@ const fromOutbox = (entry: Entry): HistoryVersion | undefined => {
   return {
     transaction: request.transaction,
     at: {
-      minted: mintedAt(request.transaction)?.toISOString() ?? null,
+      minted: readMintTime(request.transaction)?.toISOString() ?? null,
       offset: request.offset ?? null,
       accepted: null,
     },

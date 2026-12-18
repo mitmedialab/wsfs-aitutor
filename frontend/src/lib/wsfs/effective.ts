@@ -25,8 +25,8 @@ import type {
   Reparent,
   Transaction,
 } from "./contract";
-import { mintedAt } from "./minted";
-import type { Entry, Held } from "./outbox";
+import { readMintTime } from "./minted";
+import type { Entry, HeldRequest } from "./outbox";
 
 export type View = ReadonlyMap<Id, Metadata>;
 
@@ -58,8 +58,8 @@ export type Effective = {
  * entry underneath carries a real `accepted` -- so the null resolves by the
  * same cancellation that makes every other optimistic change stop flickering.
  */
-const describePending = (request: Held): Occurrence => ({
-  minted: mintedAt(request.transaction)?.toISOString() ?? null,
+const describePending = (request: HeldRequest): Occurrence => ({
+  minted: readMintTime(request.transaction)?.toISOString() ?? null,
   offset: request.offset ?? null,
   accepted: null,
 });
@@ -77,7 +77,7 @@ const describePending = (request: Held): Occurrence => ({
  */
 type Overlay = {
   properties: readonly Property[];
-  apply: (entry: Metadata, request: Held) => Metadata;
+  apply: (entry: Metadata, request: HeldRequest) => Metadata;
 };
 
 const OVERLAYS: Record<string, Overlay> = {

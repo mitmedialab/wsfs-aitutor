@@ -31,8 +31,8 @@ import * as paths from "./paths";
 import { rescueAndRecovery } from "./rescue";
 import { createRecorder } from "./snapshots";
 import type { ChangeListener, Options, Workspace } from "./types";
-import { answering, arriving } from "./waiting";
-import { warming } from "./warming";
+import { createAnswers, createArrivals } from "./waiting";
+import { createWarmer } from "./warming";
 
 export type {
   ChangeListener,
@@ -76,7 +76,7 @@ export const connect = (options: Options): Workspace => {
   let effectiveView = effective.of(map, []);
   let index = paths.index(effectiveView.view);
 
-  const { recorded, answered, heard } = answering(store, restoredOutbox.recorded);
+  const { answeredTransactions: recorded, recordAnswer: answered, awaitAnswer: heard } = createAnswers(store, restoredOutbox.answeredTransactions);
 
   const content: Content = cache((entry, version) =>
     transport.content(workspace, entry, version),
@@ -101,21 +101,21 @@ export const connect = (options: Options): Workspace => {
    * Content arrives before it is asked for, so the kernel's filesystem calls
    * are answered out of state rather than out of a request it must wait on.
    *
-   * Through `warming` rather than straight to `content.prefetch`, because
+   * Through `createWarmer` rather than straight to `content.prefetch`, because
    * the two moments this is called from are both bursts: a stream replaying
    * everything a reconnect missed, and a snapshot naming every file in the
    * workspace. See `warming.ts` -- the entry is looked up again when the
    * request actually goes, so a file written twenty-five times during a
    * disconnect is fetched once, at the version it ended on.
    */
-  const warmer = warming({
+  const warmer = createWarmer({
     current: (id) => map.get(id),
     fetch: (entry) => content.prefetch(entry),
   });
 
-  const warmEntry = (entry: Metadata | undefined) => warmer.wanted(entry);
+  const warmEntry = (entry: Metadata | undefined) => warmer.request(entry);
 
-  const { arrivals, knownToTheServer } = arriving((entry) => map.has(entry));
+  const { releaseArrived: arrivals, awaitArrival: knownToTheServer } = createArrivals((entry) => map.has(entry));
 
   const applyEvent = (event: import("./contract").StreamEvent) => {
     map = confirmed.applyEvent(map, event);
@@ -188,7 +188,7 @@ export const connect = (options: Options): Workspace => {
          * comes round -- and leaving it in place used to stop everything
          * behind it from being sent either.
          */
-        const { presented, unreadable } = await outbox.presenting(
+        const { requests: presented, unreadable } = await outbox.presentQueue(
           queue.entries(),
           queue,
           bytes,
@@ -260,7 +260,7 @@ export const connect = (options: Options): Workspace => {
      * error, and never try again.
      */
     read: async (path) => content.read(entryAt(path)),
-    readCached: (path) => content.holding(entryAt(path)),
+    readCached: (path) => content.peek(entryAt(path)),
     /**
      * Straight to the transport, past the cache. The cache is keyed by the
      * token an entry is CURRENTLY at, which is exactly the version this is
@@ -350,7 +350,7 @@ export const connect = (options: Options): Workspace => {
       /**
        * WAITS FOR THE ENTRY TO EXIST before asking for its room. A room is
        * opened the moment a file is opened, and a file made seconds ago may
-       * still be ahead of the server -- see `knownToTheServer` in `waiting.ts`.
+       * still be ahead of the server -- see `awaitArrival` in `waiting.ts`.
        */
       settle: async (entry) => {
         await knownToTheServer(entry);

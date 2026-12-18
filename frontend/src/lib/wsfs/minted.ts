@@ -14,7 +14,7 @@
  * Monday and in London on Tuesday mints ids that say nothing about which was
  * which, and rendering both in the reader's current zone moves Monday's work by
  * eight hours. So the offset travels beside the id, on the transaction, and
- * `localized` is what puts the two back together.
+ * `localize` is what puts the two back together.
  */
 import type { Occurrence, Transaction } from "./contract";
 
@@ -63,7 +63,7 @@ const isV7 = (id: string) => id[14] === V7 && RFC_4122.has(id[19] ?? "");
  * also whoever-minted-it's clock, which is worth remembering before showing it
  * next to `accepted` -- see `Occurrence`.
  */
-export const mintedAt = (id: Transaction): Date | undefined => {
+export const readMintTime = (id: Transaction): Date | undefined => {
   if (!isV7(id)) return undefined;
   let milliseconds: number;
   try {
@@ -96,7 +96,7 @@ export const offset = (at: Date = new Date()): number => {
 };
 
 /** `+02:00`, `-07:00`, `Z` -- how an offset is written down. */
-export const written = (minutes: number): string => {
+export const formatOffset = (minutes: number): string => {
   if (minutes === 0) return "Z";
   const pad = (value: number) => String(value).padStart(2, "0");
   const size = Math.abs(minutes);
@@ -143,7 +143,7 @@ export type Reading = {
   stamp: string;
 };
 
-export const reading = (instant: Date, minutes?: number | null): Reading => {
+export const readWallClock = (instant: Date, minutes?: number | null): Reading => {
   const zoned = minutes !== undefined && minutes !== null;
   const offsetMinutes = zoned ? minutes : offset(instant);
   const local = new Date(instant.getTime() + offsetMinutes * MINUTE);
@@ -152,7 +152,7 @@ export const reading = (instant: Date, minutes?: number | null): Reading => {
     local,
     offset: offsetMinutes,
     zoned,
-    stamp: `${local.toISOString().slice(0, -1)}${written(offsetMinutes)}`,
+    stamp: `${local.toISOString().slice(0, -1)}${formatOffset(offsetMinutes)}`,
   };
 };
 
@@ -160,16 +160,16 @@ export const reading = (instant: Date, minutes?: number | null): Reading => {
  * When a transaction happened on the client that made it, on that client's
  * clock -- which is the one to show a user their own history on.
  *
- * This is the boundary where wire data becomes a call to `reading`, so it is
- * where an unparseable one stops. `reading` itself stays strict: a Reading
+ * This is the boundary where wire data becomes a call to `readWallClock`, so it is
+ * where an unparseable one stops. `readWallClock` itself stays strict: a Reading
  * built from an instant that is not one would carry NaN in every field and a
  * `stamp` that throws on the way out, and silence is only the right answer
  * for something that arrived from somewhere else.
  */
-export const localized = (at: Occurrence): Reading | undefined => {
+export const localize = (at: Occurrence): Reading | undefined => {
   if (at.minted == null) return undefined;
   const instant = new Date(at.minted);
-  return Number.isNaN(instant.getTime()) ? undefined : reading(instant, at.offset);
+  return Number.isNaN(instant.getTime()) ? undefined : readWallClock(instant, at.offset);
 };
 
 /**
@@ -177,7 +177,7 @@ export const localized = (at: Occurrence): Reading | undefined => {
  * no zone anybody was standing in, and this is the half to trust when a client
  * that has been offline for a week disagrees with it.
  */
-export const accepted = (at: Occurrence): Date | undefined =>
+export const readAcceptTime = (at: Occurrence): Date | undefined =>
   at.accepted == null ? undefined : new Date(at.accepted);
 
 
@@ -191,17 +191,17 @@ import type {
   Table,
 } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
-  acceptedIso,
-  localizedStamp,
-  mintedIso,
+  formatAcceptTime,
+  localizeToStamp,
+  formatMintTime,
   offsetFor,
   readingOf,
 } from "./minted.harness";
 
-declare namespace mintedAt {
+declare namespace readMintTime {
   /** a v7 carries its millisecond in its first 48 bits; anything else is silence, not a throw */
   export type Cases = Table<
-    typeof mintedIso,
+    typeof formatMintTime,
     [
       [args: [id: "01a01976-a100-7000-8000-000000000001"], expected: "2026-08-19T10:00:00.000Z"],
       /** a v4 says nothing about when */
@@ -232,9 +232,9 @@ declare namespace offset {
   export type Unreadable = Expect<Invoke<typeof offsetFor, [timezoneOffset: typeof NaN]>, "=", "NaN">;
 }
 
-declare namespace written {
+declare namespace formatOffset {
   export type Cases = Table<
-    typeof written,
+    typeof formatOffset,
     [
       [args: [minutes: 0], expected: "Z"],
       [args: [minutes: -420], expected: "-07:00"],
@@ -245,7 +245,7 @@ declare namespace written {
   >;
 }
 
-declare namespace reading {
+declare namespace readWallClock {
   /** the wall clock they saw, in the zone the transaction was made in */
   export type Zoned = Expect<
     Invoke<typeof readingOf, [instant: "2026-08-20T02:30:00.000Z", minutes: -420]>,
@@ -271,25 +271,25 @@ declare namespace reading {
   >;
 }
 
-declare namespace localized {
+declare namespace localize {
   export type Cases = Table<
-    typeof localizedStamp,
+    typeof localizeToStamp,
     [
-      [args: [minted: "2026-08-20T02:30:00.000Z", offset: 60], expected: "2026-08-20T03:30:00.000+01:00"],
+      [args: [mintedTime: "2026-08-20T02:30:00.000Z", offset: 60], expected: "2026-08-20T03:30:00.000+01:00"],
       /** nothing minted, nothing to say */
-      [args: [minted: null, offset: 60], expected: undefined],
+      [args: [mintedTime: null, offset: 60], expected: undefined],
       /** something from elsewhere that is not a time is silence, not NaN in every field */
-      [args: [minted: "not a time", offset: 60], expected: undefined],
+      [args: [mintedTime: "not a time", offset: 60], expected: undefined],
     ]
   >;
 }
 
-declare namespace accepted {
+declare namespace readAcceptTime {
   export type Cases = Table<
-    typeof acceptedIso,
+    typeof formatAcceptTime,
     [
-      [args: [accepted: "2026-08-20T02:30:00.000Z"], expected: "2026-08-20T02:30:00.000Z"],
-      [args: [accepted: null], expected: undefined],
+      [args: [at: "2026-08-20T02:30:00.000Z"], expected: "2026-08-20T02:30:00.000Z"],
+      [args: [at: null], expected: undefined],
     ]
   >;
 }

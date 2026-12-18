@@ -14,7 +14,7 @@ import type * as effective from "./effective";
 import { mint } from "./identity";
 import { offset } from "./minted";
 import { TEXT, type Mutations } from "./mutations";
-import { forget, stash, stashed, STALE_MS } from "./stash";
+import { forget, stash, listStashed, STALE_MS } from "./stash";
 import type { Transport } from "./transport";
 import type { Recovery, Workspace } from "./types";
 
@@ -71,7 +71,7 @@ export const rescueAndRecovery = (
 
     recover: async () => {
       const answer: Recovery = { replayedEntries: [], landedEntries: [], contestedNotes: [] };
-      for (const note of stashed(workspace)) {
+      for (const note of listStashed(workspace)) {
         const metadata = view().get(note.entry);
 
         /**

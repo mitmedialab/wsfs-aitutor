@@ -3,18 +3,18 @@
  * longer.
  *
  * Two things are waited on. An answer to one of this client's own
- * transactions (`answering`): a snapshot naming a write waits for it, because
+ * transactions (`createAnswers`): a snapshot naming a write waits for it, because
  * one that overtook the write would name a version the server has not got
- * yet. And an entry existing at all (`arriving`): a room is opened the moment
+ * yet. And an entry existing at all (`createArrivals`): a room is opened the moment
  * a file is, and the server answers for an entry minted a moment ago with a
  * truthful 404. Both give up in the end and go anyway. `connect`
  * (`workspace.ts`) makes one of each and lets them go as answers and events
  * arrive; they are tested through it (`connect.snapshot`, `connect.room`).
  */
 import type { Id, Transaction } from "./contract";
-import type { Kept } from "./kept";
+import type { OutboxStore } from "./kept";
 
-/** What `answering` hands back. */
+/** What `createAnswers` hands back. */
 export type Answers = {
   /**
    * Every transaction this client sent that the server answered.
@@ -41,58 +41,58 @@ export type Answers = {
    * Which is the opposite of this set's whole purpose. It is three ids per
    * answer; being complete is worth more than being small.
    */
-  recorded: Set<Transaction>;
+  answeredTransactions: Set<Transaction>;
   /** The server answered `transaction`: write it down, and let go of anybody waiting for it. */
-  answered: (transaction: Transaction) => void;
+  recordAnswer: (transaction: Transaction) => void;
   /**
    * Settles once the server has answered `transaction`, however it ruled --
    * or once `within` has passed. Resolves to which of the two it was.
    */
-  heard: (transaction: Transaction, within: number) => Promise<boolean>;
+  awaitAnswer: (transaction: Transaction, within: number) => Promise<boolean>;
 };
 
 /**
  * The answers this client has had to its own transactions, starting from
- * those a previous page load wrote down (`Restored.recorded`), and anybody
+ * those a previous page load wrote down (`RestoredOutbox.answeredTransactions`), and anybody
  * waiting for one. Each answer is written down through `store`.
  */
-export const answering = (store: Kept, transactions: Iterable<Transaction>): Answers => {
+export const createAnswers = (store: OutboxStore, transactions: Iterable<Transaction>): Answers => {
   const recordedTransactions = new Set<Transaction>(transactions);
 
   /** Everybody waiting for the server to answer one of this client's own. */
   const awaitingAnswer = new Map<Transaction, Set<() => void>>();
 
-  const answered = (transaction: Transaction) => {
+  const recordAnswer = (transaction: Transaction) => {
     recordedTransactions.add(transaction);
-    store.answered([transaction]);
-    const waiting = awaitingAnswer.get(transaction);
+    store.recordAnswers([transaction]);
+    const waiters = awaitingAnswer.get(transaction);
     awaitingAnswer.delete(transaction);
-    waiting?.forEach((heard) => heard());
+    waiters?.forEach((wake) => wake());
   };
 
-  const heard = (transaction: Transaction, within: number): Promise<boolean> =>
-    new Promise<boolean>((settled) => {
-      if (recordedTransactions.has(transaction)) return settled(true);
-      const waiting = awaitingAnswer.get(transaction) ?? new Set<() => void>();
-      const settle = (was: boolean) => () => {
+  const awaitAnswer = (transaction: Transaction, within: number): Promise<boolean> =>
+    new Promise<boolean>((resolve) => {
+      if (recordedTransactions.has(transaction)) return resolve(true);
+      const waiters = awaitingAnswer.get(transaction) ?? new Set<() => void>();
+      const settle = (wasAnswered: boolean) => () => {
         clearTimeout(timer);
-        waiting.delete(answer);
-        if (waiting.size === 0) awaitingAnswer.delete(transaction);
-        settled(was);
+        waiters.delete(answer);
+        if (waiters.size === 0) awaitingAnswer.delete(transaction);
+        resolve(wasAnswered);
       };
       const answer = settle(true);
       const timer = setTimeout(settle(false), within);
-      waiting.add(answer);
-      awaitingAnswer.set(transaction, waiting);
+      waiters.add(answer);
+      awaitingAnswer.set(transaction, waiters);
     });
 
-  return { recorded: recordedTransactions, answered, heard };
+  return { answeredTransactions: recordedTransactions, recordAnswer, awaitAnswer };
 };
 
-/** What `arriving` hands back. */
+/** What `createArrivals` hands back. */
 export type Arrivals = {
   /** Let go of anybody whose entry the server has now answered for. */
-  arrivals: () => void;
+  releaseArrived: () => void;
   /**
    * Settles once the server has heard of `entry` -- or once waiting has gone
    * on long enough to be its own answer.
@@ -112,15 +112,15 @@ export type Arrivals = {
    * nothing in the console. Going ahead after the wait means the worst case is
    * exactly the behavior this replaced: one 404, logged, once.
    */
-  knownToTheServer: (entry: Id, within?: number) => Promise<void>;
+  awaitArrival: (entry: Id, within?: number) => Promise<void>;
 };
 
 /**
- * Waiting for entries to exist on the server. `known` is whether the
- * confirmed map holds one now; `arrivals` is called whenever that map
+ * Waiting for entries to exist on the server. `isKnown` is whether the
+ * confirmed map holds one now; `releaseArrived` is called whenever that map
  * changes.
  */
-export const arriving = (known: (entry: Id) => boolean): Arrivals => {
+export const createArrivals = (isKnown: (entry: Id) => boolean): Arrivals => {
   /**
    * Everybody waiting for the server to have heard of an entry at all.
    *
@@ -135,29 +135,29 @@ export const arriving = (known: (entry: Id) => boolean): Arrivals => {
    */
   const awaitingEntry = new Map<Id, Set<() => void>>();
 
-  const arrivals = () => {
-    for (const [entry, waiting] of awaitingEntry) {
-      if (!known(entry)) continue;
+  const releaseArrived = () => {
+    for (const [entry, waiters] of awaitingEntry) {
+      if (!isKnown(entry)) continue;
       awaitingEntry.delete(entry);
-      waiting.forEach((there) => there());
+      waiters.forEach((wake) => wake());
     }
   };
 
-  const knownToTheServer = (entry: Id, within = 30_000): Promise<void> =>
-    new Promise<void>((there) => {
-      if (known(entry)) return there();
+  const awaitArrival = (entry: Id, within = 30_000): Promise<void> =>
+    new Promise<void>((resolve) => {
+      if (isKnown(entry)) return resolve();
 
-      const waiting = awaitingEntry.get(entry) ?? new Set<() => void>();
+      const waiters = awaitingEntry.get(entry) ?? new Set<() => void>();
       const settle = () => {
         clearTimeout(timer);
-        waiting.delete(settle);
-        if (waiting.size === 0) awaitingEntry.delete(entry);
-        there();
+        waiters.delete(settle);
+        if (waiters.size === 0) awaitingEntry.delete(entry);
+        resolve();
       };
       const timer = setTimeout(settle, within);
-      waiting.add(settle);
-      awaitingEntry.set(entry, waiting);
+      waiters.add(settle);
+      awaitingEntry.set(entry, waiters);
     });
 
-  return { arrivals, knownToTheServer };
+  return { releaseArrived, awaitArrival };
 };

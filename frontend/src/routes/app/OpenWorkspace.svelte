@@ -34,7 +34,7 @@
   import {
     connect,
     http,
-    type Faltering,
+    type StorageTrouble,
     type Reclamation,
     type Workspace as Client,
     startPersistence,
@@ -98,7 +98,7 @@
    * The two things about storage a user has to be told, and neither of them
    * is an error the app can recover from on their behalf.
    */
-  let storage = $state<Faltering | undefined>(undefined);
+  let storage = $state<StorageTrouble | undefined>(undefined);
   /**
    * What the last pass at making room found. Only ONE of its answers is worth
    * a person's attention, and it is not the one about having succeeded.
@@ -163,8 +163,8 @@
         workspace: opened.raw_workspace_id,
         transport: http(BACKEND, authorizedHeaders, reauthorize),
         bytes: persistence.database.bytes,
-        outboxStore: persistence.database.kept,
-        restoredOutbox: persistence.database.restored,
+        outboxStore: persistence.database.outboxStore,
+        restoredOutbox: persistence.database.restoredOutbox,
         onLoss: (entries) => cannotBeSent(entries.length),
       });
       workspace = client;

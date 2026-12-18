@@ -18,10 +18,10 @@ export const withoutSubtle = () => {
 export const roundTrip = async (text: string) => {
   const store = inMemory();
   const digest = await store.put(text);
-  const read = await store.text(digest);
+  const readText = await store.text(digest);
   const bytes = (await store.read(digest))?.byteLength;
   await store.forget([digest]);
-  return { digest, text: read, bytes, afterForget: await store.text(digest) };
+  return { digest, text: readText, bytes, afterForget: await store.text(digest) };
 };
 
 export const sameTextOnce = async () => {

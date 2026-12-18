@@ -51,9 +51,9 @@ export type Wiring = {
   /** What this client shows at the moment of asking: confirmed, with queued work laid over. */
   view: () => effective.View;
   queue: outbox.Queue;
-  /** See `Answers.recorded`. */
-  recordedTransactions: Answers["recorded"];
-  waitUntilHeard: Answers["heard"];
+  /** See `Answers.answeredTransactions`. */
+  recordedTransactions: Answers["answeredTransactions"];
+  waitUntilHeard: Answers["awaitAnswer"];
   /** Queue a transaction and send it: `submit` in `mutations.ts`. */
   submit: (request: Submitted) => Promise<Response>;
   /** What `connect` was given: `snapshotWaitMs` is read from it for each snapshot. */

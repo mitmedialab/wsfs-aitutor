@@ -7,12 +7,12 @@ import { write } from "./fixtures.harness";
 import type { Entry } from "./outbox";
 import { alone as aloneOf, collectable, headroom, sweep } from "./reclaim";
 
-const named = (workspace: string, digest: string): { workspace: string; entry: Entry } => ({
+const makeRow = (workspace: string, digest: string): { workspace: string; entry: Entry } => ({
   workspace,
   entry: { ...write("E", `TX-${digest}`), content: digest },
 });
 
-const STARTED = 1_000;
+const START_TIME = 1_000;
 
 const PAYLOADS = [
   { workspace: "W-1", digest: "ORPHAN", size: 40, at: 10 },
@@ -25,13 +25,13 @@ const PAYLOADS = [
   { workspace: "W-1", digest: "UNTIMED", size: 3 },
 ];
 
-export const collected = () =>
-  collectable(PAYLOADS, [named("W-1", "NAMED"), named("W-1", "NAMED-IN-W1")], STARTED).map(
+export const collectGarbage = () =>
+  collectable(PAYLOADS, [makeRow("W-1", "NAMED"), makeRow("W-1", "NAMED-IN-W1")], START_TIME).map(
     (one) => `${one.workspace}:${one.digest}`,
   );
 
-export const swept = async (garbage: boolean, crowdedAfter: boolean) => {
-  const dropped: string[] = [];
+export const sweepStore = async (garbage: boolean, crowdedAfter: boolean) => {
+  const droppedPayloads: string[] = [];
   const payloads = [
     ...(garbage ? [{ workspace: "W-1", digest: "ORPHAN", size: 40, at: 10 }] : []),
     { workspace: "W-1", digest: "NAMED", size: 20, at: 10 },
@@ -39,17 +39,17 @@ export const swept = async (garbage: boolean, crowdedAfter: boolean) => {
   ];
   const verdict = await sweep(
     {
-      queued: async () => [named("W-1", "NAMED"), named("W-2", "ALSO-NAMED")],
+      listQueuedRows: async () => [makeRow("W-1", "NAMED"), makeRow("W-2", "ALSO-NAMED")],
       payloads: async () => payloads,
-      drop: async (of) => void dropped.push(...of.map((one) => `${one.workspace}:${one.digest}`)),
+      drop: async (of) => void droppedPayloads.push(...of.map((one) => `${one.workspace}:${one.digest}`)),
     },
     async () => ({ usage: crowdedAfter ? 99 : 1, quota: 100 }),
-    () => STARTED,
+    () => START_TIME,
   );
-  return { verdict, dropped };
+  return { verdict, droppedPayloads };
 };
 
-const replacing = (name: "storage" | "locks", value: unknown) => {
+const replace = (name: "storage" | "locks", value: unknown) => {
   const real = Object.getOwnPropertyDescriptor(navigator, name);
   Object.defineProperty(navigator, name, { configurable: true, value });
   onTestFinished(() => {
@@ -59,7 +59,7 @@ const replacing = (name: "storage" | "locks", value: unknown) => {
 };
 
 export const headroomWhen = (says: "estimate" | "nothing" | "half" | "throws") => {
-  replacing(
+  replace(
     "storage",
     says === "nothing"
       ? undefined
@@ -74,7 +74,7 @@ export const headroomWhen = (says: "estimate" | "nothing" | "half" | "throws") =
 };
 
 export const alone = (locks: "absent" | "free" | "held") => {
-  replacing(
+  replace(
     "locks",
     locks === "absent"
       ? undefined

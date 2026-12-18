@@ -28,7 +28,7 @@
 import { MappedDebouncer, type Config } from "./debounce";
 import type { Id, Metadata } from "./contract";
 
-export const SETTLING: Config = {
+export const SETTLE_DELAYS: Config = {
   /**
    * Short, because this delays a real thing: a file opened right now is
    * readable this much later than it would have been. Long enough to gather
@@ -53,19 +53,19 @@ export const SETTLING: Config = {
  */
 export const AT_ONCE = 6;
 
-export type Warming = {
+export type Warmer = {
   /** This entry's current content, soon, and once however often it moves. */
-  wanted: (entry: Metadata | undefined) => void;
+  request: (entry: Metadata | undefined) => void;
   /** Warm everything outstanding now, without waiting out the debounce. */
   settle: () => void;
   stop: () => void;
 };
 
-export type Warm = {
+export type WarmerOptions = {
   /** What this entry is now -- read when the request goes, not when it was asked for. */
   current: (entry: Id) => Metadata | undefined;
   fetch: (entry: Metadata) => Promise<unknown>;
-  settling?: Config;
+  settleDelays?: Config;
   atOnce?: number;
 };
 
@@ -77,8 +77,8 @@ export type Warm = {
  * gate exists to refuse, and being refused is slower than having waited.
  */
 const inTurn = (limit: number) => {
-  let running = 0;
-  const waiting: (() => void)[] = [];
+  let runningCount = 0;
+  const waiters: (() => void)[] = [];
   return async (work: () => Promise<unknown>) => {
     /**
      * The count is taken BEFORE waiting and never released to a newcomer,
@@ -88,39 +88,39 @@ const inTurn = (limit: number) => {
      * Today's callers arrive on a timer and cannot hit that window, but a
      * bound that holds only because of who calls it is not a bound.
      */
-    if (running >= limit) {
-      await new Promise<void>((go) => waiting.push(go));
+    if (runningCount >= limit) {
+      await new Promise<void>((go) => waiters.push(go));
     } else {
-      running += 1;
+      runningCount += 1;
     }
     try {
       await work();
     } finally {
-      const next = waiting.shift();
+      const next = waiters.shift();
       if (next) next(); // hands this slot straight over, never releasing it
-      else running -= 1;
+      else runningCount -= 1;
     }
   };
 };
 
-export const warming = ({
+export const createWarmer = ({
   current,
   fetch,
-  settling = SETTLING,
+  settleDelays = SETTLE_DELAYS,
   atOnce = AT_ONCE,
-}: Warm): Warming => {
+}: WarmerOptions): Warmer => {
   /**
    * `flushWhenHidden: false`, unlike everything else that debounces here.
    * Warming is work nobody asked for, so firing it as the tab goes away
    * spends a burst of requests on content that will never be read.
    */
-  const soon = new MappedDebouncer<Id>({ ...settling, flushWhenHidden: false });
+  const soon = new MappedDebouncer<Id>({ ...settleDelays, flushWhenHidden: false });
   let stopped = false;
   const oneAtATime = inTurn(atOnce);
 
   const warm = (id: Id) => {
     /**
-     * Looked up HERE rather than captured when `wanted` was called. This is
+     * Looked up HERE rather than captured when `request` was called. This is
      * the coalescing: whatever the entry was when the burst started, what
      * gets fetched is what it is now.
      *
@@ -134,7 +134,7 @@ export const warming = ({
   };
 
   return {
-    wanted: (entry) => {
+    request: (entry) => {
       // `enqueue` throws once disposed, and a stopped workspace still has a
       // stream in flight that may announce one more entry on its way down.
       if (stopped || entry === undefined || entry.type !== "file") return;
@@ -164,10 +164,10 @@ import type {
   noFlushOnHide,
   resolvesLate,
   settleFlushes,
-  wantedAfterStop,
+  requestAfterStop,
 } from "./warming.harness";
 
-declare namespace warming {
+declare namespace createWarmer {
   /**
    * A file written many times is fetched once, at the version it ended on.
    * THE INCIDENT, in one assertion: a reconnect replayed 25 saves, and
@@ -183,7 +183,7 @@ declare namespace warming {
 
   /**
    * The version fetched is the one current when the request goes. Capturing
-   * the entry at `wanted` time would fetch V-1 -- already wrong -- and a
+   * the entry at `request` time would fetch V-1 -- already wrong -- and a
    * second fetch would then be needed for V-9.
    */
   export type ResolvesLate = Expect<Invoke<typeof resolvesLate, []>, "=", ["V-9"]>;
@@ -196,7 +196,7 @@ declare namespace warming {
   export type BoundedFanOut = Expect<
     Invoke<typeof boundedFanOut, []>,
     "=",
-    { most: 6; done: 60 }
+    { most: 6; completions: 60 }
   >;
 
   /**
@@ -218,7 +218,7 @@ declare namespace warming {
   export type FailureIsNotFatal = Expect<
     Invoke<typeof failureIsNotFatal, []>,
     "=",
-    { asked: ["E-1", "E-2", "E-3"]; loose: 0 }
+    { requests: ["E-1", "E-2", "E-3"]; loose: 0 }
   >;
 
   /** settling now is not waiting */
@@ -240,7 +240,7 @@ declare namespace warming {
    * workspace still has a stream coming down that may announce one more
    * entry, and the debouncer throws once disposed.
    */
-  export type WantedAfterStop = Expect<Invoke<typeof wantedAfterStop, []>, "=", "did not throw">;
+  export type RequestAfterStop = Expect<Invoke<typeof requestAfterStop, []>, "=", "did not throw">;
 
   /**
    * The concurrency bound holds even when a caller arrives mid-handover: the

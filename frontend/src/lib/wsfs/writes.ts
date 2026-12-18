@@ -39,10 +39,10 @@ import {
   type Version,
   type Write,
 } from "./contract";
-import { jittered } from "./loop";
+import { jitter } from "./loop";
 import { offset } from "./minted";
 import {
-  chained,
+  encodeDelta,
   isElided,
   LostBytes,
   textOf,
@@ -57,15 +57,15 @@ export type Wiring = {
   /** Put one request on the wire. */
   send: (request: Submitted) => Promise<Response>;
   /** Recompute and announce -- the same door every other state change uses. */
-  announced: () => void;
+  announce: () => void;
   /** Hold what a queued write says the file contains, under its own token. */
-  remembered: (version: Transaction, payload: Payload) => void;
+  remember: (version: Transaction, payload: Payload) => void;
   /** The confirmed content token for an entry: what the stream last said. */
   token: (entry: Id) => Version | null;
   /** This client's state cannot be reconciled by rebasing; start over. */
   unsound: () => void;
   /** Queued work whose bytes are gone: it can never be sent, however often. */
-  lost?: (entries: Unreadable[]) => void;
+  onLoss?: (entries: Unreadable[]) => void;
   /**
    * Anything that has to reach the server before a write for this entry can,
    * or `undefined` when there is nothing to wait for.
@@ -82,7 +82,7 @@ export type Wiring = {
    * Holding it back before the capture would be trading one lost write for a
    * worse one.
    */
-  landed?: (entry: Id) => Promise<unknown> | undefined;
+  findBarrier?: (entry: Id) => Promise<unknown> | undefined;
   /**
    * How long a file's chain waits before trying again after a send failed:
    * from `minMs`, doubling to `maxMs`, jittered. See `retryLater`.
@@ -118,7 +118,7 @@ export type Pump = {
 const isText = (payload: string | Uint8Array): payload is string =>
   typeof payload === "string";
 
-export const heldAs = (payload: string | Uint8Array, mime: string): Payload =>
+export const toPayload = (payload: string | Uint8Array, mime: string): Payload =>
   isText(payload)
     ? { kind: "text", text: payload }
     : { kind: "binary", bytes: payload, mime };
@@ -150,7 +150,7 @@ export const pump = (wiring: Wiring): Pump => {
    * nobody has heard of.
    */
   const acceptedTransactions = new Set<Transaction>();
-  const draining = new Set<Id>();
+  const drainingEntries = new Set<Id>();
 
   /**
    * A FAILED SEND IS TRIED AGAIN ON ITS OWN.
@@ -180,16 +180,16 @@ export const pump = (wiring: Wiring): Pump => {
       retry.timer = undefined;
       retry.delay = Math.min(retry.delay * 2, backoff.maxMs);
       void drain(entry);
-    }, jittered(retry.delay));
+    }, jitter(retry.delay));
   };
 
-  const answeredFor = (entry: Id) => {
+  const clearRetry = (entry: Id) => {
     clearTimeout(retries.get(entry)?.timer);
     retries.delete(entry);
   };
 
   /** One entry's captures, in the order they were asked for. */
-  const queueing = new Map<Id, Promise<unknown>>();
+  const pendingCaptures = new Map<Id, Promise<unknown>>();
 
   /**
    * Queueing a write is not instantaneous -- the payload is hashed, and a
@@ -201,9 +201,9 @@ export const pump = (wiring: Wiring): Pump => {
    * means anything here, so it is the one this holds them to.
    */
   const inOrder = async <T>(entry: Id, work: () => Promise<T>): Promise<T> => {
-    const before = queueing.get(entry) ?? Promise.resolve();
+    const before = pendingCaptures.get(entry) ?? Promise.resolve();
     const mine = before.then(work, work);
-    queueing.set(
+    pendingCaptures.set(
       entry,
       mine.catch(() => undefined),
     );
@@ -224,7 +224,7 @@ export const pump = (wiring: Wiring): Pump => {
         if (!queuedTransactions.has(transaction)) set.delete(transaction);
   };
 
-  const released = (digests: Digest[]) => {
+  const release = (digests: Digest[]) => {
     if (digests.length > 0) void bytes.forget(digests);
   };
 
@@ -233,7 +233,7 @@ export const pump = (wiring: Wiring): Pump => {
    * is stored as the edit script from that one to this; everything else is
    * stored whole.
    */
-  const staged = async (
+  const stage = async (
     entry: Id,
     payload: string | Uint8Array,
   ): Promise<{
@@ -269,7 +269,7 @@ export const pump = (wiring: Wiring): Pump => {
       return whole();
     }
 
-    const delta = chained(before, payload);
+    const delta = encodeDelta(before, payload);
     /**
      * A delta is only worth having if it is smaller. A rewrite diffs to
      * remove-everything/insert-everything, and JSON-encoding that is bigger
@@ -299,18 +299,18 @@ export const pump = (wiring: Wiring): Pump => {
    * makes them one step. Nothing is thrown away but a delta that turned out to
    * describe nothing.
    */
-  const chainedIn = async (
+  const captureWrite = async (
     entry: Id,
     request: Write,
     payload: string | Uint8Array,
   ): Promise<void> => {
     for (;;) {
-      const { body, content, basis } = await staged(entry, payload);
+      const { body, content, basis } = await stage(entry, payload);
       if (basis !== undefined && queue.find(basis) === undefined) continue;
       /**
        * Row first, bytes second, and no `await` between the check and the
        * capture. Bytes with no row are work that is gone unnoticed; a row
-       * with no bytes is work that is gone and SAYS so, which `presenting`
+       * with no bytes is work that is gone and SAYS so, which `presentQueue`
        * can report and drop.
        *
        * That is the right order for a tab that dies, and the wrong thing to
@@ -329,7 +329,7 @@ export const pump = (wiring: Wiring): Pump => {
       try {
         await bytes.put(body, content);
       } catch (reason) {
-        released(queue.evict([queuedEntry.request.transaction]));
+        release(queue.evict([queuedEntry.request.transaction]));
         throw reason;
       }
       return;
@@ -345,7 +345,7 @@ export const pump = (wiring: Wiring): Pump => {
    * leaving -- so it is written out whole while the bytes it needs are still
    * there, and whatever that frees is handed back to the store.
    */
-  const materialized = async (item: Entry, ahead: Entry | undefined) => {
+  const materialize = async (item: Entry, ahead: Entry | undefined) => {
     const request = item.request as Write;
     let body: Body = request.content;
 
@@ -354,7 +354,7 @@ export const pump = (wiring: Wiring): Pump => {
       body = { type: "text", content: text };
       if (item.basis !== undefined) {
         /**
-         * BYTES FIRST HERE, and the asymmetry with `chainedIn` is the point.
+         * BYTES FIRST HERE, and the asymmetry with `captureWrite` is the point.
          *
          * There the row is the only record that the user asked for anything,
          * so it goes first. Here the row already exists and is already
@@ -372,7 +372,7 @@ export const pump = (wiring: Wiring): Pump => {
          */
         const whole = await digestOf(text);
         await bytes.put(text, whole);
-        released(queue.promote(request.transaction, whole));
+        release(queue.promote(request.transaction, whole));
       }
     }
 
@@ -409,8 +409,8 @@ export const pump = (wiring: Wiring): Pump => {
   };
 
   const drain = async (entry: Id) => {
-    if (draining.has(entry)) return;
-    draining.add(entry);
+    if (drainingEntries.has(entry)) return;
+    drainingEntries.add(entry);
     try {
       for (;;) {
         /**
@@ -425,7 +425,7 @@ export const pump = (wiring: Wiring): Pump => {
          * refused in their turn and reported -- which is the answer, not a
          * reason to hold them here for ever.
          */
-        await wiring.landed?.(entry)?.catch(() => undefined);
+        await wiring.findBarrier?.(entry)?.catch(() => undefined);
 
         tidy();
         const chain = queue.chain(entry);
@@ -438,7 +438,7 @@ export const pump = (wiring: Wiring): Pump => {
         const transaction = item.request.transaction;
         inFlight.add(transaction);
 
-        const abandoned = (error: unknown) => {
+        const abandon = (error: unknown) => {
           inFlight.delete(transaction);
           rejecters.get(transaction)?.(error);
           resolvers.delete(transaction);
@@ -447,7 +447,7 @@ export const pump = (wiring: Wiring): Pump => {
 
         let outgoing: Submitted;
         try {
-          outgoing = await materialized(item, chain[at - 1]);
+          outgoing = await materialize(item, chain[at - 1]);
         } catch (error) {
           /**
            * Bytes that are GONE, rather than a store that refused. Retrying
@@ -463,20 +463,20 @@ export const pump = (wiring: Wiring): Pump => {
            * poison is out and the rest of the chain goes.
            */
           if (error instanceof LostBytes) {
-            released(queue.evict([error.transaction]));
-            wiring.lost?.([{ transaction: error.transaction, why: error.message }]);
-            abandoned(error);
+            release(queue.evict([error.transaction]));
+            wiring.onLoss?.([{ transaction: error.transaction, why: error.message }]);
+            abandon(error);
             continue;
           }
           /**
            * Never left this machine, and nothing about the item changed:
-           * `materialized` writes the whole text down before it re-points the
+           * `materialize` writes the whole text down before it re-points the
            * row at it, so a store that refused leaves the delta that was
            * already there. Still queued, still readable, tried again shortly
            * (`retryLater`). This entry stops here so nothing behind it
            * overtakes it.
            */
-          abandoned(error);
+          abandon(error);
           retryLater(entry);
           return;
         }
@@ -492,11 +492,11 @@ export const pump = (wiring: Wiring): Pump => {
            * transaction once however often it arrives -- and this entry stops
            * here so that what is behind it cannot overtake it.
            */
-          abandoned(error);
+          abandon(error);
           retryLater(entry);
           return;
         }
-        answeredFor(entry);
+        clearRetry(entry);
 
         resolvers.get(transaction)?.(answer);
         resolvers.delete(transaction);
@@ -508,7 +508,7 @@ export const pump = (wiring: Wiring): Pump => {
            * will follow it either -- but it is not a failure and the writes
            * behind it carry on against the token it presented.
            */
-          released(queue.evict([transaction]));
+          release(queue.evict([transaction]));
           continue;
         }
 
@@ -518,11 +518,11 @@ export const pump = (wiring: Wiring): Pump => {
         }
 
         if (answer.reason === UNSOUND) wiring.unsound();
-        released(queue.evict([transaction]));
-        wiring.announced();
+        release(queue.evict([transaction]));
+        wiring.announce();
       }
     } finally {
-      draining.delete(entry);
+      drainingEntries.delete(entry);
     }
   };
 
@@ -541,9 +541,9 @@ export const pump = (wiring: Wiring): Pump => {
     },
 
     write: (entry, request, payload, mime) => {
-      const answer = new Promise<Response>((settle, broke) => {
+      const answer = new Promise<Response>((settle, reject) => {
         resolvers.set(request.transaction, settle);
-        rejecters.set(request.transaction, broke);
+        rejecters.set(request.transaction, reject);
       });
       /**
        * Registered before anything is awaited, and the place in the queue is
@@ -552,14 +552,14 @@ export const pump = (wiring: Wiring): Pump => {
        */
       void inOrder(entry, async () => {
         try {
-          await chainedIn(entry, request, payload);
-          wiring.remembered(request.transaction, heldAs(payload, mime));
-          wiring.announced();
+          await captureWrite(entry, request, payload);
+          wiring.remember(request.transaction, toPayload(payload, mime));
+          wiring.announce();
           void drain(entry);
         } catch (error) {
           /**
            * Nothing is queued. Either the capture never happened, or the
-           * bytes it named could not be stored and `chainedIn` took the row
+           * bytes it named could not be stored and `captureWrite` took the row
            * back with them -- so there is nothing here to undo, only to say.
            */
           rejecters.get(request.transaction)?.(error);
@@ -579,16 +579,16 @@ export const pump = (wiring: Wiring): Pump => {
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
   adoptedTailIsNotChained,
-  answered,
+  answerWith,
   chainOfTwo,
   heldBackIsKept,
-  lostOnTheWayOut,
+  loseBytesOnTheWayOut,
   noBarrierNoDelay,
   refusedCreateStillDrains,
   refusedIsNotRetried,
-  retriedAlone,
+  retryAlone,
   sendFails,
-  stoppedWhileWaiting,
+  stopWhileWaiting,
   storeRefuses,
   waitsForCreate,
 } from "./writes.harness";
@@ -615,7 +615,7 @@ declare namespace pump {
   export type WaitsForCreate = Expect<
     Invoke<typeof waitsForCreate, []>,
     "=",
-    { whileCreating: 0; afterCreate: 1; sent: "TX-1" }
+    { sendsWhileCreating: 0; sendsAfterCreate: 1; sentTransaction: "TX-1" }
   >;
 
   /**
@@ -629,7 +629,7 @@ declare namespace pump {
   export type HeldBackIsKept = Expect<
     Invoke<typeof heldBackIsKept, []>,
     "=",
-    { sent: 0; queued: ["TX-1"] }
+    { sends: 0; queuedTransactions: ["TX-1"] }
   >;
 
   /**
@@ -641,11 +641,11 @@ declare namespace pump {
   export type RefusedCreateStillDrains = Expect<
     Invoke<typeof refusedCreateStillDrains, []>,
     "=",
-    { sent: 1 }
+    { sends: 1 }
   >;
 
   /** with nothing to wait for, a write goes straight out */
-  export type NoBarrierNoDelay = Expect<Invoke<typeof noBarrierNoDelay, []>, "=", { sent: 1 }>;
+  export type NoBarrierNoDelay = Expect<Invoke<typeof noBarrierNoDelay, []>, "=", { sends: 1 }>;
 
   /**
    * ONE WRITE PER ENTRY ON THE WIRE, and the next presents the one in front.
@@ -671,7 +671,7 @@ declare namespace pump {
         },
       ];
       storedAsDelta: true;
-      remembered: ["TX-1", "TX-2"];
+      rememberedVersions: ["TX-1", "TX-2"];
     }
   >;
 
@@ -682,22 +682,22 @@ declare namespace pump {
    * token the server never issued means this client must start over.
    */
   export type Answers = [
-    Expect<Invoke<typeof answered, [answer: "applied"]>, "=", { caller: "applied"; queued: ["TX-1"]; announced: 1; unsound: 0 }>,
-    Expect<Invoke<typeof answered, [answer: "draft"]>, "=", { caller: "draft"; queued: []; announced: 1; unsound: 0 }>,
-    Expect<Invoke<typeof answered, [answer: "refused"]>, "=", { caller: "refused"; queued: []; announced: 2; unsound: 0 }>,
-    Expect<Invoke<typeof answered, [answer: "unsound"]>, "=", { caller: "refused"; queued: []; announced: 2; unsound: 1 }>,
+    Expect<Invoke<typeof answerWith, [answer: "applied"]>, "=", { caller: "applied"; queuedTransactions: ["TX-1"]; announcements: 1; unsound: 0 }>,
+    Expect<Invoke<typeof answerWith, [answer: "draft"]>, "=", { caller: "draft"; queuedTransactions: []; announcements: 1; unsound: 0 }>,
+    Expect<Invoke<typeof answerWith, [answer: "refused"]>, "=", { caller: "refused"; queuedTransactions: []; announcements: 2; unsound: 0 }>,
+    Expect<Invoke<typeof answerWith, [answer: "unsound"]>, "=", { caller: "refused"; queuedTransactions: []; announcements: 2; unsound: 1 }>,
   ];
 
   /**
    * Nothing answered, nothing known: the write stays queued, and the caller
    * hears the failure. The write behind it never overtakes it -- the next
    * drain (here, the one that write starts) tries the first again, and stops
-   * at it again. (Before the retry timer's first turn; see `RetriedAlone`.)
+   * at it again. (Before the retry timer's first turn; see `RetryAlone`.)
    */
   export type SendFails = Expect<
     Invoke<typeof sendFails, []>,
     "=",
-    { caller: "offline"; queued: ["TX-1", "TX-2"]; sent: ["TX-1", "TX-1"] }
+    { caller: "offline"; queuedTransactions: ["TX-1", "TX-2"]; sentTransactions: ["TX-1", "TX-1"] }
   >;
 
   /**
@@ -708,23 +708,23 @@ declare namespace pump {
   export type StoreRefuses = Expect<
     Invoke<typeof storeRefuses, []>,
     "=",
-    { caller: "quota"; queued: []; sent: 0 }
+    { caller: "quota"; queuedTransactions: []; sends: 0 }
   >;
 
   /**
    * Bytes that are GONE on the way out are given up and said out loud -- not
    * retried for ever, which would stop the queue behind them.
    */
-  export type LostOnTheWayOut = Expect<
-    Invoke<typeof lostOnTheWayOut, []>,
+  export type LossOnTheWayOut = Expect<
+    Invoke<typeof loseBytesOnTheWayOut, []>,
     "=",
-    { lost: ["TX-1"]; caller: "LostBytes"; queued: [] }
+    { lostTransactions: ["TX-1"]; caller: "LostBytes"; queuedTransactions: [] }
   >;
 }
 
-declare namespace heldAs {
+declare namespace toPayload {
   export type Text = Expect<
-    Invoke<typeof heldAs, [payload: "hi", mime: "text/plain"]>,
+    Invoke<typeof toPayload, [payload: "hi", mime: "text/plain"]>,
     "=",
     { kind: "text"; text: "hi" }
   >;
@@ -737,15 +737,15 @@ declare namespace heldAs {
    * next visit. The caller still hears the first failure; the write lands
    * anyway, and once it has, nothing more is sent.
    */
-  export type RetriedAlone = Expect<
-    Invoke<typeof retriedAlone, []>,
+  export type RetryAlone = Expect<
+    Invoke<typeof retryAlone, []>,
     "=",
-    { caller: "turned away"; sent: 3; afterItLanded: 0; queued: ["TX-1"] }
+    { caller: "turned away"; sends: 3; sendsAfterLanding: 0; queuedTransactions: ["TX-1"] }
   >;
 
   /** A stopped pump makes no more requests, whatever it was waiting to retry. */
-  export type StoppedWhileWaiting = Expect<Invoke<typeof stoppedWhileWaiting, []>, "=", { sent: 1 }>;
+  export type StopWhileWaiting = Expect<Invoke<typeof stopWhileWaiting, []>, "=", { sends: 1 }>;
 
   /** Only a failure is retried. A refusal is an answer, and it is the end. */
-  export type RefusedIsNotRetried = Expect<Invoke<typeof refusedIsNotRetried, []>, "=", { sent: 1 }>;
+  export type RefusedIsNotRetried = Expect<Invoke<typeof refusedIsNotRetried, []>, "=", { sends: 1 }>;
 }

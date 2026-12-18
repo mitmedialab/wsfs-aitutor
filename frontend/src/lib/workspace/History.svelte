@@ -33,7 +33,7 @@
   import { Badge } from "../components/ui/badge";
   import { Button } from "../components/ui/button";
   import * as Dialog from "../components/ui/dialog";
-  import { localized } from "../wsfs/minted";
+  import { localize } from "../wsfs/minted";
   import { untrack } from "svelte";
   import type Self from "./History.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
@@ -169,7 +169,7 @@
    * back to the server's only when the client said nothing.
    */
   const when = (one: HistoryVersion) => {
-    const reading = localized(one.at);
+    const reading = localize(one.at);
     if (reading !== undefined) return reading.local.toUTCString().slice(0, 22);
     return one.at.accepted === null
       ? "just now"

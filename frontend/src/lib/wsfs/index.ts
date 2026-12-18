@@ -48,12 +48,12 @@ export type { Authorizer, Transport } from "./transport";
 
 export { mint, session } from "./identity";
 export {
-  mintedAt,
-  localized,
-  accepted,
+  readMintTime,
+  localize,
+  readAcceptTime,
   offset,
-  reading,
-  written,
+  readWallClock,
+  formatOffset,
 } from "./minted";
 export type { Reading } from "./minted";
 export { inMemory } from "./bytes";
@@ -78,11 +78,11 @@ export {
  * none to make. `Reclamation` is what a consumer renders; the rest is here
  * because the rule for what may be discarded is worth being able to test.
  */
-export { CROWDED, crowded, headroom } from "./reclaim";
+export { CROWDED_SHARE, isCrowded, headroom } from "./reclaim";
 export type { Headroom, Reclamation } from "./reclaim";
 export type { Persistence } from "./indexed";
-export { nothing, nowhere, remembering } from "./kept";
-export type { Faltering, Kept, Restored } from "./kept";
+export { nothing, nowhere, createInMemoryStorage } from "./kept";
+export type { StorageTrouble, OutboxStore, RestoredOutbox } from "./kept";
 export type { Unreadable } from "./outbox";
 
 /**

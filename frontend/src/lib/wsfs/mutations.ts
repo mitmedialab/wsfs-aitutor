@@ -31,7 +31,7 @@ import type { Transport } from "./transport";
 import type { Creation, Options, Submission, Workspace } from "./types";
 import type { Answers } from "./waiting";
 import * as writes from "./writes";
-import { heldAs } from "./writes";
+import { toPayload } from "./writes";
 
 /** What a write's content is when nobody says otherwise. */
 export const TEXT = "text/plain";
@@ -58,7 +58,7 @@ export type Wiring = {
   entryAt: (path: paths.Path) => Metadata;
   /** The view worked out again, and what changed announced: `connect`'s one door. */
   recompute: () => void;
-  recordAnswer: Answers["answered"];
+  recordAnswer: Answers["recordAnswer"];
   /** Go back through Initialize now: the sync loop's `nudge`. */
   nudge: () => void;
 };
@@ -139,7 +139,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     queue.capture(request, digest);
     if (payload !== undefined) await bytes.put(payload, digest);
     if (payload !== undefined)
-      content.remember(request.transaction, heldAs(payload, mime));
+      content.remember(request.transaction, toPayload(payload, mime));
     recompute();
     const response = await transport.submit(workspace, request);
     recordAnswer(request.transaction);
@@ -180,7 +180,7 @@ export const mutations = (wiring: Wiring): Mutations => {
    *
    * Creates do not go through the pump -- `submit` puts them on the wire as
    * soon as they are minted -- so this is the only thing that knows a write
-   * has a create in front of it. See `Wiring.landed`.
+   * has a create in front of it. See `Wiring.findBarrier`.
    */
   const pendingCreates = new Map<Id, Promise<unknown>>();
 
@@ -188,8 +188,8 @@ export const mutations = (wiring: Wiring): Mutations => {
     queue,
     bytes,
     send: (request) => transport.submit(workspace, request),
-    announced: recompute,
-    remembered: content.remember,
+    announce: recompute,
+    remember: content.remember,
     token: (entry) => confirmedView().get(entry)?.content_version ?? null,
     unsound: () => nudge(),
     /**
@@ -197,8 +197,8 @@ export const mutations = (wiring: Wiring): Mutations => {
      * an accident of whether the stream happened to drop, so a consumer that
      * implements one has implemented both.
      */
-    lost: options.onLoss,
-    landed: (entry) => pendingCreates.get(entry),
+    onLoss: options.onLoss,
+    findBarrier: (entry) => pendingCreates.get(entry),
   });
 
   const writeEntry = (

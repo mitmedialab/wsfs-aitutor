@@ -20,7 +20,7 @@ export const forgetsFailures = async () => {
   });
   const first = await content.read(entry("V-1")).catch((reason) => String(reason));
   const second = await content.read(entry("V-1"));
-  return { first, asked: fetches, second };
+  return { first, fetches, second };
 };
 
 export const sharesInFlight = async () => {
@@ -33,7 +33,7 @@ export const sharesInFlight = async () => {
   const readers = [content.read(entry("V-2")), content.read(entry("V-2")), content.read(entry("V-2"))];
   answer(text("shared"));
   const all = await Promise.all(readers);
-  return { asked: fetches, allText: all.every((one) => one?.kind === "text") };
+  return { fetches, allText: all.every((one) => one?.kind === "text") };
 };
 
 export const stillCaches = async () => {
@@ -45,20 +45,20 @@ export const stillCaches = async () => {
   await content.read(entry("V-3"));
   await content.read(entry("V-3"));
   await content.read(entry("V-3"));
-  return { asked: fetches, holding: content.holding(entry("V-3")) };
+  return { fetches, inHand: content.peek(entry("V-3")) };
 };
 
-export const remembered = async () => {
+export const rememberWrite = async () => {
   let fetches = 0;
   const content = cache(async () => {
     fetches += 1;
     return text("from the server");
   });
   content.remember("TX-MINE", text("typed offline"));
-  return { asked: fetches, read: await content.read(entry("TX-MINE")) };
+  return { fetches, read: await content.read(entry("TX-MINE")) };
 };
 
-export const forgetting = async () => {
+export const forgetEntry = async () => {
   let fetches = 0;
   const content = cache(async () => {
     fetches += 1;
@@ -67,7 +67,7 @@ export const forgetting = async () => {
   await content.read(entry("V-1"));
   content.forget("E-1");
   await content.read(entry("V-1"));
-  return { asked: fetches };
+  return { fetches };
 };
 
 export const prefetchSwallows = async () => {
@@ -78,7 +78,7 @@ export const prefetchSwallows = async () => {
   });
   await content.prefetch(entry("V-1"));
   await content.prefetch(entry("V-1"));
-  return { settled: "quietly", asked: fetches };
+  return { outcome: "quietly", fetches };
 };
 
 export const noVersionNoRead = async () => {
@@ -87,7 +87,7 @@ export const noVersionNoRead = async () => {
     fetches += 1;
     return text("never");
   });
-  return { read: await content.read(entry(null)), asked: fetches };
+  return { read: await content.read(entry(null)), fetches };
 };
 
 export const textOfBinary = (body: string) =>

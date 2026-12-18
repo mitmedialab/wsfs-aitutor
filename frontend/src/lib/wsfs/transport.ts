@@ -5,7 +5,7 @@
  * how to authenticate, because both belong to whoever mounted it, and it
  * turns the generated shapes into requests.
  */
-import { jittered } from "./loop";
+import { jitter } from "./loop";
 import type { Payload } from "./content";
 import type {
   History,
@@ -523,7 +523,7 @@ export const http = (
       const requestedDelay = readRetryAfter(response);
       await sleep(
         requestedDelay === undefined
-          ? jittered(backoff)
+          ? jitter(backoff)
           : requestedDelay + Math.random() * Math.min(requestedDelay, retryPolicy.maxDelayMs),
       );
       if (isAborted(init.signal)) throw response ? createRefusal() : failure;

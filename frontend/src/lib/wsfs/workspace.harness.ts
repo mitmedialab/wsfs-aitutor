@@ -11,10 +11,10 @@ import type { Change } from "./changes";
 import type { Payload } from "./content";
 import type { Metadata, Response, StreamEvent, Submitted, WatchedState, Write } from "./contract";
 import { entry, folder } from "./fixtures.harness";
-import { remembering } from "./kept";
+import { createInMemoryStorage } from "./kept";
 import { offset } from "./minted";
 import type { Entry } from "./outbox";
-import { forget, stash, stashed, STALE_MS } from "./stash";
+import { forget, stash, listStashed, STALE_MS } from "./stash";
 import type { StreamListener, Transport } from "./transport";
 import { connect, type Options } from "./workspace";
 
@@ -143,7 +143,7 @@ const wire = (request: Submitted) => {
 
 /** The rescue notes `stash.ts` writes for `WS-1`, cleared before and after. */
 const noNotes = () => {
-  const tidy = () => stashed("WS-1").forEach((note) => forget("WS-1", note.entry));
+  const tidy = () => listStashed("WS-1").forEach((note) => forget("WS-1", note.entry));
   tidy();
   onTestFinished(tidy);
 };
@@ -266,14 +266,14 @@ export const rescueAsThePageGoes = async () => {
   let keepalive: boolean | undefined;
   const submit = transport.submit;
   transport.submit = (workspace, request, options) => {
-    notesWhenAsked = stashed("WS-1").length;
+    notesWhenAsked = listStashed("WS-1").length;
     keepalive = options?.keepalive;
     return submit(workspace, request, options);
   };
   workspace.rescue("MAIN", "the last few seconds");
   const beforeYielding = requests.length;
   await tick();
-  const [note] = stashed("WS-1");
+  const [note] = listStashed("WS-1");
   return {
     notesWhenAsked,
     beforeYielding,
@@ -290,7 +290,7 @@ export const rescueNothing = async () => {
   workspace.rescue("LIB", "a folder has no text");
   workspace.rescue("NOPE", "never heard of it");
   await tick();
-  return { requests: requests.length, notes: stashed("WS-1").length };
+  return { requests: requests.length, notes: listStashed("WS-1").length };
 };
 
 /** With no network, the request fails quietly and the note is what is left. */
@@ -305,7 +305,7 @@ export const rescueOffline = async () => {
     hasThrown = true;
   }
   await tick();
-  return { hasThrown, notes: stashed("WS-1").map((note) => note.text) };
+  return { hasThrown, notes: listStashed("WS-1").map((note) => note.text) };
 };
 
 /**
@@ -344,7 +344,7 @@ export const recoverNotes = async () => {
   return {
     ...recovery,
     requests: requests.map(wire),
-    notesLeft: stashed("WS-1").map((one) => one.entry),
+    notesLeft: listStashed("WS-1").map((one) => one.entry),
   };
 };
 
@@ -380,16 +380,16 @@ export const restoreBytes = async () => {
 
 /** A draft, then the write that shares the same work. */
 export const keepThenShare = async () => {
-  const memory = remembering();
+  const memory = createInMemoryStorage();
   const { workspace, requests } = await connectToFake({
     answer: (request) => ((request as Write).draft ? { rejected: false, draft: true } : { rejected: false }),
-    outboxStore: memory.kept,
+    outboxStore: memory.outboxStore,
   });
   const draft = workspace.keep("MAIN", "reached nobody");
   const answer = await draft.settled;
   await tick();
-  const queueAfterDraft = memory.restored().entries.length;
-  const isRecorded = memory.restored().recorded.includes(draft.transaction);
+  const queueAfterDraft = memory.restoreOutbox().entries.length;
+  const isRecorded = memory.restoreOutbox().answeredTransactions.includes(draft.transaction);
   await workspace.write("main.py", "reached everybody").settled;
   return {
     answer,
@@ -564,15 +564,15 @@ export const historyOf = async (scenario: "first" | "offline" | "later") => {
  * what is still written down afterwards, and whether anything went twice.
  */
 export const replayOnReconnect = async () => {
-  const memory = remembering();
-  const { workspace, requests, presentations, offline } = await connectToFake({ outboxStore: memory.kept });
+  const memory = createInMemoryStorage();
+  const { workspace, requests, presentations, offline } = await connectToFake({ outboxStore: memory.outboxStore });
   offline(true);
   const submission = workspace.write("main.py", "typed offline");
   const caller = await submission.settled.then(
     () => "answered",
     (error: Error) => error.message,
   );
-  const outboxWhileOffline = memory.restored().entries.map(({ request }) => request.transaction === submission.transaction);
+  const outboxWhileOffline = memory.restoreOutbox().entries.map(({ request }) => request.transaction === submission.transaction);
   offline(false);
   workspace.nudge();
   await tick(60);
@@ -580,8 +580,8 @@ export const replayOnReconnect = async () => {
     caller,
     outboxWhileOffline,
     replay: presentations.at(-1)?.map((request) => ({ ...wire(request), mine: request.transaction === submission.transaction })),
-    outboxAfterwards: memory.restored().entries.length,
-    isRecorded: memory.restored().recorded.includes(submission.transaction),
+    outboxAfterwards: memory.restoreOutbox().entries.length,
+    isRecorded: memory.restoreOutbox().answeredTransactions.includes(submission.transaction),
     pumpRequests: requests.length,
   };
 };
@@ -605,7 +605,7 @@ export const afterAReload = async () => {
     bytes,
     restoredOutbox: {
       entries: [leaveBehind("MAIN", "TX-KEPT", digest), leaveBehind("NOTES", "TX-LOST", "no-such-digest")],
-      recorded: [],
+      answeredTransactions: [],
     },
     onLoss: (entries) => void lostPaths.push(...entries.map(({ transaction }) => transaction)),
   });
