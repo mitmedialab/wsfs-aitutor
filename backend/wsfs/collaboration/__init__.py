@@ -24,12 +24,16 @@ from .protocol import ICollaboration
 from .ysweet import YSweet
 
 Kind = Literal["none", "y-sweet", "liveblocks"]
+"""A value `COLLABORATION` may take."""
+
 KINDS: tuple[Kind, ...] = ("none", "y-sweet", "liveblocks")
 
 implementations: list[type[ICollaboration]] = [Liveblocks, YSweet, Local, InMemory]
+"""Every implementation, listed so that the type checker holds each one to
+`ICollaboration`."""
 
 
-def chosen() -> Kind:
+def read_collaboration_kind() -> Kind:
     """`COLLABORATION`, checked. Raises for a value it does not know, and for
     `none` anywhere but development and tests: a deployment needs a service."""
     kind = (os.environ.get("COLLABORATION") or "none").strip().lower()
@@ -45,20 +49,25 @@ def chosen() -> Kind:
     return cast(Kind, kind)
 
 
-def _required(name: str) -> str:
+def _require_variable(name: str) -> str:
     value = os.environ.get(name)
     if not value:
-        raise RuntimeError(f"COLLABORATION={chosen()} needs {name} (see .env.example)")
+        raise RuntimeError(f"COLLABORATION={read_collaboration_kind()} needs {name} (see .env.example)")
     return value
 
 
 def from_environment(database: Database) -> ICollaboration:
-    """The server-side half of the chosen service."""
-    kind = chosen()
+    """The server-side half of the chosen service, built from the environment.
+
+    Connects to nothing yet. Raises `RuntimeError` as `read_collaboration_kind` does, and when
+    the service's own setting (`Y_SWEET_CONNECTION_STRING`,
+    `LIVEBLOCKS_SECRET_KEY`) is missing.
+    """
+    kind = read_collaboration_kind()
     if kind == "y-sweet":
-        return YSweet(_required("Y_SWEET_CONNECTION_STRING"))
+        return YSweet(_require_variable("Y_SWEET_CONNECTION_STRING"))
     if kind == "liveblocks":
-        return Liveblocks(_required("LIVEBLOCKS_SECRET_KEY"))
+        return Liveblocks(_require_variable("LIVEBLOCKS_SECRET_KEY"))
     return Local(database)
 
 
@@ -71,7 +80,7 @@ __all__ = [
     "Local",
     "RoomNotFound",
     "YSweet",
-    "chosen",
     "from_environment",
     "implementations",
+    "read_collaboration_kind",
 ]

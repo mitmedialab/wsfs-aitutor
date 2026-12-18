@@ -2,8 +2,8 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { Reconstructed } from './Reconstructed';
+import type { ReconstructedEntry } from './ReconstructedEntry';
 export type ReconstructionResponse = {
-    entries: Array<Reconstructed>;
+    entries: Array<ReconstructedEntry>;
 };
 

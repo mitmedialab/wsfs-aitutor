@@ -8,6 +8,12 @@ import { applyConfig as applyKernelConfig } from "./config/python-kernel/vite.js
 import sweaterVest from "./suede.sweater-vest/vite-plugin/plugin.ts";
 import namespaceTests from "./suede.nests/vite-plugin/plugin.mts";
 
+/**
+ * `production` under `npm run build`, which sets `mode`; `development`
+ * otherwise. Baked into the client as `MODE`, and decides `API_BASE`: ""
+ * (the backend on the same origin) in production, `/backend` (the proxy
+ * below) otherwise.
+ */
 const mode = process.env.mode ?? "development";
 
 // Where the dev server finds the backend, for the proxy only -- `API_BASE` is
@@ -19,6 +25,10 @@ const backend = process.env.BACKEND_URL ?? "http://localhost:8001";
  * What test discovery never walks into: the two test libraries themselves
  * (each carries tests of its own, which vendoring must not add to this
  * suite) and what a build or a copy leaves lying around.
+ *
+ * NOT `suede.schemer`, on purpose: it is a library this app draws forms with
+ * (`src/lib/editors/settings/`), changed a little here (its README.md), and
+ * its own tests are what say those changes kept it working.
  */
 const NOT_OURS = [
   "suede.sweater-vest/**",
@@ -34,10 +44,20 @@ const NOT_OURS = [
  *
  * Not because their tests measure (those skip themselves under jsdom and say
  * so, see `src/lib/harness.ts`) but because the component cannot even be
- * IMPORTED there: `FileView` mounts a monaco editor, and monaco reaches for
- * `document.queryCommandSupported` and its own stylesheets as it loads.
+ * IMPORTED there: `Editor` is a monaco editor and `FileView` mounts one, and
+ * monaco reaches for `document.queryCommandSupported` and its own stylesheets
+ * as it loads.
  */
-const PAGE_ONLY = ["src/lib/workspace/FileView.svelte"];
+const PAGE_ONLY = ["src/lib/workspace/FileView.svelte", "src/lib/editors/code/Editor.svelte"];
+
+/**
+ * `svelte-kit sync` (run by `npm run check` and `prepare`) reads this config
+ * as a build, and sweater-vest hides the `/vests` route for a build. Sync
+ * would then write no types for that route, and svelte-check would fail on
+ * it in any checkout where the dev server hasn't run. Sync only writes types,
+ * so it gets no sweater-vest at all.
+ */
+const SYNCING = process.argv.includes("sync");
 
 const config = defineConfig({
   plugins: [
@@ -51,9 +71,11 @@ const config = defineConfig({
      * `/vests` route is renamed out of SvelteKit's sight for the length of
      * the build -- see `suede.sweater-vest/README.md`.
      */
-    sweaterVest({
-      exclude: process.env.VITEST ? [...NOT_OURS, ...PAGE_ONLY] : NOT_OURS,
-    }),
+    SYNCING
+      ? null
+      : sweaterVest({
+          exclude: process.env.VITEST ? [...NOT_OURS, ...PAGE_ONLY] : NOT_OURS,
+        }),
     sveltekit({
       compilerOptions: {
         // Force runes mode for the project, except for libraries. Can be removed in svelte 6.
@@ -98,12 +120,15 @@ const config = defineConfig({
     MODE: JSON.stringify(mode),
   },
   build: {
-    sourcemap: true,
+    // Source maps make the build need about a third more memory (some 4.5 GB
+    // at its peak, against 3), which a small production host may not have:
+    // `SOURCEMAP=false` leaves them out (backend/cli/build-frontend.sh does).
+    sourcemap: process.env.SOURCEMAP !== "false",
   },
   test: {
     projects: [
       /** Snippet tests in components, under jsdom. */
-      sweaterVest.project(),
+      sweaterVest.project({ test: { setupFiles: ["./src/lib/testing/settle-timers.ts"] } }),
       /**
        * Tests written as types (`declare namespace fn { export type X =
        * Expect<...> }`) beside the code, mostly `src/lib/wsfs/`. The plugin is

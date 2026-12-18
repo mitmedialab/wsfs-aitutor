@@ -1,42 +1,48 @@
+<!--
+  @component
+  How hard the tutor should think about the next question.
+
+  A SLIDER RATHER THAN A MENU, because what is being chosen is one
+  continuous thing -- how long you are willing to wait -- and a row of words
+  makes four unrelated options out of a single dial. Dragging right is
+  visibly "more", which is the whole idea, and it costs one gesture where a
+  menu costs a click, a read and a second click.
+
+  THE TRADE IS NAMED AT BOTH ENDS, not implied by the direction. Somebody
+  who has never thought about this has no reason to expect that the
+  right-hand end costs them time, and a control whose price is invisible
+  gets dragged to the top once and left there. `Faster response` against
+  `More thorough answer` says which way is which and what each buys -- where
+  a bare "better" only says one end is worse, without saying at what.
+
+  THREE STACKED ROWS so the track can have the full width. Squeezing a label
+  and two end captions onto one line with the slider leaves the slider
+  itself a stub, and a stub with four positions is hard to land on
+  deliberately -- which is the one thing this control has to be good at.
+
+  DRAWN ONLY WHEN THERE IS A CHOICE. Which levels exist is the model's
+  business, settled on the server and handed down -- see
+  `thinking.svelte.ts` -- so a model offering one level, or a caller that
+  named none at all, gets no control rather than a dead one.
+-->
 <script lang="ts">
-  /**
-   * How hard the tutor should think about the next question.
-   *
-   * A SLIDER RATHER THAN A MENU, because what is being chosen is one
-   * continuous thing -- how long you are willing to wait -- and a row of words
-   * makes four unrelated options out of a single dial. Dragging right is
-   * visibly "more", which is the whole idea, and it costs one gesture where a
-   * menu costs a click, a read and a second click.
-   *
-   * THE TRADE IS NAMED AT BOTH ENDS, not implied by the direction. Somebody
-   * who has never thought about this has no reason to expect that the
-   * right-hand end costs them time, and a control whose price is invisible
-   * gets dragged to the top once and left there. `Faster response` against
-   * `More thorough answer` says which way is which and what each buys -- where
-   * a bare "better" only says one end is worse, without saying at what.
-   *
-   * THREE STACKED ROWS so the track can have the full width. Squeezing a label
-   * and two end captions onto one line with the slider leaves the slider
-   * itself a stub, and a stub with four positions is hard to land on
-   * deliberately -- which is the one thing this control has to be good at.
-   *
-   * DRAWN ONLY WHEN THERE IS A CHOICE. Which levels exist is the model's
-   * business, settled on the server and handed down -- see
-   * `thinking.svelte.ts` -- so a model offering one level, or a caller that
-   * named none at all, gets no control rather than a dead one.
-   */
-  import { SAYS } from "../wsfs/contract";
-  import type { Thinking } from "./thinking.svelte";
+  import { THINKING_LEVEL_LABELS } from "../wsfs/contract";
+  import type { ThinkingLevels } from "./thinking.svelte";
 
-  let { thinking }: { thinking: Thinking } = $props();
+  let {
+    thinking,
+  }: {
+    /** What this model offers and what is chosen; the slider sets `thinking.at`. */
+    thinking: ThinkingLevels;
+  } = $props();
 
-  const says = $derived(
-    thinking.level === undefined ? undefined : SAYS[thinking.level],
+  const description = $derived(
+    thinking.level === undefined ? undefined : THINKING_LEVEL_LABELS[thinking.level],
   );
   const title = $derived(
-    says === undefined
+    description === undefined
       ? "How hard the tutor thinks before answering"
-      : `Thinking level: ${says.label} — ${says.hint.toLowerCase()}.` +
+      : `Thinking level: ${description.label} — ${description.hint.toLowerCase()}.` +
         " More thinking means slower replies, often better ones.",
   );
 </script>
@@ -64,7 +70,7 @@
         class="text-foreground min-w-0 truncate font-medium text-(length:--text-2xs)"
         data-region="thinking-level"
       >
-        {says?.label ?? ""}
+        {description?.label ?? ""}
       </span>
     </div>
 
@@ -73,12 +79,12 @@
       class="accent-primary h-4 w-full cursor-pointer bg-transparent"
       data-region="thinking-slider"
       min="0"
-      max={thinking.offered.length - 1}
+      max={thinking.levels.length - 1}
       step="1"
       value={thinking.at}
       {title}
       aria-labelledby="thinking-label"
-      aria-valuetext={says?.label ?? ""}
+      aria-valuetext={description?.label ?? ""}
       oninput={(event) => (thinking.at = Number(event.currentTarget.value))}
     />
 

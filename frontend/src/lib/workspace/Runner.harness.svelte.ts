@@ -21,10 +21,10 @@ export { frames, needsRealLayout } from "$lib/harness";
  */
 export const kernelPool = { use: () => new Promise<never>(() => {}) } as never;
 
-const ran = (at: string, said: string, ok = true): Execution => ({
+const createExecution = (at: string, text: string, ok = true): Execution => ({
   at,
   outputs: [
-    Output.make("stream", ok ? "out" : "err", said),
+    Output.make("stream", ok ? "out" : "err", text),
     ...(ok
       ? []
       : [
@@ -41,9 +41,9 @@ const ran = (at: string, said: string, ok = true): Execution => ({
 
 /** Three runs of one file, which is the smallest history worth hiding. */
 const THREE = () => [
-  ran("2026-09-03T10:00:01.000Z", "first answer: 12\n"),
-  ran("2026-09-03T10:00:09.000Z", "second answer: 40\n"),
-  ran("2026-09-03T10:01:20.000Z", "third answer: 108\n"),
+  createExecution("2026-09-03T10:00:01.000Z", "first answer: 12\n"),
+  createExecution("2026-09-03T10:00:09.000Z", "second answer: 40\n"),
+  createExecution("2026-09-03T10:01:20.000Z", "third answer: 108\n"),
 ];
 
 /**
@@ -51,7 +51,7 @@ const THREE = () => [
  * read as letters if the gaps between them survive, a line printed blank, and
  * a line printed indented.
  */
-const SPACED = (): Execution => ({
+const SPACING = (): Execution => ({
   at: "2026-09-03T10:02:00.000Z",
   outputs: [
     Output.make("stream", "out", "FFFFFFF U     U NN   NN"),
@@ -70,7 +70,7 @@ const SPACED = (): Execution => ({
  * real `SharedTextFile` declares it the same way -- a plain array here would
  * pass the first render and then never change again.
  */
-export class Shared {
+export class StandInSharedText {
   source = "print(108)";
   file = { path: "/home/pyodide/exercise.py" };
   id = "entry-1";
@@ -81,24 +81,24 @@ export class Shared {
   }
 }
 
-export const threeRuns = () => new Shared(THREE());
-export const spacedRun = () => new Shared([SPACED()]);
+export const threeRuns = () => new StandInSharedText(THREE());
+export const spacedRun = () => new StandInSharedText([SPACING()]);
 
 /** Never remembered: a test that wrote the real key would decide what the
  *  next person to open the app sees. */
-export const unremembered = () => new RunHistory({ remember: false });
+export const createForgetfulHistory = () => new RunHistory({ remember: false });
 
 /** The real thing, reading and writing the real key. */
-export const remembered = () => new RunHistory();
+export const createRealHistory = () => new RunHistory();
 
 export const executionsIn = (panel: HTMLElement): HTMLElement[] => [
   ...panel.querySelectorAll<HTMLElement>('[data-region="execution"]'),
 ];
 
 export const regionIn = (panel: HTMLElement, region: string): HTMLElement => {
-  const found = panel.querySelector<HTMLElement>(`[data-region="${region}"]`);
-  if (!found) throw new Error(`no ${region} in the panel`);
-  return found;
+  const element = panel.querySelector<HTMLElement>(`[data-region="${region}"]`);
+  if (!element) throw new Error(`no ${region} in the panel`);
+  return element;
 };
 
 export const outputText = (panel: HTMLElement) =>
@@ -113,7 +113,7 @@ export const outputText = (panel: HTMLElement) =>
  * text measures the glyphs, so collapsed spacing shows up as a narrower line
  * -- which is the only place the bug was ever visible.
  */
-export const laidOut = (row: Element) => {
+export const measureLayout = (row: Element) => {
   const range = document.createRange();
   range.selectNodeContents(row);
   const { width, height } = range.getBoundingClientRect();

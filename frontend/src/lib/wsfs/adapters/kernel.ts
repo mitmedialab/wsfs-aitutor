@@ -24,11 +24,19 @@ const DIRECTORY = { directory: true } as const;
  */
 const OPAQUE = "application/octet-stream";
 
-const sized = (held: Contents) =>
-  typeof held === "string"
-    ? new TextEncoder().encode(held).byteLength
-    : held.byteLength;
+const measureSize = (contents: Contents) =>
+  typeof contents === "string"
+    ? new TextEncoder().encode(contents).byteLength
+    : contents.byteLength;
 
+/**
+ * The Python kernel's filesystem over `workspace`, by path.
+ *
+ * Reads prefer `fileOverride` (an open document) to stored content. A blob
+ * whose bytes the server has lost reads as no file at all, and `stat` answers
+ * only from what is already in hand. Writes go through `fileOverride` first,
+ * as they do for the editor, and every change waits for the server's answer.
+ */
 export const filesystem = (
   workspace: Workspace,
   fileOverride?: FileOverride,
@@ -37,10 +45,10 @@ export const filesystem = (
     workspace.index().at(path);
 
   const contentsOf = async (path: Path): Promise<Contents | undefined> => {
-    const held = (await workspace.read(path)) ?? undefined;
+    const payload = (await workspace.read(path)) ?? undefined;
     // A blob the store has lost is a file the kernel cannot find, not an empty one.
-    if (held === undefined || (held.kind === "binary" && held.missing)) return undefined;
-    return held.kind === "text" ? held.text : held.bytes;
+    if (payload === undefined || (payload.kind === "binary" && payload.missing)) return undefined;
+    return payload.kind === "text" ? payload.text : payload.bytes;
   };
 
   return {
@@ -71,13 +79,13 @@ export const filesystem = (
 
       const override = fileOverride?.get(path);
       if (override !== undefined)
-        return { size: sized(override), directory: false };
+        return { size: measureSize(override), directory: false };
 
-      const held = workspace.holding(path);
-      return held === undefined
+      const payload = workspace.readCached(path);
+      return payload === undefined
         ? undefined
         : {
-            size: sized(held.kind === "text" ? held.text : held.bytes),
+            size: measureSize(payload.kind === "text" ? payload.text : payload.bytes),
             directory: false,
           };
     },
@@ -95,11 +103,11 @@ export const filesystem = (
        * a file that has moved on, and it is the one case a client can fix at
        * the source rather than repair afterwards.
        */
-      const taken =
+      const isTaken =
         typeof value === "string"
           ? await fileOverride?.put(path, value)
-          : await fileOverride?.replaced?.(path, value, OPAQUE);
-      if (taken) return;
+          : await fileOverride?.replace?.(path, value, OPAQUE);
+      if (isTaken) return;
       await workspace.write(path, value).settled;
     },
 
@@ -136,8 +144,8 @@ declare namespace filesystem {
       statFolder: { size: 0; directory: true };
       statFile: { size: 13; directory: false };
       statOpen: { size: 17; directory: false };
-      sent: ["create"];
-      taken: ["main.py"];
+      requestOps: ["create"];
+      takenPaths: ["main.py"];
     }
   >;
 }

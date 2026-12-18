@@ -1,3 +1,7 @@
+<!--
+  @component
+  A slider for one panel's text size, with a button back to 100%.
+-->
 <script lang="ts">
   /**
    * The control that makes one panel's text bigger.
@@ -19,11 +23,15 @@
 
   let {
     size,
-    /** What this is the size OF, for anything that has to say it aloud. */
     label = "Text size",
-  }: { size: TextSize; label?: string } = $props();
+  }: {
+    /** The size this slider sets; it is changed in place. */
+    size: TextSize;
+    /** What this is the size OF, for anything that has to say it aloud. */
+    label?: string;
+  } = $props();
 
-  const says = $derived(`${label}: ${size.percent}%`);
+  const tooltip = $derived(`${label}: ${size.percent}%`);
 </script>
 
 <!--
@@ -41,7 +49,7 @@
     type="button"
     class="text-muted-foreground hover:text-foreground hover:bg-muted/60 flex size-5 shrink-0 items-center justify-center rounded"
     data-region="text-size-reset"
-    title="{says} — click to put it back"
+    title="{tooltip} — click to put it back"
     aria-label="Reset {label.toLowerCase()}"
     onclick={() => size.reset()}
   >
@@ -58,7 +66,7 @@
     value={size.scale}
     aria-label={label}
     aria-valuetext="{size.percent}%"
-    title={says}
+    title={tooltip}
     oninput={(event) => (size.scale = Number(event.currentTarget.value))}
   />
 
@@ -81,9 +89,9 @@
   -->
   <span
     class="text-muted-foreground w-8 shrink-0 text-right tabular-nums text-(length:--text-2xs)"
-    class:invisible={!size.changed}
+    class:invisible={!size.hasChanged}
     data-region="text-size-percent"
-    data-changed={size.changed}
+    data-changed={size.hasChanged}
   >
     {size.percent}%
   </span>
@@ -111,7 +119,7 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const size = h.unremembered()}
+  {@const size = h.createForgetfulSize()}
   <!-- `PanelHeading`, as the explorer draws it: a name, then the controls
        pushed to the right edge by `ml-auto`. -->
   <div
@@ -132,7 +140,7 @@
     const at = async (scale: number) => {
       size.scale = scale;
       await h.frames(2);
-      const box = { ...h.boxOf(pocket.strip), read: h.readingIn(pocket.strip) };
+      const box = { ...h.boxOf(pocket.strip), read: h.isReadoutShown(pocket.strip) };
       note(
         `${size.percent}%: track left ${box.left}, width ${box.width}` +
           `, readout ${box.read ? "shown" : "hidden"}`,
@@ -169,7 +177,7 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const size = h.unremembered()}
+  {@const size = h.createForgetfulSize()}
   <div bind:this={pocket.strip}>
     <TextSizeSlider {size} label="Explorer text size" />
   </div>
@@ -180,13 +188,13 @@
       );
     size.scale = 1.05;
     flushSync();
-    expect(h.readingIn(pocket.strip)).toBe(true);
+    expect(h.isReadoutShown(pocket.strip)).toBe(true);
     expect(readout()?.textContent?.trim()).toBe("105%");
 
     size.scale = 1;
     flushSync();
     expect(readout()).not.toBe(null);
-    expect(h.readingIn(pocket.strip)).toBe(false);
+    expect(h.isReadoutShown(pocket.strip)).toBe(false);
     expect(readout()?.classList.contains("invisible")).toBe(true);
   })}
 {/snippet}

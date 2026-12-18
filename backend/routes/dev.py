@@ -1,7 +1,12 @@
-# These routes hand out sessions for arbitrary emails, so they must never exist
-# in a deployed process. `main.py` mounts them only under `ENVIRONMENT=development`,
-# but that is one `if` at one call site; this makes a future accidental import a
-# loud crash at boot rather than a silent backdoor.
+"""Routes for development only: become anybody, and look at the tables.
+
+These routes hand out sessions for arbitrary emails, so they must never exist
+in a deployed process. `main.py` mounts them only under `ENVIRONMENT=development`,
+but that is one `if` at one call site; importing this module anywhere else
+raises, so a future accidental import is a loud crash at boot rather than a
+silent backdoor.
+"""
+
 from mode import dev_mode
 
 if not dev_mode:
@@ -27,7 +32,11 @@ router = APIRouter(prefix="/dev")
 
 
 @router.get("/login", operation_id="dev.auth")
-async def development_login(email: str, db_session: DBSessionDependency):
+async def log_in_for_development(email: str, db_session: DBSessionDependency):
+    """A refresh token for `email`, made a user if new, in the body. For
+    scripts; a browser wants `/dev/session`. The email is lowercased, as every
+    sign-in does."""
+    email = email.strip().lower()
     user = await User.Get_Or_Create(
         db_session, User(email=email), lambda cls: cls.email == email
     )
@@ -36,7 +45,7 @@ async def development_login(email: str, db_session: DBSessionDependency):
 
 
 @router.get("/session", operation_id="dev.session")
-async def development_session(
+async def start_development_session(
     email: str,
     db_session: DBSessionDependency,
     route: str = "/",
@@ -55,7 +64,11 @@ async def development_session(
     `route` carries its own query string, so it has to arrive encoded. Note also
     that the cookie is `Secure`: browsers accept it over `http://localhost` but
     drop it silently over a LAN address, which looks like a redirect loop.
+
+    The login page's development form is a plain GET form to this route. The
+    email is lowercased, as every sign-in does.
     """
+    email = email.strip().lower()
     if not route.startswith("/") or route.startswith("//"):
         raise HTTPException(
             status_code=400,
@@ -70,7 +83,9 @@ async def development_session(
 
 
 @router.get("/code", operation_id="dev.status")
-async def code(status_code: int, response: Response):
+async def respond_with_status(status_code: int, response: Response):
+    """Answer with `status_code`: a message for 2xx and 3xx, an error for
+    anything else. For trying how the client handles each."""
     if 200 <= status_code < 400:
         response.status_code = status_code
         return {"message": f"Successful response with status {status_code}"}
@@ -81,17 +96,17 @@ async def code(status_code: int, response: Response):
 
 
 @router.get("/db", operation_id="dev.db", response_class=HTMLResponse)
-async def db(
+async def show_rows(
     model: str,
     db_session: DBSessionDependency,
     column: str | None = Query(None, description="Column to filter by"),
     value: str | None = Query(None, description="Value to filter for"),
     full: bool = Query(False, description="Whether to show full entries"),
 ):
-    """
-    Returns HTML displaying the table name of the model and all its entries.
-    Optionally filters by a specific column value.
-    """
+    """An HTML table of every row of `model` (a class name in
+    `database.models.all`), optionally only those whose `column` contains
+    `value`, case-insensitively. Cells are cut at 100 characters unless
+    `full`. Values are not escaped."""
     try:
         Model = getattr(database.models.all, model)
 
@@ -107,10 +122,10 @@ async def db(
         columns = list[str](Model.__fields__.keys())
         statement = select(Model)
 
-        filtered = False
+        is_filtered = False
         if column and value and column in columns:
             statement = statement.where(col(getattr(Model, column)).ilike(f"%{value}%"))
-            filtered = True
+            is_filtered = True
 
         result = await db_session.exec(statement)
         entries = result.all()
@@ -135,7 +150,7 @@ async def db(
         <h1>Model: {model}</h1>
         <p>Table: {table_name}</p>
         <p>Total entries: {len(entries)}</p>
-        {f"<p>Filtered by <em>{column}</em> containing '{value}' - {len(entries)} results</p>" if filtered else ''}
+        {f"<p>Filtered by <em>{column}</em> containing '{value}' - {len(entries)} results</p>" if is_filtered else ''}
         <table border="1">
             {tr("th", *columns)}
             {"".join(tr("td", *row) for row in rows)}

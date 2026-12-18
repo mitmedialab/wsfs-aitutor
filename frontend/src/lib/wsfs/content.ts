@@ -26,7 +26,7 @@ export type Content = {
   /** What the file holds now, from wherever can answer soonest. */
   read: (entry: Metadata) => Promise<Payload | undefined>;
   /** What is already in hand, with no network and no waiting. */
-  holding: (entry: Metadata) => Payload | undefined;
+  peek: (entry: Metadata) => Payload | undefined;
   /**
    * Pull an entry's content into the cache before anybody asks for it, so the
    * kernel's synchronous filesystem calls can be answered out of state rather
@@ -47,19 +47,19 @@ export type Content = {
   forget: (entry: Id) => void;
 };
 
-const keyed = (entry: Metadata) => entry.content_version ?? undefined;
+const toKey = (entry: Metadata) => entry.content_version ?? undefined;
 
 export const cache = (fetch: Fetch): Content => {
-  const held = new Map<Version, Payload>();
+  const payloads = new Map<Version, Payload>();
   const byEntry = new Map<Id, Version>();
-  const arriving = new Map<Version, Promise<Payload>>();
+  const arrivals = new Map<Version, Promise<Payload>>();
 
-  const cached = (version: Version | undefined) =>
-    version === undefined ? undefined : held.get(version);
+  const lookUp = (version: Version | undefined) =>
+    version === undefined ? undefined : payloads.get(version);
 
   /**
    * One request per version, however many callers want it -- and the entry in
-   * `arriving` is dropped WHETHER OR NOT it succeeded.
+   * `arrivals` is dropped WHETHER OR NOT it succeeded.
    *
    * Dropping it only on success is the same line of code minus a `finally`,
    * and it fails in a way nobody would guess from reading it: a fetch that
@@ -73,43 +73,43 @@ export const cache = (fetch: Fetch): Content => {
    * server was unreachable for several seconds. That is worth forgetting and
    * asking again, which is exactly what forgetting it allows.
    */
-  const fetched = async (entry: Metadata, version: Version) => {
-    const already = arriving.get(version);
+  const fetchOnce = async (entry: Metadata, version: Version) => {
+    const already = arrivals.get(version);
     if (already) return already;
     const request = fetch(entry.id, version)
       .then((content) => {
-        held.set(version, content);
+        payloads.set(version, content);
         byEntry.set(entry.id, version);
         return content;
       })
-      .finally(() => arriving.delete(version));
-    arriving.set(version, request);
+      .finally(() => arrivals.delete(version));
+    arrivals.set(version, request);
     return request;
   };
 
-  const holding = (entry: Metadata) => cached(keyed(entry));
+  const peek = (entry: Metadata) => lookUp(toKey(entry));
 
   return {
-    holding,
+    peek,
     remember: (version, content) => {
-      held.set(version, content);
+      payloads.set(version, content);
     },
     forget: (entry) => {
       const version = byEntry.get(entry);
-      if (version !== undefined) held.delete(version);
+      if (version !== undefined) payloads.delete(version);
       byEntry.delete(entry);
     },
     read: async (entry) => {
-      const inHand = holding(entry);
+      const inHand = peek(entry);
       if (inHand) return inHand;
-      const version = keyed(entry);
-      return version === undefined ? undefined : fetched(entry, version);
+      const version = toKey(entry);
+      return version === undefined ? undefined : fetchOnce(entry, version);
     },
     prefetch: async (entry) => {
-      if (holding(entry)) return;
-      const version = keyed(entry);
+      if (peek(entry)) return;
+      const version = toKey(entry);
       if (version !== undefined)
-        await fetched(entry, version).catch(() => undefined);
+        await fetchOnce(entry, version).catch(() => undefined);
     },
   };
 };
@@ -124,10 +124,10 @@ export const textOf = (content: Payload) =>
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
   forgetsFailures,
-  forgetting,
+  forgetEntry,
   noVersionNoRead,
   prefetchSwallows,
-  remembered,
+  rememberWrite,
   sharesInFlight,
   stillCaches,
   textOfBinary,
@@ -145,7 +145,7 @@ declare namespace cache {
   export type ForgetsFailures = Expect<
     Invoke<typeof forgetsFailures, []>,
     "=",
-    { first: "Error: 503"; asked: 2; second: { kind: "text"; text: "the file" } }
+    { first: "Error: 503"; fetches: 2; second: { kind: "text"; text: "the file" } }
   >;
 
   /**
@@ -156,14 +156,14 @@ declare namespace cache {
   export type SharesInFlight = Expect<
     Invoke<typeof sharesInFlight, []>,
     "=",
-    { asked: 1; allText: true }
+    { fetches: 1; allText: true }
   >;
 
   /** a version already in hand is answered without asking */
   export type StillCaches = Expect<
     Invoke<typeof stillCaches, []>,
     "=",
-    { asked: 1; holding: { kind: "text"; text: "once" } }
+    { fetches: 1; inHand: { kind: "text"; text: "once" } }
   >;
 
   /**
@@ -171,24 +171,24 @@ declare namespace cache {
    * be recorded against, reads back before the server has heard of it --
    * the one thing an offline client cannot wait for.
    */
-  export type Remembered = Expect<
-    Invoke<typeof remembered, []>,
+  export type RememberedWrite = Expect<
+    Invoke<typeof rememberWrite, []>,
     "=",
-    { asked: 0; read: { kind: "text"; text: "typed offline" } }
+    { fetches: 0; read: { kind: "text"; text: "typed offline" } }
   >;
 
   /** forgetting an entry drops what it held, so the next read asks again */
-  export type Forgetting = Expect<Invoke<typeof forgetting, []>, "=", { asked: 2 }>;
+  export type ForgottenEntry = Expect<Invoke<typeof forgetEntry, []>, "=", { fetches: 2 }>;
 
-  /** a prefetch is an optimisation: a failure is swallowed, and a second one still asks */
+  /** a prefetch is an optimization: a failure is swallowed, and a second one still asks */
   export type Prefetch = Expect<
     Invoke<typeof prefetchSwallows, []>,
     "=",
-    { settled: "quietly"; asked: 2 }
+    { outcome: "quietly"; fetches: 2 }
   >;
 
   /** an entry with no content token -- a folder, a create with nothing in it -- has nothing to read */
-  export type NoVersion = Expect<Invoke<typeof noVersionNoRead, []>, "=", { read: undefined; asked: 0 }>;
+  export type NoVersion = Expect<Invoke<typeof noVersionNoRead, []>, "=", { read: undefined; fetches: 0 }>;
 }
 
 declare namespace textOf {

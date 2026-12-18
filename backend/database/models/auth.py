@@ -9,6 +9,9 @@ class AfterAuthRedirect(
     tablename("plural"),
     table=True,
 ):
+    """Where a sign-in in progress should land, by its OAuth `state`. Deleted
+    once the sign-in finishes (`routes.auth.get_redirect_uri`)."""
+
     state: str = Field(
         index=True,
         nullable=False,

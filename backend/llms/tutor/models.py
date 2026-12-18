@@ -2,21 +2,21 @@
 
 Beside the file system's tables rather than among them: the file system knows
 nothing of a tutor, and these point INTO it -- at an entry, an execution --
-never the other way round. They keep the `wsfs_` prefix they were created
-with, because renaming a table is a migration.
+never the other way round. They share the file system's `wsfs_` prefix,
+from `wsfs.models.name_table`.
 """
 
 from __future__ import annotations
 
 from typing import Any, ClassVar
 
-from sqlalchemy import Index, UniqueConstraint
+from sqlalchemy import CheckConstraint, Index, UniqueConstraint
 from sqlalchemy.sql.schema import SchemaItem
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 from database.sqlmodel_utils.associations import ID, WithID, WithTime, ForeignKeyField
-from wsfs.models import USERS, WORKSPACES, Entry, Execution, Minted, named
+from wsfs.models import USERS, WORKSPACES, Entry, Execution, WithMintedID, name_table
 
 
 # -- the tutor ------------------------------------------------------------------------
@@ -31,8 +31,8 @@ from wsfs.models import USERS, WORKSPACES, Entry, Execution, Minted, named
 # everything else here is stored: rows, not blobs, and no fact recorded twice.
 
 
-class ChatAsked(  # pyright: ignore[reportUnsafeMultipleInheritance]
-    Minted, WithTime, named("chat_asked"), table=True
+class ChatQuestion(  # pyright: ignore[reportUnsafeMultipleInheritance]
+    WithMintedID, WithTime, name_table("chat_questions"), table=True
 ):
     """One question put to the tutor.
 
@@ -64,29 +64,31 @@ class ChatAsked(  # pyright: ignore[reportUnsafeMultipleInheritance]
     """The clock the person was reading -- see `ActedRow.utc_offset`."""
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
-        Index("ix_wsfs_chat_asked_whose", "workspace_id", "user_id", "timestamp"),
+        Index("ix_wsfs_chat_questions_whose", "workspace_id", "user_id", "timestamp"),
     )
     """A transcript is read one person's at a time, newest first, and that
     is the only way it is ever read."""
 
 
-class ChatAttachment(WithID, named("chat_attachments"), table=True):
-    """One thing that went along with a question.
+class ChatAttachment(WithID, name_table("chat_attachments"), table=True):
+    """One file that was on screen with a question (`UserQuery.files_on_screen`):
+    a text file, a whiteboard or a structured document, each once however
+    many panels showed it. The table keeps its old name.
 
-    A ROW PER THING, not a list on the question. The same argument as
-    `Snapshotted`: "which questions was this file attached to" and "was this
+    A ROW PER FILE, not a list on the question. The same argument as
+    `WorkspaceSnapshot`: "which questions was this file on screen for" and "was this
     run ever shown to the tutor" are the questions worth asking of these, and
     each is an index on a column -- inside a JSON blob each is a scan of every
     question anybody ever asked.
 
-    A NULL `execution_id` MEANS THE FILE WAS ATTACHED WITH NOTHING RUN. A file
-    attached alongside three runs is three rows, all naming the same entry, and
-    the file having been attached is true of any of them. That is why the entry
-    is named here as well as being reachable through the execution: the file is
-    the thing attached, and the run is the extra.
+    A NULL `execution_id` MEANS THE FILE WAS ON SCREEN WITH NO RUN SHOWN. A
+    file on screen beside three runs in its terminal is three rows, all naming
+    the same entry, and the file having been on screen is true of any of them.
+    That is why the entry is named here as well as being reachable through the
+    execution: the file is what was on screen, and the run is the extra.
     """
 
-    message_id: ID = ForeignKeyField(ChatAsked)
+    message_id: ID = ForeignKeyField(ChatQuestion)
     entry_id: ID = ForeignKeyField(Entry)
     execution_id: ID | None = ForeignKeyField(Execution, nullable=True)
 
@@ -95,7 +97,7 @@ class ChatAttachment(WithID, named("chat_attachments"), table=True):
     )
 
 
-class ChatAnswered(WithID, WithTime, named("chat_answered"), table=True):
+class ChatAnswer(WithID, WithTime, name_table("chat_answers"), table=True):
     """What the tutor said back.
 
     ONE PER QUESTION, and written when the generation ENDS rather than when a
@@ -107,7 +109,7 @@ class ChatAnswered(WithID, WithTime, named("chat_answered"), table=True):
     question was never asked.
     """
 
-    message_id: ID = ForeignKeyField(ChatAsked)
+    message_id: ID = ForeignKeyField(ChatQuestion)
     workspace_id: ID = ForeignKeyField(WORKSPACES)
     user_id: ID = ForeignKeyField(USERS)
 
@@ -118,7 +120,7 @@ class ChatAnswered(WithID, WithTime, named("chat_answered"), table=True):
     model: str = Field(default="", nullable=False)
     """Which model said it, because the transcript outlives the choice."""
 
-    thinking: str | None = Field(default=None, nullable=True)
+    thinking_level: str | None = Field(default=None, nullable=True)
     """How hard it was asked to think, or null if nobody said.
 
     NULLABLE, AND THE NULLS ARE NOT ALL THE SAME THING. A row written before
@@ -127,7 +129,7 @@ class ChatAnswered(WithID, WithTime, named("chat_answered"), table=True):
     is spelled `off` -- and a column that defaulted to some word would erase
     the difference between a setting and the absence of one.
 
-    A word from `Thinking` in `llms/tutor/tutor.py`, not a provider's: the four models
+    A word from `ThinkingEffort` in `llms/tutor/tutor.py`, not a provider's: the four models
     here spell their levels four different ways, and a study reading this back
     needs one vocabulary to group by. See `llms/tutor/llm.py` for the translation.
 
@@ -155,7 +157,44 @@ class ChatAnswered(WithID, WithTime, named("chat_answered"), table=True):
     it would be two claims about what the tutor said."""
 
 
-class ChatUsage(WithID, WithTime, named("chat_usage"), table=True):
+class ChatChoice(WithID, WithTime, name_table("chat_choices"), table=True):
+    """What the person did with a change the tutor offered: applied it, or
+    dismissed it.
+
+    A change the tutor offers -- an edit, a new file, a change to a board or
+    a document -- is a card with Apply and Dismiss, and nothing changes until
+    the person presses one (`ProposedChange.svelte`). Which they pressed is
+    kept here, so the card reads back as it was left. Without it, every
+    reload offered the same change again.
+
+    AGAINST THE QUESTION, NOT THE ANSWER, and in a table of its own rather
+    than in the answer's `parts`. A card can be pressed while its answer is
+    still being written, and the answer's row is written only when it ends
+    (`ChatAnswer`); the question's row is there from the moment it was
+    asked.
+
+    NO `workspace_id` OR `user_id`: both are the question's, and only the
+    person who asked it may say what they did with its answer (the route).
+    """
+
+    message_id: ID = ForeignKeyField(ChatQuestion)
+
+    call: str = Field(nullable=False)
+    """The tool call the card is for: its `id` among the answer's `parts`.
+    A provider's own id, unique within one answer."""
+
+    choice: str = Field(nullable=False)
+    """`applied` or `dismissed`. Applied stays applied: a dismissal after it,
+    from a tab that had not heard, does not undo a change made to a file."""
+
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
+        UniqueConstraint("message_id", "call"),
+        CheckConstraint("choice IN ('applied', 'dismissed')", name="applied_or_dismissed"),
+    )
+    """One choice per card."""
+
+
+class ChatUsage(WithID, WithTime, name_table("chat_usage"), table=True):
     """What one answer cost in tokens, beside the answer it cost that much.
 
     Its own table, one row per answer, no workspace or user of its own --
@@ -165,7 +204,7 @@ class ChatUsage(WithID, WithTime, named("chat_usage"), table=True):
     input is counted apart from the rest because it is billed at another rate.
     """
 
-    answer_id: ID = ForeignKeyField(ChatAnswered)
+    answer_id: ID = ForeignKeyField(ChatAnswer)
 
     input_tokens: int | None = Field(default=None, nullable=True)
     """Input read at full price -- what was not served from a cache."""
@@ -182,18 +221,18 @@ class ChatUsage(WithID, WithTime, named("chat_usage"), table=True):
     """One count per answer, cascading with it, exactly as `ChatTiming`."""
 
 
-class ChatTiming(WithID, WithTime, named("chat_timings"), table=True):
+class ChatTiming(WithID, WithTime, name_table("chat_timings"), table=True):
     """How long one answer took, beside the answer it took that long to give.
 
     ITS OWN TABLE RATHER THAN TWO MORE COLUMNS, though it is strictly one row
-    per answer. `ChatAnswered` is what the TRANSCRIPT is read from -- see
+    per answer. `ChatAnswer` is what the TRANSCRIPT is read from -- see
     `Turn`, which hands the panel its text, its model and its level -- and how
     fast the model was is not something a person reading their conversation
     back should ever be served. Keeping it out of that row keeps the shape a
     client sees honest, and leaves somewhere obvious for the next measurement
     to go without touching what a transcript means.
 
-    The cost is a join for anybody analysing it, which is the right way round:
+    The cost is a join for anybody analyzing it, which is the right way round:
     the study reads this occasionally and deliberately, the panel reads the
     transcript constantly.
 
@@ -214,10 +253,10 @@ class ChatTiming(WithID, WithTime, named("chat_timings"), table=True):
     WHY MEASURE AT ALL. The whole point of a thinking level is that it trades
     waiting for quality, and a trade nobody measured is a claim rather than a
     finding -- these two numbers are the cost half of it, per model and per
-    level. See `Finished` in `llms/tutor/tutor.py`, which is where they are taken.
+    level. See `AnswerRecord` in `llms/tutor/tutor.py`, which is where they are taken.
     """
 
-    answer_id: ID = ForeignKeyField(ChatAnswered)
+    answer_id: ID = ForeignKeyField(ChatAnswer)
 
     first_ms: int | None = Field(default=None, nullable=True)
     """Milliseconds from asking the provider to the first character shown.
@@ -254,11 +293,12 @@ class ChatTiming(WithID, WithTime, named("chat_timings"), table=True):
 
 
 TABLES: tuple[type[SQLModel], ...] = (
-    ChatAsked,
+    ChatQuestion,
     ChatAttachment,
-    ChatAnswered,
+    ChatAnswer,
     ChatTiming,
     ChatUsage,
+    ChatChoice,
 )
 """Everything the tutor owns -- for create_all, or a migration. Its tables
 point into the file system's, so creating them needs `wsfs.models.TABLES`

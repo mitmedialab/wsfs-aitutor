@@ -44,23 +44,23 @@ import type { Edit } from "./compile";
 import { project, type Node, type Projection, type Span } from "./parse";
 
 /** How long a client watches an item it moved for typing that was going on in it, in ms. */
-const KEPT = 20_000;
+const WATCH_MS = 20_000;
 
 /** What a model knows about its own items, for carrying typing into one. */
-export type Carrier<Place, Found extends { node: Node }> = {
+export type Carrier<Place, FoundItem extends { node: Node }> = {
   /**
    * The item now, in `projection` (of the text as it reads without the
    * strays): the one copy there is, or `wait` when there are two (or none)
    * -- somebody else moved it too, and settling has yet to keep one.
    */
-  find: (projection: Projection, place: Place) => Found | "wait";
+  find: (projection: Projection, place: Place) => FoundItem | "wait";
   /**
-   * Edits, in offsets of `projection`'s text, making in the item `found`
+   * Edits, in offsets of `projection`'s text, making in the item `target`
    * the change the typing made to the old copy: from `before` (the old copy
    * with what was carried already) to `after` (with the new typing too).
    * None when it changed nothing a person types.
    */
-  carry: (before: Projection, after: Projection, projection: Projection, found: Found) => Edit[];
+  carry: (before: Projection, after: Projection, projection: Projection, target: FoundItem) => Edit[];
 };
 
 /**
@@ -69,13 +69,13 @@ export type Carrier<Place, Found extends { node: Node }> = {
  * already; and typing found in it that had nowhere to go yet. Typing by Yjs
  * id, to the character -- which, deleted, Yjs forgets.
  */
-export type Moved<Place> = {
+export type MovedItem<Place> = {
   place: Place;
   old: string;
   /** The old copy's characters: each client's, in runs of consecutive ids, sorted by clock. */
   runs: Map<number, Run[]>;
-  carried: Map<string, string>;
-  waiting: Map<string, string>;
+  carriedTyping: Map<string, string>;
+  waitingTyping: Map<string, string>;
   when: number;
 };
 
@@ -84,18 +84,23 @@ type Run = { clock: number; length: number; at: number };
 
 type Stray = { at: number; char: string; key: string; offset?: number; carried: boolean };
 
-export class Moves<Place, Found extends { node: Node }> {
+/**
+ * Carries typing into items this client moved (see the top of this file).
+ * A model calls `remember` before it moves an item and `watch` after;
+ * `destroy` when it goes.
+ */
+export class Moves<Place, FoundItem extends { node: Node }> {
   /** Its own writes: not anybody's typing. */
-  readonly origin = { rescuing: true };
-  #moves: Moved<Place>[] = [];
+  readonly origin = { rescue: true };
+  #moves: MovedItem<Place>[] = [];
 
   constructor(
     readonly text: Y.Text,
-    readonly carrier: Carrier<Place, Found>,
+    readonly carrier: Carrier<Place, FoundItem>,
     readonly options: {
       /** The origin of the model's own settling, after which waiting typing is tried again. */
-      settling: () => unknown;
-      wrote?: () => void;
+      settlerOrigin: () => unknown;
+      onWrite?: () => void;
     },
   ) {
     text.observe(this.#observe);
@@ -106,10 +111,10 @@ export class Moves<Place, Found extends { node: Node }> {
   }
 
   /** The item at `span`, about to be moved: what carrying typing into it needs. Undefined when it cannot be read as characters. */
-  remember(place: Place, span: Span): Moved<Place> | undefined {
+  remember(place: Place, span: Span): MovedItem<Place> | undefined {
     const stop = span.offset + span.length;
     const runs = new Map<number, Run[]>();
-    let counted = 0;
+    let charCount = 0;
     let offset = 0;
     for (let item = (this.text as unknown as { _start: Y.Item | null })._start; item !== null && offset < stop; item = item.right) {
       if (item.deleted || !item.countable) continue;
@@ -117,19 +122,19 @@ export class Moves<Place, Found extends { node: Node }> {
       if (from < to) {
         const client = runs.get(item.id.client) ?? runs.set(item.id.client, []).get(item.id.client)!;
         client.push({ clock: item.id.clock + from - offset, length: to - from, at: from - span.offset });
-        counted += to - from;
+        charCount += to - from;
       }
       offset += item.length;
     }
     const old = this.text.toString().slice(span.offset, stop);
-    if (counted !== old.length) return undefined;
+    if (charCount !== old.length) return undefined;
     for (const client of runs.values()) client.sort((a, b) => a.clock - b.clock);
-    return { place, old, runs, carried: new Map(), waiting: new Map(), when: Date.now() };
+    return { place, old, runs, carriedTyping: new Map(), waitingTyping: new Map(), when: Date.now() };
   }
 
   /** The move happened: watch for typing that went into the old copy. */
-  moved(one: Moved<Place>) {
-    this.#moves = [...this.#moves.filter((kept) => Date.now() - kept.when < KEPT), one].slice(-50);
+  watch(one: MovedItem<Place>) {
+    this.#moves = [...this.#moves.filter((move) => Date.now() - move.when < WATCH_MS), one].slice(-50);
   }
 
   /** Who wrote the character at `offset`. */
@@ -150,20 +155,20 @@ export class Moves<Place, Found extends { node: Node }> {
    */
   #observe = (_event: Y.YTextEvent, transaction: Y.Transaction) => {
     if (this.#moves.length === 0) return;
-    if (transaction.local && (transaction.origin !== this.options.settling() || !this.#moves.some((one) => one.waiting.size > 0))) return;
+    if (transaction.local && (transaction.origin !== this.options.settlerOrigin() || !this.#moves.some((one) => one.waitingTyping.size > 0))) return;
     const now = Date.now();
-    this.#moves = this.#moves.filter((one) => now - one.when < KEPT);
+    this.#moves = this.#moves.filter((one) => now - one.when < WATCH_MS);
     const doc = this.text.doc as Y.Doc;
     /** New in this change: a stray removed in the same change it arrived in was never seen standing, so it counts. */
-    const arrived = (client: number, clock: number) =>
+    const isNew = (client: number, clock: number) =>
       clock >= (transaction.beforeState.get(client) ?? 0) && clock < (transaction.afterState.get(client) ?? 0);
-    let rescued = false;
+    let hasRescued = false;
     for (const one of this.#moves) {
-      const strays = this.#strays(one, arrived);
+      const strays = this.#strays(one, isNew);
       if (!strays.some((stray) => !stray.carried)) continue;
       // What was carried over already, and that with the new typing too.
-      const before = project(reading(one.old, strays.filter((stray) => stray.carried)), "json");
-      const after = project(reading(one.old, strays), "json");
+      const before = project(applyStrays(one.old, strays.filter((stray) => stray.carried)), "json");
+      const after = project(applyStrays(one.old, strays), "json");
       if (before.problems.length > 0 || after.problems.length > 0) continue;
       /**
        * Where the item is now, found in the text as it reads once the strays
@@ -186,23 +191,23 @@ export class Moves<Place, Found extends { node: Node }> {
         return at;
       };
       const projection = project(text, "json");
-      const found = this.carrier.find(projection, one.place);
-      if (found === "wait") {
+      const target = this.carrier.find(projection, one.place);
+      if (target === "wait") {
         // Nowhere to put it yet: kept, to be carried once there is one copy.
-        for (const stray of strays) if (!stray.carried) one.waiting.set(stray.key, stray.char);
+        for (const stray of strays) if (!stray.carried) one.waitingTyping.set(stray.key, stray.char);
         continue;
       }
       // Somebody else's copy stayed: theirs to carry it into.
-      if (this.#writerAt(inLive(found.node.offset)) !== doc.clientID) {
-        one.waiting.clear();
+      if (this.#writerAt(inLive(target.node.offset)) !== doc.clientID) {
+        one.waitingTyping.clear();
         continue;
       }
-      const edits = this.carrier.carry(before, after, projection, found);
+      const edits = this.carrier.carry(before, after, projection, target);
       if (edits.length === 0) continue;
       for (const stray of strays)
         if (!stray.carried) {
-          one.carried.set(stray.key, stray.char);
-          one.waiting.delete(stray.key);
+          one.carriedTyping.set(stray.key, stray.char);
+          one.waitingTyping.delete(stray.key);
         }
       // The strays out first, last first; then the edits, which are offsets in the text without them.
       doc.transact(() => {
@@ -212,9 +217,9 @@ export class Moves<Place, Found extends { node: Node }> {
           if (edit.content) this.text.insert(edit.offset, edit.content);
         }
       }, this.origin);
-      rescued = true;
+      hasRescued = true;
     }
-    if (rescued) this.options.wrote?.();
+    if (hasRescued) this.options.onWrite?.();
   };
 
   /**
@@ -226,43 +231,43 @@ export class Moves<Place, Found extends { node: Node }> {
    * change heard while a move is watched. Character by character only where
    * the old copy and other characters meet.
    */
-  #strays(one: Moved<Place>, arrived: (client: number, clock: number) => boolean): Stray[] {
+  #strays(one: MovedItem<Place>, isNew: (client: number, clock: number) => boolean): Stray[] {
     const strays: Stray[] = [];
     const size = one.old.length;
-    let found = 0;
+    let foundCount = 0;
     let next = 0;
     let offset = 0;
-    for (let item = (this.text as unknown as { _start: Y.Item | null })._start; item !== null && found < size; item = item.right) {
+    for (let item = (this.text as unknown as { _start: Y.Item | null })._start; item !== null && foundCount < size; item = item.right) {
       const { client, clock } = item.id;
       const runs = one.runs.get(client);
       const whole = runs && runAt(runs, clock);
       if (whole !== undefined && clock + item.length <= whole.clock + whole.length) {
         // All the old copy's.
-        found += item.length;
+        foundCount += item.length;
         next = whole.at + clock + item.length - whole.clock;
-      } else if (found > 0 || (runs !== undefined && touches(runs, clock, item.length))) {
+      } else if (foundCount > 0 || (runs !== undefined && touches(runs, clock, item.length))) {
         const str = (item.content as { str?: string }).str;
-        const keyed = one.carried.size > 0 || one.waiting.size > 0;
+        const keyed = one.carriedTyping.size > 0 || one.waitingTyping.size > 0;
         for (let n = 0; n < item.length; n++) {
           const run = runs && runAt(runs, clock + n);
           if (run !== undefined) {
-            found++;
+            foundCount++;
             next = run.at + clock + n - run.clock + 1;
             continue;
           }
-          if (found === 0) continue;
+          if (foundCount === 0) continue;
           const key = keyed ? `${client}:${clock + n}` : undefined;
-          const carried = key === undefined ? undefined : one.carried.get(key);
-          const waiting = key === undefined ? undefined : one.waiting.get(key);
-          if (carried !== undefined) strays.push({ at: next, char: carried, key: key!, carried: true });
-          else if (waiting !== undefined || (str !== undefined && (!item.deleted || arrived(client, clock + n))))
-            strays.push({ at: next, char: waiting ?? str![n], key: key ?? `${client}:${clock + n}`, offset: item.deleted ? undefined : offset + n, carried: false });
+          const carriedChar = key === undefined ? undefined : one.carriedTyping.get(key);
+          const waitingChar = key === undefined ? undefined : one.waitingTyping.get(key);
+          if (carriedChar !== undefined) strays.push({ at: next, char: carriedChar, key: key!, carried: true });
+          else if (waitingChar !== undefined || (str !== undefined && (!item.deleted || isNew(client, clock + n))))
+            strays.push({ at: next, char: waitingChar ?? str![n], key: key ?? `${client}:${clock + n}`, offset: item.deleted ? undefined : offset + n, carried: false });
         }
       }
       if (!item.deleted && item.countable) offset += item.length;
     }
     // Only those before the old copy's last character are inside it.
-    while (strays.length > 0 && found === size && strays[strays.length - 1].at === size) strays.pop();
+    while (strays.length > 0 && foundCount === size && strays[strays.length - 1].at === size) strays.pop();
     return strays;
   }
 }
@@ -285,7 +290,7 @@ const touches = (runs: Run[], clock: number, length: number) =>
   runs.some((run) => run.clock < clock + length && clock < run.clock + run.length);
 
 /** The old copy as it would read with these strays' typing in it. */
-const reading = (old: string, strays: Stray[]) => {
+const applyStrays = (old: string, strays: Stray[]) => {
   let out = "";
   let last = 0;
   for (const stray of strays) {

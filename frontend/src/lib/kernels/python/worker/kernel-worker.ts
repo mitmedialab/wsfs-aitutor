@@ -1,6 +1,6 @@
 import type { AsyncMemory } from "./async-memory";
 import {
-  answering,
+  catchFailures,
   fileSystemMethods,
   type SyncFileSystem,
 } from "./emscripten-fs";
@@ -8,7 +8,7 @@ import { WorkerBridge, type BridgeMessages } from "./bridge";
 import type { Patience } from "./channel";
 import { ObjectId, type ObjectProxyClient } from "./object-proxy";
 import { PyodideInstance } from "../pyodide/instance";
-import type { Typed } from "../utils";
+import type { TaggedUnion } from "../utils";
 import { make, type Output } from "../output";
 import { Outflow } from "./outflow";
 
@@ -50,24 +50,24 @@ export namespace Kernel {
     };
     load: Source;
     /** The page has drawn what was sent; see `Outflow`. */
-    shown: {};
+    acknowledgment: {};
   };
 
   export type Responses = {
-    initialized: {};
-    kernel_initialized: {
+    initializeEnd: {};
+    kernel_initialization: {
       kernelId: string;
     };
-    loaded: {};
+    loadEnd: {};
     /** One or more at once; see `Outflow`. */
     outputs: { outputs: Output.Specific[] };
-    finished: {};
+    runEnd: {};
   } & BridgeMessages;
 
   export type Request<T extends keyof Requests = keyof Requests> =
-    Typed<Requests> & { type: T };
+    TaggedUnion<Requests> & { type: T };
   export type Response<T extends keyof Responses = keyof Responses> =
-    Typed<Responses> & { type: T };
+    TaggedUnion<Responses> & { type: T };
 
   export type RequestHandler = {
     [k in keyof Requests as `on${Capitalize<k>}`]: (
@@ -88,10 +88,10 @@ const handler = {
     manager.proxy = bridge.objects;
     manager.outflow = new Outflow(
       (outputs) => manager.postMessage({ type: "outputs", outputs }),
-      () => bridge.memory.shown,
+      () => bridge.memory.shownCount,
     );
     manager.input = (prompt) => bridge.calls.call("input", "prompt", prompt);
-    manager.syncFs = answering(
+    manager.syncFs = catchFailures(
       bridge.calls.facade<SyncFileSystem>("fs", [...fileSystemMethods]),
     );
     manager.pyodide = new PyodideInstance({
@@ -101,19 +101,19 @@ const handler = {
     });
 
     await manager.pyodide.init(manager, data.root);
-    manager.postMessage({ type: "initialized" });
+    manager.postMessage({ type: "initializeEnd" });
   },
   onRun: async (
     manager,
     { code, file, unloadLocalModules, liveUpdates = false },
   ) => {
-    let loaded = false;
+    let hasLoaded = false;
     manager.outflow.begin();
     try {
       await manager.pyodide.load(code, file);
       if (unloadLocalModules) await manager.pyodide.unloadLocalModules();
-      loaded = true;
-      manager.postMessage({ type: "loaded" });
+      hasLoaded = true;
+      manager.postMessage({ type: "loadEnd" });
       const value = await manager.pyodide.run(code, file, liveUpdates);
       if (value) manager.output(value);
     } catch (e) {
@@ -126,11 +126,11 @@ const handler = {
       );
     } finally {
       manager.outflow.end();
-      if (!loaded) manager.postMessage({ type: "loaded" });
-      manager.postMessage({ type: "finished" });
+      if (!hasLoaded) manager.postMessage({ type: "loadEnd" });
+      manager.postMessage({ type: "runEnd" });
     }
   },
-  onShown: (manager) => manager.outflow.release(),
+  onAcknowledgment: (manager) => manager.outflow.release(),
   onLoad: async (manager, { code, file }) => {
     try {
       await manager.pyodide.load(code, file);
@@ -143,7 +143,7 @@ const handler = {
         }),
       );
     } finally {
-      manager.postMessage({ type: "loaded" });
+      manager.postMessage({ type: "loadEnd" });
     }
   },
 } satisfies Kernel.RequestHandler;

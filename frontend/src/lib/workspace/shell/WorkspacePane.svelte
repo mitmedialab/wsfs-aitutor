@@ -1,3 +1,13 @@
+<!--
+  @component
+  The workspace as a page shows it: `Workspace.svelte`, under a banner for
+  storage trouble (`storage`, `room`) and any add-on's banner. Fills its
+  parent's height.
+
+  ```svelte
+  <WorkspacePane {workspace} {enter} {storage} {room} />
+  ```
+-->
 <script lang="ts">
   /**
    * The workspace, and anything that has to be said above it.
@@ -11,35 +21,43 @@
    * children happen to be there. Being a component is what lets a test render
    * it both ways and measure.
    */
-  import type { Faltering, Reclamation, Workspace as WSFS } from "../../wsfs/";
-  import Workspace, { Model } from "../Workspace.svelte";
+  import type { StorageTrouble, Reclamation, Workspace as WSFS } from "../../wsfs/";
+  import Workspace, { Model, type Layout } from "../Workspace.svelte";
   import type { WorkspaceAddOn } from "../../addons";
   import type { Enter } from "../room.svelte";
+  import type { Changes } from "../../tutor/consent.svelte";
+  import type { ChatText } from "../../tutor/Assistant.svelte";
 
   let {
     workspace,
-    entering,
+    enter,
     storage,
     room,
-    system,
+    tutor = true,
+    chat,
     tutorModel,
     tutorThinking,
+    tutorChanges,
+    layout = { kind: "full" },
     readonly = false,
     addons = [],
   }: {
+    /** The open workspace, from `connect`. */
     workspace: WSFS;
     /** How a room joins its shared document: the collaboration service. */
-    entering: Enter;
+    enter: Enter;
     /** What is wrong with writing the queue down, if anything. */
-    storage?: Faltering;
+    storage?: StorageTrouble;
     /** What the last pass at making room found. */
     room?: Reclamation;
-    /** System prompt */
-    system: string;
+    /** Whether this person has the tutor here. See `Workspace.svelte`. */
+    tutor?: boolean;
+    /** What the chat says before anything is asked. See `Assistant.svelte`. */
+    chat?: ChatText;
     /**
      * Which model answers here, or nothing for the server's default.
      *
-     * Passed straight through, like `system`: this component
+     * Passed straight through, like the two below: this component
      * is the arrangement above the workspace and has no opinion about models.
      * See `Workspace.svelte` for why the prop is not called `model`.
      */
@@ -52,6 +70,10 @@
      * `Workspace.svelte`.
      */
     tutorThinking?: string[];
+    /** What the tutor may do with the work. See `Workspace.svelte`. */
+    tutorChanges?: Changes;
+    /** What is shown of the workspace. See `Workspace.svelte`. */
+    layout?: Layout;
     /**
      * Whether or not the workspace is opened in readonly mode.
      *
@@ -75,7 +97,7 @@
    * A pass that freed space is housekeeping, not news. `short` is the one
    * answer that changes what they should do next, and it is about the NEXT
    * keystroke rather than about work already lost -- nothing here is gone,
-   * which is why it does not go through the door `lost` uses.
+   * which is why it does not go through the door `onLoss` uses.
    */
   const shortOf = $derived(room?.phase === "short" ? room : undefined);
 
@@ -93,7 +115,7 @@
       class="bg-destructive/10 text-destructive border-destructive/30 shrink-0 border-b px-3 py-2 text-sm"
       data-region="storage-trouble"
     >
-      {storage.says}.{storage.full
+      {storage.message}.{storage.full
         ? " Free some space — until then, anything typed here only lives in this tab."
         : " Anything typed here only lives in this tab until it is sent."}
     </p>
@@ -119,11 +141,14 @@
   <div class="min-h-0 flex-1" data-region="workspace-body">
     <Workspace
       {workspace}
-      {entering}
+      {enter}
       {model}
-      {system}
+      {tutor}
+      {chat}
       {tutorModel}
       {tutorThinking}
+      {tutorChanges}
+      {layout}
       {readonly}
       {addons}
     />

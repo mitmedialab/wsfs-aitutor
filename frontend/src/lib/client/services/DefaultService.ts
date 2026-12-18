@@ -2,42 +2,63 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { Answering } from '../models/Answering';
-import type { Asked } from '../models/Asked';
-import type { Asking } from '../models/Asking';
-import type { Clearing } from '../models/Clearing';
+import type { ActivityDetails } from '../models/ActivityDetails';
+import type { ActivityEntry } from '../models/ActivityEntry';
+import type { AgentTokenEntry } from '../models/AgentTokenEntry';
+import type { AgentTokens } from '../models/AgentTokens';
+import type { AnswerEvent } from '../models/AnswerEvent';
+import type { CallAvailable } from '../models/CallAvailable';
+import type { CallToken } from '../models/CallToken';
+import type { CardChoice } from '../models/CardChoice';
+import type { ClearedDrafts } from '../models/ClearedDrafts';
 import type { CollaborationToken } from '../models/CollaborationToken';
-import type { CourseEventEntry } from '../models/CourseEventEntry';
+import type { ConnectContext } from '../models/ConnectContext';
 import type { Create } from '../models/Create';
 import type { Delete } from '../models/Delete';
 import type { DesmosAvailable } from '../models/DesmosAvailable';
 import type { Execute } from '../models/Execute';
 import type { Executions } from '../models/Executions';
+import type { GuestLinkLanding } from '../models/GuestLinkLanding';
+import type { GuestLinkSecret } from '../models/GuestLinkSecret';
+import type { GuestLinkStanding } from '../models/GuestLinkStanding';
+import type { GuestLinkWorkspace } from '../models/GuestLinkWorkspace';
 import type { History } from '../models/History';
 import type { InitializeRequest } from '../models/InitializeRequest';
 import type { InitializeResponse } from '../models/InitializeResponse';
+import type { IssueAgentToken } from '../models/IssueAgentToken';
+import type { IssuedAgentToken } from '../models/IssuedAgentToken';
 import type { LoginProviders } from '../models/LoginProviders';
+import type { LtiOverview } from '../models/LtiOverview';
+import type { LtiPlatformEntry } from '../models/LtiPlatformEntry';
 import type { Move } from '../models/Move';
-import type { Placed } from '../models/Placed';
 import type { PlacementRequest } from '../models/PlacementRequest';
+import type { PlacementResult } from '../models/PlacementResult';
+import type { QueryReceipt } from '../models/QueryReceipt';
 import type { ReconstructionRequest } from '../models/ReconstructionRequest';
 import type { ReconstructionResponse } from '../models/ReconstructionResponse';
+import type { Release } from '../models/Release';
 import type { Rename } from '../models/Rename';
 import type { Reparent } from '../models/Reparent';
-import type { RoomRead } from '../models/RoomRead';
-import type { RoomSent } from '../models/RoomSent';
+import type { RevokeAgentToken } from '../models/RevokeAgentToken';
+import type { RoomDifference } from '../models/RoomDifference';
+import type { RoomsChange } from '../models/RoomsChange';
 import type { RoomStanding } from '../models/RoomStanding';
-import type { RoomStored } from '../models/RoomStored';
+import type { RoomUpdateRequest } from '../models/RoomUpdateRequest';
+import type { RoomWatchRequest } from '../models/RoomWatchRequest';
+import type { routes__activity__GetAllActivities__Response } from '../models/routes__activity__GetAllActivities__Response';
+import type { routes__admin__activity__ActivityBlock__Request } from '../models/routes__admin__activity__ActivityBlock__Request';
+import type { routes__admin__activity__AssociateActivity__Request } from '../models/routes__admin__activity__AssociateActivity__Request';
+import type { routes__admin__activity__BatchActivityBlock__Request } from '../models/routes__admin__activity__BatchActivityBlock__Request';
+import type { routes__admin__activity__CloneActivity__Request } from '../models/routes__admin__activity__CloneActivity__Request';
+import type { routes__admin__activity__CloneActivity__Response } from '../models/routes__admin__activity__CloneActivity__Response';
+import type { routes__admin__activity__CreateActivity__Request } from '../models/routes__admin__activity__CreateActivity__Request';
+import type { routes__admin__activity__CreateActivity__Response } from '../models/routes__admin__activity__CreateActivity__Response';
+import type { routes__admin__activity__PreviewInstructions__Request } from '../models/routes__admin__activity__PreviewInstructions__Request';
+import type { routes__admin__activity__PreviewInstructions__Response } from '../models/routes__admin__activity__PreviewInstructions__Response';
+import type { routes__admin__auth__AdminCheck__Response } from '../models/routes__admin__auth__AdminCheck__Response';
 import type { routes__admin__course__CreateCourse__Request } from '../models/routes__admin__course__CreateCourse__Request';
 import type { routes__admin__course__CreateCourse__Response } from '../models/routes__admin__course__CreateCourse__Response';
-import type { routes__admin__course__Enroll__Request } from '../models/routes__admin__course__Enroll__Request';
 import type { routes__admin__course__ListCourses__Response } from '../models/routes__admin__course__ListCourses__Response';
-import type { routes__admin__course_event__AssociateCourseEvent__Request } from '../models/routes__admin__course_event__AssociateCourseEvent__Request';
-import type { routes__admin__course_event__BatchCourseEventBlock__Request } from '../models/routes__admin__course_event__BatchCourseEventBlock__Request';
-import type { routes__admin__course_event__CourseEventBlock__Request } from '../models/routes__admin__course_event__CourseEventBlock__Request';
-import type { routes__admin__course_event__CreateCourseEvent__Request } from '../models/routes__admin__course_event__CreateCourseEvent__Request';
-import type { routes__admin__course_event__PostDescription__Request } from '../models/routes__admin__course_event__PostDescription__Request';
-import type { routes__admin__course_event__UpdateCourseEvent__Request } from '../models/routes__admin__course_event__UpdateCourseEvent__Request';
 import type { routes__admin__file_system__SetStarterFiles__Entry } from '../models/routes__admin__file_system__SetStarterFiles__Entry';
 import type { routes__admin__file_system__SetStarterFiles__Request } from '../models/routes__admin__file_system__SetStarterFiles__Request';
 import type { routes__admin__file_system__SetStarterFiles__Response } from '../models/routes__admin__file_system__SetStarterFiles__Response';
@@ -46,28 +67,27 @@ import type { routes__admin__user__CreateUser__Response } from '../models/routes
 import type { routes__admin__user__EnrollUser__Request } from '../models/routes__admin__user__EnrollUser__Request';
 import type { routes__admin__user__EnrollUser__Response } from '../models/routes__admin__user__EnrollUser__Response';
 import type { routes__auth__AccessToken__Response } from '../models/routes__auth__AccessToken__Response';
-import type { routes__course_event__GetAllCourseEvents__Response } from '../models/routes__course_event__GetAllCourseEvents__Response';
 import type { routes__user__UserInfo__Response } from '../models/routes__user__UserInfo__Response';
-import type { routes__workspace__endpoints__CreateWorkspace__Request } from '../models/routes__workspace__endpoints__CreateWorkspace__Request';
-import type { routes__workspace__endpoints__CreateWorkspace__Response } from '../models/routes__workspace__endpoints__CreateWorkspace__Response';
-import type { routes__workspace__endpoints__DefaultWorkspaceForCourseEvent__Response } from '../models/routes__workspace__endpoints__DefaultWorkspaceForCourseEvent__Response';
-import type { routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response } from '../models/routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response';
+import type { routes__workspace__endpoints__DefaultWorkspaceForActivity__Response } from '../models/routes__workspace__endpoints__DefaultWorkspaceForActivity__Response';
+import type { routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response } from '../models/routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response';
 import type { routes__workspace__endpoints__GetWorkspace__Response } from '../models/routes__workspace__endpoints__GetWorkspace__Response';
-import type { routes__workspace__endpoints__GetWorkspaceParent__Response } from '../models/routes__workspace__endpoints__GetWorkspaceParent__Response';
 import type { routes__workspace__endpoints__SetWorkspaceReadonly__Request } from '../models/routes__workspace__endpoints__SetWorkspaceReadonly__Request';
 import type { routes__workspace__endpoints__ShareWorkspace__Request } from '../models/routes__workspace__endpoints__ShareWorkspace__Request';
-import type { routes__workspace__endpoints__Subscribed__Response } from '../models/routes__workspace__endpoints__Subscribed__Response';
+import type { routes__workspace__endpoints__SubscribedWorkspaces__Response } from '../models/routes__workspace__endpoints__SubscribedWorkspaces__Response';
 import type { routes__workspace__endpoints__SubscribeToWorkspace__Request } from '../models/routes__workspace__endpoints__SubscribeToWorkspace__Request';
 import type { routes__workspace__endpoints__SubscribeToWorkspace__Response } from '../models/routes__workspace__endpoints__SubscribeToWorkspace__Response';
-import type { routes__workspace__endpoints__WorkspacesForEvent__Response } from '../models/routes__workspace__endpoints__WorkspacesForEvent__Response';
+import type { routes__workspace__files__OpenFiles__Response } from '../models/routes__workspace__files__OpenFiles__Response';
 import type { SetConfigRequest } from '../models/SetConfigRequest';
 import type { Snapshot } from '../models/Snapshot';
-import type { SnapshotTaken } from '../models/SnapshotTaken';
+import type { SnapshotRecord } from '../models/SnapshotRecord';
+import type { StoredVersion } from '../models/StoredVersion';
 import type { StrandedDrafts } from '../models/StrandedDrafts';
 import type { StreamEvent } from '../models/StreamEvent';
 import type { ToolAnswer } from '../models/ToolAnswer';
 import type { Transcript } from '../models/Transcript';
-import type { UpdatableCourseEventDetails } from '../models/UpdatableCourseEventDetails';
+import type { TutorConfig } from '../models/TutorConfig';
+import type { UserQuery } from '../models/UserQuery';
+import type { WatchedState } from '../models/WatchedState';
 import type { WorkspaceConfig } from '../models/WorkspaceConfig';
 import type { Write } from '../models/Write';
 import type { CancelablePromise } from '../core/CancelablePromise';
@@ -76,6 +96,11 @@ import { request as __request } from '../core/request';
 export class DefaultService {
     /**
      * Get Access Token
+     * A new access token for the browser's refresh cookie, and the cookie
+     * renewed for another week.
+     *
+     * 401 with no cookie, an expired or unreadable one, or one a logout has
+     * ended (the reason is logged: see `routes/__tests__/auth.py`).
      * @returns routes__auth__AccessToken__Response Successful Response
      * @throws ApiError
      */
@@ -96,11 +121,15 @@ export class DefaultService {
         });
     }
     /**
-     * Login Oidc
+     * Start Oidc Login
+     * Begin signing in with the deployment's own OpenID Connect provider.
+     *
+     * `route` (base64url) is where to land afterwards. 404 unless the provider
+     * is configured.
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static loginOidcLoginOidcGet({
+    public static startOidcLoginLoginOidcGet({
         route,
         autoconnect,
     }: {
@@ -120,18 +149,24 @@ export class DefaultService {
         });
     }
     /**
-     * Oidc Callback
+     * Finish Oidc Login
+     * Where the OpenID Connect provider sends the browser back: sets the
+     * refresh cookie and redirects on.
+     *
+     * The id token is checked against the provider's published keys, issuer
+     * and this client. 400 for a state that is not this browser's, or an email
+     * with no account here. See `routes/__tests__/oidc.py`.
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static oidcCallbackLoginOidcCallbackGet({
+    public static finishOidcLoginLoginMitCallbackGet({
         autoconnect,
     }: {
         autoconnect?: any,
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: 'GET',
-            url: '/login/oidc/callback',
+            url: '/login/mit/callback',
             query: {
                 'autoconnect': autoconnect,
             },
@@ -141,11 +176,14 @@ export class DefaultService {
         });
     }
     /**
-     * Login Microsoft
+     * Start Microsoft Login
+     * Begin signing in with Microsoft. `route` (base64url) is where to land
+     * afterwards. 404 unless `MICROSOFT_CLIENT_ID` and `MICROSOFT_TENANT_ID`
+     * are set.
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static loginMicrosoftLoginMicrosoftGet({
+    public static startMicrosoftLoginLoginMicrosoftGet({
         route,
         autoconnect,
     }: {
@@ -165,11 +203,19 @@ export class DefaultService {
         });
     }
     /**
-     * Microsoft Callback
+     * Finish Microsoft Login
+     * Where Microsoft sends the browser back: sets the refresh cookie and
+     * redirects on. 400 for a state that is not this browser's, or an email
+     * with no account here.
+     *
+     * The ID token must be RS256, signed by one of Microsoft's keys, for this
+     * client, and issued by the configured tenant (`microsoft_tenant`); anything
+     * else is refused, whatever the token's own header says. See
+     * `routes/__tests__/microsoft.py`.
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static microsoftCallbackLoginMicrosoftCallbackGet({
+    public static finishMicrosoftLoginLoginMicrosoftCallbackGet({
         autoconnect,
     }: {
         autoconnect?: any,
@@ -186,11 +232,13 @@ export class DefaultService {
         });
     }
     /**
-     * Login Github
+     * Start Github Login
+     * Begin signing in with GitHub. `route` (base64url) is where to land
+     * afterwards. 404 unless `GITHUB_CLIENT_ID` is set.
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static loginGithubLoginGithubGet({
+    public static startGithubLoginLoginGithubGet({
         route,
         autoconnect,
     }: {
@@ -210,11 +258,17 @@ export class DefaultService {
         });
     }
     /**
-     * Github Callback
+     * Finish Github Login
+     * Where GitHub sends the browser back: sets the refresh cookie and
+     * redirects on. The account is the one with the user's primary email on
+     * GitHub, and only once GitHub has verified it: an address anybody may add
+     * to their GitHub account unverified names nobody here. 400 for a state
+     * that is not this browser's, no verified primary email, or an email with
+     * no account here. See `routes/__tests__/github.py`.
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static githubCallbackLoginGithubCallbackGet({
+    public static finishGithubLoginLoginGithubCallbackGet({
         autoconnect,
     }: {
         autoconnect?: any,
@@ -231,7 +285,16 @@ export class DefaultService {
         });
     }
     /**
-     * Logout
+     * Log Out
+     * End every session of this user's, on every device.
+     *
+     * Their refresh tokens stop working at once; access tokens already handed
+     * out last until they expire. An agent's session is refused: it is signed
+     * in as somebody, and this would sign that person out everywhere.
+     *
+     * A GUEST also gives up the workspaces their guest links let them into:
+     * nothing can sign them back in, so the place each link gave them
+     * (`routes/workspace/guest_links.MOST_GUESTS`) is freed for somebody else.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -252,8 +315,9 @@ export class DefaultService {
         });
     }
     /**
-     * Login Providers
-     * The sign-in buttons to show: only the providers that have credentials.
+     * List Login Providers
+     * The sign-in buttons to show: only the providers that have credentials,
+     * and in development the form that signs in as anybody.
      * @returns LoginProviders Successful Response
      * @throws ApiError
      */
@@ -264,15 +328,53 @@ export class DefaultService {
         });
     }
     /**
+     * Agent Login
+     * Sign in as the account `X-Agent-Email` names, with the agent token in
+     * `Authorization: Agent <token>`. Answers an access token, and leaves no
+     * refresh cookie.
+     *
+     * 404 unless the deployment sets `AGENT_LOGIN=1`. Every refusal is the same
+     * 401; the log says which it was. See the module's docstring.
+     * @returns routes__auth__AccessToken__Response Successful Response
+     * @throws ApiError
+     */
+    public static authAgent({
+        autoconnect,
+        authorization,
+        xAgentEmail,
+    }: {
+        autoconnect?: any,
+        authorization?: (string | null),
+        xAgentEmail?: (string | null),
+    }): CancelablePromise<routes__auth__AccessToken__Response> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/login/agent',
+            headers: {
+                'authorization': authorization,
+                'x-agent-email': xAgentEmail,
+            },
+            query: {
+                'autoconnect': autoconnect,
+            },
+            errors: {
+                401: `Refused: the token, or the email, or both.`,
+                404: `This deployment doesn't allow agents to sign in.`,
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Check Admin
-     * @returns any Successful Response
+     * 403 unless the admin page has something for this user.
+     * @returns routes__admin__auth__AdminCheck__Response Successful Response
      * @throws ApiError
      */
     public static adminCheck({
         autoconnect,
     }: {
         autoconnect?: any,
-    }): CancelablePromise<any> {
+    }): CancelablePromise<routes__admin__auth__AdminCheck__Response> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/admin/check',
@@ -336,6 +438,7 @@ export class DefaultService {
     }
     /**
      * Create Course
+     * A course of this name, made unless there is one. Platform admins only.
      * @returns routes__admin__course__CreateCourse__Response Successful Response
      * @throws ApiError
      */
@@ -361,6 +464,8 @@ export class DefaultService {
     }
     /**
      * List Courses
+     * Every course for a platform admin; for anybody else, the courses they
+     * staff.
      * @returns routes__admin__course__ListCourses__Response Successful Response
      * @throws ApiError
      */
@@ -381,42 +486,46 @@ export class DefaultService {
         });
     }
     /**
-     * Enroll In Course
-     * @returns any Successful Response
+     * Get Course Tutor Config
+     * How the tutor behaves across a course (`TutorConfig`): nothing set,
+     * when the course has set nothing. 403 unless the caller administers the
+     * course; 404 if there is no such course.
+     * @returns TutorConfig Successful Response
      * @throws ApiError
      */
-    public static courseEnroll({
-        requestBody,
+    public static courseTutorConfigGet({
+        courseId,
         autoconnect,
     }: {
-        requestBody: routes__admin__course__Enroll__Request,
+        courseId: string,
         autoconnect?: any,
-    }): CancelablePromise<any> {
+    }): CancelablePromise<TutorConfig> {
         return __request(OpenAPI, {
-            method: 'POST',
-            url: '/admin/course/enroll',
+            method: 'GET',
+            url: '/admin/course/tutor-config',
             query: {
+                'course_id': courseId,
                 'autoconnect': autoconnect,
             },
-            body: requestBody,
-            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },
         });
     }
     /**
-     * Get Course Events For Course
-     * @returns CourseEventEntry Successful Response
+     * Get Activities For Course
+     * A course's activities, every one marked available, whatever its
+     * release.
+     * @returns ActivityEntry Successful Response
      * @throws ApiError
      */
-    public static courseEventsForCourse({
+    public static activitiesForCourse({
         courseIdStr,
         autoconnect,
     }: {
         courseIdStr: string,
         autoconnect?: any,
-    }): CancelablePromise<Array<CourseEventEntry>> {
+    }): CancelablePromise<Array<ActivityEntry>> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/admin/for_course',
@@ -430,20 +539,25 @@ export class DefaultService {
         });
     }
     /**
-     * Create Course Event
-     * @returns any Successful Response
+     * Create Activity
+     * A new activity in a course, released when `release_local` says, with
+     * a slug made from its name (see `assign_slug`). 422 for a release that
+     * can't be read (see the top of this module). A name the course has
+     * already is answered as `error_on_duplicate` says, even when another
+     * write took it a moment before (`insert_activity`).
+     * @returns routes__admin__activity__CreateActivity__Response Successful Response
      * @throws ApiError
      */
-    public static courseEventCreate({
+    public static activityCreate({
         requestBody,
         autoconnect,
     }: {
-        requestBody: routes__admin__course_event__CreateCourseEvent__Request,
+        requestBody: routes__admin__activity__CreateActivity__Request,
         autoconnect?: any,
-    }): CancelablePromise<any> {
+    }): CancelablePromise<routes__admin__activity__CreateActivity__Response> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/admin/course_event/create',
+            url: '/admin/activity/create',
             query: {
                 'autoconnect': autoconnect,
             },
@@ -455,20 +569,56 @@ export class DefaultService {
         });
     }
     /**
-     * Associate Course Event
-     * @returns any Successful Response
+     * Clone Activity
+     * A new activity with a copy of the original's files (`/activity`,
+     * starter files and instructions included), the original's settings as
+     * they are in effect, and a name, release and slug of its own. Students'
+     * work, access blocks and associations stay with the original: they belong
+     * to the people and the activities of its own run.
+     *
+     * Course staff may copy an activity of a course they staff into a course
+     * they staff (the same one, or another); a platform admin, any into any.
+     * @returns routes__admin__activity__CloneActivity__Response Successful Response
      * @throws ApiError
      */
-    public static courseEventAssociate({
+    public static activityClone({
         requestBody,
         autoconnect,
     }: {
-        requestBody: routes__admin__course_event__AssociateCourseEvent__Request,
+        requestBody: routes__admin__activity__CloneActivity__Request,
+        autoconnect?: any,
+    }): CancelablePromise<routes__admin__activity__CloneActivity__Response> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/admin/activity/clone',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Associate Activity
+     * Show one activity's work beside another's. Associating twice is
+     * harmless. The caller must administer both activities' courses.
+     * Answers `AssociateActivity.Response`.
+     * @returns any Successful Response
+     * @throws ApiError
+     */
+    public static activityAssociate({
+        requestBody,
+        autoconnect,
+    }: {
+        requestBody: routes__admin__activity__AssociateActivity__Request,
         autoconnect?: any,
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/admin/course_event/associate',
+            url: '/admin/activity/associate',
             query: {
                 'autoconnect': autoconnect,
             },
@@ -481,81 +631,48 @@ export class DefaultService {
     }
     /**
      * Get Associations
+     * The activities whose work is shown beside this one's. Answers
+     * `GetActivityAssociations.Response`.
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static courseEventAssociations({
-        courseEventIdStr,
+    public static activityAssociations({
+        activityIdStr,
         autoconnect,
     }: {
-        courseEventIdStr: string,
+        activityIdStr: string,
         autoconnect?: any,
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: 'GET',
-            url: '/admin/course_event/associations',
+            url: '/admin/activity/associations',
             query: {
-                'course_event_id_str': courseEventIdStr,
+                'activity_id_str': activityIdStr,
                 'autoconnect': autoconnect,
             },
             errors: {
                 422: `Validation Error`,
             },
-        });
-    }
-    /**
-     * Set Course Event Description
-     * @returns any Successful Response
-     * @throws ApiError
-     */
-    public static courseEventDescriptionPost({
-        requestBody,
-        autoconnect,
-    }: {
-        requestBody: routes__admin__course_event__PostDescription__Request,
-        autoconnect?: any,
-    }): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/admin/description',
-            query: {
-                'autoconnect': autoconnect,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Get Workspace Config Schema
-     * @returns any Successful Response
-     * @throws ApiError
-     */
-    public static workspaceConfigSchema(): CancelablePromise<Record<string, any>> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/admin/workspace/config/schema',
         });
     }
     /**
      * Get Workspace Config
+     * An activity's settings, or the defaults when none are set.
      * @returns WorkspaceConfig Successful Response
      * @throws ApiError
      */
     public static workspaceConfigGet({
-        courseEventId,
+        activityId,
         autoconnect,
     }: {
-        courseEventId: string,
+        activityId: string,
         autoconnect?: any,
     }): CancelablePromise<WorkspaceConfig> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/admin/workspace/config',
             query: {
-                'course_event_id': courseEventId,
+                'activity_id': activityId,
                 'autoconnect': autoconnect,
             },
             errors: {
@@ -565,6 +682,14 @@ export class DefaultService {
     }
     /**
      * Set Workspace Config
+     * Replace an activity's workspace settings, by writing them into its
+     * settings file, and answer them as stored. 404 if there is no such
+     * activity; 422 for a model the server doesn't offer, or a change the
+     * file refuses (see the top of this module).
+     *
+     * Turning `guest_links` off revokes every guest link in the activity, in
+     * the same transaction as the rest, so turning it on again later brings
+     * none of them back (`routes/workspace/guest_links.revoke_in_activity`).
      * @returns WorkspaceConfig Successful Response
      * @throws ApiError
      */
@@ -589,20 +714,25 @@ export class DefaultService {
         });
     }
     /**
-     * Add Course Event Block
-     * @returns any Successful Response
+     * Preview Instructions
+     * How the tutor is told to teach in an activity (or across a course,
+     * where no activity says otherwise): what `llms/tutor/briefing.read_instruction_files`
+     * makes of the list, for the settings editor to show beside it. 422 unless
+     * exactly one of `activity_id` and `course_id` is given; 404 for an
+     * activity there isn't.
+     * @returns routes__admin__activity__PreviewInstructions__Response Successful Response
      * @throws ApiError
      */
-    public static courseEventBlockAdd({
+    public static tutorInstructionsPreview({
         requestBody,
         autoconnect,
     }: {
-        requestBody: routes__admin__course_event__CourseEventBlock__Request,
+        requestBody: routes__admin__activity__PreviewInstructions__Request,
         autoconnect?: any,
-    }): CancelablePromise<any> {
+    }): CancelablePromise<routes__admin__activity__PreviewInstructions__Response> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/admin/course_event/block',
+            url: '/admin/tutor/instructions/preview',
             query: {
                 'autoconnect': autoconnect,
             },
@@ -614,22 +744,56 @@ export class DefaultService {
         });
     }
     /**
-     * Get Course Event Details To Update
-     * @returns UpdatableCourseEventDetails Successful Response
+     * Add Activity Block
+     * Hide an activity from one role in its course, or from one user; or
+     * lift such a block. Hiding is from the list `/activity/all` gives.
+     * 422 for a role block that names no course role.
+     *
+     * Nothing makes a block unique: adding one twice stores two, and lifting
+     * it then fails (500). Lifting one that isn't there does nothing.
+     * @returns any Successful Response
      * @throws ApiError
      */
-    public static courseEventUpdateGet({
-        courseEventIdStr,
+    public static activityBlockAdd({
+        requestBody,
         autoconnect,
     }: {
-        courseEventIdStr: string,
+        requestBody: routes__admin__activity__ActivityBlock__Request,
         autoconnect?: any,
-    }): CancelablePromise<UpdatableCourseEventDetails> {
+    }): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/admin/activity/block',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Get Activity Details To Update
+     * An activity's name, peer-to-peer setting and release: what the copy
+     * panel starts a copy's from. They are changed in its settings file. 404
+     * if there is no such activity.
+     * @returns ActivityDetails Successful Response
+     * @throws ApiError
+     */
+    public static activityUpdateGet({
+        activityIdStr,
+        autoconnect,
+    }: {
+        activityIdStr: string,
+        autoconnect?: any,
+    }): CancelablePromise<ActivityDetails> {
         return __request(OpenAPI, {
             method: 'GET',
-            url: '/admin/course_event/update',
+            url: '/admin/activity/update',
             query: {
-                'course_event_id_str': courseEventIdStr,
+                'activity_id_str': activityIdStr,
                 'autoconnect': autoconnect,
             },
             errors: {
@@ -638,72 +802,29 @@ export class DefaultService {
         });
     }
     /**
-     * Update Course Event
-     * @returns any Successful Response
+     * Preview Release
+     * The release `release_local` in `time_zone` would store, stored
+     * nowhere: what the admin panels show under the fields as they are
+     * filled in, so that the browser does no time-zone arithmetic. 422 as
+     * the routes that store one would.
+     * @returns Release Successful Response
      * @throws ApiError
      */
-    public static courseEventUpdate({
-        requestBody,
+    public static releasePreview({
+        releaseLocal,
+        timeZone,
         autoconnect,
     }: {
-        requestBody: routes__admin__course_event__UpdateCourseEvent__Request,
+        releaseLocal: string,
+        timeZone: string,
         autoconnect?: any,
-    }): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/admin/course_event/update',
-            query: {
-                'autoconnect': autoconnect,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Batch Course Event Block
-     * @returns any Successful Response
-     * @throws ApiError
-     */
-    public static courseEventBlockBatch({
-        requestBody,
-        autoconnect,
-    }: {
-        requestBody: routes__admin__course_event__BatchCourseEventBlock__Request,
-        autoconnect?: any,
-    }): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/admin/course_event/block/batch',
-            query: {
-                'autoconnect': autoconnect,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Get Course Event Slug
-     * @returns any Successful Response
-     * @throws ApiError
-     */
-    public static courseEventSlugGet({
-        courseEventId,
-        autoconnect,
-    }: {
-        courseEventId: string,
-        autoconnect?: any,
-    }): CancelablePromise<any> {
+    }): CancelablePromise<Release> {
         return __request(OpenAPI, {
             method: 'GET',
-            url: '/admin/course_event/slug',
+            url: '/admin/release',
             query: {
-                'course_event_id': courseEventId,
+                'release_local': releaseLocal,
+                'time_zone': timeZone,
                 'autoconnect': autoconnect,
             },
             errors: {
@@ -712,27 +833,30 @@ export class DefaultService {
         });
     }
     /**
-     * Set Course Event Slug
+     * Batch Activity Block
+     * Block, or unblock, the users with these emails from an activity.
+     *
+     * Best effort, one user at a time: a failure for one is printed and the
+     * rest carry on. Adding a block a user already has stores a second, and
+     * removing then fails for that user, silently. Answers nothing.
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static courseEventSlugSet({
-        courseEventId,
-        slug,
+    public static activityBlockBatch({
+        requestBody,
         autoconnect,
     }: {
-        courseEventId: string,
-        slug: string,
+        requestBody: routes__admin__activity__BatchActivityBlock__Request,
         autoconnect?: any,
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/admin/course_event/slug',
+            url: '/admin/activity/block/batch',
             query: {
-                'course_event_id': courseEventId,
-                'slug': slug,
                 'autoconnect': autoconnect,
             },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },
@@ -740,6 +864,13 @@ export class DefaultService {
     }
     /**
      * Create User
+     * The user with this email, made if there is none. Platform admins only.
+     * Emails are stored lowercased, and found whatever their case.
+     *
+     * An agent signed in as an admin may make users, but not say who is a
+     * platform admin: that would let it make an account that keeps an admin's
+     * reach after its own token is revoked. A guest (`User.guest`) is never
+     * made one (400): their account is anybody's who holds a guest link.
      * @returns routes__admin__user__CreateUser__Response Successful Response
      * @throws ApiError
      */
@@ -765,6 +896,8 @@ export class DefaultService {
     }
     /**
      * Enroll User
+     * Enroll a user in a course with a role, or change the role they have
+     * there. Platform admins only.
      * @returns routes__admin__user__EnrollUser__Response Successful Response
      * @throws ApiError
      */
@@ -789,56 +922,25 @@ export class DefaultService {
         });
     }
     /**
-     * Drop User
-     * @returns routes__admin__user__EnrollUser__Response Successful Response
-     * @throws ApiError
-     */
-    public static userDropCourse({
-        requestBody,
-        autoconnect,
-    }: {
-        requestBody: routes__admin__user__EnrollUser__Request,
-        autoconnect?: any,
-    }): CancelablePromise<routes__admin__user__EnrollUser__Response> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/admin/user/enroll/drop',
-            query: {
-                'autoconnect': autoconnect,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Get User Id
-     * @returns string Successful Response
-     * @throws ApiError
-     */
-    public static userGetId({
-        email,
-        autoconnect,
-    }: {
-        email: string,
-        autoconnect?: any,
-    }): CancelablePromise<string> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/admin/user/id',
-            query: {
-                'email': email,
-                'autoconnect': autoconnect,
-            },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
      * Populate Starter Files
+     * Make an activity's starter files exactly these: each is written into
+     * the activity's files (`/activity`) at its path, and the activity's
+     * settings name exactly these as its starter files (`settings_files.edit`).
+     * A file it named before and not now stays in `/activity`, no longer a
+     * starter file. One named before and now keeps what its settings show
+     * above it (`metadata`). 403 unless the caller administers the activity's
+     * course.
+     *
+     * WHAT REACHES A WORKSPACE. The server gives each workspace every starter
+     * file it has not been given yet, when its owner next opens it
+     * (`routes/workspace/starter_files.py`). So a new file reaches every
+     * workspace, old ones included, on its owner's next open. A file changed
+     * here changes no workspace that already has it. A file a student deleted
+     * is not given back.
+     *
+     * 400, before anything changes, for paths no workspace could hold: an
+     * empty one, one spelled two ways, or a file at a path another file needs
+     * as a folder (`wsfs.place.parse_files`).
      * @returns routes__admin__file_system__SetStarterFiles__Response Successful Response
      * @throws ApiError
      */
@@ -864,21 +966,24 @@ export class DefaultService {
     }
     /**
      * Get Starter Files
+     * An activity's starter files that hold text, by their path in a
+     * student's work: what its settings name in its files, folders opened out.
+     * 403 unless the caller administers the activity's course.
      * @returns routes__admin__file_system__SetStarterFiles__Entry Successful Response
      * @throws ApiError
      */
     public static getAdminFsStarter({
-        courseEventId,
+        activityId,
         autoconnect,
     }: {
-        courseEventId: string,
+        activityId: string,
         autoconnect?: any,
     }): CancelablePromise<Record<string, routes__admin__file_system__SetStarterFiles__Entry>> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/admin/fs/starter_files',
             query: {
-                'course_event_id': courseEventId,
+                'activity_id': activityId,
                 'autoconnect': autoconnect,
             },
             errors: {
@@ -887,18 +992,19 @@ export class DefaultService {
         });
     }
     /**
-     * Get Course Events For User
-     * @returns routes__course_event__GetAllCourseEvents__Response Successful Response
+     * List Agent Tokens
+     * Every agent token ever issued, revoked and expired ones too.
+     * @returns AgentTokens Successful Response
      * @throws ApiError
      */
-    public static courseEventsAll({
+    public static adminAgentTokens({
         autoconnect,
     }: {
         autoconnect?: any,
-    }): CancelablePromise<routes__course_event__GetAllCourseEvents__Response> {
+    }): CancelablePromise<AgentTokens> {
         return __request(OpenAPI, {
             method: 'GET',
-            url: '/course-event/all',
+            url: '/admin/agent/tokens',
             query: {
                 'autoconnect': autoconnect,
             },
@@ -908,22 +1014,74 @@ export class DefaultService {
         });
     }
     /**
-     * Get Course Event Description
-     * @returns string Successful Response
+     * Issue Agent Token
+     * A new agent token, shown in this answer and never again.
+     * @returns IssuedAgentToken Successful Response
      * @throws ApiError
      */
-    public static courseEventDescriptionGet({
-        courseEventId,
+    public static adminAgentTokenIssue({
+        requestBody,
         autoconnect,
     }: {
-        courseEventId: string,
+        requestBody: IssueAgentToken,
         autoconnect?: any,
-    }): CancelablePromise<string> {
+    }): CancelablePromise<IssuedAgentToken> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/admin/agent/token',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Revoke Agent Token
+     * Stops the token signing in from now on. An access token it already
+     * got lasts out its few minutes. Revoking twice keeps the first time.
+     * @returns AgentTokenEntry Successful Response
+     * @throws ApiError
+     */
+    public static adminAgentTokenRevoke({
+        requestBody,
+        autoconnect,
+    }: {
+        requestBody: RevokeAgentToken,
+        autoconnect?: any,
+    }): CancelablePromise<AgentTokenEntry> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/admin/agent/token/revoke',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Get Lti Overview
+     * Everything the LTI panel shows: this tool's addresses, the platforms
+     * registered, and the LMS courses that have launched it.
+     * @returns LtiOverview Successful Response
+     * @throws ApiError
+     */
+    public static adminLti({
+        autoconnect,
+    }: {
+        autoconnect?: any,
+    }): CancelablePromise<LtiOverview> {
         return __request(OpenAPI, {
             method: 'GET',
-            url: '/course-event/description',
+            url: '/admin/lti',
             query: {
-                'course_event_id': courseEventId,
                 'autoconnect': autoconnect,
             },
             errors: {
@@ -932,7 +1090,159 @@ export class DefaultService {
         });
     }
     /**
-     * Collaboration Token
+     * Save Platform
+     * Register a platform, or change one (with `id`); answers it with its id.
+     *
+     * 409 if another platform has the same issuer and client id, or if this
+     * one's would change after people or courses have launched from it.
+     * @returns LtiPlatformEntry Successful Response
+     * @throws ApiError
+     */
+    public static adminLtiPlatformSave({
+        requestBody,
+        autoconnect,
+    }: {
+        requestBody: LtiPlatformEntry,
+        autoconnect?: any,
+    }): CancelablePromise<LtiPlatformEntry> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/admin/lti/platform',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Delete Platform
+     * Unregister a platform. Its launches stop working; the accounts its
+     * launches made stay, with their work.
+     * @returns void
+     * @throws ApiError
+     */
+    public static adminLtiPlatformDelete({
+        id,
+        autoconnect,
+    }: {
+        id: string,
+        autoconnect?: any,
+    }): CancelablePromise<void> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/admin/lti/platform',
+            query: {
+                'id': id,
+                'autoconnect': autoconnect,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Connect Context
+     * Connect a platform's course to a course here, or disconnect it.
+     * @returns void
+     * @throws ApiError
+     */
+    public static adminLtiContextConnect({
+        requestBody,
+        autoconnect,
+    }: {
+        requestBody: ConnectContext,
+        autoconnect?: any,
+    }): CancelablePromise<void> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/admin/lti/context',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Check Call Availability
+     * Whether calls are configured, so the workspace can offer one or not.
+     * @returns CallAvailable Successful Response
+     * @throws ApiError
+     */
+    public static callAvailable(): CancelablePromise<CallAvailable> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/call/available',
+        });
+    }
+    /**
+     * Get Call Token
+     * What the browser needs to join the call of `workspace` (its encoded id).
+     *
+     * 404 when calls are not configured. 403 unless the caller may be in the
+     * workspace (an id that does not decode counts as not), and 403 if it is
+     * not shared yet.
+     * @returns CallToken Successful Response
+     * @throws ApiError
+     */
+    public static callToken({
+        workspace,
+        autoconnect,
+    }: {
+        workspace: string,
+        autoconnect?: any,
+    }): CancelablePromise<CallToken> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/call/token',
+            query: {
+                'workspace': workspace,
+                'autoconnect': autoconnect,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Get Activities For User
+     * The courses this user is enrolled in, each with its activities as they
+     * see them there, in the order they are released: a block on them or on
+     * their role in that course hides one, and they wait for its release
+     * unless they administer that course (`routes/roles.py`). What the
+     * workspace page lists for somebody who arrives without an activity.
+     * @returns routes__activity__GetAllActivities__Response Successful Response
+     * @throws ApiError
+     */
+    public static activitiesAll({
+        autoconnect,
+    }: {
+        autoconnect?: any,
+    }): CancelablePromise<routes__activity__GetAllActivities__Response> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/activity/all',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Get Collaboration Token
+     * Which service this deployment uses and, with `room` (an entry's id),
+     * what the browser needs to join that room. 403 unless the room is an
+     * entry in a workspace the caller may read; somebody who may only read it
+     * gets a token that can't change the room.
      * @returns CollaborationToken Successful Response
      * @throws ApiError
      */
@@ -953,10 +1263,10 @@ export class DefaultService {
         });
     }
     /**
-     * Room Read
+     * Read Room
      * What the room holds that a client at state vector `since` lacks, and
      * where the room itself stands.
-     * @returns RoomRead Successful Response
+     * @returns RoomDifference Successful Response
      * @throws ApiError
      */
     public static collaborationRoomRead({
@@ -965,7 +1275,7 @@ export class DefaultService {
     }: {
         room: string,
         since?: string,
-    }): CancelablePromise<RoomRead> {
+    }): CancelablePromise<RoomDifference> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/collaboration/rooms/{room}',
@@ -981,7 +1291,7 @@ export class DefaultService {
         });
     }
     /**
-     * Room Send
+     * Send To Room
      * Merge a client's update into its room, as the keeper hands one over.
      *
      * The room is in the body, not the path, so the generated client sends this
@@ -992,7 +1302,7 @@ export class DefaultService {
     public static collaborationRoomSend({
         requestBody,
     }: {
-        requestBody: RoomSent,
+        requestBody: RoomUpdateRequest,
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -1005,7 +1315,35 @@ export class DefaultService {
         });
     }
     /**
-     * Available
+     * Watch Rooms
+     * Answer as soon as any of these rooms has changed since the version
+     * given, rather than every time a tab asks.
+     *
+     * ONE PER TAB, for all its rooms: a browser keeps about six connections to
+     * a host, the workspace's event stream holds one, and a watch per open file
+     * would take the rest. Held open like a stream, so the admission gate waves
+     * it through (`utils.admission.LONG_LIVED_SUFFIXES`): it holds no connection to the
+     * database while it waits.
+     * @returns RoomsChange Successful Response
+     * @throws ApiError
+     */
+    public static collaborationRoomsWatch({
+        requestBody,
+    }: {
+        requestBody: RoomWatchRequest,
+    }): CancelablePromise<RoomsChange> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/collaboration/rooms/watch',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Check Desmos Availability
      * Whether Desmos is configured, so the whiteboard can show its tool or not.
      * @returns DesmosAvailable Successful Response
      * @throws ApiError
@@ -1018,6 +1356,10 @@ export class DefaultService {
     }
     /**
      * Get
+     * The Desmos API script, with the deployment's key.
+     *
+     * 404 when `DESMOS_API_KEY` is unset; 502 when desmos.com could not be
+     * reached in `TRIES` attempts. Fetched once per process and kept.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -1029,6 +1371,8 @@ export class DefaultService {
     }
     /**
      * Get Info
+     * Who is signed in. 400 if their account no longer exists, though their
+     * access token still stands.
      * @returns routes__user__UserInfo__Response Successful Response
      * @throws ApiError
      */
@@ -1049,31 +1393,11 @@ export class DefaultService {
         });
     }
     /**
-     * Get Workspaces For Event
-     * @returns routes__workspace__endpoints__WorkspacesForEvent__Response Successful Response
-     * @throws ApiError
-     */
-    public static workspacesForEvent({
-        eventId,
-        autoconnect,
-    }: {
-        eventId: string,
-        autoconnect?: any,
-    }): CancelablePromise<routes__workspace__endpoints__WorkspacesForEvent__Response> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/workspace/for-event',
-            query: {
-                'event_id': eventId,
-                'autoconnect': autoconnect,
-            },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
      * Get Workspace
+     * A workspace the caller is subscribed to, and may still be in
+     * (`routes/filesystems.access_to`).
+     *
+     * 403 if they are not, or if it does not exist: the two are not told apart.
      * @returns routes__workspace__endpoints__GetWorkspace__Response Successful Response
      * @throws ApiError
      */
@@ -1097,32 +1421,22 @@ export class DefaultService {
         });
     }
     /**
-     * Create Workspace
-     * @returns routes__workspace__endpoints__CreateWorkspace__Response Successful Response
-     * @throws ApiError
-     */
-    public static workspaceCreate({
-        requestBody,
-        autoconnect,
-    }: {
-        requestBody: routes__workspace__endpoints__CreateWorkspace__Request,
-        autoconnect?: any,
-    }): CancelablePromise<routes__workspace__endpoints__CreateWorkspace__Response> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/workspace/create',
-            query: {
-                'autoconnect': autoconnect,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
      * Subscribe To Workspace
+     * Join somebody else's shared workspace. Joining twice is harmless.
+     *
+     * COURSE SHARING: the joiner must be in the workspace's course. Refused
+     * with 400 when the workspace is the caller's own or is not shared; with
+     * 403 unless the caller may open its activity (`roles.require_may_open`:
+     * enrolled in any role, not blocked, and for a student, once it has
+     * opened) or is a platform admin; and with 400 when a student would join
+     * another student's workspace in an activity that is not peer-to-peer.
+     * "Student" is relative to the workspace's course (`roles.is_student_in`):
+     * staff there, and platform admins, may join any shared workspace in it.
+     * 404 if there is no such workspace. See `test_who_may_join_a_shared_workspace`.
+     *
+     * Somebody who came in by the workspace's GUEST LINK is already in it, and
+     * is answered as long as the link still lets them in, whether or not they
+     * are in the course (`routes/workspace/guest_links.py`).
      * @returns routes__workspace__endpoints__SubscribeToWorkspace__Response Successful Response
      * @throws ApiError
      */
@@ -1148,6 +1462,9 @@ export class DefaultService {
     }
     /**
      * Share Workspace
+     * Share a workspace, so others may join it with `/workspace/subscribe`.
+     * Sharing is never undone. 403 unless the caller owns it, as for
+     * `/workspace/set-readonly`; 404 if there is no such workspace.
      * @returns void
      * @throws ApiError
      */
@@ -1172,32 +1489,20 @@ export class DefaultService {
         });
     }
     /**
-     * Getcourseeventparent
-     * @returns routes__workspace__endpoints__GetWorkspaceParent__Response Successful Response
-     * @throws ApiError
-     */
-    public static workspaceParent({
-        workspaceId,
-        autoconnect,
-    }: {
-        workspaceId: string,
-        autoconnect?: any,
-    }): CancelablePromise<routes__workspace__endpoints__GetWorkspaceParent__Response> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/workspace/parent',
-            query: {
-                'workspace_id': workspaceId,
-                'autoconnect': autoconnect,
-            },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Get Course Event Default
-     * This user's workspace for a course event, making one if they have none.
+     * Get Activity Default
+     * This user's workspace for an activity, making one if they have none.
+     *
+     * 403 unless they may open the activity (`roles.require_may_open`), even
+     * when they already have a workspace there: a block or a later date holds
+     * for a workspace made before it.
+     *
+     * PLACES THE ACTIVITY'S STARTER FILES this workspace was never given, before
+     * answering, so the client finds them when it connects: every one for a new
+     * workspace, and one an admin added since the last open for an old one. A
+     * file once given is not given again, and a student's own file is never
+     * overwritten. See `routes/workspace/starter_files.py`. The answer names
+     * each starter file's path, not its text, with the text of the markdown
+     * file its settings show above it (`metadata_text`).
      *
      * `model` forces which model answers here, instead of the configured one,
      * and the response carries THAT model's thinking levels back with it.
@@ -1210,24 +1515,26 @@ export class DefaultService {
      * gets a coherent pair in one answer.
      *
      * FOR LOOKING AT A MODEL, NOT FOR RUNNING ONE: nothing is written down. An
-     * unknown name is refused rather than ignored. See `tutor_settings_for`.
-     * @returns routes__workspace__endpoints__DefaultWorkspaceForCourseEvent__Response Successful Response
+     * unknown name is refused (422), and so is a model other than the
+     * activity's for somebody who may not choose one (403): see
+     * `routes/tutor_settings.py`.
+     * @returns routes__workspace__endpoints__DefaultWorkspaceForActivity__Response Successful Response
      * @throws ApiError
      */
-    public static courseEventDefaultGet({
-        slugOrCourseEventId,
+    public static activityDefaultGet({
+        slugOrActivityId,
         model,
         autoconnect,
     }: {
-        slugOrCourseEventId: string,
+        slugOrActivityId: string,
         model?: (string | null),
         autoconnect?: any,
-    }): CancelablePromise<routes__workspace__endpoints__DefaultWorkspaceForCourseEvent__Response> {
+    }): CancelablePromise<routes__workspace__endpoints__DefaultWorkspaceForActivity__Response> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/workspace/default',
             query: {
-                'slug_or_course_event_id': slugOrCourseEventId,
+                'slug_or_activity_id': slugOrActivityId,
                 'model': model,
                 'autoconnect': autoconnect,
             },
@@ -1237,32 +1544,51 @@ export class DefaultService {
         });
     }
     /**
-     * Get Course Event Default For Owner
-     * Access the default workspace of another user you subscribed to.
+     * Get Activity Default For Owner
+     * `owner`'s workspace in an activity, joined if the caller is not in it yet.
+     *
+     * `owner` is an encoded user id; when it is the caller's own, this is
+     * `/workspace/default`. Otherwise the caller joins the owner's workspace by
+     * the rules of `/workspace/subscribe`, which may refuse (400). 404 if the
+     * owner has no workspace in the activity. Somebody else opening it places
+     * no starter files: only the owner's own open does.
      *
      * `model` forces which model answers, exactly as it does on the route above
      * -- and it is handed on to both of the calls below, so that looking at
      * somebody else's workspace with a model named shows that model.
-     * @returns routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response Successful Response
+     *
+     * WHO IS CHECKED. The caller, by `/workspace/subscribe`: in the course
+     * (`roles.require_may_open`) or a platform admin, or let in by the
+     * workspace's guest link. The owner, by `/workspace/default`'s own
+     * `require_may_open`: a workspace whose owner may not open it opens for
+     * nobody.
+     *
+     * SOMEBODY LET IN BY A GUEST LINK is not told the owner's email: it comes
+     * back empty. The tutor's fields are the caller's, not the owner's
+     * (`describe_tutor`): from outside the course, no tutor (`tutor` false) and
+     * the layout without it. One of the course's own people who came by the
+     * link has the tutor, told the activity's instructions by the server
+     * (`llms/tutor/briefing.py`).
+     * @returns routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response Successful Response
      * @throws ApiError
      */
-    public static courseEventDefaultGetOwner({
+    public static activityDefaultGetOwner({
         owner,
-        slugOrCourseEventId,
+        slugOrActivityId,
         model,
         autoconnect,
     }: {
         owner: string,
-        slugOrCourseEventId: string,
+        slugOrActivityId: string,
         model?: (string | null),
         autoconnect?: any,
-    }): CancelablePromise<routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response> {
+    }): CancelablePromise<routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Response> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/workspace/default/owner',
             query: {
                 'owner': owner,
-                'slug_or_course_event_id': slugOrCourseEventId,
+                'slug_or_activity_id': slugOrActivityId,
                 'model': model,
                 'autoconnect': autoconnect,
             },
@@ -1273,6 +1599,8 @@ export class DefaultService {
     }
     /**
      * Set Workspace Readonly
+     * Make a workspace's files read-only, or writable again, for everybody
+     * but its owner. 403 unless the caller owns it; 404 if there is none.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -1298,15 +1626,18 @@ export class DefaultService {
     }
     /**
      * Get Subscribed Workspaces
-     * Every workspace this user may move to from here.
-     * @returns routes__workspace__endpoints__Subscribed__Response Successful Response
+     * Every workspace this user may move to from here: their own and those
+     * they have joined, while they may still be in them
+     * (`routes/filesystems.access_to`). A workspace whose activity has no slug
+     * is left out.
+     * @returns routes__workspace__endpoints__SubscribedWorkspaces__Response Successful Response
      * @throws ApiError
      */
     public static workspaceSubscribed({
         autoconnect,
     }: {
         autoconnect?: any,
-    }): CancelablePromise<routes__workspace__endpoints__Subscribed__Response> {
+    }): CancelablePromise<routes__workspace__endpoints__SubscribedWorkspaces__Response> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/workspace/subscribed',
@@ -1319,7 +1650,182 @@ export class DefaultService {
         });
     }
     /**
+     * Open Files
+     * A course's or an activity's own files, or the tutor's notes on one
+     * person, made the first time anybody may open them.
+     *
+     * - `kind=course`: the course's, named by `course` (encoded) or by an
+     * `activity` in it;
+     * - `kind=activity`: the activity's, named by `activity` (slug or encoded id);
+     * - `kind=tutor`: the tutor's beside `user`'s work in `activity`;
+     * - `kind=memory`: what every tutor keeps across the course.
+     *
+     * `user` is an encoded id, the owner of the work these go with, and
+     * defaults to the caller. WHOSE NOTES they are is `filesystems.learner`,
+     * as for the tutor's own folders, so this opens the `/tutor` and `/memory`
+     * the tutor reads beside that work for the caller: staff naming a student
+     * get the student's; a classmate in the student's shared work gets their
+     * own, beside it. 403 unless the caller may read them
+     * (`routes/filesystems.access`), checked before anything is made, and for
+     * notes beside somebody else's work, unless the caller is in that work;
+     * 404 for a tutor's notes beside work that doesn't exist yet; 400 for a
+     * missing argument.
+     * @returns routes__workspace__files__OpenFiles__Response Successful Response
+     * @throws ApiError
+     */
+    public static workspaceFiles({
+        kind,
+        activity,
+        course,
+        user,
+        model,
+        autoconnect,
+    }: {
+        kind: 'course' | 'activity' | 'tutor' | 'memory',
+        activity?: (string | null),
+        course?: (string | null),
+        user?: (string | null),
+        model?: (string | null),
+        autoconnect?: any,
+    }): CancelablePromise<routes__workspace__files__OpenFiles__Response> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/workspace/files',
+            query: {
+                'kind': kind,
+                'activity': activity,
+                'course': course,
+                'user': user,
+                'model': model,
+                'autoconnect': autoconnect,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Get Guest Link Standing
+     * Whether the owner may make a guest link for this workspace, and
+     * whether one is live. Its owner only (403).
+     * @returns GuestLinkStanding Successful Response
+     * @throws ApiError
+     */
+    public static workspaceGuestLinkGet({
+        workspaceId,
+        autoconnect,
+    }: {
+        workspaceId: string,
+        autoconnect?: any,
+    }): CancelablePromise<GuestLinkStanding> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/workspace/guest-link',
+            query: {
+                'workspace_id': workspaceId,
+                'autoconnect': autoconnect,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Make Guest Link
+     * A new guest link for the caller's own workspace, replacing any it had:
+     * the old URL stops working, though whoever came in by it stays. Shares
+     * the workspace too.
+     *
+     * 403 unless the caller owns it and is no guest, and its activity allows
+     * guest links. Refused to an agent's session, since a link is a
+     * credential of its own (`refuse_agent_sessions`).
+     * @returns GuestLinkSecret Successful Response
+     * @throws ApiError
+     */
+    public static workspaceGuestLinkMake({
+        requestBody,
+        autoconnect,
+    }: {
+        requestBody: GuestLinkWorkspace,
+        autoconnect?: any,
+    }): CancelablePromise<GuestLinkSecret> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/workspace/guest-link',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Revoke Guest Link
+     * End this workspace's guest link, and the access of everybody who came
+     * in by one. Harmless when there is none. Its owner only (403), whether or
+     * not they may still be in it.
+     * @returns void
+     * @throws ApiError
+     */
+    public static workspaceGuestLinkRevoke({
+        workspaceId,
+        autoconnect,
+    }: {
+        workspaceId: string,
+        autoconnect?: any,
+    }): CancelablePromise<void> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/workspace/guest-link',
+            query: {
+                'workspace_id': workspaceId,
+                'autoconnect': autoconnect,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Redeem Guest Link
+     * Open a guest link: let the opener into its workspace, as themselves if
+     * signed in, else as a new guest signed in by the refresh cookie this
+     * sets. The answer says where to land. See the module's docstring.
+     *
+     * 404 for a link revoked, replaced or never made; 403 when its activity no
+     * longer allows guest links, its owner can no longer open the workspace,
+     * or it has let in `MOST_GUESTS` already. Nobody is made a guest before
+     * the link is known to be good.
+     * @returns GuestLinkLanding Successful Response
+     * @throws ApiError
+     */
+    public static workspaceGuestLinkRedeem({
+        requestBody,
+        autoconnect,
+    }: {
+        requestBody: GuestLinkSecret,
+        autoconnect?: any,
+    }): CancelablePromise<GuestLinkLanding> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/workspace/guest-link/redeem',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Initialize
+     * A reader is answered like anybody else: their queued changes come
+     * back refused (`Refusal.READ_ONLY`), their snapshots are recorded.
      * @returns InitializeResponse Successful Response
      * @throws ApiError
      */
@@ -1345,6 +1851,8 @@ export class DefaultService {
     }
     /**
      * Transact
+     * A change from somebody who may only read is refused, 409 with
+     * `Refusal.READ_ONLY`, as a change the workspace can't take is.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -1405,7 +1913,7 @@ export class DefaultService {
      * answer, and five students arriving together forty. It is started
      * instead and left running (see `warm_later`), and files larger than
      * `WARM_AHEAD_MOST_CHARS` are left for their first open.
-     * @returns Placed Successful Response
+     * @returns PlacementResult Successful Response
      * @throws ApiError
      */
     public static addFilesWsfsWorkspacesWorkspaceIdFilesPost({
@@ -1414,7 +1922,7 @@ export class DefaultService {
     }: {
         workspaceId: string,
         requestBody: PlacementRequest,
-    }): CancelablePromise<Placed> {
+    }): CancelablePromise<PlacementResult> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/wsfs/workspaces/{workspace_id}/files',
@@ -1522,12 +2030,12 @@ export class DefaultService {
         });
     }
     /**
-     * Content
+     * Read Content
      * Omitting `content` asks for the entry's newest.
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static contentWsfsWorkspacesWorkspaceIdEntriesEntryIdContentGet({
+    public static readContentWsfsWorkspacesWorkspaceIdEntriesEntryIdContentGet({
         workspaceId,
         entryId,
         content,
@@ -1552,7 +2060,7 @@ export class DefaultService {
         });
     }
     /**
-     * History
+     * Read History
      * What this file has said, newest first.
      *
      * Scoped to the CALLER for everything except what the workspace
@@ -1562,10 +2070,15 @@ export class DefaultService {
      *
      * Paged by `before` rather than by an offset, because rows arrive while
      * somebody is reading and an offset would show one twice or skip one.
+     *
+     * Each accepted version names who saved it, as the host shows a person:
+     * the watcher's `people`, which says the same of a watched file's versions.
+     * Nobody is named to a caller the host says is not told who people are
+     * here (`People.tells`).
      * @returns History Successful Response
      * @throws ApiError
      */
-    public static historyWsfsWorkspacesWorkspaceIdEntriesEntryIdHistoryGet({
+    public static readHistoryWsfsWorkspacesWorkspaceIdEntriesEntryIdHistoryGet({
         workspaceId,
         entryId,
         before,
@@ -1593,12 +2106,36 @@ export class DefaultService {
         });
     }
     /**
-     * Executions
+     * List Watched Files
+     * The files of this workspace the app acts on (`watch.py`), each with
+     * its schema, the version in effect and what is wrong with the version it
+     * holds. Empty for a workspace with none.
+     * @returns WatchedState Successful Response
+     * @throws ApiError
+     */
+    public static listWatchedFilesWsfsWorkspacesWorkspaceIdWatchedGet({
+        workspaceId,
+    }: {
+        workspaceId: string,
+    }): CancelablePromise<Array<WatchedState>> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/wsfs/workspaces/{workspace_id}/watched',
+            path: {
+                'workspace_id': workspaceId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * List Executions
      * What running this file has produced, newest first.
      * @returns Executions Successful Response
      * @throws ApiError
      */
-    public static executionsWsfsWorkspacesWorkspaceIdEntriesEntryIdExecutionsGet({
+    public static listExecutionsWsfsWorkspacesWorkspaceIdEntriesEntryIdExecutionsGet({
         workspaceId,
         entryId,
         limit = 20,
@@ -1623,18 +2160,18 @@ export class DefaultService {
         });
     }
     /**
-     * Snapshot Taken
+     * Read Snapshot
      * Which entries a snapshot named, and at which versions.
-     * @returns SnapshotTaken Successful Response
+     * @returns SnapshotRecord Successful Response
      * @throws ApiError
      */
-    public static snapshotTakenWsfsWorkspacesWorkspaceIdSnapshotsSnapshotIdGet({
+    public static readSnapshotWsfsWorkspacesWorkspaceIdSnapshotsSnapshotIdGet({
         workspaceId,
         snapshotId,
     }: {
         workspaceId: string,
         snapshotId: string,
-    }): CancelablePromise<SnapshotTaken> {
+    }): CancelablePromise<SnapshotRecord> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/wsfs/workspaces/{workspace_id}/snapshots/{snapshot_id}',
@@ -1648,7 +2185,7 @@ export class DefaultService {
         });
     }
     /**
-     * Stranded Drafts
+     * List Stranded Drafts
      * Work that is still only where it was typed.
      *
      * Uncleared drafts, which is the one question a client cannot answer for
@@ -1657,7 +2194,7 @@ export class DefaultService {
      * @returns StrandedDrafts Successful Response
      * @throws ApiError
      */
-    public static strandedDraftsWsfsWorkspacesWorkspaceIdDraftsGet({
+    public static listStrandedDraftsWsfsWorkspacesWorkspaceIdDraftsGet({
         workspaceId,
     }: {
         workspaceId: string,
@@ -1687,7 +2224,7 @@ export class DefaultService {
         requestBody,
     }: {
         workspaceId: string,
-        requestBody: Clearing,
+        requestBody: ClearedDrafts,
     }): CancelablePromise<void> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -1703,20 +2240,20 @@ export class DefaultService {
         });
     }
     /**
-     * Reconstruction
+     * Reconstruct Entries
      * What a client was looking at, from the transactions it wrote down.
      *
      * A POST because the question is a list, and a long one -- a snapshot of
      * a whole workspace names four tokens per entry. Nothing is mutated.
      *
-     * The work is `reconstruct.reconstructed`, which anything inside this
+     * The work is `reconstruct.reconstruct_filesystem`, which anything inside this
      * process can call directly. An assistant assembling the files a user
      * could see when they asked a question wants the same answer this
      * returns, and should not have to make an HTTP request to itself for it.
      * @returns ReconstructionResponse Successful Response
      * @throws ApiError
      */
-    public static reconstructionWsfsWorkspacesWorkspaceIdReconstructionPost({
+    public static reconstructEntriesWsfsWorkspacesWorkspaceIdReconstructionPost({
         workspaceId,
         requestBody,
     }: {
@@ -1737,13 +2274,13 @@ export class DefaultService {
         });
     }
     /**
-     * Events
+     * Stream Events
      * The token is the credential here -- EventSource cannot carry a
      * header, which is why it is single-use and position-bound.
-     * @returns StreamEvent One `data:` line per event, in position order, and a `: hb` comment every heartbeat. Declared here because this payload is what a client's confirmed map is mutated by -- an undeclared one could not be generated.
+     * @returns StreamEvent One `data:` line per event, in position order, and a `: hb` comment every heartbeat. Declared here because this payload is what a client's confirmed map is mutated by -- an undeclared one could not be generated. Beside them, `event: watched` events, each a `WatchedState` without its schema: where a watched file stands, once for each as the stream opens and again whenever a check changes it.
      * @throws ApiError
      */
-    public static eventsWsfsWorkspacesWorkspaceIdStreamGet({
+    public static streamEventsWsfsWorkspacesWorkspaceIdStreamGet({
         workspaceId,
         token,
     }: {
@@ -1834,7 +2371,7 @@ export class DefaultService {
         });
     }
     /**
-     * Room Stored
+     * Record Stored Version
      * A member of this room wrote the file.
      *
      * The cheap half of the whole design: this host is told where the file
@@ -1844,14 +2381,14 @@ export class DefaultService {
      * @returns void
      * @throws ApiError
      */
-    public static roomStoredWsfsWorkspacesWorkspaceIdRoomsEntryIdStoredPost({
+    public static recordStoredVersionWsfsWorkspacesWorkspaceIdRoomsEntryIdStoredPost({
         workspaceId,
         entryId,
         requestBody,
     }: {
         workspaceId: string,
         entryId: string,
-        requestBody: RoomStored,
+        requestBody: StoredVersion,
     }): CancelablePromise<void> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -1935,7 +2472,7 @@ export class DefaultService {
      * the nearest one there BEFORE it is sent. What reaches here is
      * therefore always somebody's actual choice, and a wrong one is worth
      * saying out loud rather than quietly answering differently.
-     * @returns Asked Successful Response
+     * @returns QueryReceipt Successful Response
      * @throws ApiError
      */
     public static askWsfsWorkspacesWorkspaceIdChatPost({
@@ -1943,8 +2480,8 @@ export class DefaultService {
         requestBody,
     }: {
         workspaceId: string,
-        requestBody: Asking,
-    }): CancelablePromise<Asked> {
+        requestBody: UserQuery,
+    }): CancelablePromise<QueryReceipt> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/wsfs/workspaces/{workspace_id}/chat',
@@ -1959,7 +2496,7 @@ export class DefaultService {
         });
     }
     /**
-     * Conversation
+     * Read Conversation
      * This person's conversation here, newest first.
      *
      * Scoped to the caller as well as the workspace: a workspace can have
@@ -1967,7 +2504,7 @@ export class DefaultService {
      * @returns Transcript Successful Response
      * @throws ApiError
      */
-    public static conversationWsfsWorkspacesWorkspaceIdChatGet({
+    public static readConversationWsfsWorkspacesWorkspaceIdChatGet({
         workspaceId,
         before,
         limit = 10,
@@ -1992,12 +2529,12 @@ export class DefaultService {
         });
     }
     /**
-     * Tool Answered
+     * Post Tool Answer
      * The browser, reporting on a tool the tutor asked it to use.
      * @returns any Successful Response
      * @throws ApiError
      */
-    public static toolAnsweredWsfsWorkspacesWorkspaceIdChatToolsPost({
+    public static postToolAnswerWsfsWorkspacesWorkspaceIdChatToolsPost({
         workspaceId,
         token,
         call,
@@ -2026,6 +2563,37 @@ export class DefaultService {
         });
     }
     /**
+     * Record Choice
+     * The person applied, or dismissed, a change the tutor offered them.
+     *
+     * Kept so the card reads back as it was left (`Turn.choices`). 404 for a
+     * question that is not theirs in this workspace: a transcript is its
+     * asker's own. Saying it again is answered the same way, so a client may
+     * resend it.
+     * @returns void
+     * @throws ApiError
+     */
+    public static recordChoiceWsfsWorkspacesWorkspaceIdChatChoicesPost({
+        workspaceId,
+        requestBody,
+    }: {
+        workspaceId: string,
+        requestBody: CardChoice,
+    }): CancelablePromise<void> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/wsfs/workspaces/{workspace_id}/chat/choices',
+            path: {
+                'workspace_id': workspaceId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Hear
      * The answer, as it is written.
      *
@@ -2033,7 +2601,7 @@ export class DefaultService {
      * durable fact, so it is not spent by being read: a page that reloaded
      * mid-answer picks the same one up again. What retires it is the answer
      * being old, not somebody having heard it.
-     * @returns Answering One `data:` line per delta, then one saying it ended. Declared so a client can be generated against it.
+     * @returns AnswerEvent One `data:` line per delta, then one saying it ended. Declared so a client can be generated against it.
      * @throws ApiError
      */
     public static hearWsfsWorkspacesWorkspaceIdChatStreamGet({
@@ -2042,7 +2610,7 @@ export class DefaultService {
     }: {
         workspaceId: string,
         token: string,
-    }): CancelablePromise<Answering> {
+    }): CancelablePromise<AnswerEvent> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/wsfs/workspaces/{workspace_id}/chat/stream',
@@ -2058,7 +2626,10 @@ export class DefaultService {
         });
     }
     /**
-     * Development Login
+     * Log In For Development
+     * A refresh token for `email`, made a user if new, in the body. For
+     * scripts; a browser wants `/dev/session`. The email is lowercased, as every
+     * sign-in does.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -2082,7 +2653,7 @@ export class DefaultService {
         });
     }
     /**
-     * Development Session
+     * Start Development Session
      * Become `email` and land on `route`, creating the user if it is new.
      *
      * `dev.auth` above hands back a refresh token in the body, which leaves the
@@ -2097,6 +2668,9 @@ export class DefaultService {
      * `route` carries its own query string, so it has to arrive encoded. Note also
      * that the cookie is `Secure`: browsers accept it over `http://localhost` but
      * drop it silently over a LAN address, which looks like a redirect loop.
+     *
+     * The login page's development form is a plain GET form to this route. The
+     * email is lowercased, as every sign-in does.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -2123,7 +2697,9 @@ export class DefaultService {
         });
     }
     /**
-     * Code
+     * Respond With Status
+     * Answer with `status_code`: a message for 2xx and 3xx, an error for
+     * anything else. For trying how the client handles each.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -2144,9 +2720,11 @@ export class DefaultService {
         });
     }
     /**
-     * Db
-     * Returns HTML displaying the table name of the model and all its entries.
-     * Optionally filters by a specific column value.
+     * Show Rows
+     * An HTML table of every row of `model` (a class name in
+     * `database.models.all`), optionally only those whose `column` contains
+     * `value`, case-insensitively. Cells are cut at 100 characters unless
+     * `full`. Values are not escaped.
      * @returns string Successful Response
      * @throws ApiError
      */

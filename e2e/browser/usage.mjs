@@ -5,12 +5,14 @@
  * reached the server, or was replayed out of the outbox that survived it.
  */
 import { launch, signIn, openWorkspace, treeShown } from "./lib.mjs";
-import { enroll, openFile } from "./agent.mjs";
+import { enroll, openFile, recording } from "./agent.mjs";
 
 const PEOPLE = Number(process.env.PEOPLE ?? 3);
 const ACTIVITY = process.env.ACTIVITY ?? "week-1-python";
 const FILE = process.env.FILE ?? "main.py";
 const SHARED = process.env.SHARED === "1";
+/** This run, in the people's emails. */
+const RUN = Date.now().toString(36);
 /**
  * Everybody in their own workspace for the activity -- or, with SHARED=1, the
  * first person in theirs and everybody else following the link they share.
@@ -57,7 +59,7 @@ const shown = async (page, waitFor, within = 12_000) => {
     /**
      * Monaco renders a space as a NON-BREAKING space, so text that is plainly
      * there on screen fails `includes` against the string that was typed.
-     * Normalising is the difference between this reporting a save and
+     * Normalizing is the difference between this reporting a save and
      * reporting it lost -- which it did, three runs in a row.
      */
     const text = all.join("\n").replace(/\u00a0/g, " ");
@@ -84,10 +86,12 @@ const main = async () => {
   for (let n = 0; n < PEOPLE; n += 1) {
     // Not `loadtest-browsers-*`: setup.py gives those a second, named
     // workspace in the same activity, and a link to somebody's workspace for
-    // an activity has to mean exactly one.
-    const email = `loadtest-usage-${n}@example.edu`;
+    // an activity has to mean exactly one. New people every run: the same
+    // ones would append to one file run after run until the marks were past
+    // the lines Monaco draws, and read as lost.
+    const email = `loadtest-usage-${RUN}-${n}@example.edu`;
     enroll(email);
-    const context = await browser.newContext({ viewport: { width: 1400, height: 950 } });
+    const context = await browser.newContext({ viewport: { width: 1400, height: 950 }, ...recording({ width: 1400, height: 950 }) });
     const page = await signIn(context, email);
     page.on("pageerror", (e) => problems.push(`${email}: ${String(e).slice(0, 110)}`));
     page.on("response", (r) => {

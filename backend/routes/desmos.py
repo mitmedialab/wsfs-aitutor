@@ -1,3 +1,6 @@
+"""Desmos for the whiteboard: whether it is configured, and its script,
+which this server fetches with the deployment's API key."""
+
 import asyncio
 import os
 
@@ -9,7 +12,7 @@ router = APIRouter(prefix="")
 desmos_api_key = os.environ.get("DESMOS_API_KEY") or None
 """OPTIONAL. Desmos graphs on the whiteboard need an API key from desmos.com;
 without one, `/desmos.js` answers 404 and the whiteboard hides its Desmos tool
-(it asks `/desmos/available` first -- see `frontend/src/lib/whiteboard/desmos.ts`)."""
+(it asks `/desmos/available` first -- see `frontend/src/lib/editors/whiteboard/desmos.ts`)."""
 
 _script: str | None = None
 """The Desmos API script, once fetched.
@@ -21,6 +24,7 @@ appeared. The version is pinned in the URL, so what is kept cannot go stale.
 """
 
 TRIES = 3
+"""Attempts at fetching the script before answering 502."""
 
 
 class DesmosAvailable(BaseModel):
@@ -28,13 +32,18 @@ class DesmosAvailable(BaseModel):
 
 
 @router.get("/desmos/available", operation_id="desmos.available")
-async def available() -> DesmosAvailable:
+async def check_desmos_availability() -> DesmosAvailable:
     """Whether Desmos is configured, so the whiteboard can show its tool or not."""
     return DesmosAvailable(available=desmos_api_key is not None)
 
 
 @router.get("/desmos.js")
 async def get_():
+    """The Desmos API script, with the deployment's key.
+
+    404 when `DESMOS_API_KEY` is unset; 502 when desmos.com could not be
+    reached in `TRIES` attempts. Fetched once per process and kept.
+    """
     global _script
     if desmos_api_key is None:
         raise HTTPException(404, "Desmos is not configured: set DESMOS_API_KEY")

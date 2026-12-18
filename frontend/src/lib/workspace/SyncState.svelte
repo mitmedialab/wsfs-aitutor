@@ -1,3 +1,9 @@
+<!--
+  @component
+  A word or two in the editor's toolbar for whether the text on screen is
+  the file yet -- Syncing, Catching up, Synced, Offline or Not syncing -- with
+  the reason in its title. Always there, so it never moves the code.
+-->
 <script lang="ts">
   /**
    * Whether what is on screen is the file yet.
@@ -48,19 +54,19 @@
 
   /**
    * ONE STATE, IN THE ROOM'S OWN ORDER OF SEVERITY. The room exposes four
-   * facts -- `replaced`, `ready`, `attached`, `speaks` -- and they are not
+   * facts -- `replacement`, `ready`, `attached`, `speaks` -- and they are not
    * independent: a detached room is also not ready, and a replaced one is
    * neither. Showing them as four chips would put three of them on screen at
    * once and leave the reader to work out which one to believe, so they are
    * resolved here, worst first.
    */
-  const state = $derived.by((): { look: Look; says: string; why: string } => {
+  const state = $derived.by((): { look: Look; label: string; why: string } => {
     /**
      * NO ROOM YET AND A ROOM NOT READY ARE THE SAME ANSWER, and saying them
      * as two states would be a distinction drawn for the code's benefit.
      *
-     * `SharedTextFile.shared` is only assigned once `rooms.open` resolves --
-     * synced AND reconciled -- and `SharedTextFile.opening` is read out of the
+     * `SharedTextFile.room` is only assigned once `rooms.open` resolves --
+     * synced AND reconciled -- and `SharedTextFile.openingRoom` is read out of the
      * pool BEFORE `open` puts the room in it, so on a file's first open it is
      * undefined too. So for the entire window this indicator exists to
      * describe, there is no room object to ask. What matters to the person
@@ -70,15 +76,15 @@
     if (room === undefined || !room.ready)
       return {
         look: "working",
-        says: "Syncing",
+        label: "Syncing",
         why: "Still catching up with the server. What is on screen is the last copy this browser had, so it may change in a moment when the newer one arrives — that is this file's own history catching up, not somebody else's edit.",
       };
 
-    if (room.replaced !== undefined)
+    if (room.replacement !== undefined)
       return {
         look: "stuck",
-        says: "Not syncing",
-        why: `Somebody wrote ${room.replaced.mime} over this file. What is on screen is a picture of a file that is no longer there, and it is no longer being synced.`,
+        label: "Not syncing",
+        why: `Somebody wrote ${room.replacement.mime} over this file. What is on screen is a picture of a file that is no longer there, and it is no longer being synced.`,
       };
 
     /**
@@ -87,34 +93,34 @@
      *
      * `Room.attached` is set true when the provider first syncs and set false
      * only by `detach()`, which nothing calls except `dispose()`. The
-     * `Provider` contract in `room.svelte.ts` has no connection-status signal
-     * at all -- `synced`, `ahead`, `handedOver`, `destroy` -- so a room CANNOT
+     * `Provider` contract in `room-types.ts` has no connection-status signal
+     * at all -- `synced`, `ahead`, `waitForHandOver`, `destroy` -- so a room CANNOT
      * be told the socket died. Pull the network and this stays "Synced", which
      * is a lie the old `trouble` banner tells too.
      *
      * Left in place because it is the correct rendering of the correct fact,
      * and because the fix is upstream of here: give `Provider` a status
      * subscription (Liveblocks has one -- `getStatus()` and
-     * `events.syncStatus`, both already used in `collaborator.ts`) and clear
+     * `events.syncStatus`, both already used in `collaboration/liveblocks.ts`) and clear
      * `attached` from it. This branch then starts working on its own.
      */
     if (!room.attached)
       return {
         look: "stuck",
-        says: "Offline",
+        label: "Offline",
         why: "Not reaching the server. Keep typing — your work is kept here and goes out when the connection comes back.",
       };
 
     if (!room.speaks)
       return {
         look: "working",
-        says: "Catching up",
+        label: "Catching up",
         why: "Sending your recent typing. It is kept until it lands.",
       };
 
     return {
       look: "settled",
-      says: "Synced",
+      label: "Synced",
       why: "What is on screen is what the server has.",
     };
   });
@@ -135,14 +141,14 @@
       ? 'text-amber-700 dark:text-amber-400'
       : 'text-destructive'}"
   data-region="sync-state"
-  data-sync={state.says.toLowerCase().replace(/ /g, "-")}
-  title="{state.says} — {state.why}"
+  data-sync={state.label.toLowerCase().replace(/ /g, "-")}
+  title="{state.label} — {state.why}"
   aria-live="polite"
 >
   {#if state.look === "settled"}
     <CheckIcon class="size-3.5 shrink-0" />
   {:else if state.look === "stuck"}
-    {#if state.says === "Offline"}
+    {#if state.label === "Offline"}
       <OfflineIcon class="size-3.5 shrink-0" />
     {:else}
       <ReplacedIcon class="size-3.5 shrink-0" />
@@ -153,5 +159,5 @@
          thing a person who turned animation off turned it off for. -->
     <SyncingIcon class="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
   {/if}
-  <span>{state.says}</span>
+  <span>{state.label}</span>
 </span>

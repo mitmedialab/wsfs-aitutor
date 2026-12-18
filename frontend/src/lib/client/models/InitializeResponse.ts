@@ -3,15 +3,15 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { Metadata } from './Metadata';
-import type { Rejection } from './Rejection';
+import type { RejectedTransaction } from './RejectedTransaction';
 /**
- * DEPARTURE: `applied` is transaction ids. The contract echoes back the
+ * DEPARTURE: `applied_transactions` is transaction ids. The contract echoes back the
  * full requests, which the client already holds and evicts by id.
  */
 export type InitializeResponse = {
     token: string;
     entries: Array<Metadata>;
-    applied: Array<string>;
-    rejected: Array<Rejection>;
+    applied_transactions: Array<string>;
+    rejected_transactions: Array<RejectedTransaction>;
 };
 

@@ -18,10 +18,12 @@ import type FileView from "./FileView.svelte";
  * because its own page was drawn with dockview.
  */
 import "../dockview/styles/dockview.css";
-import { Editor } from "../editor";
-import { Maximized } from "./maximized.svelte";
+import { Editor } from "../editors/code";
+import { Maximization } from "./maximized.svelte";
 import { RunHistory } from "./runs.svelte";
 import { TextSize } from "./textsize.svelte";
+import type { WatchedState } from "../client";
+import { stateOf, textOf, createWatchedFiles } from "../editors/settings/SettingsView.harness";
 
 export { frames, needsRealLayout, sleep } from "$lib/harness";
 
@@ -56,62 +58,83 @@ const SOURCE = [
 /**
  * What `FileView` reads out of an open file. Shaped rather than constructed,
  * because the real `SharedTextFile` opens a Liveblocks room in its constructor
- * and there is no room here to open -- `shared` staying undefined is exactly
+ * and there is no room here to open -- `room` staying undefined is exactly
  * the state of a file whose room has not answered, and everything this tests
  * is drawn in it.
  */
-class Shared {
+class StandInSharedText {
   readonly props = {};
   readonly file: Editor.Model;
-  readonly source = SOURCE;
+  readonly source: string;
   readonly id = "entry-1";
   /** `$state` because the terminal reads it to draw. */
   executions = $state<unknown[]>([]);
-  constructor(name: string) {
+  /**
+   * The file's room, when the test gives the file one: ready, and holding
+   * `source` as its text. A structured editor draws only from a room.
+   */
+  readonly room:
+    | { ready: true; attached: true; speaks: true; text: ReturnType<typeof textOf> }
+    | undefined;
+  constructor(name: string, source = SOURCE, room = false) {
+    this.source = source;
     this.file = new Editor.Model({
       name,
       parent: { path: "/home/pyodide" },
-      source: SOURCE,
+      source,
     });
+    this.room = room ? { ready: true, attached: true, speaks: true, text: textOf(source) } : undefined;
   }
+  reportWrite() {}
 }
 
-class Opened {
+class StandInOpenFile {
   id = "entry-1";
   path = $state("/home/pyodide/exercise.py");
-  sharedText: Shared;
+  sharedText: StandInSharedText;
 
-  constructor(name: string) {
-    this.path = `/home/pyodide/${name}`;
-    this.sharedText = new Shared(name);
+  constructor(name: string, { path, source, room }: FileSetup = {}) {
+    this.path = path ?? `/home/pyodide/${name}`;
+    this.sharedText = new StandInSharedText(name, source, room);
   }
 
   share() {}
 }
 
+/** Where the file is and what it holds, when not a `.py` under `/home/pyodide`. */
+type FileSetup = {
+  /** Its path in the workspace: `settings.json` is at its root. */
+  path?: string;
+  source?: string;
+  /** Give it a ready room holding `source`. */
+  room?: boolean;
+};
+
 /**
  * The panel's props, for a file called `name` (a `.txt` has nothing to run,
- * and gets no terminal). `hidden` is told what `maximized.apply` was last
+ * and gets no terminal). `hide` is told what `maximization.apply` was last
  * asked for -- the grid it would act on is a whole workspace away, so this
  * stands in for it.
  */
 export const panel = (
   name: string,
-  hidden: (to: boolean) => void = () => {},
+  hide: (to: boolean) => void = () => {},
+  { watchedStates, ...setup }: FileSetup & { watchedStates?: WatchedState[] } = {},
 ) => {
-  const maximized = new Maximized();
-  maximized.apply = hidden;
+  const maximization = new Maximization();
+  maximization.apply = hide;
   return {
-    maximized,
+    maximization,
     props: {
       params: {
-        opened: new Opened(name) as never,
+        openFile: new StandInOpenFile(name, setup) as never,
+        ...(watchedStates && { watchedFiles: createWatchedFiles(watchedStates).watchedFiles }),
         workspace,
         kernelPool,
         textSize: new TextSize("documents", { remember: false }),
         runs: new RunHistory({ remember: false }),
-        maximized,
-        onFinished: () => {},
+        maximization,
+        onRunEnd: () => {},
       },
       // Not read by the panel; a dock hands them in, and nothing here is one.
       api: undefined as never,
@@ -124,9 +147,9 @@ export const regionIn = (panel: HTMLElement, region: string) =>
   panel.querySelector<HTMLElement>(`[data-region="${region}"]`);
 
 export const mustFind = (panel: HTMLElement, region: string): HTMLElement => {
-  const found = regionIn(panel, region);
-  if (!found) throw new Error(`no ${region} in the panel`);
-  return found;
+  const element = regionIn(panel, region);
+  if (!element) throw new Error(`no ${region} in the panel`);
+  return element;
 };
 
 export const heightOf = (panel: HTMLElement, region: string) =>
@@ -142,4 +165,8 @@ export const sashesIn = (panel: HTMLElement) => [
  * awaited calls rather than a render -- and for monaco, which is slower than
  * anything else on this page and is what the editor half is made of.
  */
-export const settled = () => new Promise<void>((done) => setTimeout(done, 1500));
+export const waitForLayout = () => new Promise<void>((resolve) => setTimeout(resolve, 1500));
+
+/** A made-up activity's `settings.json`, and the watched list that names it with its schema. */
+export const SETTINGS_TEXT = textOf().toString();
+export const WATCHED_STATES = [stateOf()];

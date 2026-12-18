@@ -4,7 +4,7 @@ A CLONE IS A COPY, not a share. The target gets its own entries, its own logs
 and its own positions, because two workspaces sharing a log would be one
 workspace under two names: a write in either would surface in both, which is
 the opposite of what somebody cloning a workspace wants. What copying loses is
-where each file came from, and that is exactly what `models.ClonedFrom` keeps.
+where each file came from, and that is exactly what `models.EntryClone` keeps.
 
 IT GOES THROUGH THE ORDINARY DOOR. Every file is created by an ordinary
 `Create`, adjudicated by `service.adjudicate` and stamped by the same choke
@@ -36,11 +36,11 @@ from uuid import UUID
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from . import service
-from .contract import BinaryBody, Body, Create, Kind, Refusal, Rejected, TextBody
+from .contract import BinaryBody, Body, Create, Kind, Refusal, Rejection, TextBody
 from .minted import mint
-from .models import BlobContent, ClonedFrom, Type
+from .models import BlobContent, EntryClone, Type
 from .service import Submission, Workspaces
-from .stream import Emitted
+from .stream import CommittedEvent
 from .tree import Node
 
 
@@ -72,7 +72,7 @@ class ClonedEntry:
 
 @final
 @dataclass(frozen=True)
-class NotCopied:
+class MissingEntry:
     """One entry of the source that the target does not now hold.
 
     NAMED BY ITS SOURCE ENTRY, not by the transaction that failed. A caller
@@ -89,14 +89,14 @@ class NotCopied:
 
 @final
 @dataclass
-class Cloned:
+class CloneResult:
     """What one clone did, in the order it did it."""
 
     source: UUID
     target: UUID
     entries: list[ClonedEntry] = field(default_factory=list)
 
-    refused: list[NotCopied] = field(default_factory=list)
+    missing_entries: list[MissingEntry] = field(default_factory=list)
     """Everything the source has that the target did not get, and why.
 
     REPORTED RATHER THAN RAISED, and the whole clone stands either way. A
@@ -109,7 +109,7 @@ class Cloned:
     IT ACCOUNTS FOR EVERYTHING, including the entries never attempted because
     a folder above them was refused. A file that is silently in neither list
     is a file whose absence the caller cannot even discover, which is the one
-    outcome a partial copy must not have: `entries` and `refused` together are
+    outcome a partial copy must not have: `entries` and `missing_entries` together are
     every live entry the source had.
 
     Empty is the ordinary outcome.
@@ -117,12 +117,12 @@ class Cloned:
 
     @property
     def complete(self) -> bool:
-        return not self.refused
+        return not self.missing_entries
 
     @property
     def files(self) -> list[UUID]:
         """The target entries that hold content -- what there is to warm."""
-        return [made.entry for made in self.entries if made.type is Type.FILE]
+        return [entry.entry for entry in self.entries if entry.type is Type.FILE]
 
 
 # -- what there is to copy -----------------------------------------------------------
@@ -143,36 +143,36 @@ def reachable(nodes: list[Node]) -> list[Node]:
     client-minted and a walk that trusts that is a walk that can hang.
     """
     live = {node.id: node for node in nodes if not node.deleted}
-    ordered: list[Node] = []
-    settled: dict[UUID, bool] = {}
+    parents_first: list[Node] = []
+    verdicts: dict[UUID, bool] = {}
 
     for node in live.values():
-        if node.id in settled:
+        if node.id in verdicts:
             continue
         # Climb to the first rung with a known answer, remembering the way up.
-        climbed: list[Node] = []
-        walking: set[UUID] = set()
+        path_up: list[Node] = []
+        climbed_ids: set[UUID] = set()
         at, keep = node, False
         while True:
-            if at.id in walking:  # a cycle reaches no root
+            if at.id in climbed_ids:  # a cycle reaches no root
                 break
-            climbed.append(at)
-            walking.add(at.id)
+            path_up.append(at)
+            climbed_ids.add(at.id)
             if at.parent is None:
                 keep = True
                 break
-            if at.parent in settled:
-                keep = settled[at.parent]
+            if at.parent in verdicts:
+                keep = verdicts[at.parent]
                 break
             above = live.get(at.parent)
             if above is None:  # deleted, or never there at all
                 break
             at = above
-        for each in reversed(climbed):  # the root end first
-            settled[each.id] = keep
+        for each in reversed(path_up):  # the root end first
+            verdicts[each.id] = keep
             if keep:
-                ordered.append(each)
-    return ordered
+                parents_first.append(each)
+    return parents_first
 
 
 async def content_of(
@@ -191,23 +191,23 @@ async def content_of(
     """
     if node.is_folder:
         return None
-    held = node.content
-    if held is None:
+    content = node.content
+    if content is None:
         return TextBody(content="")
-    if held.kind is Kind.TEXT:
-        return TextBody(content=await schema.text.at(session, node.id, held.position))
-    written = await session.get(BlobContent, held.version)
-    if written is None:
-        raise LookupError(f"blob write {held.version} named by an entry is not there")
-    return BinaryBody(hash=written.hash, size=written.size, mime=written.mime)
+    if content.kind is Kind.TEXT:
+        return TextBody(content=await schema.text.at(session, node.id, content.position))
+    blob_row = await session.get(BlobContent, content.version)
+    if blob_row is None:
+        raise LookupError(f"blob write {content.version} named by an entry is not there")
+    return BinaryBody(hash=blob_row.hash, size=blob_row.size, mime=blob_row.mime)
 
 
 # -- the unit of work ------------------------------------------------------------------
 
 
-async def copied_into(
+async def copy_into(
     submission: Submission, source: UUID
-) -> tuple[Cloned, list[Emitted]]:
+) -> tuple[CloneResult, list[CommittedEvent]]:
     """Copy `source`'s live tree into the workspace this submission is for.
 
     ONE UNIT OF WORK, in the target's controller, for the same reason
@@ -223,8 +223,8 @@ async def copied_into(
     tree named; the boundary is simply where the read happened.
     """
     schema, session = submission.schema, submission.session
-    cloned = Cloned(source=source, target=submission.workspace)
-    events: list[Emitted] = []
+    clone_result = CloneResult(source=source, target=submission.workspace)
+    events: list[CommittedEvent] = []
     copies: dict[UUID, UUID] = {}
     stillborn: set[UUID] = set()
     """Source entries the target did not take. Their descendants are reported
@@ -235,8 +235,8 @@ async def copied_into(
     for node in reachable(await schema.tree.nodes(session, source)):
         if node.parent is not None and node.parent in stillborn:
             stillborn.add(node.id)
-            cloned.refused.append(
-                NotCopied(
+            clone_result.missing_entries.append(
+                MissingEntry(
                     source=node.id, name=node.name, reason=Refusal.CREATE_REFUSED
                 )
             )
@@ -252,16 +252,16 @@ async def copied_into(
         )
         outcome = await service.adjudicate(submission, request)
         events.extend(outcome.events)
-        if isinstance(outcome.response, Rejected):
+        if isinstance(outcome.response, Rejection):
             stillborn.add(node.id)
-            cloned.refused.append(
-                NotCopied(
+            clone_result.missing_entries.append(
+                MissingEntry(
                     source=node.id, name=node.name, reason=outcome.response.reason
                 )
             )
             continue
         copies[node.id] = copy
-        cloned.entries.append(
+        clone_result.entries.append(
             ClonedEntry(
                 source=node.id,
                 entry=copy,
@@ -271,7 +271,7 @@ async def copied_into(
             )
         )
         session.add(
-            ClonedFrom(
+            EntryClone(
                 source_workspace_id=source,
                 target_workspace_id=submission.workspace,
                 source_entry_id=node.id,
@@ -282,4 +282,4 @@ async def copied_into(
         )
 
     events.extend(await service.settle(submission))
-    return cloned, events
+    return clone_result, events

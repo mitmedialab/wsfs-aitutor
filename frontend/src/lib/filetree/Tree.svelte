@@ -1,3 +1,17 @@
+<!--
+  @component
+  Mounts a `Tree.Model` into a `<file-tree-container>`. `header` and
+  `contextMenu` fill the tree's slots; every `--trees-*` custom property is a
+  typed prop, and any other attribute lands on the container.
+
+  ```svelte
+  <Tree.Component {model} --trees-font-size-override="13px">
+    {#snippet contextMenu(item, context)}
+      <ContextMenu.Component {context} actions={ContextMenu.actions({ model, item, context })} />
+    {/snippet}
+  </Tree.Component>
+  ```
+-->
 <script lang="ts" module>
   import type { Snippet } from "svelte";
   import type { HTMLAttributes } from "svelte/elements";
@@ -7,8 +21,11 @@
 
   export type Props = Omit<HTMLAttributes<HTMLElement>, "children"> &
     Variables & {
+      /** The tree to show. */
       model: Model;
+      /** Drawn above the rows, in the tree's `header` slot. */
       header?: Snippet;
+      /** The menu for a row (or the root), drawn while the tree has one open. */
       contextMenu?: Snippet<
         [item: ContextMenuItem, context: ContextMenuOpenContext]
       >;
@@ -16,7 +33,7 @@
 </script>
 
 <script lang="ts">
-  import { composedWithSlots, type ContextMenuTrigger } from "./composition";
+  import { composeWithSlots, type ContextMenuTrigger } from "./composition";
   import { asStyle, partition } from "./variables";
 
   let { model, header, contextMenu, style, ...rest }: Props = $props();
@@ -31,11 +48,11 @@
   const baseline = $derived(model.tree.getComposition());
 
   const composition = $derived(
-    composedWithSlots(baseline, {
+    composeWithSlots(baseline, {
       header: header !== undefined,
       contextMenu: contextMenu && {
-        opened: (opened) => (trigger = opened),
-        closed: () => (trigger = undefined),
+        onOpen: (openTrigger) => (trigger = openTrigger),
+        onClose: () => (trigger = undefined),
       },
     }),
   );
@@ -75,10 +92,10 @@
   /*
    * The model marks the host while a drop on it would land at the root -- the
    * empty space below the last row, and the header. The tree declares its
-   * palette on `:host`, which IS this element, so the ring can be the colour
+   * palette on `:host`, which IS this element, so the ring can be the color
    * the focus ring already is without anyone wiring a theme through.
    *
-   * The tint is an image rather than a background colour because the tree
+   * The tint is an image rather than a background color because the tree
    * paints the host's background itself: this lies over that, instead of
    * taking it away for as long as the drag lasts.
    */

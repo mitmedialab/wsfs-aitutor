@@ -1,3 +1,8 @@
+<!--
+  @component
+  What every page under `/app` sits inside: the light/dark mode watcher, and
+  the toaster. Takes no props.
+-->
 <script lang="ts">
   import { ModeWatcher } from "mode-watcher";
   import { Toaster } from "../components/ui/sonner";

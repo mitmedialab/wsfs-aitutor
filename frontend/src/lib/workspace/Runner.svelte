@@ -1,3 +1,10 @@
+<!--
+  @component
+  The terminal under one file: Run and Stop, the file's runs and their
+  output, and a prompt for `input()`. A run executes what is on screen, read
+  through the workspace's filesystem, on a kernel leased from `kernelPool`
+  (or `cppRunner` for C and C++).
+-->
 <script lang="ts" module>
   import { Output } from "../kernels/python";
 
@@ -9,7 +16,7 @@
    */
   export type Outcome = { ok: true } | { ok: false; because: string };
 
-  const raised = (outputs: Output.Specific[]) =>
+  const findError = (outputs: Output.Specific[]) =>
     outputs.find((output) => output.output_type === "error") as
       | Output.Error
       | undefined;
@@ -19,7 +26,7 @@
     failure: string | undefined,
   ): Outcome => {
     if (failure !== undefined) return { ok: false, because: failure };
-    const error = raised(outputs);
+    const error = findError(outputs);
     if (error === undefined) return { ok: true };
     return { ok: false, because: `${error.ename}: ${error.evalue}` };
   };
@@ -49,7 +56,7 @@
   import { Separator } from "../components/ui/separator";
   import type { CppRunner, KernelPool, SharedTextFile } from "./Workspace.svelte";
   import { RunHistory } from "./runs.svelte";
-  import { asking } from "./asking";
+  import { questions } from "./asking";
   import type Self from "./Runner.svelte";
   import type {
     Test,
@@ -68,23 +75,25 @@
   let {
     kernelPool,
     cppRunner,
-    shared,
-    onFinished,
+    sharedText,
+    onRunEnd,
     onRun,
     runs,
     collapsed = false,
     onCollapse,
     gate,
   }: {
+    /** Where Python kernels come from: one is leased per run, and thrown away after. */
     kernelPool: KernelPool;
     /** What C and C++ files run on; without it they are run as Python. */
     cppRunner?: CppRunner;
-    shared: Pick<SharedTextFile, "source" | "executions"> & {
+    /** The file to run: its text as on screen, and where its runs are kept. */
+    sharedText: Pick<SharedTextFile, "source" | "executions"> & {
       file: { path: string };
       id?: string;
     };
     /** Every run, as it ends. A refused run is not a run and is not reported. */
-    onFinished?: (outcome: Outcome) => void;
+    onRunEnd?: (outcome: Outcome) => void;
     /**
      * Every run, as it STARTS, with the promise it will finish by.
      *
@@ -92,7 +101,7 @@
      * run without owning it -- recording it, say -- while the panel goes on
      * drawing output as it arrives.
      */
-    onRun?: (started: {
+    onRun?: (runStart: {
       entry: string | undefined;
       at: string;
       result: Promise<Outcome>;
@@ -123,7 +132,7 @@
     gate?: { locked: boolean };
   } = $props();
 
-  const cpp = $derived(cppRunner !== undefined && isCpp(shared.file.path));
+  const cpp = $derived(cppRunner !== undefined && isCpp(sharedText.file.path));
 
   /** The compiler is a large download; start it when somebody opens a C++ file, not at their first Run. */
   $effect(() => {
@@ -132,25 +141,25 @@
 
   const history = $derived(runs ?? alone);
 
-  let running = $state<{ interrupt: () => void } | undefined>(undefined);
+  let runningJob = $state<{ interrupt: () => void } | undefined>(undefined);
   /** Stop has been pressed and the run has not ended yet. */
-  let stopping = $state(false);
+  let isStopping = $state(false);
 
   /**
    * A run that has been asked for but has no kernel yet.
    *
-   * `running` is the JOB, and there is no job until the pool hands over a
+   * `runningJob` is the JOB, and there is no job until the pool hands over a
    * kernel -- which on a cold pool is seconds away, not microtasks. Without
    * this, pressing Run does nothing visible for that whole time, and with the
    * history hidden it leaves the PREVIOUS run's output on screen looking like
    * an answer to the button that was just pressed.
    */
-  let starting = $state(false);
+  let isStarting = $state(false);
 
   /**
    * The run in progress, appended to as output arrives.
    *
-   * Kept apart from `shared.executions` until it ends, so a run that is still
+   * Kept apart from `sharedText.executions` until it ends, so a run that is still
    * going does not look like a finished one to anything counting them.
    */
   let live = $state<Output.Specific[]>([]);
@@ -165,7 +174,7 @@
    * sits where the program printed it, the caret is on the same line, and the
    * answer stays in the transcript afterwards -- which is what a terminal is.
    */
-  let question = $state<{ prompt: string; typed: string } | undefined>(
+  let question = $state<{ prompt: string; typedText: string } | undefined>(
     undefined,
   );
 
@@ -173,7 +182,7 @@
    * How the kernel is told the answer. Held apart from `question` because it
    * must be callable when the run is torn down without one -- see `answer`.
    */
-  let awaiting: ((text: string) => void) | undefined;
+  let deliverAnswer: ((text: string) => void) | undefined;
 
   /** Where to put the caret when a question appears. */
   let field = $state<HTMLInputElement | undefined>(undefined);
@@ -193,14 +202,14 @@
    * leaves a kernel blocked on a question nobody will answer -- so the run's
    * teardown calls this too, and an empty line is what `input()` gets.
    */
-  const answer = (text: string, shown = text) => {
-    const held = awaiting;
-    if (held === undefined) return;
-    awaiting = undefined;
+  const answer = (text: string, echo = text) => {
+    const pending = deliverAnswer;
+    if (pending === undefined) return;
+    deliverAnswer = undefined;
     const prompt = question?.prompt ?? "";
     question = undefined;
-    live.push({ output_type: "stream", name: "stdout", text: prompt + shown });
-    held(text);
+    live.push({ output_type: "stream", name: "stdout", text: prompt + echo });
+    pending(text);
   };
 
   /**
@@ -213,15 +222,15 @@
    * pressing the key twice.
    */
   export const run = async () => {
-    if (running || starting || gate?.locked) return;
+    if (runningJob || isStarting || gate?.locked) return;
     failure = undefined;
     live = [];
-    starting = true;
+    isStarting = true;
     const at = new Date().toISOString();
 
-    let finished: (outcome: Outcome) => void = () => {};
-    const result = new Promise<Outcome>((done) => (finished = done));
-    onRun?.({ entry: shared.id, at, result });
+    let resolveResult: (outcome: Outcome) => void = () => {};
+    const result = new Promise<Outcome>((resolve) => (resolveResult = resolve));
+    onRun?.({ entry: sharedText.id, at, result });
 
     /**
      * `.finally` and not only the assignment below: a pool that cannot hand
@@ -242,12 +251,12 @@
          * it. The pool leases a kernel exclusively, so there is exactly one
          * terminal that could sensibly be asked -- see `asking.ts`.
          */
-        asking.by(
+        questions.by(
           kernel,
           (prompt) =>
             new Promise<string>((resolve) => {
-              question = { prompt, typed: "" };
-              awaiting = resolve;
+              question = { prompt, typedText: "" };
+              deliverAnswer = resolve;
             }),
         );
 
@@ -278,12 +287,12 @@
           },
         };
         const job = kernel.run({
-          code: shared.source,
-          path: shared.file.path,
+          code: sharedText.source,
+          path: sharedText.file.path,
           on,
         });
-        running = job;
-        starting = false;
+        runningJob = job;
+        isStarting = false;
         try {
           await job.result;
         } catch (reason) {
@@ -294,25 +303,25 @@
            * must not leave the field on screen or the kernel waiting.
            */
           answer("");
-          asking.by(kernel, undefined);
-          running = undefined;
-          stopping = false;
+          questions.by(kernel, undefined);
+          runningJob = undefined;
+          isStopping = false;
           const outcome = outcomeOf(live, failure);
           /**
            * Oldest first, which is the order a log is read in: the newest is
            * at the bottom, where the eye already is.
            */
-          shared.executions = [
-            ...shared.executions,
+          sharedText.executions = [
+            ...sharedText.executions,
             { at, outputs: live, ok: outcome.ok, failure },
           ];
           live = [];
           failure = undefined;
-          finished(outcome);
-          onFinished?.(outcome);
+          resolveResult(outcome);
+          onRunEnd?.(outcome);
         }
       })
-      .finally(() => (starting = false));
+      .finally(() => (isStarting = false));
   };
 
   /**
@@ -322,21 +331,21 @@
    * further up is worse than one that does not follow at all.
    */
   let view = $state<HTMLElement | undefined>(undefined);
-  let following = $state(true);
+  let isFollowing = $state(true);
 
-  const watching = () => {
-    const held = view;
-    if (held === undefined) return;
-    following = held.scrollHeight - held.clientHeight - held.scrollTop < 24;
+  const updateFollowing = () => {
+    const element = view;
+    if (element === undefined) return;
+    isFollowing = element.scrollHeight - element.clientHeight - element.scrollTop < 24;
   };
 
   $effect(() => {
     /** Read so this runs again as output arrives -- and when hiding the
      *  earlier runs changes what the bottom of the log is. */
-    void shared.executions.length;
+    void sharedText.executions.length;
     void live.length;
     void history.onlyLatest;
-    if (following && view !== undefined) view.scrollTop = view.scrollHeight;
+    if (isFollowing && view !== undefined) view.scrollTop = view.scrollHeight;
   });
 
   /**
@@ -346,14 +355,14 @@
    * whose saved output began at the second or third prompt). The button is
    * disabled then too; this guards the keyboard.
    */
-  const cleared = () => {
-    if (running !== undefined || starting) return;
-    shared.executions = [];
+  const clearRuns = () => {
+    if (runningJob !== undefined || isStarting) return;
+    sharedText.executions = [];
     live = [];
     failure = undefined;
   };
 
-  const anything = $derived(shared.executions.length > 0 || live.length > 0);
+  const anything = $derived(sharedText.executions.length > 0 || live.length > 0);
 
   /**
    * Every run with the number it is known by.
@@ -363,23 +372,23 @@
    * screen -- hiding the first nine and calling the tenth "Run 1" would say
    * the history had been thrown away, which is exactly what did not happen.
    */
-  const numbered = $derived(
-    shared.executions.map((execution, index) => ({
+  const numberedExecutions = $derived(
+    sharedText.executions.map((execution, index) => ({
       execution,
       run: index + 1,
     })),
   );
 
   /** Asked for, whether or not a kernel has answered yet. */
-  const going = $derived(starting || running !== undefined || live.length > 0);
+  const isActive = $derived(isStarting || runningJob !== undefined || live.length > 0);
 
   /**
    * With the history hidden, a run that has STARTED is the most recent one --
    * so the finished run above it goes as soon as the button is pressed rather
    * than sitting there beside the new output looking like part of it.
    */
-  const showing = $derived(
-    history.onlyLatest && going ? [] : history.shown(numbered),
+  const shownExecutions = $derived(
+    history.onlyLatest && isActive ? [] : history.selectShown(numberedExecutions),
   );
 </script>
 
@@ -400,7 +409,7 @@
   <!-- `min-h-9` rather than `h-9`: the labels on these grow with the
        panel's text size, and a row that cannot is a row that clips them. -->
   <header class="flex min-h-9 shrink-0 items-center gap-1 px-2">
-    {#if running}
+    {#if runningJob}
       <!--
         ANSWERED BEFORE IT IS INTERRUPTED, and the order is the point.
         A program sitting at `input()` has its worker parked in a blocking
@@ -416,21 +425,21 @@
       <Button
         size="xs"
         variant="destructive"
-        disabled={stopping}
+        disabled={isStopping}
         onclick={() => {
           answer("");
-          stopping = true;
-          running?.interrupt();
+          isStopping = true;
+          runningJob?.interrupt();
         }}
       >
         <Square />
-        {stopping ? "Stopping…" : "Stop"}
+        {isStopping ? "Stopping…" : "Stop"}
       </Button>
     {:else}
       <Button
         size="xs"
         onclick={run}
-        disabled={starting || gate?.locked}
+        disabled={isStarting || gate?.locked}
         data-region="run"
       >
         <Play />
@@ -440,8 +449,8 @@
     <Button
       size="xs"
       variant="ghost"
-      onclick={cleared}
-      disabled={!anything || running !== undefined || starting}
+      onclick={clearRuns}
+      disabled={!anything || runningJob !== undefined || isStarting}
       data-region="clear"
     >
       <Eraser />
@@ -451,12 +460,12 @@
     <span
       class="text-muted-foreground min-w-0 flex-1 truncate font-mono text-(length:--text-2xs-mono)"
     >
-      {shared.file.path}
+      {sharedText.file.path}
     </span>
     <!--
       SAYS WHAT IS ON SCREEN, not what pressing it does.
 
-      A control labelled "Latest only" that is showing every run is a control
+      A control labeled "Latest only" that is showing every run is a control
       nobody can read the state of without pressing it, and pressing it is the
       thing they were trying to decide about. `aria-pressed` carries the same
       fact to a reader who is not looking at the label.
@@ -510,12 +519,12 @@
   -->
   <output
     bind:this={view}
-    onscroll={watching}
+    onscroll={updateFollowing}
     hidden={collapsed}
     class="block overflow-auto px-3 pb-3 font-mono text-(length:--text-xs-mono) leading-relaxed"
     data-region="outputs"
   >
-    {#each showing as { execution, run } (execution.at + run)}
+    {#each shownExecutions as { execution, run } (execution.at + run)}
       <!-- Delineated, because three runs' output in a row reads as one
            confusing run. The header is what says where each one began. -->
       <div
@@ -530,29 +539,29 @@
           <span class="text-destructive">ended with an error</span>
         {/if}
       </div>
-      {#each execution.outputs as produced}
-        {@render snippets.output.any(produced)}
+      {#each execution.outputs as output}
+        {@render snippets.output.any(output)}
       {/each}
       <!-- Only when the outputs did not already say it: a kernel that raised
            reports it as an output AND rejects the job. -->
-      {#if execution.failure && raised(execution.outputs) === undefined}
+      {#if execution.failure && findError(execution.outputs) === undefined}
         <span class="text-destructive block whitespace-pre-wrap"
           >{execution.failure}</span
         >
       {/if}
     {/each}
 
-    {#if going}
+    {#if isActive}
       <div
         class="text-muted-foreground mt-3 flex items-center gap-2 border-t pt-1 text-(length:--text-2xs) first:mt-0 first:border-t-0"
         data-region="execution"
         data-ok="running"
       >
-        <span>Run {shared.executions.length + 1}</span>
+        <span>Run {sharedText.executions.length + 1}</span>
         <span>running…</span>
       </div>
-      {#each live as produced}
-        {@render snippets.output.any(produced)}
+      {#each live as output}
+        {@render snippets.output.any(output)}
       {/each}
 
       <!--
@@ -570,7 +579,7 @@
           data-region="stdin"
           onsubmit={(event) => {
             event.preventDefault();
-            answer(question?.typed ?? "");
+            answer(question?.typedText ?? "");
           }}
         >
           <label class="contents">
@@ -584,13 +593,13 @@
             -->
             <input
               bind:this={field}
-              bind:value={question.typed}
+              bind:value={question.typedText}
               onkeydown={(event) => {
                 // End of input, as at a terminal. Only a C++ program can
                 // read "until there is no more", so only it is offered this.
                 if (cpp && event.ctrlKey && event.key === "d") {
                   event.preventDefault();
-                  answer(END_OF_INPUT, question?.typed ?? "");
+                  answer(END_OF_INPUT, question?.typedText ?? "");
                 }
               }}
               class="min-w-0 flex-1 border-0 bg-transparent p-0 font-mono text-(length:--text-xs-mono) outline-none"
@@ -605,7 +614,7 @@
       {/if}
     {/if}
 
-    {#if !anything && !going}
+    {#if !anything && !isActive}
       <span class="text-muted-foreground italic">Run to see output.</span>
     {/if}
   </output>
@@ -623,18 +632,18 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const shared = h.threeRuns()}
-  {@const runs = h.unremembered()}
+  {@const sharedText = h.threeRuns()}
+  {@const runs = h.createForgetfulHistory()}
   <div bind:this={pocket.panel} style="height: 260px; width: 520px">
-    <Runner kernelPool={h.kernelPool} shared={shared as never} {runs} />
+    <Runner kernelPool={h.kernelPool} sharedText={sharedText as never} {runs} />
   </div>
   {test(async ({ expect, note, capture }) => {
     await h.frames(2);
-    const drawn = h.executionsIn(pocket.panel);
-    note(`drawn: ${drawn.map((one) => one.dataset.run).join(", ")}`);
+    const executions = h.executionsIn(pocket.panel);
+    note(`drawn: ${executions.map((one) => one.dataset.run).join(", ")}`);
     await capture(pocket.panel);
 
-    expect(drawn.length).toBe(3);
+    expect(executions.length).toBe(3);
     expect(h.outputText(pocket.panel)).toContain("first answer: 12");
     expect(h.outputText(pocket.panel)).toContain("third answer: 108");
     // The label says what is on screen, so it reads "All runs" here.
@@ -651,29 +660,29 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const shared = h.threeRuns()}
-  {@const runs = h.unremembered()}
+  {@const sharedText = h.threeRuns()}
+  {@const runs = h.createForgetfulHistory()}
   <div bind:this={pocket.panel} style="height: 260px; width: 520px">
-    <Runner kernelPool={h.kernelPool} shared={shared as never} {runs} />
+    <Runner kernelPool={h.kernelPool} sharedText={sharedText as never} {runs} />
   </div>
   {test(async ({ expect, note, capture, user }) => {
     await h.frames(2);
     await user.click(h.regionIn(pocket.panel, "run-history"));
     await h.frames(2);
 
-    const drawn = h.executionsIn(pocket.panel);
-    note(`drawn: ${drawn.map((one) => one.dataset.run).join(", ")}`);
+    const executions = h.executionsIn(pocket.panel);
+    note(`drawn: ${executions.map((one) => one.dataset.run).join(", ")}`);
     await capture(pocket.panel);
 
-    expect(drawn.length).toBe(1);
+    expect(executions.length).toBe(1);
     // STILL CALLED RUN 3. The number is a run's place in the file's history,
     // and renumbering the survivor "Run 1" would say the first two had been
     // thrown away -- which is the difference between hiding and clearing.
-    expect(drawn[0]?.dataset.run).toBe("3");
+    expect(executions[0]?.dataset.run).toBe("3");
     expect(h.outputText(pocket.panel)).toContain("third answer: 108");
     expect(h.outputText(pocket.panel)).not.toContain("first answer: 12");
     // Nothing was destroyed: the file still holds all three.
-    expect(shared.executions.length).toBe(3);
+    expect(sharedText.executions.length).toBe(3);
     expect(runs.onlyLatest).toBe(true);
   })}
 {/snippet}
@@ -685,10 +694,10 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const shared = h.threeRuns()}
-  {@const runs = h.unremembered()}
+  {@const sharedText = h.threeRuns()}
+  {@const runs = h.createForgetfulHistory()}
   <div bind:this={pocket.panel} style="height: 260px; width: 520px">
-    <Runner kernelPool={h.kernelPool} shared={shared as never} {runs} />
+    <Runner kernelPool={h.kernelPool} sharedText={sharedText as never} {runs} />
   </div>
   {test(async ({ expect, capture, user }) => {
     await h.frames(2);
@@ -712,12 +721,12 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const shared = h.threeRuns()}
-  {@const runs = h.unremembered()}
+  {@const sharedText = h.threeRuns()}
+  {@const runs = h.createForgetfulHistory()}
   <div bind:this={pocket.panel} style="height: 260px; width: 520px">
     <Runner
       kernelPool={h.kernelPool}
-      shared={shared as never}
+      sharedText={sharedText as never}
       {runs}
       collapsed={pocket.collapsed}
       onCollapse={(to) => (pocket.collapsed = to)}
@@ -754,10 +763,10 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const shared = h.threeRuns()}
-  {@const runs = h.unremembered()}
+  {@const sharedText = h.threeRuns()}
+  {@const runs = h.createForgetfulHistory()}
   <div bind:this={pocket.panel} style="height: 200px; width: 520px">
-    <Runner kernelPool={h.kernelPool} shared={shared as never} {runs} />
+    <Runner kernelPool={h.kernelPool} sharedText={sharedText as never} {runs} />
   </div>
   {test(async ({ expect, note, capture, user }) => {
     runs.onlyLatest = true;
@@ -767,12 +776,12 @@
     await user.click(h.regionIn(pocket.panel, "run"));
     await h.frames(2);
 
-    const drawn = h.executionsIn(pocket.panel);
+    const executions = h.executionsIn(pocket.panel);
     note(`while starting: ${h.outputText(pocket.panel)}`);
     await capture(pocket.panel);
 
-    expect(drawn.length).toBe(1);
-    expect(drawn[0]?.dataset.ok).toBe("running");
+    expect(executions.length).toBe(1);
+    expect(executions[0]?.dataset.ok).toBe("running");
     expect(h.outputText(pocket.panel)).not.toContain("third answer: 108");
     // And the button refuses a second press while it waits.
     expect(h.regionIn(pocket.panel, "run").hasAttribute("disabled")).toBe(true);
@@ -792,12 +801,12 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const shared = h.threeRuns()}
-  {@const runs = h.unremembered()}
+  {@const sharedText = h.threeRuns()}
+  {@const runs = h.createForgetfulHistory()}
   <div bind:this={pocket.panel} style="height: 200px; width: 300px">
     <Runner
       kernelPool={h.kernelPool}
-      shared={shared as never}
+      sharedText={sharedText as never}
       {runs}
       collapsed={pocket.collapsed}
       onCollapse={(to) => (pocket.collapsed = to)}
@@ -835,23 +844,23 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const shared = h.threeRuns()}
-  {@const runs = h.unremembered()}
+  {@const sharedText = h.threeRuns()}
+  {@const runs = h.createForgetfulHistory()}
   <div bind:this={pocket.panel} style="height: 120px; width: 420px">
-    <Runner kernelPool={h.kernelPool} shared={shared as never} {runs} />
+    <Runner kernelPool={h.kernelPool} sharedText={sharedText as never} {runs} />
   </div>
   {test(async ({ expect, note }) => {
-    const before = h.remembered();
+    const before = h.createRealHistory();
     const was = before.onlyLatest;
     try {
       before.onlyLatest = !was;
-      const after = h.remembered();
+      const after = h.createRealHistory();
       note(`kept ${before.onlyLatest} across a fresh read`);
       expect(after.onlyLatest).toBe(!was);
     } finally {
       before.onlyLatest = was;
     }
-    expect(h.remembered().onlyLatest).toBe(was);
+    expect(h.createRealHistory().onlyLatest).toBe(was);
   })}
 {/snippet}
 
@@ -869,17 +878,17 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const shared = h.spacedRun()}
-  {@const runs = h.unremembered()}
+  {@const sharedText = h.spacedRun()}
+  {@const runs = h.createForgetfulHistory()}
   <div bind:this={pocket.panel} style="height: 260px; width: 520px">
-    <Runner kernelPool={h.kernelPool} shared={shared as never} {runs} />
+    <Runner kernelPool={h.kernelPool} sharedText={sharedText as never} {runs} />
   </div>
   {test(async ({ expect, note, capture, context }) => {
     await h.frames(2);
     const rows = h.rowsOf(pocket.panel);
     const banner = rows[0]!;
     const blank = rows[2]!;
-    const indented = rows[3]!;
+    const indentedRow = rows[3]!;
     note(`rows: ${rows.map((r) => JSON.stringify(r.textContent)).join(" ")}`);
 
     // What the DOM holds, which jsdom can check as well as a browser.
@@ -888,20 +897,20 @@
     expect(blank.textContent).toBe("");
     // And the indent that starts a line survives too -- `pre-line` drops it
     // along with every other run of spaces.
-    expect(indented.textContent).toBe("    indented by four");
+    expect(indentedRow.textContent).toBe("    indented by four");
 
     h.needsRealLayout(context, "it measures the laid-out width of the lines");
     await capture(pocket.panel);
     expect(getComputedStyle(banner).whiteSpace).toBe("pre-wrap");
-    const measured = h.laidOut(banner).width;
+    const width = h.measureLayout(banner).width;
     const probe = banner.cloneNode(true) as HTMLElement;
     probe.style.whiteSpace = "pre-line";
     banner.parentElement!.append(probe);
-    const collapsed = h.laidOut(probe).width;
+    const collapsed = h.measureLayout(probe).width;
     probe.remove();
-    note(`banner: ${measured.toFixed(1)}px laid out, ${collapsed.toFixed(1)}px collapsed`);
-    expect(measured > collapsed).toBe(true);
+    note(`banner: ${width.toFixed(1)}px laid out, ${collapsed.toFixed(1)}px collapsed`);
+    expect(width > collapsed).toBe(true);
     expect(blank.getBoundingClientRect().height > 0).toBe(true);
-    expect(h.laidOut(indented).width > h.laidOut(blank).width).toBe(true);
+    expect(h.measureLayout(indentedRow).width > h.measureLayout(blank).width).toBe(true);
   })}
 {/snippet}

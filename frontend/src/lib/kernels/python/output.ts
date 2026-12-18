@@ -3,6 +3,7 @@ import type { MultilineString, IOutput } from "@jupyterlab/nbformat";
 import type { ImagePayload } from "./pyodide/modules";
 import { renderToString } from "katex";
 
+/** What a run prints and shows, as Jupyter outputs (nbformat). */
 export namespace Output {
   export type Any = IOutput;
   export type Type = "stream" | "display_data" | "execute_result" | "error";
@@ -13,6 +14,7 @@ export namespace Output {
       unrecognizable: Exclude<Any, { output_type: Type }>;
     }
   >;
+  /** An output of one of the four kinds a kernel makes, told apart by `output_type`. */
   export type Specific<T extends Type = Type> = Map[T];
   export type Stream = Specific<"stream">;
   export type DisplayData = Specific<"display_data">;
@@ -35,6 +37,7 @@ const keys = {
   },
 } as const;
 
+/** Whether `query` is an output of kind `target`. */
 export const is = <T extends Output.Type>(
   query: Output.Any,
   target: T,
@@ -45,6 +48,11 @@ type ErrorProperties = Pick<Output.Error, "ename" | "evalue" | "traceback">;
 const src = (type: string, base64: string) =>
   base64.startsWith("data:image/") ? base64 : `data:${type};base64,${base64}`;
 
+/**
+ * The parts of an output a renderer reads, by name: `out`/`err` for a stream,
+ * `html`/`plain` for a result, `image` (a `data:` URL) for a display, and
+ * `ename`/`evalue`/`traceback` for an error.
+ */
 export function accessor(output: Output.Error): ErrorProperties;
 export function accessor(
   output: Output.Stream,
@@ -100,6 +108,11 @@ export function accessor(
   throw new Error("Unreachable");
 }
 
+/**
+ * Build an output: `make("stream", "out", "hi\n")`, `make("execute_result",
+ * "latex", "x^2")` (rendered to HTML with KaTeX), `make("display_data",
+ * "image", payload)`, or `make("error", { ename, evalue, traceback })`.
+ */
 export function make(
   output: "stream",
   name: keyof typeof keys.stream,
@@ -190,6 +203,7 @@ export const displayId = (output: Output.Any): string | undefined => {
   return typeof id === "string" ? id : undefined;
 };
 
+/** {@link is}, {@link accessor}, {@link make} and {@link displayId}, together. */
 export const Output = {
   is,
   accessor,

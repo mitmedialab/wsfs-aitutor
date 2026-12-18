@@ -17,39 +17,43 @@ export type { Recovery } from "./workspace";
  */
 export { anythingUnsaved } from "./unsaved";
 export type {
-  Changed,
-  Creating,
+  ChangeListener,
+  Creation,
   Options,
-  Submitting,
+  Submission,
   Workspace,
 } from "./workspace";
 
 /** What a `watch` listener is handed: one entry, one thing about it, and who. */
-export type { Change, Watching } from "./changes";
+export type { Change, Watcher } from "./changes";
+
+/** What a `followWatchedFiles` listener is handed: where one of the files the app acts on stands. */
+export type { WatchedState } from "./contract";
 
 /** The tutor's half of the wire, for a panel that draws a conversation. */
 export type {
-  Answering,
-  Asked,
-  Asking,
-  Attached,
-  Attaching,
+  AnswerEvent,
+  EditorView,
   Id,
+  QueryReceipt,
+  ScreenFile,
+  ScreenFileRecord,
   Transcript,
   Turn,
+  UserQuery,
 } from "./contract";
 
 export { http } from "./transport";
-export type { Authorized, Transport } from "./transport";
+export type { Authorizer, Transport } from "./transport";
 
 export { mint, session } from "./identity";
 export {
-  mintedAt,
-  localised,
-  accepted,
+  readMintTime,
+  localize,
+  readAcceptTime,
   offset,
-  reading,
-  written,
+  readWallClock,
+  formatOffset,
 } from "./minted";
 export type { Reading } from "./minted";
 export { inMemory } from "./bytes";
@@ -74,11 +78,11 @@ export {
  * none to make. `Reclamation` is what a consumer renders; the rest is here
  * because the rule for what may be discarded is worth being able to test.
  */
-export { CROWDED, crowded, headroom } from "./reclaim";
+export { CROWDED_SHARE, isCrowded, headroom } from "./reclaim";
 export type { Headroom, Reclamation } from "./reclaim";
-export type { Persistence as Keeping } from "./indexed";
-export { nothing, nowhere, remembering } from "./kept";
-export type { Faltering, Kept, Restored } from "./kept";
+export type { Persistence } from "./indexed";
+export { nothing, nowhere, createInMemoryStorage } from "./kept";
+export type { StorageTrouble, OutboxStore, RestoredOutbox } from "./kept";
 export type { Unreadable } from "./outbox";
 
 /**
@@ -91,7 +95,7 @@ export { deltaBetween, applyDelta, invertDelta, editsFor } from "./delta";
 export type { Delta, Operation, Edit } from "./delta";
 export type { Digest, Store } from "./bytes";
 
-export type { Payload as Held } from "./content";
+export type { Payload } from "./content";
 export type { Path, Index } from "./paths";
 export type { View } from "./effective";
 

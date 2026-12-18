@@ -5,5 +5,6 @@
 export type routes__admin__user__EnrollUser__Request = {
     user_id: string;
     course_id: string;
+    role?: 'student' | 'assistant' | 'instructor';
 };
 

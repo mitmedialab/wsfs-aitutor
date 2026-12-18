@@ -1,12 +1,16 @@
-from database.models.course import Course
-from database.models.course_enrollment import CourseEnrollment
+from database.models.course import Course, TutorConfig
+from routes import roles, settings_files
 from routes.admin.auth import admin_prefix
-from routes.dependencies import DBSessionDependency, AdminUserIDDependency
-from utils.base58 import encode_uuid, decode_uuid
+from routes.dependencies import (
+    DBSessionDependency,
+    CourseAdminIDDependency,
+    PlatformAdminIDDependency,
+)
+from utils.base58 import decode_uuid, encode_uuid
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from sqlmodel import select
+from sqlmodel import col, select
 
 from typing import List
 
@@ -16,18 +20,23 @@ router = APIRouter(prefix=admin_prefix)
 class CreateCourse:
     class Request(BaseModel):
         name: str
+        """Unique across the platform."""
         error_on_duplicate: bool = False
+        """True: a name already taken is a 409. False: the course that has
+        it is answered, as if just made."""
 
     class Response(BaseModel):
         id: str
+        """The course's encoded id."""
 
 
 @router.post("/course/create", operation_id="create.course")
 async def create_course(
     request: CreateCourse.Request,
     db: DBSessionDependency,
-    user_id: AdminUserIDDependency,
+    user_id: PlatformAdminIDDependency,
 ) -> CreateCourse.Response:
+    """A course of this name, made unless there is one. Platform admins only."""
     name = request.name
     existing = (await Course.Get(db, lambda cls: cls.name == name)).one_or_none()
     if existing:
@@ -35,6 +44,7 @@ async def create_course(
             return CreateCourse.Response(id=encode_uuid(existing.id))
         raise HTTPException(status_code=409, detail="Course already exists")
     course = await Course(name=request.name, description=None).create(db)
+    await settings_files.ensure("course", course.id, user_id)
     return CreateCourse.Response(id=encode_uuid(course.id))
 
 
@@ -42,6 +52,7 @@ class ListCourses:
     class Response(BaseModel):
         class Entry(BaseModel):
             id: str
+            """The course's encoded id."""
             name: str
 
         courses: List[Entry]
@@ -49,9 +60,14 @@ class ListCourses:
 
 @router.get("/course/list", operation_id="courses.list")
 async def list_courses(
-    db: DBSessionDependency, user_id: AdminUserIDDependency
+    db: DBSessionDependency, user_id: CourseAdminIDDependency
 ) -> ListCourses.Response:
-    courses = await db.exec(select(Course))
+    """Every course for a platform admin; for anybody else, the courses they
+    staff."""
+    query = select(Course)
+    if not await roles.is_platform_admin(db, user_id):
+        query = query.where(col(Course.id).in_(await roles.staffed_courses(db, user_id)))
+    courses = await db.exec(query)
     return ListCourses.Response(
         courses=[
             ListCourses.Response.Entry(id=encode_uuid(course.id), name=course.name)
@@ -60,24 +76,18 @@ async def list_courses(
     )
 
 
-class Enroll:
-    class Request(BaseModel):
-        user_id: str
-        course_id: str
-
-    class Response(BaseModel):
-        id: str
-
-
-@router.post("/course/enroll", operation_id="course.enroll")
-async def enroll_in_course(
-    request: Enroll.Request, db: DBSessionDependency, user_id: AdminUserIDDependency
-):
-    course_id = decode_uuid(request.course_id)
-    user_id = decode_uuid(request.user_id)
-    enrollment = await CourseEnrollment(
-        course_id=course_id, user_id=user_id
-    ).get_or_create(
-        db, lambda cls: cls.course_id == course_id, lambda cls: cls.user_id == user_id
-    )
-    return Enroll.Response(id=encode_uuid(enrollment.id))
+@router.get("/course/tutor-config", operation_id="course.tutor_config.get")
+async def get_course_tutor_config(
+    course_id: str,
+    db: DBSessionDependency,
+    user_id: CourseAdminIDDependency,
+) -> TutorConfig:
+    """How the tutor behaves across a course (`TutorConfig`): nothing set,
+    when the course has set nothing. 403 unless the caller administers the
+    course; 404 if there is no such course."""
+    course_uuid = decode_uuid(course_id)
+    await roles.require_course(db, user_id, course_uuid)
+    course = await db.get(Course, course_uuid)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found")
+    return TutorConfig(**course.tutor_config.model_dump()) if course.tutor_config is not None else TutorConfig()

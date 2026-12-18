@@ -13,7 +13,7 @@ for a laptop runs unmodified -- in particular interactive/animated code of the
     page replaces in place. An animation loop is one image that changes, not a
     hundred images.
 
-  * `show()` accepts and honours `block`. A blocking show (the default outside
+  * `show()` accepts and honors `block`. A blocking show (the default outside
     interactive mode) behaves as closing the window does on a desktop: the
     figures are drawn and then closed, so the next `plt.plot` starts a fresh
     figure instead of drawing over the last one. A non-blocking show

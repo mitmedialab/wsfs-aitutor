@@ -7,17 +7,17 @@ import { Nudge } from "./nudge.svelte";
 export const timeline = async () => {
   vi.useFakeTimers();
   try {
-    const { handle, say, asked } = fakeWorkspace();
+    const { handle, say, prompts } = fakeWorkspace();
     const nudge = new Nudge({ seconds: 30, question: "Any hint?" });
-    const act = () => say("acted", { kind: "edit", what: {} });
+    const act = () => say("action", { kind: "edit", what: {} });
     const detach = nudge.attach(handle);
-    const attached = nudge.idle;
+    const atAttach = nudge.idle;
     vi.advanceTimersByTime(29_000);
     const quietForTwentyNine = nudge.idle;
     vi.advanceTimersByTime(1_000);
     const quietForThirty = nudge.idle;
     act();
-    const afterActing = nudge.idle;
+    const afterAction = nudge.idle;
     for (let second = 0; second < 60; second += 20) {
       vi.advanceTimersByTime(20_000);
       act();
@@ -26,19 +26,19 @@ export const timeline = async () => {
     vi.advanceTimersByTime(30_000);
     const quietAgain = nudge.idle;
     await nudge.ask();
-    const afterAsking = nudge.idle;
+    const afterQuestion = nudge.idle;
     detach();
     vi.advanceTimersByTime(600_000);
     return {
-      attached,
+      atAttach,
       quietForTwentyNine,
       quietForThirty,
-      afterActing,
+      afterAction,
       busyForAMinute,
       quietAgain,
-      afterAsking,
-      asked,
-      longAfterDetaching: nudge.idle,
+      afterQuestion,
+      prompts,
+      longAfterDetach: nudge.idle,
     };
   } finally {
     vi.useRealTimers();

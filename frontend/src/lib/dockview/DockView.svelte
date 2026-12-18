@@ -1,3 +1,24 @@
+<!--
+  @component
+  A dockview: panels as tabs in groups, which can be split, dragged between
+  groups, floated and popped out. Its panels are Svelte components and
+  snippets.
+
+  Name what may be opened in `components` and/or `snippets`. `onReady` is
+  handed `{ api }`: dockview's own api for this view, plus `addComponentPanel`,
+  `addSnippetPanel` and `reactive`, which open those by name. Every other
+  option of the view is a prop, and is passed on again whenever it changes.
+  `tabs`, `watermark`, `defaultTab`, the three header actions, `tabGroupChip`,
+  `groupDragGhost` and `tabContextMenu` each take `{ component }` or
+  `{ snippet }`. Giving `tabContextMenu` makes {@link DefaultDockTab} the tab
+  of any panel that names none.
+
+  @example
+  <DockView
+    components={{ file: FileTab }}
+    onReady={({ api }) => api.addComponentPanel("file", { path: "main.py" })}
+  />
+-->
 <script lang="ts" module>
   import {
     createDockview,
@@ -101,7 +122,7 @@
       : undefined;
 
   /**
-   * The chip labelling a tab group, and the ghost that follows the cursor
+   * The chip labeling a tab group, and the ghost that follows the cursor
    * while a group is dragged. Both are dockview *options* rather than
    * framework options, which is why they are built here instead of forwarded.
    */

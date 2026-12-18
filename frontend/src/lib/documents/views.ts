@@ -12,29 +12,34 @@
  */
 import type { Component } from "svelte";
 import type * as Y from "yjs";
-import { isBoard } from "../whiteboard";
-import { isNotebook } from "../notebook";
-import { CardsView, isDeck } from "../cards";
-import { BeatView, isBeat } from "../beat";
-import { CircuitView, isCircuit } from "../circuit";
-import { MoleculeView, isMolecule } from "../molecule";
+import { isBoard } from "../editors/whiteboard";
+import { isNotebook } from "../editors/notebook";
+import { CardsView, isDeck } from "../editors/cards";
+import { BeatView, isBeat } from "../editors/beat";
+import { CircuitView, isCircuit } from "../editors/circuit";
+import { MoleculeView, isMolecule } from "../editors/molecule";
+import { ReadingView, isReading } from "../editors/reading";
 
-export type ViewName = "board" | "notebook" | "deck" | "beat" | "circuit" | "molecule";
+/** The editors a file can open in other than Monaco, one per format in {@link VIEWS}. */
+export type ViewName = "board" | "notebook" | "deck" | "beat" | "circuit" | "molecule" | "reading";
 
 /** What an editor of a document's JSON text is given by `FileView`. */
 export type EditorProps = {
   /** The open file's id, which the editor registers its handle under. */
   entry: string;
+  /** The file's path in the workspace, which the tutor is told and finds it by. */
   path: string;
   /** The file's text, in its room. */
   text: Y.Text;
+  /** Show the document without letting it change: edits through it, the person's or the tutor's, are refused. */
   readonly?: boolean;
   /** Called after each change the person makes, so the file is saved. */
-  wrote?: () => void;
+  onWrite?: () => void;
   /** Show the file's text beside the editor, at this offset. */
   reveal?: (offset: number) => void;
 };
 
+/** One row of {@link VIEWS}: a format, how its files are recognized, and its editor. */
 export type DocumentView = {
   /** Also the noun in the editor's toolbar: "Show this deck's text". */
   name: ViewName;
@@ -44,6 +49,11 @@ export type DocumentView = {
   editor?: Component<EditorProps>;
 };
 
+/**
+ * Every format with an editor of its own, in the order they are tried.
+ * A row without an `editor` (the board, the notebook) is mounted by name in
+ * `FileView.svelte`, because its editor needs more than {@link EditorProps}.
+ */
 export const VIEWS: readonly DocumentView[] = [
   { name: "board", matches: isBoard },
   { name: "notebook", matches: isNotebook },
@@ -51,6 +61,7 @@ export const VIEWS: readonly DocumentView[] = [
   { name: "beat", matches: isBeat, editor: BeatView },
   { name: "circuit", matches: isCircuit, editor: CircuitView },
   { name: "molecule", matches: isMolecule, editor: MoleculeView },
+  { name: "reading", matches: isReading, editor: ReadingView },
 ];
 
 /** The row this file opens in, or `undefined` for text. */
@@ -58,18 +69,18 @@ export const viewFor = (path: string): DocumentView | undefined =>
   VIEWS.find((view) => view.matches(path));
 
 /** The editor of its own this file opens in, or `undefined` for text. */
-export const chosenView = (path: string): ViewName | undefined => viewFor(path)?.name;
+export const chooseView = (path: string): ViewName | undefined => viewFor(path)?.name;
 
 import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type { viewOf } from "./views.harness";
 
-declare namespace chosenView {
+declare namespace chooseView {
   /**
    * PINNED: what each name opened in before the editors were one table, so
    * that the table is known to choose exactly as the chain of checks did.
    * `tree` is whether the text gets the JSON tree beside it (`dialectOf`).
    */
-  export type Pinned = Table<
+  export type PinnedChoices = Table<
     typeof viewOf,
     [
       [args: [path: "deck.cards"], expected: { view: "deck"; tree: null }],
@@ -84,6 +95,8 @@ declare namespace chosenView {
       [args: [path: "water.molecule"], expected: { view: "molecule"; tree: null }],
       [args: [path: "WATER.MOLECULE"], expected: { view: "molecule"; tree: null }],
       [args: [path: "Water.Molecule"], expected: { view: "molecule"; tree: null }],
+      [args: [path: "unit-1.reading"], expected: { view: "reading"; tree: null }],
+      [args: [path: "UNIT-1.READING"], expected: { view: "reading"; tree: null }],
       [args: [path: "analysis.ipynb"], expected: { view: "notebook"; tree: null }],
       [args: [path: "ANALYSIS.IPYNB"], expected: { view: "notebook"; tree: null }],
       [args: [path: "Analysis.Ipynb"], expected: { view: "notebook"; tree: null }],

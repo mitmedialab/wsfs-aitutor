@@ -1,7 +1,7 @@
 """The one tutor this deployment answers with.
 
 ITS OWN MODULE SO THAT EVERY PLACE ASKS IT THE SAME QUESTIONS. The tutor's
-routes (`routes.py`, through `get_answering`) are what actually put questions
+routes (`routes.py`, through `get_generations`) are what actually put questions
 to a model; `routes/workspace/endpoints.py` asks it which models exist and
 which thinking levels each of them offers, so that a workspace can be told on
 the way in rather than having to go and find out.
@@ -25,4 +25,4 @@ from llms.tutor.llm import Tutor
 
 TUTOR = Tutor(model=os.getenv("TUTOR_MODEL") or None)
 """Cheap to hold: the provider clients underneath it are module-level and
-shared, so this is a catalogue and a default, not a connection."""
+shared, so this is a catalog and a default, not a connection."""

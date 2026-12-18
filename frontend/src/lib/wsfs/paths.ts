@@ -31,16 +31,16 @@ export const join = (...parts: Path[]) => normalize(parts.join(SEPARATOR));
  * folder tombstones the folder alone, so its contents keep their rows and
  * lose their path -- which is what a user means by deleting a folder.
  */
-const walked = (view: View, entry: Metadata): Path | undefined => {
+const walkPath = (view: View, entry: Metadata): Path | undefined => {
   const names: string[] = [];
-  const seen = new Set<Id>();
+  const visitedIds = new Set<Id>();
   let at: Metadata | undefined = entry;
-  while (at !== undefined && !seen.has(at.id)) {
+  while (at !== undefined && !visitedIds.has(at.id)) {
     if (!isLive(at)) return undefined;
-    seen.add(at.id);
+    visitedIds.add(at.id);
     names.unshift(at.name);
     at = at.parent == null ? undefined : view.get(at.parent);
-    if (at === undefined && names.length < seen.size) return undefined;
+    if (at === undefined && names.length < visitedIds.size) return undefined;
   }
   return names.join(SEPARATOR);
 };
@@ -61,7 +61,7 @@ export const index = (view: View): Index => {
   const byPath = new Map<Path, Metadata>();
 
   for (const entry of view.values()) {
-    const path = walked(view, entry);
+    const path = walkPath(view, entry);
     if (path === undefined) continue;
     byId.set(entry.id, path);
     byPath.set(path, entry);

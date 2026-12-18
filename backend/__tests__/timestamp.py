@@ -64,7 +64,7 @@ async def test_timestamp_sorting_with_None(test_session: TestSession):
     await test_session.execute(delete(Dummy))
 
     count = 10
-    expected: list[Dummy] = []
+    expected_order: list[Dummy] = []
     for i in range(count):
         row = await Dummy().create(test_session)
         if i % 2 == 1:
@@ -72,10 +72,10 @@ async def test_timestamp_sorting_with_None(test_session: TestSession):
             await test_session.commit()
             await test_session.refresh(row)
         else:
-            expected.insert(0, row)
+            expected_order.insert(0, row)
 
     assert len((await test_session.exec(select(Dummy))).all()) == count
 
     sorted_rows = await get_latest_including_none()
-    for i, row in enumerate(expected):
+    for i, row in enumerate(expected_order):
         assert sorted_rows[i].id == row.id

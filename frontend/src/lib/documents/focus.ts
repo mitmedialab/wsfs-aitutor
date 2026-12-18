@@ -16,41 +16,41 @@
  * focus themselves: a press anywhere forgets the field.
  */
 export const holdFocus = (root: HTMLElement) => {
-  let held: { key: string; start: number | null; end: number | null } | undefined;
+  let focus: { key: string; start: number | null; end: number | null } | undefined;
   const isField = (target: EventTarget | null): target is HTMLInputElement | HTMLTextAreaElement =>
     (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) && target.dataset.focusKey !== undefined;
   const remember = (event: Event) => {
     const target = event.target;
     if (!isField(target)) return;
-    held = { key: target.dataset.focusKey!, start: target.selectionStart, end: target.selectionEnd };
+    focus = { key: target.dataset.focusKey!, start: target.selectionStart, end: target.selectionEnd };
   };
-  const pressed = (event: Event) => {
+  const forgetField = (event: Event) => {
     // The person's own doing: wherever they pressed, that is where focus goes.
-    if (!isField(event.target) || event.target.dataset.focusKey !== held?.key) held = undefined;
+    if (!isField(event.target) || event.target.dataset.focusKey !== focus?.key) focus = undefined;
   };
-  const changed = () => {
-    if (!held) return;
+  const restoreFocus = () => {
+    if (!focus) return;
     // Focus is somewhere: nothing was lost.
     const active = document.activeElement;
     if (active && active !== document.body) return;
     const again = [...root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("[data-focus-key]")].find(
-      (one) => one.dataset.focusKey === held!.key,
+      (one) => one.dataset.focusKey === focus!.key,
     );
     if (!again) return; // removed: nothing to go back to
-    const { start, end } = held;
+    const { start, end } = focus;
     again.focus({ preventScroll: true });
     if (start !== null) {
       const most = again.value.length;
       again.setSelectionRange(Math.min(start, most), Math.min(end ?? start, most));
     }
   };
-  const observer = new MutationObserver(changed);
+  const observer = new MutationObserver(restoreFocus);
   observer.observe(root, { childList: true, subtree: true });
   for (const kind of ["focusin", "input", "keyup", "select"]) root.addEventListener(kind, remember, true);
-  document.addEventListener("pointerdown", pressed, true);
+  document.addEventListener("pointerdown", forgetField, true);
   return () => {
     observer.disconnect();
     for (const kind of ["focusin", "input", "keyup", "select"]) root.removeEventListener(kind, remember, true);
-    document.removeEventListener("pointerdown", pressed, true);
+    document.removeEventListener("pointerdown", forgetField, true);
   };
 };

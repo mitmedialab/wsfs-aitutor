@@ -21,7 +21,7 @@
  * token -- tldraw changing `"red"` to `"blue"`, the JSON tree setting a value
  * -- is saying the value is atomic, and its edit never shares a gap with
  * somebody's typing inside the old one: what was typed there is left with
- * nothing on either side (`strandedIn`) and goes, as an edit of a value that
+ * nothing on either side (`straysIn`) and goes, as an edit of a value that
  * was removed. So the merge needs no schema; a format only says, with a
  * `Policy`, which values may be typed into at all.
  *
@@ -30,8 +30,8 @@
  * different parts of one string all merge by themselves. What is left is
  * insertions into the SAME gap (`conflictsIn`, `forksIn`), numbers glued
  * across a deletion (`seamsIn`), and edits stranded inside something
- * somebody removed (`strandedIn`). Each is settled here by DELETING -- the
- * losing side's characters, and whatever was typed into them (`builtOn`) --
+ * somebody removed (`straysIn`). Each is settled here by DELETING -- the
+ * losing side's characters, and whatever was typed into them (`deleteBuiltOn`) --
  * and every client chooses the same characters, so clients settling one
  * conflict at once make one deletion between them, which Yjs merges.
  */
@@ -46,14 +46,14 @@ import {
   type Span,
 } from "./parse";
 import {
-  builtOn,
+  deleteBuiltOn,
   conflictsIn,
   edgeSeparatorsIn,
   forksIn,
-  keeping,
+  keepRun,
   looksLikeEntry,
   seamsIn,
-  strandedIn,
+  straysIn,
   write,
   type Conflict,
   type Run,
@@ -77,8 +77,10 @@ export type Policy = {
 export const PLAIN: Policy = { text: (_path, kind) => kind === "string" };
 
 const end = (span: Span) => span.offset + span.length;
+/** Whether `inner` lies wholly inside `outer`, ends included. */
 export const within = (inner: Span, outer: Span) =>
   inner.offset >= outer.offset && end(inner) <= end(outer);
+/** Whether two spans overlap. Spans that only meet, one ending where the other starts, do not. */
 export const overlaps = (a: Span, b: Span) =>
   a.offset < end(b) && b.offset < end(a);
 
@@ -146,29 +148,29 @@ export const worthShowing = (
    * work -- walking all of it once for each would cost the size of the file
    * times their number, on every refresh.
    */
-  const reached: Node[] = [];
+  const reachedNodes: Node[] = [];
   const reach = (node: Node | undefined) => {
     if (node === undefined) return;
     const span = node.property ?? node;
     if (span.offset > last || conflict.offset > end(span)) return;
-    reached.push(node);
+    reachedNodes.push(node);
     for (const child of node.children) reach(child);
   };
   reach(projection.root);
-  let landed: Node | undefined;
-  for (const node of reached) {
+  let landedNode: Node | undefined;
+  for (const node of reachedNodes) {
     const scalar = node.kind !== "object" && node.kind !== "array";
-    if (scalar && owners(node) > 1) landed = node;
-    if (node.key && owners(node.key) > 1) landed = node;
+    if (scalar && owners(node) > 1) landedNode = node;
+    if (node.key && owners(node.key) > 1) landedNode = node;
   }
-  if (landed === undefined && problem) {
-    for (const node of reached) {
+  if (landedNode === undefined && problem) {
+    for (const node of reachedNodes) {
       const span = node.property ?? node;
-      if (within(conflict, span)) landed = node;
+      if (within(conflict, span)) landedNode = node;
     }
   }
-  if (landed === undefined && !problem) return undefined;
-  return { ...conflict, node: landed };
+  if (landedNode === undefined && !problem) return undefined;
+  return { ...conflict, node: landedNode };
 };
 
 // ── settling ─────────────────────────────────────────────────────────────────
@@ -184,7 +186,7 @@ export type Judge = {
    * every stranded insertion there is, since what one of them is depends on
    * what is left when the others go.
    */
-  strayed: (stray: Conflict, all: Conflict[]) => boolean;
+  shouldDrop: (stray: Conflict, all: Conflict[]) => boolean;
   /** Any other deletions the format knows to make: the same on every client. */
   extra?: () => Edit[];
 };
@@ -196,18 +198,18 @@ export type Judge = {
  * the first left -- somebody else's text.
  */
 export const disjoint = (deletions: Edit[]): Edit[] => {
-  const sorted = [...deletions].sort((a, b) => a.offset - b.offset);
-  const merged: Edit[] = [];
-  for (const one of sorted) {
-    const last = merged.at(-1);
+  const sortedDeletions = [...deletions].sort((a, b) => a.offset - b.offset);
+  const mergedDeletions: Edit[] = [];
+  for (const one of sortedDeletions) {
+    const last = mergedDeletions.at(-1);
     if (last !== undefined && one.offset <= last.offset + last.length)
       last.length = Math.max(
         last.length,
         one.offset + one.length - last.offset,
       );
-    else merged.push({ offset: one.offset, length: one.length, content: "" });
+    else mergedDeletions.push({ offset: one.offset, length: one.length, content: "" });
   }
-  return merged;
+  return mergedDeletions;
 };
 
 /**
@@ -231,17 +233,17 @@ export const winner = (runs: Run[]) =>
  */
 export const settlement = (text: Y.Text, judge: Judge): Edit[] => {
   const edits: Edit[] = [];
-  const taken: Span[] = [];
-  const free = (span: Span) => !taken.some((one) => overlaps(one, span));
-  /** Every run dropped: what was typed into them goes as well (`builtOn`). */
+  const takenSpans: Span[] = [];
+  const free = (span: Span) => !takenSpans.some((one) => overlaps(one, span));
+  /** Every run dropped: what was typed into them goes as well (`deleteBuiltOn`). */
   const losers: Run[] = [];
 
   for (const conflict of [...conflictsIn(text), ...forksIn(text)]) {
     if (!free(conflict) || !judge.matters(conflict)) continue;
-    const kept = winner(conflict.runs);
-    edits.push(...keeping(conflict, kept));
-    losers.push(...conflict.runs.filter((run) => run !== kept));
-    taken.push(conflict);
+    const winningRun = winner(conflict.runs);
+    edits.push(...keepRun(conflict, winningRun));
+    losers.push(...conflict.runs.filter((run) => run !== winningRun));
+    takenSpans.push(conflict);
   }
 
   const numbers = judge.numbers();
@@ -255,9 +257,9 @@ export const settlement = (text: Y.Text, judge: Judge): Edit[] => {
        */
       const fresh = seam.runs.filter((run) => !run.stale);
       edits.push(
-        ...keeping(seam, fresh.length === 1 ? fresh[0] : winner(seam.runs)),
+        ...keepRun(seam, fresh.length === 1 ? fresh[0] : winner(seam.runs)),
       );
-      taken.push(seam);
+      takenSpans.push(seam);
     }
 
   /**
@@ -268,13 +270,13 @@ export const settlement = (text: Y.Text, judge: Judge): Edit[] => {
    * that is all this round settles; what is left is judged on the next.
    */
   if (edits.length > 0) {
-    if (losers.length > 0) edits.push(...builtOn(text, losers));
+    if (losers.length > 0) edits.push(...deleteBuiltOn(text, losers));
     return disjoint(edits);
   }
 
-  const strays = strandedIn(text);
+  const strays = straysIn(text);
   for (const stray of strays) {
-    if (!free(stray) || !judge.strayed(stray, strays)) continue;
+    if (!free(stray) || !judge.shouldDrop(stray, strays)) continue;
     edits.push(
       ...stray.runs[0].pieces.map(({ offset, length }) => ({
         offset,
@@ -282,10 +284,10 @@ export const settlement = (text: Y.Text, judge: Judge): Edit[] => {
         content: "",
       })),
     );
-    taken.push(stray);
+    takenSpans.push(stray);
   }
 
-  if (losers.length > 0) edits.push(...builtOn(text, losers));
+  if (losers.length > 0) edits.push(...deleteBuiltOn(text, losers));
   for (const comma of edgeSeparatorsIn(text))
     if (free(comma)) edits.push(comma);
   for (const more of judge.extra?.() ?? []) if (free(more)) edits.push(more);
@@ -320,20 +322,20 @@ export const documentJudge = (
       return false;
     },
     numbers: () => {
-      const found: Span[] = [];
+      const spans: Span[] = [];
       for (const node of walk(projection.root))
-        if (node.kind === "number") found.push(numberRun(projection.text, node));
-      return found;
+        if (node.kind === "number") spans.push(numberRun(projection.text, node));
+      return spans;
     },
     /**
-     * An insertion with both of its neighbours removed is an edit of
+     * An insertion with both of its neighbors removed is an edit of
      * something that is gone -- removing a thing beats changing it. Dropped
      * when it is a whole property (it would otherwise land one level up,
      * valid and in the wrong place) or when it does not parse where it
      * landed. Not otherwise: one person typing, then deleting on both sides
      * of what they typed, leaves exactly the same trace.
      */
-    strayed: (stray, all) => decide(all).has(stray),
+    shouldDrop: (stray, all) => decide(all).has(stray),
   };
 };
 
@@ -348,22 +350,22 @@ export const documentJudge = (
  */
 const decisions = new WeakMap<Conflict[], Set<Conflict>>();
 const decider = (projection: Projection) => (all: Conflict[]) => {
-  const known = decisions.get(all);
-  if (known) return known;
-  const dropped = new Set<Conflict>();
-  const ordered = [...all].sort((a, b) => a.offset - b.offset);
-  ordered.forEach((stray, n) => {
-    const blanked = [...dropped, ...ordered.slice(n + 1)];
-    if (strayedOne(projection, stray, blanked)) dropped.add(stray);
+  const decision = decisions.get(all);
+  if (decision) return decision;
+  const droppedStrays = new Set<Conflict>();
+  const orderedStrays = [...all].sort((a, b) => a.offset - b.offset);
+  orderedStrays.forEach((stray, n) => {
+    const blankedStrays = [...droppedStrays, ...orderedStrays.slice(n + 1)];
+    if (shouldDropOne(projection, stray, blankedStrays)) droppedStrays.add(stray);
   });
-  decisions.set(all, dropped);
-  return dropped;
+  decisions.set(all, droppedStrays);
+  return droppedStrays;
 };
 
-const strayedOne = (
+const shouldDropOne = (
   projection: Projection,
   stray: Conflict,
-  blanked: Conflict[],
+  blankedStrays: Conflict[],
 ): boolean => {
   /**
    * Never part of a token: dropping half a string or a number makes a
@@ -377,20 +379,20 @@ const strayedOne = (
   if (looksLikeEntry(stray.runs[0].text)) return true;
   /**
    * A whole value where a value goes is somebody's new value -- typed
-   * over the old one, whose own characters are its left neighbour and
-   * deleted, beside a neighbour on the right that somebody else removed.
+   * over the old one, whose own characters are its left neighbor and
+   * deleted, beside a neighbor on the right that somebody else removed.
    * It looks stranded, and it is the one thing there that is current.
    */
-  if (inPlace(blank(projection.text, blanked), stray)) return false;
+  if (inPlace(blank(projection.text, blankedStrays), stray)) return false;
   return projection.problems.some(
     (one) => stray.offset <= one.offset && one.offset <= end(stray),
   );
 };
 
-/** `text` with `gone` blanked out: offsets stay true. */
-const blank = (text: string, gone: Conflict[]) => {
+/** `text` with `strays` blanked out: offsets stay true. */
+const blank = (text: string, strays: Conflict[]) => {
   let out = text;
-  for (const other of gone) {
+  for (const other of strays) {
     for (const piece of other.runs[0].pieces)
       out =
         out.slice(0, piece.offset) +
@@ -422,11 +424,12 @@ const inPlace = (text: string, span: Span) => {
   );
 };
 
+/** How a {@link Settler} reads the text, whom it tells, and when it settles. */
 export type Options = {
   /** How to read the text, each time it is settled; undefined to leave it be. */
   judge: (text: string) => Judge | undefined;
   /** Called after every settlement, so the file gets stored. */
-  wrote?: () => void;
+  onWrite?: () => void;
   /** Default: a microtask. A view passes an animation frame. */
   schedule?: (callback: () => void) => void;
 };
@@ -439,7 +442,7 @@ export class Settler {
   readonly text: Y.Text;
   readonly options: Options;
   /** Its own writes: read back like anybody else's, since settling can take more than one round. */
-  readonly origin = { settling: Math.random().toString(36).slice(2) };
+  readonly origin = { settler: Math.random().toString(36).slice(2) };
   #scheduled = false;
   #destroyed = false;
   #observe = () => this.#schedule();
@@ -460,7 +463,7 @@ export class Settler {
     const edits = settlement(this.text, judge);
     if (edits.length === 0) return false;
     write(this.text, edits, this.origin);
-    this.options.wrote?.();
+    this.options.onWrite?.();
     return true;
   }
 
@@ -482,7 +485,7 @@ import type { Configure,
   Invoke,
   Table,
 } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { everyPair, holdsUp, retypedUnseen, together, unsettled } from "./settle.harness";
+import type { everyPair, holdsUp, retypeUnseen, together, soakWithoutSettling } from "./settle.harness";
 
 declare namespace settlement {
   /**
@@ -498,8 +501,8 @@ declare namespace settlement {
         args: [
           initial: '{"s": "hello"}',
           ops: [
-            { path: ["s"]; typed: "x"; at: 5 },
-            { path: ["s"]; typed: "y"; at: 5 },
+            { path: ["s"]; typedText: "x"; at: 5 },
+            { path: ["s"]; typedText: "y"; at: 5 },
           ],
         ],
         expected: { text: '{"s": "helloxy"}'; agree: true; clean: true },
@@ -508,8 +511,8 @@ declare namespace settlement {
         args: [
           initial: '{"s": "hello"}',
           ops: [
-            { path: ["s"]; typed: "abc"; at: 2 },
-            { path: ["s"]; typed: "XYZ"; at: 2 },
+            { path: ["s"]; typedText: "abc"; at: 2 },
+            { path: ["s"]; typedText: "XYZ"; at: 2 },
           ],
         ],
         expected: { text: '{"s": "heabcXYZllo"}'; agree: true; clean: true },
@@ -549,7 +552,7 @@ declare namespace settlement {
           initial: '{"s": "red"}',
           ops: [
             { path: ["s"]; op: "set"; value: "blue" },
-            { path: ["s"]; typed: "x"; at: 1 },
+            { path: ["s"]; typedText: "x"; at: 1 },
           ],
         ],
         expected: { text: '{"s": "blue"}'; agree: true; clean: true },
@@ -558,7 +561,7 @@ declare namespace settlement {
         args: [
           initial: '{"s": "red"}',
           ops: [
-            { path: ["s"]; typed: "x"; at: 1 },
+            { path: ["s"]; typedText: "x"; at: 1 },
             { path: ["s"]; op: "set"; value: "blue" },
           ],
         ],
@@ -652,8 +655,8 @@ declare namespace settlement {
         args: [
           initial: '{"src": ["ab\\n", "cd"]}',
           ops: [
-            { path: ["src", 0]; typed: '\\n", "'; at: 1 },
-            { path: ["src", 0]; typed: "Q"; at: 1 },
+            { path: ["src", 0]; typedText: '\\n", "'; at: 1 },
+            { path: ["src", 0]; typedText: "Q"; at: 1 },
           ],
           lines: "src",
         ],
@@ -705,8 +708,8 @@ declare namespace settlement {
    * one replaced a value the other never heard of -- settle to one, negative
    * ones too: `-2-1` is read as `-2` and junk, and was left glued for good.
    */
-  export type RetypedUnseen = Table<
-    typeof retypedUnseen,
+  export type UnseenReplacements = Table<
+    typeof retypeUnseen,
     [
       [args: [values: ["4", "3", "2", "1"]], expected: { text: '{"x": 1, "y": 1}'; agree: true }],
       [args: [values: ["-4", "-3", "-2", "-1"]], expected: { text: '{"x": -1, "y": 1}'; agree: true }],
@@ -714,8 +717,8 @@ declare namespace settlement {
     ]
   >;
 
-  export type Unsettled = Expect<
-    Invoke<typeof unsettled, [people: 2, seeds: 40, rounds: 30, hear: 0.95]>,
+  export type SoakWithoutSettling = Expect<
+    Invoke<typeof soakWithoutSettling, [people: 2, seeds: 40, rounds: 30, hear: 0.95]>,
     ">",
     20
   >;

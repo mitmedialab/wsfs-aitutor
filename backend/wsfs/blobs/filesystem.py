@@ -7,12 +7,22 @@ import asyncio
 import os
 from pathlib import Path
 from typing import final
+from uuid import uuid4
 
 from .protocol import digest_of, names_bytes
 
 
 @final
 class FilesystemBlobs:
+    """`Blobs` as files in one directory, each named by its digest.
+
+    Made if missing. A store writes a staged file and renames it into place,
+    so a reader never sees half a blob. Each store stages under a name of its
+    own: two stores of one blob at once, sharing one staged file, would have
+    the second still writing into the file the first had already renamed
+    into place, where a reader could find it half written.
+    """
+
     def __init__(self, root: Path) -> None:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
@@ -36,6 +46,9 @@ class FilesystemBlobs:
 
     @staticmethod
     def _write_atomically(path: Path, data: bytes) -> None:
-        staged = path.with_suffix(".staged")
-        _ = staged.write_bytes(data)
-        os.replace(staged, path)
+        staging_path = path.with_name(f"{path.name}.{uuid4().hex}.staged")
+        try:
+            _ = staging_path.write_bytes(data)
+            os.replace(staging_path, path)
+        finally:
+            staging_path.unlink(missing_ok=True)

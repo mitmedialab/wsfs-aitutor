@@ -160,7 +160,7 @@ export class AsyncMemory {
 
   /**
    * Stops waiting on the current request. Whatever number comes next, it will
-   * not be this one, so an answer that arrives late is recognisably stale.
+   * not be this one, so an answer that arrives late is recognizably stale.
    */
   endRequest() {
     Atomics.add(this.lockAndSize, AsyncMemory.REQUEST_INDEX, 1);
@@ -193,7 +193,7 @@ export class AsyncMemory {
   }
 
   /** Worker: how many batches of output the page has drawn in all. */
-  get shown() {
+  get shownCount() {
     return Atomics.load(this.lockAndSize, AsyncMemory.SHOWN_INDEX);
   }
 

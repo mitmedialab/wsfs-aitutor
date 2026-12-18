@@ -2,21 +2,22 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { Attached } from './Attached';
 import type { Occurrence } from './Occurrence';
+import type { ScreenFileRecord } from './ScreenFileRecord';
 /**
  * One exchange, as the panel reads it back.
  */
 export type Turn = {
-    message: string;
+    message_id: string;
     at: Occurrence;
     text: string;
-    snapshot?: (string | null);
-    attached?: Array<Attached>;
+    workspace_snapshot_id?: (string | null);
+    files_on_screen?: Array<ScreenFileRecord>;
     answer?: (string | null);
     failure?: (string | null);
     model?: (string | null);
-    thinking?: (string | null);
+    thinking_level?: (string | null);
     parts?: null;
+    choices?: Record<string, 'applied' | 'dismissed'>;
 };
 

@@ -41,14 +41,14 @@
 			 * HERE RATHER THAN IN A COMPONENT, and that is the whole point of it.
 			 * Anything written in Svelte can only appear once the bundle has been
 			 * fetched, parsed and hydrated -- which is precisely the stretch this
-			 * is meant to cover. A spinner that needs the thing it is apologising
+			 * is meant to cover. A spinner that needs the thing it is apologizing
 			 * for is no spinner at all. This is markup and CSS in the document, so
 			 * the browser paints it on the first frame, before a byte of the app
 			 * has arrived.
 			 *
-			 * WHICH IS WHY THE COLOURS ARE COPIED RATHER THAN REFERENCED. The
+			 * WHICH IS WHY THE COLORS ARE COPIED RATHER THAN REFERENCED. The
 			 * `--background` and `--foreground` tokens live in the stylesheet the
-			 * app loads; naming them here would mean this had no colours until
+			 * app loads; naming them here would mean this had no colors until
 			 * that arrived. They are the same `oklch` values as `app.css`, so
 			 * nothing shifts when the real stylesheet lands -- if those are ever
 			 * changed, change them here too.
@@ -77,14 +77,14 @@
 				color: oklch(0.985 0 0);
 			}
 
-			/* Faded out first, removed after -- see `done` below. `display: none`
+			/* Faded out first, removed after -- see `finish` below. `display: none`
 			   would cut the transition off at the first frame. */
 			#starting.starting-done {
 				opacity: 0;
 				pointer-events: none;
 			}
 
-			/* Not a workspace page: nothing here will ever call `done`. */
+			/* Not a workspace page: nothing here will ever call `finish`. */
 			.no-starting #starting {
 				display: none;
 			}
@@ -210,7 +210,7 @@
 				<p id="starting-title">Opening your workspace</p>
 				<!--
 					`>>>` is the Python prompt, which is what this whole application
-					is for -- a student who has met the shell recognises it before
+					is for -- a student who has met the shell recognizes it before
 					they have read a word. It costs one line and nothing loaded.
 				-->
 				<p id="starting-said">
@@ -259,19 +259,18 @@
 					starting: "waking up",
 					identity: "checking who you are",
 					workspace: "finding your workspace",
-					files: "laying out your files",
 					connecting: "connecting to your workspace",
 				};
 
 				let gone = false;
 
-				window.__starting = {
+				window.__startup = {
 					at(stage) {
-						const said = STAGES[stage];
+						const text = STAGES[stage];
 						const element = document.getElementById("starting-stage");
-						if (!gone && said && element) element.textContent = said;
+						if (!gone && text && element) element.textContent = text;
 					},
-					done() {
+					finish() {
 						if (gone) return;
 						gone = true;
 						const element = document.getElementById("starting");

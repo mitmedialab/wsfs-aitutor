@@ -44,6 +44,14 @@ def parse_connection_string(connection: str) -> tuple[str, str | None]:
 
 @final
 class YSweet:
+    """An `ICollaboration` over a Y-Sweet server's document API.
+
+    `connection` is a `Y_SWEET_CONNECTION_STRING` (see
+    `parse_connection_string`). `transport` replaces the network, for tests.
+    Every method raises `RuntimeError` when Y-Sweet answers 4xx or 5xx,
+    except `document`, which reads such an answer as an empty room.
+    """
+
     def __init__(
         self, connection: str, *, transport: httpx.AsyncBaseTransport | None = None
     ) -> None:
@@ -67,36 +75,50 @@ class YSweet:
         return self._client
 
     async def aclose(self) -> None:
+        """Close the kept connection. The next call opens a new one."""
         if self._client is not None and not self._client.is_closed:
             await self._client.aclose()
         self._client = None
 
     async def create(self, room: str) -> None:
-        await self._sent("POST", "/doc/new", json={"docId": room})
+        await self._send("POST", "/doc/new", json={"docId": room})
 
     async def document(self, room: str) -> bytes:
-        """A room nobody has written to reads as nothing, not as an error."""
+        """The room's whole document, as one Yjs update.
+
+        A room nobody has made or written to reads as nothing (404, or an
+        empty update). Any other failure raises `RuntimeError`: read as
+        empty, it would pass for an empty room
+        (`test_a_room_that_could_not_be_read_raises_rather_than_reading_as_empty`)."""
         answer = await self._connection().get(f"/doc/{room}/as-update")
-        if answer.status_code != 200:
+        if answer.status_code == 404:
             return b""
+        if answer.status_code != 200:
+            raise RuntimeError(f"y-sweet read of {room}: {answer.status_code} {answer.text[:200]}")
         return b"" if answer.content == b"\x00\x00" else answer.content
 
     async def send(self, room: str, update: bytes) -> None:
-        await self._sent(
+        await self._send(
             "POST",
             f"/doc/{room}/update",
             content=update,
             headers={"content-type": "application/octet-stream"},
         )
 
-    async def token(self, room: str) -> dict[str, Any]:
-        """A client token for this one room, for the browser's provider."""
-        answer = await self._sent(
-            "POST", f"/doc/{room}/auth", json={"authorization": "full"}
+    async def token(self, room: str, *, writable: bool = True) -> dict[str, Any]:
+        """A client token for this one room, for the browser's provider.
+
+        Full access, or with `writable=False` read-only: the server refuses
+        that browser's updates. Who may have which is the caller's decision
+        (`routes/collaboration.py`)."""
+        answer = await self._send(
+            "POST",
+            f"/doc/{room}/auth",
+            json={"authorization": "full" if writable else "read-only"},
         )
         return answer.json()
 
-    async def _sent(self, method: str, path: str, **carrying) -> httpx.Response:
+    async def _send(self, method: str, path: str, **carrying) -> httpx.Response:
         answer = await self._connection().request(method, path, **carrying)
         if answer.status_code >= 400:
             raise RuntimeError(

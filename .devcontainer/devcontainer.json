@@ -59,6 +59,7 @@
   "remoteEnv": {
     "PATH": "${containerEnv:PATH}:/home/vscode/.local/bin",
     "POETRY_VIRTUALENVS_IN_PROJECT": "true",
-    "DB_HOST": "host.docker.internal:5556"
+    "DB_HOST": "host.docker.internal:5556",
+    "AI_TUTOR_DB_DATA": "ai_tutor_db"
   }
 }

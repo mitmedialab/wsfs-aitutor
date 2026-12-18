@@ -8,8 +8,11 @@
  *
  *   1. it READS the deck: which card the person keeps missing, from the
  *      study counts in the file -- and asked not to, changes nothing
- *   2. it EDITS the deck: adds cards, marked as its own, which the person's
- *      editor shows at once; "undo the tutor's change" takes them back
+ *   2. it OFFERS to edit the deck: new cards, as a card in the chat that
+ *      changes nothing until the person presses Apply; applied, they are
+ *      marked as its own, and "undo the tutor's change" takes them back.
+ *      Then the person lets it change their files without asking, and the
+ *      rest is made as the tutor makes it
  *   3. while it edits a card, the person types into that card in another
  *      tab: both are kept
  *   4. a beat: it puts a snare on beats 2 and 4
@@ -120,8 +123,20 @@ try {
   check((await stored(DECK)) === before, "and leaves the deck as it was");
 
   // ── 2 ───────────────────────────────────────────────────────────────────
-  console.log("\nthe tutor edits the deck");
+  console.log("\nthe tutor offers new cards, and the person applies them");
+  const asked = await stored(DECK);
   await ask(a, "Please add two new flashcards to my deck to help me with the Golgi apparatus.");
+  const offered = a.locator('[data-region="tool-proposal"][data-tool="edit_document"][data-state="offered"]');
+  check(await until(a, async () => (await offered.count()) >= 1, 30_000), "its change is a card to apply");
+  check((await stored(DECK)) === asked, "and nothing has changed before the person applies it");
+  for (let n = 0; n < 4 && (await offered.count()) > 0; n++) {
+    await offered.first().locator('[data-region="proposal-apply"]').click();
+    await a.waitForTimeout(400);
+  }
+  check(
+    (await a.locator('[data-region="tool-proposal"][data-tool="edit_document"][data-state="applied"]').count()) >= 1,
+    "Apply makes it, and the card says so",
+  );
   check(
     await until(a, async () => ((await json(DECK))?.cards ?? []).filter((one) => one.by === "tutor").length >= 1, 120_000),
     "new cards are in the file, marked as the tutor's",
@@ -149,6 +164,14 @@ try {
   );
 
   // ── 3 ───────────────────────────────────────────────────────────────────
+  console.log("\nthe person lets the tutor change their files without asking");
+  await a.locator('[data-region="changes-without-asking"]').first().click();
+  check(
+    (await a.locator('[data-region="changes-without-asking"]').first().getAttribute("aria-pressed")) === "true" &&
+      (await a.evaluate(() => localStorage.getItem("tutor:changes-without-asking"))) === "true",
+    "the switch is on, and kept in this browser",
+  );
+
   console.log("\nthe tutor edits a card while the person types into it, in another tab");
   await open(b, DECK);
   // The ribosomes card, wherever it is now.
@@ -254,7 +277,7 @@ try {
     }),
     "bonded to the carbon",
   );
-  check(await until(a, async () => /methane/i.test(await a.locator('[data-region="recognised"]:visible').innerText().catch(() => ""))), "and the kit now says methane");
+  check(await until(a, async () => /methane/i.test(await a.locator('[data-region="recognized"]:visible').innerText().catch(() => ""))), "and the kit now says methane");
 
   check(errors.length === 0, "no page errors", errors.slice(0, 3).join(" | "));
 } finally {

@@ -1,3 +1,8 @@
+<!--
+  @component
+  A menu button choosing light, dark, or the system's appearance. Remembered
+  by `mode-watcher`. Takes no props.
+-->
 <script lang="ts">
   /**
    * Light, dark, or whatever the machine says.
@@ -19,7 +24,7 @@
     { mode: "system", label: "System", icon: MonitorIcon, choose: () => resetMode() },
   ] as const;
 
-  const chosen = $derived(
+  const current = $derived(
     choices.find(({ mode }) => mode === userPrefersMode.current) ?? choices[2],
   );
 </script>
@@ -33,15 +38,15 @@
         size="icon-sm"
         aria-label="Appearance"
         data-region="mode-toggle"
-        data-mode={chosen.mode}
+        data-mode={current.mode}
       >
-        <chosen.icon />
+        <current.icon />
       </Button>
     {/snippet}
   </DropdownMenu.Trigger>
   <DropdownMenu.Content align="end" class="min-w-36">
     {#each choices as choice (choice.mode)}
-      <DropdownMenu.Item onSelect={choice.choose} data-checked={choice === chosen}>
+      <DropdownMenu.Item onSelect={choice.choose} data-checked={choice === current}>
         <choice.icon class="size-4" />
         {choice.label}
       </DropdownMenu.Item>

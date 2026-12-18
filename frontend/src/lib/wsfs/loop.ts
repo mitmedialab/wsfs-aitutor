@@ -33,7 +33,7 @@ export type Cycle = {
    * than leaving it open for a server that has no reason to close it.
    */
   follow: (token: string, alive: () => void, until: AbortSignal) => Promise<void>;
-  failed?: (reason: unknown) => void;
+  onFailure?: (reason: unknown) => void;
 };
 
 export type Loop = { stop: () => void; nudge: () => void };
@@ -46,7 +46,7 @@ export type Loop = { stop: () => void; nudge: () => void };
  * still arrive together. Everything that retries in this package spreads
  * itself the same way.
  */
-export const jittered = (delay: number) => delay / 2 + Math.random() * (delay / 2);
+export const jitter = (delay: number) => delay / 2 + Math.random() * (delay / 2);
 
 const sleep = (ms: number) => new Promise<void>((wake) => setTimeout(wake, ms));
 
@@ -58,24 +58,24 @@ const sleep = (ms: number) => new Promise<void>((wake) => setTimeout(wake, ms));
 const watchdog = (after: number) => {
   let bark: () => void;
   let timer: ReturnType<typeof setTimeout>;
-  const expired = new Promise<void>((wake) => (bark = wake));
+  const expiry = new Promise<void>((wake) => (bark = wake));
   const reset = () => {
     clearTimeout(timer);
     timer = setTimeout(() => bark(), after);
   };
   reset();
-  return { expired, reset, stop: () => clearTimeout(timer) };
+  return { expiry, reset, stop: () => clearTimeout(timer) };
 };
 
 export const run = (cycle: Cycle, timing: Timing = DEFAULTS): Loop => {
   let stopped = false;
   let backoff = timing.minBackoffMs;
   let wake: (() => void) | undefined;
-  let reading: AbortController | undefined;
+  let streamController: AbortController | undefined;
 
   const rest = async () => {
-    const waited = new Promise<void>((resume) => (wake = resume));
-    await Promise.race([sleep(jittered(backoff)), waited]);
+    const wakeup = new Promise<void>((resume) => (wake = resume));
+    await Promise.race([sleep(jitter(backoff)), wakeup]);
     wake = undefined;
     backoff = Math.min(backoff * 2, timing.maxBackoffMs);
   };
@@ -84,20 +84,20 @@ export const run = (cycle: Cycle, timing: Timing = DEFAULTS): Loop => {
     const token = await cycle.reconcile();
     if (stopped) return; // stopped mid-reconcile: do not open a stream nobody wants
     const guard = watchdog(timing.watchdogMs);
-    reading = new AbortController();
+    streamController = new AbortController();
     backoff = timing.minBackoffMs; // a stream that reconciled is established
     try {
       await Promise.race([
-        cycle.follow(token, guard.reset, reading.signal),
-        guard.expired,
+        cycle.follow(token, guard.reset, streamController.signal),
+        guard.expiry,
       ]);
     } finally {
       guard.stop();
       // Whichever side of the race won, this stream is over. A watchdog that
       // fires on a proxy holding the connection open is the case that matters:
       // nothing else would ever hand the socket back.
-      reading.abort();
-      reading = undefined;
+      streamController.abort();
+      streamController = undefined;
     }
   };
 
@@ -106,7 +106,7 @@ export const run = (cycle: Cycle, timing: Timing = DEFAULTS): Loop => {
       try {
         await once();
       } catch (reason) {
-        cycle.failed?.(reason);
+        cycle.onFailure?.(reason);
       }
       if (!stopped) await rest();
     }
@@ -115,7 +115,7 @@ export const run = (cycle: Cycle, timing: Timing = DEFAULTS): Loop => {
   return {
     stop: () => {
       stopped = true;
-      reading?.abort();
+      streamController?.abort();
       wake?.();
     },
     /**
@@ -134,7 +134,7 @@ export const run = (cycle: Cycle, timing: Timing = DEFAULTS): Loop => {
     nudge: () => {
       backoff = timing.minBackoffMs;
       wake?.();
-      reading?.abort();
+      streamController?.abort();
     },
   };
 };
@@ -146,7 +146,7 @@ export const run = (cycle: Cycle, timing: Timing = DEFAULTS): Loop => {
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type { jitterBounds, timeline } from "./loop.harness";
 
-declare namespace jittered {
+declare namespace jitter {
   /** somewhere in the back half of the delay, and spread across it */
   export type BackHalf = Expect<
     Invoke<typeof jitterBounds, [delay: 1000]>,

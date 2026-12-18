@@ -2,7 +2,7 @@
 
 This repository's own code is under the MIT license (`LICENSE`). It depends on
 other people's software, installed by `npm` and `poetry` rather than copied in.
-Their licences are their own. This page covers the ones a deployment should
+Their licenses are their own. This page covers the ones a deployment should
 know about; the lock files (`frontend/package-lock.json`, `backend/poetry.lock`)
 list everything.
 
@@ -10,14 +10,21 @@ list everything.
 
 - **tldraw** (the whiteboard: `tldraw`, `@tldraw/assets`) is under the
   [tldraw license](https://github.com/tldraw/tldraw/blob/main/LICENSE.md), which
-  is not an open-source licence. This app passes no licence key, so a production
-  build shows tldraw's watermark. Whether a deployment needs a licence from tldraw
-  depends on that licence's terms and on the deployment. Read them, or remove
+  is not an open-source license. This app passes no license key, so a production
+  build shows tldraw's watermark. Whether a deployment needs a license from tldraw
+  depends on that license's terms and on the deployment. Read them, or remove
   the whiteboard.
 - **Desmos** (graphs on the whiteboard) is not a dependency. Its API is loaded
   at runtime from desmos.com, using a key the deployment brings
   (`DESMOS_API_KEY`), under Desmos's API terms. Without a key the whiteboard
   hides it.
+- **Zoom's Video SDK** (`@zoom/videosdk`: calls beside a shared workspace) is
+  under [Zoom's Video SDK terms](https://explore.zoom.us/en/video-sdk-terms/),
+  not an open-source license. It is installed by `npm`, and nothing of it is
+  copied into this repository. At runtime it loads its media workers from
+  Zoom's CDN, and calls go through Zoom's service, using a Video SDK app the
+  deployment brings (`ZOOM_VIDEO_SDK_KEY`, `ZOOM_VIDEO_SDK_SECRET`). Without
+  one, the workspace offers no call and the SDK is never fetched.
 - **Liveblocks** (`COLLABORATION=liveblocks`) is a hosted service with its own
   terms. Its client libraries (`@liveblocks/client`, `@liveblocks/yjs`) are
   Apache-2.0.
@@ -27,15 +34,15 @@ list everything.
 
 ## Running code in the browser
 
-| What | Package | Licence |
+| What | Package | License |
 |---|---|---|
-| Python | `pyodide` | MPL-2.0; it fetches its packages from the jsDelivr CDN at runtime, each under its own licence |
+| Python | `pyodide` | MPL-2.0; it fetches its packages from the jsDelivr CDN at runtime, each under its own license |
 | C and C++ | `@yowasp/clang` (LLVM/Clang built for WebAssembly) | ISC for the package; LLVM is Apache-2.0 with LLVM exceptions |
 | WASI shim for it | `@bjorn3/browser_wasi_shim` | MIT or Apache-2.0 |
 
 ## The editor and the page
 
-| What | Package | Licence |
+| What | Package | License |
 |---|---|---|
 | Code editor | `monaco-editor`, `monaco-languageclient`, `@codingame/monaco-vscode-*` | MIT |
 | Python language server | `browser-basedpyright`, `@typefox/pyright-browser` | MIT |
@@ -43,9 +50,8 @@ list everything.
 | Panels | `dockview` | MIT |
 | Shared documents | `yjs`, `y-protocols`, `y-indexeddb`, `y-monaco`, `@y-sweet/client` | MIT |
 | Notebooks | `@jupyterlab/nbformat`, `@lumino/*` | BSD-3-Clause |
-| Maths | `katex` | MIT |
+| Math | `katex` | MIT |
 | Markdown | `streamdown-svelte`, `@streamdown-svelte/math`, `ai` | Apache-2.0 |
-| Forms | `@sjsf/form` | MIT and Apache-2.0 |
 | File trees | `@pierre/trees`, `@pierre/theme` | Apache-2.0 |
 | Zip files | `jszip` | MIT or GPL-3.0-or-later (used under MIT) |
 | Interface | `bits-ui`, `shadcn-svelte`, `tailwindcss`, `daisyui` | MIT |
@@ -55,7 +61,7 @@ list everything.
 
 ## The backend
 
-| What | Package | Licence |
+| What | Package | License |
 |---|---|---|
 | Web framework | `fastapi`, `pydantic`, `httpx` | MIT, MIT, BSD-3-Clause |
 | Database | `sqlmodel`, `sqlalchemy`, `alembic`, `pgvector` | MIT |
@@ -70,14 +76,19 @@ list everything.
 
 ## Services run beside it
 
-| What | Image | Licence |
+| What | Image | License |
 |---|---|---|
 | Database | `pgvector/pgvector:pg16` | PostgreSQL License, with pgvector under the PostgreSQL License |
 | Collaboration (`COLLABORATION=y-sweet`) | `ghcr.io/jamsocket/y-sweet` | MIT |
 
 ## Vendored here
 
-`frontend/suede.nests`, `frontend/suede.nests.sweater-vest` and
-`frontend/suede.sweater-vest` are copies of small libraries by this project's
-author. Each folder's `.gitrepo` names its upstream repository. They are
-included as they are, under the MIT license, as this repository is.
+`frontend/suede.nests`, `frontend/suede.nests.sweater-vest`,
+`frontend/suede.sweater-vest` and `frontend/suede.schemer` are copies of small
+libraries by this project's author. Each folder's `.gitrepo` names its upstream
+repository. They are included under the MIT license, as this repository is: the
+two test libraries as they are, and `suede.schemer` (which draws a JSON Schema
+as a form, for the settings editor in `frontend/src/lib/editors/settings/`)
+with the small changes its `README.md` lists. `suede.nests.sweater-vest`,
+`suede.nests.schemer` and `suede.sweater-vest.schemer` are links to the copies
+beside them, where each library looks for what it uses.

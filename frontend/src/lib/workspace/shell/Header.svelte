@@ -1,19 +1,21 @@
+<!--
+  @component
+  The strip above a workspace: the host's `destinations` on the left, the
+  workspace's title with its event and course in the middle, and the host's
+  `actions`, the light/dark toggle and the host's `account` on the right.
+-->
 <script lang="ts">
   /**
    * What sits above a workspace: where you can go, what you are looking at,
    * and how it should be painted.
    *
    * The middle column names the workspace twice over -- once by its own name
-   * and once by the course event it belongs to -- because the same workspace
+   * and once by the activity it belongs to -- because the same workspace
    * exists for several events and the name alone does not say which.
    */
   import type { Snippet } from "svelte";
-  import CircleHelpIcon from "@lucide/svelte/icons/circle-help";
-  import { Button } from "../../components/ui/button";
   import { Separator } from "../../components/ui/separator";
-  import * as Tooltip from "../../components/ui/tooltip";
   import ModeToggle from "./ModeToggle.svelte";
-  import { navigation } from "./navigation";
   import type Self from "./Header.svelte";
   import type { Test } from "../../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "$lib/harness";
@@ -22,6 +24,16 @@
     title,
     event,
     course,
+    destinations,
+    actions,
+    account,
+  }: {
+    /** The workspace's own name. */
+    title: string;
+    /** The activity it belongs to: the same workspace can serve several. */
+    event: string;
+    /** The course the event is part of. */
+    course: string;
     /**
      * MORE PLACES TO GO, beside the ones this shell knows about.
      *
@@ -30,7 +42,7 @@
      * other controls that take you somewhere, under the same landmark a
      * screen reader is given to find them by.
      */
-    destinations,
+    destinations?: Snippet;
     /**
      * What the HOST does to THIS workspace, beside the one control this shell
      * owns.
@@ -44,13 +56,12 @@
      * are subscribed to. None of that is something a shell can answer or
      * should have to carry.
      */
-    actions,
-  }: {
-    title: string;
-    event: string;
-    course: string;
-    destinations?: Snippet;
     actions?: Snippet;
+    /**
+     * Who is signed in, at the far right, where people look for it: the
+     * host's, since who is signed in is a backend's answer too.
+     */
+    account?: Snippet;
   } = $props();
 </script>
 
@@ -59,26 +70,6 @@
   data-region="header"
 >
   <nav class="flex items-center gap-1" aria-label="Workspace navigation">
-    {#each navigation as destination (destination.label)}
-      <Tooltip.Provider delayDuration={200}>
-        <Tooltip.Root>
-          <Tooltip.Trigger>
-            {#snippet child({ props })}
-              <Button
-                {...props}
-                variant="ghost"
-                size="icon-sm"
-                aria-label={destination.label}
-                onclick={destination.go}
-              >
-                <destination.icon />
-              </Button>
-            {/snippet}
-          </Tooltip.Trigger>
-          <Tooltip.Content side="bottom">{destination.label}</Tooltip.Content>
-        </Tooltip.Root>
-      </Tooltip.Provider>
-    {/each}
     {#if destinations}{@render destinations()}{/if}
   </nav>
 
@@ -90,14 +81,12 @@
   </div>
 
   <div class="flex items-center justify-end gap-1">
-    <!-- <Button variant="ghost" size="icon-sm" aria-label="Help">
-      <CircleHelpIcon />
-    </Button> -->
     {#if actions}
       {@render actions()}
       <Separator orientation="vertical" class="mx-1 h-5" />
     {/if}
     <ModeToggle />
+    {#if account}{@render account()}{/if}
   </div>
 </header>
 

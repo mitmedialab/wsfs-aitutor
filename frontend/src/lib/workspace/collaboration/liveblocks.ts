@@ -1,16 +1,17 @@
 /**
  * THE ONE PLACE LIVEBLOCKS IS NAMED: its client and its Yjs provider, turned
- * into the `Enter` a room asks for (`room.svelte.ts`).
+ * into the `Enter` a room asks for (`room-types.ts`).
  *
  * Nothing else in the app knows which service carries the documents. A room
  * needs a Yjs provider that can say four things -- synced, still holding
  * changes the server has not confirmed (`ahead`), a promise for when it no
- * longer is (`handedOver`), and a way to be told when that changes (`watch`)
- * -- plus, for the whiteboard's cursors, a Yjs awareness. Any provider that
- * can say them is a drop-in replacement: `ysweet.ts` and `local.ts` beside
- * this one are two, and Hocuspocus (`unsyncedChanges`) or y-websocket with an
- * acknowledgement would be others. `index.ts` picks one, as the backend's
- * `COLLABORATION` says. See `COLLABORATION.md`.
+ * longer is (`waitForHandOver`), and a way to be told when that changes (`watch`)
+ * -- plus, for other people's carets in code and cursors on the whiteboard,
+ * a Yjs awareness. Any provider that can say them is a drop-in replacement:
+ * `ysweet.ts` and `local.ts` beside this one are two, and Hocuspocus
+ * (`unsyncedChanges`) or y-websocket with an acknowledgment would be others.
+ * `index.ts` picks one, as the backend's `COLLABORATION` says. See
+ * `COLLABORATION.md`.
  *
  * The backend's half is `backend/wsfs/collaboration/` -- create a room, read
  * its document, send it an update -- and is just as replaceable.
@@ -21,7 +22,7 @@ import type { Enter } from "../room.svelte";
 
 type LiveblocksClient = ReturnType<typeof createClient>;
 
-const synchronized = (provider: LiveblocksYjsProvider) =>
+const isSynchronized = (provider: LiveblocksYjsProvider) =>
   provider.getStatus() === "synchronized";
 
 /**
@@ -32,12 +33,12 @@ const synchronized = (provider: LiveblocksYjsProvider) =>
  * through the same service, so once it has them, a read will see them.
  */
 const untilSynchronized = (liveblocks: LiveblocksClient, provider: LiveblocksYjsProvider) =>
-  new Promise<void>((done) => {
-    if (synchronized(provider)) return done();
+  new Promise<void>((resolve) => {
+    if (isSynchronized(provider)) return resolve();
     const unsubscribe = liveblocks.events.syncStatus.subscribe(() => {
-      if (!synchronized(provider)) return;
+      if (!isSynchronized(provider)) return;
       unsubscribe();
-      done();
+      resolve();
     });
   });
 
@@ -59,15 +60,15 @@ export const liveblocks = ({ token }: { token: (room: string) => Promise<{ token
     },
   });
   return (entry, doc) => {
-    const entered = client.enterRoom(entry);
-    const provider = new LiveblocksYjsProvider(entered.room, doc);
+    const session = client.enterRoom(entry);
+    const provider = new LiveblocksYjsProvider(session.room, doc);
     return {
       provider: Object.assign(provider, {
         ahead: () => provider.getStatus() === "synchronizing",
-        handedOver: () => untilSynchronized(client, provider),
-        watch: (changed: () => void) => client.events.syncStatus.subscribe(changed),
+        waitForHandOver: () => untilSynchronized(client, provider),
+        watch: (onChange: () => void) => client.events.syncStatus.subscribe(onChange),
       }),
-      leave: () => entered.leave(),
+      leave: () => session.leave(),
     };
   };
 };

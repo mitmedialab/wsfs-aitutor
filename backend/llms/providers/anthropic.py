@@ -1,5 +1,12 @@
+"""Claude, through Anthropic's Messages API: `AnthropicProvider`.
+
+Serves model ids beginning `claude`, when `CLAUDE_API_KEY` is set. Tool use
+is as `base.Tool` describes; `__tests__/anthropic_tools.py` shows it against
+the shapes the API streams.
+"""
+
 from ..common import Usage
-from .base import Event, GetPydanticStream, GetTextStream, Provider, ToolCall
+from .base import Event, GetPydanticStream, GetTextStream, Provider, ToolCall, openai_tool_call
 from .msg_content import Part, normalize_messages, normalize_parts
 
 from anthropic import AsyncAnthropic
@@ -30,12 +37,13 @@ api_key = os.getenv("CLAUDE_API_KEY")
 @functools.cache
 def client() -> AsyncAnthropic:
     """Built on first use, not on import: a deployment without this provider's key
-still starts, and simply does not offer its models (`configured` below)."""
+still starts, and simply does not offer its models (`is_configured` below)."""
     return AsyncAnthropic(api_key=api_key)
 
 
 @functools.cache
 def instructor_client():
+    """`client()` wrapped by instructor, for structured answers. Built on first use."""
     return instructor.from_anthropic(client())
 
 
@@ -82,10 +90,13 @@ def _to_tool_messages(request: "Provider.TextStream.Request") -> list[MessagePar
     The messages are OpenAI's, as everywhere in this package, with one
     addition: an assistant message may carry `anthropic_content`, the blocks
     this API itself produced (see `Event.Turn`), which are sent back exactly
-    -- thinking and its signature included, which this API requires.
+    -- thinking and its signature included, which this API requires. One
+    without them (another provider's turn) is rebuilt from its text and
+    `tool_calls`; any other provider's own record on it is ignored.
 
     Every `tool` message after an assistant turn is gathered into ONE user
-    message of `tool_result` blocks, which is the only shape accepted.
+    message of `tool_result` blocks, which is the only shape accepted. A
+    result's pictures go inside its block, and `is_error` is this API's own.
     """
     out: list[dict[str, Any]] = []
     for message in request.messages:
@@ -112,10 +123,8 @@ def _to_tool_messages(request: "Provider.TextStream.Request") -> list[MessagePar
         if role == "assistant":
             native = message.get("anthropic_content")
             if native:
-                # A COPY, deep: `_mark_cacheable` writes into the last block of
-                # the request it is building, and these blocks are the
-                # caller's -- sent again next round, they would arrive still
-                # marked, and the API refuses more than four marks.
+                # A deep copy, because `_mark_cacheable` writes into it. See
+                # `test_the_cache_mark_never_reaches_the_turn_the_caller_holds`.
                 out.append({"role": "assistant", "content": copy.deepcopy(list(native))})
                 continue
             blocks = _blocks_of(normalize_parts(message.get("content")))
@@ -147,13 +156,13 @@ def _to_tool_messages(request: "Provider.TextStream.Request") -> list[MessagePar
 
 
 def _to_messages(request: "Provider.TextStream.Request", cache_prefix: bool = False):
-    system_prompt, normalized = normalize_messages(request.messages)
+    system_prompt, plain_messages = normalize_messages(request.messages)
     messages: list[MessageParam] = []
     if _uses_tools(request.messages):
         messages = _to_tool_messages(request)
-        normalized = []
+        plain_messages = []
 
-    for message in normalized:
+    for message in plain_messages:
         blocks: list[Any] = []
         for part in message.parts:
             if isinstance(part, Part.Text):
@@ -230,12 +239,19 @@ def _mark_cacheable(messages: list[MessageParam]) -> None:
 
 class _TurnCollector:
     """Rebuilds the assistant's content blocks from the stream, so that tool
-    calls come out whole and the turn can be sent back verbatim."""
+    calls come out whole and the turn can be sent back verbatim.
+
+    A call is whole at its block's `content_block_stop`, its input having
+    arrived as fragments of JSON (`input_json_delta`), and is yielded then.
+    The turn is yielded at `message_stop`: the assistant's message, its calls
+    in OpenAI's shape for anybody, and the blocks themselves in
+    `anthropic_content` for this API, which with thinking on refuses a
+    conversation whose earlier turns lost any block -- or a signature.
+    """
 
     def __init__(self) -> None:
         self.blocks: list[dict[str, Any]] = []
         self.partial_json: dict[int, str] = {}
-        self.stop_reason: str | None = None
 
     def __call__(self, chunk: RawMessageStreamEvent) -> list[Any]:
         kind = getattr(chunk, "type", None)
@@ -277,16 +293,21 @@ class _TurnCollector:
                     )
                 ]
             return []
-        if kind == "message_delta":
-            self.stop_reason = getattr(chunk.delta, "stop_reason", None)  # type: ignore[union-attr]
-            return []
         if kind == "message_stop":
+            blocks = [b for b in self.blocks if b]
+            calls = [
+                openai_tool_call(ToolCall(id=b["id"], name=b["name"], input=b["input"]))
+                for b in blocks
+                if b.get("type") == "tool_use"
+            ]
             return [
                 Event.Turn(
                     type="turn",
                     payload={
-                        "anthropic_content": [b for b in self.blocks if b],
-                        "stop_reason": self.stop_reason,
+                        "role": "assistant",
+                        "content": "".join(b.get("text", "") for b in blocks if b.get("type") == "text"),
+                        **({"tool_calls": calls} if calls else {}),
+                        "anthropic_content": blocks,
                     },
                 )
             ]
@@ -294,6 +315,7 @@ class _TurnCollector:
 
 
 def delta_content_from_chunk(chunk: RawMessageStreamEvent) -> str | None:
+    """The answer's text in an event, if it carries any. Thinking is not text."""
     if not isinstance(chunk, RawContentBlockDeltaEvent):
         return None
 
@@ -347,20 +369,21 @@ def usage_from_chunk(chunk: RawMessageStreamEvent) -> Usage | None:
     models, the input side again; later values take precedence when merged.
     """
     if isinstance(chunk, RawMessageStartEvent):
-        counted = chunk.message.usage
+        usage = chunk.message.usage
     elif isinstance(chunk, RawMessageDeltaEvent):
-        counted = chunk.usage
+        usage = chunk.usage
     else:
         return None
     return Usage(
-        input_tokens=getattr(counted, "input_tokens", None),
-        output_tokens=getattr(counted, "output_tokens", None),
-        cache_read_tokens=getattr(counted, "cache_read_input_tokens", None),
-        cache_write_tokens=getattr(counted, "cache_creation_input_tokens", None),
+        input_tokens=getattr(usage, "input_tokens", None),
+        output_tokens=getattr(usage, "output_tokens", None),
+        cache_read_tokens=getattr(usage, "cache_read_input_tokens", None),
+        cache_write_tokens=getattr(usage, "cache_creation_input_tokens", None),
     )
 
 
 async def produce_raw_chunks(request: "Provider.TextStream.Request"):
+    """Start a streamed `messages.create` for the request."""
     anthropic_metadata = Provider.model_metadata(
         request, AnthropicProvider.ModelMetadata
     )
@@ -414,15 +437,21 @@ async def produce_pydantic_models[ModelT: BaseModel](
 
 
 class AnthropicProvider(Provider):
+    """Claude models (`claude...`), through Anthropic's Messages API."""
+
     PREFIXES = ("claude",)
     KEY = "CLAUDE_API_KEY"
 
     @property
-    def configured(self) -> bool:
+    def is_configured(self) -> bool:
+        """Whether `CLAUDE_API_KEY` is set."""
         return bool(api_key)
 
     @dataclass(frozen=True, kw_only=True)
     class ModelMetadata:
+        """Settings for a request to Claude, in `Request.model_metadata`.
+        Without one: no thinking said, no cache marks, 4096 tokens at most."""
+
         max_tokens: int | None = None
         """The cap on everything the model produces -- and on these models
         thinking is part of that, so a caller raising `effort` should raise

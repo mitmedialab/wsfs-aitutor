@@ -25,11 +25,11 @@ const Char = {
  * local: nothing here crosses to the other thread.
  */
 const wrapExcluder = <T extends object>(
-  proxied: T,
+  proxiedObject: T,
   local: T,
   exclude: Set<string | symbol>,
 ): T =>
-  new Proxy<T>(proxied, {
+  new Proxy<T>(proxiedObject, {
     get(target, prop, receiver) {
       if (exclude.has(prop)) target = local;
 
@@ -55,7 +55,7 @@ const decoder = new TextDecoder("utf-8");
  * Python writes stdout one byte at a time, so a line is only text once every
  * byte of it has arrived: decoding byte by byte would split characters.
  */
-const pendingLine = () => {
+const createPendingLine = () => {
   const bytes: number[] = [];
   return {
     push: (byte: number) => bytes.push(byte),
@@ -78,7 +78,7 @@ const io = (
   /** Sends whatever stdout is still pending, as the last line of a run. */
   flush: () => void;
 } => {
-  const line = pendingLine();
+  const line = createPendingLine();
 
   /**
    * One line, whenever Python asks to read.
@@ -409,7 +409,7 @@ export class PyodideInstance {
      * because it is the obvious worry:
      *
      *   - `print(...)` writes to stdout and arrives as a `stream` output. It
-     *     never travelled this path.
+     *     never traveled this path.
      *   - matplotlib figures are pushed out by `patch_matplotlib.py` calling
      *     `__python_web_kernel_emit_matplotlib` when `plt.show()` runs -- an
      *     explicit emit, not a returned value.

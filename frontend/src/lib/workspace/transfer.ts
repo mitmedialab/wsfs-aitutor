@@ -5,7 +5,7 @@
  * becomes when somebody asks to keep a copy of it, and what a copy chosen
  * from a disk becomes on the way back in.
  *
- * NOTHING HERE MUTATES A WORKSPACE, and that is deliberate. `chosen` hands
+ * NOTHING HERE MUTATES A WORKSPACE, and that is deliberate. `prepareUploads` hands
  * back paths and bytes and stops; putting them somewhere is the tree's
  * business, because the tree already owns the one creation path -- draft,
  * name, create -- that keeps the mapping, the announcements and the outbox in
@@ -14,7 +14,7 @@
  */
 import type { Path, Workspace } from "../wsfs";
 import { holderOf, nameOf } from "./paths";
-import { inlinedNotebook } from "../notebook/outputs";
+import { inlineNotebook } from "../editors/notebook/outputs";
 
 const encoder = new TextEncoder();
 
@@ -30,7 +30,7 @@ const WORKSPACE = "workspace";
  * writing down: an empty folder has no files to imply it, and a person who
  * made one meant to have it.
  */
-export type Archived = { name: string; bytes?: Uint8Array };
+export type ArchiveEntry = { name: string; bytes?: Uint8Array };
 
 const CRC = (() => {
   const table = new Uint32Array(256);
@@ -57,20 +57,20 @@ const crc32 = (bytes: Uint8Array): number => {
  * short file, where the deflate header costs more than it saves. Either way
  * the member is stored as it stands, which every unzipper reads.
  */
-const deflated = async (bytes: Uint8Array): Promise<Uint8Array | undefined> => {
+const deflate = async (bytes: Uint8Array): Promise<Uint8Array | undefined> => {
   if (typeof CompressionStream === "undefined") return undefined;
-  const packed = new Uint8Array(
+  const deflatedBytes = new Uint8Array(
     await new Response(
       new Blob([bytes as BufferSource])
         .stream()
         .pipeThrough(new CompressionStream("deflate-raw")),
     ).arrayBuffer(),
   );
-  return packed.byteLength < bytes.byteLength ? packed : undefined;
+  return deflatedBytes.byteLength < bytes.byteLength ? deflatedBytes : undefined;
 };
 
 /** The clock as a zip records it: two packed 16-bit fields, since 1980. */
-const stamped = (at: Date) => ({
+const encodeTimestamp = (at: Date) => ({
   time: (at.getHours() << 11) | (at.getMinutes() << 5) | (at.getSeconds() >> 1),
   date:
     ((Math.max(at.getFullYear(), 1980) - 1980) << 9) |
@@ -83,26 +83,26 @@ type Member = {
   directory: boolean;
   method: number;
   crc: number;
-  packed: Uint8Array;
+  packedBytes: Uint8Array;
   size: number;
   time: number;
   date: number;
 };
 
-const prepared = async (entry: Archived, at: Date): Promise<Member> => {
+const prepareMember = async (entry: ArchiveEntry, at: Date): Promise<Member> => {
   const directory = entry.bytes === undefined;
   const bytes = entry.bytes ?? new Uint8Array();
-  const compressed = directory ? undefined : await deflated(bytes);
+  const compressedBytes = directory ? undefined : await deflate(bytes);
   return {
     name: encoder.encode(
       directory && !entry.name.endsWith("/") ? `${entry.name}/` : entry.name,
     ),
     directory,
-    method: compressed === undefined ? 0 : 8,
+    method: compressedBytes === undefined ? 0 : 8,
     crc: crc32(bytes),
-    packed: compressed ?? bytes,
+    packedBytes: compressedBytes ?? bytes,
     size: bytes.byteLength,
-    ...stamped(at),
+    ...encodeTimestamp(at),
   };
 };
 
@@ -119,7 +119,7 @@ const localHeader = (member: Member): Uint8Array => {
   field.setUint16(10, member.time, true);
   field.setUint16(12, member.date, true);
   field.setUint32(14, member.crc, true);
-  field.setUint32(18, member.packed.byteLength, true);
+  field.setUint32(18, member.packedBytes.byteLength, true);
   field.setUint32(22, member.size, true);
   field.setUint16(26, member.name.byteLength, true);
   field.setUint16(28, 0, true); // no extra field
@@ -138,7 +138,7 @@ const centralHeader = (member: Member, offset: number): Uint8Array => {
   field.setUint16(12, member.time, true);
   field.setUint16(14, member.date, true);
   field.setUint32(16, member.crc, true);
-  field.setUint32(20, member.packed.byteLength, true);
+  field.setUint32(20, member.packedBytes.byteLength, true);
   field.setUint32(24, member.size, true);
   field.setUint16(28, member.name.byteLength, true);
   // Extra, comment, disk and attribute fields are all zero, except the one
@@ -174,10 +174,10 @@ const endOfDirectory = (
  * No zip64: an archive of a student's workspace is megabytes, and the shape
  * that would carry more is the shape nothing here will ever produce.
  */
-export const zipped = async (entries: readonly Archived[]): Promise<Blob> => {
+export const zip = async (entries: readonly ArchiveEntry[]): Promise<Blob> => {
   const at = new Date();
   const members = await Promise.all(
-    entries.map((entry) => prepared(entry, at)),
+    entries.map((entry) => prepareMember(entry, at)),
   );
 
   const parts: Uint8Array[] = [];
@@ -187,8 +187,8 @@ export const zipped = async (entries: readonly Archived[]): Promise<Blob> => {
   for (const member of members) {
     central.push(centralHeader(member, offset));
     const head = localHeader(member);
-    parts.push(head, member.packed);
-    offset += head.byteLength + member.packed.byteLength;
+    parts.push(head, member.packedBytes);
+    offset += head.byteLength + member.packedBytes.byteLength;
   }
 
   const directorySize = central.reduce((all, one) => all + one.byteLength, 0);
@@ -205,24 +205,24 @@ export const zipped = async (entries: readonly Archived[]): Promise<Blob> => {
 
 type Readable = Pick<Workspace, "index" | "read"> & Partial<Pick<Workspace, "assets">>;
 
-const bytesOf = (held: { kind: string; text?: string; bytes?: Uint8Array }) =>
-  held.kind === "text"
-    ? encoder.encode(held.text ?? "")
-    : (held.bytes ?? new Uint8Array());
+const bytesOf = (payload: { kind: string; text?: string; bytes?: Uint8Array }) =>
+  payload.kind === "text"
+    ? encoder.encode(payload.text ?? "")
+    : (payload.bytes ?? new Uint8Array());
 
 /**
  * What a file is once it leaves the workspace. A notebook's figures and long
  * output are in the workspace's blob store, named from the file
  * (`notebook/outputs.ts`): they are put back, so it works in Jupyter.
  */
-const outgoing = async (
+const encodeForExport = async (
   workspace: Readable,
   path: Path,
-  held: { kind: string; text?: string; bytes?: Uint8Array },
+  payload: { kind: string; text?: string; bytes?: Uint8Array },
 ) =>
-  held.kind === "text" && /\.ipynb$/i.test(path) && workspace.assets
-    ? encoder.encode(await inlinedNotebook(held.text ?? "", workspace.assets.get))
-    : bytesOf(held);
+  payload.kind === "text" && /\.ipynb$/i.test(path) && workspace.assets
+    ? encoder.encode(await inlineNotebook(payload.text ?? "", workspace.assets.get))
+    : bytesOf(payload);
 
 /**
  * How much of a path is the folder HOLDING the one being downloaded -- which
@@ -239,10 +239,10 @@ const heading = (folder: Path) =>
  * wherever the person happened to be. The root is the exception, because it
  * has no holder and no name -- see `download`, which gives it one.
  */
-export const gathered = async (
+export const gatherArchive = async (
   workspace: Readable,
   folder: Path,
-): Promise<Archived[]> => {
+): Promise<ArchiveEntry[]> => {
   const index = workspace.index();
   const within = folder === "" ? "" : `${folder}/`;
   const from = heading(folder);
@@ -251,22 +251,22 @@ export const gathered = async (
     .filter((path) => path.startsWith(within))
     .sort();
 
-  const held = (
+  const archiveEntries = (
     await Promise.all(
-      under.map(async (path): Promise<Archived | undefined> => {
+      under.map(async (path): Promise<ArchiveEntry | undefined> => {
         const name = path.slice(from);
         if (index.at(path)?.type === "folder") return { name };
         const payload = await workspace.read(path);
         // A blob the store has lost is left out rather than zipped as an empty file.
         if (payload?.kind === "binary" && payload.missing) return undefined;
-        return { name, bytes: payload ? await outgoing(workspace, path, payload) : new Uint8Array() };
+        return { name, bytes: payload ? await encodeForExport(workspace, path, payload) : new Uint8Array() };
       }),
     )
-  ).filter((one): one is Archived => one !== undefined);
+  ).filter((one): one is ArchiveEntry => one !== undefined);
 
   // The folder's own entry, so downloading an empty one still arrives as a
   // folder. The root has no entry to write, and needs none.
-  return folder === "" ? held : [{ name: folder.slice(from) }, ...held];
+  return folder === "" ? archiveEntries : [{ name: folder.slice(from) }, ...archiveEntries];
 };
 
 /**
@@ -299,30 +299,30 @@ export const save = (name: string, blob: Blob): void => {
  */
 export const download = async (
   workspace: Readable,
-  asked: Path,
+  requestedPath: Path,
 ): Promise<{ name: string; blob: Blob }> => {
   /** A folder's path carries a trailing separator here and nowhere below. */
-  const path = asked.replace(/\/$/, "");
+  const path = requestedPath.replace(/\/$/, "");
   const entry = path === "" ? undefined : workspace.index().at(path);
   if (entry !== undefined && entry.type === "file") {
     const payload = await workspace.read(path);
     if (payload?.kind === "binary" && payload.missing)
       throw new Error(`${path}: its contents are no longer stored`);
     const blob = new Blob(
-      [(payload ? await outgoing(workspace, path, payload) : new Uint8Array()) as BufferSource],
+      [(payload ? await encodeForExport(workspace, path, payload) : new Uint8Array()) as BufferSource],
       { type: payload?.kind === "binary" ? payload.mime : "text/plain" },
     );
-    const named = { name: nameOf(path), blob };
-    save(named.name, named.blob);
-    return named;
+    const file = { name: nameOf(path), blob };
+    save(file.name, file.blob);
+    return file;
   }
 
-  const named = {
+  const file = {
     name: `${path === "" ? WORKSPACE : nameOf(path)}.zip`,
-    blob: await zipped(await gathered(workspace, path)),
+    blob: await zip(await gatherArchive(workspace, path)),
   };
-  save(named.name, named.blob);
-  return named;
+  save(file.name, file.blob);
+  return file;
 };
 
 /* -------------------------------------------------------------------------
@@ -330,7 +330,7 @@ export const download = async (
  * ---------------------------------------------------------------------- */
 
 /** A file chosen from a disk, as the workspace would take it. */
-export type Chosen = {
+export type ChosenFile = {
   /** Where it goes, relative to wherever the upload is landing. */
   path: Path;
   content: string | Uint8Array;
@@ -361,19 +361,28 @@ const asText = (bytes: Uint8Array): string | undefined => {
 const TEXT = "text/plain";
 
 /**
- * What a file picker handed back, ready to be created.
+ * A file from a disk: as a picker hands it over, or with the path a drop
+ * found it at (`tree-drops.ts`), which a `File` has nowhere to carry.
+ */
+export type FromDisk = File | { path: Path; file: File };
+
+/**
+ * What a file picker or a drop handed over, ready to be created.
  *
  * `webkitRelativePath` is what a directory picker fills in, and it carries
  * the folder the person chose at its head -- which is the point, because it
- * is the folder they mean to end up with.
+ * is the folder they mean to end up with. A dropped folder's files say the
+ * same thing in their `path`.
  */
-export const chosen = async (files: readonly File[]): Promise<Chosen[]> =>
+export const prepareUploads = async (files: readonly FromDisk[]): Promise<ChosenFile[]> =>
   Promise.all(
-    files.map(async (file) => {
+    files.map(async (one) => {
+      const { file, path } =
+        "file" in one ? one : { file: one, path: one.webkitRelativePath || one.name };
       const bytes = new Uint8Array(await file.arrayBuffer());
       const text = asText(bytes);
       return {
-        path: (file.webkitRelativePath || file.name).replace(/^\/+/, ""),
+        path: path.replace(/^\/+/, ""),
         content: text ?? bytes,
         mime: text === undefined ? file.type || "application/octet-stream" : TEXT,
       };
@@ -388,11 +397,11 @@ export const chosen = async (files: readonly File[]): Promise<Chosen[]> =>
  * it, since the tree is told about each of these one at a time.
  */
 export const foldersFor = (paths: readonly Path[]): Path[] => {
-  const needed = new Set<Path>();
+  const ancestors = new Set<Path>();
   for (const path of paths) {
     const parts = path.split("/").slice(0, -1);
     for (let depth = 1; depth <= parts.length; depth++)
-      needed.add(`${parts.slice(0, depth).join("/")}/`);
+      ancestors.add(`${parts.slice(0, depth).join("/")}/`);
   }
-  return [...needed].sort((left, right) => left.length - right.length);
+  return [...ancestors].sort((left, right) => left.length - right.length);
 };

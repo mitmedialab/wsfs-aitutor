@@ -5,7 +5,7 @@
  * how to authenticate, because both belong to whoever mounted it, and it
  * turns the generated shapes into requests.
  */
-import { jittered } from "./loop";
+import { jitter } from "./loop";
 import type { Payload } from "./content";
 import type {
   History,
@@ -13,44 +13,82 @@ import type {
   Response,
   Snapshot,
   StreamEvent,
-  Submitted,
+  SubmittedRequest,
   Transaction,
   Version,
-  Answering,
+  AnswerEvent,
   ToolAnswer,
-  Asked,
-  Asking,
+  QueryReceipt,
+  UserQuery,
+  CardChoice,
   Transcript,
+  WatchedState,
 } from "./contract";
 
-export type Authorized = () => HeadersInit | Promise<HeadersInit>;
+/**
+ * The headers that authenticate a request, asked for before every request.
+ *
+ * Called per request rather than once, so a token refreshed between two
+ * requests is used by the second. See {@link Reauthorizer} for a token the
+ * server refused.
+ */
+export type Authorizer = () => HeadersInit | Promise<HeadersInit>;
 
 /**
  * Get a token that works, having just been told the last one did not.
  *
- * Optional, and what it is for is the case `Authorized` cannot cover: a token
+ * Optional, and what it is for is the case `Authorizer` cannot cover: a token
  * that looked live to the client and was refused anyway -- a clock adrift, a
  * signing key changed under a running server, a session ended somewhere else.
  * False means there is no getting one, and the refusal stands.
  */
-export type Reauthorized = () => Promise<boolean>;
+export type Reauthorizer = () => Promise<boolean>;
 
 const REFUSED_AUTH = 401;
 
-export type Reading = {
+/** What {@link Transport.follow} reports to, as the event stream is read. */
+export type StreamListener = {
   /** Any traffic at all, heartbeats included -- what a watchdog is armed on. */
   alive: () => void;
+  /** One event from the stream, in the order the server sent it. */
   event: (event: StreamEvent) => void;
-  failed: (reason: unknown) => void;
+  /**
+   * Where one of the workspace's watched files stands (an `event: watched`):
+   * told for each as the stream opens, and again each time the server checks
+   * one. Not a change to a file, so never handed to `event`.
+   */
+  onWatchedState?: (state: WatchedState) => void;
+  /**
+   * The stream is over: refused, broken, or ended by the server. Called at
+   * most once, and never after `close`.
+   */
+  onFailure: (reason: unknown) => void;
 };
 
+/** An open event stream. `close` ends it without calling `onFailure`. */
 export type Subscription = { close: () => void };
 
+/**
+ * Every request the workspace client makes, scoped by workspace and
+ * authorized alike. {@link http} is the one implementation that talks to a
+ * server; a test hands `connect` a fake of its own.
+ *
+ * `submit` answers a refusal (409) as a rejected `Response` rather than
+ * throwing. Any other failure, from any method, rejects.
+ */
 export type Transport = {
-  initialize: (workspace: Id, outbox: Submitted[]) => Promise<Snapshot>;
+  /**
+   * Replay the outbox and get the whole tree as the server holds it.
+   *
+   * The server applies what it has not seen and says which transactions it
+   * applied or rejected. The snapshot's `token` is what {@link follow} opens
+   * the event stream with, and it is good for one stream. Not retried here:
+   * the sync loop retries it.
+   */
+  initialize: (workspace: Id, outbox: SubmittedRequest[]) => Promise<Snapshot>;
   /**
    * `keepalive` is for the last write of a session, made as the page is going
-   * away. An ordinary fetch is cancelled along with the document that made
+   * away. An ordinary fetch is canceled along with the document that made
    * it, so the work a person typed in the seconds before they closed the tab
    * never leaves the machine -- see `Workspace.rescue`. Bodies are capped at
    * 64KB across all in-flight keepalive requests, which is why it is the
@@ -58,17 +96,30 @@ export type Transport = {
    */
   submit: (
     workspace: Id,
-    request: Submitted,
+    request: SubmittedRequest,
     options?: { keepalive?: boolean },
   ) => Promise<Response>;
+  /**
+   * A file's content: as it stands, or at `version`.
+   *
+   * Bytes whose row is kept and whose blob is gone come back with
+   * `missing: true` rather than as an error.
+   */
   content: (workspace: Id, entry: Id, version?: Version) => Promise<Payload>;
+  /**
+   * Upload bytes under their sha256, before a write names them.
+   *
+   * Idempotent. Throws if the server refuses them (a hash that does not
+   * match, say), so no write ever names bytes the server does not hold.
+   */
   store: (
     workspace: Id,
     digest: string,
     bytes: Uint8Array,
     mime: string,
   ) => Promise<void>;
-  cleared: (workspace: Id, transactions: Transaction[]) => Promise<void>;
+  /** Tell the server these drafts' work has since reached everybody else. */
+  clearDrafts: (workspace: Id, transactions: Transaction[]) => Promise<void>;
   /**
    * Bytes that belong to the workspace without being a FILE in it: a picture
    * on a whiteboard, a figure the tutor drew. Stored like any blob (by hash,
@@ -82,6 +133,7 @@ export type Transport = {
     mime: string,
     purpose: string,
   ) => Promise<void>;
+  /** Bytes stored with {@link storeAsset}, by their sha256. */
   fetchAsset: (workspace: Id, digest: string) => Promise<Blob>;
   /**
    * The collaboration room for one entry, as this host serves it.
@@ -89,22 +141,47 @@ export type Transport = {
    * ON THE TRANSPORT, with everything else that talks to the server. These
    * were bare `fetch` calls to a path built by hand, which is how they went
    * on calling routes that had moved -- and, once found, how they went on
-   * calling them without the caller's authorisation. One door, one base URL,
+   * calling them without the caller's authorization. One door, one base URL,
    * one auth story.
+   *
+   * Makes the room exist and fills it if it has to. Resolves to the version
+   * of the file the room now holds, or null for a file no room can hold
+   * (bytes, or a deleted entry).
    */
   settleRoom: (workspace: Id, entry: Id) => Promise<Version | null>;
+  /**
+   * Ask the server to fill this entry's room in the background, so the first
+   * open is quick. Resolves once the server has accepted the job, not once
+   * the room is full.
+   */
   warmRoom: (workspace: Id, entry: Id) => Promise<void>;
-  roomStored: (workspace: Id, entry: Id, version: Version) => Promise<void>;
+  /**
+   * Tell the server a member of this room just wrote the file at `version`,
+   * so other members settling afterwards find nothing to do.
+   */
+  reportRoomStore: (workspace: Id, entry: Id, version: Version) => Promise<void>;
+  /**
+   * Have the server put this client's own Yjs update into the room, for when
+   * the server is reachable and the collaboration service is not. Safe to
+   * send more than once: an update merges once however it arrives.
+   */
   handOver: (workspace: Id, entry: Id, update: Uint8Array) => Promise<void>;
   /** What this file has said, newest first, as far back as `before`. */
   history: (
     workspace: Id,
     entry: Id,
-    asking: { before?: string; limit?: number },
+    page: { before?: string; limit?: number },
   ) => Promise<History>;
-  follow: (workspace: Id, token: string, reading: Reading) => Subscription;
+  /**
+   * Open the event stream with the token {@link initialize} handed back.
+   *
+   * Returns at once; what arrives is reported to `listener`. A stream that
+   * ends for any reason is reported to `onFailure`, and the caller goes back
+   * through `initialize` for a new token: a token is good for one stream.
+   */
+  follow: (workspace: Id, token: string, listener: StreamListener) => Subscription;
   /** Put a question to the tutor, and be told where to hear the answer. */
-  ask: (workspace: Id, asking: Asking) => Promise<Asked>;
+  ask: (workspace: Id, query: UserQuery) => Promise<QueryReceipt>;
   /**
    * The answer, delta by delta, until it ends.
    *
@@ -114,22 +191,24 @@ export type Transport = {
    * for one more: `EventSource` reconnects on its own, and a reconnect here
    * would replay an answer somebody has already read.
    */
-  hear: (workspace: Id, token: string) => AsyncIterable<Answering>;
+  hear: (workspace: Id, token: string) => AsyncIterable<AnswerEvent>;
   /** The browser's result for a tool the tutor asked it to use. */
-  toolAnswered: (
+  submitToolAnswer: (
     workspace: Id,
     token: string,
     call: string,
     answer: ToolAnswer,
   ) => Promise<void>;
+  /** What the person did with a change the tutor offered: applied or dismissed. */
+  submitCardChoice: (workspace: Id, cardChoice: CardChoice) => Promise<void>;
   /** This person's conversation here, newest first. */
   conversation: (
     workspace: Id,
-    asking: { before?: string; limit?: number },
+    page: { before?: string; limit?: number },
   ) => Promise<Transcript>;
 };
 
-const REFUSED = 409;
+const CONFLICT = 409;
 /** The row is here but its bytes are gone -- see `blob_response` server side. */
 const GONE = 410;
 
@@ -158,11 +237,11 @@ const TRANSIENT = new Set([408, 425, 429, 502, 503, 504]);
  * because most of the ones here happen to be replayable and one is not:
  * asking the tutor twice starts answering twice. Opting in per route is what
  * makes that a decision somebody made rather than one they inherited -- and a
- * route added later gets the safe behaviour by not thinking about it.
+ * route added later gets the safe behavior by not thinking about it.
  */
 const REPLAYABLE_BY_METHOD = new Set(["GET", "HEAD", "PUT"]);
 
-export type Sending = RequestInit & {
+export type SendOptions = RequestInit & {
   /**
    * Whether sending this again can do no harm beyond the sending.
    *
@@ -174,7 +253,7 @@ export type Sending = RequestInit & {
   replayable?: boolean;
 };
 
-export type Retrying = {
+export type RetryPolicy = {
   /** Requests sent, including the first. */
   attempts: number;
   minDelayMs: number;
@@ -199,7 +278,7 @@ export type Retrying = {
  * the whole ladder has to fit inside the time a person will sit looking at a
  * spinner. Three retries at 250/500/1000ms is about a second and a half.
  */
-export const RETRYING: Retrying = {
+export const RETRY_POLICY: RetryPolicy = {
   attempts: 4,
   minDelayMs: 250,
   maxDelayMs: 4_000,
@@ -218,13 +297,13 @@ export const RETRYING: Retrying = {
  * minutes. Every ordinary save is far under the limit at any speed, and gets
  * exactly `submitTimeoutMs`.
  */
-export const submitDeadline = (bytes: number, retrying: Retrying) =>
-  retrying.submitTimeoutMs === undefined
+export const submitDeadline = (bytes: number, retryPolicy: RetryPolicy) =>
+  retryPolicy.submitTimeoutMs === undefined
     ? undefined
     : Math.max(
-        retrying.submitTimeoutMs,
-        retrying.slowestUploadBytesPerSecond
-          ? Math.ceil((bytes * 1_000) / retrying.slowestUploadBytesPerSecond)
+        retryPolicy.submitTimeoutMs,
+        retryPolicy.slowestUploadBytesPerSecond
+          ? Math.ceil((bytes * 1_000) / retryPolicy.slowestUploadBytesPerSecond)
           : 0,
       );
 
@@ -260,7 +339,7 @@ const sleep = (ms: number) => new Promise<void>((wake) => setTimeout(wake, ms));
  */
 const sizeOf = (request: unknown) => JSON.stringify(request).length;
 
-const stopped = (signal?: AbortSignal | null) => signal?.aborted === true;
+const isAborted = (signal?: AbortSignal | null) => signal?.aborted === true;
 
 /**
  * How long the server asked to be left alone, if it said.
@@ -269,16 +348,16 @@ const stopped = (signal?: AbortSignal | null) => signal?.aborted === true;
  * has bothered to say knows more about when it will be ready than any local
  * guess does, so this wins over the backoff whenever it is longer.
  */
-const askedFor = (response: Response_ | undefined) => {
-  const said = response?.headers.get("retry-after");
-  if (!said) return undefined;
-  const seconds = Number(said);
+const readRetryAfter = (response: Response_ | undefined) => {
+  const header = response?.headers.get("retry-after");
+  if (!header) return undefined;
+  const seconds = Number(header);
   if (Number.isFinite(seconds)) return Math.max(0, seconds * 1_000);
-  const when = Date.parse(said);
+  const when = Date.parse(header);
   return Number.isNaN(when) ? undefined : Math.max(0, when - Date.now());
 };
 
-const held = async (response: Response_): Promise<Payload> => {
+const readPayload = async (response: Response_): Promise<Payload> => {
   const mime =
     response.headers.get("content-type") ?? "application/octet-stream";
   if (!mime.startsWith("application/json")) {
@@ -304,30 +383,53 @@ const held = async (response: Response_): Promise<Payload> => {
  * And `EventSource` drops comment lines, so the heartbeats are invisible to
  * it. A watchdog armed on messages alone cannot tell a quiet workspace from a
  * proxy quietly eating the stream, which is the exact failure it is for.
+ *
+ * A message without an `event:` line is a change to a file. One named
+ * `watched` is where a watched file stands; any other name is one this
+ * client doesn't know, and is skipped.
  */
-const read = async (body: ReadableStream<Uint8Array>, reading: Reading) => {
+const read = async (body: ReadableStream<Uint8Array>, listener: StreamListener) => {
   const decoder = new TextDecoder();
   const reader = body.getReader();
   let pending = "";
+  /** The `event:` of the message being read, until the blank line that ends it. */
+  let eventName: string | undefined;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) return;
-    reading.alive();
+    listener.alive();
     pending += decoder.decode(value, { stream: true });
     const lines = pending.split("\n");
     pending = lines.pop() ?? "";
     for (const line of lines) {
-      if (!line.startsWith("data: ")) continue;
-      reading.event(JSON.parse(line.slice("data: ".length)) as StreamEvent);
+      if (line === "") eventName = undefined;
+      else if (line.startsWith("event: ")) eventName = line.slice("event: ".length);
+      else if (!line.startsWith("data: ")) continue;
+      else if (eventName === undefined) listener.event(JSON.parse(line.slice("data: ".length)) as StreamEvent);
+      else if (eventName === "watched_state") listener.onWatchedState?.(JSON.parse(line.slice("data: ".length)) as WatchedState);
     }
   }
 };
 
+/**
+ * The {@link Transport} that talks to a wsfs router over HTTP.
+ *
+ * @param base Where the router is mounted. A trailing slash is ignored.
+ * @param authorize Headers for each request.
+ * @param reauthorize Called once when a request is refused with 401; true
+ *   means try again with whatever `authorize` now returns.
+ * @param retryPolicy How transient failures (no answer, 408/425/429/502/503/504)
+ *   are retried. Only GET, HEAD, PUT and the POSTs marked replayable are
+ *   retried; 500 never is.
+ *
+ * @example
+ * const transport = http(API_BASE + "/wsfs", authorizedHeaders, reauthorize);
+ */
 export const http = (
   base: string,
-  authorize: Authorized,
-  reauthorize?: Reauthorized,
-  retrying: Retrying = RETRYING,
+  authorize: Authorizer,
+  reauthorize?: Reauthorizer,
+  retryPolicy: RetryPolicy = RETRY_POLICY,
 ): Transport => {
   const at = (path: string) => `${base.replace(/\/$/, "")}${path}`;
   const workspaces = (workspace: Id) => `/workspaces/${workspace}`;
@@ -352,7 +454,7 @@ export const http = (
    * until somebody reloaded the page.
    *
    * A transient failure -- no answer at all, or one of `TRANSIENT` -- is
-   * resent up to `RETRYING.attempts`, backing off and JITTERED, and only if
+   * resent up to `RETRY_POLICY.attempts`, backing off and JITTERED, and only if
    * the request is replayable. The jitter is the point rather than a detail:
    * a server sheds load when many clients want it at once, so a fixed delay
    * would gather exactly those clients into a second wave the same size as
@@ -363,72 +465,72 @@ export const http = (
    * 403, a 404 -- is not a failure of the request and is handed back or
    * thrown immediately. Retrying those would only delay the answer.
    */
-  const send = async (path: string, { replayable, ...init }: Sending = {}) => {
+  const send = async (path: string, { replayable, ...init }: SendOptions = {}) => {
     const method = (init.method ?? "GET").toUpperCase();
     const mayReplay = replayable ?? REPLAYABLE_BY_METHOD.has(method);
-    const refused = () => new Error(`${method} ${path}: ${status ?? "no answer"}`);
+    const createRefusal = () => new Error(`${method} ${path}: ${status ?? "no answer"}`);
 
-    let reauthorized = false;
-    let sent = 0;
+    let hasReauthorized = false;
+    let attempts = 0;
     let status: number | undefined;
 
     for (;;) {
       let response: Response_ | undefined;
-      let broke: unknown;
+      let failure: unknown;
       try {
         response = await once(path, init);
         status = response.status;
       } catch (reason) {
         // An abort is the caller changing its mind, not the server failing.
-        if (stopped(init.signal)) throw reason;
-        broke = reason;
+        if (isAborted(init.signal)) throw reason;
+        failure = reason;
         status = undefined;
       }
 
-      if (response?.status === REFUSED_AUTH && !reauthorized) {
-        reauthorized = true;
+      if (response?.status === REFUSED_AUTH && !hasReauthorized) {
+        hasReauthorized = true;
         if (await reauthorize?.()) continue; // outside the retry budget
       }
-      if (response && (response.ok || response.status === REFUSED || response.status === GONE)) {
+      if (response && (response.ok || response.status === CONFLICT || response.status === GONE)) {
         return response;
       }
-      if (response && !TRANSIENT.has(response.status)) throw refused();
+      if (response && !TRANSIENT.has(response.status)) throw createRefusal();
 
-      // Nothing will read this body. Cancelling it hands the connection back
+      // Nothing will read this body. Canceling it hands the connection back
       // now rather than whenever the collector gets to it, which matters
       // most in exactly the case that produced it: a server short of them.
       void response?.body?.cancel().catch(() => undefined);
 
-      sent += 1;
-      if (!mayReplay || sent >= retrying.attempts || stopped(init.signal)) {
-        throw response ? refused() : broke;
+      attempts += 1;
+      if (!mayReplay || attempts >= retryPolicy.attempts || isAborted(init.signal)) {
+        throw response ? createRefusal() : failure;
       }
 
       const backoff = Math.min(
-        retrying.minDelayMs * 2 ** (sent - 1),
-        retrying.maxDelayMs,
+        retryPolicy.minDelayMs * 2 ** (attempts - 1),
+        retryPolicy.maxDelayMs,
       );
       /**
        * The server's number is a FLOOR, and the jitter goes above it.
        *
        * Jittering the way the backoff is jittered would return 50-100% of it,
-       * so `Retry-After: 2` would be honoured by coming back after one second
-       * -- which is not honouring it, and the gate that sent it is still
+       * so `Retry-After: 2` would be honored by coming back after one second
+       * -- which is not honoring it, and the gate that sent it is still
        * draining. Spreading is still wanted, so it is added rather than
        * multiplied: the wait is never shorter than asked and never identical
        * across clients.
        */
-      const told = askedFor(response);
+      const requestedDelay = readRetryAfter(response);
       await sleep(
-        told === undefined
-          ? jittered(backoff)
-          : told + Math.random() * Math.min(told, retrying.maxDelayMs),
+        requestedDelay === undefined
+          ? jitter(backoff)
+          : requestedDelay + Math.random() * Math.min(requestedDelay, retryPolicy.maxDelayMs),
       );
-      if (stopped(init.signal)) throw response ? refused() : broke;
+      if (isAborted(init.signal)) throw response ? createRefusal() : failure;
     }
   };
 
-  const posted = (path: string, body: unknown, init: Sending = {}) =>
+  const post = (path: string, body: unknown, init: SendOptions = {}) =>
     send(path, {
       ...init,
       method: "POST",
@@ -449,7 +551,7 @@ export const http = (
          *
          * The stream is left out of `send` entirely for the same reason.
          */
-        await posted(`${workspaces(workspace)}/initialize`, { outbox }),
+        await post(`${workspaces(workspace)}/initialize`, { outbox }),
       ),
 
     /**
@@ -461,9 +563,9 @@ export const http = (
      * transaction once.
      */
     submit: async (workspace, request, { keepalive = false } = {}) => {
-      const deadline = submitDeadline(sizeOf(request), retrying);
+      const deadline = submitDeadline(sizeOf(request), retryPolicy);
       return json<Response>(
-        await posted(`${workspaces(workspace)}/transactions`, request, {
+        await post(`${workspaces(workspace)}/transactions`, request, {
           ...REPLAYABLE,
           keepalive,
           ...(deadline === undefined ? {} : { signal: timeoutSignal(deadline) }),
@@ -471,8 +573,8 @@ export const http = (
       );
     },
 
-    cleared: async (workspace, transactions) => {
-      await posted(
+    clearDrafts: async (workspace, transactions) => {
+      await post(
         `${workspaces(workspace)}/drafts/cleared`,
         { transactions },
         REPLAYABLE,
@@ -482,16 +584,16 @@ export const http = (
     settleRoom: async (workspace, entry) =>
       (
         await json<{ base: Version | null }>(
-          await posted(`${workspaces(workspace)}/rooms/${entry}`, {}, REPLAYABLE),
+          await post(`${workspaces(workspace)}/rooms/${entry}`, {}, REPLAYABLE),
         )
       ).base,
 
     warmRoom: async (workspace, entry) => {
-      await posted(`${workspaces(workspace)}/rooms/${entry}/warm`, {}, REPLAYABLE);
+      await post(`${workspaces(workspace)}/rooms/${entry}/warm`, {}, REPLAYABLE);
     },
 
-    roomStored: async (workspace, entry, version) => {
-      await posted(
+    reportRoomStore: async (workspace, entry, version) => {
+      await post(
         `${workspaces(workspace)}/rooms/${entry}/stored`,
         { version },
         REPLAYABLE,
@@ -507,8 +609,8 @@ export const http = (
       });
     },
 
-    ask: async (workspace, asking) =>
-      json<Asked>(await posted(`${workspaces(workspace)}/chat`, asking)),
+    ask: async (workspace, query) =>
+      json<QueryReceipt>(await post(`${workspaces(workspace)}/chat`, query)),
 
     hear: async function* (workspace, token) {
       const response = await send(
@@ -526,13 +628,13 @@ export const http = (
         pending = lines.pop() ?? "";
         for (const line of lines) {
           if (!line.startsWith("data: ")) continue;
-          const said = JSON.parse(line.slice("data: ".length)) as Answering;
-          yield said;
+          const event = JSON.parse(line.slice("data: ".length)) as AnswerEvent;
+          yield event;
           /**
            * Read no further once it has ended. Nothing follows it, and
            * holding the body open would hold a connection for nothing.
            */
-          if (said.type === "ended") {
+          if (event.type === "end") {
             await reader.cancel().catch(() => undefined);
             return;
           }
@@ -541,28 +643,28 @@ export const http = (
     },
 
     conversation: async (workspace, { before, limit }) => {
-      const asked = new URLSearchParams();
-      if (before !== undefined) asked.set("before", before);
-      if (limit !== undefined) asked.set("limit", String(limit));
+      const query = new URLSearchParams();
+      if (before !== undefined) query.set("before", before);
+      if (limit !== undefined) query.set("limit", String(limit));
       return json<Transcript>(
-        await send(`${workspaces(workspace)}/chat?${asked.toString()}`),
+        await send(`${workspaces(workspace)}/chat?${query.toString()}`),
       );
     },
 
     history: async (workspace, entry, { before, limit }) => {
-      const asked = new URLSearchParams();
-      if (before !== undefined) asked.set("before", before);
-      if (limit !== undefined) asked.set("limit", String(limit));
+      const query = new URLSearchParams();
+      if (before !== undefined) query.set("before", before);
+      if (limit !== undefined) query.set("limit", String(limit));
       return json<History>(
         await send(
-          `${workspaces(workspace)}/entries/${entry}/history?${asked.toString()}`,
+          `${workspaces(workspace)}/entries/${entry}/history?${query.toString()}`,
         ),
       );
     },
 
     content: async (workspace, entry, version) => {
       const query = version === undefined ? "" : `?content=${version}`;
-      return held(
+      return readPayload(
         await send(`${workspaces(workspace)}/entries/${entry}/content${query}`),
       );
     },
@@ -584,20 +686,29 @@ export const http = (
        * gone the moment anybody reads it.
        */
       if (!response.ok) {
-        const said = (await response.json().catch(() => undefined)) as
+        const body = (await response.json().catch(() => undefined)) as
           | { reason?: string }
           | undefined;
         throw new Error(
-          `blob: ${response.status}${said?.reason ? ` (${said.reason})` : ""}`,
+          `blob: ${response.status}${body?.reason ? ` (${body.reason})` : ""}`,
         );
       }
     },
 
-    toolAnswered: async (workspace, token, call, answer) => {
-      await posted(
+    submitToolAnswer: async (workspace, token, call, answer) => {
+      await post(
         `${workspaces(workspace)}/chat/tools?token=${encodeURIComponent(token)}&call=${encodeURIComponent(call)}`,
         answer,
       );
+    },
+
+    /**
+     * REPLAYABLE, unlike the tool's answer above: the server keeps one choice
+     * per card and answers the same one again the same way, so a resend can
+     * only say what was already said.
+     */
+    submitCardChoice: async (workspace, cardChoice) => {
+      await post(`${workspaces(workspace)}/chat/choices`, cardChoice, { replayable: true });
     },
 
     storeAsset: async (workspace, digest, bytes, mime, purpose) => {
@@ -621,32 +732,32 @@ export const http = (
       return response.blob();
     },
 
-    follow: (workspace, token, reading) => {
+    follow: (workspace, token, listener) => {
       const controller = new AbortController();
       void (async () => {
         try {
           const stream = `${workspaces(workspace)}/stream?token=${token}`;
-          const opened = () =>
+          const openStream = () =>
             once(stream, { signal: controller.signal });
           /**
            * The stream is not sent through `send`: a 401 here is not retried
            * in place, because the token in the URL was minted by an
-           * Initialize that has already happened. Re-authorising is still
+           * Initialize that has already happened. Re-authorizing is still
            * worth doing -- the loop comes round to Initialize in a moment,
            * and it should find a live token when it gets there.
            */
-          let response = await opened();
+          let response = await openStream();
           if (response.status === REFUSED_AUTH && (await reauthorize?.())) {
-            response = await opened();
+            response = await openStream();
           }
           if (!response.ok || response.body === null) {
             throw new Error(`stream: ${response.status}`);
           }
-          reading.alive();
-          await read(response.body, reading);
-          reading.failed(new Error("stream ended"));
+          listener.alive();
+          await read(response.body, listener);
+          listener.onFailure(new Error("stream ended"));
         } catch (reason) {
-          if (!controller.signal.aborted) reading.failed(reason);
+          if (!controller.signal.aborted) listener.onFailure(reason);
         }
       })();
       return { close: () => controller.abort() };
@@ -664,22 +775,22 @@ import type {
   Table,
 } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
-  answeredWith,
-  askedOnceHowever,
-  authorized,
+  answerWith,
+  askOnceHowever,
+  sendAuthorized,
   binaryContent,
-  followed,
-  heard,
+  followStream,
+  hearAnswer,
   initializeOnce,
   lapsedTokenThenBusy,
   onTheWire,
   refusalsAreAnswers,
-  retried,
+  runRetries,
   retryAfterIsAFloor,
-  submitted,
+  submitOne,
   submitNeverAnswered,
   submitWithoutAbortSignalTimeout,
-  submitDeadlineGiven,
+  measureSubmitDeadline,
 } from "./transport.harness";
 
 declare namespace http {
@@ -689,50 +800,50 @@ declare namespace http {
    * keepalive request on the page.
    */
   export type SubmitPlain = Expect<
-    Invoke<typeof submitted, [keepalive: false]>,
+    Invoke<typeof submitOne, [keepalive: false]>,
     "=",
-    { sent: 1; path: "/wsfs/workspaces/WS-1/transactions"; keepalive: false; carries: true }
+    { requests: 1; path: "/wsfs/workspaces/WS-1/transactions"; keepalive: false; carries: true }
   >;
 
   /**
    * A rescue write is made to outlive the document. Without it the last
-   * write of a session is cancelled along with the page that made it, which
+   * write of a session is canceled along with the page that made it, which
    * is how typing into a new file and reloading ended with an empty file and
    * no version to recover.
    */
   export type SubmitKeepalive = Expect<
-    Invoke<typeof submitted, [keepalive: true]>,
+    Invoke<typeof submitOne, [keepalive: true]>,
     "=",
-    { sent: 1; path: "/wsfs/workspaces/WS-1/transactions"; keepalive: true; carries: true }
+    { requests: 1; path: "/wsfs/workspaces/WS-1/transactions"; keepalive: true; carries: true }
   >;
 
   export type Retries = Table<
-    typeof retried,
+    typeof runRetries,
     [
       /**
        * A read the server was too busy for is asked again. The admission gate
        * answers 503 while it drains; a client that gave up on the first would
        * show an empty file for a server that was busy for a quarter of a second.
        */
-      [args: [name: "busy, busy, fine"], expected: { sent: 3; outcome: "text" }],
+      [args: [name: "busy, busy, fine"], expected: { requests: 3; outcome: "text" }],
       /**
        * Asking again has a limit: four, not for ever. A server that is down
        * stays down, and a client that never stops asking is the load that
        * keeps it that way.
        */
-      [args: [name: "busy for ever"], expected: { sent: 4; outcome: "thrown" }],
+      [args: [name: "busy for ever"], expected: { requests: 4; outcome: "thrown" }],
       /**
        * A request that never reached a server is asked again: a dropped
        * connection is not an answer, and a tab that woke on a train should not
        * need a reload to read its own file.
        */
-      [args: [name: "unreachable, unreachable, fine"], expected: { sent: 3; outcome: "text" }],
+      [args: [name: "unreachable, unreachable, fine"], expected: { requests: 3; outcome: "text" }],
       /**
        * A write whose id the client minted is sent again: the transaction id
        * came from here and the server records it unchanged, so the second copy
        * lands on the same write as the first.
        */
-      [args: [name: "submit: busy, fine"], expected: { sent: 2; outcome: "answered" }],
+      [args: [name: "submit: busy, fine"], expected: { requests: 2; outcome: "answered" }],
     ]
   >;
 
@@ -741,10 +852,10 @@ declare namespace http {
    * ONE POST THAT IS NOT REPLAYABLE: sending it again starts a second answer,
    * and the person gets two tutors talking over each other.
    */
-  export type AskedOnce = Expect<
-    Invoke<typeof askedOnceHowever, []>,
+  export type SingleAsk = Expect<
+    Invoke<typeof askOnceHowever, []>,
     "=",
-    { sent: 1; outcome: "thrown" }
+    { requests: 1; outcome: "thrown" }
   >;
 
   /**
@@ -756,23 +867,23 @@ declare namespace http {
   export type Refusals = Table<
     typeof refusalsAreAnswers,
     [
-      [args: [status: 409], expected: { sent: 1; thrown: false }],
-      [args: [status: 403], expected: { sent: 1; thrown: true }],
-      [args: [status: 404], expected: { sent: 1; thrown: true }],
-      [args: [status: 500], expected: { sent: 1; thrown: true }],
+      [args: [status: 409], expected: { requests: 1; hasThrown: false }],
+      [args: [status: 403], expected: { requests: 1; hasThrown: true }],
+      [args: [status: 404], expected: { requests: 1; hasThrown: true }],
+      [args: [status: 500], expected: { requests: 1; hasThrown: true }],
     ]
   >;
 
   /**
    * A lapsed token is refreshed without spending the retry budget: three
-   * requests -- the refused one, the one after re-authorising, and the retry
+   * requests -- the refused one, the one after re-authorizing, and the retry
    * of the 503. The re-auth must not eat an attempt the busy server still
    * needs.
    */
   export type LapsedTokenThenBusy = Expect<
     Invoke<typeof lapsedTokenThenBusy, []>,
     "=",
-    { refreshed: 1; sent: 3 }
+    { refreshes: 1; requests: 3 }
   >;
 
   /**
@@ -785,7 +896,7 @@ declare namespace http {
   export type RetryAfterIsAFloor = Expect<
     Invoke<typeof retryAfterIsAFloor, []>,
     "=",
-    { sent: 2; atLeastASecond: true; underTwoAndAHalf: true }
+    { requests: 2; atLeastASecond: true; underTwoAndAHalf: true }
   >;
 
   /**
@@ -798,7 +909,7 @@ declare namespace http {
   export type InitializeOnce = Expect<
     Invoke<typeof initializeOnce, []>,
     "=",
-    { sent: 1; outcome: "thrown" }
+    { requests: 1; outcome: "thrown" }
   >;
 
   /** what is not JSON is bytes, and a 410 is bytes the store no longer has */
@@ -810,9 +921,9 @@ declare namespace http {
     ]
   >;
 
-  /** the caller's authorisation goes on every request, under its own headers */
-  export type Authorized = Expect<
-    Invoke<typeof authorized, []>,
+  /** the caller's authorization goes on every request, under its own headers */
+  export type Authorization = Expect<
+    Invoke<typeof sendAuthorized, []>,
     "=",
     { authorization: "Bearer T"; "content-type": "application/json" }
   >;
@@ -820,18 +931,20 @@ declare namespace http {
   /**
    * The event stream, read with `fetch`: the stream opening, and every chunk
    * after it -- heartbeat comments included -- is life for the watchdog (one
-   * plus four here), every `data:` line is an event,
-   * lines split across chunks are put back together, and the end of the
-   * stream is a failure the loop re-enters on.
+   * plus seven here), every unnamed `data:` line is an event, one under
+   * `event: watched` is where a watched file stands and never an event, one
+   * under a name this client doesn't know is skipped, lines split across
+   * chunks are put back together, and the end of the stream is a failure
+   * the loop re-enters on.
    */
   export type Follow = Expect<
-    Invoke<typeof followed, []>,
+    Invoke<typeof followStream, []>,
     "=",
-    { alive: 5; events: ["E-1", "E-2"]; failed: "stream ended" }
+    { alive: 8; events: ["E-1", "E-2", "E-3"]; watchedNames: ["settings.json"]; failure: "stream ended" }
   >;
 
   /** the tutor's answer, delta by delta, read no further once it has ended */
-  export type Hear = Expect<Invoke<typeof heard, []>, "=", ["delta", "ended"]>;
+  export type Hear = Expect<Invoke<typeof hearAnswer, []>, "=", ["delta", "end"]>;
 
   // ── every endpoint, on the wire ────────────────────────────────────────────
   //
@@ -842,7 +955,7 @@ declare namespace http {
 
   /** a JSON POST, answered by the route that takes a JSON body */
   type Json<Url extends string, Body, Keepalive extends boolean = false> = {
-    sent: 1;
+    requests: 1;
     method: "POST";
     url: Url;
     headers: { authorization: "Bearer T"; "content-type": "application/json" };
@@ -851,8 +964,8 @@ declare namespace http {
   };
 
   /** a GET, which carries nothing but who is asking */
-  type Got<Url extends string> = {
-    sent: 1;
+  type GetRequest<Url extends string> = {
+    requests: 1;
     method: "GET";
     url: Url;
     headers: { authorization: "Bearer T" };
@@ -874,13 +987,13 @@ declare namespace http {
        * `content` as "whatever the entry says now", and a client opening a
        * file it has no token for yet has nothing else to ask with.
        */
-      [args: [call: "content"], expected: Got<"/wsfs/workspaces/WS-1/entries/E-1/content">],
+      [args: [call: "content"], expected: GetRequest<"/wsfs/workspaces/WS-1/entries/E-1/content">],
       /**
        * Content at a version names it as `content`, the query parameter the
        * route reads -- not `version`, which the route would ignore and answer
        * with the newest instead.
        */
-      [args: [call: "content at a version"], expected: Got<"/wsfs/workspaces/WS-1/entries/E-1/content?content=V-1">],
+      [args: [call: "content at a version"], expected: GetRequest<"/wsfs/workspaces/WS-1/entries/E-1/content?content=V-1">],
       /**
        * History is paged by `before`, encoded, and `limit`; the server clamps
        * the limit to 1-100 and pages by time rather than offset so that rows
@@ -888,18 +1001,18 @@ declare namespace http {
        */
       [
         args: [call: "history"],
-        expected: Got<"/wsfs/workspaces/WS-1/entries/E-1/history?before=2026-01-01T00%3A00%3A00Z&limit=5">,
+        expected: GetRequest<"/wsfs/workspaces/WS-1/entries/E-1/history?before=2026-01-01T00%3A00%3A00Z&limit=5">,
       ],
       /**
        * History with nothing to page by leaves both off and lets the server's
        * defaults stand. The trailing `?` is harmless to the route and is what
        * the code sends.
        */
-      [args: [call: "history, unbounded"], expected: Got<"/wsfs/workspaces/WS-1/entries/E-1/history?">],
+      [args: [call: "history, unbounded"], expected: GetRequest<"/wsfs/workspaces/WS-1/entries/E-1/history?">],
       /** The conversation is paged the same way, at `/chat` read with a GET. */
-      [args: [call: "conversation"], expected: Got<"/wsfs/workspaces/WS-1/chat?before=2026-01-01T00%3A00%3A00Z&limit=5">],
+      [args: [call: "conversation"], expected: GetRequest<"/wsfs/workspaces/WS-1/chat?before=2026-01-01T00%3A00%3A00Z&limit=5">],
       /** ...and with nothing to page by, the same trailing `?`. */
-      [args: [call: "conversation, unbounded"], expected: Got<"/wsfs/workspaces/WS-1/chat?">],
+      [args: [call: "conversation, unbounded"], expected: GetRequest<"/wsfs/workspaces/WS-1/chat?">],
       /**
        * Bytes are PUT at their hash, with their mime and their length. The
        * length is not decoration: the route refuses a body that does not
@@ -909,7 +1022,7 @@ declare namespace http {
       [
         args: [call: "store"],
         expected: {
-          sent: 1;
+          requests: 1;
           method: "PUT";
           url: "/wsfs/workspaces/WS-1/blobs/D-1";
           headers: { authorization: "Bearer T"; "content-type": "image/png"; "content-length": "3" };
@@ -925,7 +1038,7 @@ declare namespace http {
       [
         args: [call: "storeAsset"],
         expected: {
-          sent: 1;
+          requests: 1;
           method: "PUT";
           url: "/wsfs/workspaces/WS-1/assets/D-1?purpose=tutor%20figure";
           headers: { authorization: "Bearer T"; "content-type": "image/png"; "content-length": "3" };
@@ -938,19 +1051,19 @@ declare namespace http {
        * no `/assets/` GET, and the route serves it because storing it recorded
        * it as this workspace's.
        */
-      [args: [call: "fetchAsset"], expected: Got<"/wsfs/workspaces/WS-1/blobs/D-1">],
-      /** Cleared drafts are named by transaction, under `transactions`, as `Clearing` reads them. */
-      [args: [call: "cleared"], expected: Json<"/wsfs/workspaces/WS-1/drafts/cleared", { transactions: ["TX-1"] }>],
+      [args: [call: "fetchAsset"], expected: GetRequest<"/wsfs/workspaces/WS-1/blobs/D-1">],
+      /** Cleared drafts are named by transaction, under `transactions`, as `ClearedDrafts` reads them. */
+      [args: [call: "clearDrafts"], expected: Json<"/wsfs/workspaces/WS-1/drafts/cleared", { transactions: ["TX-1"] }>],
       /**
        * Settling a room is a POST with an empty JSON body: the route takes
-       * nothing but the path, and the body is only there because `posted`
+       * nothing but the path, and the body is only there because `post`
        * always sends one.
        */
       [args: [call: "settleRoom"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1", {}>],
       /** Warming is the same, at `/warm`. */
       [args: [call: "warmRoom"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1/warm", {}>],
-      /** Telling the host where a room's file now stands is `{ version }`, as `RoomStored` reads it. */
-      [args: [call: "roomStored"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1/stored", { version: "V-1" }>],
+      /** Telling the host where a room's file now stands is `{ version }`, as `StoredVersion` reads it. */
+      [args: [call: "reportRoomStore"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1/stored", { version: "V-1" }>],
       /**
        * A document update is handed over as raw bytes, not JSON: the route
        * forwards the body to the collaboration server uninterpreted. No
@@ -960,7 +1073,7 @@ declare namespace http {
       [
         args: [call: "handOver"],
         expected: {
-          sent: 1;
+          requests: 1;
           method: "POST";
           url: "/wsfs/workspaces/WS-1/rooms/E-1/updates";
           headers: { authorization: "Bearer T"; "Content-Type": "application/octet-stream" };
@@ -968,26 +1081,31 @@ declare namespace http {
           keepalive: false;
         },
       ],
-      /** A question is the `Asking` it was given, verbatim, at `/chat`. */
-      [args: [call: "ask"], expected: Json<"/wsfs/workspaces/WS-1/chat", { message: "M-1"; text: "why?" }>],
+      /** A question is the `UserQuery` it was given, verbatim, at `/chat`. */
+      [args: [call: "ask"], expected: Json<"/wsfs/workspaces/WS-1/chat", { message_id: "M-1"; text: "why?" }>],
       /** The answer is heard with a GET at `/chat/stream`, the token in the query. */
-      [args: [call: "hear"], expected: Got<"/wsfs/workspaces/WS-1/chat/stream?token=TOKEN">],
+      [args: [call: "hear"], expected: GetRequest<"/wsfs/workspaces/WS-1/chat/stream?token=TOKEN">],
       /**
        * A tool's answer names its generation and its call in the query,
        * BOTH ENCODED -- the token is the server's and the call id the model's,
        * and neither is promised to be URL-safe -- with the answer as the body.
        */
       [
-        args: [call: "toolAnswered"],
+        args: [call: "submitToolAnswer"],
         expected: Json<"/wsfs/workspaces/WS-1/chat/tools?token=T%2F1%20%26&call=C-1", { ok: true; text: "ran" }>,
+      ],
+      /** What the person did with an offered change is its `CardChoice`, verbatim, at `/chat/choices`. */
+      [
+        args: [call: "submitCardChoice"],
+        expected: Json<"/wsfs/workspaces/WS-1/chat/choices", { message_id: "M-1"; call: "C-1"; choice: "applied" }>,
       ],
       /**
        * The event stream is a GET at `/stream`, the single-use token in the
-       * query. The authorisation goes too, though the route does not read it:
+       * query. The authorization goes too, though the route does not read it:
        * the token is the credential there, because `EventSource` -- which the
        * route was shaped for -- cannot carry a header.
        */
-      [args: [call: "follow"], expected: Got<"/wsfs/workspaces/WS-1/stream?token=TOKEN">],
+      [args: [call: "follow"], expected: GetRequest<"/wsfs/workspaces/WS-1/stream?token=TOKEN">],
     ]
   >;
 
@@ -1001,68 +1119,68 @@ declare namespace http {
    * Blobs: what a store and a read make of each thing the routes say.
    */
   export type Blobs = Table<
-    typeof answeredWith,
+    typeof answerWith,
     [
       /** bytes the server already had, or has now: nothing to hand back */
-      [args: [call: "store", script: [200]], expected: { sent: 1; got: null }],
+      [args: [call: "store", script: [200]], expected: { requests: 1; result: null }],
       /**
        * A hash mismatch (409) is THROWN, with the server's reason when it
        * gives one, so the write that would name those bytes is never made.
        * It used to resolve as though stored.
        */
-      [args: [call: "store", script: [409]], expected: { sent: 1; thrown: "blob: 409" }],
+      [args: [call: "store", script: [409]], expected: { requests: 1; error: "blob: 409" }],
       [
         args: [call: "store", script: [{ status: 409; json: { rejected: true; reason: "hash mismatch" } }]],
-        expected: { sent: 1; thrown: "blob: 409 (hash mismatch)" },
+        expected: { requests: 1; error: "blob: 409 (hash mismatch)" },
       ],
       /**
        * Too large (413) is thrown at once: a bigger file will not get smaller
        * by asking again.
        */
-      [args: [call: "store", script: [413]], expected: { sent: 1; thrown: "PUT /workspaces/WS-1/blobs/D-1: 413" }],
+      [args: [call: "store", script: [413]], expected: { requests: 1; error: "PUT /workspaces/WS-1/blobs/D-1: 413" }],
       /**
        * A busy server is asked again: a PUT is replayable by its method, and
        * storing by hash is idempotent, so the second copy lands where the
        * first would have.
        */
-      [args: [call: "store", script: [503, 200]], expected: { sent: 2; got: null }],
+      [args: [call: "store", script: [503, 200]], expected: { requests: 2; result: null }],
       /**
        * An asset's hash mismatch is thrown too, by the asset's own check,
        * with the status alone.
        */
-      [args: [call: "storeAsset", script: [409]], expected: { sent: 1; thrown: "asset: 409" }],
+      [args: [call: "storeAsset", script: [409]], expected: { requests: 1; error: "asset: 409" }],
       /** too large is thrown by `send`, before the asset's own check sees it */
       [
         args: [call: "storeAsset", script: [413]],
-        expected: { sent: 1; thrown: "PUT /workspaces/WS-1/assets/D-1?purpose=tutor%20figure: 413" },
+        expected: { requests: 1; error: "PUT /workspaces/WS-1/assets/D-1?purpose=tutor%20figure: 413" },
       ],
       /** busy is asked again, as any PUT is */
-      [args: [call: "storeAsset", script: [503, 200]], expected: { sent: 2; got: null }],
+      [args: [call: "storeAsset", script: [503, 200]], expected: { requests: 2; result: null }],
       /** the bytes, whatever the route says their type is, as a `Blob` */
       [
         args: [call: "fetchAsset", script: [{ status: 200; bytes: [1, 2, 3]; type: "application/octet-stream" }]],
-        expected: { sent: 1; got: { blob: 3 } },
+        expected: { requests: 1; result: { blob: 3 } },
       ],
       /**
        * Not this workspace's, or not in the store (404 -- the route answers
        * both the same, so a hash learned elsewhere buys nothing): thrown at
        * once, not asked again.
        */
-      [args: [call: "fetchAsset", script: [404]], expected: { sent: 1; thrown: "GET /workspaces/WS-1/blobs/D-1: 404" }],
+      [args: [call: "fetchAsset", script: [404]], expected: { requests: 1; error: "GET /workspaces/WS-1/blobs/D-1: 404" }],
       /**
        * 410 is handed back by `send` and thrown by the asset's own check.
        * The blob route never says 410 today -- it answers a missing blob 404
        * -- but `content` does for the same loss, and this is what reading one
        * here would do.
        */
-      [args: [call: "fetchAsset", script: [410]], expected: { sent: 1; thrown: "asset: 410" }],
+      [args: [call: "fetchAsset", script: [410]], expected: { requests: 1; error: "asset: 410" }],
       /**
        * Text is the JSON body's `content`, and only that: the `version`
        * beside it is the token the caller already asked with.
        */
       [
         args: [call: "content", script: [{ status: 200; json: { content: "print(1)"; version: "V-1" } }]],
-        expected: { sent: 1; got: { kind: "text"; text: "print(1)" } },
+        expected: { requests: 1; result: { kind: "text"; text: "print(1)" } },
       ],
       /**
        * Bytes whose row survives and whose store does not: 410 with the
@@ -1072,7 +1190,7 @@ declare namespace http {
        */
       [
         args: [call: "content", script: [{ status: 410; type: "image/png" }]],
-        expected: { sent: 1; got: { kind: "binary"; bytes: 0; mime: "image/png"; missing: true } },
+        expected: { requests: 1; result: { kind: "binary"; bytes: 0; mime: "image/png"; missing: true } },
       ],
     ]
   >;
@@ -1082,12 +1200,12 @@ declare namespace http {
    * with its file, all replayable POSTs.
    */
   export type Rooms = Table<
-    typeof answeredWith,
+    typeof answerWith,
     [
       /** the stored write the room's text descends from */
       [
         args: [call: "settleRoom", script: [{ status: 200; json: { base: "V-9" } }]],
-        expected: { sent: 1; got: "V-9" },
+        expected: { requests: 1; result: "V-9" },
       ],
       /**
        * A null base is an answer, not a failure: it is what a file a room
@@ -1095,43 +1213,43 @@ declare namespace http {
        */
       [
         args: [call: "settleRoom", script: [{ status: 200; json: { base: null } }]],
-        expected: { sent: 1; got: null },
+        expected: { requests: 1; result: null },
       ],
       /**
        * An entry that is not this workspace's (404) is thrown at once: being
        * let into one workspace does not make another's entry yours.
        */
-      [args: [call: "settleRoom", script: [404]], expected: { sent: 1; thrown: "POST /workspaces/WS-1/rooms/E-1: 404" }],
+      [args: [call: "settleRoom", script: [404]], expected: { requests: 1; error: "POST /workspaces/WS-1/rooms/E-1: 404" }],
       /**
        * Busy is asked again, though it is a POST: settling is idempotent, so
        * the call site says so with `REPLAYABLE`.
        */
       [
         args: [call: "settleRoom", script: [503, { status: 200; json: { base: "V-9" } }]],
-        expected: { sent: 2; got: "V-9" },
+        expected: { requests: 2; result: "V-9" },
       ],
       /** warming is answered 202 before the work starts, and nothing is read from it */
-      [args: [call: "warmRoom", script: [202]], expected: { sent: 1; got: null }],
+      [args: [call: "warmRoom", script: [202]], expected: { requests: 1; result: null }],
       /** a busy warm is asked again, and the second is free */
-      [args: [call: "warmRoom", script: [503, 202]], expected: { sent: 2; got: null }],
+      [args: [call: "warmRoom", script: [503, 202]], expected: { requests: 2; result: null }],
       /** the host told where the file stands: 204, nothing to read */
-      [args: [call: "roomStored", script: [204]], expected: { sent: 1; got: null }],
+      [args: [call: "reportRoomStore", script: [204]], expected: { requests: 1; result: null }],
       /** a busy one is told again: the version is the client's, and saying it twice says the same thing */
-      [args: [call: "roomStored", script: [503, 204]], expected: { sent: 2; got: null }],
+      [args: [call: "reportRoomStore", script: [503, 204]], expected: { requests: 2; result: null }],
       /** handed over: 204 */
-      [args: [call: "handOver", script: [204]], expected: { sent: 1; got: null }],
+      [args: [call: "handOver", script: [204]], expected: { requests: 1; result: null }],
       /**
        * Sent again if it never arrived: the update carries its own
        * identities, so it merges exactly once however many times it lands.
        */
-      [args: [call: "handOver", script: ["unreachable", 204]], expected: { sent: 2; got: null }],
+      [args: [call: "handOver", script: ["unreachable", 204]], expected: { requests: 2; result: null }],
       /** too large for the route (413) is thrown, and not sent again */
       [
         args: [call: "handOver", script: [413]],
-        expected: { sent: 1; thrown: "POST /workspaces/WS-1/rooms/E-1/updates: 413" },
+        expected: { requests: 1; error: "POST /workspaces/WS-1/rooms/E-1/updates: 413" },
       ],
       /** cleared drafts are named by id, so a busy one is told again too */
-      [args: [call: "cleared", script: [503, 204]], expected: { sent: 2; got: null }],
+      [args: [call: "clearDrafts", script: [503, 204]], expected: { requests: 2; result: null }],
     ]
   >;
 
@@ -1140,66 +1258,70 @@ declare namespace http {
    * GETs that are.
    */
   export type Tutor = Table<
-    typeof answeredWith,
+    typeof answerWith,
     [
       /**
        * A model or thinking level the tutor does not offer (422) is thrown:
        * the route refuses it before anything is written.
        */
-      [args: [call: "ask", script: [422]], expected: { sent: 1; thrown: "POST /workspaces/WS-1/chat: 422" }],
+      [args: [call: "ask", script: [422]], expected: { requests: 1; error: "POST /workspaces/WS-1/chat: 422" }],
       /**
        * Nothing being answered under the token (404) is thrown at once. The
        * stream is a GET, but a token the server has retired will not come
        * back by asking for it again.
        */
-      [args: [call: "hear", script: [404]], expected: { sent: 1; thrown: "GET /workspaces/WS-1/chat/stream?token=TOKEN: 404" }],
+      [args: [call: "hear", script: [404]], expected: { requests: 1; error: "GET /workspaces/WS-1/chat/stream?token=TOKEN: 404" }],
       /**
        * A busy one IS asked again: reading the answer does not spend the
        * token, so a second read picks up the same generation.
        */
-      [args: [call: "hear", script: [503, 200]], expected: { sent: 2; got: [] }],
+      [args: [call: "hear", script: [503, 200]], expected: { requests: 2; result: [] }],
       /**
        * Nothing waiting for that call (404) is thrown at once: the
        * generation has ended or already has its answer.
        */
-      [args: [call: "toolAnswered", script: [404]], expected: { sent: 1; thrown: "POST /workspaces/WS-1/chat/tools?token=T%2F1%20%26&call=C-1: 404" }],
+      [args: [call: "submitToolAnswer", script: [404]], expected: { requests: 1; error: "POST /workspaces/WS-1/chat/tools?token=T%2F1%20%26&call=C-1: 404" }],
       /**
        * Busy is thrown too, once: a tool's answer is a POST nobody marked
        * replayable, and the route answers a second copy of an answer it has
        * already claimed 404 anyway.
        */
-      [args: [call: "toolAnswered", script: [503]], expected: { sent: 1; thrown: "POST /workspaces/WS-1/chat/tools?token=T%2F1%20%26&call=C-1: 503" }],
+      [args: [call: "submitToolAnswer", script: [503]], expected: { requests: 1; error: "POST /workspaces/WS-1/chat/tools?token=T%2F1%20%26&call=C-1: 503" }],
+      /** A choice IS sent again when the server is busy: saying it twice says it once. */
+      [args: [call: "submitCardChoice", script: [503, 204]], expected: { requests: 2; result: null }],
+      /** A question that is not the caller's (404) is thrown at once. */
+      [args: [call: "submitCardChoice", script: [404]], expected: { requests: 1; error: "POST /workspaces/WS-1/chat/choices: 404" }],
       /** reading the conversation is a GET, so a busy one is asked again */
       [
         args: [call: "conversation", script: [503, { status: 200; json: { turns: []; more: false } }]],
-        expected: { sent: 2; got: { turns: []; more: false } },
+        expected: { requests: 2; result: { turns: []; more: false } },
       ],
       /** ...and so is reading a file's history */
       [
         args: [call: "history", script: [503, { status: 200; json: { versions: []; more: false } }]],
-        expected: { sent: 2; got: { versions: []; more: false } },
+        expected: { requests: 2; result: { versions: []; more: false } },
       ],
     ]
   >;
 
   /**
-   * A refused token, and the stream: re-authorising is once, and outside the
+   * A refused token, and the stream: re-authorizing is once, and outside the
    * retry budget, whatever the method.
    */
-  export type Reauthorizing = Table<
-    typeof answeredWith,
+  export type Reauthorization = Table<
+    typeof answerWith,
     [
       /**
        * With nobody to ask for a new token, a 401 stands, and is thrown
        * rather than presented again.
        */
-      [args: [call: "settleRoom", script: [401]], expected: { sent: 1; thrown: "POST /workspaces/WS-1/rooms/E-1: 401" }],
+      [args: [call: "settleRoom", script: [401]], expected: { requests: 1; error: "POST /workspaces/WS-1/rooms/E-1: 401" }],
       /** asked and refused, the same */
-      [args: [call: "settleRoom", script: [401], reauthorizes: false], expected: { sent: 1; thrown: "POST /workspaces/WS-1/rooms/E-1: 401" }],
+      [args: [call: "settleRoom", script: [401], reauthorizes: false], expected: { requests: 1; error: "POST /workspaces/WS-1/rooms/E-1: 401" }],
       /** asked and given, the request is sent once more and the answer read */
       [
         args: [call: "settleRoom", script: [401, { status: 200; json: { base: "V-9" } }], reauthorizes: true],
-        expected: { sent: 2; got: "V-9" },
+        expected: { requests: 2; result: "V-9" },
       ],
       /**
        * EVEN A QUESTION TO THE TUTOR, which is never sent twice for being
@@ -1207,35 +1329,35 @@ declare namespace http {
        * anything, so the second cannot start a second answer.
        */
       [
-        args: [call: "ask", script: [401, { status: 200; json: { message: "M-1"; token: "TOKEN" } }], reauthorizes: true],
-        expected: { sent: 2; got: { message: "M-1"; token: "TOKEN" } },
+        args: [call: "ask", script: [401, { status: 200; json: { message_id: "M-1"; token: "TOKEN" } }], reauthorizes: true],
+        expected: { requests: 2; result: { message_id: "M-1"; token: "TOKEN" } },
       ],
       /** and Initialize, which is not retried here for anything else */
       [
         args: [call: "initialize", script: [401, { status: 200; json: { token: "TOKEN" } }], reauthorizes: true],
-        expected: { sent: 2; got: { token: "TOKEN" } },
+        expected: { requests: 2; result: { token: "TOKEN" } },
       ],
       /**
        * A stream the server will not open is a failure the loop hears, not
        * a throw and not a retry: the loop goes back through Initialize for a
        * fresh token, so asking again here would only spend a dead one.
        */
-      [args: [call: "follow", script: [404]], expected: { sent: 1; got: { failed: "stream: 404" } }],
+      [args: [call: "follow", script: [404]], expected: { requests: 1; result: { failure: "stream: 404" } }],
       /** ...and the same when it never reached a server */
-      [args: [call: "follow", script: ["unreachable"]], expected: { sent: 1; got: { failed: "Failed to fetch" } }],
-      /** a refused stream token, with no new authorisation to be had, fails the same way */
-      [args: [call: "follow", script: [401], reauthorizes: false], expected: { sent: 1; got: { failed: "stream: 401" } }],
+      [args: [call: "follow", script: ["unreachable"]], expected: { requests: 1; result: { failure: "Failed to fetch" } }],
+      /** a refused stream token, with no new authorization to be had, fails the same way */
+      [args: [call: "follow", script: [401], reauthorizes: false], expected: { requests: 1; result: { failure: "stream: 401" } }],
       /**
-       * Re-authorised, the stream is OPENED AGAIN WITH THE SAME TOKEN. LOOKS
-       * WRONG: the route reads no authorisation at all -- its only 401 is
+       * Re-authorized, the stream is OPENED AGAIN WITH THE SAME TOKEN. LOOKS
+       * WRONG: the route reads no authorization at all -- its only 401 is
        * `claim_token` refusing an invalid or spent stream token -- so the
        * second request presents the token that was just refused and is
        * refused again. The comment above `follow`'s 401 handling says it is
-       * "not retried in place"; the code does retry it. Re-authorising is
+       * "not retried in place"; the code does retry it. Re-authorizing is
        * still worth doing for the Initialize that follows; the second open is
        * not. Pinned as it is; reported.
        */
-      [args: [call: "follow", script: [401], reauthorizes: true], expected: { sent: 2; got: { failed: "stream: 401" } }],
+      [args: [call: "follow", script: [401], reauthorizes: true], expected: { requests: 2; result: { failure: "stream: 401" } }],
     ]
   >;
 }
@@ -1247,19 +1369,19 @@ declare namespace http.submit {
    * whole chain behind it. One request: a timeout is the end of this call,
    * not a reason to send again inside it.
    */
-  export type NeverAnswered = Expect<
+  export type UnansweredSubmit = Expect<
     Invoke<typeof submitNeverAnswered, []>,
     "=",
-    { ended: "TimeoutError"; sent: 1; withinASecond: true }
+    { ending: "TimeoutError"; requests: 1; withinASecond: true }
   >;
   /**
    * The same, on a browser without `AbortSignal.timeout` (Safari before 16,
    * Chrome before 103): given up in the same time, with the same reason.
    */
-  export type NeverAnsweredOnAnOlderBrowser = Expect<
+  export type UnansweredSubmitOnAnOlderBrowser = Expect<
     Invoke<typeof submitWithoutAbortSignalTimeout, []>,
     "=",
-    { ended: "TimeoutError"; sent: 1; withinASecond: true; timeoutPutBack: true }
+    { ending: "TimeoutError"; requests: 1; withinASecond: true; isTimeoutRestored: true }
   >;
   /**
    * The deadline the wire was handed, in milliseconds, for a write carrying
@@ -1268,12 +1390,12 @@ declare namespace http.submit {
    * a few milliseconds for the rest of the request).
    */
   export type DeadlineOfASmallWrite = Expect<
-    Invoke<typeof submitDeadlineGiven, [characters: 100]>,
+    Invoke<typeof measureSubmitDeadline, [characters: 100]>,
     "=",
     { ms: 30_000 }
   >;
   export type DeadlineOfABigWrite = Expect<
-    Invoke<typeof submitDeadlineGiven, [characters: 5_000_000]>,
+    Invoke<typeof measureSubmitDeadline, [characters: 5_000_000]>,
     "=",
     { seconds: 312 }
   >;
@@ -1284,14 +1406,14 @@ declare namespace submitDeadline {
     typeof submitDeadline,
     [
       /** anything that leaves inside the limit at the slowest speed: the limit, unchanged */
-      [args: [bytes: 0, retrying: { attempts: 4; minDelayMs: 250; maxDelayMs: 4000; submitTimeoutMs: 30000; slowestUploadBytesPerSecond: 16000 }], expected: 30000],
-      [args: [bytes: 480000, retrying: { attempts: 4; minDelayMs: 250; maxDelayMs: 4000; submitTimeoutMs: 30000; slowestUploadBytesPerSecond: 16000 }], expected: 30000],
+      [args: [bytes: 0, retryPolicy: { attempts: 4; minDelayMs: 250; maxDelayMs: 4000; submitTimeoutMs: 30000; slowestUploadBytesPerSecond: 16000 }], expected: 30000],
+      [args: [bytes: 480000, retryPolicy: { attempts: 4; minDelayMs: 250; maxDelayMs: 4000; submitTimeoutMs: 30000; slowestUploadBytesPerSecond: 16000 }], expected: 30000],
       /** past it: the time it takes at that speed */
-      [args: [bytes: 5000000, retrying: { attempts: 4; minDelayMs: 250; maxDelayMs: 4000; submitTimeoutMs: 30000; slowestUploadBytesPerSecond: 16000 }], expected: 312500],
+      [args: [bytes: 5000000, retryPolicy: { attempts: 4; minDelayMs: 250; maxDelayMs: 4000; submitTimeoutMs: 30000; slowestUploadBytesPerSecond: 16000 }], expected: 312500],
       /** no speed given: the limit alone, as it was */
-      [args: [bytes: 5000000, retrying: { attempts: 4; minDelayMs: 250; maxDelayMs: 4000; submitTimeoutMs: 30000 }], expected: 30000],
+      [args: [bytes: 5000000, retryPolicy: { attempts: 4; minDelayMs: 250; maxDelayMs: 4000; submitTimeoutMs: 30000 }], expected: 30000],
       /** no limit: none */
-      [args: [bytes: 5000000, retrying: { attempts: 4; minDelayMs: 250; maxDelayMs: 4000 }], expected: undefined],
+      [args: [bytes: 5000000, retryPolicy: { attempts: 4; minDelayMs: 250; maxDelayMs: 4000 }], expected: undefined],
     ]
   >;
 }

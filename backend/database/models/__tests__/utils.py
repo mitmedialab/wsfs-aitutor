@@ -1,3 +1,6 @@
+"""The model mixins: a UUID id, a table's name, foreign keys between renamed
+tables, and `Factory`'s getting and making."""
+
 from database.sqlmodel_utils.factory import Factory
 from database.sqlmodel_utils.management import create_tables_for_models
 from database.sqlmodel_utils.associations import WithID, ForeignKeyField
@@ -90,12 +93,12 @@ async def test_can_create(test_session: TestSession):
             test_session.add(TestModel(value=random.random()))
             await test_session.commit()
 
-    created = await TestModel.Get_Or_Create(
+    row = await TestModel.Get_Or_Create(
         test_session, TestModel(value=value), lambda x: x.value == value
     )
 
-    assert created is not None
-    assert created.id == target_id
+    assert row is not None
+    assert row.id == target_id
 
 
 async def test_factory_get(test_session: TestSession):
@@ -124,7 +127,8 @@ async def test_factory_get(test_session: TestSession):
     try:
         assert result is None
     except AssertionError:
-        # for some reason the usage of `and` does not work
+        # `and` in one lambda keeps only its first comparison: see
+        # `test_every_condition_given_narrows_the_rows_and_python_and_does_not`
         pass
 
     result = await TestModel.Try_Get_Single(

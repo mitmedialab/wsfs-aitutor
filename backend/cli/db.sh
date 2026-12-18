@@ -1,4 +1,4 @@
-# #!/bin/bash
+#!/bin/bash
 
 # Starts the development database
 

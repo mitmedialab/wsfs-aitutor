@@ -34,30 +34,32 @@ import type { Entry } from "./outbox";
  * called out by name because it is both the likeliest cause and the only one
  * a person can do something about.
  */
-export type Faltering = {
-  says: string;
+export type StorageTrouble = {
+  message: string;
   /** Whether the store is simply full, which a person can act on. */
   full: boolean;
 };
 
 /** What a client starts with, having been here before. */
-export type Restored = {
+export type RestoredOutbox = {
+  /** The queue as it was written down, oldest first. */
   entries: Entry[];
   /**
    * Answers the confirmed map cannot speak to: drafts, refusals, and writes a
    * later write has moved past -- and every answer besides, because which of
    * those a transaction IS changes as the workspace moves on. Kept whole for
-   * that reason: see the note on `recorded` in `workspace.ts`.
+   * that reason: see `Answers.recorded` in `waiting.ts`.
    */
-  recorded: Transaction[];
+  answeredTransactions: Transaction[];
 };
 
-export const nothing: Restored = { entries: [], recorded: [] };
+/** A first visit: nothing queued, nothing answered. */
+export const nothing: RestoredOutbox = { entries: [], answeredTransactions: [] };
 
 /**
  * One change to the queue, whole.
  *
- * `written` and `gone` travel TOGETHER, and that is the entire reason this is
+ * `entries` and `removals` travel TOGETHER, and that is the entire reason this is
  * a record rather than two methods. Evicting a queued write hands the digest
  * it was holding to the chained write behind it -- so an eviction is a removal
  * and an amendment at once, and a store that applied them separately could be
@@ -65,7 +67,7 @@ export const nothing: Restored = { entries: [], recorded: [] };
  * predecessor that is gone and bytes it can no longer name: work that was on
  * disk, and is now unreadable. It happened, in both browsers.
  */
-export type Change = { written?: Entry[]; gone?: Transaction[] };
+export type Change = { entries?: Entry[]; removals?: Transaction[] };
 
 /**
  * Where the queue is written down.
@@ -74,48 +76,48 @@ export type Change = { written?: Entry[]; gone?: Transaction[] };
  * the outbox's own bookkeeping wait on a disk, and the queue in memory is
  * already correct -- what this buys is the NEXT page load, not this one.
  */
-export type Kept = {
+export type OutboxStore = {
   /** The queue moved. Applied as one indivisible change. */
-  moved: (change: Change) => void;
+  recordChange: (change: Change) => void;
   /** The server answered these, and no stream event may ever mention them. */
-  answered: (transactions: Transaction[]) => void;
+  recordAnswers: (transactions: Transaction[]) => void;
 };
 
 /** Kept nowhere. What a consumer gets by saying nothing, and what tests use. */
-export const nowhere: Kept = {
-  moved: () => {},
-  answered: () => {},
+export const nowhere: OutboxStore = {
+  recordChange: () => {},
+  recordAnswers: () => {},
 };
 
 /**
- * A `Kept` and a `Restored` over ordinary maps.
+ * A `OutboxStore` and a `RestoredOutbox` over ordinary maps.
  *
  * For tests, and for the shape of the thing: the durable implementation does
  * this against IndexedDB and differs in nothing else.
  */
-export const remembering = (restored: Restored = nothing) => {
+export const createInMemoryStorage = (snapshot: RestoredOutbox = nothing) => {
   const entries = new Map<Transaction, Entry>(
-    restored.entries.map((entry) => [entry.request.transaction, entry]),
+    snapshot.entries.map((entry) => [entry.request.transaction, entry]),
   );
-  const recorded = new Set<Transaction>(restored.recorded);
+  const recordedTransactions = new Set<Transaction>(snapshot.answeredTransactions);
 
-  const kept: Kept = {
-    moved: ({ written = [], gone = [] }) => {
-      for (const entry of written)
+  const store: OutboxStore = {
+    recordChange: ({ entries: rows = [], removals = [] }) => {
+      for (const entry of rows)
         entries.set(entry.request.transaction, entry);
-      for (const transaction of gone) entries.delete(transaction);
+      for (const transaction of removals) entries.delete(transaction);
     },
-    answered: (transactions) => {
-      for (const transaction of transactions) recorded.add(transaction);
+    recordAnswers: (transactions) => {
+      for (const transaction of transactions) recordedTransactions.add(transaction);
     },
   };
 
   return {
-    kept,
+    outboxStore: store,
     /** What a fresh client would be handed, were it to start now. */
-    restored: (): Restored => ({
+    restoreOutbox: (): RestoredOutbox => ({
       entries: [...entries.values()],
-      recorded: [...recorded],
+      answeredTransactions: [...recordedTransactions],
     }),
   };
 };
@@ -127,13 +129,13 @@ export const remembering = (restored: Restored = nothing) => {
  * a second tab on this workspace has its own queue and its chained writes are
  * deltas against bytes this one is about to call unreferenced.
  */
-export const referenced = (entries: Iterable<Entry>): Set<Digest> => {
-  const held = new Set<Digest>();
+export const collectDigests = (entries: Iterable<Entry>): Set<Digest> => {
+  const digests = new Set<Digest>();
   for (const entry of entries) {
-    if (entry.content !== undefined) held.add(entry.content);
-    if (entry.basis?.content !== undefined) held.add(entry.basis.content);
+    if (entry.content !== undefined) digests.add(entry.content);
+    if (entry.basis?.content !== undefined) digests.add(entry.basis.content);
   }
-  return held;
+  return digests;
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────
@@ -141,25 +143,25 @@ export const referenced = (entries: Iterable<Entry>): Set<Digest> => {
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { keptAcrossALoad, referencedBy } from "./kept.harness";
+import type { keepAcrossALoad, collectFromRows } from "./kept.harness";
 
-declare namespace remembering {
+declare namespace createInMemoryStorage {
   /**
    * What a fresh client would be handed: every row written and not since
    * gone, and every answer recorded. A change is applied WHOLE -- the amended
    * row and the removed one land together.
    */
   export type AcrossALoad = Expect<
-    Invoke<typeof keptAcrossALoad, []>,
+    Invoke<typeof keepAcrossALoad, []>,
     "=",
-    { entries: ["TX-2", "TX-3"]; amended: "D-1"; recorded: ["TX-0", "TX-1"] }
+    { entries: ["TX-2", "TX-3"]; amendedBasis: "D-1"; answeredTransactions: ["TX-0", "TX-1"] }
   >;
 }
 
-declare namespace referenced {
+declare namespace collectDigests {
   /** a row's own payload and the basis its delta needs, across rows, once each */
   export type Digests = Expect<
-    Invoke<typeof referencedBy, []>,
+    Invoke<typeof collectFromRows, []>,
     "=",
     ["D-1", "D-2", "D-0"]
   >;
@@ -168,7 +170,7 @@ declare namespace referenced {
 declare namespace nowhere {
   /** kept nowhere, and quietly: what a consumer gets by saying nothing */
   export type Inert = Expect<
-    Invoke<typeof nowhere.moved, [change: { gone: ["TX-1"] }]>,
+    Invoke<typeof nowhere.recordChange, [change: { removals: ["TX-1"] }]>,
     "=",
     undefined
   >;

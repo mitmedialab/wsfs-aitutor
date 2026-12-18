@@ -1,3 +1,8 @@
+<!--
+  @component
+  The problem a file is an answer to, rendered as markdown above it. Opens
+  expanded; folds to its first line; can be laid over the whole file to read.
+-->
 <script lang="ts">
   /**
    * What the person was asked to write, above the file they are writing it in.
@@ -28,7 +33,12 @@
   let {
     content,
     label = "The problem",
-  }: { content: string; label?: string } = $props();
+  }: {
+    /** The problem, in markdown. */
+    content: string;
+    /** What the header calls it. */
+    label?: string;
+  } = $props();
 
   let open = $state(true);
   let expanded = $state(false);
@@ -63,7 +73,7 @@
       .find((line) => line.length > 0 && !line.startsWith("```")) ?? "")
       // `$` joins the markers for the same reason the rest are here: this row
       // renders nothing, so a delimiter left in it is punctuation the reader
-      // has to look past rather than maths they get to read.
+      // has to look past rather than math they get to read.
       .replace(/[*_`#>$]/g, "")
       .trim(),
   );

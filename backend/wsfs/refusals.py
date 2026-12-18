@@ -10,7 +10,7 @@ what they had.
 So: what a refusal records is exactly what applying it would have written. A
 refused move leaves a name and a parent, a refused create leaves a name, a
 parent, a deletion and its content, a refused write leaves its text. The
-pairing is `models.refused_for`, and it is driven off `service._writes` so the
+pairing is `models.find_refused_table`, and it is driven off `service._writes` so the
 two cannot drift.
 
 Two refusals are kept apart from the rest, in their own tables. `ENTRY_UNKNOWN`
@@ -42,9 +42,9 @@ from .contract import (
     Refusal,
     Rename,
     Reparent,
-    Submitted,
+    SubmittedRequest,
     TextBody,
-    Transacted,
+    TransactionRequest,
     Write,
 )
 from .diff import apply_deltas, diff_to_delta
@@ -60,7 +60,7 @@ from .models import (
     RefusedTextCache,
     TakenId,
     UnknownEntry,
-    refused_for,
+    find_refused_table,
 )
 from .text import Text
 
@@ -81,7 +81,7 @@ def _storable(name: str) -> str:
     return name.replace("\x00", "")
 
 
-def _common(submission: Any, request: Transacted, reason: str) -> dict[str, Any]:
+def _common(submission: Any, request: TransactionRequest, reason: str) -> dict[str, Any]:
     return {
         "transaction": request.transaction,
         "entry_id": request.id,
@@ -93,7 +93,7 @@ def _common(submission: Any, request: Transacted, reason: str) -> dict[str, Any]
     }
 
 
-def _name_wanted(request: Submitted) -> tuple[str, UUID | None] | None:
+def _read_wanted_name(request: SubmittedRequest) -> tuple[str, UUID | None] | None:
     """The name this asked for, and the token it presented for it."""
     if isinstance(request, Create):
         return request.name, None
@@ -102,7 +102,7 @@ def _name_wanted(request: Submitted) -> tuple[str, UUID | None] | None:
     return None
 
 
-def _parent_wanted(request: Submitted) -> tuple[UUID | None, UUID | None] | None:
+def _read_wanted_parent(request: SubmittedRequest) -> tuple[UUID | None, UUID | None] | None:
     if isinstance(request, Create):
         return request.parent, None
     if isinstance(request, (Reparent, Move)):
@@ -110,16 +110,16 @@ def _parent_wanted(request: Submitted) -> tuple[UUID | None, UUID | None] | None
     return None
 
 
-def _deletion_wanted(request: Submitted) -> tuple[bool, UUID | None] | None:
+def _read_wanted_deletion(request: SubmittedRequest) -> tuple[bool, UUID | None] | None:
     """A create asks to be alive; a delete asks to be gone."""
     if isinstance(request, Create):
         return False, None
     if isinstance(request, Delete):
-        return True, request.seen.deleted_version
+        return True, request.seen_versions.deleted_version
     return None
 
 
-def _body_wanted(request: Submitted) -> tuple[Body | None, UUID | None]:
+def _read_wanted_body(request: SubmittedRequest) -> tuple[Body | None, UUID | None]:
     if isinstance(request, Create):
         return request.content, None
     if isinstance(request, Write):
@@ -127,18 +127,18 @@ def _body_wanted(request: Submitted) -> tuple[Body | None, UUID | None]:
     return None, None
 
 
-async def _accepted_position(submission: Any, presented: UUID | None) -> int | None:
+async def _accepted_position(submission: Any, presented_version: UUID | None) -> int | None:
     """Where in the entry's history the token this request claimed sits."""
-    if presented is None:
+    if presented_version is None:
         return None
     for log in CONTENT:
-        row = await submission.session.get(log, presented)
+        row = await submission.session.get(log, presented_version)
         if row is not None:
             return row.position
     return None
 
 
-async def _refusal_named(
+async def _find_named_refusal(
     submission: Any, predecessor: UUID | None, entry_id: UUID
 ) -> RefusedText | None:
     """This client's own earlier refused write, if it named one it still has.
@@ -153,7 +153,7 @@ async def _refusal_named(
     """
     if predecessor is None:
         return None
-    found = (
+    refusal = (
         await submission.session.exec(
             select(RefusedText)
             .where(
@@ -164,7 +164,7 @@ async def _refusal_named(
             .order_by(desc(col(RefusedText.timestamp)))
         )
     ).first()
-    return found
+    return refusal
 
 
 async def text_of(session: AsyncSession, text: Text, row: RefusedText) -> str:
@@ -176,48 +176,48 @@ async def text_of(session: AsyncSession, text: Text, row: RefusedText) -> str:
     all only for a refusal older than the newest one this client made.
     """
     chain: list[RefusedText] = []
-    seen: set[UUID] = set()
-    walking: RefusedText | None = row
+    chain_ids: set[UUID] = set()
+    link: RefusedText | None = row
 
-    while walking is not None:
-        if walking.id in seen:
-            raise ValueError(f"refused write {walking.id} is its own basis")
-        seen.add(walking.id)
-        chain.append(walking)
+    while link is not None:
+        if link.id in chain_ids:
+            raise ValueError(f"refused write {link.id} is its own basis")
+        chain_ids.add(link.id)
+        chain.append(link)
 
-        cached = await _cached(session, walking)
-        if cached is not None:
-            return apply_deltas(cached, [held.delta for held in reversed(chain[:-1])])
-        walking = (
+        cache_hit = await _read_cache(session, link)
+        if cache_hit is not None:
+            return apply_deltas(cache_hit, [refusal.delta for refusal in reversed(chain[:-1])])
+        link = (
             None
-            if walking.basis is None
-            else await session.get(RefusedText, walking.basis)
+            if link.basis is None
+            else await session.get(RefusedText, link.basis)
         )
 
     anchor = chain[-1]
     base = ""
-    if anchor.basis is None and anchor.presented is not None:
-        position = await _position_of(session, anchor.presented)
+    if anchor.basis is None and anchor.presented_version is not None:
+        position = await _position_of(session, anchor.presented_version)
         if position is not None:
             base = await text.at(session, anchor.entry_id, position)
-    return apply_deltas(base, [held.delta for held in reversed(chain)])
+    return apply_deltas(base, [refusal.delta for refusal in reversed(chain)])
 
 
-async def _position_of(session: AsyncSession, presented: UUID) -> int | None:
+async def _position_of(session: AsyncSession, presented_version: UUID) -> int | None:
     for log in CONTENT:
-        row = await session.get(log, presented)
+        row = await session.get(log, presented_version)
         if row is not None:
             return row.position
     return None
 
 
-async def _cached(session: AsyncSession, row: RefusedText) -> str | None:
-    held = (
+async def _read_cache(session: AsyncSession, row: RefusedText) -> str | None:
+    cache_row = (
         await session.exec(
             select(RefusedTextCache).where(col(RefusedTextCache.refusal_id) == row.id)
         )
     ).first()
-    return None if held is None else held.content
+    return None if cache_row is None else cache_row.content
 
 
 async def _remember(submission: Any, row: RefusedText, content: str) -> None:
@@ -227,7 +227,7 @@ async def _remember(submission: Any, row: RefusedText, content: str) -> None:
     later refusal will be diffed against is the newest one, and keeping the
     rest would be keeping a whole history of things that did not happen.
     """
-    anchored = (
+    cache_row = (
         await submission.session.exec(
             select(RefusedTextCache).where(
                 col(RefusedTextCache.entry_id) == row.entry_id,
@@ -235,7 +235,7 @@ async def _remember(submission: Any, row: RefusedText, content: str) -> None:
             )
         )
     ).first()
-    if anchored is None:
+    if cache_row is None:
         submission.session.add(
             RefusedTextCache(
                 entry_id=row.entry_id,
@@ -245,32 +245,32 @@ async def _remember(submission: Any, row: RefusedText, content: str) -> None:
             )
         )
         return
-    anchored.refusal_id = row.id
-    anchored.content = content
-    submission.session.add(anchored)
+    cache_row.refusal_id = row.id
+    cache_row.content = content
+    submission.session.add(cache_row)
 
 
 async def _record_content(
-    submission: Any, request: Submitted, reason: str
+    submission: Any, request: SubmittedRequest, reason: str
 ) -> RefusedRow | None:
     """Adds the text row itself, rather than handing it back, because the
     cache has to be anchored at a row that exists. A blob has no cache and no
     delta, so it goes back the ordinary way."""
-    body, presented = _body_wanted(request)
+    body, presented_version = _read_wanted_body(request)
     if body is None:
         return None
     common = _common(submission, request, reason)
 
     if isinstance(body, BinaryBody):
         return RefusedBlob(
-            **common, presented=presented, hash=body.hash, size=body.size, mime=body.mime
+            **common, presented_version=presented_version, hash=body.hash, size=body.size, mime=body.mime
         )
 
     assert isinstance(body, TextBody)
-    base, basis = await _base_for(submission, request, presented)
+    base, basis = await _base_for(submission, request, presented_version)
     row = RefusedText(
         **common,
-        presented=presented,
+        presented_version=presented_version,
         basis=basis,
         size=len(body.content.encode()),
         mime="text/plain",
@@ -282,7 +282,7 @@ async def _record_content(
 
 
 async def _base_for(
-    submission: Any, request: Submitted, presented: UUID | None
+    submission: Any, request: SubmittedRequest, presented_version: UUID | None
 ) -> tuple[str, UUID | None]:
     """The text this delta is taken against, and the refusal it came from.
 
@@ -299,51 +299,51 @@ async def _base_for(
          delta is then the whole text, which is exactly right: there is no
          earlier state of this file that anybody agreed to.
     """
-    named = await _refusal_named(
+    previous_refusal = await _find_named_refusal(
         submission, getattr(request, "predecessor", None), request.id
     )
-    if named is not None:
+    if previous_refusal is not None:
         return (
-            await text_of(submission.session, submission.text, named),
-            named.id,
+            await text_of(submission.session, submission.text, previous_refusal),
+            previous_refusal.id,
         )
 
-    position = await _accepted_position(submission, presented)
+    position = await _accepted_position(submission, presented_version)
     if position is None:
         return "", None
     return await submission.text.at(submission.session, request.id, position), None
 
 
 def _property_row(
-    submission: Any, request: Submitted, reason: str, kind: type[RefusedRow]
+    submission: Any, request: SubmittedRequest, reason: str, kind: type[RefusedRow]
 ) -> RefusedRow | None:
     common = _common(submission, request, reason)
 
     if kind is RefusedName:
-        wanted = _name_wanted(request)
-        if wanted is None:
+        rename = _read_wanted_name(request)
+        if rename is None:
             return None
-        name, presented = wanted
-        return RefusedName(**common, presented=presented, name=_storable(name))
+        name, presented_version = rename
+        return RefusedName(**common, presented_version=presented_version, name=_storable(name))
 
     if kind is RefusedParent:
-        holder = _parent_wanted(request)
+        holder = _read_wanted_parent(request)
         if holder is None:
             return None
-        parent, presented = holder
-        return RefusedParent(**common, presented=presented, parent_entry_id=parent)
+        parent, presented_version = holder
+        return RefusedParent(**common, presented_version=presented_version, parent_entry_id=parent)
 
     if kind is RefusedDeletion:
-        gone = _deletion_wanted(request)
-        if gone is None:
+        deletion = _read_wanted_deletion(request)
+        if deletion is None:
             return None
-        deleted, presented = gone
-        return RefusedDeletion(**common, presented=presented, deleted=deleted)
+        is_deleted, presented_version = deletion
+        return RefusedDeletion(**common, presented_version=presented_version, deleted=is_deleted)
 
     return None
 
 
-async def record(submission: Any, request: Submitted, reason: str, *logs: type) -> None:
+async def record(submission: Any, request: SubmittedRequest, reason: str, *logs: type) -> None:
     """Keep a declined transaction, in whatever tables applying it would have
     written -- or in one of the two set aside for the refusals that have
     nowhere to be attributed.
@@ -363,7 +363,7 @@ async def record(submission: Any, request: Submitted, reason: str, *logs: type) 
         # its text is the only copy anybody has.
 
     for log in logs:
-        kind = refused_for(log)
+        kind = find_refused_table(log)
         row = (
             await _record_content(submission, request, reason)
             if kind in REFUSED_CONTENT
@@ -383,13 +383,13 @@ async def clear(
     """
     if not transactions:
         return
-    for kept in REFUSED_CONTENT:
+    for table in REFUSED_CONTENT:
         rows = (
             await session.exec(
-                select(kept).where(
-                    col(kept.workspace_id) == workspace_id,
-                    col(kept.transaction).in_(transactions),
-                    col(kept.reason) == Refusal.NOT_SHARED,
+                select(table).where(
+                    col(table.workspace_id) == workspace_id,
+                    col(table.transaction).in_(transactions),
+                    col(table.reason) == Refusal.NOT_SHARED,
                 )
             )
         ).all()
@@ -398,7 +398,7 @@ async def clear(
             session.add(row)
 
 
-async def stranded(session: AsyncSession, workspace_id: UUID) -> list[Any]:
+async def list_stranded(session: AsyncSession, workspace_id: UUID) -> list[Any]:
     """Drafts nobody has said got out, newest first.
 
     Only drafts. A refusal shares the table and means the opposite thing --
@@ -406,23 +406,23 @@ async def stranded(session: AsyncSession, workspace_id: UUID) -> list[Any]:
     two as one would be telling somebody their work is stuck when it was
     simply superseded.
     """
-    from .contract import Stranded
+    from .contract import StrandedDraft
 
-    waiting: list[Any] = []
-    for kept in REFUSED_CONTENT:
+    drafts: list[Any] = []
+    for table in REFUSED_CONTENT:
         rows = (
             await session.exec(
-                select(kept)
+                select(table)
                 .where(
-                    col(kept.workspace_id) == workspace_id,
-                    col(kept.reason) == Refusal.NOT_SHARED,
-                    col(kept.cleared) == False,  # noqa: E712 -- SQL, not Python
+                    col(table.workspace_id) == workspace_id,
+                    col(table.reason) == Refusal.NOT_SHARED,
+                    col(table.cleared) == False,  # noqa: E712 -- SQL, not Python
                 )
-                .order_by(desc(col(kept.timestamp)))
+                .order_by(desc(col(table.timestamp)))
             )
         ).all()
-        waiting.extend(
-            Stranded(
+        drafts.extend(
+            StrandedDraft(
                 transaction=row.transaction,
                 entry=row.entry_id,
                 user_id=row.user_id,
@@ -430,4 +430,4 @@ async def stranded(session: AsyncSession, workspace_id: UUID) -> list[Any]:
             )
             for row in rows
         )
-    return waiting
+    return drafts

@@ -1,4 +1,4 @@
-export const deferred = <T>() => {
+export const createDeferred = <T>() => {
   let resolve: (value: T | PromiseLike<T>) => void;
   let reject: (reason?: any) => void;
 

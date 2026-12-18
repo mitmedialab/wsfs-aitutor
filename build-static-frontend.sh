@@ -21,7 +21,10 @@
 
 set -euo pipefail
 
-REPO_DIR="$(git rev-parse --show-toplevel)"
+# This script sits at the top of the checkout. (Not asked of git: the
+# frontend is also built in a container that has none, by
+# backend/cli/build-frontend.sh.)
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$REPO_DIR"
 
 BUILD="frontend/build"   # `pages: "build"` in frontend/vite.config.ts

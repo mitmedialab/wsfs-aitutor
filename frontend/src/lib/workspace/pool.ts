@@ -5,11 +5,14 @@
  * resources being created, sitting ready, checked out, and being disposed.
  * Any time there's headroom, a replacement starts coming up immediately.
  *
- * A resource is never reused: `release()` disposes it and frees its slot, which
- * the pool refills at once — handing the fresh one to the longest-waiting
- * caller, if any. Waiters are served FIFO.
+ * A resource is never reused: `release()` disposes it, and once disposal has
+ * finished the slot is refilled at once — handing the fresh one to the
+ * longest-waiting caller, if any. Waiters are served FIFO.
+ *
+ * Each rule is a test at the bottom of this file.
  */
 
+/** Anything the pool can throw away when it is done with it. */
 export interface DisposableResource {
   dispose(): void | Promise<void>;
 }
@@ -21,23 +24,34 @@ export interface WarmPoolOptions<T> {
   max?: number;
   /** Backoff before retrying after a failed `create`. Default 1000ms. */
   retryDelayMs?: number;
+  /** Told of every failed `create` or `dispose`. Neither stops the pool. */
   onError?(error: unknown, phase: "create" | "dispose"): void;
 }
+
+/** A checked-out resource. Release it exactly when done; it is not reused. */
 
 export interface Lease<T> {
   /** The checked-out resource. Do not use it after release(). */
   readonly value: T;
+  /** Whether `release` has been called. */
   readonly released: boolean;
   /** Disposes the resource and frees its slot. Idempotent. */
   release(): void;
 }
 
+/** How many resources are in each state, and how many callers are waiting. */
 export interface WarmPoolStats {
+  /** Made and waiting to be leased. */
   ready: number;
+  /** Being made. */
   creating: number;
+  /** Leased and not yet released. */
   inUse: number;
+  /** Released, and not yet finished disposing. */
   disposing: number;
+  /** Callers of `acquire` not yet handed one. */
   waiting: number;
+  /** `ready + creating + inUse + disposing`: never more than `max`. */
   alive: number;
 }
 
@@ -47,6 +61,13 @@ interface Waiter<T> {
   reject(error: unknown): void;
 }
 
+/**
+ * Keeps `max` throwaway resources warm, and leases each out once.
+ *
+ * @example
+ * const kernels = new WarmPool({ create: () => makeKernel(), max: 2 });
+ * const output = await kernels.use((kernel) => kernel.run(code));
+ */
 export class WarmPool<T extends DisposableResource> {
   readonly #create: WarmPoolOptions<T>["create"];
   readonly #max: number;
@@ -72,6 +93,7 @@ export class WarmPool<T extends DisposableResource> {
     this.#pump(); // start filling up front
   }
 
+  /** A snapshot of the pool's counts, for tests and diagnostics. */
   get stats(): WarmPoolStats {
     return {
       ready: this.#ready.length,
@@ -90,6 +112,10 @@ export class WarmPool<T extends DisposableResource> {
   /**
    * Check out a resource. Resolves immediately if one is ready, otherwise waits
    * (FIFO) for a slot to free up and its replacement to come up.
+   *
+   * Rejects if the pool is or becomes closed, if `signal` aborts first, or
+   * with the factory's error if a `create` fails while this is the
+   * longest-waiting caller.
    */
   acquire(signal?: AbortSignal): Promise<Lease<T>> {
     if (this.#closed) return Promise.reject(new Error("WarmPool is closed"));
@@ -147,6 +173,7 @@ export class WarmPool<T extends DisposableResource> {
    * afterwards still disposes them correctly.
    */
   async close(reason?: unknown): Promise<void> {
+    // See `WarmPool.ClosedPool`.
     if (this.#closed) return;
     this.#closed = true;
 
@@ -200,7 +227,7 @@ export class WarmPool<T extends DisposableResource> {
         this.#creating--;
         this.#onError?.(error, "create");
 
-        // Don't strand a caller behind a factory that keeps failing.
+        // See `WarmPool.FactoryFails`.
         this.#waiters.shift()?.reject(error);
         this.#scheduleRetry();
       }
@@ -260,4 +287,90 @@ export class WarmPool<T extends DisposableResource> {
 
 function abortError(signal: AbortSignal): unknown {
   return signal.reason ?? new Error("Aborted");
+}
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build. The resources are numbered stand-ins:
+// see `pool.harness.ts`.
+import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type {
+  closeWithALeaseOut,
+  factoryFails,
+  leaseAndRelease,
+  replaceOnlyOnceDisposed,
+  waitersInOrder,
+} from "./pool.harness";
+
+declare namespace WarmPool {
+  /**
+   * Warmed up front to `max`. A lease is never reused: releasing it (twice
+   * is the same as once) disposes it, and a fresh one is made in its place.
+   */
+  export type NoReuse = Expect<
+    Invoke<typeof leaseAndRelease, []>,
+    "=",
+    {
+      warmStats: { ready: 2; creating: 0; inUse: 0; disposing: 0; waiting: 0; alive: 2 };
+      leasedResource: 1;
+      released: true;
+      log: ["create 1", "create 2", "dispose 1", "create 3"];
+      after: { ready: 2; creating: 0; inUse: 0; disposing: 0; waiting: 0; alive: 2 };
+    }
+  >;
+
+  /** callers waiting for a resource are served in the order they asked */
+  export type FirstComeFirstServed = Expect<
+    Invoke<typeof waitersInOrder, []>,
+    "=",
+    ["first got 1", "second got 2", "third got 3"]
+  >;
+
+  /**
+   * A resource being disposed still counts against `max`: its replacement is
+   * made only once disposal has finished, so there are never more than `max`
+   * alive at once.
+   */
+  export type ReplacementAfterDisposal = Expect<
+    Invoke<typeof replaceOnlyOnceDisposed, []>,
+    "=",
+    {
+      duringDisposal: {
+        log: ["create 1"];
+        stats: { ready: 0; creating: 0; inUse: 0; disposing: 1; waiting: 0; alive: 1 };
+      };
+      after: ["create 1", "dispose 1", "create 2"];
+    }
+  >;
+
+  /**
+   * A failed `create` is handed to the longest-waiting caller rather than
+   * leaving it stranded behind a factory that may keep failing; the pool
+   * tries again after `retryDelayMs`.
+   */
+  export type FactoryFails = Expect<
+    Invoke<typeof factoryFails, []>,
+    "=",
+    {
+      outcome: "create 1 failed";
+      beforeRetry: ["create 1 failed"];
+      log: ["create 1 failed", "create 2"];
+      after: { ready: 1; creating: 0; inUse: 0; disposing: 0; waiting: 0; alive: 1 };
+    }
+  >;
+
+  /**
+   * Closing refuses everybody waiting and everybody after. A lease already
+   * out is still disposed when released, and nothing is made to replace it.
+   */
+  export type ClosedPool = Expect<
+    Invoke<typeof closeWithALeaseOut, []>,
+    "=",
+    {
+      waiter: "WarmPool is closed";
+      afterClose: "WarmPool is closed";
+      log: ["create 1", "dispose 1"];
+      after: { ready: 0; creating: 0; inUse: 0; disposing: 0; waiting: 0; alive: 0 };
+    }
+  >;
 }

@@ -1,8 +1,20 @@
+<!--
+  @component
+  What the admin panels have answered, newest at the bottom, each as a heading
+  and a JSON tree.
+
+  Kept in `localStorage` under `admin-history`, so it outlasts a reload until
+  "Clear History" is pressed.
+-->
 <script lang="ts">
   import JSONTree from "@sveltejs/svelte-json-tree";
   import type { AddHistory } from ".";
 
   type Props = {
+    /**
+     * Handed this pane's {@link AddHistory} once, as it mounts. The page
+     * passes it on to `PanelViewer`, which gives it to each panel.
+     */
     setAddHistory: (addHistory: AddHistory) => void;
   };
 
@@ -12,19 +24,18 @@
 
   const storageKey = "admin-history";
 
-  const saved = localStorage.getItem(storageKey);
+  const storedValue = localStorage.getItem(storageKey);
 
   function scrollToBottom() {
     element!.scrollTop = element!.scrollHeight;
   }
 
   let history: { title: string; content: any }[] = $state(
-    saved ? JSON.parse(saved) : []
+    storedValue ? JSON.parse(storedValue) : []
   );
 
   const addHistory: AddHistory = (title: string, content: any) => {
     history.push({ title, content });
-    history = history;
     scrollToBottom();
   };
 
@@ -36,8 +47,6 @@
 </script>
 
 <div class="flex flex-col h-full" id="jsontree">
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="flex-grow overflow-y-scroll p-4" bind:this={element}>
     {#each history as { title, content }}
       <h2>{title}</h2>

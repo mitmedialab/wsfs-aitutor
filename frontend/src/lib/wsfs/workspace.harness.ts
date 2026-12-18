@@ -1,115 +1,120 @@
 /**
  * What `workspace.ts`'s tests call: a whole client, connected to a transport
  * that keeps its server in a few maps and a stream it can push events down.
- * Imported by `workspace.ts` as a type only.
+ * Imported as a type only, by `workspace.ts` and by the modules `connect` is
+ * made of whose tests go through it: `mutations.ts`, `snapshots.ts` and
+ * `rescue.ts`.
  */
 import { onTestFinished, vi } from "vitest";
 import { inMemory } from "./bytes";
 import type { Change } from "./changes";
 import type { Payload } from "./content";
-import type { Metadata, Response, StreamEvent, Submitted, Write } from "./contract";
+import type { Metadata, Response, StreamEvent, SubmittedRequest, WatchedState, Write } from "./contract";
 import { entry, folder } from "./fixtures.harness";
-import { remembering } from "./kept";
+import { createInMemoryStorage } from "./kept";
 import { offset } from "./minted";
 import type { Entry } from "./outbox";
-import { forget, stash, stashed, STALE_MS } from "./stash";
-import type { Reading, Transport } from "./transport";
+import { forget, stash, listStashed, STALE_MS } from "./stash";
+import type { StreamListener, Transport } from "./transport";
 import { connect, type Options } from "./workspace";
 
 const tick = (ms = 20) => new Promise((wake) => setTimeout(wake, ms));
 
-type Answering = (request: Submitted) => Response | Promise<Response>;
+type Answerer = (request: SubmittedRequest) => Response | Promise<Response>;
 
 type Server = {
   /** How the server answers a submitted request. Accepts everything unless told. */
-  answer?: Answering;
+  answer?: Answerer;
   /** The tree Initialize hands back. A test may change it before a reconnect. */
   tree?: Metadata[];
   /** What a file held, by `id@version`; anything else reads `server's <id>`. An Error is a read that fails. */
   files?: Record<string, Payload | Error>;
 };
 
-const text = (said: string): Payload => ({ kind: "text", text: said });
+const text = (content: string): Payload => ({ kind: "text", text: content });
 
 const server = ({
   answer = () => ({ rejected: false }),
   tree = [entry("MAIN", "main.py"), folder("LIB", "lib")],
   files = {},
 }: Server = {}) => {
-  const sent: Submitted[] = [];
-  const asked: string[] = [];
+  const requests: SubmittedRequest[] = [];
+  const contentReads: string[] = [];
   /** What each Initialize was presented, in order: one list per reconcile. */
-  const presented: Submitted[][] = [];
+  const presentations: SubmittedRequest[][] = [];
   /** Every other call, as `[method, workspace, ...arguments]`. */
   const calls: unknown[][] = [];
   let down = false;
-  let stream: Reading | undefined;
+  let stream: StreamListener | undefined;
 
-  const logged =
+  const logCall =
     (method: string, answer?: unknown) =>
     async (...args: unknown[]) => (calls.push([method, ...args]), answer);
 
   const transport = {
     /** Adjudicates everything it is presented by accepting it; the tree is whatever the test says. */
-    initialize: async (_: string, outbox: Submitted[]) => (
-      presented.push(outbox),
+    initialize: async (_: string, outbox: SubmittedRequest[]) => (
+      presentations.push(outbox),
       {
         token: "T",
         entries: tree.map((one) => ({ ...one })),
-        applied: outbox.map(({ transaction }) => transaction),
-        rejected: [],
+        applied_transactions: outbox.map(({ transaction }) => transaction),
+        rejected_transactions: [],
       }
     ),
-    submit: async (_: string, request: Submitted) => {
+    submit: async (_: string, request: SubmittedRequest) => {
       if (down) throw new Error("offline");
-      sent.push(request);
+      requests.push(request);
       return answer(request);
     },
     content: async (_: string, id: string, version: string) => {
-      asked.push(id);
-      const held = files[`${id}@${version}`] ?? text(`server's ${id}`);
-      if (held instanceof Error) throw held;
-      return held;
+      contentReads.push(id);
+      const payload = files[`${id}@${version}`] ?? text(`server's ${id}`);
+      if (payload instanceof Error) throw payload;
+      return payload;
     },
-    history: async (_: string, __: string, asking: { before?: string }) => {
+    history: async (_: string, __: string, page: { before?: string }) => {
       if (down) throw new Error("offline");
-      calls.push(["history", asking]);
-      const at = { minted: null, offset: null, accepted: "2026-01-01T00:00:00Z" };
+      calls.push(["history", page]);
+      const at = { minted_at: null, offset: null, accepted_at: "2026-01-01T00:00:00Z" };
       return {
-        versions: [{ transaction: asking.before ? "V-0" : "V-1", at, standing: "applied", kind: "text", size: 4, why: null }],
-        more: asking.before === undefined,
+        versions: [{ transaction: page.before ? "V-0" : "V-1", at, standing: "applied", kind: "text", size: 4, why: null }],
+        more: page.before === undefined,
       };
     },
-    follow: (_: string, __: string, reading: Reading) => {
-      stream = reading;
-      reading.alive();
+    follow: (_: string, __: string, listener: StreamListener) => {
+      stream = listener;
+      listener.alive();
       return { close: () => {} };
     },
-    store: logged("store"),
-    cleared: logged("cleared"),
-    storeAsset: logged("storeAsset"),
-    fetchAsset: logged("fetchAsset", new Blob(["abc"])),
-    settleRoom: logged("settleRoom", "V-ROOM"),
-    warmRoom: logged("warmRoom"),
-    roomStored: logged("roomStored"),
-    handOver: logged("handOver"),
-    ask: logged("ask", { token: "K" }),
-    hear: logged("hear"),
-    toolAnswered: logged("toolAnswered"),
-    conversation: logged("conversation"),
+    store: logCall("store"),
+    clearDrafts: logCall("clearDrafts"),
+    storeAsset: logCall("storeAsset"),
+    fetchAsset: logCall("fetchAsset", new Blob(["abc"])),
+    settleRoom: logCall("settleRoom", "V-ROOM"),
+    warmRoom: logCall("warmRoom"),
+    reportRoomStore: logCall("reportRoomStore"),
+    handOver: logCall("handOver"),
+    ask: logCall("ask", { token: "K" }),
+    hear: logCall("hear"),
+    submitToolAnswer: logCall("submitToolAnswer"),
+    submitCardChoice: logCall("submitCardChoice"),
+    conversation: logCall("conversation"),
   } as unknown as Transport;
 
   const push = (event: Partial<StreamEvent>) =>
     stream?.event({ transaction: "T", value: null, ...event } as StreamEvent);
+  /** The stream says where a watched file stands. */
+  const tell = (state: Partial<WatchedState> & { name: string }) => stream?.onWatchedState?.(state as WatchedState);
   /** Requests fail as a dropped connection does. The stream is left as it was. */
   const offline = (is: boolean) => void (down = is);
-  return { transport, sent, asked, presented, calls, tree, push, offline };
+  return { transport, requests, contentReads, presentations, calls, tree, push, tell, offline };
 };
 
 /** A reconnect comes round at once rather than after half a second of backoff. */
 const QUICKLY = { watchdogMs: 60_000, minBackoffMs: 1, maxBackoffMs: 4 };
 
-export const connected = async ({
+export const connectToFake = async ({
   answer,
   tree,
   files,
@@ -118,15 +123,15 @@ export const connected = async ({
   const fake = server({ answer, tree, files });
   const workspace = connect({ workspace: "WS-1", transport: fake.transport, timing: QUICKLY, ...options });
   onTestFinished(() => workspace.stop());
-  const heard: Change[][] = [];
-  workspace.watch((changes) => void heard.push([...changes]));
+  const announcements: Change[][] = [];
+  workspace.watch((changes) => void announcements.push([...changes]));
   await tick();
-  return { workspace, heard, ...fake };
+  return { workspace, announcements, ...fake };
 };
 
-const said = (payload: Payload | undefined) => (payload?.kind === "text" ? payload.text : undefined);
+const body = (payload: Payload | undefined) => (payload?.kind === "text" ? payload.text : undefined);
 
-const wire = (request: Submitted) => {
+const wire = (request: SubmittedRequest) => {
   const write = request as Write;
   return {
     id: write.id,
@@ -138,19 +143,40 @@ const wire = (request: Submitted) => {
 
 /** The rescue notes `stash.ts` writes for `WS-1`, cleared before and after. */
 const noNotes = () => {
-  const tidy = () => stashed("WS-1").forEach((note) => forget("WS-1", note.entry));
+  const tidy = () => listStashed("WS-1").forEach((note) => forget("WS-1", note.entry));
   tidy();
   onTestFinished(tidy);
 };
 
 /** What a fresh client sees once it has reconciled: the server's tree, and its files' text. */
-export const opened = async () => {
-  const { workspace, asked } = await connected();
+export const openFresh = async () => {
+  const { workspace, contentReads } = await connectToFake();
   return {
     paths: workspace.index().paths().sort(),
     read: (await workspace.read("main.py"))?.kind === "text",
-    asked,
+    contentReads,
   };
+};
+
+/**
+ * Where the watched files stand, as the stream says it: a listener hears
+ * each state as it comes, and one that starts listening later hears the
+ * newest of each file at once. Nothing of it is a change to the tree.
+ */
+export const hearWatchedFromTheStream = async () => {
+  const { workspace, announcements, tell } = await connectToFake();
+  announcements.length = 0;
+  const early: string[] = [];
+  workspace.followWatchedFiles((state) => void early.push(`${state.name}@${state.current}`));
+  tell({ name: "settings.json", current: "V-1" });
+  tell({ name: "settings.json", current: "V-2" });
+  tell({ name: "course.json", current: "V-7" });
+  const late: string[] = [];
+  const stop = workspace.followWatchedFiles((state) => void late.push(`${state.name}@${state.current}`));
+  stop();
+  tell({ name: "settings.json", current: "V-3" });
+  await tick();
+  return { early, late, changes: announcements.length };
 };
 
 /**
@@ -159,66 +185,66 @@ export const opened = async () => {
  * reads back without asking anybody, and the confirmation that cancels the
  * overlay is announced as acceptance and nothing else.
  */
-export const creating = async () => {
-  const { workspace, heard, sent, asked, push } = await connected();
-  heard.length = 0;
-  const made = workspace.create("lib/new.py", "hi");
-  const synchronous = typeof made.entry === "string" && typeof made.transaction === "string";
+export const createEndToEnd = async () => {
+  const { workspace, announcements, requests, contentReads, push } = await connectToFake();
+  announcements.length = 0;
+  const creation = workspace.create("lib/new.py", "hi");
+  const synchronous = typeof creation.entry === "string" && typeof creation.transaction === "string";
   await tick();
-  const shown = workspace.index().paths().sort();
-  const appeared = heard.flat().filter((one) => one.kind === "appeared" && one.by === made.transaction).length;
-  const readBack = await workspace.read("lib/new.py");
-  await made.settled;
-  heard.length = 0;
-  const request = sent[0] as Submitted & { name: string; parent: string };
+  const paths = workspace.index().paths().sort();
+  const appearances = announcements.flat().filter((one) => one.kind === "appearance" && one.by === creation.transaction).length;
+  const textReadBack = await workspace.read("lib/new.py");
+  await creation.settled;
+  announcements.length = 0;
+  const request = requests[0] as SubmittedRequest & { name: string; parent: string };
   push({
     type: "create",
-    id: made.entry,
-    transaction: made.transaction,
+    id: creation.entry,
+    transaction: creation.transaction,
     value: {
-      ...entry(made.entry, "new.py", { parent: "LIB" }),
-      name_version: made.transaction,
-      parent_version: made.transaction,
-      deleted_version: made.transaction,
-      content_version: made.transaction,
+      ...entry(creation.entry, "new.py", { parent: "LIB" }),
+      name_version: creation.transaction,
+      parent_version: creation.transaction,
+      deleted_version: creation.transaction,
+      content_version: creation.transaction,
     } as Metadata,
   });
   await tick();
   return {
     synchronous,
-    shown,
-    appeared,
-    sent: { op: request.op, name: request.name, parent: request.parent },
-    readBack: readBack?.kind === "text" ? readBack.text : undefined,
+    paths,
+    appearances,
+    request: { op: request.op, name: request.name, parent: request.parent },
+    textReadBack: textReadBack?.kind === "text" ? textReadBack.text : undefined,
     // what warming fetched for the files already there is not this read
-    askedTheServer: asked.filter((id) => id === made.entry).length,
-    afterTheStream: heard.flat().map((one) => one.kind),
+    serverReads: contentReads.filter((id) => id === creation.entry).length,
+    afterTheStream: announcements.flat().map((one) => one.kind),
   };
 };
 
 /** A move the server refuses: shown at once, then taken back, saying so. */
-export const refusedMove = async () => {
-  const { workspace, heard } = await connected({ answer: () => ({ rejected: true, reason: "stale" }) });
-  heard.length = 0;
-  const moving = workspace.move("main.py", "lib/main.py");
+export const moveAndRefuse = async () => {
+  const { workspace, announcements } = await connectToFake({ answer: () => ({ rejected: true, reason: "stale" }) });
+  announcements.length = 0;
+  const submission = workspace.move("main.py", "lib/main.py");
   // read before anything is awaited: this server answers at once
   const during = workspace.index().paths().sort();
-  const answer = await moving.settled;
+  const answer = await submission.settled;
   await tick();
   return {
     during,
     after: workspace.index().paths().sort(),
     answer: answer.rejected,
-    takenBack: heard
+    retractions: announcements
       .flat()
-      .filter((one) => one.retracting === moving.transaction)
+      .filter((one) => one.retraction === submission.transaction)
       .map((one) => one.kind),
   };
 };
 
 /** A file with a shared document open cannot be written around it. */
-export const sharedRefusesWrite = async () => {
-  const { workspace } = await connected({ shared: (id) => id === "MAIN" });
+export const writeAroundShared = async () => {
+  const { workspace } = await connectToFake({ isShared: (id) => id === "MAIN" });
   try {
     workspace.write("main.py", "around the room");
     return "written";
@@ -233,60 +259,60 @@ export const sharedRefusesWrite = async () => {
  * The last attempt as a page goes away: the note is written before the
  * request is made, and the request is made before anything can yield.
  */
-export const rescuing = async () => {
+export const rescueAsThePageGoes = async () => {
   noNotes();
-  const { workspace, transport, sent } = await connected();
+  const { workspace, transport, requests } = await connectToFake();
   let notesWhenAsked = -1;
   let keepalive: boolean | undefined;
   const submit = transport.submit;
   transport.submit = (workspace, request, options) => {
-    notesWhenAsked = stashed("WS-1").length;
+    notesWhenAsked = listStashed("WS-1").length;
     keepalive = options?.keepalive;
     return submit(workspace, request, options);
   };
   workspace.rescue("MAIN", "the last few seconds");
-  const beforeYielding = sent.length;
+  const beforeYielding = requests.length;
   await tick();
-  const [note] = stashed("WS-1");
+  const [note] = listStashed("WS-1");
   return {
     notesWhenAsked,
     beforeYielding,
     keepalive,
-    request: { op: sent[0]?.op, ...wire(sent[0]!) },
+    request: { op: requests[0]?.op, ...wire(requests[0]!) },
     note: { entry: note?.entry, basis: note?.basis, text: note?.text },
   };
 };
 
 /** A folder and an entry nobody has heard of have no token to follow: nothing is kept or sent. */
-export const rescuingNothing = async () => {
+export const rescueNothing = async () => {
   noNotes();
-  const { workspace, sent } = await connected();
+  const { workspace, requests } = await connectToFake();
   workspace.rescue("LIB", "a folder has no text");
   workspace.rescue("NOPE", "never heard of it");
   await tick();
-  return { sent: sent.length, notes: stashed("WS-1").length };
+  return { requests: requests.length, notes: listStashed("WS-1").length };
 };
 
 /** With no network, the request fails quietly and the note is what is left. */
-export const rescuingOffline = async () => {
+export const rescueOffline = async () => {
   noNotes();
-  const { workspace, offline } = await connected();
+  const { workspace, offline } = await connectToFake();
   offline(true);
-  let threw = false;
+  let hasThrown = false;
   try {
     workspace.rescue("MAIN", "typed on a train");
   } catch {
-    threw = true;
+    hasThrown = true;
   }
   await tick();
-  return { threw, notes: stashed("WS-1").map((note) => note.text) };
+  return { hasThrown, notes: listStashed("WS-1").map((note) => note.text) };
 };
 
 /**
  * One note of each kind, left by a session that never came back, and what
  * the next one makes of them.
  */
-export const recovering = async () => {
+export const recoverNotes = async () => {
   noNotes();
   const now = Date.now();
   const note = (entry: string, text: string, ago: number) =>
@@ -296,15 +322,15 @@ export const recovering = async () => {
   note("THEIRS", "mine", 3); // moved on, to something else
   note("BROKEN", "unreadable", 4); // moved on, and the server cannot say to what
   note("GONE", "orphan", 5); // no such entry
-  note("STALE", "a fortnight ago", STALE_MS + 1); // nobody has written since, but long ago
+  note("STALE", "two weeks ago", STALE_MS + 1); // nobody has written since, but long ago
 
-  const moved = { content_version: "V-2" };
-  const { workspace, sent } = await connected({
+  const movedOn = { content_version: "V-2" };
+  const { workspace, requests } = await connectToFake({
     tree: [
       entry("MAIN", "main.py"),
-      entry("SAME", "same.py", moved),
-      entry("THEIRS", "theirs.py", moved),
-      entry("BROKEN", "broken.py", moved),
+      entry("SAME", "same.py", movedOn),
+      entry("THEIRS", "theirs.py", movedOn),
+      entry("BROKEN", "broken.py", movedOn),
       entry("STALE", "stale.py"),
     ],
     files: {
@@ -313,127 +339,127 @@ export const recovering = async () => {
       "BROKEN@V-2": new Error("503"),
     },
   });
-  const recovery = await workspace.recovered();
+  const recovery = await workspace.recover();
   await tick();
   return {
     ...recovery,
-    sent: sent.map(wire),
-    notesLeft: stashed("WS-1").map((one) => one.entry),
+    requests: requests.map(wire),
+    notesLeft: listStashed("WS-1").map((one) => one.entry),
   };
 };
 
 // ── restore and drafts ──────────────────────────────────────────────────────
 
 /** An old version put back, as an ordinary write, on a file a document speaks for. */
-export const restoring = async () => {
-  const { workspace, sent } = await connected({
-    shared: (id) => id === "MAIN",
+export const restoreOldVersion = async () => {
+  const { workspace, requests } = await connectToFake({
+    isShared: (id) => id === "MAIN",
     files: { "MAIN@V-0": text("what it said then") },
   });
-  const restored = await workspace.restore("MAIN", "V-0");
-  const answer = await restored.settled;
+  const restoration = await workspace.restore("MAIN", "V-0");
+  const answer = await restoration.settled;
   return {
-    request: { op: sent[0]?.op, ...wire(sent[0]!) },
-    sameTransaction: sent[0]?.transaction === restored.transaction,
+    request: { op: requests[0]?.op, ...wire(requests[0]!) },
+    sameTransaction: requests[0]?.transaction === restoration.transaction,
     rejected: answer.rejected,
   };
 };
 
 /** A binary version cannot be put back by a write. */
-export const restoringBytes = async () => {
-  const { workspace, sent } = await connected({
+export const restoreBytes = async () => {
+  const { workspace, requests } = await connectToFake({
     files: { "MAIN@PIC": { kind: "binary", bytes: new Uint8Array([1]), mime: "image/png" } },
   });
   try {
     await workspace.restore("MAIN", "PIC");
-    return { refused: "no", sent: sent.length };
+    return { refusal: "no", requests: requests.length };
   } catch (error) {
-    return { refused: (error as Error).message.split(",")[0], sent: sent.length };
+    return { refusal: (error as Error).message.split(",")[0], requests: requests.length };
   }
 };
 
 /** A draft, then the write that shares the same work. */
-export const keeping = async () => {
-  const memory = remembering();
-  const { workspace, sent } = await connected({
+export const keepThenShare = async () => {
+  const memory = createInMemoryStorage();
+  const { workspace, requests } = await connectToFake({
     answer: (request) => ((request as Write).draft ? { rejected: false, draft: true } : { rejected: false }),
-    kept: memory.kept,
+    outboxStore: memory.outboxStore,
   });
   const draft = workspace.keep("MAIN", "reached nobody");
   const answer = await draft.settled;
   await tick();
-  const queuedAfterDraft = memory.restored().entries.length;
-  const recorded = memory.restored().recorded.includes(draft.transaction);
+  const queueAfterDraft = memory.restoreOutbox().entries.length;
+  const isRecorded = memory.restoreOutbox().answeredTransactions.includes(draft.transaction);
   await workspace.write("main.py", "reached everybody").settled;
   return {
     answer,
-    queuedAfterDraft,
-    recorded,
-    read: said(await workspace.read("main.py")),
-    wire: sent.map(wire),
+    queueAfterDraft,
+    isRecorded,
+    read: body(await workspace.read("main.py")),
+    wire: requests.map(wire),
   };
 };
 
 /** The file is deleted underneath somebody, and their unstored work is kept by entry. */
-export const keepingADeletedFile = async () => {
-  const { workspace, sent, push } = await connected();
-  const removing = workspace.remove("main.py");
-  await removing.settled;
-  push({ type: "delete", id: "MAIN", transaction: removing.transaction, value: true });
+export const keepADeletedFile = async () => {
+  const { workspace, requests, push } = await connectToFake();
+  const removal = workspace.remove("main.py");
+  await removal.settled;
+  push({ type: "delete", id: "MAIN", transaction: removal.transaction, value: true });
   await tick();
   const pathGone = workspace.index().at("main.py") === undefined;
   await workspace.keep("MAIN", "unstored work").settled;
-  return { pathGone, kept: wire(sent[1]!) };
+  return { pathGone, keptRequest: wire(requests[1]!) };
 };
 
 // ── content, across writes ──────────────────────────────────────────────────
 
 /** What a file reads as while its write is queued, once the stream carries it, and once somebody else writes. */
-export const readingAcrossWrites = async () => {
-  const { workspace, asked, push } = await connected({ files: { "MAIN@THEIRS": text("their text") } });
-  const asking = () => asked.filter((id) => id === "MAIN").length;
-  const writing = workspace.write("main.py", "new text");
-  await writing.settled;
-  const whileQueued = said(await workspace.read("main.py"));
-  const before = asking();
-  push({ type: "write", id: "MAIN", transaction: writing.transaction });
+export const readAcrossWrites = async () => {
+  const { workspace, contentReads, push } = await connectToFake({ files: { "MAIN@THEIRS": text("their text") } });
+  const countReads = () => contentReads.filter((id) => id === "MAIN").length;
+  const submission = workspace.write("main.py", "new text");
+  await submission.settled;
+  const whileQueued = body(await workspace.read("main.py"));
+  const before = countReads();
+  push({ type: "write", id: "MAIN", transaction: submission.transaction });
   await tick();
-  const ownConfirmed = said(workspace.holding("main.py"));
-  const askedForOwn = asking() - before;
+  const onceOwnConfirmed = body(workspace.readCached("main.py"));
+  const readsForOwn = countReads() - before;
   push({ type: "write", id: "MAIN", transaction: "THEIRS" });
   await tick();
   return {
     whileQueued,
-    ownConfirmed,
-    askedForOwn,
-    afterTheirs: said(await workspace.read("main.py")),
+    onceOwnConfirmed,
+    readsForOwn,
+    afterTheirs: body(await workspace.read("main.py")),
   };
 };
 
 /** A version only this client holds, and one only the server does. */
 export const atVersions = async () => {
-  const { workspace, asked } = await connected({ files: { "MAIN@V-0": text("older") } });
-  const writing = workspace.write("main.py", "only here");
-  await writing.settled; // answered; queued until the stream carries it
-  const before = asked.length;
-  const queued = await workspace.at("MAIN", writing.transaction);
-  const askedForQueued = asked.length - before;
-  return { queued, askedForQueued, older: await workspace.at("MAIN", "V-0") };
+  const { workspace, contentReads } = await connectToFake({ files: { "MAIN@V-0": text("older") } });
+  const submission = workspace.write("main.py", "only here");
+  await submission.settled; // answered; queued until the stream carries it
+  const before = contentReads.length;
+  const payload = await workspace.at("MAIN", submission.transaction);
+  const readsForQueued = contentReads.length - before;
+  return { queuedPayload: payload, readsForQueued, older: await workspace.at("MAIN", "V-0") };
 };
 
 /** A binary write's bytes are stored, under the hash the write names, before the write goes. */
-export const writingBytes = async () => {
-  const { workspace, transport, sent, calls } = await connected();
+export const writeBytes = async () => {
+  const { workspace, transport, requests, calls } = await connectToFake();
   const order: string[] = [];
   const submit = transport.submit;
   transport.submit = (...args) => (order.push(`submit after ${calls.length} stored`), submit(...args));
   await workspace.write("main.py", new Uint8Array([104, 105]), "application/octet-stream").settled;
-  const [, , stored, , mime] = calls.find(([method]) => method === "store") ?? [];
-  const { content } = sent[0] as Write;
+  const [, , storedBytes, , mime] = calls.find(([method]) => method === "store") ?? [];
+  const { content } = requests[0] as Write;
   return {
     order,
-    stored: { mime },
-    content: content.type === "binary" ? { ...content, hash: content.hash === stored } : content,
+    storeCall: { mime },
+    content: content.type === "binary" ? { ...content, hash: content.hash === storedBytes } : content,
   };
 };
 
@@ -441,72 +467,72 @@ export const writingBytes = async () => {
  * A file made, showing, and typed into while the server is slow to answer
  * the create: what is on the wire before that answer, and after.
  */
-export const writingWhileCreating = async () => {
+export const writeWhileCreating = async () => {
   let answerTheCreate = () => {};
-  const createAnswered = new Promise<void>((go) => (answerTheCreate = go));
-  const { workspace, sent } = await connected({
-    answer: async (request) => (request.op === "create" && (await createAnswered), { rejected: false }),
+  const createAnswer = new Promise<void>((go) => (answerTheCreate = go));
+  const { workspace, requests } = await connectToFake({
+    answer: async (request) => (request.op === "create" && (await createAnswer), { rejected: false }),
   });
-  const made = workspace.create("lib/new.py", "");
+  const creation = workspace.create("lib/new.py", "");
   await tick(); // captured, sent, and showing -- not yet answered
-  const typing = workspace.write("lib/new.py", "typed");
+  const typedWrite = workspace.write("lib/new.py", "typed");
   await tick();
-  const beforeTheAnswer = sent.map(({ op }) => op);
+  const beforeTheAnswer = requests.map(({ op }) => op);
   answerTheCreate();
-  await typing.settled;
-  const write = sent[1] as Write | undefined;
+  await typedWrite.settled;
+  const write = requests[1] as Write | undefined;
   return {
     beforeTheAnswer,
-    afterTheAnswer: sent.map(({ op }) => op),
-    against: write?.content_version === made.transaction ? "the create" : write?.content_version,
+    afterTheAnswer: requests.map(({ op }) => op),
+    against: write?.content_version === creation.transaction ? "the create" : write?.content_version,
   };
 };
 
 /** A file made, then written by path on the very next line: what goes out, and for which entry. */
-export const writingOnTheNextLine = async () => {
-  const { workspace, sent } = await connected();
-  const made = workspace.create("lib/new.py", "");
-  const typing = workspace.write("lib/new.py", "typed at once");
-  await Promise.all([made.settled, typing.settled]);
+export const writeOnTheNextLine = async () => {
+  const { workspace, requests } = await connectToFake();
+  const creation = workspace.create("lib/new.py", "");
+  const typedWrite = workspace.write("lib/new.py", "typed at once");
+  await Promise.all([creation.settled, typedWrite.settled]);
   // Sorted: both creates hash their payload first, and which finishes first varies.
-  return sent
-    .map((request) => ({ op: request.op, entry: request.id === made.entry ? "the one made" : "another" }))
+  return requests
+    .map((request) => ({ op: request.op, entry: request.id === creation.entry ? "the one made" : "another" }))
     .sort((a, b) => (a.op + a.entry).localeCompare(b.op + b.entry));
 };
 
 /** A path nobody holds is a create, whichever method asked for it. */
-export const writingANewPath = async () => {
-  const { workspace, sent } = await connected();
+export const writeANewPath = async () => {
+  const { workspace, requests } = await connectToFake();
   await workspace.write("lib/fresh.py", "x").settled;
-  const request = sent[0] as Submitted & { name: string; parent: string; type: string };
+  const request = requests[0] as SubmittedRequest & { name: string; parent: string; type: string };
   return { op: request.op, type: request.type, name: request.name, parent: request.parent, paths: workspace.index().paths().sort() };
 };
 
 /** A folder and a delete: the folder shows at once, the delete presents every token it saw. */
 export const foldersAndDeletes = async () => {
-  const { workspace, sent } = await connected();
-  const made = workspace.folder("lib/sub");
-  const shown = workspace.index().paths().sort();
-  await made.settled;
+  const { workspace, requests } = await connectToFake();
+  const creation = workspace.folder("lib/sub");
+  const paths = workspace.index().paths().sort();
+  await creation.settled;
   await workspace.remove("main.py").settled;
-  const [create, remove] = sent as [Submitted & Record<string, unknown>, Submitted & Record<string, unknown>];
+  const [create, remove] = requests as [SubmittedRequest & Record<string, unknown>, SubmittedRequest & Record<string, unknown>];
   return {
-    shown,
+    paths,
     create: { op: create.op, type: create.type, name: create.name, parent: create.parent, content: create.content },
-    remove: { op: remove.op, id: remove.id, seen: remove.seen },
+    remove: { op: remove.op, id: remove.id, seen_versions: remove.seen_versions },
   };
 };
 
 /** The write a shared document makes, by entry, after the file was renamed under it. */
-export const sharing = async () => {
-  const { workspace, sent, push } = await connected({ shared: (id) => id === "MAIN" });
+export const writeSharedAfterARename = async () => {
+  const { workspace, requests, push } = await connectToFake({ isShared: (id) => id === "MAIN" });
   push({ type: "name", id: "MAIN", transaction: "V-2", value: "renamed.py" });
   await tick();
-  await workspace.shares("MAIN", "from the room", undefined, { inRoom: true }).settled;
-  await workspace.shares("MAIN", "from a panel").settled;
+  await workspace.writeShared("MAIN", "from the room", undefined, { inRoom: true }).settled;
+  await workspace.writeShared("MAIN", "from a panel").settled;
   return {
     paths: workspace.index().paths().sort(),
-    wire: sent.map((request) => {
+    wire: requests.map((request) => {
       const { id, text } = wire(request);
       return { id, text, shared: (request as Write).shared };
     }),
@@ -516,16 +542,16 @@ export const sharing = async () => {
 // ── history ─────────────────────────────────────────────────────────────────
 
 /** One queued write, then the history asked for: first page, first page offline, a later page. */
-export const historyOf = async (asking: "first" | "offline" | "later") => {
-  const { workspace, offline } = await connected();
-  if (asking === "offline") offline(true);
-  const writing = workspace.write("main.py", "not yet sent");
-  await writing.settled.catch(() => undefined);
-  const told = await workspace.history("MAIN", asking === "later" ? { before: "V-1" } : {});
+export const historyOf = async (scenario: "first" | "offline" | "later") => {
+  const { workspace, offline } = await connectToFake();
+  if (scenario === "offline") offline(true);
+  const submission = workspace.write("main.py", "not yet sent");
+  await submission.settled.catch(() => undefined);
+  const page = await workspace.history("MAIN", scenario === "later" ? { before: "V-1" } : {});
   return {
-    ...told,
-    versions: told.versions.map((one) => ({
-      transaction: one.transaction === writing.transaction ? "the write" : one.transaction,
+    ...page,
+    versions: page.versions.map((one) => ({
+      transaction: one.transaction === submission.transaction ? "the write" : one.transaction,
       standing: one.standing,
     })),
   };
@@ -537,31 +563,31 @@ export const historyOf = async (asking: "first" | "offline" | "later") => {
  * A write made offline, then the connection back: what Initialize is shown,
  * what is still written down afterwards, and whether anything went twice.
  */
-export const replayedOnReconnect = async () => {
-  const memory = remembering();
-  const { workspace, sent, presented, offline } = await connected({ kept: memory.kept });
+export const replayOnReconnect = async () => {
+  const memory = createInMemoryStorage();
+  const { workspace, requests, presentations, offline } = await connectToFake({ outboxStore: memory.outboxStore });
   offline(true);
-  const writing = workspace.write("main.py", "typed offline");
-  const caller = await writing.settled.then(
+  const submission = workspace.write("main.py", "typed offline");
+  const caller = await submission.settled.then(
     () => "answered",
     (error: Error) => error.message,
   );
-  const keptWhileOffline = memory.restored().entries.map(({ request }) => request.transaction === writing.transaction);
+  const outboxWhileOffline = memory.restoreOutbox().entries.map(({ request }) => request.transaction === submission.transaction);
   offline(false);
   workspace.nudge();
   await tick(60);
   return {
     caller,
-    keptWhileOffline,
-    replayed: presented.at(-1)?.map((request) => ({ ...wire(request), mine: request.transaction === writing.transaction })),
-    keptAfterwards: memory.restored().entries.length,
-    recorded: memory.restored().recorded.includes(writing.transaction),
-    sentByThePump: sent.length,
+    outboxWhileOffline,
+    replay: presentations.at(-1)?.map((request) => ({ ...wire(request), mine: request.transaction === submission.transaction })),
+    outboxAfterwards: memory.restoreOutbox().entries.length,
+    isRecorded: memory.restoreOutbox().answeredTransactions.includes(submission.transaction),
+    pumpRequests: requests.length,
   };
 };
 
 /** A queued write as a previous page load left it: its text in the byte store, under `content`. */
-const leftBehind = (id: string, transaction: string, content: string) =>
+const leaveBehind = (id: string, transaction: string, content: string) =>
   ({
     session: "EARLIER",
     at: "2026-01-01T00:00:00.000Z",
@@ -573,93 +599,93 @@ const leftBehind = (id: string, transaction: string, content: string) =>
 export const afterAReload = async () => {
   const bytes = inMemory();
   const digest = await bytes.put("typed before the reload");
-  const lost: string[] = [];
-  const { presented, sent } = await connected({
+  const lostPaths: string[] = [];
+  const { presentations, requests } = await connectToFake({
     tree: [entry("MAIN", "main.py"), entry("NOTES", "notes.md")],
     bytes,
-    restored: {
-      entries: [leftBehind("MAIN", "TX-KEPT", digest), leftBehind("NOTES", "TX-LOST", "no-such-digest")],
-      recorded: [],
+    restoredOutbox: {
+      entries: [leaveBehind("MAIN", "TX-KEPT", digest), leaveBehind("NOTES", "TX-LOST", "no-such-digest")],
+      answeredTransactions: [],
     },
-    lost: (entries) => void lost.push(...entries.map(({ transaction }) => transaction)),
+    onLoss: (entries) => void lostPaths.push(...entries.map(({ transaction }) => transaction)),
   });
   await tick();
   return {
-    presented: presented[0]?.map((request) => ({ transaction: request.transaction, ...wire(request) })),
-    lost,
-    sentByThePump: sent.length,
+    presentation: presentations[0]?.map((request) => ({ transaction: request.transaction, ...wire(request) })),
+    lostTransactions: lostPaths,
+    pumpRequests: requests.length,
   };
 };
 
 /** How many times Initialize runs again after one refusal, by the route the refused request took. */
-export const startsOver = async (reason: string, via: "move" | "write") => {
-  const { workspace, presented } = await connected({ answer: () => ({ rejected: true, reason }) });
-  const before = presented.length;
-  const going = via === "move" ? workspace.move("main.py", "lib/main.py") : workspace.write("main.py", "x");
-  await going.settled;
+export const countRestarts = async (reason: string, via: "move" | "write") => {
+  const { workspace, presentations } = await connectToFake({ answer: () => ({ rejected: true, reason }) });
+  const before = presentations.length;
+  const submission = via === "move" ? workspace.move("main.py", "lib/main.py") : workspace.write("main.py", "x");
+  await submission.settled;
   await tick(60);
-  return { reconciled: presented.length - before };
+  return { reconciliations: presentations.length - before };
 };
 
 // ── the room host ───────────────────────────────────────────────────────────
 
 /** Opening a room on a file made a moment ago: nothing is asked until the server has heard of it. */
 export const roomForANewFile = async () => {
-  const { workspace, calls, push } = await connected();
-  const made = workspace.create("lib/new.py", "hi");
-  await made.settled;
-  const settling = workspace.room.settle(made.entry);
+  const { workspace, calls, push } = await connectToFake();
+  const creation = workspace.create("lib/new.py", "hi");
+  await creation.settled;
+  const settlement = workspace.room.settle(creation.entry);
   await tick();
   const beforeTheStream = calls.filter(([method]) => method === "settleRoom").length;
-  push({ type: "create", id: made.entry, transaction: made.transaction, value: entry(made.entry, "new.py", { parent: "LIB" }) });
-  const answer = await settling;
+  push({ type: "create", id: creation.entry, transaction: creation.transaction, value: entry(creation.entry, "new.py", { parent: "LIB" }) });
+  const answer = await settlement;
   return {
     beforeTheStream,
     answer,
-    asked: calls.filter(([method]) => method === "settleRoom").map(([, ws, id]) => [ws, id === made.entry]),
+    settleCalls: calls.filter(([method]) => method === "settleRoom").map(([, ws, id]) => [ws, id === creation.entry]),
   };
 };
 
 /** The same wait, ended by a reconnect whose snapshot names the entry rather than by its event. */
 export const roomAfterAReconnect = async () => {
-  const { workspace, calls, tree } = await connected();
-  const made = workspace.create("lib/new.py", "hi");
-  await made.settled;
-  const settling = workspace.room.settle(made.entry);
+  const { workspace, calls, tree } = await connectToFake();
+  const creation = workspace.create("lib/new.py", "hi");
+  await creation.settled;
+  const settlement = workspace.room.settle(creation.entry);
   await tick();
   const beforeTheSnapshot = calls.filter(([method]) => method === "settleRoom").length;
-  tree.push(entry(made.entry, "new.py", { parent: "LIB" }));
+  tree.push(entry(creation.entry, "new.py", { parent: "LIB" }));
   workspace.nudge();
-  return { beforeTheSnapshot, answer: await settling };
+  return { beforeTheSnapshot, answer: await settlement };
 };
 
 /** A create the server refused is never confirmed: the wait gives up at thirty seconds and asks anyway. */
-export const roomGivesUp = async () => {
-  const { workspace, calls } = await connected({
+export const settleWithoutTheEntry = async () => {
+  const { workspace, calls } = await connectToFake({
     answer: (request) => (request.op === "create" ? { rejected: true, reason: "no such parent" } : { rejected: false }),
   });
-  const made = workspace.create("lib/new.py", "hi");
-  await made.settled;
+  const creation = workspace.create("lib/new.py", "hi");
+  await creation.settled;
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => void vi.useRealTimers());
-  const asked = () => calls.filter(([method]) => method === "settleRoom").length;
-  const settling = workspace.room.settle(made.entry);
+  const contentReads = () => calls.filter(([method]) => method === "settleRoom").length;
+  const settlement = workspace.room.settle(creation.entry);
   await vi.advanceTimersByTimeAsync(29_999);
-  const justBefore = asked();
+  const justBefore = contentReads();
   await vi.advanceTimersByTimeAsync(1);
-  const answer = await settling;
-  return { justBefore, atThirtySeconds: asked(), answer };
+  const answer = await settlement;
+  return { justBefore, atThirtySeconds: contentReads(), answer };
 };
 
 /** The rest of the room host, and a settle for an entry the server already holds. */
 export const roomCalls = async () => {
-  const { workspace, calls } = await connected();
-  const settled = await workspace.room.settle("MAIN");
+  const { workspace, calls } = await connectToFake();
+  const version = await workspace.room.settle("MAIN");
   await workspace.room.warm("MAIN");
-  await workspace.room.stored("MAIN", "V-2");
+  await workspace.room.reportStore("MAIN", "V-2");
   await workspace.room.handOver("MAIN", new Uint8Array([1, 2, 3]));
   return {
-    settled,
+    settledVersion: version,
     calls: calls.map((call) => call.map((one) => (one instanceof Uint8Array ? [...one] : one))),
   };
 };
@@ -667,11 +693,11 @@ export const roomCalls = async () => {
 // ── everything else that is passed through ──────────────────────────────────
 
 /** Assets named by their sha256, and drafts cleared, scoped to this workspace. */
-export const forwarded = async () => {
-  const { workspace, calls } = await connected();
+export const forwardCalls = async () => {
+  const { workspace, calls } = await connectToFake();
   const digest = await workspace.assets.put(new Uint8Array([97, 98, 99]), "image/png", "whiteboard");
   const blob = await workspace.assets.get(digest);
-  await workspace.cleared(["TX-1", "TX-2"]);
+  await workspace.clearDrafts(["TX-1", "TX-2"]);
   return {
     digest,
     blob: blob instanceof Blob,
@@ -679,26 +705,27 @@ export const forwarded = async () => {
   };
 };
 
-/** `told.offset` as one of: left out, filled in with this machine's, or the caller's own. */
-const offsetOf = (told: unknown) => {
-  const given = (told as { offset?: number }).offset;
-  return given === undefined ? "absent" : given === offset() ? "filled" : given;
+/** `page.offset` as one of: left out, filled in with this machine's, or the caller's own. */
+const offsetOf = (page: unknown) => {
+  const stampedOffset = (page as { offset?: number }).offset;
+  return stampedOffset === undefined ? "absent" : stampedOffset === offset() ? "filled" : stampedOffset;
 };
 
 /** The tutor's calls: what a question is sent with when the caller leaves things out, and when it does not. */
-export const tutoring = async () => {
-  const { workspace, calls } = await connected();
+export const callTheTutor = async () => {
+  const { workspace, calls } = await connectToFake();
   await workspace.tutor.ask({ text: "why?" } as never);
   await workspace.tutor.ask({ text: "why?" } as never);
-  await workspace.tutor.ask({ text: "again", message: "M-1", offset: 61 } as never);
+  await workspace.tutor.ask({ text: "again", message_id: "M-1", offset: 61 } as never);
   workspace.tutor.hear("K");
-  await workspace.tutor.toolAnswered("K", "C-1", { ok: true } as never);
-  await workspace.tutor.said({ limit: 5 });
-  const [first, second, third] = calls.filter(([method]) => method === "ask").map(([, , asking]) => asking as { message: string });
+  await workspace.tutor.submitToolAnswer("K", "C-1", { ok: true } as never);
+  await workspace.tutor.submitCardChoice({ message_id: "M-1", call: "C-1", choice: "dismissed" });
+  await workspace.tutor.transcript({ limit: 5 });
+  const [first, second, third] = calls.filter(([method]) => method === "ask").map(([, , query]) => query as { message_id: string });
   return {
-    minted: [typeof first?.message, first?.message !== second?.message],
+    mintedIds: [typeof first?.message_id, first?.message_id !== second?.message_id],
     offsets: [offsetOf(first), offsetOf(third)],
-    given: third?.message,
+    givenId: third?.message_id,
     rest: calls.filter(([method]) => method !== "ask"),
   };
 };
@@ -709,23 +736,23 @@ export const tutoring = async () => {
  * A server that holds its answer to every write until told, so a test can
  * look at what has gone out while a write is still in flight.
  */
-const holdingWrites = (ruling: Response = { rejected: false }) => {
-  const held: (() => void)[] = [];
-  const answer: Answering = (request) =>
+const holdWrites = (ruling: Response = { rejected: false }) => {
+  const payload: (() => void)[] = [];
+  const answer: Answerer = (request) =>
     request.op === "write"
-      ? new Promise<Response>((answered) => held.push(() => answered(ruling)))
+      ? new Promise<Response>((resolve) => payload.push(() => resolve(ruling)))
       : { rejected: false };
   const release = async () => {
-    held.splice(0).forEach((answered) => answered());
+    payload.splice(0).forEach((resume) => resume());
     await tick();
   };
   return { answer, release };
 };
 
-type Named = { op: string; content?: string | null; entries?: string[] };
-const named = (request: Submitted): Named => {
+type RequestSummary = { op: string; content?: string | null; entries?: string[] };
+const summarize = (request: SubmittedRequest): RequestSummary => {
   if (request.op !== "snapshot") return { op: request.op };
-  const entries = (request as Submitted & { entries: { id: string; content_version: string | null }[] }).entries;
+  const entries = (request as SubmittedRequest & { entries: { id: string; content_version: string | null }[] }).entries;
   return { op: "snapshot", content: entries[0]?.content_version, entries: entries.map((one) => one.id) };
 };
 
@@ -735,55 +762,55 @@ const named = (request: Submitted): Named => {
  * it went -- `"the write"` for the write's own transaction.
  */
 export const snapshotBehindAWrite = async (ruling: "accepted" | "refused") => {
-  const { answer, release } = holdingWrites(
+  const { answer, release } = holdWrites(
     ruling === "accepted" ? { rejected: false } : { rejected: true, reason: "stale" },
   );
-  const { workspace, sent } = await connected({ answer });
+  const { workspace, requests } = await connectToFake({ answer });
   const write = workspace.write("main.py", "typed just now");
   await tick();
-  const taken = workspace.snapshot(["MAIN"]);
+  const submission = workspace.snapshot(["MAIN"]);
   await tick();
-  const beforeTheAnswer = sent.map((one) => one.op);
+  const beforeTheAnswer = requests.map((one) => one.op);
   await release();
-  const answered = await taken.settled;
-  const snapshot = named(sent.find((one) => one.op === "snapshot")!);
+  const response = await submission.settled;
+  const snapshot = summarize(requests.find((one) => one.op === "snapshot")!);
   return {
     beforeTheAnswer,
-    after: sent.map((one) => one.op),
-    named: snapshot.content === write.transaction ? "the write" : snapshot.content,
-    rejected: answered.rejected,
+    after: requests.map((one) => one.op),
+    namedVersion: snapshot.content === write.transaction ? "the write" : snapshot.content,
+    rejected: response.rejected,
   };
 };
 
-/** A write the caller has only just made, named through `stored`. */
+/** A write the caller has only just made, named through `storedTransactions`. */
 export const snapshotOfStored = async () => {
-  const { answer, release } = holdingWrites();
-  const { workspace, sent } = await connected({ answer });
+  const { answer, release } = holdWrites();
+  const { workspace, requests } = await connectToFake({ answer });
   const draft = workspace.keep("MAIN", "kept as a draft");
-  const taken = workspace.snapshot(["MAIN"], { stored: new Map([["MAIN", draft.transaction]]) });
+  const submission = workspace.snapshot(["MAIN"], { storedTransactions: new Map([["MAIN", draft.transaction]]) });
   await tick();
-  const beforeTheAnswer = sent.map((one) => one.op);
+  const beforeTheAnswer = requests.map((one) => one.op);
   await release();
-  await taken.settled;
-  const snapshot = named(sent.find((one) => one.op === "snapshot")!);
-  return { beforeTheAnswer, named: snapshot.content === draft.transaction ? "the draft" : snapshot.content };
+  await submission.settled;
+  const snapshot = summarize(requests.find((one) => one.op === "snapshot")!);
+  return { beforeTheAnswer, namedVersion: snapshot.content === draft.transaction ? "the draft" : snapshot.content };
 };
 
 /** Nothing of this client's own in the way: it goes at once, as it always did. */
 export const snapshotWithNothingToWaitFor = async () => {
-  const { workspace, sent } = await connected();
+  const { workspace, requests } = await connectToFake();
   workspace.snapshot(["MAIN"]);
-  return named(sent[0]);
+  return summarize(requests[0]);
 };
 
 /** `confirmedOnly` names what the server has confirmed, and waits for nothing. */
 export const snapshotConfirmedOnly = async () => {
-  const { answer } = holdingWrites();
-  const { workspace, sent } = await connected({ answer });
+  const { answer } = holdWrites();
+  const { workspace, requests } = await connectToFake({ answer });
   workspace.write("main.py", "typed just now");
   await tick();
   workspace.snapshot(["MAIN"], { confirmedOnly: true });
-  return named(sent.find((one) => one.op === "snapshot")!);
+  return summarize(requests.find((one) => one.op === "snapshot")!);
 };
 
 /**
@@ -792,15 +819,15 @@ export const snapshotConfirmedOnly = async () => {
  * left out -- the server has heard of neither.
  */
 export const snapshotGivesUpWaiting = async () => {
-  const never: Answering = (request) =>
+  const never: Answerer = (request) =>
     request.op === "snapshot" ? { rejected: false } : new Promise<Response>(() => {});
-  const { workspace, sent } = await connected({ answer: never, snapshotWaits: 50 });
+  const { workspace, requests } = await connectToFake({ answer: never, snapshotWaitMs: 50 });
   workspace.write("main.py", "typed just now");
-  const made = workspace.create("lib/new.py", "brand new");
+  const creation = workspace.create("lib/new.py", "brand new");
   await tick();
-  const taken = workspace.snapshot(["MAIN", made.entry]);
+  const submission = workspace.snapshot(["MAIN", creation.entry]);
   await tick();
-  const waited = !sent.some((one) => one.op === "snapshot");
-  await taken.settled;
-  return { waited, ...named(sent.find((one) => one.op === "snapshot")!) };
+  const hasWaited = !requests.some((one) => one.op === "snapshot");
+  await submission.settled;
+  return { hasWaited, ...summarize(requests.find((one) => one.op === "snapshot")!) };
 };

@@ -9,10 +9,10 @@
 # 4. Optionally setting a custom migration message with --message flag
 #
 # Usage:
-#   ./migrate.sh                              # Rebuild containers and run migrations with auto-generated message
-#   ./migrate.sh --no-build                   # Run migrations without rebuilding containers
-#   ./migrate.sh --message "Add user table"   # Rebuild containers and run migrations with custom message
-#   ./migrate.sh --no-build --message "msg"   # Run migrations without rebuilding, with custom message
+#   ./backend/cli/generate-migration.sh                              # Rebuild containers and run migrations with auto-generated message
+#   ./backend/cli/generate-migration.sh --no-build                   # Run migrations without rebuilding containers
+#   ./backend/cli/generate-migration.sh --message "Add user table"   # Rebuild containers and run migrations with custom message
+#   ./backend/cli/generate-migration.sh --no-build --message "msg"   # Run migrations without rebuilding, with custom message
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DOCKER_DIR="$SCRIPT_DIR/../docker"

@@ -21,7 +21,7 @@
  *
  *   HOLD=3000 node e2e/browser/snapshot-on-screen.mjs
  *
- * Expects the dev app on :5173 (`./dev.sh`) and enrols a fresh user.
+ * Expects the dev app on :5173 (`./dev.sh`) and enrolls a fresh user.
  */
 import { launch, newContext, enroll, enter, openFile, write, APP } from "./agent.mjs";
 
@@ -150,9 +150,9 @@ try {
   );
   if (question) {
     console.log(`        it waited ${question.at - clicked} ms for the save to be answered`);
-    check(question.snapshot != null, "it named a snapshot");
-    if (question.snapshot) {
-      const text = await rebuilt(question.snapshot);
+    check(question.workspace_snapshot_id != null, "it named a snapshot");
+    if (question.workspace_snapshot_id) {
+      const text = await rebuilt(question.workspace_snapshot_id);
       check(text.includes(`asked-${stamp}`), "the tutor would be shown the code on screen", JSON.stringify(text.slice(0, 60)));
     }
   }

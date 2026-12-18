@@ -2,6 +2,7 @@ import type { Expand } from "./utils";
 
 type PayloadsConstraint = Record<string | number, any[]>;
 
+/** A listener for each event: its payload, then the instance that fired it. */
 export type PayloadsToEvents<T extends PayloadsConstraint, Target> = {
   [k in keyof T]: (...payload: [...T[k], target: Target]) => void;
 };
@@ -14,6 +15,20 @@ export type PayloadsToCollectionEvents<T extends PayloadsConstraint, Target> = {
 
 type Unsubscriber = (unsubscribe: () => void) => void;
 
+/**
+ * A typed event emitter to extend. `Payloads` maps each event name to the
+ * tuple it is fired with; every listener is also handed the instance last.
+ * Listeners run synchronously, in the order they subscribed.
+ *
+ * @example
+ * ```ts
+ * class Model extends WithEvents<{ save: [path: string] }> {}
+ * const model = new Model();
+ * const stop = model.subscribe({ save: (path) => console.log(path) });
+ * model.fire("save", "main.py");
+ * stop();
+ * ```
+ */
 export class WithEvents<Payloads extends PayloadsConstraint> {
   private readonly listeners = new Map<
     keyof Payloads,
@@ -71,11 +86,11 @@ export class WithEvents<Payloads extends PayloadsConstraint> {
     const wrappedCallbacks = {} as T;
     for (const key in callbacks) {
       const callback = callbacks[key] as (...payload: any[]) => void;
-      const wrapped = (...payload: Parameters<typeof callback>) => {
+      const callOnce = (...payload: Parameters<typeof callback>) => {
         callback(...payload);
         unsubscribe[key]();
       };
-      wrappedCallbacks[key as keyof T] = wrapped as T[keyof T];
+      wrappedCallbacks[key as keyof T] = callOnce as T[keyof T];
     }
     unsubscribe = this.subscribe(wrappedCallbacks, unsubscriber);
     return unsubscribe;
@@ -153,6 +168,7 @@ export class WithEvents<Payloads extends PayloadsConstraint> {
     return counts as Counts;
   }
 
+  /** Remove every listener for every event. */
   clear() {
     this.listeners.forEach((set) => set.clear());
     this.listeners.clear();
@@ -217,13 +233,13 @@ export class WithEvents<Payloads extends PayloadsConstraint> {
           }
         }
 
-        const ubsubscribeKey = (key: CallbackKey) => {
+        const unsubscribeKey = (key: CallbackKey) => {
           for (let index = 0; index < unsubscribers[key].length; index++)
             unsubscribers[key][index]();
         };
 
         const unsubscribeAll = () => {
-          for (const key of keys) ubsubscribeKey(key);
+          for (const key of keys) unsubscribeKey(key);
         };
 
         unsubscriber?.(unsubscribeAll);
@@ -231,7 +247,7 @@ export class WithEvents<Payloads extends PayloadsConstraint> {
         return Object.assign(
           unsubscribeAll,
           keys.reduce((acc, key) => {
-            acc[key as CallbackKey] = () => ubsubscribeKey(key);
+            acc[key as CallbackKey] = () => unsubscribeKey(key);
             return acc;
           }, {} as Record<CallbackKey, () => void>)
         );
@@ -252,6 +268,7 @@ export class WithEvents<Payloads extends PayloadsConstraint> {
   }
 }
 
+/** {@link WithEvents}'s public surface, for something that only needs to look like one. */
 export type IWithEvents<Payloads extends PayloadsConstraint> = Pick<
   WithEvents<Payloads>,
   keyof WithEvents<Payloads>

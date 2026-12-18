@@ -20,12 +20,18 @@
  * between, and gives a merge nothing to work with.
  */
 
+/** Skip this many UTF-16 code units of the base, unchanged. */
 export type Retain = { retain: number };
+/** Add this text here. */
 export type Insert = { insert: string };
 /** The removed text, not its length -- see the note about inverting above. */
 export type Remove = { delete: string };
 
 export type Operation = Retain | Insert | Remove;
+/**
+ * The operations that take one text to another, in order from the start.
+ * Base past the last operation is kept. Made by {@link deltaBetween}.
+ */
 export type Delta = Operation[];
 
 /**
@@ -34,7 +40,7 @@ export type Delta = Operation[];
  * texts with nothing in common is the case that bites -- and that case is a
  * replacement, which is what this falls back to saying.
  */
-const WORTH_DIFFING = 4_000;
+const MAX_DIFF_LENGTH = 4_000;
 
 type Kind = "=" | "-" | "+";
 type Run<T> = { kind: Kind; items: T[] };
@@ -61,7 +67,7 @@ const script = <T>(from: readonly T[], to: readonly T[]): Run<T>[] => {
       let y = x - k;
       while (x < n && y < m && from[x] === to[y]) (x += 1), (y += 1);
       v.set(k, x);
-      if (x >= n && y >= m) return walked(trace, from, to, d);
+      if (x >= n && y >= m) return backtrack(trace, from, to, d);
     }
     v = new Map(v);
   }
@@ -70,7 +76,7 @@ const script = <T>(from: readonly T[], to: readonly T[]): Run<T>[] => {
 };
 
 /** The path back through the traces, turned into runs of one kind each. */
-const walked = <T>(
+const backtrack = <T>(
   trace: readonly Map<number, number>[],
   from: readonly T[],
   to: readonly T[],
@@ -112,18 +118,18 @@ const lines = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+/g) ?? [];
  * compared again by character. Anything else is left as it is: a line that
  * only appeared or only went has nothing to compare against.
  */
-const refined = (runs: Run<string>[]): Run<string>[] => {
+const refine = (runs: Run<string>[]): Run<string>[] => {
   const out: Run<string>[] = [];
   for (let at = 0; at < runs.length; at += 1) {
-    const removed = runs[at]!;
-    const added = runs[at + 1];
-    if (removed.kind !== "-" || added?.kind !== "+") {
-      out.push(removed);
+    const removal = runs[at]!;
+    const addition = runs[at + 1];
+    if (removal.kind !== "-" || addition?.kind !== "+") {
+      out.push(removal);
       continue;
     }
-    const was = removed.items.join("");
-    const now = added.items.join("");
-    for (const run of script([...was], [...now]))
+    const oldText = removal.items.join("");
+    const newText = addition.items.join("");
+    for (const run of script([...oldText], [...newText]))
       out.push({ kind: run.kind, items: [run.items.join("")] });
     at += 1;
   }
@@ -134,7 +140,7 @@ const asOperation = (kind: Kind, text: string): Operation =>
   kind === "=" ? { retain: text.length } : kind === "-" ? { delete: text } : { insert: text };
 
 /** Runs of the same operation are one operation. */
-const merged = (delta: Delta, operation: Operation): Delta => {
+const merge = (delta: Delta, operation: Operation): Delta => {
   const last = delta[delta.length - 1];
   if (last !== undefined && "retain" in last && "retain" in operation)
     last.retain += operation.retain;
@@ -162,24 +168,24 @@ export const deltaBetween = (before: string, after: string): Delta => {
   )
     end += 1;
 
-  const was = before.slice(start, before.length - end);
-  const now = after.slice(start, after.length - end);
+  const oldMiddle = before.slice(start, before.length - end);
+  const newMiddle = after.slice(start, after.length - end);
 
   const middle: Run<string>[] =
-    was.length + now.length > WORTH_DIFFING
+    oldMiddle.length + newMiddle.length > MAX_DIFF_LENGTH
       ? [
-          ...(was ? [{ kind: "-" as const, items: [was] }] : []),
-          ...(now ? [{ kind: "+" as const, items: [now] }] : []),
+          ...(oldMiddle ? [{ kind: "-" as const, items: [oldMiddle] }] : []),
+          ...(newMiddle ? [{ kind: "+" as const, items: [newMiddle] }] : []),
         ]
-      : refined(script(lines(was), lines(now)));
+      : refine(script(lines(oldMiddle), lines(newMiddle)));
 
   const delta: Delta = [];
-  if (start > 0) merged(delta, { retain: start });
+  if (start > 0) merge(delta, { retain: start });
   for (const run of middle) {
     const text = run.items.join("");
-    if (text) merged(delta, asOperation(run.kind, text));
+    if (text) merge(delta, asOperation(run.kind, text));
   }
-  if (end > 0) merged(delta, { retain: end });
+  if (end > 0) merge(delta, { retain: end });
   return delta;
 };
 
@@ -194,9 +200,9 @@ export const applyDelta = (base: string, delta: Delta): string => {
     } else if ("insert" in operation) {
       out += operation.insert;
     } else {
-      const was = base.slice(at, at + operation.delete.length);
-      if (was !== operation.delete)
-        throw new Error(`delete mismatch: expected ${operation.delete}, found ${was}`);
+      const actual = base.slice(at, at + operation.delete.length);
+      if (actual !== operation.delete)
+        throw new Error(`delete mismatch: expected ${operation.delete}, found ${actual}`);
       at += operation.delete.length;
     }
   }
@@ -283,7 +289,7 @@ declare namespace deltaBetween {
   >;
 
   /**
-   * Past `WORTH_DIFFING` the shortest script costs more than it is worth, and
+   * Past `MAX_DIFF_LENGTH` the shortest script costs more than it is worth, and
    * two long texts with nothing in common are said as a replacement.
    */
   export type Replacement = Expect<

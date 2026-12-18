@@ -11,11 +11,11 @@
  * ones to copy from: `examples/`.
  */
 import type { Snippet } from "svelte";
-import type { Studying } from "../workspace/Workspace.svelte";
+import type { AsideHandle } from "../workspace/handles";
 
 export { Events } from "./events";
-export { drawn } from "./drawn";
-export type { Studying };
+export { createComponentSnippet } from "./drawn";
+export type { AsideHandle };
 
 /** What the workspace says to its add-ons, and what it says with each. */
 export type WorkspaceEvents = {
@@ -27,40 +27,44 @@ export type WorkspaceEvents = {
    * at most every two seconds). Kinds may be added; ignore the ones you do
    * not know.
    */
-  acted: { kind: string; what: Record<string, unknown> };
+  action: { kind: string; what: Record<string, unknown> };
   /** A run in a file's terminal has ended, and how. */
-  ran: { entry: string; path: string; ok: boolean; because?: string };
+  runEnd: { entry: string; path: string; ok: boolean; because?: string };
   /** A file has been opened in a tab of its own. */
-  opened: { entry: string; path: string };
+  fileOpen: { entry: string; path: string };
 };
 
 /** The file the person is looking at: the first one on screen. */
-export type Looking = { entry: string; path: string; text: string };
+export type FileOnScreen = { entry: string; path: string; text: string };
 
 /**
  * What an add-on is given: the workspace, as far as an experiment needs it.
  *
- * `settle`, `open`, `run` and `highlight` are `Studying`'s, which an add-on's
- * own panel is also handed; see `Workspace.svelte` for each.
+ * `settle`, `open`, `run` and `highlight` are `AsideHandle`'s, which an add-on's
+ * own panel is also handed; see `workspace/handles.ts` for each.
  */
-export interface WorkspaceHandle extends Studying {
+export interface WorkspaceHandle extends AsideHandle {
   /** Hear `event` until the function this returns is called. */
   on<Event extends keyof WorkspaceEvents>(
     event: Event,
     listener: (detail: WorkspaceEvents[Event]) => void,
   ): () => void;
   /** The file on screen and its text as it is now, or `undefined` if none is. */
-  looking(): Looking | undefined;
+  readFileOnScreen(): FileOnScreen | undefined;
   tutor: {
     /**
-     * Put a question to the tutor as if the person had asked it, with the
-     * files on screen attached. `context` travels with the question for the
-     * tutor and is not shown as part of it. Answered in the assistant.
+     * Put a question to the tutor as if the person had asked it, with every
+     * file on screen. `context` travels with the question for the tutor and
+     * is not shown as part of it. Answered in the assistant.
      */
     ask(prompt: string, context?: string): Promise<void>;
   };
 }
 
+/**
+ * An add-on, as the workspace's `addons` prop takes it. Only `attach` is
+ * required; see `examples/` for two.
+ */
 export interface WorkspaceAddOn {
   /**
    * Called once the workspace is ready, with the handle; returns what undoes
@@ -70,7 +74,7 @@ export interface WorkspaceAddOn {
   /**
    * Drawn above the workspace (by `WorkspacePane`), beside its own notices,
    * for as long as the add-on is attached. Draw nothing when there is
-   * nothing to say. See `drawn` for a component as a banner.
+   * nothing to say. See `createComponentSnippet` for a component as a banner.
    */
   banner?: Snippet;
   /**
@@ -79,7 +83,7 @@ export interface WorkspaceAddOn {
    * renamed, deleted, uploaded or downloaded). The first add-on with one
    * has the place.
    */
-  aside?: Snippet<[Studying]>;
+  aside?: Snippet<[AsideHandle]>;
   /** Whether a file opens read-only here, decided as it opens. */
   readonly?: (path: string) => boolean;
   /**

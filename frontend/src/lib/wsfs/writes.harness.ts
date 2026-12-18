@@ -3,18 +3,18 @@
  * chose to send can be inspected. Imported by `writes.ts` as a type only.
  */
 import { inMemory, type Store } from "./bytes";
-import { UNSOUND, type Id, type Response, type Submitted, type Write } from "./contract";
+import { UNSOUND, type Id, type Response, type SubmittedRequest, type Write } from "./contract";
 import { queue as makeQueue } from "./outbox";
 import { pump, type Wiring } from "./writes";
 
 const ENTRY = "ENTRY-1" as Id;
 
-const writing = (transaction: string, content: string, seen = "SEEN-1"): Write =>
+const makeWrite = (transaction: string, content: string, seenVersion = "SEEN-1"): Write =>
   ({
     op: "write",
     transaction,
     id: ENTRY,
-    content_version: seen,
+    content_version: seenVersion,
     content: { type: "text", content },
     draft: false,
   }) as never;
@@ -23,12 +23,12 @@ const settle = (ms = 40) => new Promise((wake) => setTimeout(wake, ms));
 
 const APPLIED: Response = { rejected: false, draft: false };
 
-const rigged = (more: Partial<Wiring> & { answer?: (request: Submitted) => Promise<Response> } = {}) => {
+const rigPump = (more: Partial<Wiring> & { answer?: (request: SubmittedRequest) => Promise<Response> } = {}) => {
   const queue = makeQueue();
-  const wire: Submitted[] = [];
-  const counts = { announced: 0, unsound: 0 };
-  const remembered: string[] = [];
-  const lost: string[] = [];
+  const wire: SubmittedRequest[] = [];
+  const counts = { announcements: 0, unsound: 0 };
+  const rememberedVersions: string[] = [];
+  const lostTransactions: string[] = [];
   const flight = pump({
     queue,
     bytes: inMemory(),
@@ -36,54 +36,54 @@ const rigged = (more: Partial<Wiring> & { answer?: (request: Submitted) => Promi
       wire.push(request);
       return more.answer ? more.answer(request) : APPLIED;
     },
-    announced: () => void (counts.announced += 1),
-    remembered: (version) => void remembered.push(version),
+    announce: () => void (counts.announcements += 1),
+    remember: (version) => void rememberedVersions.push(version),
     token: () => "V-1",
     unsound: () => void (counts.unsound += 1),
-    lost: (entries) => void lost.push(...entries.map((one) => one.transaction)),
+    onLoss: (entries) => void lostTransactions.push(...entries.map((one) => one.transaction)),
     ...more,
   });
-  const queued = () => queue.entries().map((item) => item.request.transaction);
-  return { queue, wire, flight, counts, remembered, lost, queued };
+  const listQueued = () => queue.entries().map((item) => item.request.transaction);
+  return { queue, wire, flight, counts, rememberedVersions, lostTransactions, listQueued };
 };
 
-const write = (rig: ReturnType<typeof rigged>, transaction: string, content: string) =>
-  rig.flight.write(ENTRY, writing(transaction, content), content, "text/plain");
+const write = (rig: ReturnType<typeof rigPump>, transaction: string, content: string) =>
+  rig.flight.write(ENTRY, makeWrite(transaction, content), content, "text/plain");
 
 export const waitsForCreate = async () => {
-  let created: () => void = () => {};
-  const creating = new Promise<void>((done) => (created = done));
-  const rig = rigged({ landed: () => creating });
+  let finishCreate: () => void = () => {};
+  const pendingCreate = new Promise<void>((resolve) => (finishCreate = resolve));
+  const rig = rigPump({ findBarrier: () => pendingCreate });
   void write(rig, "TX-1", "typed");
   await settle();
-  const whileCreating = rig.wire.length;
-  created();
+  const sendsWhileCreating = rig.wire.length;
+  finishCreate();
   await settle();
-  return { whileCreating, afterCreate: rig.wire.length, sent: rig.wire[0]?.transaction };
+  return { sendsWhileCreating, sendsAfterCreate: rig.wire.length, sentTransaction: rig.wire[0]?.transaction };
 };
 
 export const heldBackIsKept = async () => {
   const never = new Promise<void>(() => {}); // a create that never answers
-  const rig = rigged({ landed: () => never });
+  const rig = rigPump({ findBarrier: () => never });
   void write(rig, "TX-1", "typed");
   await settle();
-  return { sent: rig.wire.length, queued: rig.queued() };
+  return { sends: rig.wire.length, queuedTransactions: rig.listQueued() };
 };
 
 export const refusedCreateStillDrains = async () => {
-  const refused = Promise.reject(new Error("create refused"));
-  refused.catch(() => undefined); // the barrier folds this away; keep node quiet
-  const rig = rigged({ landed: () => refused });
+  const refusal = Promise.reject(new Error("create refused"));
+  refusal.catch(() => undefined); // the barrier folds this away; keep node quiet
+  const rig = rigPump({ findBarrier: () => refusal });
   void write(rig, "TX-1", "typed");
   await settle();
-  return { sent: rig.wire.length };
+  return { sends: rig.wire.length };
 };
 
 export const noBarrierNoDelay = async () => {
-  const rig = rigged({ landed: () => undefined });
+  const rig = rigPump({ findBarrier: () => undefined });
   void write(rig, "TX-1", "typed");
   await settle();
-  return { sent: rig.wire.length };
+  return { sends: rig.wire.length };
 };
 
 /** Long enough that the edit script to the next is smaller than the next. */
@@ -92,7 +92,7 @@ const FIRST = "# long enough that a delta is the smaller\n";
 export const chainOfTwo = async () => {
   let release: () => void = () => {};
   const first = new Promise<void>((go) => (release = go));
-  const rig = rigged({
+  const rig = rigPump({
     answer: async (request) => {
       if (request.transaction === "TX-1") await first;
       return APPLIED;
@@ -107,8 +107,8 @@ export const chainOfTwo = async () => {
   await Promise.all([one, two]);
   return {
     beforeFirstAnswer,
-    wire: rig.wire.map((sent) => {
-      const write = sent as Write & { predecessor: string | null };
+    wire: rig.wire.map((request) => {
+      const write = request as Write & { predecessor: string | null };
       return {
         transaction: write.transaction,
         against: write.content_version,
@@ -117,7 +117,7 @@ export const chainOfTwo = async () => {
       };
     }),
     storedAsDelta,
-    remembered: rig.remembered,
+    rememberedVersions: rig.rememberedVersions,
   };
 };
 
@@ -128,20 +128,20 @@ const ANSWERS: Record<string, Response> = {
   unsound: { rejected: true, reason: UNSOUND },
 };
 
-export const answered = async (answer: keyof typeof ANSWERS) => {
-  const rig = rigged({ answer: async () => ANSWERS[answer]! });
-  const said = await write(rig, "TX-1", "typed");
+export const answerWith = async (answer: keyof typeof ANSWERS) => {
+  const rig = rigPump({ answer: async () => ANSWERS[answer]! });
+  const response = await write(rig, "TX-1", "typed");
   await settle();
   return {
-    caller: said.rejected ? "refused" : said.draft ? "draft" : "applied",
-    queued: rig.queued(),
-    announced: rig.counts.announced,
+    caller: response.rejected ? "refused" : response.draft ? "draft" : "applied",
+    queuedTransactions: rig.listQueued(),
+    announcements: rig.counts.announcements,
     unsound: rig.counts.unsound,
   };
 };
 
 export const sendFails = async () => {
-  const rig = rigged({
+  const rig = rigPump({
     answer: async () => {
       throw new Error("offline");
     },
@@ -150,23 +150,23 @@ export const sendFails = async () => {
   void write(rig, "TX-2", "ab").catch(() => undefined);
   const caller = await one;
   await settle();
-  return { caller, queued: rig.queued(), sent: rig.wire.map((one) => one.transaction) };
+  return { caller, queuedTransactions: rig.listQueued(), sentTransactions: rig.wire.map((one) => one.transaction) };
 };
 
 export const storeRefuses = async () => {
-  const refusing: Store = {
+  const refusingStore: Store = {
     ...inMemory(),
     put: async () => {
       throw new Error("quota");
     },
   };
-  const rig = rigged({ bytes: refusing });
+  const rig = rigPump({ bytes: refusingStore });
   const caller = await write(rig, "TX-1", "typed").catch((reason: Error) => reason.message);
   await settle();
-  return { caller, queued: rig.queued(), sent: rig.wire.length };
+  return { caller, queuedTransactions: rig.listQueued(), sends: rig.wire.length };
 };
 
-export const lostOnTheWayOut = async () => {
+export const loseBytesOnTheWayOut = async () => {
   const bytes = inMemory();
   // the bytes are stored, then gone -- a browser clearing the store, say -- before the send
   const forgetful: Store = {
@@ -177,10 +177,10 @@ export const lostOnTheWayOut = async () => {
       return digest;
     },
   };
-  const rig = rigged({ bytes: forgetful });
+  const rig = rigPump({ bytes: forgetful });
   const caller = await write(rig, "TX-1", "typed").catch((reason: Error) => reason.name);
   await settle();
-  return { lost: rig.lost, caller, queued: rig.queued() };
+  return { lostTransactions: rig.lostTransactions, caller, queuedTransactions: rig.listQueued() };
 };
 
 /**
@@ -188,9 +188,9 @@ export const lostOnTheWayOut = async () => {
  * many times it went, what the caller heard, and whether it kept going
  * after it landed.
  */
-export const retriedAlone = async () => {
+export const retryAlone = async () => {
   let failures = 2;
-  const rig = rigged({
+  const rig = rigPump({
     retry: { minMs: 10, maxMs: 40 },
     answer: async () => {
       if (failures-- > 0) throw new Error("turned away");
@@ -205,12 +205,12 @@ export const retriedAlone = async () => {
   const sentByThen = rig.wire.length;
   await settle(200);
   rig.flight.stop();
-  return { caller, sent: sentByThen, afterItLanded: rig.wire.length - sentByThen, queued: rig.queued() };
+  return { caller, sends: sentByThen, sendsAfterLanding: rig.wire.length - sentByThen, queuedTransactions: rig.listQueued() };
 };
 
 /** Stopped while a retry is waiting: it never goes. */
-export const stoppedWhileWaiting = async () => {
-  const rig = rigged({
+export const stopWhileWaiting = async () => {
+  const rig = rigPump({
     retry: { minMs: 20, maxMs: 40 },
     answer: async () => {
       throw new Error("turned away");
@@ -219,19 +219,19 @@ export const stoppedWhileWaiting = async () => {
   await write(rig, "TX-1", "typed").catch(() => undefined);
   rig.flight.stop();
   await settle(200);
-  return { sent: rig.wire.length };
+  return { sends: rig.wire.length };
 };
 
 /** A refusal is an answer: nothing is retried. */
 export const refusedIsNotRetried = async () => {
-  const rig = rigged({
+  const rig = rigPump({
     retry: { minMs: 10, maxMs: 40 },
     answer: async () => ({ rejected: true, reason: "stale" }),
   });
   await write(rig, "TX-1", "typed");
   await settle(200);
   rig.flight.stop();
-  return { sent: rig.wire.length };
+  return { sends: rig.wire.length };
 };
 
 /**
@@ -243,19 +243,19 @@ export const adoptedTailIsNotChained = async () => {
   const bytes = inMemory();
   const queue = makeQueue();
   const theirs = await bytes.put(FIRST);
-  queue.capture(writing("THEIRS", FIRST), theirs);
+  queue.capture(makeWrite("THEIRS", FIRST), theirs);
   const flight = pump({
     queue,
     bytes,
     send: () => new Promise<Response>(() => {}), // the wire never answers: everything stays queued
-    announced: () => {},
-    remembered: () => {},
+    announce: () => {},
+    remember: () => {},
     token: () => "V-1",
     unsound: () => {},
-    lost: () => {},
+    onLoss: () => {},
   });
-  void flight.write(ENTRY, writing("OURS-1", `${FIRST}print(1)\n`), `${FIRST}print(1)\n`, "text/plain");
-  void flight.write(ENTRY, writing("OURS-2", `${FIRST}print(1)\nprint(2)\n`), `${FIRST}print(1)\nprint(2)\n`, "text/plain");
+  void flight.write(ENTRY, makeWrite("OURS-1", `${FIRST}print(1)\n`), `${FIRST}print(1)\n`, "text/plain");
+  void flight.write(ENTRY, makeWrite("OURS-2", `${FIRST}print(1)\nprint(2)\n`), `${FIRST}print(1)\nprint(2)\n`, "text/plain");
   await settle();
   flight.stop();
   return {

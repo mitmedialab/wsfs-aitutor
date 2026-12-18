@@ -26,10 +26,10 @@
    * ONE `bind:this`, and it is `ref`.
    *
    * There were two on the div below -- one to a local, one to the bindable
-   * prop -- and Svelte honours the last, so the local stayed null and the
+   * prop -- and Svelte honors the last, so the local stayed null and the
    * context was never given an element. Nothing observed the list, nothing
    * listened for a scroll, and `scrollToBottom` returned early every time it
-   * was called. The stick-to-bottom behaviour was not misbehaving; it was
+   * was called. The stick-to-bottom behavior was not misbehaving; it was
    * never wired up.
    */
   watch(

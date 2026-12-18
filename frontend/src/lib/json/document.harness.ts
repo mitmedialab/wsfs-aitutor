@@ -1,8 +1,8 @@
 /** What `document.ts`'s tests call. Imported by `document.ts` as a type only. */
 import * as Y from "yjs";
 
-import { DECK, type Deck } from "../cards/format";
-import { JsonDocument, layout, parsePath } from "./document";
+import { DECK, type Deck } from "../editors/cards/format";
+import { JsonDocument, layout } from "./document";
 
 const DECK_TEXT = `${layout({
   title: "Cells",
@@ -26,15 +26,8 @@ const two = () => {
       for (const deck of decks) deck.flush();
     }
   };
-  return { docs, decks, hear, done: () => decks.forEach((deck) => deck.destroy()) };
+  return { docs, decks, hear, destroyAll: () => decks.forEach((deck) => deck.destroy()) };
 };
-
-export const paths = () => [
-  parsePath("cards[2].back"),
-  parsePath("tracks.0.steps.4"),
-  parsePath('meta["a.b"].c'),
-  parsePath(["cells", 1, "source"]),
-];
 
 /**
  * The tutor rewrites a card's back while the person types at its end: both
@@ -42,14 +35,14 @@ export const paths = () => [
  * tutor's change": only the tutor's goes.
  */
 export const tutorAndPerson = () => {
-  const { decks, hear, done } = two();
+  const { decks, hear, destroyAll } = two();
   const [person, tutorSide] = decks;
   // The person types at the end of card b's back, a character at a time.
-  for (const typed of [" (in eukaryotes)"]) person.type(["cards", 1, "back"], person.value.cards[1].back + typed);
+  for (const text of [" (in eukaryotes)"]) person.type(["cards", 1, "back"], person.value.cards[1].back + text);
   // At the same moment, in the other browser, the tutor rewrites its start.
-  const told = tutorSide.edit([{ op: "set", path: "cards[1].back", value: "Inside the nucleus" }], "tutor");
+  const result = tutorSide.edit([{ op: "set", path: "cards[1].back", value: "Inside the nucleus" }], "tutor");
   hear();
-  const merged = person.value.cards[1].back;
+  const mergedBack = person.value.cards[1].back;
   const same = person.text.toString() === tutorSide.text.toString();
   person.undo();
   hear();
@@ -58,8 +51,8 @@ export const tutorAndPerson = () => {
   tutorSide.undoTutor();
   hear();
   const afterTutorUndo = person.value.cards[1].back;
-  done();
-  return { told, merged, same, afterPersonUndo, canUndo, afterTutorUndo };
+  destroyAll();
+  return { outcome: result, mergedBack, same, afterPersonUndo, canUndo, afterTutorUndo };
 };
 
 /**
@@ -69,13 +62,13 @@ export const tutorAndPerson = () => {
  * rewritten -- by index, as it read them.
  */
 export const staleTutor = () => {
-  const { decks, hear, done } = two();
+  const { decks, hear, destroyAll } = two();
   const [person, tutorSide] = decks;
   const read = tutorSide.text.toString();
   person.type(["cards", 1, "back"], `${person.value.cards[1].back} (in eukaryotes)`);
   person.edit([{ op: "insert", path: "cards", index: 0, value: { id: "n", front: "New", back: "", hint: "", box: 1, seen: 0, missed: 0, by: "" } }]);
   hear();
-  const told = tutorSide.edit(
+  const result = tutorSide.edit(
     [
       { op: "set", path: "cards[1].back", value: "Inside the nucleus" },
       { op: "set", path: "cards[0].front", value: "What does a mitochondrion make?" },
@@ -85,32 +78,32 @@ export const staleTutor = () => {
   );
   hear();
   const cards = person.value.cards.map((card) => `${card.id}: ${card.front} / ${card.back}`);
-  done();
-  return { told, cards };
+  destroyAll();
+  return { outcome: result, cards };
 };
 
 /** The tutor's edit to a card the person removed while it was thinking: refused, not done to whatever card took its place. */
 export const tutorOnRemoved = () => {
-  const { decks, hear, done } = two();
+  const { decks, hear, destroyAll } = two();
   const [person, tutorSide] = decks;
   const read = tutorSide.text.toString();
   person.edit([{ op: "remove", path: "cards[0]" }]);
   hear();
-  const told = tutorSide.edit([{ op: "set", path: "cards[0].back", value: "Mitochondria" }], "tutor", read);
+  const result = tutorSide.edit([{ op: "set", path: "cards[0].back", value: "Mitochondria" }], "tutor", read);
   hear();
   const backs = person.value.cards.map((card) => card.back);
-  done();
-  return { told, backs };
+  destroyAll();
+  return { outcome: result, backs };
 };
 
 /** A batch worked out from an old read: its own new card at the top, then that card's front set -- index 0 is the tutor's card, not the person's. */
 export const staleBatch = () => {
-  const { decks, hear, done } = two();
+  const { decks, hear, destroyAll } = two();
   const [person, tutorSide] = decks;
   const read = tutorSide.text.toString();
   person.edit([{ op: "insert", path: "cards", index: 1, value: { id: "p", front: "Person's", back: "", hint: "", box: 1, seen: 0, missed: 0, by: "" } }]);
   hear();
-  const told = tutorSide.edit(
+  const result = tutorSide.edit(
     [
       { op: "insert", path: "cards", index: 0, value: { id: "t", front: "", back: "", hint: "", box: 1, seen: 0, missed: 0, by: "tutor" } },
       { op: "set", path: "cards[0].front", value: "The tutor's" },
@@ -121,15 +114,15 @@ export const staleBatch = () => {
   );
   hear();
   const cards = person.value.cards.map((card) => `${card.id}: ${card.front} / ${card.back}`);
-  done();
-  return { told, cards };
+  destroyAll();
+  return { outcome: result, cards };
 };
 
 /** A tutor's batch: a new card, a fixed front, a removed card -- in order, each against the deck as the one before left it. */
 export const batch = () => {
-  const { decks, hear, done } = two();
+  const { decks, hear, destroyAll } = two();
   const [tutorSide, person] = decks;
-  const told = tutorSide.edit(
+  const outcome = tutorSide.edit(
     [
       { op: "insert", path: "cards", value: { id: "c", front: "What makes proteins?", back: "Ribosomes", hint: "", box: 1, seen: 0, missed: 0, by: "tutor" } },
       { op: "set", path: ["cards", 0, "front"], value: "What does a mitochondrion make?" },
@@ -140,7 +133,7 @@ export const batch = () => {
   );
   hear();
   const result = {
-    told,
+    outcome,
     fronts: person.value.cards.map((card) => card.front),
     by: person.value.cards.map((card) => card.by),
     valid: (() => {
@@ -152,19 +145,19 @@ export const batch = () => {
       }
     })(),
   };
-  done();
+  destroyAll();
   return result;
 };
 
 /** Both move one card at once: it is moved once, on both. */
 export const bothMove = () => {
-  const { decks, hear, done } = two();
+  const { decks, hear, destroyAll } = two();
   decks[0].move(["cards"], 1, 0);
   decks[1].move(["cards"], 1, 0);
   hear();
   const ids = decks.map((deck) => deck.value.cards.map((card) => card.id).join(","));
   const same = decks[0].text.toString() === decks[1].text.toString();
-  done();
+  destroyAll();
   return { ids, same };
 };
 
@@ -173,29 +166,29 @@ export const bothMove = () => {
  * to the top, neither having seen the other: the typing is in the moved
  * card, once, on both sides.
  */
-export const typedWhileMoved = (
+export const typeWhileMoving = (
   back: string | string[] = "The nucleus (in eukaryotes)",
   hint = "Not the cytoplasm",
   /** The mover hears each keystroke on its own, as it would over a network, rather than all at once. */
   apart = false,
 ) => {
-  const { docs, decks, hear, done } = two();
+  const { docs, decks, hear, destroyAll } = two();
   const [typist, mover] = decks;
-  const moved = mover.move(["cards"], 1, 0).ok;
-  const typed = () => {
+  const hasMoved = mover.move(["cards"], 1, 0).ok;
+  const text = () => {
     if (!apart) return;
     Y.applyUpdate(docs[1], Y.encodeStateAsUpdate(docs[0], Y.encodeStateVector(docs[1])));
     mover.flush();
   };
   for (const value of [back].flat()) {
     typist.type(["cards", 1, "back"], value);
-    typed();
+    text();
   }
   typist.type(["cards", 1, "hint"], hint);
-  typed();
+  text();
   hear();
   const cards = (deck: JsonDocument<Deck>) => deck.value.cards.map((card) => `${card.id}: ${card.back} / ${card.hint}`);
-  const result = { moved, cards: cards(typist), same: typist.text.toString() === mover.text.toString() };
-  done();
+  const result = { hasMoved, cards: cards(typist), same: typist.text.toString() === mover.text.toString() };
+  destroyAll();
   return result;
 };

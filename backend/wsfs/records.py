@@ -38,10 +38,10 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from .contract import Execute, Snapshot
-from .models import LOGS, REFUSED_LOGS, Entry, Execution, Snapshotted
+from .models import LOGS, REFUSED_LOGS, Entry, Execution, WorkspaceSnapshot
 
 
-async def _issued(session: AsyncSession, versions: set[UUID]) -> set[UUID]:
+async def _find_issued(session: AsyncSession, versions: set[UUID]) -> set[UUID]:
     """Which of these this server actually minted, across every log.
 
     All five, not just the content one: a snapshot names what an entry was
@@ -50,16 +50,16 @@ async def _issued(session: AsyncSession, versions: set[UUID]) -> set[UUID]:
     """
     if not versions:
         return set()
-    found: set[UUID] = set()
+    matches: set[UUID] = set()
     for log in LOGS:
         rows = (
             await session.exec(select(log.id).where(col(log.id).in_(versions)))
         ).all()
-        found.update(rows)
-    return found
+        matches.update(rows)
+    return matches
 
 
-async def _kept_aside(
+async def _find_kept_aside(
     session: AsyncSession, workspace_id: UUID, versions: set[UUID]
 ) -> set[UUID]:
     """Which of these this workspace kept without applying: a draft, or a
@@ -73,21 +73,21 @@ async def _kept_aside(
     """
     if not versions:
         return set()
-    found: set[UUID] = set()
-    for refused in REFUSED_LOGS:
+    matches: set[UUID] = set()
+    for table in REFUSED_LOGS:
         rows = (
             await session.exec(
-                select(refused.transaction).where(
-                    col(refused.workspace_id) == workspace_id,
-                    col(refused.transaction).in_(versions),
+                select(table.transaction).where(
+                    col(table.workspace_id) == workspace_id,
+                    col(table.transaction).in_(versions),
                 )
             )
         ).all()
-        found.update(rows)
-    return found
+        matches.update(rows)
+    return matches
 
 
-def _named(request: Snapshot) -> set[UUID]:
+def _list_named_versions(request: Snapshot) -> set[UUID]:
     return {
         version
         for entry in request.entries
@@ -107,9 +107,9 @@ async def refuses_snapshot(
     if not request.entries:
         return "a snapshot of nothing describes nothing"
 
-    known = await _issued(session, _named(request))
-    unknown = _named(request) - known
-    unknown -= await _kept_aside(session, workspace_id, unknown)
+    issued_versions = await _find_issued(session, _list_named_versions(request))
+    unknown = _list_named_versions(request) - issued_versions
+    unknown -= await _find_kept_aside(session, workspace_id, unknown)
     if unknown:
         return (
             f"{len(unknown)} of the versions named were never issued, so this "
@@ -138,9 +138,9 @@ async def refuses_execution(
 ) -> str | None:
     within = (
         await session.exec(
-            select(Snapshotted.entry_id).where(
-                col(Snapshotted.snapshot) == request.snapshot,
-                col(Snapshotted.workspace_id) == workspace_id,
+            select(WorkspaceSnapshot.entry_id).where(
+                col(WorkspaceSnapshot.snapshot) == request.snapshot,
+                col(WorkspaceSnapshot.workspace_id) == workspace_id,
             )
         )
     ).all()
@@ -151,7 +151,7 @@ async def refuses_execution(
     return None
 
 
-async def already_recorded(
+async def is_recorded(
     session: AsyncSession, request: Snapshot | Execute
 ) -> bool:
     """Whether this transaction is already here.
@@ -163,29 +163,29 @@ async def already_recorded(
     can name an entry property, so there is no other table to collide in.
     """
     if isinstance(request, Snapshot):
-        found = (
+        existing = (
             await session.exec(
-                select(Snapshotted.id)
-                .where(col(Snapshotted.snapshot) == request.transaction)
+                select(WorkspaceSnapshot.id)
+                .where(col(WorkspaceSnapshot.snapshot) == request.transaction)
                 .limit(1)
             )
         ).first()
-        return found is not None
-    found = (
+        return existing is not None
+    existing = (
         await session.exec(
             select(Execution.id)
             .where(col(Execution.id) == request.transaction)
             .limit(1)
         )
     ).first()
-    return found is not None
+    return existing is not None
 
 
 def snapshot_rows(
     workspace_id: UUID, user_id: UUID, request: Snapshot
-) -> list[Snapshotted]:
+) -> list[WorkspaceSnapshot]:
     return [
-        Snapshotted(
+        WorkspaceSnapshot(
             snapshot=request.transaction,
             entry_id=entry.id,
             user_id=user_id,
@@ -235,13 +235,13 @@ async def executions_of(
 
 async def entries_in(
     session: AsyncSession, workspace_id: UUID, snapshot: UUID
-) -> list[Snapshotted]:
+) -> list[WorkspaceSnapshot]:
     return list(
         (
             await session.exec(
-                select(Snapshotted).where(
-                    col(Snapshotted.snapshot) == snapshot,
-                    col(Snapshotted.workspace_id) == workspace_id,
+                select(WorkspaceSnapshot).where(
+                    col(WorkspaceSnapshot.snapshot) == snapshot,
+                    col(WorkspaceSnapshot.workspace_id) == workspace_id,
                 )
             )
         ).all()

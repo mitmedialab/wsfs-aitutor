@@ -1,8 +1,23 @@
+"""Signing in: the providers' redirects and callbacks, renewing an access
+token, and logging out.
+
+A SESSION IS TWO TOKENS. A sign-in sets a week-long refresh token in an
+`HttpOnly` cookie (`refresh_token`). The page trades it at
+`/login/access_token` for a 15-minute access token, which every other route
+takes as `Authorization: Bearer`. Logging out bumps the user's
+`refresh_token_version`, which ends every refresh token they hold.
+
+EVERY PROVIDER SIGNS IN ONLY PEOPLE WHO HAVE AN ACCOUNT. An admin makes
+accounts; a provider's email is lowercased and matched exactly.
+"""
+
 from database.models.auth import AfterAuthRedirect
-from utils.jwt import create_token, decode_token
-from routes.dependencies import DBSessionDependency, UserIDDependency
+from utils.jwt import agent_key, create_token, decode_token
+from routes.dependencies import DBSessionDependency, UserIDDependency, refuse_agent_sessions
+import mode
 from database.root import db
 from database.models.user import User
+from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.associations import ID
 
 from fastapi import (
@@ -35,6 +50,8 @@ from jose import ExpiredSignatureError, JWTError, jwt
 load_dotenv()
 
 base_uri = os.getenv("URL_BASE", "http://localhost:8001")
+"""Where browsers reach the app (`URL_BASE`): callbacks are built on it, and
+a sign-in lands back on it."""
 login_page = base_uri + "/login"
 
 refresh_token_cookie_key = "refresh_token"
@@ -56,6 +73,8 @@ def get_refresh_token(
     user_id: ID,
     version: int,
 ):
+    """A refresh token for this user, good for a week while `version` is
+    still their `refresh_token_version`."""
     return create_token(
         {user_id_in_token_key: str(user_id), version_in_token_key: version},
         refresh_token_expiration,
@@ -63,6 +82,10 @@ def get_refresh_token(
 
 
 def set_refresh_token_cookie(response: Response, user_id: ID, version: int):
+    """Sign the browser in: the refresh cookie every sign-in leaves.
+
+    `Secure`, so browsers drop it over plain http anywhere but `localhost`.
+    """
     response.set_cookie(
         key=refresh_token_cookie_key,
         value=get_refresh_token(user_id, version),
@@ -83,6 +106,9 @@ def b64url_decode_to_str(data: str) -> str | None:
 
 
 async def create_state(db_session: AsyncSession, route: Optional[str]) -> str:
+    """A fresh OAuth `state`, remembering `route` (base64url) as where the
+    sign-in should land. A `route` that does not decode is dropped, and the
+    sign-in lands on the home page."""
     route = b64url_decode_to_str(route) if route else None
     if route is not None:
         max_attempts = 10
@@ -97,6 +123,8 @@ async def create_state(db_session: AsyncSession, route: Optional[str]) -> str:
 
 
 def check_state(request: Request):
+    """400 unless the callback's `state` is the one this browser's cookie
+    holds: a callback begun in another browser is refused."""
     if request.query_params.get("state") != request.cookies.get("state"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="State mismatch"
@@ -113,6 +141,9 @@ async def delete_redirect(redirect_id: ID):
 async def get_redirect_uri(
     request: Request, db_session: AsyncSession, background_tasks: BackgroundTasks
 ) -> str:
+    """Where a finished sign-in lands: the route its state remembered, under
+    `base_uri`, else `base_uri` itself. The remembered route is deleted once
+    the response is sent."""
     redirect_uri = base_uri
     state = request.cookies.get("state")
     if state is None:
@@ -145,8 +176,11 @@ redirect_to_login_exception = HTTPException(
 
 
 class RefreshTokenData(BaseModel):
+    """What a refresh cookie says."""
+
     user_id: ID
     version: int
+    """The user's `refresh_token_version` when it was made."""
 
 
 async def get_refresh_token_or_exception(request: Request, exception: HTTPException):
@@ -205,20 +239,32 @@ async def get_refresh_token_or_redirect(request: Request):
 RefreshTokenOrUnauthorizedDependency = Annotated[
     RefreshTokenData, Depends(get_refresh_token_or_unauthorized)
 ]
+"""The refresh cookie, or a 401."""
 
 RefreshTokenOrRedirectDependency = Annotated[
     RefreshTokenData, Depends(get_refresh_token_or_redirect)
 ]
+"""The refresh cookie, or a 302 to the login page."""
 
 
-def create_access_token(user_id: ID):
-    return create_token({user_id_in_token_key: str(user_id)}, access_token_expiration)
+def create_access_token(user_id: ID, agent: ID | None = None):
+    """A 15-minute access token for this user, which every route takes as
+    `Authorization: Bearer`.
+
+    `agent`: the agent token an agent signed in with, which the access
+    token then names (see `routes.dependencies.refuse_agent_sessions`)."""
+    claims = {user_id_in_token_key: str(user_id)}
+    if agent is not None:
+        claims[agent_key] = str(agent)
+    return create_token(claims, access_token_expiration)
 
 
 class AccessToken:
     class Response(BaseModel):
         access_token: str
+        """Sent as `Authorization: Bearer <access_token>`."""
         expiration_milliseconds: float
+        """How long it lasts from now; renew before then."""
 
 
 @router.get("/access_token", operation_id="auth.token")
@@ -227,13 +273,19 @@ async def get_access_token(
     refresh_token: RefreshTokenOrUnauthorizedDependency,
     db_session: DBSessionDependency,
 ) -> AccessToken.Response:
+    """A new access token for the browser's refresh cookie, and the cookie
+    renewed for another week.
+
+    401 with no cookie, an expired or unreadable one, or one a logout has
+    ended (the reason is logged: see `routes/__tests__/auth.py`).
+    """
     user_id = refresh_token.user_id
     version = refresh_token.version
 
     user = (await User.Get(db_session, lambda cls: cls.id == user_id)).one_or_none()
     if user is None or user.refresh_token_version != version:
         # A version behind the user's own is a session that was ENDED rather
-        # than one that expired: `logout` bumps the version, and it bumps it
+        # than one that expired: `log_out` bumps the version, and it bumps it
         # for every device at once. That is the case that leaves somebody
         # else's tab holding a token it can never renew -- worth being able
         # to count, because a client cannot tell you it is in that state.
@@ -255,16 +307,23 @@ async def get_access_token(
 
 
 class OIDCConfig(BaseModel):
+    """One sign-in provider: this app's credentials there, and its endpoints."""
+
     client_id: str
+    """Empty when the provider is not configured."""
     client_secret: str
     redirect_uri: str
+    """This app's callback for the provider, under `base_uri`."""
     auth_url: str
     token_url: str
     scope: str
     response_type: str
     signing_algorithm: str
+    """The algorithm id tokens must be signed with; empty for those the
+    provider's discovery document names. Read by the OpenID Connect callback."""
 
     def get_auth_url(self, state: str):
+        """The provider's sign-in page, to send the browser to."""
         params = {
             "client_id": self.client_id,
             "response_type": "code",
@@ -282,6 +341,8 @@ class OIDCConfig(BaseModel):
         grant_type: Optional[str] = "authorization_code",
         headers: Optional[dict] = None,
     ):
+        """Trade an authorization `code` for the provider's tokens (a POST,
+        not yet awaited). `grant_type=None` leaves it out, as GitHub wants."""
         body = {
             "code": code,
             "redirect_uri": self.redirect_uri,
@@ -301,7 +362,14 @@ class OIDCConfig(BaseModel):
 # document. Like every provider here, it is offered only when it has credentials,
 # and it signs in only people who already have an account (an admin adds them).
 
-oidc_redirect_path = "/oidc/callback"
+oidc_redirect_path = "/mit/callback"
+"""Where the OpenID Connect provider sends the browser back, under `prefix`.
+
+NOT `/oidc/callback`, though sign-in starts at `/oidc`: this is the path this
+app's first deployment registered with its provider, and a provider accepts
+only a redirect URI registered with it, to the character. Moving it means
+registering the new one with the provider first. `routes/__tests__/oidc.py`
+holds it here."""
 oidc_issuer = os.getenv("OIDC_ISSUER", "").rstrip("/")
 oidc_button_label = os.getenv("OIDC_BUTTON_LABEL", "") or "Sign in with single sign-on"
 oidc_config = OIDCConfig(
@@ -315,13 +383,13 @@ oidc_config = OIDCConfig(
     response_type="code",
 )
 
-_oidc_discovered: dict | None = None
+_oidc_discovery_document: dict | None = None
 
 
 async def oidc_discovery(client: AsyncClient) -> dict:
     """The issuer's discovery document, fetched once."""
-    global _oidc_discovered
-    if _oidc_discovered is None:
+    global _oidc_discovery_document
+    if _oidc_discovery_document is None:
         response = await client.get(
             oidc_issuer + "/.well-known/openid-configuration"
         )
@@ -330,23 +398,29 @@ async def oidc_discovery(client: AsyncClient) -> dict:
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="The sign-on provider's discovery document is unavailable",
             )
-        _oidc_discovered = response.json()
-    return _oidc_discovered
+        _oidc_discovery_document = response.json()
+    return _oidc_discovery_document
 
 
 async def oidc_endpoints(client: AsyncClient) -> OIDCConfig:
-    discovered = await oidc_discovery(client)
+    """`oidc_config`, with the endpoints its discovery document names."""
+    discovery = await oidc_discovery(client)
     return oidc_config.model_copy(
         update={
-            "auth_url": discovered["authorization_endpoint"],
-            "token_url": discovered["token_endpoint"],
+            "auth_url": discovery["authorization_endpoint"],
+            "token_url": discovery["token_endpoint"],
         }
     )
 
 
 @router.get("/oidc")
-async def login_oidc(route: Optional[str], db_session: DBSessionDependency):
-    if not oidc_offered():
+async def start_oidc_login(route: Optional[str], db_session: DBSessionDependency):
+    """Begin signing in with the deployment's own OpenID Connect provider.
+
+    `route` (base64url) is where to land afterwards. 404 unless the provider
+    is configured.
+    """
+    if not is_oidc_offered():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     state = await create_state(db_session, route)
     async with AsyncClient() as client:
@@ -359,10 +433,17 @@ async def login_oidc(route: Optional[str], db_session: DBSessionDependency):
 
 
 @router.get(oidc_redirect_path)
-async def oidc_callback(
+async def finish_oidc_login(
     request: Request, db_session: DBSessionDependency, background_tasks: BackgroundTasks
 ):
-    if not oidc_offered():
+    """Where the OpenID Connect provider sends the browser back: sets the
+    refresh cookie and redirects on.
+
+    The id token is checked against the provider's published keys, issuer
+    and this client. 400 for a state that is not this browser's, or an email
+    with no account here. See `routes/__tests__/oidc.py`.
+    """
+    if not is_oidc_offered():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     async with AsyncClient() as client:
         check_state(request)
@@ -384,8 +465,8 @@ async def oidc_callback(
         header = jwt.get_unverified_header(id_token)
         kid = header["kid"]
 
-        discovered = await oidc_discovery(client)
-        response = await client.get(discovered["jwks_uri"])
+        discovery = await oidc_discovery(client)
+        response = await client.get(discovery["jwks_uri"])
         jwks = response.json()
 
         key = None
@@ -403,14 +484,14 @@ async def oidc_callback(
         algorithms = (
             [config.signing_algorithm]
             if config.signing_algorithm
-            else discovered.get("id_token_signing_alg_values_supported") or ["RS256"]
+            else discovery.get("id_token_signing_alg_values_supported") or ["RS256"]
         )
         decoded_token = jwt.decode(
             id_token,
             key,
             algorithms=algorithms,
             audience=config.client_id,
-            issuer=discovered["issuer"],
+            issuer=discovery["issuer"],
             access_token=json["access_token"],
         )
 
@@ -436,20 +517,37 @@ async def oidc_callback(
 
 
 microsoft_redirect_path = "/microsoft/callback"
+microsoft_tenant = os.getenv("MICROSOFT_TENANT_ID", "")
+"""The one Entra tenant (directory id) whose people may sign in with Microsoft.
+
+Required: a token from any other tenant is refused. An organization's own
+admin decides what its tokens say as `email`, so without a tenant, anybody
+able to make an organization could name somebody's email here."""
+microsoft_authority = "https://login.microsoftonline.com"
 microsoft_config = OIDCConfig(
     client_id=os.getenv("MICROSOFT_CLIENT_ID", ""),
     client_secret=os.getenv("MICROSOFT_CLIENT_SECRET", ""),
-    signing_algorithm=os.getenv("MICROSOFT_SIGNING_ALGORITHM", "RS256"),
+    signing_algorithm="RS256",
     redirect_uri=base_uri + prefix + microsoft_redirect_path,
-    auth_url=f"https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize",
-    token_url=f"https://login.microsoftonline.com/organizations/oauth2/v2.0/token",
+    auth_url=f"{microsoft_authority}/{microsoft_tenant or 'organizations'}/oauth2/v2.0/authorize",
+    token_url=f"{microsoft_authority}/{microsoft_tenant or 'organizations'}/oauth2/v2.0/token",
     scope="openid email profile",
     response_type="code",
 )
 
 
+def is_microsoft_offered() -> bool:
+    """Whether the deployment names a Microsoft client and its tenant."""
+    return bool(microsoft_config.client_id and microsoft_tenant)
+
+
 @router.get("/microsoft")
-async def login_microsoft(route: Optional[str], db_session: DBSessionDependency):
+async def start_microsoft_login(route: Optional[str], db_session: DBSessionDependency):
+    """Begin signing in with Microsoft. `route` (base64url) is where to land
+    afterwards. 404 unless `MICROSOFT_CLIENT_ID` and `MICROSOFT_TENANT_ID`
+    are set."""
+    if not is_microsoft_offered():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Microsoft sign-in is not set up.")
     state = await create_state(db_session, route)
     response = RedirectResponse(
         microsoft_config.get_auth_url(state), status_code=status.HTTP_302_FOUND
@@ -459,9 +557,19 @@ async def login_microsoft(route: Optional[str], db_session: DBSessionDependency)
 
 
 @router.get(microsoft_redirect_path)
-async def microsoft_callback(
+async def finish_microsoft_login(
     request: Request, db_session: DBSessionDependency, background_tasks: BackgroundTasks
 ):
+    """Where Microsoft sends the browser back: sets the refresh cookie and
+    redirects on. 400 for a state that is not this browser's, or an email
+    with no account here.
+
+    The ID token must be RS256, signed by one of Microsoft's keys, for this
+    client, and issued by the configured tenant (`microsoft_tenant`); anything
+    else is refused, whatever the token's own header says. See
+    `routes/__tests__/microsoft.py`."""
+    if not is_microsoft_offered():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Microsoft sign-in is not set up.")
     async with AsyncClient() as client:
         check_state(request)
         code = request.query_params.get("code")
@@ -476,21 +584,22 @@ async def microsoft_callback(
         id_token = json["id_token"]
 
         header = jwt.get_unverified_header(id_token)
-        jwks_resp = await client.get(
-            f"https://login.microsoftonline.com/common/discovery/v2.0/keys"
-        )
+        jwks_resp = await client.get(f"{microsoft_authority}/{microsoft_tenant}/discovery/v2.0/keys")
         jwks = jwks_resp.json()
 
-        key = next((k for k in jwks["keys"] if k["kid"] == header["kid"]), None)
+        key = next((k for k in jwks["keys"] if k["kid"] == header.get("kid")), None)
         if not key:
             raise HTTPException(status_code=400, detail="Public key not found in JWKS")
 
         decoded_token = jwt.decode(
             id_token,
             key,
-            algorithms=[header["alg"]],
+            algorithms=[microsoft_config.signing_algorithm],
             audience=microsoft_config.client_id,
+            issuer=f"{microsoft_authority}/{microsoft_tenant}/v2.0",
         )
+        if decoded_token.get("tid") != microsoft_tenant:
+            raise HTTPException(status_code=400, detail="Signed in to another organization.")
 
         email = decoded_token.get("email") or decoded_token.get("preferred_username")
         if not email:
@@ -525,8 +634,11 @@ github_config = OIDCConfig(
 
 
 @router.get("/github")
-async def login_github(route: Optional[str], db_session: DBSessionDependency):
-    # encode route into state
+async def start_github_login(route: Optional[str], db_session: DBSessionDependency):
+    """Begin signing in with GitHub. `route` (base64url) is where to land
+    afterwards. 404 unless `GITHUB_CLIENT_ID` is set."""
+    if not github_config.client_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="GitHub sign-in is not set up.")
     state = await create_state(db_session, route)
     response = RedirectResponse(
         github_config.get_auth_url(state), status_code=status.HTTP_302_FOUND
@@ -536,9 +648,17 @@ async def login_github(route: Optional[str], db_session: DBSessionDependency):
 
 
 @router.get(github_redirect_path)
-async def github_callback(
+async def finish_github_login(
     request: Request, db_session: DBSessionDependency, background_tasks: BackgroundTasks
 ):
+    """Where GitHub sends the browser back: sets the refresh cookie and
+    redirects on. The account is the one with the user's primary email on
+    GitHub, and only once GitHub has verified it: an address anybody may add
+    to their GitHub account unverified names nobody here. 400 for a state
+    that is not this browser's, no verified primary email, or an email with
+    no account here. See `routes/__tests__/github.py`."""
+    if not github_config.client_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="GitHub sign-in is not set up.")
     async with AsyncClient() as client:
         check_state(request)
         code = request.query_params.get("code")
@@ -560,38 +680,19 @@ async def github_callback(
             "Authorization": f"Bearer {json['access_token']}",
             "Accept": "application/json",
         }
-        response = await client.get(
-            "https://api.github.com/user", headers=github_headers
+        email_response = await client.get("https://api.github.com/user/emails", headers=github_headers)
+        if email_response.status_code != 200:
+            raise HTTPException(status_code=email_response.status_code, detail=email_response.text)
+
+        emails: list[Dict] = email_response.json()
+        email = next(
+            (e.get("email") for e in emails if e.get("primary") is True and e.get("verified") is True),
+            None,
         )
-
-        if response.status_code != 200:
-            raise HTTPException(status_code=response.status_code, detail=response.text)
-
-        user_data: Dict = response.json()
-        email = user_data.get("email")
-        if not email:
-            email_response = await client.get(
-                "https://api.github.com/user/emails", headers=github_headers
-            )
-
-            if email_response.status_code != 200:
-                raise HTTPException(
-                    status_code=email_response.status_code, detail=email_response.text
-                )
-
-            emails: list[Dict] = email_response.json()
-            primary_emails = [
-                e for e in emails if e.get("primary") and e.get("verified")
-            ]
-            email = (
-                primary_emails[0]["email"]
-                if primary_emails
-                else emails[0]["email"] if emails else None
-            )
-
         if not email:
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail="No email found"
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Your GitHub account has no verified primary email.",
             )
 
         email = email.lower()
@@ -619,26 +720,44 @@ async def github_callback(
 
 class DevRefreshToken:
     class Response(BaseModel):
+        """What `/dev/login` answers, in development only."""
+
         refresh_token: str
 
 
-@router.post("/logout", operation_id="auth.logout")
-async def logout(
+@router.post("/logout", operation_id="auth.logout", dependencies=[Depends(refuse_agent_sessions)])
+async def log_out(
     response: Response, db_session: DBSessionDependency, user_id: UserIDDependency
 ):
+    """End every session of this user's, on every device.
+
+    Their refresh tokens stop working at once; access tokens already handed
+    out last until they expire. An agent's session is refused: it is signed
+    in as somebody, and this would sign that person out everywhere.
+
+    A GUEST also gives up the workspaces their guest links let them into:
+    nothing can sign them back in, so the place each link gave them
+    (`routes/workspace/guest_links.MOST_GUESTS`) is freed for somebody else."""
     response.delete_cookie(refresh_token_cookie_key)
     user = (await User.Get(db_session, lambda cls: cls.id == user_id)).one_or_none()
 
     if user is not None:
         # logs out all devices (once their access tokens expire)
         user.refresh_token_version += 1
+        if user.guest:
+            await db_session.execute(
+                delete(WorkspaceSubscription)
+                .where(col(WorkspaceSubscription.user_id) == user_id)
+                .where(col(WorkspaceSubscription.by_guest_link))
+            )
         await db_session.commit()
 
 
 # -- which providers to offer ----------------------------------------------------
 
 
-def oidc_offered() -> bool:
+def is_oidc_offered() -> bool:
+    """Whether the deployment names an OpenID Connect issuer and client."""
     return bool(oidc_issuer and oidc_config.client_id)
 
 
@@ -646,22 +765,58 @@ class LoginProvider(BaseModel):
     path: str
     """Under the API's `/login`: where the button sends people."""
     label: str
+    """The button's text."""
+
+
+class SeededPerson(BaseModel):
+    email: str
+    """Signs in as this person."""
+    about: str
+    """Who they are in the development seed, e.g. "Student"."""
+
+
+class DevelopmentSignIn(BaseModel):
+    """Signing in by email alone, with no password: development only.
+
+    The page posts the email to `GET /dev/session`, which sets the same cookie
+    a real sign-in sets. See `test_development_sign_in_is_offered_only_in_development`."""
+
+    people: list[SeededPerson]
+    """The people `dev.populate_for_development` makes, to sign in as with
+    one click. Any other email works too: it is made a user."""
 
 
 class LoginProviders(BaseModel):
     providers: list[LoginProvider]
+    """One button each, in this order."""
+    development: DevelopmentSignIn | None = None
+    """Present only under `ENVIRONMENT=development`: then the page also offers
+    signing in as anybody. `None` everywhere else, where `/dev` doesn't exist."""
+
+
+def development_sign_in() -> DevelopmentSignIn | None:
+    """What the page needs for the development sign-in, or `None` outside
+    development."""
+    if not mode.dev_mode:
+        return None
+    from dev import list_seeded_people
+
+    return DevelopmentSignIn(
+        people=[SeededPerson(email=email, about=about) for email, about in list_seeded_people()]
+    )
 
 
 @router.get("/providers", operation_id="auth.providers")
-async def login_providers() -> LoginProviders:
-    """The sign-in buttons to show: only the providers that have credentials."""
+async def list_login_providers() -> LoginProviders:
+    """The sign-in buttons to show: only the providers that have credentials,
+    and in development the form that signs in as anybody."""
     providers: list[LoginProvider] = []
-    if oidc_offered():
+    if is_oidc_offered():
         providers.append(LoginProvider(path="oidc", label=oidc_button_label))
     if github_config.client_id:
         providers.append(LoginProvider(path="github", label="Sign in with GitHub"))
-    if microsoft_config.client_id:
+    if is_microsoft_offered():
         providers.append(
             LoginProvider(path="microsoft", label="Sign in with Microsoft")
         )
-    return LoginProviders(providers=providers)
+    return LoginProviders(providers=providers, development=development_sign_in())

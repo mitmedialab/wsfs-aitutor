@@ -1,27 +1,34 @@
+import { Events } from "./events";
+import type { FileOnScreen, WorkspaceEvents, WorkspaceHandle } from "./index";
+
 /**
  * A workspace handle with no workspace behind it, for testing an add-on:
  * say events to it as the workspace would, and read back what it was asked
- * to do. `asked` is every question put to the tutor, `opened` every path
- * opened, `highlighted` every range marked.
+ * to do. `prompts` is every question put to the tutor, `openedPaths` every path
+ * opened, `highlights` every range marked.
+ *
+ * @param fileOnScreen What `handle.readFileOnScreen()` answers: the file on screen, or
+ * none.
+ * @example
+ * const { handle, say, prompts } = fakeWorkspace();
+ * const detach = myAddOn.attach(handle);
+ * say("action", { kind: "edit", what: {} });
  */
-import { Events } from "./events";
-import type { Looking, WorkspaceEvents, WorkspaceHandle } from "./index";
-
-export const fakeWorkspace = (looking?: Looking) => {
+export const fakeWorkspace = (fileOnScreen?: FileOnScreen) => {
   const events = new Events<WorkspaceEvents>();
-  const asked: { prompt: string; context?: string }[] = [];
-  const opened: string[] = [];
-  const highlighted: { path: string; from: number; to: number }[] = [];
+  const prompts: { prompt: string; context?: string }[] = [];
+  const openedPaths: string[] = [];
+  const highlights: { path: string; from: number; to: number }[] = [];
   const handle: WorkspaceHandle = {
     on: (event, listener) => events.on(event, listener),
-    looking: () => looking,
-    tutor: { ask: async (prompt, context) => void asked.push({ prompt, context }) },
+    readFileOnScreen: () => fileOnScreen,
+    tutor: { ask: async (prompt, context) => void prompts.push({ prompt, context }) },
     settle: async () => {},
-    open: async (path) => void opened.push(path),
+    open: async (path) => void openedPaths.push(path),
     run: async () => undefined,
-    highlight: async (path, from, to) => (highlighted.push({ path, from, to }), () => {}),
+    highlight: async (path, from, to) => (highlights.push({ path, from, to }), () => {}),
   };
   const say = <Event extends keyof WorkspaceEvents>(event: Event, detail: WorkspaceEvents[Event]) =>
     events.say(event, detail);
-  return { handle, say, asked, opened, highlighted };
+  return { handle, say, prompts, openedPaths, highlights };
 };

@@ -1,6 +1,6 @@
 import type { ChannelHost, ChannelWorker } from "./channel";
 import { codec, type References } from "./codec";
-import { settled, type Settled } from "./settled";
+import { outcomes, type Outcome } from "./settled";
 
 /**
  * Functions the worker may call on the host, grouped by the object they belong
@@ -29,7 +29,7 @@ export class SyncCallHost {
   ) {}
 
   async respond(message: SyncCallMessages["sync_call"], request: number) {
-    const result = await settled.captureAsync(() => this.invoke(message));
+    const result = await outcomes.captureAsync(() => this.invoke(message));
     this.channel.send(this.encode(result), request);
   }
 
@@ -42,11 +42,11 @@ export class SyncCallHost {
   }
 
   /** A result that cannot be encoded still has to reach the blocked worker. */
-  private encode(result: Settled) {
+  private encode(result: Outcome) {
     try {
       return codec.encode(result, this.references);
-    } catch (thrown) {
-      return codec.encode(settled.failure(thrown));
+    } catch (reason) {
+      return codec.encode(outcomes.failure(reason));
     }
   }
 }
@@ -68,18 +68,18 @@ export class SyncCallClient {
     const payload = this.channel.request(() =>
       this.post({ type: "sync_call", target, method, args }),
     );
-    return settled.unwrap(codec.decode(payload, this.references) as Settled<T>);
+    return outcomes.unwrap(codec.decode(payload, this.references) as Outcome<T>);
   }
 
   /** Binds every method of a host target into a blocking local facade. */
   facade<T extends object>(target: string, methods: (keyof T & string)[]): T {
-    const bound = methods.map(
+    const boundMethods = methods.map(
       (method) =>
         [
           method,
           (...args: unknown[]) => this.call(target, method, ...args),
         ] as const,
     );
-    return Object.fromEntries(bound) as T;
+    return Object.fromEntries(boundMethods) as T;
   }
 }

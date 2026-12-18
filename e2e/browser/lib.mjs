@@ -1,5 +1,5 @@
 import { chromium } from "playwright-core";
-import { chromePath, APP } from "./agent.mjs";
+import { chromePath, keepingVideos, APP } from "./agent.mjs";
 /**
  * `--ignore-certificate-errors` is not laziness: every request out of this
  * container is TLS-intercepted by the devcontainer proxy, and Chromium ships
@@ -7,21 +7,33 @@ import { chromePath, APP } from "./agent.mjs";
  * third-party CDN the app uses -- pyodide above all -- fails with a bare
  * "Failed to fetch" that looks exactly like an application bug.
  */
-export const launch = () =>
-  chromium.launch({
-    // Found rather than named: see `chromePaths` in agent.mjs. CHROME= still wins.
-    executablePath: chromePath(),
-    args: ["--no-sandbox", "--disable-dev-shm-usage", "--ignore-certificate-errors"],
-  });
+export const launch = async () =>
+  keepingVideos(
+    await chromium.launch({
+      // Found rather than named: see `chromePaths` in agent.mjs. CHROME= still wins.
+      executablePath: chromePath(),
+      args: ["--no-sandbox", "--disable-dev-shm-usage", "--ignore-certificate-errors"],
+      // SLOW=<ms> paces each action for a person watching (see `recording` in agent.mjs).
+      slowMo: Number(process.env.SLOW ?? 0),
+    }),
+  );
 
+/**
+ * Sign in as `email` through the login page's development form, as a person
+ * would: the form loads `/dev/session`, which sets the cookie and comes back.
+ * Only a development backend shows that form.
+ *
+ * BACK TO THE SITE ROOT (`?route=` says so), not to the courses a sign-in
+ * lands on by itself: the caller goes on to wherever it is testing, and
+ * loading the whole workspace on the way there costs every script seconds.
+ */
 export const signIn = async (context, email, app = APP) => {
   const page = await context.newPage();
-  await page.goto(`${app}/login`, { waitUntil: "networkidle", timeout: 90_000 });
-  await page.getByPlaceholder("Enter username").fill(email);
-  await page.locator('input[type="checkbox"]').check();
+  await page.goto(`${app}/login?route=${Buffer.from("/").toString("base64url")}`, { waitUntil: "networkidle", timeout: 90_000 });
+  await page.getByLabel("Any other email").fill(email);
   await Promise.all([
     page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 90_000 }),
-    page.getByRole("button", { name: "Sign in as Admin" }).click(),
+    page.getByRole("button", { name: "Sign in", exact: true }).click(),
   ]);
   return page;
 };

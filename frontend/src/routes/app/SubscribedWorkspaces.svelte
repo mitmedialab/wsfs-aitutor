@@ -1,13 +1,17 @@
+<!--
+  @component
+  A button listing every workspace somebody has shared with this user,
+  grouped by course and then by owner. Each entry is a link that opens it.
+
+  FETCHED ON OPEN rather than on mount: this is a list somebody goes
+  looking for, it changes while they are not looking at it, and a workspace
+  page has enough to do on load without a request nobody has asked for.
+  Re-fetched on every open for the same reason -- a subscription made in
+  another tab a minute ago should be in here.
+
+  **Calls** `GET /workspace/subscribed`.
+-->
 <script lang="ts">
-  /**
-   * Every workspace somebody has shared with this user, grouped by course.
-   *
-   * FETCHED ON OPEN rather than on mount: this is a list somebody goes
-   * looking for, it changes while they are not looking at it, and a workspace
-   * page has enough to do on load without a request nobody has asked for.
-   * Re-fetched on every open for the same reason -- a subscription made in
-   * another tab a minute ago should be in here.
-   */
   import LibraryIcon from "@lucide/svelte/icons/library";
   import LoaderIcon from "@lucide/svelte/icons/loader-circle";
   import UserIcon from "@lucide/svelte/icons/circle-user";
@@ -20,21 +24,21 @@
   import {
     subscribedWorkspaces,
     workspaceUrl,
-    type Subscribed,
-    type SubscribedByCourse,
+    type Subscription,
+    type SubscriptionsByCourse,
   } from "./sharing";
 
   let open = $state(false);
-  let loading = $state<Promise<SubscribedByCourse> | undefined>(undefined);
+  let subscriptionRequest = $state<Promise<SubscriptionsByCourse> | undefined>(undefined);
 
-  const courses = (byCourse: SubscribedByCourse) =>
+  const courses = (byCourse: SubscriptionsByCourse) =>
     Object.entries(byCourse).filter(([, workspaces]) => workspaces.length > 0);
 
-  type Owned = {
+  type OwnerGroup = {
     email: string;
     encodedId: string;
     isOwner: boolean;
-    events: Subscribed[];
+    events: Subscription[];
   };
 
   /**
@@ -50,24 +54,24 @@
    * then by owner email, so the grouping comes out alphabetical without this
    * having to sort anything a second time.
    */
-  const owners = (workspaces: Subscribed[]): Owned[] => {
-    const byOwner = new Map<string, Owned>();
+  const owners = (workspaces: Subscription[]): OwnerGroup[] => {
+    const byOwner = new Map<string, OwnerGroup>();
     for (const one of workspaces) {
-      const held = byOwner.get(one.owner_encoded_id) ?? {
+      const owner = byOwner.get(one.owner_encoded_id) ?? {
         email: one.owner_email,
         encodedId: one.owner_encoded_id,
         isOwner: one.is_owner,
         events: [],
       };
-      held.events.push(one);
-      byOwner.set(one.owner_encoded_id, held);
+      owner.events.push(one);
+      byOwner.set(one.owner_encoded_id, owner);
     }
     return [...byOwner.values()];
   };
 
-  const linkTo = (workspace: Subscribed) =>
+  const linkTo = (workspace: Subscription) =>
     workspaceUrl({
-      activity: workspace.course_event_slug,
+      activity: workspace.activity_slug,
       user: workspace.is_owner ? undefined : workspace.owner_encoded_id,
     });
 
@@ -80,7 +84,7 @@
    * put a different activity in the URL and leave the old workspace on the
    * screen, which is the worst of both. Let the page start over.
    */
-  const go = (workspace: Subscribed) => {
+  const go = (workspace: Subscription) => {
     open = false;
     window.location.assign(linkTo(workspace));
   };
@@ -88,8 +92,8 @@
 
 <Popover.Root
   bind:open
-  onOpenChange={(opening) => {
-    if (opening) loading = subscribedWorkspaces();
+  onOpenChange={(isOpen) => {
+    if (isOpen) subscriptionRequest = subscribedWorkspaces();
   }}
 >
   <Tooltip.Provider delayDuration={200}>
@@ -98,7 +102,7 @@
         {#snippet child({ props })}
           <Popover.Trigger>
             {#snippet child({ props: trigger })}
-              <!-- Labelled and sized to match Share on the other end of the
+              <!-- Labeled and sized to match Share on the other end of the
                    strip. See the note there. -->
               <Button
                 {...props}
@@ -129,7 +133,7 @@
       </p>
     </div>
 
-    {#await loading}
+    {#await subscriptionRequest}
       <div
         class="text-muted-foreground flex items-center gap-2 px-3 py-4 text-xs"
       >
@@ -175,17 +179,17 @@
               </p>
               <!-- Slug AND position. The slug looks like it should be enough
                    and is not: a user could once make more than one workspace
-                   under the same course event, so it repeats and Svelte
+                   under the same activity, so it repeats and Svelte
                    refuses a duplicate key. The index separates two rows that
                    are otherwise identical. -->
-              {#each owner.events as workspace, at (`${workspace.course_event_slug}/${at}`)}
+              {#each owner.events as workspace, at (`${workspace.activity_slug}/${at}`)}
                 <button
                   type="button"
                   class="hover:bg-muted focus-visible:bg-muted flex w-full items-center gap-2 py-1 pr-3 pl-8 text-left outline-none"
                   onclick={() => go(workspace)}
                 >
                   <span class="min-w-0 flex-1 truncate text-sm">
-                    {workspace.course_event_slug}
+                    {workspace.activity_slug}
                   </span>
                 </button>
               {/each}
@@ -203,7 +207,7 @@
 
 <!--
   TESTS, against the backend stubbed where the generated client sits (see
-  `backend.harness.ts`). The list is portalled into the top layer, so it is
+  `backend.harness.ts`). The list is portaled into the top layer, so it is
   looked for in the document rather than under the snippet.
 -->
 
@@ -256,7 +260,7 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const calls = h.stub({ subscribed: {} })}
+  {@const calls = h.stub({ subscriptions: {} })}
   <div bind:this={pocket.panel} class="p-2">
     <SubscribedWorkspaces />
   </div>
@@ -271,7 +275,7 @@
 {/snippet}
 
 <!--
-  Two workspaces under one course event both draw: the shape the old design
+  Two workspaces under one activity both draw: the shape the old design
   left behind, which keyed on owner-and-event alone collides, and Svelte
   throws on the duplicate rather than drawing the second.
 -->
@@ -281,7 +285,7 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const calls = h.stub({ subscribed: h.DUPLICATED })}
+  {@const calls = h.stub({ subscriptions: h.DUPLICATES })}
   <div bind:this={pocket.panel} class="p-2">
     <SubscribedWorkspaces />
   </div>
@@ -318,7 +322,7 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const calls = h.stub({ subscribed: h.MANY })}
+  {@const calls = h.stub({ subscriptions: h.MANY })}
   <div bind:this={pocket.panel} class="p-2">
     <SubscribedWorkspaces />
   </div>

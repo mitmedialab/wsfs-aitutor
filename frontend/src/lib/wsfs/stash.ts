@@ -26,7 +26,7 @@
  */
 import type { Id, Version } from "./contract";
 
-export type Stashed = {
+export type StashedNote = {
   entry: Id;
   /**
    * The version this text was typed on top of.
@@ -36,7 +36,7 @@ export type Stashed = {
    * not another tab, not the rescue write this was taken beside -- has
    * written since, so replaying it adds this person's typing and takes
    * nothing away. An entry that has moved on is a different question, and
-   * `recovered` below is where it is asked.
+   * `recover` below is where it is asked.
    */
   basis: Version;
   text: string;
@@ -46,7 +46,7 @@ export type Stashed = {
 
 const PREFIX = "wsfs:stash:";
 
-const keyed = (workspace: Id, entry: Id) => `${PREFIX}${workspace}:${entry}`;
+const toKey = (workspace: Id, entry: Id) => `${PREFIX}${workspace}:${entry}`;
 
 /** A note older than this is not worth acting on without being asked. */
 export const STALE_MS = 14 * 24 * 60 * 60 * 1000;
@@ -61,9 +61,9 @@ const store = (): Storage | undefined => {
 };
 
 /** Writes the note. Synchronous, and quiet about every way it can fail. */
-export const stash = (workspace: Id, one: Stashed): void => {
+export const stash = (workspace: Id, one: StashedNote): void => {
   try {
-    store()?.setItem(keyed(workspace, one.entry), JSON.stringify(one));
+    store()?.setItem(toKey(workspace, one.entry), JSON.stringify(one));
   } catch {
     /* Full, forbidden, or absent. Nothing here is worth a thrown page. */
   }
@@ -72,7 +72,7 @@ export const stash = (workspace: Id, one: Stashed): void => {
 /** Drops the note for one entry, once somebody has taken responsibility. */
 export const forget = (workspace: Id, entry: Id): void => {
   try {
-    store()?.removeItem(keyed(workspace, entry));
+    store()?.removeItem(toKey(workspace, entry));
   } catch {
     /* As above. */
   }
@@ -85,11 +85,11 @@ export const forget = (workspace: Id, entry: Id): void => {
  * here is a version of this app that wrote a different shape, and refusing to
  * open the workspace over it would turn a lost paragraph into a lost session.
  */
-export const stashed = (workspace: Id): Stashed[] => {
-  const held = store();
-  if (!held) return [];
+export const listStashed = (workspace: Id): StashedNote[] => {
+  const storage = store();
+  if (!storage) return [];
   const prefix = `${PREFIX}${workspace}:`;
-  const found: Stashed[] = [];
+  const stashes: StashedNote[] = [];
   try {
     /**
      * THE KEYS FIRST, IN FULL, and only then the reading.
@@ -101,27 +101,27 @@ export const stashed = (workspace: Id): Stashed[] => {
      * be tidying up after a bad one.
      */
     const keys: string[] = [];
-    for (let at = 0; at < held.length; at += 1) {
-      const key = held.key(at);
+    for (let at = 0; at < storage.length; at += 1) {
+      const key = storage.key(at);
       if (key !== null && key.startsWith(prefix)) keys.push(key);
     }
 
     for (const key of keys) {
-      const raw = held.getItem(key);
+      const raw = storage.getItem(key);
       if (raw === null) continue;
       try {
-        const one = JSON.parse(raw) as Stashed;
+        const one = JSON.parse(raw) as StashedNote;
         if (typeof one?.entry === "string" && typeof one?.text === "string")
-          found.push(one);
-        else held.removeItem(key);
+          stashes.push(one);
+        else storage.removeItem(key);
       } catch {
-        held.removeItem(key);
+        storage.removeItem(key);
       }
     }
   } catch {
-    return found;
+    return stashes;
   }
-  return found.sort((left, right) => (right.at ?? 0) - (left.at ?? 0));
+  return stashes.sort((left, right) => (right.at ?? 0) - (left.at ?? 0));
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────
@@ -129,9 +129,9 @@ export const stashed = (workspace: Id): Stashed[] => {
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { malformed, noStorage, roundTrip, skipsNothing } from "./stash.harness";
+import type { readMalformedRows, noStorage, roundTrip, skipsNothing } from "./stash.harness";
 
-declare namespace stashed {
+declare namespace listStashed {
   /**
    * A note is written where writing it down cannot fail, read back newest
    * first, scoped to its workspace (another workspace's notes are not this
@@ -148,10 +148,10 @@ declare namespace stashed {
    * good note survives, and refusing to open the workspace over the other two
    * would turn a lost paragraph into a lost session.
    */
-  export type Malformed = Expect<
-    Invoke<typeof malformed, []>,
+  export type MalformedRows = Expect<
+    Invoke<typeof readMalformedRows, []>,
     "=",
-    { kept: ["E-3"]; badRowGone: true }
+    { keptEntries: ["E-3"]; badRowGone: true }
   >;
 
   /**
@@ -165,6 +165,6 @@ declare namespace stashed {
   export type NoStorage = Expect<
     Invoke<typeof noStorage, []>,
     "=",
-    { stashed: []; stashThrew: false; forgetThrew: false }
+    { notes: []; stashThrew: false; forgetThrew: false }
   >;
 }

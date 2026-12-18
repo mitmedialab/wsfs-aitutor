@@ -20,6 +20,6 @@ export type Metadata = {
     parent_version: string;
     deleted_version: string;
     content_version?: (string | null);
-    modified: Occurrence;
+    modified_at: Occurrence;
 };
 

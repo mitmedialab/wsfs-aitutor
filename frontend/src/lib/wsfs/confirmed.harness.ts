@@ -2,7 +2,7 @@
  * What `confirmed.ts`'s tests call: one entry, and what one event does to it.
  * Imported by `confirmed.ts` as a type only.
  */
-import { applied, empty, snapshot } from "./confirmed";
+import { applyEvent, empty, snapshot } from "./confirmed";
 import type { Metadata, StreamEvent } from "./contract";
 
 const one = (id = "E-1", name = "one.py"): Metadata =>
@@ -24,18 +24,18 @@ const event = (type: StreamEvent["type"], value: unknown, id = "E-1") =>
 export const afterEvent = (type: StreamEvent["type"], value: unknown) => {
   const map = snapshot([one()]);
   if (type === "create") {
-    const born = { ...one(), ...(value as object) } as Metadata;
-    return applied(map, event("create", born, born.id)).get(born.id);
+    const newEntry = { ...one(), ...(value as object) } as Metadata;
+    return applyEvent(map, event("create", newEntry, newEntry.id)).get(newEntry.id);
   }
-  return applied(map, event(type, value)).get("E-1");
+  return applyEvent(map, event(type, value)).get("E-1");
 };
 
-export const untouched = () => {
+export const applyWithoutMutating = () => {
   const before = snapshot([one()]);
-  applied(before, event("name", "two.py"));
+  applyEvent(before, event("name", "two.py"));
   return {
     previousStillSays: before.get("E-1")?.name,
-    unknownEntryIsSameMap: applied(before, event("name", "x", "NEVER-SEEN")) === before,
+    unknownEntryIsSameMap: applyEvent(before, event("name", "x", "NEVER-SEEN")) === before,
   };
 };
 

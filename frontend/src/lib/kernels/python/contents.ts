@@ -18,9 +18,11 @@ const decodeText = (bytes: Uint8Array): string | undefined => {
   }
 };
 
+/** Moving {@link Contents} between text and bytes. */
 export const contents = {
   isText,
 
+  /** Text as UTF-8; bytes as they are. */
   toBytes: (value: Contents): Uint8Array =>
     isText(value) ? encoder.encode(value) : value,
 
@@ -30,9 +32,11 @@ export const contents = {
    */
   fromBytes: (bytes: Uint8Array): Contents => decodeText(bytes) ?? bytes,
 
+  /** Size in bytes, counting text as UTF-8. */
   byteLength: (value: Contents): number =>
     isText(value) ? encoder.encode(value).byteLength : value.byteLength,
 
+  /** Whether the two are the same bytes, whichever form each is in. */
   equal: (left: Contents, right: Contents): boolean => {
     const [a, b] = [contents.toBytes(left), contents.toBytes(right)];
     return a.byteLength === b.byteLength && a.every((byte, i) => byte === b[i]);
@@ -42,7 +46,7 @@ export const contents = {
 /** Grows with zero padding or truncates, matching `ftruncate` semantics. */
 export const resizeBytes = (bytes: Uint8Array, size: number): Uint8Array => {
   if (size <= bytes.byteLength) return bytes.slice(0, size);
-  const resized = new Uint8Array(size);
-  resized.set(bytes);
-  return resized;
+  const resizedBytes = new Uint8Array(size);
+  resizedBytes.set(bytes);
+  return resizedBytes;
 };

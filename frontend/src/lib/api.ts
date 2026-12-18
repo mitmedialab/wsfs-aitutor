@@ -22,6 +22,11 @@ type ErrorHandler = { onError: (error: ApiError) => any };
 
 type OptionalErrorHandler = Partial<ErrorHandler>;
 
+/**
+ * What `request` takes after the endpoint's name: how the generated client
+ * wants its argument (`"body"`, `"form"` or `"query"`), then the argument,
+ * plus an optional `onError`.
+ */
 export type APIRequestBody<Key extends keyof typeof DefaultService> =
   (typeof DefaultService)[Key] extends Method
     ? RequestBodyKey extends keyof Parameters<(typeof DefaultService)[Key]>[0]
@@ -55,6 +60,7 @@ type MaybeNullable<T, Optional extends boolean> = Optional extends true
   ? T | null
   : T;
 
+/** What endpoint `Key` answers with: awaited, as a promise, or as the client's cancellable promise. */
 export type APIResponse<
   Key extends keyof typeof DefaultService,
   AwaitedOrNot extends "promise" | "awaited" | "cancellable" = "awaited",
@@ -75,7 +81,7 @@ export type APIResponse<
 type Cancelable<T> = Promise<T> & { cancel: () => void };
 
 /**
- * A promise that can still be cancelled after something has been awaited in
+ * A promise that can still be canceled after something has been awaited in
  * front of it.
  *
  * The generated client hands back a `CancelablePromise`, and a caller that
@@ -88,16 +94,16 @@ const cancelable = <T>(
   run: (track: <P>(call: P) => P) => Promise<T>,
 ): Cancelable<T> => {
   let inFlight: { cancel?: () => void } | undefined;
-  let cancelled = false;
+  let canceled = false;
 
   const promise = run((call) => {
     inFlight = call as { cancel?: () => void };
-    if (cancelled) inFlight.cancel?.();
+    if (canceled) inFlight.cancel?.();
     return call;
   }) as Cancelable<T>;
 
   promise.cancel = () => {
-    cancelled = true;
+    canceled = true;
     inFlight?.cancel?.();
   };
 
@@ -112,21 +118,21 @@ const cancelable = <T>(
  * request refused for its token was refused BEFORE it did anything, so
  * sending it again cannot repeat an effect. Nothing else is retried here.
  */
-const sent = <T>(key: string, method: Method, payload: unknown): Cancelable<T> =>
+const send = <T>(key: string, method: Method, payload: unknown): Cancelable<T> =>
   cancelable<T>(async (track) => {
-    const bearing = needsToken(key);
-    if (bearing) await fresh();
+    const isTokenNeeded = needsToken(key);
+    if (isTokenNeeded) await fresh();
     try {
       return (await track(method(payload))) as T;
     } catch (error) {
-      const refused = error instanceof ApiError && error.status === 401;
-      if (!bearing || !refused || !(await reauthorize())) throw error;
+      const isUnauthorized = error instanceof ApiError && error.status === 401;
+      if (!isTokenNeeded || !isUnauthorized || !(await reauthorize())) throw error;
       return (await track(method(payload))) as T;
     }
   });
 
 /** `onError` as it has always behaved, with `cancel` carried over the catch. */
-const handled = <T>(call: Cancelable<T>, onError: ErrorHandler["onError"]) =>
+const handleErrors = <T>(call: Cancelable<T>, onError: ErrorHandler["onError"]) =>
   Object.assign(
     call.catch((error: unknown) =>
       error instanceof ApiError ? onError(error) : error,
@@ -134,6 +140,19 @@ const handled = <T>(call: Cancelable<T>, onError: ErrorHandler["onError"]) =>
     { cancel: call.cancel },
   );
 
+/**
+ * Call the backend through the generated client, by endpoint name, with a
+ * live token.
+ *
+ * Waits for a token first (except for the endpoints that issue one), and on
+ * a 401 re-authorizes once and sends the request once more. The result can
+ * be canceled with `.cancel()`, even before the request has been made. With
+ * `onError`, an `ApiError` resolves to what it returns instead of rejecting.
+ *
+ * @example
+ * const courses = await request("coursesList");
+ * const { token } = await request("collaborationToken", "query", { room });
+ */
 export function request<
   Key extends Endpoint,
   Entry = (typeof DefaultService)[Key],
@@ -149,6 +168,12 @@ export function request<
   key: NoBody extends true ? Key : never,
 ): Expand<APIResponse<Key, "cancellable">>;
 
+/**
+ * Call the backend by endpoint name, with a payload: `"body"`, `"form"` or
+ * `"query"`, then the data. Waits for a token, retries once on a 401 and can
+ * be canceled, like the call without one. With `onError` in the data, an
+ * `ApiError` resolves to what it returns instead of rejecting.
+ */
 export function request<Key extends Endpoint, Payload>(
   key: Key,
   ...details: APIRequestBody<Key> & [RequestType, Payload]
@@ -163,7 +188,7 @@ export function request<Key extends Endpoint, Payload>(
   const method = DefaultService[key] as Method;
 
   if (details.length === 0)
-    return sent(key, method, {}) as APIResponse<Key, "cancellable">;
+    return send(key, method, {}) as APIResponse<Key, "cancellable">;
 
   const [type, data] = details as APIRequestBody<Key>;
   const payload =
@@ -176,9 +201,9 @@ export function request<Key extends Endpoint, Payload>(
           : (Error("Invalid request type") as APIRequestBody<Key>[1]);
 
   const { onError } = data as OptionalErrorHandler;
-  const call = sent(key, method, payload);
+  const call = send(key, method, payload);
 
-  return (onError ? handled(call, onError) : call) as APIResponse<
+  return (onError ? handleErrors(call, onError) : call) as APIResponse<
     Key,
     "cancellable"
   >;
@@ -196,7 +221,7 @@ export function request<Key extends Endpoint, Payload>(
  * on presenting a dead token to loops that retry for ever -- which is what a
  * steady drizzle of 401s in the server log actually is.
  *
- * So the timer is now only an optimisation, and three other things carry it:
+ * So the timer is now only an optimization, and three other things carry it:
  *
  *   ON DEMAND  -- anything about to make a request that needs a token waits
  *                 for a live one first, so a missed renewal costs a wait
@@ -204,7 +229,7 @@ export function request<Key extends Endpoint, Payload>(
  *   ON WAKING  -- a tab coming back, or a machine coming back online, is
  *                 exactly when a timer was missed. Both ask.
  *   ON REFUSAL -- a 401 that gets through anyway is answered by
- *                 re-authorising once and sending the request once more.
+ *                 re-authorizing once and sending the request once more.
  *
  * A refresh that could not be MADE is retried with backoff. A refresh that
  * was REFUSED is the session being over, and the only honest answer to that
@@ -223,8 +248,8 @@ let stopAutoRefresh = true;
 let renewAtMilliseconds = 0;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 let refreshBackoff = refreshRetryMinMilliseconds;
-let watchingForWake = false;
-let leaving = false;
+let isWatchingForWake = false;
+let isLeaving = false;
 /** When renewing last failed, so demand cannot outrun the backoff. */
 let lastFailureMilliseconds = 0;
 
@@ -254,7 +279,7 @@ const live = () => inSession() && Date.now() < renewAtMilliseconds;
 const bufferFor = (lifetimeMilliseconds: number) =>
   Math.min(reauthorizeBufferTimeMilliseconds, lifetimeMilliseconds / 2);
 
-const jittered = (delay: number) => delay / 2 + Math.random() * (delay / 2);
+const jitter = (delay: number) => delay / 2 + Math.random() * (delay / 2);
 
 /**
  * A live token, waited for if getting one is already in flight.
@@ -282,7 +307,7 @@ const justFailed = () =>
   Date.now() - lastFailureMilliseconds < refreshRetryMinMilliseconds;
 
 /**
- * One re-authorisation for however many callers want one.
+ * One re-authorization for however many callers want one.
  *
  * Single-flight, and cleared when it settles -- the promise used to be left
  * in place for ever, so a refresh that rejected once made every later request
@@ -297,7 +322,7 @@ const refresh = (): Promise<boolean> => {
   return attempt;
 };
 
-/** Re-authorise for a caller holding a refusal in its hand. */
+/** Re-authorize for a caller holding a refusal in its hand. */
 export const reauthorize = async (): Promise<boolean> =>
   inSession() && !justFailed() ? refresh() : false;
 
@@ -315,7 +340,7 @@ const scheduleRefresh = () => {
 const retryLater = () => {
   if (stopAutoRefresh || !inSession()) return;
   clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(() => void refresh(), jittered(refreshBackoff));
+  refreshTimer = setTimeout(() => void refresh(), jitter(refreshBackoff));
   refreshBackoff = Math.min(refreshBackoff * 2, refreshRetryMaxMilliseconds);
 };
 
@@ -326,7 +351,7 @@ const retryLater = () => {
  * that has not logged in, and whoever asked knows better than this does
  * where to send it.
  */
-const ended = () => {
+const endSession = () => {
   stopAutoRefresh = true;
   clearTimeout(refreshTimer);
   refreshTimer = undefined;
@@ -335,8 +360,8 @@ const ended = () => {
 };
 
 const toLogin = () => {
-  if (leaving || typeof window === "undefined") return;
-  leaving = true;
+  if (isLeaving || typeof window === "undefined") return;
+  isLeaving = true;
   OpenAPI.TOKEN = undefined;
   window.location.href = loginHref(
     window.location.pathname + window.location.search,
@@ -351,26 +376,34 @@ const toLogin = () => {
  * token outlived the gap -- before anything it does gets refused.
  */
 const watchForMissedRefreshes = () => {
-  if (watchingForWake || typeof window === "undefined") return;
-  watchingForWake = true;
+  if (isWatchingForWake || typeof window === "undefined") return;
+  isWatchingForWake = true;
 
-  const woken = () => {
+  const refreshOnWake = () => {
     if (stopAutoRefresh || authorizePromise || live()) return;
     void refresh();
   };
 
-  window.addEventListener("online", woken);
-  window.addEventListener("pageshow", woken);
+  window.addEventListener("online", refreshOnWake);
+  window.addEventListener("pageshow", refreshOnWake);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") woken();
+    if (document.visibilityState === "visible") refreshOnWake();
   });
 };
 
+/**
+ * Get a new access token from the refresh cookie, and keep it renewed.
+ *
+ * True on success. False if the server refused (the session is over: a tab
+ * that held a token is sent to `/login`) or could not be asked (retried
+ * later, with backoff). Most callers want {@link fresh} instead, which
+ * reuses a live token.
+ */
 export const authorize = async (): Promise<boolean> => {
   OpenAPI.CREDENTIALS = "include"; // make configured based on dev?
   OpenAPI.WITH_CREDENTIALS = true;
 
-  let renewed: Awaited<ReturnType<typeof DefaultService.authToken>> | null =
+  let renewal: Awaited<ReturnType<typeof DefaultService.authToken>> | null =
     null;
   let refusal: unknown = null;
 
@@ -380,12 +413,12 @@ export const authorize = async (): Promise<boolean> => {
      * call that GETS a token, so it cannot be one that waits for one, and
      * its failures have to be told apart rather than flattened to `false`.
      */
-    renewed = await DefaultService.authToken({});
+    renewal = await DefaultService.authToken({});
   } catch (error) {
     refusal = error;
   }
 
-  if (renewed === null) {
+  if (renewal === null) {
     /**
      * REFUSED and UNANSWERED are different things. 401 is the server saying
      * this session is over -- the refresh cookie has aged out, or somebody
@@ -393,16 +426,16 @@ export const authorize = async (): Promise<boolean> => {
      * this client failing to ask, and asking again is the whole remedy.
      */
     lastFailureMilliseconds = Date.now();
-    if (refusal instanceof ApiError && refusal.status === 401) ended();
+    if (refusal instanceof ApiError && refusal.status === 401) endSession();
     else retryLater();
     return false;
   }
 
-  OpenAPI.TOKEN = renewed.access_token;
+  OpenAPI.TOKEN = renewal.access_token;
   renewAtMilliseconds =
     Date.now() +
-    renewed.expiration_milliseconds -
-    bufferFor(renewed.expiration_milliseconds);
+    renewal.expiration_milliseconds -
+    bufferFor(renewal.expiration_milliseconds);
   refreshBackoff = refreshRetryMinMilliseconds;
   lastFailureMilliseconds = 0;
   stopAutoRefresh = false;
@@ -440,14 +473,14 @@ export const base64Encode = (query: string) =>
     .replace(/=+$/, "");
 
 /** The other way: what `/login` reads out of `?route=` to go back to. */
-export const base64Decode = (encoded: string) =>
+export const base64Decode = (encodedText: string) =>
   decoder.decode(
     Uint8Array.from(
       atob(
-        encoded
+        encodedText
           .replace(/-/g, "+")
           .replace(/_/g, "/")
-          .padEnd(Math.ceil(encoded.length / 4) * 4, "="),
+          .padEnd(Math.ceil(encodedText.length / 4) * 4, "="),
       ),
       (c) => c.charCodeAt(0),
     ),
@@ -473,8 +506,49 @@ export const authorizeOrRedirect = async ({
   route: { id },
   url,
 }: Pick<NavigationTarget, "route" | "url">) => {
-  const authorized = await authorize();
-  console.log({ authorized });
-  if (!authorized) window.location.href = loginHref(id ? id + url.search : undefined);
-  return authorized;
+  const isAuthorized = await authorize();
+  if (!isAuthorized) window.location.href = loginHref(id ? id + url.search : undefined);
+  return isAuthorized;
 };
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build.
+import type { Expect, Invoke, Table } from "../../suede.nests/dsl.import.meta.vitest.ts";
+
+declare namespace base64Encode {
+  /**
+   * URL-safe and unpadded, so the route survives a query string untouched:
+   * `+` and `/` become `-` and `_`, and the trailing `=` go.
+   */
+  export type UrlSafe = Table<
+    typeof base64Encode,
+    [
+      [args: [query: "/app/?w=1"], expected: "L2FwcC8_dz0x"],
+      [args: [query: ">>>?"], expected: "Pj4-Pw"],
+    ]
+  >;
+}
+
+declare namespace base64Decode {
+  /** reads back what `base64Encode` wrote, padding and all, in any script */
+  export type RoundTrip = Table<
+    typeof base64Decode,
+    [
+      [args: [encodedText: "L2FwcC8_dz0x"], expected: "/app/?w=1"],
+      [args: [encodedText: "Pj4-Pw"], expected: ">>>?"],
+      [args: [encodedText: "L2FwcC8_bmFtZT3DqQ"], expected: "/app/?name=é"],
+    ]
+  >;
+}
+
+declare namespace loginHref {
+  /** with somewhere to go back to, it travels encoded in `?route=`; without, the bare page */
+  export type Back = Table<
+    typeof loginHref,
+    [
+      [args: [returnTo: "/app/?w=1"], expected: "/login?route=L2FwcC8_dz0x"],
+      [args: [], expected: "/login"],
+    ]
+  >;
+}

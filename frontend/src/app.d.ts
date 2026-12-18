@@ -26,15 +26,14 @@ declare global {
 		| "starting"
 		| "identity"
 		| "workspace"
-		| "files"
 		| "connecting";
 
 	interface Window {
-		__starting?: {
+		__startup?: {
 			/** Say where the page has got to. */
 			at(stage: Stage): void;
 			/** Take the loading screen down. Safe to call more than once. */
-			done(): void;
+			finish(): void;
 		};
 	}
 }

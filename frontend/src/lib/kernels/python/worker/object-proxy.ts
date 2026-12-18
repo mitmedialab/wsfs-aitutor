@@ -1,8 +1,8 @@
 import { nanoid } from "nanoid";
 import type { ChannelHost, ChannelWorker } from "./channel";
 import { codec, type References } from "./codec";
-import { settled, type Settled } from "./settled";
-import type { Typed } from "../utils";
+import { outcomes, type Outcome } from "./settled";
+import type { TaggedUnion } from "../utils";
 
 export const ObjectId = Symbol.for("id");
 
@@ -81,8 +81,8 @@ export class ObjectProxyHost {
   }
 
   registerTempObject(value: any) {
-    const known = this.identifiers.get(value);
-    if (known !== undefined) return known;
+    const knownId = this.identifiers.get(value);
+    if (knownId !== undefined) return knownId;
 
     const id = this.getId(value);
     this.temporaryReferences.set(id, value);
@@ -102,23 +102,23 @@ export class ObjectProxyHost {
     return this.rootReferences.get(id) ?? this.temporaryReferences.get(id);
   }
 
-  respond(result: Settled, request: number) {
+  respond(result: Outcome, request: number) {
     this.channel.send(this.encode(result), request);
   }
 
   /** A result that cannot be encoded still has to reach the blocked worker. */
-  private encode(result: Settled) {
+  private encode(result: Outcome) {
     try {
       return codec.encode(result, this.references);
-    } catch (thrown) {
-      return codec.encode(settled.failure(thrown));
+    } catch (reason) {
+      return codec.encode(outcomes.failure(reason));
     }
   }
 
   handleProxyMessage(message: ProxyMessage, request: number) {
     if (message.type === "proxy_reflect")
       this.respond(
-        settled.capture(() => this.reflect(message)),
+        outcomes.capture(() => this.reflect(message)),
         request,
       );
     else if (message.type === "proxy_promise")
@@ -144,7 +144,7 @@ export class ObjectProxyHost {
     if (!isThenable(value)) return this.respond({ ok: true, value }, request);
     value.then(
       (value) => this.respond({ ok: true, value }, request),
-      (error) => this.respond(settled.failure(error), request),
+      (error) => this.respond(outcomes.failure(error), request),
     );
   }
 }
@@ -164,7 +164,7 @@ export class ObjectProxyClient {
   private readonly proxies = new Map<string, WeakRef<any>>();
 
   /** Tells the host an id is finished with once nothing here refers to it. */
-  private readonly collected = new FinalizationRegistry<string>((id) => {
+  private readonly finalizer = new FinalizationRegistry<string>((id) => {
     this.proxies.delete(id);
     this.postMessage({ type: "proxy_release", target: id });
   });
@@ -183,7 +183,7 @@ export class ObjectProxyClient {
 
   private request(message: ProxyMessage): any {
     const payload = this.channel.request(() => this.postMessage(message));
-    return settled.unwrap(codec.decode(payload, this.references) as Settled);
+    return outcomes.unwrap(codec.decode(payload, this.references) as Outcome);
   }
 
   /**
@@ -229,10 +229,10 @@ export class ObjectProxyClient {
     const existing = this.proxies.get(id)?.deref();
     if (existing !== undefined) return existing as T;
 
-    const created = this.createProxy(id);
-    this.proxies.set(id, new WeakRef(created));
-    this.collected.register(created, id);
-    return created as T;
+    const proxy = this.createProxy(id);
+    this.proxies.set(id, new WeakRef(proxy));
+    this.finalizer.register(proxy, id);
+    return proxy as T;
   }
 
   private createProxy(id: string) {
@@ -322,4 +322,4 @@ export type ProxyMessages = {
   };
 };
 
-export type ProxyMessage = Typed<ProxyMessages>;
+export type ProxyMessage = TaggedUnion<ProxyMessages>;

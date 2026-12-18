@@ -1,15 +1,15 @@
 /** What `shared.ts`'s tests call. Imported by `shared.ts` as a type only. */
 import * as Y from "yjs";
 
-import type { Asked } from "./compile.harness";
+import type { UntargetedAction } from "./compile.harness";
 import { compile, targetOf, type Action } from "./compile";
 import { random } from "./parse.harness";
 import { project, walk, type Segment } from "./parse";
-import { conflictsIn, keeping, write } from "./shared";
-import { Structured } from "./structured";
+import { conflictsIn, keepRun, write } from "./shared";
+import { StructuredEditor } from "./structured";
 
 /** A structured action, aimed by path. */
-export type Step = { path: Segment[] } & Asked;
+export type Step = { path: Segment[] } & UntargetedAction;
 
 const replicas = (initial: string, count: number) => {
   const first = new Y.Doc();
@@ -39,10 +39,10 @@ const act = (doc: Y.Doc, step: Step): boolean => {
     (one) => JSON.stringify(one.path) === JSON.stringify(step.path),
   );
   if (node === undefined) return false;
-  const { path: _, ...asked } = step;
-  const compiled = compile(text.toString(), { ...asked, target: targetOf(node) } as Action);
-  if (!compiled.ok) return false;
-  write(text, compiled.edits, "structured");
+  const { path: _, ...action } = step;
+  const compilation = compile(text.toString(), { ...action, target: targetOf(node) } as Action);
+  if (!compilation.ok) return false;
+  write(text, compilation.edits, "structured");
   return true;
 };
 
@@ -76,7 +76,7 @@ export const sequentially = (initial: string, a: Step, b: Step) => {
 };
 
 /** Two people typing at the same offset at once, in Monaco rather than structurally. */
-export const typedTogether = (initial: string, at: number, a: string, b: string) => {
+export const typeTogether = (initial: string, at: number, a: string, b: string) => {
   const [one, two] = replicas(initial, 2);
   one.getText("content").insert(at, a);
   two.getText("content").insert(at, b);
@@ -85,16 +85,16 @@ export const typedTogether = (initial: string, at: number, a: string, b: string)
 };
 
 /**
- * Settling a concurrent number edit by keeping `kept`, on one side: both
+ * Settling a concurrent number edit by keeping `keptText`, on one side: both
  * copies end with that value and no conflict.
  */
-export const settled = (kept: string) => {
+export const settleByKeeping = (keptText: string) => {
   const [one, two] = replicas('{"n": 10, "after": true}', 2);
   act(one, { path: ["n"], op: "set", value: 20 });
   act(two, { path: ["n"], op: "set", value: 30 });
   syncAll([one, two]);
   const conflict = conflictsIn(one.getText("content"))[0];
-  write(one.getText("content"), keeping(conflict, conflict.runs.find((run) => run.text === kept)!), "structured");
+  write(one.getText("content"), keepRun(conflict, conflict.runs.find((run) => run.text === keptText)!), "structured");
   syncAll([one, two]);
   return { one: textOf(one), two: textOf(two), left: conflictsIn(two.getText("content")).length };
 };
@@ -126,29 +126,29 @@ const randomStep = (doc: Y.Doc, next: () => number): Step | undefined => {
 export const converges = (trials: number) => {
   const next = random(11);
   let diverged = 0;
-  let broken = 0;
-  let acted = 0;
+  let brokenTrials = 0;
+  let actions = 0;
   for (let trial = 0; trial < trials; trial++) {
     const docs = replicas(SEED_DOC, 3);
     for (let round = 0; round < 6; round++) {
       for (const doc of docs) {
         const step = randomStep(doc, next);
-        if (step !== undefined && act(doc, step)) acted++;
+        if (step !== undefined && act(doc, step)) actions++;
       }
       if (next() < 0.5) exchange(docs[Math.floor(next() * 3)], docs[Math.floor(next() * 3)]);
     }
     syncAll(docs);
     const texts = docs.map(textOf);
     if (new Set(texts).size !== 1) diverged++;
-    if (project(texts[0]).problems.length > 0) broken++;
+    if (project(texts[0]).problems.length > 0) brokenTrials++;
   }
-  void broken;
-  return { diverged, acted: acted > trials * 10 };
+  void brokenTrials;
+  return { diverged, hasActed: actions > trials * 10 };
 };
 
 /** Monaco-style typing: one character per transaction, as `y-monaco` sends keystrokes. */
-const type = (text: Y.Text, at: number, typed: string) => {
-  for (let n = 0; n < typed.length; n++) text.insert(at + n, typed[n]);
+const type = (text: Y.Text, at: number, chars: string) => {
+  for (let n = 0; n < chars.length; n++) text.insert(at + n, chars[n]);
 };
 
 /** One realistic text edit by a person in Monaco, on whatever the file says now. */
@@ -199,8 +199,8 @@ const textEdit = (text: Y.Text, next: () => number) => {
  * no record of who deleted what, or when, that would tell them apart.
  */
 export const quietWhenTakingTurns = (turns: number, seed = 23) => {
-  const { falseAlarms, structured } = takeTurns(turns, seed);
-  return { rare: falseAlarms <= turns / 200, structured: structured > turns / 10 };
+  const { falseAlarms, structuredEdits } = takeTurns(turns, seed);
+  return { rare: falseAlarms <= turns / 200, hasStructuredEdits: structuredEdits > turns / 10 };
 };
 
 /** The same run, with the first few false alarms described -- for finding out why one happened. */
@@ -211,25 +211,25 @@ const takeTurns = (turns: number, seed: number) => {
   const [one, two] = replicas(SEED_DOC, 2);
   const docs = [one, two];
   let falseAlarms = 0;
-  let structured = 0;
+  let structuredEdits = 0;
   const alarms: string[] = [];
   for (let turn = 0; turn < turns; turn++) {
     const doc = docs[turn % 2];
     const text = doc.getText("content");
     if (next() < 0.4) {
       const step = randomStep(doc, next);
-      if (step !== undefined && act(doc, step)) structured++;
+      if (step !== undefined && act(doc, step)) structuredEdits++;
     } else textEdit(text, next);
     syncAll(docs);
-    const shown = new Structured(text, { dialect: "json" }).state.conflicts;
-    if (shown.length > 0) {
+    const conflicts = new StructuredEditor(text, { dialect: "json" }).state.conflicts;
+    if (conflicts.length > 0) {
       falseAlarms++;
-      if (alarms.length < 6) alarms.push(`${shown[0].kind} ${JSON.stringify(shown[0].runs.map((run) => run.text))} in ${JSON.stringify(text.toString())}`);
+      if (alarms.length < 6) alarms.push(`${conflicts[0].kind} ${JSON.stringify(conflicts[0].runs.map((run) => run.text))} in ${JSON.stringify(text.toString())}`);
       /** Start clean, so one false alarm is counted once rather than every turn after. */
       text.delete(0, text.length);
       text.insert(0, SEED_DOC);
       syncAll(docs);
     }
   }
-  return { falseAlarms, structured, alarms };
+  return { falseAlarms, structuredEdits, alarms };
 };

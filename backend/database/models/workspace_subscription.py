@@ -16,11 +16,20 @@ class WorkspaceSubscription(
     tablename("plural"),
     table=True,
 ):
-    """
-    A model for a workspace subscription, which details how a single user is connected to a specific workspace (which may or may not be shared).
-    """
+    """One person's way into one `work` workspace: its owner holds one from
+    the start, and joining makes another. Holding one is not the whole rule:
+    `routes/filesystems.access_to` also asks the course."""
 
-    pass
+    by_guest_link: bool = Field(
+        nullable=False,
+        default=False,
+        sa_column_kwargs={"server_default": "false"},
+        description=(
+            "Made by opening the workspace's guest link. Counts without an"
+            " enrollment, while the activity allows guest links; revoking the"
+            " link deletes it."
+        ),
+    )
 
 
 class WithWorkspaceSubscriptionReference(SQLModel, IsAbstractClass):

@@ -6,6 +6,7 @@ import type { WorkspaceAddOn } from "../index";
 import { logger } from "./logger";
 import { nudge } from "./nudge.svelte";
 
+/** Each example add-on by its `?addons=` name, as a function that makes a fresh one. */
 export const EXAMPLES: Record<string, () => WorkspaceAddOn> = {
   logger: () => logger(),
   /** Thirty seconds rather than the ordinary two minutes, to see it without waiting. */
@@ -39,7 +40,7 @@ export const examplesNamed = (value: string | null): WorkspaceAddOn[] => {
 import type { Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
 
 declare namespace namesIn {
-  export type Parsed = Table<
+  export type ParsedNames = Table<
     typeof namesIn,
     [
       [args: [value: null], expected: { known: []; unknown: [] }],

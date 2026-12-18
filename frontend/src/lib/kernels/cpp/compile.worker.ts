@@ -25,7 +25,7 @@ export type CompileRequest = {
 
 export type CompileResponse =
   | { type: "progress"; id: number; fraction: number }
-  | { type: "done"; id: number; wasm: Uint8Array | null; log: string };
+  | { type: "result"; id: number; wasm: Uint8Array | null; log: string };
 
 /**
  * Linked into every C++ program: what g++ users expect of `rand()`, and a
@@ -59,7 +59,7 @@ const compile = async ({
       [
         cpp ? "clang++" : "clang",
         cpp ? "-std=c++20" : "-std=c17",
-        // Unoptimized, like the book: no undefined behaviour surprises (signed
+        // Unoptimized, like the book: no undefined behavior surprises (signed
         // overflow wraps, an unused loop is still a loop) and a quicker compile.
         "-O0",
         "-g0",
@@ -86,7 +86,7 @@ const compile = async ({
     );
     const wasm = out?.["program.wasm"];
     return {
-      type: "done",
+      type: "result",
       id,
       wasm: wasm instanceof Uint8Array ? wasm : null,
       log,
@@ -95,13 +95,13 @@ const compile = async ({
     // A compile error is an `Exit` with the diagnostics already in `log`.
     if (!(reason instanceof Exit))
       log += `\n${reason instanceof Error ? reason.message : String(reason)}\n`;
-    return { type: "done", id, wasm: null, log };
+    return { type: "result", id, wasm: null, log };
   }
 };
 
 addEventListener("message", async (event: MessageEvent<CompileRequest>) => {
   const response = await compile(event.data);
   const transfer =
-    response.type === "done" && response.wasm ? [response.wasm.buffer] : [];
+    response.type === "result" && response.wasm ? [response.wasm.buffer] : [];
   postMessage(response, { transfer });
 });

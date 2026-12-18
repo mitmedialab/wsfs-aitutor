@@ -8,7 +8,7 @@
  *
  *   SETTLE_DELAY=250 STORED_DELAY=1500 node e2e/browser/typing-race.mjs
  *
- * Expects the dev app on :5173 (`./dev.sh`) and enrols a fresh user.
+ * Expects the dev app on :5173 (`./dev.sh`) and enrolls a fresh user.
  */
 import { launch, newContext, enroll, enter, openFile, editorText, APP } from "./agent.mjs";
 const LINES = 24, DELAY = Number(process.env.DELAY ?? 35);

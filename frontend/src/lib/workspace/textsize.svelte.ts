@@ -51,7 +51,7 @@ export const USUAL = 1;
  *
  * Two things cannot be reached that way and are told instead: monaco, which
  * measures its own lines and takes a number (`px` below), and the tree, which
- * is virtualised and is scaled rather than restyled (see `FileTree.svelte`).
+ * is virtualized and is scaled rather than restyled (see `FileTree.svelte`).
  */
 
 const KEY = "wsfs:text-size:";
@@ -64,11 +64,11 @@ const clamp = (scale: number) =>
  * rendered on a server and a browser that has been told to keep nothing.
  * Neither is a reason to fail to draw a panel.
  */
-const stored = (panel: string): number | undefined => {
+const readStored = (panel: string): number | undefined => {
   try {
-    const held = globalThis.localStorage?.getItem(`${KEY}${panel}`);
-    if (held === null || held === undefined) return undefined;
-    const scale = Number(held);
+    const storedValue = globalThis.localStorage?.getItem(`${KEY}${panel}`);
+    if (storedValue === null || storedValue === undefined) return undefined;
+    const scale = Number(storedValue);
     return Number.isFinite(scale) ? clamp(scale) : undefined;
   } catch {
     return undefined;
@@ -83,6 +83,11 @@ const keep = (panel: string, scale: number) => {
   }
 };
 
+/**
+ * One panel's text size, as a multiple of its usual size: reactive, clamped
+ * to {@link SMALLEST}..{@link LARGEST}, and remembered in `localStorage`
+ * under the panel's name unless `remember` is false.
+ */
 export class TextSize {
   /** Which panel this is the size of -- and what it is remembered under. */
   readonly panel: string;
@@ -93,9 +98,10 @@ export class TextSize {
   constructor(panel: string, { remember = true }: { remember?: boolean } = {}) {
     this.panel = panel;
     this.#remember = remember;
-    if (remember) this.#scale = stored(panel) ?? USUAL;
+    if (remember) this.#scale = readStored(panel) ?? USUAL;
   }
 
+  /** The multiple: `1` is the panel's usual size. Setting it clamps; see `TextSize.ClampedSize`. */
   get scale(): number {
     return this.#scale;
   }
@@ -106,10 +112,10 @@ export class TextSize {
    * drawn at eight times its size has no way back to one that is not.
    */
   set scale(to: number) {
-    const held = clamp(Number.isFinite(to) ? to : USUAL);
-    if (held === this.#scale) return;
-    this.#scale = held;
-    if (this.#remember) keep(this.panel, held);
+    const scale = clamp(Number.isFinite(to) ? to : USUAL);
+    if (scale === this.#scale) return;
+    this.#scale = scale;
+    if (this.#remember) keep(this.panel, scale);
   }
 
   /** How this reads to a person: `1.5` is 150%. */
@@ -118,7 +124,7 @@ export class TextSize {
   }
 
   /** Whether anybody has moved this, which is when it is worth saying so. */
-  get changed(): boolean {
+  get hasChanged(): boolean {
     return this.#scale !== USUAL;
   }
 
@@ -132,6 +138,7 @@ export class TextSize {
     return Math.round(base * this.#scale);
   }
 
+  /** Back to the usual size. */
   reset(): void {
     this.scale = USUAL;
   }
@@ -146,8 +153,11 @@ export class TextSize {
  * file answers to the same one, so the sliders in each tab agree.
  */
 export class TextSizes {
+  /** The file tree's. */
   readonly explorer: TextSize;
+  /** Every open file's: one size for all of them. */
   readonly documents: TextSize;
+  /** The tutor's. */
   readonly assistant: TextSize;
 
   constructor(options?: { remember?: boolean }) {
@@ -155,4 +165,44 @@ export class TextSizes {
     this.documents = new TextSize("documents", options);
     this.assistant = new TextSize("assistant", options);
   }
+}
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build. See `textsize.harness.ts`.
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { reloadSizes, setTo, refuseStorage } from "./textsize.harness";
+
+declare namespace TextSize {
+  /**
+   * Clamped rather than refused, and a size that is not a number is the
+   * usual one: a panel drawn at eight times its size has no way back.
+   */
+  export type ClampedSize = Table<
+    typeof setTo,
+    [
+      [args: [to: 1.5], expected: 1.5],
+      [args: [to: 8], expected: 2.5],
+      [args: [to: 0.1], expected: 0.8],
+      [args: [to: typeof NaN], expected: 1],
+    ]
+  >;
+
+  /**
+   * Remembered per panel across a reload. A value stored under an older,
+   * wider range opens clamped, and one that is not a number opens at the
+   * usual size.
+   */
+  export type RememberedSize = Expect<
+    Invoke<typeof reloadSizes, []>,
+    "=",
+    { documents: 1.5; assistant: 2.5; explorer: 1 }
+  >;
+
+  /** a browser that refuses to store the size still shows it */
+  export type StorageRefused = Expect<
+    Invoke<typeof refuseStorage, []>,
+    "=",
+    { scale: 2; percent: 200; hasChanged: true }
+  >;
 }

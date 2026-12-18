@@ -2,7 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { Seen_ } from './Seen_';
+import type { SeenEntry } from './SeenEntry';
 /**
  * A claim that the workspace looked like this.
  *
@@ -21,6 +21,6 @@ export type Snapshot = {
     id: string;
     offset?: (number | null);
     op?: string;
-    entries: Array<Seen_>;
+    entries: Array<SeenEntry>;
 };
 

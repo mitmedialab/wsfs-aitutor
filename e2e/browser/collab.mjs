@@ -32,7 +32,7 @@ export const finish = () => {
  * A fresh user, enrolled, with `tabs` tabs in their workspace, and the
  * means to make and read files as the app does.
  */
-export const session = async (prefix, { tabs = 2, browser } = {}) => {
+export const session = async (prefix, { tabs = 2, browser, activity = "week-1-python" } = {}) => {
   browser ??= await launch();
   const stamp = Date.now().toString(36);
   const email = process.env.EMAIL ?? `${prefix}-${stamp}@example.edu`;
@@ -46,6 +46,19 @@ export const session = async (prefix, { tabs = 2, browser } = {}) => {
   await first.close();
   enroll(email);
 
+  /**
+   * MODEL=<id> runs the tutor on that model, as somebody testing a model
+   * would: `/workspace/default?model=` makes the workspace answer with it, and
+   * the tutor panel asks with whatever the workspace answered. A model not
+   * offered is refused (422), not swapped for the configured one.
+   */
+  if (process.env.MODEL)
+    await context.route(/\/workspace\/default\?/, (route) => {
+      const url = new URL(route.request().url());
+      url.searchParams.set("model", process.env.MODEL);
+      return route.continue({ url: url.href });
+    });
+
   let authorization;
   let workspace;
   await context.route(/\/workspaces\/[^/]+\/(transactions|initialize)$/, async (route) => {
@@ -57,7 +70,7 @@ export const session = async (prefix, { tabs = 2, browser } = {}) => {
   const errors = [];
   const pages = [];
   for (let n = 0; n < tabs; n++) {
-    const page = await enter(context, { email, activity: "week-1-python" });
+    const page = await enter(context, { email, activity });
     const name = String.fromCharCode(65 + n);
     page.on("pageerror", (error) => errors.push(`${name}: ${error.message}`));
     pages.push(page);

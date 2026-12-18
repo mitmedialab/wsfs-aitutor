@@ -5,7 +5,7 @@
 import { onTestFinished } from "vitest";
 import { anythingUnsaved, forgetAll, hold, release } from "./unsaved";
 
-const counting = () => {
+const countListeners = () => {
   let listeners = 0;
   const handlers: EventListener[] = [];
   const add = window.addEventListener.bind(window);
@@ -26,9 +26,9 @@ const counting = () => {
   return { count: () => listeners, handlers };
 };
 
-export const listening = () => {
+export const holdAndRelease = () => {
   forgetAll();
-  const { count } = counting();
+  const { count } = countListeners();
   const at = (step: string) => ({ step, unsaved: anythingUnsaved(), listeners: count() });
   const steps = [at("nothing held")];
   hold("FILE-1");
@@ -44,20 +44,20 @@ export const listening = () => {
   return steps;
 };
 
-export const prompting = () => {
+export const firePrompt = () => {
   forgetAll();
-  const { handlers } = counting();
+  const { handlers } = countListeners();
   hold("FILE-1");
   // A stand-in for the event, recording both: jsdom's `Event` keeps only the
   // legacy boolean `returnValue`, where a browser's `BeforeUnloadEvent` keeps
   // what was written.
   const event = {
-    prevented: false,
+    defaultPrevented: false,
     returnValue: undefined as unknown,
     preventDefault() {
-      this.prevented = true;
+      this.defaultPrevented = true;
     },
   };
   handlers[0]!(event as unknown as Event);
-  return { prevented: event.prevented, returnValue: event.returnValue as string };
+  return { defaultPrevented: event.defaultPrevented, returnValue: event.returnValue as string };
 };

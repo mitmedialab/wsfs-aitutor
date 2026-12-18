@@ -38,10 +38,10 @@ export const anchor = (text: Y.Text, offset: number) =>
 /** Where an anchor is now, or undefined if its document has gone. */
 export const resolve = (
   text: Y.Text,
-  anchored: Y.RelativePosition,
+  position: Y.RelativePosition,
 ): number | undefined => {
   if (text.doc === null) return undefined;
-  return Y.createAbsolutePositionFromRelativePosition(anchored, text.doc)
+  return Y.createAbsolutePositionFromRelativePosition(position, text.doc)
     ?.index;
 };
 
@@ -69,7 +69,7 @@ export type Run = {
   text: string;
   /**
    * Every character of the run by id, deleted ones included: what somebody
-   * else may have typed against, after seeing it (`builtOn`).
+   * else may have typed against, after seeing it (`deleteBuiltOn`).
    */
   clocks?: { clock: number; length: number }[];
   /**
@@ -87,7 +87,7 @@ export type Run = {
  * records the character it went after (`origin`) and the one it went before
  * (`rightOrigin`), as they stood when it was typed. Two insertions with the
  * same pair, from different clients, went into the same gap -- and if either
- * had seen the other, it would name the other's characters as a neighbour
+ * had seen the other, it would name the other's characters as a neighbor
  * instead. So the pair is a precise test for "concurrent, same place", and
  * every client holding the merged document computes the same answer, which
  * means nothing has to be sent to anybody to agree on it.
@@ -153,7 +153,7 @@ const structAt = (
 };
 
 /** Whether the character `id` names has been deleted. Collected structs count as deleted. */
-const deletedAt = (text: Y.Text, id: ID | null) =>
+const isDeletedAt = (text: Y.Text, id: ID | null) =>
   id !== null && structAt(text, id)?.deleted === true;
 
 const key = (id: ID | null, otherwise: string) =>
@@ -167,13 +167,13 @@ const lastOf = (item: Item) =>
  * Not simply `origin`. When later edits split one insertion into pieces,
  * Yjs gives every piece after the first the character before it as its
  * origin -- a character of the same insertion, and often one somebody has
- * since replaced -- and the original's right neighbour as its own. Read
+ * since replaced -- and the original's right neighbor as its own. Read
  * naively, a piece of a record typed in one go looks stranded the moment
  * the token before it is changed and the text after it is removed: it is
  * neither. Walking back through the same client's consecutive characters
  * finds where the typing began, and what it began against.
  */
-export const typedAfter = (text: Y.Text, item: Item): ID | null => {
+export const findBurstOrigin = (text: Y.Text, item: Item): ID | null => {
   let at = item;
   let origin = item.origin;
   while (
@@ -190,9 +190,9 @@ export const typedAfter = (text: Y.Text, item: Item): ID | null => {
 };
 
 /**
- * What the start of an insertion was typed BEFORE: the right neighbour of
+ * What the start of an insertion was typed BEFORE: the right neighbor of
  * the first character of the burst `item` belongs to -- the same person's
- * characters, each typed straight after the last (`typedAfter`).
+ * characters, each typed straight after the last (`findBurstOrigin`).
  */
 const burstRight = (text: Y.Text, item: Item): ID | null => {
   let at = item;
@@ -225,7 +225,7 @@ const burstRight = (text: Y.Text, item: Item): ID | null => {
  * third's value standing on its own, `{"n3""note":"n4"}`. The rule is the
  * one for a removed record: changing a thing does not survive its removal.
  */
-export const builtOn = (text: Y.Text, runs: Run[]): Edit[] => {
+export const deleteBuiltOn = (text: Y.Text, runs: Run[]): Edit[] => {
   const ranges = new Map<number, { clock: number; length: number }[]>();
   const add = (client: number, clock: number, length: number) => {
     const list = ranges.get(client) ?? [];
@@ -256,17 +256,17 @@ export const builtOn = (text: Y.Text, runs: Run[]): Edit[] => {
     all.push({ item, offset });
     if (!item.deleted) offset += item.length;
   }
-  const taken = new Set<{ item: Item; offset: number }>();
-  for (let grew = true; grew;) {
-    grew = false;
+  const takenItems = new Set<{ item: Item; offset: number }>();
+  for (let hasGrown = true; hasGrown;) {
+    hasGrown = false;
     for (const one of all) {
-      if (taken.has(one) || !inside(typedAfter(text, one.item))) continue;
-      taken.add(one);
+      if (takenItems.has(one) || !inside(findBurstOrigin(text, one.item))) continue;
+      takenItems.add(one);
       add(one.item.id.client, one.item.id.clock, one.item.length);
-      grew = true;
+      hasGrown = true;
     }
   }
-  return [...taken]
+  return [...takenItems]
     .filter(({ item }) => !item.deleted)
     .map(({ item, offset }) => ({ offset, length: item.length, content: "" }));
 };
@@ -281,17 +281,17 @@ export const builtOn = (text: Y.Text, runs: Run[]): Edit[] => {
  *
  * What each side contributed is then the colliding character and the
  * characters its author typed straight on after it: same client, each going
- * after the last, with the same neighbour on the right. That is the RUN a
+ * after the last, with the same neighbor on the right. That is the RUN a
  * resolution keeps or drops -- starting at the collision, so that keeping one
  * side can never take the text that was there before either of them.
  */
 export const conflictsIn = (text: Y.Text): Conflict[] => {
-  type Placed = { item: Item; offset: number; right: string };
+  type Placement = { item: Item; offset: number; right: string };
   /** A character that starts somebody's insertion: an item, from character `from` on. */
-  type Member = { placed: Placed; from: number };
-  const placed: Placed[] = [];
-  const after = new Map<string, Placed[]>();
-  const placedOf = new Map<Item, Placed>();
+  type Member = { placement: Placement; from: number };
+  const placements: Placement[] = [];
+  const after = new Map<string, Placement[]>();
+  const placementOf = new Map<Item, Placement>();
 
   let offset = 0;
   for (
@@ -301,20 +301,20 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
   ) {
     if (!counts(item)) continue;
     const one = { item, offset, right: key(item.rightOrigin, "end") };
-    placed.push(one);
+    placements.push(one);
     if (item.origin !== null) {
       const followers = after.get(key(item.origin, "")) ?? [];
       followers.push(one);
       after.set(key(item.origin, ""), followers);
     }
-    placedOf.set(item, one);
+    placementOf.set(item, one);
     if (!item.deleted) offset += item.length;
   }
 
   /**
    * Members grouped by gap. An item's first character is in the gap it
    * records; every later character of an item is in the gap after its
-   * predecessor, with the item's right neighbour -- which is how a person
+   * predecessor, with the item's right neighbor -- which is how a person
    * typing on from their own last character is stored, since Yjs merges
    * that into the same item and keeps no origin for it.
    */
@@ -324,16 +324,16 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
     group.push(member);
     byGap.set(gap, group);
   };
-  for (const one of placed) {
+  for (const one of placements) {
     const { origin } = one.item;
     const gap = `${key(origin, "start")}|${one.right}`;
-    join(gap, { placed: one, from: 0 });
+    join(gap, { placement: one, from: 0 });
     if (origin === null) continue;
     /** The character after this one's origin, if it sits inside the same item as the origin. */
     const struct = structAt(text, origin);
     const holder =
       struct !== undefined && origin.clock + 1 < struct.id.clock + struct.length
-        ? placedOf.get(struct)
+        ? placementOf.get(struct)
         : undefined;
     if (
       holder !== undefined &&
@@ -341,18 +341,18 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
       byGap.get(gap)!.length === 1
     )
       join(gap, {
-        placed: holder,
+        placement: holder,
         from: origin.clock + 1 - holder.item.id.clock,
       });
   }
 
-  const runFrom = ({ placed: start, from }: Member): Run => {
+  const runFrom = ({ placement: start, from }: Member): Run => {
     const pieces: Run["pieces"] = [];
     const clocks: NonNullable<Run["clocks"]> = [];
     let text = "";
     const client = start.item.id.client;
     for (
-      let at: Placed | undefined = start, skip = from;
+      let at: Placement | undefined = start, skip = from;
       at !== undefined;
       skip = 0
     ) {
@@ -371,7 +371,7 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
         else pieces.push(piece);
         text += (at.item.content.str ?? "").slice(skip);
       }
-      const current: Placed = at;
+      const current: Placement = at;
       at = after
         .get(lastOf(current.item))
         ?.find(
@@ -384,7 +384,7 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
 
   const conflicts: Conflict[] = [];
   for (const group of byGap.values()) {
-    if (new Set(group.map((member) => member.placed.item.id.client)).size < 2)
+    if (new Set(group.map((member) => member.placement.item.id.client)).size < 2)
       continue;
     const runs = group.map(runFrom).filter((run) => run.pieces.length > 0);
     if (new Set(runs.map((run) => run.client)).size < 2) continue;
@@ -404,25 +404,25 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
  * Insertions typed after the SAME character by different people, neither
  * having seen the other -- the concurrency `conflictsIn` cannot see.
  *
- * `conflictsIn` asks for the same neighbour on both sides, and that is exact
+ * `conflictsIn` asks for the same neighbor on both sides, and that is exact
  * for one edit against one edit. It misses a person who had already put
  * something of their own to the right of that character: their next edit
- * there names it as its right neighbour, somebody else's names whatever
+ * there names it as its right neighbor, somebody else's names whatever
  * they saw, and the two land side by side as `"b""a"` or `28441` with no
  * gap in common. Same character on the left is the test here, and "saw the
- * other" is answered by the right neighbours: an insertion made after seeing
+ * other" is answered by the right neighbors: an insertion made after seeing
  * another one at that place has it -- or something typed at the same place
  * since, which has it in turn -- on its right.
  *
  * Not used by the JSON editor, which shows conflicts to a person and has
  * its false-alarm rate measured against `conflictsIn`; a whiteboard settles
- * them itself (`whiteboard/text-records.ts`).
+ * them itself (`whiteboard/settling.ts`).
  */
 export const forksIn = (text: Y.Text): Conflict[] => {
-  type Placed = { item: Item; offset: number };
-  const placed: Placed[] = [];
-  const placedOf = new Map<Item, Placed>();
-  const after = new Map<string, Placed[]>();
+  type Placement = { item: Item; offset: number };
+  const placements: Placement[] = [];
+  const placementOf = new Map<Item, Placement>();
+  const after = new Map<string, Placement[]>();
   let offset = 0;
   for (
     let item = (text as unknown as { _start: Item | null })._start;
@@ -431,8 +431,8 @@ export const forksIn = (text: Y.Text): Conflict[] => {
   ) {
     if (!counts(item)) continue;
     const one = { item, offset };
-    placed.push(one);
-    placedOf.set(item, one);
+    placements.push(one);
+    placementOf.set(item, one);
     if (item.origin !== null) {
       const list = after.get(key(item.origin, "")) ?? [];
       list.push(one);
@@ -442,12 +442,12 @@ export const forksIn = (text: Y.Text): Conflict[] => {
   }
 
   /** An insertion from its first character: what of it is visible, and every clock it holds. */
-  const runOf = (start: Placed): Run => {
+  const runOf = (start: Placement): Run => {
     const pieces: Run["pieces"] = [];
     const clocks: NonNullable<Run["clocks"]> = [];
     let content = "";
     const client = start.item.id.client;
-    for (let at: Placed | undefined = start; at !== undefined;) {
+    for (let at: Placement | undefined = start; at !== undefined;) {
       clocks.push({ clock: at.item.id.clock, length: at.item.length });
       if (!at.item.deleted) {
         const last = pieces.at(-1);
@@ -475,7 +475,7 @@ export const forksIn = (text: Y.Text): Conflict[] => {
       (one) => id.clock >= one.clock && id.clock < one.clock + one.length,
     );
 
-  const found: Conflict[] = [];
+  const conflicts: Conflict[] = [];
   for (const [origin, group] of after) {
     // First characters of insertions only: a continuation is part of the run before it.
     const starts = group.filter(
@@ -487,11 +487,11 @@ export const forksIn = (text: Y.Text): Conflict[] => {
     );
     if (new Set(starts.map(({ item }) => item.id.client)).size < 2) continue;
     const runs = starts.map(runOf);
-    /** Whether `seer` was typed with `seen` already there, to its right. */
-    const saw = (seer: Placed, seen: Run) => {
+    /** Whether `seer` was typed with `seenRun` already there, to its right. */
+    const hasSeen = (seer: Placement, seenRun: Run) => {
       let right = seer.item.rightOrigin;
       for (let steps = 0; right !== null && steps < 10_000; steps++) {
-        if (holds(seen, right)) return true;
+        if (holds(seenRun, right)) return true;
         const struct = structAt(text, right);
         if (
           struct === undefined ||
@@ -510,7 +510,7 @@ export const forksIn = (text: Y.Text): Conflict[] => {
     for (let a = 0; a < runs.length; a++)
       for (let b = a + 1; b < runs.length; b++) {
         if (runs[a].client === runs[b].client) continue;
-        if (saw(starts[a], runs[b]) || saw(starts[b], runs[a])) continue;
+        if (hasSeen(starts[a], runs[b]) || hasSeen(starts[b], runs[a])) continue;
         cluster[root(a)] = root(b);
       }
     const groups = new Map<number, Run[]>();
@@ -529,20 +529,20 @@ export const forksIn = (text: Y.Text): Conflict[] => {
         run.pieces.map((piece) => piece.offset + piece.length),
       );
       const start = Math.min(...starts);
-      found.push({
+      conflicts.push({
         offset: start,
         length: Math.max(...ends) - start,
         runs: together,
       });
     }
   }
-  return found.sort((a, b) => a.offset - b.offset);
+  return conflicts.sort((a, b) => a.offset - b.offset);
 };
 
 /** The edits that settle `conflict` by keeping one person's run and dropping the others'. */
-export const keeping = (conflict: Conflict, kept: Run): Edit[] =>
+export const keepRun = (conflict: Conflict, keptRun: Run): Edit[] =>
   conflict.runs
-    .filter((run) => run !== kept)
+    .filter((run) => run !== keptRun)
     .flatMap((run) =>
       run.pieces.map(({ offset, length }) => ({ offset, length, content: "" })),
     );
@@ -558,10 +558,10 @@ const NUMBER = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/;
  * `"count": 17`, valid and wrong, with no two insertions in the same gap for
  * `conflictsIn` to find.
  *
- * What it looks like in the structure: inside one token, two neighbouring
+ * What it looks like in the structure: inside one token, two neighboring
  * characters from different clients, deleted text between them, and one of
  * them typed against text that is now gone -- its origin, or the other's
- * right neighbour, is deleted. The deleted text itself is not kept (Yjs
+ * right neighbor, is deleted. The deleted text itself is not kept (Yjs
  * collects it), but its ids and the fact of its deletion are, and that is
  * enough.
  *
@@ -595,7 +595,7 @@ export const seamsIn = (
     between = [];
     offset += item.length;
   }
-  const isDeleted = (id: ID | null) => deletedAt(text, id);
+  const isDeleted = (id: ID | null) => isDeletedAt(text, id);
   /**
    * One person typing one stretch of text, some of it since deleted: the
    * same client, clocks running on without a gap. That is what deleting a
@@ -609,7 +609,7 @@ export const seamsIn = (
           item.id.clock === items[n - 1].id.clock + items[n - 1].length),
     );
 
-  const found: Conflict[] = [];
+  const conflicts: Conflict[] = [];
   const whole = text.toString();
   for (const token of tokens) {
     const end = token.offset + token.length;
@@ -641,21 +641,21 @@ export const seamsIn = (
        * value -- one of them replacing a version the other never saw -- and
        * neither typed knowing the other's: `173` changed to `137` by somebody
        * who had not seen `86` typed over it, and `13786` is the merge.
-       * Typing INTO a number knows its neighbour: it begins after a
+       * Typing INTO a number knows its neighbor: it begins after a
        * character of it, or with one of them as the next character. These
        * know neither.
        */
       let blind = false;
       if (right.between.length === 0) {
         if (left.item.id.client === right.item.id.client) continue;
-        if (among(typedAfter(text, right.item), inside.slice(0, n))) continue;
+        if (among(findBurstOrigin(text, right.item), inside.slice(0, n))) continue;
         if (among(left.item.rightOrigin, inside.slice(n))) continue;
         blind = true;
       } else if (oneStretch([left.item, ...right.between, right.item])) continue;
       /**
-       * The RIGHT neighbour, not the left. Yjs puts every insertion after any
+       * The RIGHT neighbor, not the left. Yjs puts every insertion after any
        * deleted text before it, so a deleted origin is ordinary; a deleted
-       * right neighbour means something was live after the cursor when it
+       * right neighbor means something was live after the cursor when it
        * was typed and has been removed since -- underneath the typist.
        */
       const leftStale = isDeleted(left.item.rightOrigin);
@@ -668,7 +668,7 @@ export const seamsIn = (
         !NUMBER.test(whole.slice(seam, end))
       )
         continue;
-      found.push({
+      conflicts.push({
         offset: token.offset,
         length: token.length,
         runs: [
@@ -689,7 +689,7 @@ export const seamsIn = (
       break;
     }
   }
-  return found;
+  return conflicts;
 };
 
 /**
@@ -697,7 +697,7 @@ export const seamsIn = (
  *
  * Somebody adds a key to an object while somebody else removes the object:
  * the new key survives the removal and lands one level up, valid and in the
- * wrong place. In the structure, it is an insertion whose neighbours on BOTH
+ * wrong place. In the structure, it is an insertion whose neighbors on BOTH
  * sides, as they stood when it was typed, are now deleted -- whoever typed
  * it was typing into a place that no longer exists. Offered as one run, to
  * be dropped or kept.
@@ -707,18 +707,18 @@ export const seamsIn = (
  * would show.
  */
 export const orphansIn = (text: Y.Text): Conflict[] =>
-  strandedIn(text).filter((orphan) => looksLikeEntry(orphan.runs[0].text));
+  straysIn(text).filter((orphan) => looksLikeEntry(orphan.runs[0].text));
 
 /**
- * Every insertion whose neighbours on both sides are now deleted, whatever it
+ * Every insertion whose neighbors on both sides are now deleted, whatever it
  * looks like -- `orphansIn` before it narrows to whole properties.
  *
  * For a reader that can say more than the text can about what belongs where:
  * a whiteboard, whose every record is written by code, knows that a stray
  * value sitting where a record was removed is the remains of an edit to that
- * record, and drops it (`whiteboard/text-records.ts`).
+ * record, and drops it (`whiteboard/settling.ts`).
  */
-export const strandedIn = (text: Y.Text): Conflict[] => {
+export const straysIn = (text: Y.Text): Conflict[] => {
   const items: Item[] = [];
   for (
     let item = (text as unknown as { _start: Item | null })._start;
@@ -726,21 +726,21 @@ export const strandedIn = (text: Y.Text): Conflict[] => {
     item = item.right
   )
     if (counts(item)) items.push(item);
-  const isDeleted = (id: ID | null) => deletedAt(text, id);
-  const found: Conflict[] = [];
+  const isDeleted = (id: ID | null) => isDeletedAt(text, id);
+  const conflicts: Conflict[] = [];
   let offset = 0;
   let current: Conflict | undefined;
   let lastId: string | undefined;
   for (const item of items) {
     if (item.deleted) continue;
     /**
-     * Its neighbours on both sides, as they stood when typed, are gone --
+     * Its neighbors on both sides, as they stood when typed, are gone --
      * or it goes on a burst of typing that began between two that are: a
      * person still typing into a value somebody replaced, their caret now
      * against the new value, is still changing the old one.
      */
     const orphan =
-      isDeleted(typedAfter(text, item)) &&
+      isDeleted(findBurstOrigin(text, item)) &&
       (isDeleted(item.rightOrigin) || isDeleted(burstRight(text, item)));
     const continues =
       current !== undefined &&
@@ -759,7 +759,7 @@ export const strandedIn = (text: Y.Text): Conflict[] => {
             },
           ],
         };
-        found.push(current);
+        conflicts.push(current);
       }
       current.length += item.length;
       current.runs[0].pieces[0].length += item.length;
@@ -770,11 +770,11 @@ export const strandedIn = (text: Y.Text): Conflict[] => {
     }
     offset += item.length;
   }
-  return found;
+  return conflicts;
 };
 
 /**
- * Separators left at the edge of a list by an insertion whose neighbour was
+ * Separators left at the edge of a list by an insertion whose neighbor was
  * removed at the same time: `{, "b": 2}` when one person added `"b"` after
  * the only entry and another removed that entry, or `[0, ]` when one added
  * an item before the first and another removed it. Deletions of that one
@@ -782,7 +782,7 @@ export const strandedIn = (text: Y.Text): Conflict[] => {
  *
  * Only an insertion's OWN first or last comma, and only when what it was
  * typed against is gone: a person who typed a comma at the edge of a list
- * has a neighbour there that is not deleted, so this never takes theirs.
+ * has a neighbor there that is not deleted, so this never takes theirs.
  */
 export const edgeSeparatorsIn = (text: Y.Text): Edit[] => {
   const items: { item: Item; offset: number }[] = [];
@@ -799,25 +799,25 @@ export const edgeSeparatorsIn = (text: Y.Text): Edit[] => {
     }
   }
   const whole = text.toString();
-  const found: Edit[] = [];
+  const edits: Edit[] = [];
   for (let n = 0; n < items.length; n++) {
     const { item, offset } = items[n];
     const str = item.content.str ?? "";
     /**
      * The character it was typed after is gone. Not only an insertion's
      * first character: Yjs splits an insertion where part of it is deleted,
-     * and the piece after names the deleted part as its left neighbour.
+     * and the piece after names the deleted part as its left neighbor.
      */
     const lead = str.search(/\S/);
     if (
       lead >= 0 &&
       str[lead] === "," &&
-      (deletedAt(text, item.origin) || deletedAt(text, typedAfter(text, item)))
+      (isDeletedAt(text, item.origin) || isDeletedAt(text, findBurstOrigin(text, item)))
     ) {
       let before = offset - 1;
       while (before >= 0 && /\s/.test(whole[before])) before--;
       if (before >= 0 && (whole[before] === "{" || whole[before] === "["))
-        found.push({ offset: offset + lead, length: 1, content: "" });
+        edits.push({ offset: offset + lead, length: 1, content: "" });
     }
     // Its last character, a comma, before a closing bracket, with what it was typed against gone.
     const next = items[n + 1];
@@ -843,7 +843,7 @@ export const edgeSeparatorsIn = (text: Y.Text): Edit[] => {
       endsInsertion &&
       trail < str.length &&
       str[trail] === "," &&
-      deletedAt(text, item.rightOrigin)
+      isDeletedAt(text, item.rightOrigin)
     ) {
       let after = offset + item.length;
       while (after < whole.length && /\s/.test(whole[after])) after++;
@@ -851,10 +851,10 @@ export const edgeSeparatorsIn = (text: Y.Text): Edit[] => {
         after < whole.length &&
         (whole[after] === "}" || whole[after] === "]")
       )
-        found.push({ offset: offset + trail, length: 1, content: "" });
+        edits.push({ offset: offset + trail, length: 1, content: "" });
     }
   }
-  return found;
+  return edits;
 };
 
 /** Whether `text` is what a structured editor writes when it adds a property. */
@@ -881,8 +881,8 @@ import type {
   converges,
   quietWhenTakingTurns,
   sequentially,
-  settled,
-  typedTogether,
+  settleByKeeping,
+  typeTogether,
 } from "./shared.harness";
 
 declare namespace conflictsIn {
@@ -984,17 +984,17 @@ declare namespace conflictsIn {
   >;
 
   /** two people typing at one spot in Monaco is the same thing, and found the same way */
-  export type Typed = Expect<
-    Invoke<typeof typedTogether, [initial: '{"a": 1}', at: 7, a: "2", b: "3"]>,
+  export type TypingAtOneSpot = Expect<
+    Invoke<typeof typeTogether, [initial: '{"a": 1}', at: 7, a: "2", b: "3"]>,
     "=",
     [["2", "3"]]
   >;
 }
 
-declare namespace keeping {
+declare namespace keepRun {
   /** keeping one version, on either side, settles it on both */
   export type Settles = Expect<
-    Invoke<typeof settled, [kept: "30"]>,
+    Invoke<typeof settleByKeeping, [keptText: "30"]>,
     "=",
     {
       one: '{"n": 30, "after": true}';
@@ -1014,7 +1014,7 @@ declare namespace write {
   export type Converges = Expect<
     Invoke<typeof converges, [trials: 150]>,
     "=",
-    { diverged: 0; acted: true }
+    { diverged: 0; hasActed: true }
   >;
 }
 
@@ -1028,10 +1028,10 @@ declare namespace seamsIn {
   export type RareFalseAlarms = Table<
     typeof quietWhenTakingTurns,
     [
-      [args: [turns: 800, seed: 5], expected: { rare: true; structured: true }],
+      [args: [turns: 800, seed: 5], expected: { rare: true; hasStructuredEdits: true }],
       [
         args: [turns: 800, seed: 23],
-        expected: { rare: true; structured: true },
+        expected: { rare: true; hasStructuredEdits: true },
       ],
     ]
   >;

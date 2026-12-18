@@ -1,30 +1,55 @@
-<script lang="ts">
-  /**
-   * One tool the tutor used, as it appears in the conversation.
-   *
-   *   show_graph   a live Desmos graph, with "Add to board"
-   *   run_python   the figures it drew, with "Add to board", and the code
-   *                folded away underneath
-   *   the board    a short line saying what changed
-   */
-  import { onDestroy, onMount } from "svelte";
-  import { boards, loadDesmos } from "../whiteboard";
-  import type { Workspace } from "../wsfs/";
-  import type { Part } from "./conversation.svelte";
+<!--
+  @component
+  One tool the tutor used, as it appears in the conversation.
 
-  type Props = { part: Extract<Part, { type: "tool" }>; workspace?: Workspace };
-  let { part, workspace }: Props = $props();
+  - `show_graph`: a live Desmos graph, with "Add to board".
+  - `run_python`, `run_file`: the figures it drew, with "Add to board", and
+    the code (or, for one of its own files, what it printed) folded away
+    underneath.
+  - `propose_edit`, `create_file`: a card with the change, and Apply (or
+    Create) and Dismiss. See `ProposedChange.svelte`.
+  - `edit_document` and the board's changes: a card listing what would
+    change, and Apply and Dismiss. See `ProposedAction.svelte`.
+  - `show_lines`: which lines it pointed at; clicking shows them again.
+  - any other tool -- the board's, the document's, the workspace's reads,
+    its writes in its own folders: a short line saying what it did.
+
+  "Add to board" shows only while a board is open, and adds to the one last
+  worked on.
+-->
+<script lang="ts">
+  import { onDestroy, onMount } from "svelte";
+  import { boards, loadDesmos } from "../editors/whiteboard";
+  import type { Workspace } from "../wsfs/";
+  import type { Choice, Part } from "./conversation.svelte";
+  import { code } from "./code.svelte";
+  import ProposedAction from "./ProposedAction.svelte";
+  import ProposedChange from "./ProposedChange.svelte";
+  import { CHANGE_TOOLS } from "./tools";
+  import type Self from "./ToolPart.svelte";
+  import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type * as harness from "./ToolPart.harness";
+
+  type Props = {
+    /** The tool call, and its result once the tutor has it. */
+    part: Extract<Part, { type: "tool" }>;
+    /** Where a `run_python` call's figures are stored. Without it they are not shown. */
+    workspace?: Workspace;
+    /** Told what the person did with a change offered as a card, to keep it with the transcript. */
+    recordChoice?: (choice: Choice) => void;
+  };
+  let { part, workspace, recordChoice }: Props = $props();
 
   const PALETTE = ["#c74440", "#2d70b3", "#388c46", "#6042a6", "#fa7e19", "#000000"];
 
-  let added = $state<string>();
+  let boardPath = $state<string>();
   const canAdd = $derived(boards.current !== undefined);
 
   // -- show_graph --------------------------------------------------------------
 
   let host = $state<HTMLDivElement>();
   let calculator: any;
-  let graphFailed = $state<string>();
+  let graphError = $state<string>();
 
   /**
    * MADE ONCE THE CARD HAS A WIDTH, and told whenever it changes. A Desmos
@@ -34,11 +59,11 @@
    */
   onMount(() => {
     if (part.name !== "show_graph" || !host) return;
-    let made = false;
+    let hasMadeCalculator = false;
     const observer = new ResizeObserver(() => {
       if (!host || host.clientWidth < 40) return;
-      if (made) return calculator?.resize();
-      made = true;
+      if (hasMadeCalculator) return calculator?.resize();
+      hasMadeCalculator = true;
       void loadDesmos()
         .then((Desmos) => {
           if (!host) return;
@@ -65,7 +90,7 @@
               top: v.ymax,
             });
         })
-        .catch((reason) => (graphFailed = String(reason)));
+        .catch((reason) => (graphError = String(reason)));
     });
     observer.observe(host);
     return () => observer.disconnect();
@@ -80,7 +105,7 @@
       [{ kind: "desmos", state: calculator.getState(), title: part.input.title ?? "" }],
       "student",
     );
-    added = board.path;
+    boardPath = board.path;
   };
 
   // -- run_python ---------------------------------------------------------------
@@ -103,29 +128,77 @@
     const board = boards.current;
     if (!board) return;
     await board.add([{ kind: "image", image: digest, caption: part.input.caption ?? "" }], "student");
-    added = board.path;
+    boardPath = board.path;
   };
 
   // -- the board ------------------------------------------------------------------
 
-  const said: Record<string, string> = {
+  const toolLabels: Record<string, string> = {
     view_board: "Looked at the board",
-    add_to_board: "Added to the board",
-    update_board_items: "Changed the board",
-    delete_board_items: "Removed from the board",
-    update_desmos_graph: "Changed a graph on the board",
     view_document: "Looked at your document",
-    edit_document: "Changed your document",
   };
-  const doing: Record<string, string> = {
+  const progressLabels: Record<string, string> = {
     view_board: "Looking at the board…",
-    add_to_board: "Adding to the board…",
-    update_board_items: "Changing the board…",
-    delete_board_items: "Removing from the board…",
-    update_desmos_graph: "Changing a graph…",
+    read_board: "Reading your board…",
+    read_document: "Reading your document…",
     run_python: "Running Python…",
     view_document: "Looking at your document…",
-    edit_document: "Changing your document…",
+    list_files: "Looking at your files…",
+    read_file: "Reading a file…",
+    search_files: "Searching your files…",
+    file_history: "Looking at a file's history…",
+    read_run_output: "Reading what your program printed…",
+    write_file: "Writing a file…",
+    edit_file: "Changing a file…",
+    delete_file: "Deleting a file…",
+    run_file: "Running one of its files…",
+  };
+
+  /** What a write in one of the other folders did, in a few words. */
+  const describeWrite = (name: string, input: Record<string, any>): string | undefined => {
+    const path = input.path ?? "a file";
+    switch (name) {
+      case "write_file":
+        return `Wrote ${path}`;
+      case "edit_file":
+        return `Changed ${path}`;
+      case "delete_file":
+        return `Deleted ${path}`;
+    }
+  };
+
+  /** What a workspace read did, in a few words, from what it was asked. */
+  const describeRead = (name: string, input: Record<string, any>): string | undefined => {
+    switch (name) {
+      case "list_files":
+        return input.path ? `Looked in ${input.path}` : "Looked at your files";
+      case "read_file":
+        return (
+          `Read ${input.path ?? "a file"}` +
+          (input.version ? ` as it was at version ${input.version}` : "") +
+          (input.start_line ? `, from line ${input.start_line}` : "")
+        );
+      case "file_history":
+        return `Looked at the history of ${input.path ?? "a file"}`;
+      case "search_files":
+        return `Searched your files for “${input.pattern ?? ""}”`;
+      case "read_run_output":
+        return input.path ? `Read what ${input.path} printed` : "Read what your program printed";
+      case "read_board":
+        return input.picture ? "Read your board, and looked at it as you had it" : "Read your board as you had it";
+      case "read_document":
+        return input.picture ? "Read your document, and looked at it as you had it" : "Read your document as you had it";
+    }
+  };
+
+  // -- show_lines -----------------------------------------------------------------
+
+  const lines = $derived(
+    (part.result?.data ?? {}) as { path?: string; start?: number; end?: number },
+  );
+  const showAgain = () => {
+    const { path, start, end } = lines;
+    if (path && start && end) void code.current?.show(path, start, end);
   };
 </script>
 
@@ -136,8 +209,8 @@
         {part.input.title}
       </figcaption>
     {/if}
-    {#if graphFailed}
-      <p class="text-destructive p-2 text-xs">{graphFailed}</p>
+    {#if graphError}
+      <p class="text-destructive p-2 text-xs">{graphError}</p>
     {:else}
       <div bind:this={host} class="h-64 w-full"></div>
     {/if}
@@ -152,15 +225,17 @@
       >
         Add to board
       </button>
-      {#if added}
-        <span class="text-muted-foreground text-xs">Added to {added.split("/").at(-1)}</span>
+      {#if boardPath}
+        <span class="text-muted-foreground text-xs">Added to {boardPath.split("/").at(-1)}</span>
       {/if}
     </div>
   </figure>
-{:else if part.name === "run_python"}
-  <div class="my-2 w-full shrink-0 rounded-md border" data-region="tool-python">
+{:else if part.name === "run_python" || part.name === "run_file"}
+  <div class="my-2 w-full shrink-0 rounded-md border" data-region="tool-python" data-tool={part.name}>
     {#if !part.result}
-      <p class="text-muted-foreground p-2 text-xs">{doing.run_python}</p>
+      <p class="text-muted-foreground p-2 text-xs">{progressLabels[part.name]}</p>
+    {:else if part.name === "run_file"}
+      <p class="text-muted-foreground border-b px-2 py-1 text-xs">Ran {part.input?.path ?? "a file"}</p>
     {/if}
     {#each figures as digest (digest)}
       <figure class="border-b last:border-b-0">
@@ -187,26 +262,130 @@
     {#if part.result && !part.result.ok}
       <p class="text-destructive px-2 py-1 text-xs">The code did not run cleanly.</p>
     {/if}
-    {#if added}
-      <p class="text-muted-foreground px-2 pb-1 text-xs">Added to {added.split("/").at(-1)}</p>
+    {#if boardPath}
+      <p class="text-muted-foreground px-2 pb-1 text-xs">Added to {boardPath.split("/").at(-1)}</p>
     {/if}
     <details class="border-t px-2 py-1 text-xs">
-      <summary class="text-muted-foreground cursor-pointer select-none">Show code</summary>
-      <pre class="bg-muted mt-1 overflow-x-auto rounded p-2 text-[11px] leading-snug"><code>{part.input.code}</code></pre>
+      <summary class="text-muted-foreground cursor-pointer select-none">
+        {part.name === "run_file" ? "Show what it printed" : "Show code"}
+      </summary>
+      {#if part.name === "run_python"}
+        <pre class="bg-muted mt-1 overflow-x-auto rounded p-2 text-[11px] leading-snug"><code>{part.input.code}</code></pre>
+      {/if}
       {#if part.result?.text}
         <pre class="mt-1 overflow-x-auto p-1 text-[11px] whitespace-pre-wrap">{part.result.text.replace(/Figures \(shown[\s\S]*$/, "")}</pre>
       {/if}
     </details>
   </div>
-{:else}
-  <p class="text-muted-foreground my-1 flex items-center gap-1.5 text-xs" data-region="tool-board">
-    <span aria-hidden="true">✎</span>
+{:else if part.name === "propose_edit" || part.name === "create_file"}
+  <ProposedChange {part} {recordChoice} />
+{:else if CHANGE_TOOLS.has(part.name)}
+  <ProposedAction {part} {recordChoice} />
+{:else if part.name === "show_lines"}
+  <p class="text-muted-foreground my-1 flex items-center gap-1.5 text-xs" data-region="tool-lines">
+    <span aria-hidden="true">☞</span>
     {#if !part.result}
-      {doing[part.name] ?? `Using ${part.name}…`}
+      Pointing at your code…
     {:else if part.result.ok}
-      {said[part.name] ?? part.name}{#if part.name === "edit_document" && part.input?.why}: {part.input.why}{/if}
+      <button
+        type="button"
+        class="hover:text-foreground underline decoration-dotted"
+        title="Show these lines again"
+        onclick={showAgain}
+      >
+        {lines.path}, line{lines.start === lines.end ? "" : "s"} {lines.start}{lines.start === lines.end ? "" : `–${lines.end}`}
+      </button>
     {:else}
-      <span class="text-destructive">{said[part.name] ?? part.name}: {part.result.text}</span>
+      <span class="text-destructive">Could not point at {part.input.path}: {part.result.text}</span>
+    {/if}
+  </p>
+{:else}
+  {@const readSummary = describeRead(part.name, part.input ?? {})}
+  {@const writeSummary = describeWrite(part.name, part.input ?? {})}
+  <p
+    class="text-muted-foreground my-1 flex items-center gap-1.5 text-xs"
+    data-region={readSummary ? "tool-read" : writeSummary ? "tool-write" : "tool-board"}
+    data-tool={part.name}
+  >
+    <span aria-hidden="true">{readSummary ? "⌕" : "✎"}</span>
+    {#if !part.result}
+      {progressLabels[part.name] ?? `Using ${part.name}…`}
+    {:else if part.result.ok}
+      {readSummary ?? writeSummary ?? toolLabels[part.name] ?? part.name}
+    {:else}
+      <span class="text-destructive">{readSummary ?? writeSummary ?? toolLabels[part.name] ?? part.name}: {part.result.text}</span>
     {/if}
   </p>
 {/if}
+
+<!--
+  TESTS. In a conversation, a change the tutor offered is drawn as the person
+  left it: read back after a reload applied or dismissed, and what they press
+  is kept against the question it answered -- while the answer is still
+  arriving, too. Each turn's tools are drawn as the panel draws them
+  (`Assistant.svelte`, which cannot be loaded here: its markdown brings
+  stylesheets).
+-->
+{#snippet aCardIsReadBackAsItWasLeft(
+  ToolPart: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const talk = h.makeConversation()}
+  <div bind:this={pocket.panel}>
+    {#each talk.conversation.turns as turn (turn.id)}
+      {#each turn.parts ?? [] as part, i (part.type === "tool" ? part.id : `text-${i}`)}
+        {#if part.type === "tool"}
+          <ToolPart {part} recordChoice={(choice) => talk.conversation.recordChoice(turn.id, part.id, choice)} />
+        {/if}
+      {/each}
+    {/each}
+  </div>
+  {test(async ({ expect }) => {
+    talk.attach();
+    await h.sleep(50);
+    expect(h.cards(pocket.panel)).toEqual(["applied", "offered"]);
+    h.press(pocket.panel, 1, "proposal-dismiss");
+    await h.sleep(10);
+    expect(h.cards(pocket.panel)).toEqual(["applied", "dismissed"]);
+    expect(talk.choices).toEqual([{ message_id: "M-1", call: "c2", choice: "dismissed" }]);
+  })}
+{/snippet}
+
+{#snippet aCardAppliedWhileItsAnswerArrivesStaysApplied(
+  ToolPart: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const answer = h.makeAnswer()}
+  {@const talk = h.makeConversation(answer.stream)}
+  <div bind:this={pocket.panel}>
+    {#each talk.conversation.turns as turn (turn.id)}
+      {#each turn.parts ?? [] as part, i (part.type === "tool" ? part.id : `text-${i}`)}
+        {#if part.type === "tool"}
+          <ToolPart {part} recordChoice={(choice) => talk.conversation.recordChoice(turn.id, part.id, choice)} />
+        {/if}
+      {/each}
+    {/each}
+  </div>
+  {test(async ({ expect }) => {
+    h.hands();
+    talk.attach();
+    await h.sleep(50);
+    const pending = talk.conversation.ask("fix it", { filesOnScreen: [] });
+    await h.sleep(50);
+    expect(h.cards(pocket.panel)).toEqual(["applied", "offered", "offered"]);
+    h.press(pocket.panel, 2, "proposal-apply");
+    await h.sleep(10);
+    answer.more();
+    await pending;
+    await h.sleep(10);
+    expect(h.cards(pocket.panel)).toEqual(["applied", "offered", "applied"]);
+    expect(talk.conversation.turns.at(-1)?.parts?.find((part) => part.type === "tool")).toMatchObject({
+      choice: "applied",
+    });
+    expect(talk.choices).toEqual([{ message_id: "M-2", call: "c3", choice: "applied" }]);
+  })}
+{/snippet}

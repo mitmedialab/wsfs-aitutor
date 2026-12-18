@@ -1,5 +1,10 @@
+<!--
+  @component
+  A labeled checkbox, for the admin panels.
+-->
 <script lang="ts">
     interface Props {
+        /** Bindable. */
         checked: boolean;
         label: string;
     }

@@ -1,12 +1,33 @@
-<script lang="ts">
+<!--
+  @component
+  The assistant panel: what has been said, and the box that says the next
+  thing.
+
+  It is handed the files rather than asking for them, so what a question
+  carries is decided by whoever knows what is on screen -- and so this can
+  be looked at, in a test, with any set of files at all.
+
+  WHAT IT SAYS BEFORE THE FIRST QUESTION is handed in too (`chat`): the
+  course's and the activity's settings say it (`chat_title` and the rest,
+  `backend/routes/tutor_settings.py`), and the workspace's load carries it.
+-->
+<script lang="ts" module>
+  /** What the chat says before anything is asked: its title, the line under it, and the empty box's hint. */
+  export type ChatText = { title: string; description: string; placeholder: string };
+
   /**
-   * The assistant panel: what has been said, and the box that says the next
-   * thing.
-   *
-   * It is handed the files rather than asking for them, so what a question
-   * carries is decided by whoever knows what is on screen -- and so this can
-   * be looked at, in a test, with any set of files at all.
+   * The server's own defaults (`CHAT_TITLE` and the rest in
+   * `backend/database/models/course.py`), for a host that asked no server.
+   * The workspace page always has the server's words, defaults or not.
    */
+  export const CHAT_TEXT: ChatText = {
+    title: "Ask the tutor",
+    description: "It can read your files in this activity.",
+    placeholder: "Ask a question…",
+  };
+</script>
+
+<script lang="ts">
   import MessagesSquare from "@lucide/svelte/icons/messages-square";
   import {
     Conversation as Transcript,
@@ -33,21 +54,45 @@
   //import { Suggestion, Suggestions } from "../components/ai-elements/suggestion";
   import PanelHeading from "../workspace/shell/PanelHeading.svelte";
   import TextSizeSlider from "../workspace/shell/TextSizeSlider.svelte";
-  import AttachedFiles from "./AttachedFiles.svelte";
+  import FilesOnScreen from "./FilesOnScreen.svelte";
+  import ConsentToggle from "./ConsentToggle.svelte";
   import ToolPart from "./ToolPart.svelte";
   import ThinkingSlider from "./ThinkingSlider.svelte";
   import type { Conversation } from "./conversation.svelte";
-  import type { Thinking } from "./thinking.svelte";
+  import type { ThinkingLevels } from "./thinking.svelte";
   import type { Id } from "../wsfs/contract";
   import { Button } from "../components/ui/button";
   import { TextSize } from "../workspace/textsize.svelte";
 
   let {
     conversation,
-    attached,
+    filesOnScreen,
     thinking,
     oninput,
     onAsk,
+    textSize = new TextSize("assistant"),
+    chat = CHAT_TEXT,
+  }: {
+    /** The transcript shown, and where a question asked here goes. */
+    conversation: Conversation;
+    /** The files on screen that go with the next question, and how many runs with each. */
+    filesOnScreen: { entry: Id; path: string; executions: number }[];
+    /**
+     * How hard the tutor is asked to think, and what this model allows.
+     *
+     * Optional, and absent draws no control -- so this panel is still
+     * something a test, or any other host, can put on a page without having
+     * asked a server what its models offer.
+     */
+    thinking?: ThinkingLevels;
+    /** Each keystroke in the question box, as the textarea's `input` event. */
+    oninput?: (input: Event) => void;
+    /**
+     * Called with the question's text when it is sent. The panel does not
+     * ask itself: whoever knows what is on screen calls
+     * {@link Conversation.ask} with it.
+     */
+    onAsk?: (text: string) => void;
     /**
      * How big this panel's text is.
      *
@@ -56,23 +101,9 @@
      * says -- which is what makes this component something a test, or any
      * other host, can put on a page by itself.
      */
-    textSize = new TextSize("assistant"),
-  }: {
-    conversation: Conversation;
-    /** What goes with the next question, and how much goes with each. */
-    attached: { entry: Id; path: string; executions: number }[];
-    /**
-     * How hard the tutor is asked to think, and what this model allows.
-     *
-     * Optional, and absent draws no control -- so this panel is still
-     * something a test, or any other host, can put on a page without having
-     * asked a server what its models offer.
-     */
-    thinking?: Thinking;
-    oninput?: (input: Event) => void;
-    /** Asks, once whoever knows what is on screen has said what that is. */
-    onAsk?: (text: string) => void;
     textSize?: TextSize;
+    /** What the chat says before anything is asked. `CHAT_TEXT` when nobody says. */
+    chat?: ChatText;
   } = $props();
 
   /** Streamdown's shadcn base leaves lists unmarked. These are the markers. */
@@ -90,15 +121,15 @@
    * reason the version history uses one: it fires once when the top comes into
    * view instead of on every pixel of every scroll.
    */
-  let earlier = $state<HTMLElement | undefined>(undefined);
+  let earlierSentinel = $state<HTMLElement | undefined>(undefined);
   $effect(() => {
-    const held = earlier;
-    if (held === undefined || !conversation.more) return;
-    const watching = new IntersectionObserver((entries) => {
-      if (entries.some((one) => one.isIntersecting)) void conversation.earlier();
+    const sentinel = earlierSentinel;
+    if (sentinel === undefined || !conversation.more) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((one) => one.isIntersecting)) void conversation.loadEarlier();
     });
-    watching.observe(held);
-    return () => watching.disconnect();
+    observer.observe(sentinel);
+    return () => observer.disconnect();
   });
 </script>
 
@@ -110,13 +141,14 @@
 >
   <PanelHeading label="Assistant" icon={MessagesSquare}>
     {#snippet controls()}
+      <ConsentToggle />
       <TextSizeSlider size={textSize} label="Assistant text size" />
     {/snippet}
   </PanelHeading>
 
   <Transcript class="min-h-0 min-w-0">
     <ConversationContent class="gap-6 p-3">
-      {#if conversation.failed}
+      {#if conversation.failure}
         <!--
           An unreadable transcript must not look like an empty one. What is on
           the server is still there; this says so, and offers to go again.
@@ -127,17 +159,17 @@
         >
           <p class="text-destructive min-w-0 text-xs">
             Your earlier conversation could not be loaded. It has not been
-            lost — {conversation.failed}
+            lost — {conversation.failure}
           </p>
           <Button
             variant="outline"
             size="sm"
             class="shrink-0"
             data-region="transcript-retry"
-            disabled={conversation.reading}
+            disabled={conversation.isReading}
             onclick={() => conversation.reload()}
           >
-            {conversation.reading ? "Trying…" : "Try again"}
+            {conversation.isReading ? "Trying…" : "Try again"}
           </Button>
         </div>
       {/if}
@@ -145,15 +177,15 @@
         <!-- Seeing this is asking for the page before it; the button is for
              a browser that never fires the observer, and for somebody who
              would rather click than scroll. -->
-        <div bind:this={earlier} class="flex justify-center">
+        <div bind:this={earlierSentinel} class="flex justify-center">
           <Button
             variant="outline"
             size="sm"
             data-region="earlier"
-            disabled={conversation.reading}
-            onclick={() => conversation.earlier()}
+            disabled={conversation.isReading}
+            onclick={() => conversation.loadEarlier()}
           >
-            {conversation.reading ? "Loading…" : "Earlier questions"}
+            {conversation.isReading ? "Loading…" : "Earlier questions"}
           </Button>
         </div>
       {/if}
@@ -172,26 +204,31 @@
                 {#if part.type === "text"}
                   <MessageResponse content={part.text} class={LISTS} />
                 {:else}
-                  <ToolPart {part} workspace={conversation.workspace} />
+                  <ToolPart
+                    {part}
+                    workspace={conversation.workspace}
+                    recordChoice={(choice) => conversation.recordChoice(turn.id, part.id, choice)}
+                  />
                 {/if}
               {/each}
             {:else}
               <MessageResponse content={turn.text} class={LISTS} />
             {/if}
-            {#if turn.failed}
+            {#if turn.failure}
               <p
                 class="text-destructive mt-2 text-xs"
                 data-region="answer-failed"
               >
-                The tutor stopped before finishing: {turn.failed}
+                The tutor stopped before finishing: {turn.failure}
               </p>
             {/if}
           </MessageContent>
         </Message>
       {:else}
         <ConversationEmptyState
-          title="Ask about what you are looking at"
-          description="Whatever is open in the dock goes along with your question."
+          data-region="chat-empty"
+          title={chat.title}
+          description={chat.description}
         >
           {#snippet icon()}
             <MessagesSquare class="size-6" />
@@ -219,13 +256,10 @@
     {/if} -->
     <PromptInput onSubmit={(message: PromptInputMessage) => ask(message.text)}>
       <PromptInputHeader class="border-b px-3 py-2">
-        <AttachedFiles {attached} />
+        <FilesOnScreen files={filesOnScreen} />
       </PromptInputHeader>
       <PromptInputBody>
-        <PromptInputTextarea
-          placeholder="Ask about the files in view…"
-          {oninput}
-        />
+        <PromptInputTextarea placeholder={chat.placeholder} {oninput} />
       </PromptInputBody>
       <!--
         `flex-1 min-w-0` on the tools, because the toolbar lays its two
@@ -244,7 +278,7 @@
         holds nothing but the send button has nothing to divide off, and
         drawing the rule anyway would change the look of every workspace that
         was given no thinking levels -- which includes the courses deliberately
-        left running exactly as they were. See `tutor_settings_for`.
+        left running exactly as they were. See `backend/routes/tutor_settings.py`.
       -->
       <PromptInputToolbar
         class="gap-2 px-2 pb-2 {thinking?.choosable ? 'mt-1 border-t pt-2' : ''}"

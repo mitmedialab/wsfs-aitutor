@@ -9,9 +9,10 @@ import type * as Y from "yjs";
 import { project, type Dialect } from "./parse";
 import { documentJudge, Settler } from "./settle";
 
-export const settlerFor = (text: Y.Text, dialect: Dialect, wrote: () => void) =>
+/** A {@link Settler} for a plain JSON file's text, settling on animation frames. `destroy` it when the file closes. */
+export const settlerFor = (text: Y.Text, dialect: Dialect, onWrite: () => void) =>
   new Settler(text, {
     judge: (now) => documentJudge(project(now, dialect)),
-    wrote,
+    onWrite,
     schedule: (callback) => requestAnimationFrame(callback),
   });

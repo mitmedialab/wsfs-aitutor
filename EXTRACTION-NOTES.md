@@ -26,8 +26,14 @@ Programming", with a Python and a C++ activity, an admin and two students at
 |---|---|
 | License | MIT |
 | The whiteboard, which uses tldraw 3.x (watermark in production without a tldraw license key) | Ships enabled |
-| The vendored test libraries `suede.sweater-vest` and `suede.nests` | Vendored as they are, with their `.gitrepo` files |
+| The vendored test libraries `suede.sweater-vest` and `suede.nests` | Vendored as they are, with their `.gitrepo` files. `suede.schemer` (JSON Schema forms, for the settings editor) is vendored the same way, after the extraction, and may be changed here: its `README.md` lists how it differs from upstream |
 | The owner's `.devcontainer/devcontainer.json`, already on `main` | Clean the current file; its history stays |
+| Where a role lives (after the extraction) | On the course enrollment: student, assistant or instructor. Platform admin is the only thing that's global. See "Roles belong to a course" |
+| Roles from an LTI launch | None: a launch enrolls a student, and staff are enrolled in the admin panels |
+| What an agent's session may not do | Sign the person out, or say who is a platform admin; it may share a workspace |
+| Small caches of database values | Removed: each request reads the database (see "No caches of database rows") |
+| Room names | No generation in them; rooms of files saved under another service needn't follow (nothing is in production yet) |
+| Liveblocks | Kept working: the owner moves to a Y-Sweet server of their own later |
 
 ## Files taken from the source beyond the allowlist
 
@@ -41,10 +47,11 @@ Each was read before it was added. All come from the same pinned commit.
 | `backend/__tests__/timestamp.py` | the test of the timestamp helpers kept models use |
 | `backend/.gitignore` | the backend's ignores, with research paths taken out |
 | `backend/routes/desmos.py` | the Desmos proxy, now optional (see below) |
-| `backend/routes/tutor_availability.py` | answers "the tutor is unavailable" when an activity has `tutor_enabled` off |
+| `backend/routes/tutor_availability.py` | answers "the tutor is unavailable" when an activity has `tutor_enabled` off (since folded into `routes/tutor_settings.py`) |
 | `backend/scripts/__init__.py`, `generate_openapi.py` | how `npm run api` writes `openapi.json` |
 | `e2e/README.md`, `e2e/DRIVING-THE-APP.md` | how to run the e2e scripts, and how an agent drives the app |
-| `e2e/browser/drive.mjs`, `e2e/browser/enroll.sh` | used by the other browser scripts to sign in and enrol |
+| `e2e/browser/drive.mjs`, `e2e/browser/enroll.sh` | used by the other browser scripts to sign in and enroll |
+| `backend/quicktest/`, `backend/cli/quicktest.sh`, `dev/vscode-backend-tests/` | asked for by the owner afterwards, to make running one backend test cheap (the brief left `quicktest/` out). See `backend/README.md` |
 
 `README.md` and `.devcontainer/devcontainer.json` also exist in the source under the
 same names. Neither was taken from it: both are the owner's own, already here.
@@ -56,7 +63,9 @@ same names. Neither was taken from it: both are the owner's own, already here.
 - **The production deployment files** `backend/Caddyfile` and
   `backend/cli/deploy-frontend.sh`. They describe one particular server, and the
   brief doesn't list them. `prod.compose.yml` is kept, renamed to this repository's
-  stack.
+  stack. Written here since, for any host: a `backend/Caddyfile` that takes the
+  site's name from `backend/.env`, and `backend/cli/build-frontend.sh`, which
+  builds where it runs ([DEPLOY.md](DEPLOY.md)).
 - **`.docs/`.** Its architecture document describes an earlier design (retrieval over
   course documents) that isn't in this repository. Comments in `backend/wsfs/` still
   cite "ARCHITECTURE.md invariant 11", and `room.svelte.ts` cites `SCENARIOS.md`.
@@ -177,6 +186,78 @@ same names. Neither was taken from it: both are the owner's own, already here.
   has no version tag later than `v0.1.2`, only `main` and `latest`. `@y-sweet/client`
   is 0.9.1. Its debugger link is turned off, because it would send the room's token to
   a third-party site.
+- **Rooms have a generation, so a change of service can be done safely** (added after
+  the extraction; not in the source). Changing `COLLABORATION` on a used database
+  breaks the files opened before the change: saves answer 500, or typing is lost.
+  Clearing the rooms by hand isn't enough either. In Chromium, a browser that had
+  used Liveblocks came back after a switch to `none` and merged its IndexedDB copy of
+  the old room into the new one, and the file held its whole text twice.
+  - `wsfs_rooms_generation` (one row) names the current generation and the service
+    its rooms are in.
+  - `python -m wsfs.collaboration.generation reset` forgets every room and starts a
+    new generation. Browsers name their copies after the generation (the first
+    generation is empty, so existing copies keep their names), so an old copy is
+    never opened.
+  - `... generation check` lists rooms holding typing their file never got.
+  - A start under another service than the rooms are in is refused while there
+    are rooms.
+  - `COLLABORATION.md`, "Changing service", has the steps.
+  - **Going back to a service used before** left each file's old room there, and
+    the backend, having forgotten it, seeded the file's text on top: the file
+    said its text twice. Found switching `y-sweet`, `none`, Liveblocks, `y-sweet`
+    on one database. A room the backend never filled that holds text is now
+    rebased if it says the file, and otherwise brought to the file's text by a
+    diff (`Replace` in `wsfs/rooms.py`). Checked in Chromium with that sequence:
+    the file shows its text once, and the work typed under `none` is there.
+  - Checked in Chromium, Liveblocks to `none`, one kept profile:
+    - Starting under `none` without a reset was refused, with the message.
+    - `check` read the room from Liveblocks and found nothing unsaved; `reset` then
+      forgot it.
+    - The returning browser opened `main.py` with its marker once and 10 lines,
+      and the stored file matched. Its old copy was still there under the old
+      name, unread.
+  - **Still true: the new service must not already hold these files' rooms.**
+    Switching back to Liveblocks, whose project still held the old room, put the
+    text in twice. Naming the service's rooms after the generation too would end
+    that; it isn't done.
+
+### `none` is told rather than polled, added afterwards
+
+The two bullets above on polling describe `none` as extracted. Since then:
+
+- **The watching tab holds one watch open for all its rooms,** `POST /collaboration/rooms/watch`.
+  The backend answers it as soon as one of those rooms is written to, by a browser or
+  by the keeper (the tutor's edits, a restored version), and the tab then reads that
+  room. A room's version is counted in the backend's process and carries an epoch, so
+  a restart reads as a change. It waits up to 25 s holding no database connection, so
+  the admission gate waves it through as it does streams.
+- **One watch per browser, not per tab or per room.** Over HTTP/1.1, as the
+  development server speaks, a browser keeps six connections to a host for all its
+  tabs, and each tab's event stream holds one. With a watch per tab, three tabs of one
+  workspace held all six, and saves and reads queued behind them:
+  `e2e/browser/math-tools.mjs` (three tabs on one board) failed 8 of 23 checks under
+  `none`, every tab showing a reason the file didn't hold, and passed under `y-sweet`.
+  Now the tab holding the browser's Web Lock watches, the others poll as before, and
+  one of them takes the watch over when that tab closes. Two people are two browsers,
+  and each watches. Since then, math-tools under `none` passed 25 of 25 twice, where
+  before it failed both runs.
+- **The poll stays, slower.** While the watch answers, each room reads every 20 s, for
+  anything missed. When it fails (a backend without the route), every room reads at
+  once and then every 2 s, as before.
+- **What it changed,** in Chromium on one stack, the backend the same and only the
+  browser's client swapped: typing between two tabs took a median of 295 ms one way
+  and 1,046 ms the other when polled, and 80 ms and 88 ms told. Storm's JSON part,
+  where the save race showed, with seeds 1 to 6: told, all six passed (seed 3 on a
+  second run; its first never signed in, a page load timing out). With polling, the one
+  failure in five complete runs (seed 4) was the check, not the race: the server held
+  49 lines and both tabs the same first 46, because the check reads the lines Monaco
+  has drawn and the list had grown past the editor. Seed 5 never signed in (a page
+  load timed out). So these runs don't show the race closing, since polling didn't
+  hit it here either; the timings are the evidence: a tab now hears the other well
+  inside the half second it waits before saving.
+- **Still one process.** With `WEB_CONCURRENCY` above 1, a change made in another
+  process reaches a tab only at its 20 s read, and `none` is still refused outside
+  development.
 
 ### Editors and add-ons (sections 6 and 7)
 
@@ -198,9 +279,16 @@ same names. Neither was taken from it: both are the owner's own, already here.
 ### Sign-in (section 10)
 
 - **The generic OIDC provider verifies ID tokens with the algorithms its discovery
-  document lists,** or with `OIDC_SIGNING_ALGORITHM` when that is set. GitHub and
-  Microsoft sign-in are as they were. `routes/__tests__/oidc.py` signs in through a
-  made-up provider and checks the refusals.
+  document lists,** or with `OIDC_SIGNING_ALGORITHM` when that is set.
+  `routes/__tests__/oidc.py` signs in through a made-up provider and checks the
+  refusals.
+- **Microsoft sign-in is for one tenant,** `MICROSOFT_TENANT_ID`, and is offered only
+  when that and the client id are set. Its ID tokens are verified as RS256 against
+  that tenant's keys and issuer, and one for another tenant is refused. Changed
+  afterwards; `routes/__tests__/microsoft.py`.
+- **GitHub sign-in takes the account's primary email, and only once GitHub has
+  verified it.** Otherwise it refuses, saying so. Changed afterwards;
+  `routes/__tests__/github.py`.
 - **An institution-specific single sign-on was replaced by the generic OIDC provider,**
   configured entirely by environment variables.
 - **`JWT_SECRET_KEY` is required outside development:** the backend refuses to start
@@ -231,6 +319,69 @@ same names. Neither was taken from it: both are the owner's own, already here.
 - **The workspace route is `/app/`,** with `?activity=` as before. A plain landing page is
   at `/`.
 
+### Signing in as an AI agent, added afterwards
+
+The owner asked for a way for AI agents to sign in to a deployed server, where
+`/dev/session` doesn't exist. Nothing of it is from the source. [AGENT-LOGIN.md](AGENT-LOGIN.md)
+is the documentation. The choices:
+
+- **Off unless `AGENT_LOGIN=1`.** The route answers 404 otherwise.
+- **A platform admin issues tokens,** in the `AgentTokens` panel: 32 random bytes
+  after a `wsfs_agent_` prefix, shown once, kept only as their SHA-256, with a name,
+  the issuing admin, and an expiry of 1 to 365 days that can't be left out. Revoked
+  in the same panel. The scan refuses a token's shape.
+- **A token names nobody** (the owner's choice): the agent names the account in
+  `X-Agent-Email`, so an egress proxy that swaps placeholders for real values can
+  hold the emails too and decide which accounts an agent may become. Admin is had by
+  naming an admin's email. Only existing accounts, matched by email as the other
+  sign-ins match it; none is ever made.
+- **An access token that names the agent token, and no refresh cookie.** Every
+  request an agent's session makes checks that its agent token still stands, so
+  revoking one ends its sessions at once (a person's requests skip the check).
+  The agent-token routes refuse any agent's session, admin or not, so an agent
+  can't issue itself a token. Room tokens it already got from the collaboration
+  service last as long as that service says.
+- **One undifferentiated 401** for every refusal, a header given twice included;
+  the log says which, naming the token by its name and never by its value, and
+  never showing an email header that holds a token.
+
+### Who may do what, tightened afterwards
+
+Found while documenting the routes, and fixed, each with a test that fails without
+the fix:
+
+- **Only a workspace's owner may share it,** as only the owner may make it read-only.
+  `routes/__tests__/workspace_share.py`.
+- **An activity opens only for those enrolled in its course,** not before its release
+  for a student, and never for somebody it is blocked for. A block holds for a workspace
+  made before it. This is checked where a workspace is made and where the default
+  one is opened, in one place: `require_may_open` in `routes/roles.py`.
+  `routes/__tests__/opening.py`.
+- **An activity's description,** the tutor's instructions for it, is read only by
+  those who administer its course. (Since retired: an activity has no
+  description, and its instructions are `/activity/TUTOR.md`.)
+
+### No caches of database rows
+
+`User.email_cache`, `CourseEvent.peer_to_peer_cache` and `Workspace.shared_cache` kept
+a value for the life of the process, so a change made in the admin panels, or by
+another process, wasn't seen until a restart. The owner asked for them to go: each
+is a query now. `database/__tests__/fresh_reads.py` changes each value underneath and
+reads it straight back.
+
+### Reading a room
+
+Reading a file's room from Y-Sweet or Liveblocks treats only a 404 as an empty room.
+Any other refusal (401, 403, 429, 5xx) raises, instead of being saved over the file
+as if the room were empty. `wsfs/__tests__/collaboration.py`.
+
+### The documentation pass
+
+Public modules, classes, functions and routes have doc comments written for someone
+hovering over them, and where a comment explained a quirk, a test now shows it.
+Route docstrings reach the OpenAPI document, so the generated clients were
+regenerated with them.
+
 ### Tests removed
 
 Only with the feature they tested. Backend:
@@ -245,6 +396,217 @@ Only with the feature they tested. Backend:
 
 In the frontend, only the type tests of the `/study` and `/progress` calls went, with
 the calls.
+
+### Calls, restored afterwards
+
+The brief removed the source's Zoom route and `@zoom/videosdk`. After the
+extraction, the owner asked for calls in shared workspaces back, and allowed the
+archived Zoom code to be read for it. Nothing of that code was copied: it was a
+React wrapper round Zoom's sample app (antd, immer, lodash, its own copy of the
+SDK's media files). What is here was written anew and does less:
+
+- `GET /call/available` and `GET /call/token?workspace=`, in `backend/routes/call.py`.
+  The token is the Video SDK JWT, signed by the backend with `ZOOM_VIDEO_SDK_SECRET`,
+  for the workspace's own session (its encoded id). Only somebody subscribed to a
+  shared workspace gets one. Its owner joins as host and everybody else as a
+  participant. The token has only the fields Zoom requires; nothing about the
+  person is in it.
+- `frontend/src/lib/call/`: a `Call` that uses the SDK directly, and a panel with
+  join, mute, camera and leave. No screen share, recording, chat or settings. The
+  SDK loads on join, as its own chunk, and fetches its media workers from Zoom's CDN.
+- The name shown in a call is typed by the person, and remembered in their
+  browser. The account's email is not sent to Zoom.
+- `@zoom/videosdk` is 2.6.10, the current release; the source pinned 2.3.0. It is
+  under Zoom's own terms (see `THIRD_PARTY.md`).
+
+### Changed afterwards, at the owner's request
+
+These came after the extraction and make the repository differ from the source on
+purpose. The equivalence check above predates them, so the tables they add are new
+here too.
+
+- **Signing in.** The sign-in page offers the providers that are set up, and in
+  development a "Development sign-in" section: the seeded people as links, and one
+  email box. There is no password box, because development checks none. The list
+  comes from `/login/providers` (`development`, which is empty outside development),
+  so the page and the seed can't disagree. `/dev/login` and `/dev/session` lowercase
+  the email. `e2e/browser/login.mjs`.
+- **More than one course.** `/activity/all` answers with the asker's courses,
+  each with their role in it, whether they administer it, and its activities (by
+  slug where there is one); a course with no activities is listed too. The page at
+  `/app/` with no activity lists them, with a link to the admin panels for a course
+  the person administers. The roles themselves were already per course (below).
+  `e2e/browser/course-roles.mjs` signs in as someone on the staff of two courses.
+- **Starter files are placed by the server, once each.** The browser no longer
+  places them. The owner's open (`/workspace/default`) places every starter file
+  the workspace has never been given and records it (`given_starter_files`),
+  so a file the student deleted doesn't come back, and one an admin adds later
+  arrives. See `backend/routes/workspace/starter_files.py`.
+  `e2e/browser/starter-folders.mjs`.
+- **A created file's text is stored once.** `wsfs_texts` holds each text by its
+  digest, and a create's `TextContent` names it (`seed`) instead of carrying the
+  text in its delta. Fifty workspaces given the same starter files took about
+  780 KB before and 11 KB after. The `wsfs_texts` migration converts existing
+  creates.
+- **The tutor reads the workspace.** On every question it can list, read and
+  search the workspace's files and read the last run's output (on the server,
+  as the asker, through the same access check as the routes), and point at lines,
+  propose an edit or propose a new file (in the browser, as a card the student
+  applies or dismisses). Up to twelve rounds of tool calls (`MOST_TOOL_ROUNDS`).
+  `TUTOR.md`; `e2e/browser/tutor-code.mjs`.
+- **Earlier answers are replayed with their tool calls.** The source gave the model
+  an earlier answer's words, followed by a line naming the tools it had used. Kimi
+  copied that line and stopped making calls. Each call now goes back as a call,
+  with its result cut to 1,500 characters (`_replayed` in `tutor.py`). Kimi also
+  no longer offers thinking `off`, at which it stopped using its tools. `TUTOR.md`.
+- **Who is signed in, and signing out.** The source's app had no way to sign out.
+  The site root, a workspace's account menu, the course picker and the admin page
+  now say who is signed in and sign out (everywhere, as `POST /login/logout`
+  always did). A sign-in that names nowhere lands on the courses.
+- **The admin page lists its panels by what they do,** under headings
+  (`admin/catalog.ts`), where the source showed a search box of component
+  names. `?panel=` still takes the component name. Somebody it has nothing for
+  is told who it is for (`(admin)/+error.svelte`). Each panel's button says
+  what it does ("Copy", "Save details") where every one said "Execute", and
+  clears the last error when pressed again. An activity's and a course's
+  settings are not forms of their own any more: "Activity settings and files"
+  and "Course settings and files" show the activity's or the course's own
+  files as the workspace does (in a frame, `/app/embed/`), with `settings.json`
+  open first as its form and what the tutor is told beside them. (A link to a
+  panel they replaced opened the one that took its place, until those
+  redirects and the retired forms' schema routes were deleted.)
+- **Long frontend files are split.** `Workspace.svelte`, `FileView.svelte` and
+  `FileTree.svelte` are split into single-job modules under `lib/workspace/`
+  (listed in its README); `json/document.ts` into `paths`, `rebase`,
+  `format-judge`, `list-repairs` and `plain`; `whiteboard/text-records.ts` into
+  `board-file`, `edits` and `settling`; `notebook/model.ts` into `nbformat`,
+  `judge`, `repairs` and `damage`. Each old path re-exports what it exported,
+  and behavior is unchanged; the whiteboard's copy of json's `splice` is gone.
+  A third split took `wsfs/workspace.ts` (`connect`) into `types`, `mutations`,
+  `snapshots`, `rescue` and `waiting`, and `workspace/room.svelte.ts` into
+  `rooms`, `room-types`, `room-text`, `room-store` (a room's storing, now a
+  `Storing` class of its own) and `room-record`. No production file in the
+  frontend is now over 1,000 lines. Mutation checks during the second split found two
+  gaps in tests that were already there: nothing fails if the board's reader
+  stops checking the commas between records (`byLines`), or if the notebook
+  stops ending the file with a newline after cells it takes back from past
+  the closing brace (`restoreCells`). Both now have tests: `TextRecords.Commas`,
+  and the `ending` checked by `NotebookText.Leftovers`.
+- **An activity has a release.** `course_events.timestamp` meant both "made" and
+  "opens to students"; the second is now `released_at`, with `time_zone`, the IANA
+  zone staff set it in (the `release_dates` migration copies `timestamp` across, so
+  nothing opens at a different time). Staff set a release in the admin panels as a
+  date, a time and a zone (`ReleaseInput`); the server works out the instant, and
+  reads a wall time the clocks skip or repeat with `fold=0`. A student sees an
+  activity not released yet listed with when it opens, on its zone's clock, and is
+  refused it until then; staff open it at any time. Browsers name some zones by
+  their old names (`Asia/Calcutta`), which Debian's zone database no longer has, so
+  the server reads those as their names now (`utils.time.RENAMED_ZONES`).
+  `backend/routes/__tests__/release.py`.
+
+## Roles belong to a course
+
+Decided by the owner after the extraction, and made on its own branch. The source
+kept one role per user, in `users.role`, and that one value answered every
+question about a person in every course. Now:
+
+- **A course role is kept on the enrollment.** `course_enrollments.role` is
+  `student`, `assistant` or `instructor`. The default is `student`, and a check
+  constraint holds the column to those three. Enrolling, one person or a batch,
+  sets it.
+- **Being a platform admin is a boolean, `users.platform_admin`, and
+  `users.role` is gone.** A flag can't hold a value from the old vocabulary for
+  some code to read as a course role, so every question about a course has to
+  go through the enrollment. Old SQL that still sets `users.role` fails loudly
+  rather than writing a value that nothing reads.
+- **"Not a student" in a course** means a platform admin, or an assistant or
+  instructor of that course. It decides who opens an activity before its release,
+  and who may open another student's shared workspace in an activity that isn't
+  peer-to-peer. It is per course: an instructor of one course is a student in
+  another.
+- **Role blocks name a course role.** Any other value is refused with 422.
+- **The admin page.** Assistants and instructors get the course and activity
+  panels and their routes, for the courses they staff and no others. Any other
+  course, or an activity id that doesn't exist, gets 403. Making courses and
+  users, enrolling, and the encode/decode panel are for platform admins only.
+  `/admin/check` lets in staff of any course and platform admins, and says which
+  the caller is. The page offers only the panels the caller may use
+  (`frontend/src/routes/(admin)/admin/offered.ts`).
+- **One module, `backend/routes/roles.py`,** answers "is this person a platform
+  admin?", "what is their role in this course?" and "may they administer this
+  course?". It caches nothing, so a changed role counts from the next request.
+- **The migration** is a new revision, `course_roles`, after `baseline`, with a
+  downgrade. Existing admins stay platform admins. Nobody's course role can be
+  worked out from the old column, so every existing enrollment becomes `student`.
+  No data had to move, because the owner's stack is set up new.
+- **The table-equivalence check changes.** Run again, it gives: 40 tables here,
+  37 identical to the source, 2 different (`users` and `course_enrollments`), 1
+  new (`wsfs_local_rooms`). The two that differ are where the roles moved, and
+  the change is on purpose.
+- **The API changed.**
+  - `/user/info` returns `platform_admin` instead of `role`.
+  - `/admin/check` returns `{platform_admin}`.
+  - Creating a user takes `platform_admin`, and leaves it as it is when the
+    request doesn't give one.
+  - Enrolling takes `role`.
+  - Dropping an enrollment has its own request schema.
+- **The seed.** `admin@example.edu` is a platform admin and the instructor of
+  Intro to Programming. The two students are students.
+  `e2e/browser/enroll.sh <email> [course] [role]` sets a role, and
+  `e2e/browser/course-roles.mjs` checks all of the above in Chromium.
+
+Checked on that branch, under `none`:
+
+| Check | Result |
+|---|---|
+| pytest | 158 passed, including the tests of who may administer which course |
+| vitest | 825 passed, 8 skipped |
+| `svelte-check` | 0 errors, 21 warnings |
+| `vite build` | builds |
+| `course-roles` | 20/20 |
+| `usage` (2 people; then 3 in one workspace) | every mark survived a reload, and each of the 3 saw all 3 |
+| `drive` | 5/5 |
+| By hand | An assistant of one course, who is a student in another, was offered 13 panels and saw only their own course in every picker and list. The platform admin was offered 18 panels and saw every course |
+
+### Launching from a course (LTI), added afterwards
+
+The source had no LTI code; the owner asked for it after the extraction, on by
+default. It is written here from the LTI 1.3 and OpenID Connect specifications and
+does the least that is useful: a resource link launch signs a person in, enrolls them
+in the course the LMS's course is connected to, and opens the activity the link
+names. No deep linking, grades (AGS), rosters (NRPS) or launches in a frame.
+[LTI.md](LTI.md) is the documentation. The choices, each the cautious one:
+
+- **An LMS is used only once an admin registers it,** with its deployments. Nothing
+  registers itself.
+- **A person is the LMS's `sub`,** linked to an account on their first launch.
+- **An LMS's emails count only if the admin trusts it with them.** Untrusted, a new
+  account gets a made-up address rather than the email the LMS claims, since the
+  other sign-ins and the admin pages find accounts by email; and a launch whose
+  email has an account here is refused. Trusted, the email names a new account or
+  matches an existing one. Never an admin's account, on any launch.
+- **A course launched from is kept per deployment,** as LTI only promises its id
+  unique within one; and once anybody has launched from an LMS, its issuer and
+  client id can't be changed.
+- **A launch enrolls only students,** and never changes a role. Merged after course
+  roles, it reads no LMS role: the owner chose that admins say who staffs a course
+  (the enrollment's role), rather than mapping an LMS's Instructor onto one.
+- **Enrollment happens only in a course an admin has connected,** and only adds.
+- **The tool's key comes from `LTI_PRIVATE_KEY`,** or is made and kept in the
+  database. Nothing signs with it yet.
+- **A review of the launch code, by a second agent given the code and not my
+  conclusions, found eight problems,** each fixed with a test that fails without
+  the fix: the email rule above; the admin rule checked only on a first launch;
+  two first launches or enrollments at once (a 500, and a duplicate enrollment that
+  breaks the course for that person); key fetches that answered 500 on failure,
+  followed redirects and weren't shared; a cookie per login, which a page
+  elsewhere could pile up; the platform's error text repeated on this site's
+  page; courses keyed per platform rather than per deployment; and an LMS's
+  identity changeable under its people.
+- **Hand-written on `python-jose`,** which the backend already used, rather than an
+  LTI library: the established Python one is no longer maintained, and its
+  maintained fork is synchronous. `cryptography` became a direct dependency, for
+  the keys.
 
 ## Bugs fixed on the way
 
@@ -272,9 +634,21 @@ caught it; it fails without the fix often but not always.
 | `e2e/browser/usage.mjs` looked for a list of workspaces by name, which the app doesn't have, and for file names as text, which the tree doesn't render as one piece | yes, the source's copy is the same |
 | `e2e/browser/usage.mjs` waited after a reload for the network to go quiet, which a workspace's open stream never lets it do | yes, the source's copy is the same |
 | A beat track's name lost its caret when somebody else moved the track while it was being typed in, so the next keys went in front of the name: the field was emptied for the moment the track was missing from the text. It shows when the move reaches the other tab in two parts, as it does over `y-sweet` (`beat.mjs` failed three runs in four) | the code is the source's; not checked under Liveblocks |
+| The development Y-Sweet, which checks no key, was published on every interface, so anyone on the same network could read and write its rooms. It listens on localhost now | no, the extraction's own |
 | `./dev.sh down` left Y-Sweet running after a stack started with `COLLABORATION=y-sweet`: compose leaves alone the services of a profile it isn't told about | no, the extraction's own |
 | The dev database's default folder, `backend/docker/.local_db/`, wasn't ignored, so `git add -A` after a quick start could take in a database of whatever was typed into the app | yes: no `.gitignore` in the source names it |
 | `e2e/browser/collab-host.mjs` left straight wires out of its view of a circuit (a box zero pixels high counts as hidden), clicked parts off their line once readings were shown, dragged parts from a grid dot (which draws a new part), and read the board before any tab had opened it, so its stop report flagged files nobody had touched | yes, the source's copy is the same |
+| `/admin/user/create` answered 500 the second time it was given an email with capitals in it: it stored the email lowercased and looked it up as given | yes |
+| The tutor kept being shown documents nobody had open: the registry held handles in deep `$state`, so the one an editor closed with never matched the proxy it held | yes |
+| A file's header was found only in the case it was written in, though its module said otherwise | yes |
+| A new workspace got a second copy of any starter file in a folder, at the top: the page placed what it hadn't seen appear by name, not path. `e2e/browser/starter-folders.mjs` | yes |
+| The admin panels' batch boxes said "Bio", and two panels reported their failures as "Failed to update course event block" | yes |
+| Typing in the first second after a file opened reached the room but was never stored: the editor was handed over for watching only after its first analysis, which can take a second. `e2e/browser/typed-at-once.mjs` | yes |
+| What a person typed while their editor joined its room was dropped when the room had moved on meanwhile; it is merged in now (`carryIn` in `room-text.ts`) | not checked |
+| Ctrl+Z in a shared file undid by position, so after somebody typed above, it changed the wrong characters ("line three XYZ" became "line e XYZ"). It now takes back only the person's own edits, where they are now, never a tidy (`lib/editors/code/undo.ts`) | yes |
+| `molecule.mjs` read the stored file before the tidier had run, and failed one run in three | no, the extraction's own script |
+| Running Python wrote an empty `__init__.py` into the student's work: at the top, and in each folder from the run file's up. Their file tree showed it and the server kept it. `add_to_sys_path.py` wrote one into every folder it put on `sys.path`; no import needs one, and a folder with one hid a module of the same name, such as `statistics`. `e2e/browser/run-imports.mjs` | yes |
+| A reading drew every word under Check in red unless it was "Right!", so a short answer checked against what was expected ("Compare: 10", having written 10) read as marked wrong. Only a pick is red or green now (`tone` in `format.ts`) | not checked |
 
 ## Noticed and left alone
 
@@ -283,10 +657,9 @@ caught it; it fails without the fix often but not always.
   `/workspace/create` will make a second, and `e2e/clients/setup.py` does: each
   person's own workspace plus the shared one in the same activity. Checked by asking
   for the first `setup.py` user's link. The route is the source's, unchanged.
-  `usage.mjs` uses its own users, so it isn't affected.
-- **Running Python writes an empty `__init__.py`** into the workspace, and the file
-  tree shows it. The kernel's `add_to_sys_path` does this, and it is the same in the
-  source.
+  `usage.mjs` uses its own users, so it isn't affected. Since then a person has one
+  work per activity, which the database holds them to, `/workspace/create` is gone,
+  and `setup.py`'s shared workspace is one more user's.
 - **One C++ run never finished.** It was the first after the dev server started, and it
   was still running after five minutes. Every later run, including ones started straight
   after opening the file, finished within ten seconds. It hasn't been reproduced.
@@ -343,7 +716,7 @@ and type as a person would.
 | `npm run check` (`svelte-check`) | 0 errors, 21 warnings, once the dev server has run. On a clone where it never has, 4 errors in `src/routes/vests/[...path]` (see "Noticed and left alone"); the same in the source |
 | `./backend/cli/test.sh` (pytest) | 146 passed |
 | The editor-choice test (`chosenView` in `frontend/src/lib/documents/views.ts`, part of `npm test`) | passes: 61 names, each opening in the same view as before the table |
-| The table-equivalence check (section 4) | 40 tables here, 39 identical to the source's, 0 different, 1 new (`wsfs_local_rooms`) |
+| The table-equivalence check (section 4) | 40 tables here, 39 identical to the source's, 0 different, 1 new (`wsfs_local_rooms`). Since roles moved onto the enrollment: 37 identical, and `users` and `course_enrollments` differ on purpose ("Roles belong to a course") |
 
 ### The quick start
 
@@ -391,7 +764,7 @@ collab-host scripts are built on.
 
 `collab-host` was also driven by hand under `none`, with two sessions. One typed into a
 notebook cell and the other ran it (`42`); a shape was drawn on the board; circuit
-parts were moved, relabelled and given new values, and a resistor was placed. Its stop
+parts were moved, relabeled and given new values, and a resistor was placed. Its stop
 report found every file the same in every tab and on the server.
 
 ### The by-hand list (section 12)
@@ -446,6 +819,20 @@ The pre-commit and commit-msg hooks ran the scan on every commit made here.
   tutor edit a `.tree.json`". No model key was available to use. Without one, every
   tutor path up to the model was checked: the panel, the question, and the "not set
   up" answer.
+
+- **Video in a real Zoom call, seen on screen.** With the owner's Video SDK key,
+  two Chromium browsers with fake camera and microphone joined the same call
+  through Zoom, each listed both people, and one received the other's camera and
+  microphone (about 2.5 MB in 20 seconds, over Zoom's media gateway and WebRTC).
+  Headless Chromium draws the video tiles blank, its own view included, so the
+  picture itself was not seen.
+
+- **A real LMS.** None was available to use. Launches were checked against a made-up
+  LMS that runs real LTI 1.3 with its own keys, in memory for the backend's tests and
+  as a server for real Chromium (`e2e/browser/lti.mjs`), its pages on another site
+  than the app's, so the launch's cookie was checked crossing sites. Where `LTI.md`
+  says Canvas and Moodle show each value, and what they call it, was not checked
+  against either.
 
 ## Things to know
 

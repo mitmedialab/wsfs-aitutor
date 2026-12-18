@@ -22,7 +22,7 @@ export type Asker = (prompt: string) => Promise<string>;
 
 const askers = new WeakMap<object, Asker>();
 
-export const asking = {
+export const questions = {
   /**
    * Answer this kernel's questions with `ask`, or stop answering them.
    *

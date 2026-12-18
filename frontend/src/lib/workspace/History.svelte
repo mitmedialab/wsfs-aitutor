@@ -1,3 +1,14 @@
+<!--
+  @component
+  A dialog listing what one file has said, newest first -- unsent work, then
+  the server's versions, drafts and refusals -- with a way to look at any of
+  them and to restore one as a new write. Each version the server took says
+  who saved it. Open it by binding `open`.
+
+  ```svelte
+  <History {workspace} entry={id} path="main.py" bind:open />
+  ```
+-->
 <script lang="ts">
   /**
    * What this file has said, and a way back to any of it.
@@ -16,39 +27,46 @@
   import Clock from "@lucide/svelte/icons/clock";
   import Eye from "@lucide/svelte/icons/eye";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
-  import type { Told } from "../wsfs/history";
+  import type { HistoryVersion } from "../wsfs/history";
   import type { Workspace } from "../wsfs";
   import type { Id } from "../wsfs/contract";
   import { Badge } from "../components/ui/badge";
   import { Button } from "../components/ui/button";
   import * as Dialog from "../components/ui/dialog";
-  import { localised } from "../wsfs/minted";
+  import { localize } from "../wsfs/minted";
   import { untrack } from "svelte";
+  import type Self from "./History.svelte";
+  import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type * as harness from "./History.harness";
 
   let {
     workspace,
     entry,
     path,
     open = $bindable(false),
-    onRestored,
+    onRestore,
   }: {
+    /** The open workspace. */
     workspace: Workspace;
+    /** The file, by id: its history follows it through renames. */
     entry: Id;
+    /** Its path now, for the dialog's title. */
     path: string;
+    /** Whether the dialog is showing. Bindable; the list loads each time it opens. */
     open?: boolean;
     /** Told what was put back, so a caller can say so where the file is. */
-    onRestored?: (version: string) => void;
+    onRestore?: (version: string) => void;
   } = $props();
 
   const PAGE = 10;
 
-  let versions = $state<Told[]>([]);
+  let versions = $state<HistoryVersion[]>([]);
   let more = $state(false);
   /** Whether the server answered. False means this list is the outbox alone. */
-  let told = $state(true);
-  let reading = $state(false);
+  let serverAnswered = $state(true);
+  let isReading = $state(false);
   let failure = $state<string | undefined>(undefined);
-  let restoring = $state<string | undefined>(undefined);
+  let restoringTransaction = $state<string | undefined>(undefined);
 
   /**
    * The version being looked at, and what it says.
@@ -57,30 +75,30 @@
    * timestamp and a character count is asking them to guess. Reading is how
    * you find out whether this is the version you meant.
    */
-  let showing = $state<string | undefined>(undefined);
-  let said = $state<string | undefined>(undefined);
-  let reading_version = $state(false);
+  let shownTransaction = $state<string | undefined>(undefined);
+  let versionText = $state<string | undefined>(undefined);
+  let isReadingVersion = $state(false);
 
-  const look = async (version: Told) => {
-    if (showing === version.transaction) {
+  const look = async (version: HistoryVersion) => {
+    if (shownTransaction === version.transaction) {
       /** Clicking the open one closes it: the list is the thing being used. */
-      showing = undefined;
-      said = undefined;
+      shownTransaction = undefined;
+      versionText = undefined;
       return;
     }
-    showing = version.transaction;
-    said = undefined;
-    reading_version = true;
+    shownTransaction = version.transaction;
+    versionText = undefined;
+    isReadingVersion = true;
     try {
-      const held = await workspace.at(entry, version.transaction);
-      said =
-        held.kind === "text"
-          ? held.text
-          : `${held.mime} — ${held.bytes.byteLength} bytes, which cannot be shown here.`;
+      const payload = await workspace.at(entry, version.transaction);
+      versionText =
+        payload.kind === "text"
+          ? payload.text
+          : `${payload.mime} — ${payload.bytes.byteLength} bytes, which cannot be shown here.`;
     } catch (reason) {
-      said = reason instanceof Error ? reason.message : String(reason);
+      versionText = reason instanceof Error ? reason.message : String(reason);
     } finally {
-      reading_version = false;
+      isReadingVersion = false;
     }
   };
 
@@ -90,23 +108,23 @@
    * row the server actually gave us, and unsent work never moves the window.
    */
   const oldest = () =>
-    [...versions].reverse().find((one) => one.at.accepted !== null)?.at
-      .accepted;
+    [...versions].reverse().find((one) => one.at.accepted_at !== null)?.at
+      .accepted_at;
 
   const read = async (again: boolean) => {
-    if (reading) return;
-    reading = true;
+    if (isReading) return;
+    isReading = true;
     failure = undefined;
     try {
       const before = again ? (oldest() ?? undefined) : undefined;
-      const found = await workspace.history(entry, { before, limit: PAGE });
-      versions = again ? [...versions, ...found.versions] : found.versions;
-      more = found.more;
-      told = found.told;
+      const page = await workspace.history(entry, { before, limit: PAGE });
+      versions = again ? [...versions, ...page.versions] : page.versions;
+      more = page.more;
+      serverAnswered = page.hasServerAnswered;
     } catch (reason) {
       failure = reason instanceof Error ? reason.message : String(reason);
     } finally {
-      reading = false;
+      isReading = false;
     }
   };
 
@@ -124,8 +142,8 @@
     untrack(() => void read(false));
   });
 
-  const restore = async (version: Told) => {
-    restoring = version.transaction;
+  const restore = async (version: HistoryVersion) => {
+    restoringTransaction = version.transaction;
     failure = undefined;
     try {
       const { settled } = await workspace.restore(entry, version.transaction);
@@ -134,38 +152,38 @@
         failure = `That version was not put back: ${answer.reason}`;
         return;
       }
-      onRestored?.(version.transaction);
+      onRestore?.(version.transaction);
       open = false;
     } catch (reason) {
       failure = reason instanceof Error ? reason.message : String(reason);
     } finally {
-      restoring = undefined;
+      restoringTransaction = undefined;
     }
   };
 
   /**
    * When the USER acted, shown on the clock they were looking at.
    *
-   * `minted` rather than `accepted`: after a week offline the two are days
-   * apart, and the one a person recognises is the moment they typed it. Falls
+   * `minted_at` rather than `accepted_at`: after a week offline the two are days
+   * apart, and the one a person recognizes is the moment they typed it. Falls
    * back to the server's only when the client said nothing.
    */
-  const when = (one: Told) => {
-    const reading = localised(one.at);
-    if (reading !== undefined) return reading.local.toUTCString().slice(0, 22);
-    return one.at.accepted === null
+  const when = (one: HistoryVersion) => {
+    const stamp = localize(one.at);
+    if (stamp !== undefined) return stamp.local.toUTCString().slice(0, 22);
+    return one.at.accepted_at === null
       ? "just now"
-      : new Date(one.at.accepted).toUTCString().slice(0, 22);
+      : new Date(one.at.accepted_at).toUTCString().slice(0, 22);
   };
 
-  const says: Record<Told["standing"], string> = {
+  const standingLabels: Record<HistoryVersion["standing"], string> = {
     queued: "not sent yet",
     applied: "saved",
     draft: "kept here",
     refused: "not accepted",
   };
 
-  const tone = (standing: Told["standing"]) =>
+  const tone = (standing: HistoryVersion["standing"]) =>
     standing === "applied"
       ? "secondary"
       : standing === "refused"
@@ -175,13 +193,13 @@
   /** Sentinel at the end of the list: seeing it is asking for the next page. */
   let sentinel = $state<HTMLElement | undefined>(undefined);
   $effect(() => {
-    const held = sentinel;
-    if (held === undefined || held === null || !more) return;
-    const watching = new IntersectionObserver((entries) => {
+    const element = sentinel;
+    if (element === undefined || element === null || !more) return;
+    const observer = new IntersectionObserver((entries) => {
       if (entries.some((one) => one.isIntersecting)) void read(true);
     });
-    watching.observe(held);
-    return () => watching.disconnect();
+    observer.observe(element);
+    return () => observer.disconnect();
   });
 </script>
 
@@ -210,7 +228,7 @@
     </Dialog.Header>
 
     <div class="min-h-0 flex-1 overflow-auto px-2 py-2" data-region="history">
-      {#if !told}
+      {#if !serverAnswered}
         <p
           class="text-muted-foreground px-3 py-2 text-xs"
           data-region="history-partial"
@@ -241,7 +259,7 @@
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2">
                 <Badge variant={tone(version.standing)} class="shrink-0">
-                  {says[version.standing]}
+                  {standingLabels[version.standing]}
                 </Badge>
                 <span class="text-muted-foreground truncate text-xs">
                   {when(version)}
@@ -250,6 +268,18 @@
               {#if version.why}
                 <p class="text-muted-foreground mt-1 truncate text-xs">
                   {version.why}
+                </p>
+              {/if}
+              {#if version.saved_by}
+                <!-- Who saved it, as the app shows a person. Only a version
+                     the workspace took names anybody: an unsent write, a
+                     draft and a refusal are always the reader's own. -->
+                <p
+                  class="text-muted-foreground mt-1 truncate text-xs"
+                  data-region="saved-by"
+                  title={version.saved_by}
+                >
+                  by {version.saved_by}
                 </p>
               {/if}
             </div>
@@ -265,33 +295,33 @@
               onclick={() => look(version)}
             >
               <Eye />
-              {showing === version.transaction ? "Hide" : "View"}
+              {shownTransaction === version.transaction ? "Hide" : "View"}
             </Button>
             <Button
               size="xs"
               variant="ghost"
               data-region="restore"
-              disabled={restoring !== undefined || version.kind !== "text"}
+              disabled={restoringTransaction !== undefined || version.kind !== "text"}
               onclick={() => restore(version)}
             >
               <RotateCcw />
-              {restoring === version.transaction ? "Putting back…" : "Restore"}
+              {restoringTransaction === version.transaction ? "Putting back…" : "Restore"}
             </Button>
           </div>
 
-          {#if showing === version.transaction}
+          {#if shownTransaction === version.transaction}
             <div class="px-3 pb-3" data-region="preview">
-              {#if reading_version}
+              {#if isReadingVersion}
                 <p class="text-muted-foreground text-xs">Reading…</p>
               {:else}
                 <pre
-                  class="bg-muted/60 max-h-56 overflow-auto rounded-md p-3 font-mono text-[0.72rem] leading-relaxed whitespace-pre-wrap">{said}</pre>
+                  class="bg-muted/60 max-h-56 overflow-auto rounded-md p-3 font-mono text-[0.72rem] leading-relaxed whitespace-pre-wrap">{versionText}</pre>
               {/if}
             </div>
           {/if}
         </div>
       {:else}
-        {#if !reading}
+        {#if !isReading}
           <p class="text-muted-foreground px-3 py-6 text-center text-sm">
             Nothing has been written to this file yet.
           </p>
@@ -309,13 +339,39 @@
             size="sm"
             class="w-full"
             data-region="load-more"
-            disabled={reading}
+            disabled={isReading}
             onclick={() => read(true)}
           >
-            {reading ? "Loading…" : "Load more"}
+            {isReading ? "Loading…" : "Load more"}
           </Button>
         </div>
       {/if}
     </div>
   </Dialog.Content>
 </Dialog.Root>
+
+<!--
+  TESTS. Each version the workspace took names who saved it; a refusal and an
+  unsent write are the reader's own, and name nobody.
+-->
+{#snippet eachSavedVersionSaysWhoSavedIt(
+  History: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  <div bind:this={pocket.panel}>
+    <History workspace={h.workspace()} entry="E-1" path="main.py" open={true} />
+  </div>
+  {test(async ({ expect, user }) => {
+    await h.sleep(100);
+    expect(h.listVersions()).toEqual([
+      ["Q-1", null],
+      ["R-1", null],
+      ["V-2", "by bob@example.edu"],
+      ["V-1", "by ada@example.edu"],
+    ]);
+    await user.keyboard("{Escape}");
+    await h.sleep(300);
+  })}
+{/snippet}

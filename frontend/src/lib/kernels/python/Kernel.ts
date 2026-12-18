@@ -9,6 +9,7 @@ import { base64, flatPromise, type Awaitable, type Expand } from "./utils";
 import { Output, make } from "./output";
 import fs, { type HostFileSystem } from "./fs";
 
+/** What a {@link PythonKernel} is given to reach the page: files, and a way to ask. */
 export type Environment = {
   /**
    * Filesystem the Python worker reads and writes through, including its mount
@@ -42,9 +43,16 @@ export type Environment = {
 export namespace Run {
   type Callback<T extends any[] = []> = (...args: T) => any;
 
+  /** What a run reports, in order: `start`, then `output`s (and `update`s), then `complete`. */
   export type Events = {
+    /** The run is about to execute: its turn has come and the kernel is ready. */
     start: [];
+    /**
+     * Every output of the run, once it is over -- also after an error, an
+     * interrupt, or a run canceled before it started (then empty).
+     */
     complete: [outputs: Output.Specific[]];
+    /** One output, as it arrives. */
     output: [output: Output.Specific];
     /**
      * A display was redrawn: `output` replaces `outputs[index]`, which has the
@@ -63,8 +71,15 @@ export namespace Run {
     [K in keyof Events]: Callback<Events[K]>;
   }>;
 
+  /** A run that has been asked for. */
   export type Job = Expand<{
+    /**
+     * Stop it. Before it starts, it never does; once running, Python is
+     * interrupted and, if it has not stopped within
+     * `PythonKernel.STOP_GRACE_MS`, the kernel is killed.
+     */
     interrupt: () => void;
+    /** Every output, once the run is over. Never rejects: a failure is an `error` output. */
     result: Promise<Output.Specific[]>;
   }>;
 }
@@ -109,10 +124,10 @@ const handleMessages = ({ worker, bridge, callbacks }: PythonKernel) => {
    * worker paces itself on that; see `Outflow`.
    */
   let unshown = 0;
-  const shown = () => {
+  const acknowledgeShown = () => {
     bridge.memory.markShown(unshown);
     unshown = 0;
-    worker.postMessage({ type: "shown" } satisfies Kernel.Request<"shown">);
+    worker.postMessage({ type: "acknowledgment" } satisfies Kernel.Request<"acknowledgment">);
   };
 
   worker.addEventListener("message", (ev: MessageEvent) => {
@@ -125,23 +140,38 @@ const handleMessages = ({ worker, bridge, callbacks }: PythonKernel) => {
     if (bridge.handle(data)) return;
     if (data.type === "outputs") {
       for (const one of data.outputs) callbacks.output?.(one);
-      if (unshown++ === 0) nextFrame(shown);
-    } else if (data.type === "finished" || data.type === "loaded")
+      if (unshown++ === 0) nextFrame(acknowledgeShown);
+    } else if (data.type === "runEnd" || data.type === "loadEnd")
       callbacks[data.type]?.();
   });
 };
 
+/**
+ * Python, running in a Pyodide worker, reading and writing the page's files
+ * through `environment.fs` and asking the page for `input()`.
+ *
+ * Work is SERIALIZED: `load` and `run` calls each wait for the one before to
+ * finish, in the order they were made. A kernel that has been `kill`ed
+ * answers every later run with an error.
+ *
+ * @example
+ * const kernel = new PythonKernel(PythonKernel.Environment({ fs, input }));
+ * const outputs = await kernel.run({ code, path: "main.py" }).result;
+ */
 export default class PythonKernel {
+  /** The worker Pyodide runs in. */
   readonly worker = new KernelWorker();
+  /** The synchronous channel Python's filesystem and `input()` calls block on. */
   readonly bridge: HostBridge;
   readonly environment: Environment;
 
   readonly callbacks = {
-    loaded: undefined as (() => void) | undefined,
+    loadEnd: undefined as (() => void) | undefined,
     output: undefined as ((output: Output.Specific) => void) | undefined,
-    finished: undefined as (() => void) | undefined,
+    runEnd: undefined as (() => void) | undefined,
   };
 
+  /** Settles once Pyodide has loaded in the worker. `run` and `load` wait for it themselves. */
   readonly ready: Promise<void>;
 
   /**
@@ -166,14 +196,14 @@ export default class PythonKernel {
    * previous operation and the completion handle for this operation.
    */
   private queueOperation() {
-    const done = flatPromise<void>();
+    const completion = flatPromise<void>();
     const previous = this.operationChain.catch((_) => 0);
-    this.operationChain = done.promise;
-    return { previous, done };
+    this.operationChain = completion.promise;
+    return { previous, completion };
   }
 
   /** Wait for a one-shot worker lifecycle signal. */
-  private signal(signal: "loaded" | "finished") {
+  private signal(signal: "loadEnd" | "runEnd") {
     return new Promise<void>((resolve) => (this.callbacks[signal] = resolve));
   }
 
@@ -201,15 +231,15 @@ export default class PythonKernel {
     };
 
     this.ready = new Promise((resolve) => {
-      const onInitialized = (ev: MessageEvent) => {
+      const onInitializeEnd = (ev: MessageEvent) => {
         if (!ev.data) return;
         const data = ev.data as Kernel.Response;
-        if (data.type === "initialized") {
-          worker.removeEventListener("message", onInitialized);
+        if (data.type === "initializeEnd") {
+          worker.removeEventListener("message", onInitializeEnd);
           resolve();
         }
       };
-      worker.addEventListener("message", onInitialized);
+      worker.addEventListener("message", onInitializeEnd);
       this.post(payload);
     });
   }
@@ -240,8 +270,8 @@ export default class PythonKernel {
         traceback: [],
       }),
     );
-    this.callbacks.loaded?.();
-    this.callbacks.finished?.();
+    this.callbacks.loadEnd?.();
+    this.callbacks.runEnd?.();
   }
 
   /**
@@ -250,18 +280,18 @@ export default class PythonKernel {
    * This only resolves imports; it does not execute the code body.
    */
   load(code: string, filename?: string): Promise<void> {
-    const { previous, done } = this.queueOperation();
+    const { previous, completion } = this.queueOperation();
     return new Promise<void>(async (resolve) => {
       try {
         await this.ready;
         await previous;
         if (this.dead) return;
-        const loaded = this.signal("loaded");
+        const loadEnd = this.signal("loadEnd");
         const file = filename ?? defaultPath(this.environment);
         this.post({ type: "load", code, file });
-        await loaded;
+        await loadEnd;
       } finally {
-        done.resolve();
+        completion.resolve();
         resolve();
       }
     });
@@ -269,6 +299,9 @@ export default class PythonKernel {
 
   /**
    * Execute Python code, optionally with lifecycle and output callbacks.
+   *
+   * Runs after every `load` and `run` asked for before it. Returns at once;
+   * the outputs arrive through `on` and `result`.
    */
   run(code: string, on?: Run.On): Run.Job;
   /**
@@ -276,6 +309,7 @@ export default class PythonKernel {
    */
   run(request: {
     code: string;
+    /** Where the code runs as, relative to the filesystem root. Default `temp.py`. */
     path?: string;
     on?: Run.On;
     /**
@@ -309,10 +343,10 @@ export default class PythonKernel {
         : (fromRoot(this.environment, arg.path ?? "temp.py") ??
           defaultPath(this.environment));
 
-    const { previous, done } = this.queueOperation();
+    const { previous, completion } = this.queueOperation();
 
-    let executing = false;
-    let doExecute = true;
+    let isExecuting = false;
+    let shouldExecute = true;
 
     /**
      * Once the worker has been asked to run, the interrupt buffer is asked to
@@ -325,13 +359,13 @@ export default class PythonKernel {
      * which is what the shutdown is for.
      */
     const interrupt = () => {
-      if (!executing) {
-        doExecute = false;
+      if (!isExecuting) {
+        shouldExecute = false;
         return;
       }
       this.interrupt();
       setTimeout(() => {
-        if (executing) this.kill();
+        if (isExecuting) this.kill();
       }, PythonKernel.STOP_GRACE_MS);
     };
 
@@ -341,7 +375,7 @@ export default class PythonKernel {
         await this.ready;
         await previous;
 
-        if (!doExecute) return resolve(outputs);
+        if (!shouldExecute) return resolve(outputs);
 
         this.callbacks.output = (output) => {
           const index = updateIndex(outputs, output);
@@ -359,10 +393,10 @@ export default class PythonKernel {
         this.clearInterrupt();
         on?.start?.();
 
-        const loaded = this.signal("loaded");
-        const finished = this.signal("finished");
+        const loadEnd = this.signal("loadEnd");
+        const runEnd = this.signal("runEnd");
 
-        executing = true;
+        isExecuting = true;
         this.post({
           type: "run",
           code,
@@ -372,8 +406,8 @@ export default class PythonKernel {
           liveUpdates: Boolean(on?.update),
         } satisfies Kernel.Request<"run">);
 
-        await loaded;
-        await finished;
+        await loadEnd;
+        await runEnd;
       } catch (e: any) {
         this.callbacks.output?.(
           make("error", {
@@ -383,8 +417,8 @@ export default class PythonKernel {
           }),
         );
       } finally {
-        executing = false;
-        done.resolve();
+        isExecuting = false;
+        completion.resolve();
         on?.complete?.(outputs);
         resolve(outputs);
       }
@@ -393,7 +427,10 @@ export default class PythonKernel {
     return { interrupt, result };
   }
 
-  /** Terminate worker resources and shared memory handles. */
+  /**
+   * Terminate worker resources and shared memory handles. Unlike `kill`, a
+   * run in progress is not told; its `result` never settles.
+   */
   dispose() {
     this.worker.terminate();
     this.bridge.dispose();
@@ -422,6 +459,7 @@ export default class PythonKernel {
     return PythonKernel.AssetUrl({ value: result.data, path });
   }
 
+  /** Where the filesystem is mounted when nobody says: `/home/pyodide`. */
   static readonly DefaultFileSystemRoot = fs.defaultRoot;
 
   /** Default prompt implementation used by the kernel environment. */
@@ -449,6 +487,11 @@ export default class PythonKernel {
   /** Create a read-write filesystem facade by composing read-only and write-only adapters. */
   static readonly ReadWriteFileSystem = fs.readWrite;
 
+  /**
+   * A `data:` URL for `value`, typed by `mimeType` or guessed from `path`'s
+   * extension. Text that is already a `data:` URL is returned as it is; null
+   * for no value.
+   */
   static AssetUrl({
     value,
     ...rest

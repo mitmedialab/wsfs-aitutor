@@ -23,6 +23,8 @@ import secrets
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
+    Awaitable,
+    Callable,
     Mapping,
     Sequence,
 )
@@ -49,22 +51,30 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from database.sqlmodel_utils.associations import now
-from routes.dependencies import authorize_workspace_access
+from routes.dependencies import (
+    Reach,
+    authorize_workspace_access,
+    authorize_workspace_reach,
+    authorize_workspace_write,
+    still_reaches,
+)
 
 from . import history as history_of
 from . import records
-from .minted import minted_at
+from .minted import mint, minted_at
 from . import clone as cloning
 from . import place as placing
 from . import reconstruct, refusals, service
-from .backend import Backend, backend_dependency, built, get_backend
-from .clone import Cloned
-from .place import Placed
+from .backend import Backend, backend_dependency, is_built, get_backend
+from .clone import CloneResult
+from .place import PlacementResult
+from .watch import WatchedState
 from .contract import (
-    Acknowledged,
-    Clearing,
+    Acknowledgment,
+    ClearedDrafts,
     Create,
-    Executed,
+    Delete,
+    ExecutionRecord,
     Executions,
     History,
     InitializeRequest,
@@ -74,19 +84,20 @@ from .contract import (
     ReconstructionRequest,
     ReconstructionResponse,
     Refusal,
-    Rejected,
     Rejection,
+    RejectedTransaction,
     RoomStanding,
-    RoomStored,
+    StoredVersion,
+    SeenVersions,
     SnapshotEntry,
-    SnapshotTaken,
+    SnapshotRecord,
     StrandedDrafts,
     StreamEvent,
-    Submitted,
+    SubmittedRequest,
     TextContentResponse,
     Write,
 )
-from .controller import WorkspaceController
+from .controller import Notice, StreamItem, WorkspaceController
 from .models import (
     BlobContent,
     Entry,
@@ -96,12 +107,12 @@ from .models import (
     StreamToken,
     TextContent,
 )
-from .stream import Emitted
+from .stream import CommittedEvent
 from .resolve import resolve_content
 
 TOKEN_TTL = timedelta(seconds=60)
 
-SHARDING_ACKNOWLEDGED = "WSFS_WORKSPACES_ARE_ROUTED_STICKILY"
+SHARDING_ACKNOWLEDGMENT = "WSFS_WORKSPACES_ARE_ROUTED_STICKILY"
 
 
 def refuse_to_split_the_brain() -> None:
@@ -117,10 +128,10 @@ def refuse_to_split_the_brain() -> None:
     one instance is the host's promise, and ARCHITECTURE.md invariant 11 says
     what it costs to break it."""
     workers = int(os.getenv("WEB_CONCURRENCY", "1"))
-    if workers > 1 and not os.getenv(SHARDING_ACKNOWLEDGED):
+    if workers > 1 and not os.getenv(SHARDING_ACKNOWLEDGMENT):
         raise RuntimeError(
             f"WEB_CONCURRENCY={workers} would serve one workspace from several "
-            f"processes. Run a single worker, or set {SHARDING_ACKNOWLEDGED} "
+            f"processes. Run a single worker, or set {SHARDING_ACKNOWLEDGMENT} "
             "once each workspace is pinned to exactly one of them."
         )
 
@@ -132,23 +143,23 @@ def refuse_to_split_the_brain() -> None:
 class Reconciliation:
     """Initialize's verdict on a presented outbox, in the order it was given."""
 
-    applied: list[UUID] = field(default_factory=list)
-    rejected: list[Rejection] = field(default_factory=list)
-    events: list[Emitted] = field(default_factory=list)
+    applied_transactions: list[UUID] = field(default_factory=list)
+    rejected_transactions: list[RejectedTransaction] = field(default_factory=list)
+    events: list[CommittedEvent] = field(default_factory=list)
 
     def record(self, transaction: UUID, outcome: service.Outcome) -> None:
         self.events.extend(outcome.events)
         answer = outcome.response
-        if isinstance(answer, Rejected):
-            self.rejected.append(
-                Rejection(
+        if isinstance(answer, Rejection):
+            self.rejected_transactions.append(
+                RejectedTransaction(
                     transaction=transaction,
                     reason=answer.reason,
                     version=answer.version,
                 )
             )
         else:
-            self.applied.append(transaction)
+            self.applied_transactions.append(transaction)
 
 
 @final
@@ -163,16 +174,16 @@ class Stillborn:
     def __init__(self) -> None:
         self._ids: set[UUID] = set()
 
-    def __contains__(self, request: Submitted) -> bool:
+    def __contains__(self, request: SubmittedRequest) -> bool:
         return request.id in self._ids
 
-    def note(self, request: Submitted, outcome: service.Outcome) -> None:
+    def note(self, request: SubmittedRequest, outcome: service.Outcome) -> None:
         if isinstance(request, Create) and outcome.response.rejected:
             self._ids.add(request.id)
 
 
-async def _never_attempted(
-    submission: service.Submission, request: Submitted
+async def _refuse_unattempted(
+    submission: service.Submission, request: SubmittedRequest
 ) -> service.Outcome:
     """Refused without being judged -- and recorded all the same.
 
@@ -181,11 +192,11 @@ async def _never_attempted(
     place to lose work: replay is the path a queue comes home by, so a single
     refused create silently discarded every keystroke queued behind it.
     """
-    return await service.declined(submission, request, Refusal.CREATE_REFUSED)
+    return await service.decline(submission, request, Refusal.CREATE_REFUSED)
 
 
 async def reconcile(
-    submission: service.Submission, outbox: list[Submitted]
+    submission: service.Submission, outbox: list[SubmittedRequest]
 ) -> Reconciliation:
     """An outbox applied in counter order.
 
@@ -196,7 +207,7 @@ async def reconcile(
     stillborn = Stillborn()
     for request in outbox:
         outcome = (
-            await _never_attempted(submission, request)
+            await _refuse_unattempted(submission, request)
             if request in stillborn
             else await service.adjudicate(submission, request)
         )
@@ -231,7 +242,7 @@ async def mint_token(
             position=await backend.schema.stream.high_water(
                 session, submission.workspace
             ),
-            expires=now() + TOKEN_TTL,
+            expires_at=now() + TOKEN_TTL,
         )
     )
     return token
@@ -239,33 +250,35 @@ async def mint_token(
 
 async def claim_token(
     backend: Backend, session: AsyncSession, workspace_id: UUID, token: str
-) -> int:
-    """Single-use by construction: the claim and the lookup are one statement,
+) -> tuple[int, UUID]:
+    """The position the token was bound to, and whose it was.
+
+    Single-use by construction: the claim and the lookup are one statement,
     so two racing connects produce exactly one winner."""
     connection = await session.connection()
-    claimed = (
+    row = (
         await connection.execute(
             delete(StreamToken)
             .where(
                 col(StreamToken.token) == token,
                 col(StreamToken.workspace_id) == workspace_id,
-                col(StreamToken.expires) > func.now(),
+                col(StreamToken.expires_at) > func.now(),
             )
-            .returning(col(StreamToken.position))
+            .returning(col(StreamToken.position), col(StreamToken.user_id))
         )
     ).first()
     await session.commit()
-    if claimed is None:
+    if row is None:
         raise HTTPException(401, "invalid or spent token")
-    return claimed[0]
+    return row[0], row[1]
 
 
 # -- the two units of work every write is one of ------------------------------------
 
 
 @asynccontextmanager
-async def submitting(
-    backend: Backend, controller: WorkspaceController, user_id: UUID
+async def open_submission(
+    backend: Backend, controller: WorkspaceController, user_id: UUID, writable: bool = True
 ) -> AsyncGenerator[service.Submission]:
     """The workspace is not checked for existence here. The host's dependency
     already said this user may reach it; re-deciding that would be this
@@ -279,6 +292,8 @@ async def submitting(
             user=user_id,
             blobs=backend.blobs,
             positions=controller.positions,
+            writable=writable,
+            pinned_names=await backend.watcher.list_pinned(session, controller.workspace_id),
         )
 
 
@@ -287,11 +302,12 @@ async def initialize_within(
     controller: WorkspaceController,
     user_id: UUID,
     body: InitializeRequest,
-) -> tuple[InitializeResponse, list[Emitted]]:
+    writable: bool = True,
+) -> tuple[InitializeResponse, list[CommittedEvent]]:
     """ONE database transaction: adjudicate the outbox in order, settle names,
     snapshot, and mint the position-bound token together. Splitting it apart
     kills the no-flicker and no-gap guarantees silently."""
-    async with submitting(backend, controller, user_id) as submission:
+    async with open_submission(backend, controller, user_id, writable) as submission:
         reconciliation = await reconcile(submission, body.outbox)
         # Before the snapshot, so it shows the names that settled.
         reconciliation.events.extend(await service.settle(submission))
@@ -308,41 +324,46 @@ async def _snapshot_and_token(
     return InitializeResponse(
         token=await mint_token(backend, session, submission),
         entries=await service.snapshot(backend.schema, session, submission.workspace),
-        applied=reconciliation.applied,
-        rejected=reconciliation.rejected,
+        applied_transactions=reconciliation.applied_transactions,
+        rejected_transactions=reconciliation.rejected_transactions,
     )
 
 
 async def apply_within(
-    backend: Backend, controller: WorkspaceController, user_id: UUID, request: Submitted
-) -> tuple[service.Outcome, list[Emitted]]:
-    async with submitting(backend, controller, user_id) as submission:
+    backend: Backend,
+    controller: WorkspaceController,
+    user_id: UUID,
+    request: SubmittedRequest,
+    writable: bool = True,
+) -> tuple[service.Outcome, list[CommittedEvent]]:
+    async with open_submission(backend, controller, user_id, writable) as submission:
         outcome = await service.adjudicate(submission, request)
         events = [*outcome.events, *await service.settle(submission)]
         await submission.session.commit()
         if _room_holds(request, outcome):
-            await backend.keeper.stored(str(request.id), str(request.transaction))
+            await backend.keeper.note_stored(str(request.id), str(request.transaction))
         return outcome, events
 
 
-def _room_holds(request: Submitted, outcome: service.Outcome) -> bool:
+def _room_holds(request: SubmittedRequest, outcome: service.Outcome) -> bool:
     """A room's own write landed as content: the room stands at it now.
 
     Recorded here, with the write, rather than left to the client's later
     note. Between the two a settle would see the file ahead of the room's
-    standing and carry the room's own change back into it.
+    standing and carry the room's own change back into it. See
+    `__tests__/stored.py`.
     """
     return (
         isinstance(request, Write)
         and request.shared
-        and isinstance(outcome.response, Acknowledged)
+        and isinstance(outcome.response, Acknowledgment)
         and not outcome.response.draft
     )
 
 
 async def clone_within(
     backend: Backend, controller: WorkspaceController, user_id: UUID, source: UUID
-) -> tuple[Cloned, list[Emitted]]:
+) -> tuple[CloneResult, list[CommittedEvent]]:
     """ONE database transaction, in the TARGET's controller, for the same
     reason Initialize is one: what is being appended is a tree, and a tree
     half-appended is a workspace holding folders whose contents never arrived.
@@ -351,36 +372,36 @@ async def clone_within(
     Holding both would be two locks in an order nothing agrees on, and a
     workspace cloning itself would deadlock on the first one.
     """
-    async with submitting(backend, controller, user_id) as submission:
-        cloned, events = await cloning.copied_into(submission, source)
+    async with open_submission(backend, controller, user_id) as submission:
+        clone_result, events = await cloning.copy_into(submission, source)
         await submission.session.commit()
-        return cloned, events
+        return clone_result, events
 
 
 async def place_within(
     backend: Backend,
     controller: WorkspaceController,
     user_id: UUID,
-    wanted: Mapping[placing.Segments, str],
+    targets: Mapping[placing.Segments, placing.Content],
     prune: bool,
     overwrite: bool,
-) -> tuple[Placed, list[Emitted]]:
+) -> tuple[PlacementResult, list[CommittedEvent]]:
     """ONE database transaction, like Initialize and like a clone: what is
     being appended is a tree, and a tree half-appended is a workspace holding
     folders whose contents never arrived."""
-    async with submitting(backend, controller, user_id) as submission:
-        placed, events = await placing.placed_into(
-            submission, wanted, prune=prune, overwrite=overwrite
+    async with open_submission(backend, controller, user_id) as submission:
+        placement, events = await placing.place_into(
+            submission, targets, prune=prune, overwrite=overwrite
         )
         await submission.session.commit()
-        return placed, events
+        return placement, events
 
 
 WARMING_GATE = asyncio.Semaphore(8)
 """How many rooms are being filled at once, ACROSS THE PROCESS.
 
 One semaphore rather than one per call, because the alternative bounds the
-wrong thing. `warmed` is awaited inside `add_files` and inside a clone, so a
+wrong thing. `warm_entries` is awaited inside `add_files` and inside a clone, so a
 per-call gate lets N concurrent placements hold N times this many database
 sessions -- while occupying N slots of the admission gate, which sizes its
 reserve believing a slot costs about one connection. Five placements at once
@@ -402,7 +423,7 @@ enough to be polite and large enough that the wall clock is not the sum.
 """
 
 
-async def warmed(backend: Backend, entries: Sequence[UUID]) -> None:
+async def warm_entries(backend: Backend, entries: Sequence[UUID]) -> None:
     """Settle each of these files' rooms, the way the tree does when one is
     made or written.
 
@@ -417,7 +438,7 @@ async def warmed(backend: Backend, entries: Sequence[UUID]) -> None:
     is already committed; a room this could not settle is settled on the next
     open instead. Turning a collaboration server's bad minute into a failed
     clone would be trading something durable for something that is only ever
-    an optimisation.
+    an optimization.
     """
     async def fill(entry: UUID) -> None:
         async with WARMING_GATE:
@@ -443,19 +464,23 @@ source files are a few kilobytes, two orders of magnitude under this.
 """
 
 
-def worth_warming_ahead(placed: Placed, files: Mapping[str, str]) -> list[UUID]:
-    """`placed.files`, less those too large to fill rooms for speculatively.
+def worth_warming_ahead(placement: PlacementResult, files: Mapping[str, placing.Content]) -> list[UUID]:
+    """`placement.files`, less those too large to fill rooms for speculatively,
+    and bytes, which have no room.
 
     Sized from the request rather than read back: the caller already said what
-    each path holds, and `PlacedEntry.path` is the same normalised spelling
-    `place.parsed` keys by, so the two meet exactly.
+    each path holds, and `PlacedEntry.path` is the same normalized spelling
+    `place.parse_files` keys by, so the two meet exactly.
     """
-    sizes = {placing.joined(path): len(text) for path, text in placing.parsed(files).items()}
-    moved = set(placed.files)
+    sizes = {
+        placing.join_path(path): len(text) if isinstance(text, str) else WARM_AHEAD_MOST_CHARS + 1
+        for path, text in placing.parse_files(files).items()
+    }
+    changed_files = set(placement.files)
     return [
         entry.entry
-        for entry in placed.entries
-        if entry.entry in moved and sizes.get(entry.path, 0) <= WARM_AHEAD_MOST_CHARS
+        for entry in placement.entries
+        if entry.entry in changed_files and sizes.get(entry.path, 0) <= WARM_AHEAD_MOST_CHARS
     ]
 
 
@@ -468,7 +493,7 @@ can be garbage-collected before it finishes.
 
 
 def warm_later(backend: Backend, entries: Sequence[UUID]) -> None:
-    """`warmed`, without anybody waiting for it.
+    """`warm_entries`, without anybody waiting for it.
 
     SAFE TO DO LATE because opening a file never depends on this having
     happened: `Rooms.open` settles before it attaches, always, and settling is
@@ -482,7 +507,7 @@ def warm_later(backend: Backend, entries: Sequence[UUID]) -> None:
     held for the whole fill -- seconds per file, for every student opening a
     problem set at once. Detached, the slot is returned with the response.
     What warming costs in connections is bounded process-wide by
-    `WARMING_GATE` however it is started, which is what `RESERVED` in the
+    `WARMING_GATE` however it is started, which is what `RESERVED_CONNECTIONS` in the
     host's admission gate is sized against.
 
     LOST ON SHUTDOWN, and that costs nothing: the rooms it did not reach are
@@ -490,13 +515,13 @@ def warm_later(backend: Backend, entries: Sequence[UUID]) -> None:
     """
     if not entries:
         return
-    task = asyncio.create_task(warmed(backend, entries))
+    task = asyncio.create_task(warm_entries(backend, entries))
     _warming_later.add(task)
     task.add_done_callback(_warming_later.discard)
 
 
 async def content_response(
-    backend: Backend, session: AsyncSession, held: Any
+    backend: Backend, session: AsyncSession, content_row: Any
 ) -> Response:
     """The same answer whether this write landed or not.
 
@@ -504,31 +529,31 @@ async def content_response(
     key of the row keeping it: the transaction is the only name the client
     ever knew it by, and a refusal never became a token anyone can present.
     """
-    if isinstance(held, RefusedText):
+    if isinstance(content_row, RefusedText):
         body = TextContentResponse(
-            content=await refusals.text_of(session, backend.schema.text, held),
-            version=held.transaction,
+            content=await refusals.text_of(session, backend.schema.text, content_row),
+            version=content_row.transaction,
         )
         return JSONResponse(
-            body.model_dump(mode="json"), headers={"ETag": str(held.transaction)}
+            body.model_dump(mode="json"), headers={"ETag": str(content_row.transaction)}
         )
-    if isinstance(held, RefusedBlob):
-        return await blob_response(backend, held.hash, held.mime, str(held.transaction))
-    if isinstance(held, TextContent):
+    if isinstance(content_row, RefusedBlob):
+        return await blob_response(backend, content_row.hash, content_row.mime, str(content_row.transaction))
+    if isinstance(content_row, TextContent):
         body = TextContentResponse(
-            # `committed` and not `at`: everything reaching here was resolved
+            # `read_committed` and not `at`: everything reaching here was resolved
             # out of a read session, so it has landed -- and this is the route
             # a client replaying a backlog hits once per version it missed,
             # which is the whole reason reconstructions are worth keeping.
-            content=await backend.schema.text.committed(
-                session, held.entry_id, held.position
+            content=await backend.schema.text.read_committed(
+                session, content_row.entry_id, content_row.position
             ),
-            version=held.id,
+            version=content_row.id,
         )
         return JSONResponse(
-            body.model_dump(mode="json"), headers={"ETag": str(held.id)}
+            body.model_dump(mode="json"), headers={"ETag": str(content_row.id)}
         )
-    return await blob_response(backend, held.hash, held.mime, str(held.id))
+    return await blob_response(backend, content_row.hash, content_row.mime, str(content_row.id))
 
 
 async def blob_response(backend: Backend, digest: str, mime: str, etag: str) -> Response:
@@ -555,7 +580,7 @@ async def blob_response(backend: Backend, digest: str, mime: str, etag: str) -> 
     )
 
 
-async def referenced_by(
+async def is_blob_referenced(
     backend: Backend, session: AsyncSession, workspace_id: UUID, digest: str
 ) -> bool:
     """Whether any write in this workspace points at these bytes.
@@ -564,14 +589,14 @@ async def referenced_by(
     -- is what scopes a read to a workspace. `hash` is indexed, and the join
     to entries is what makes the answer this workspace's rather than anyone's.
     """
-    referencing = (
+    referencing_query = (
         select(BlobContent)
         .join(Entry, col(Entry.id) == col(BlobContent.entry_id))
         .where(
             col(Entry.workspace_id) == workspace_id, col(BlobContent.hash) == digest
         )
     )
-    if (await session.exec(referencing)).first() is not None:
+    if (await session.exec(referencing_query)).first() is not None:
         return True
 
     # A write that was REFUSED names these bytes too, and they are the only
@@ -579,61 +604,93 @@ async def referenced_by(
     # transaction already; this is the other door onto the same bytes, and the
     # two disagreeing is how one of them ends up serving a 404 for something
     # the other hands over.
-    named = select(RefusedBlob).where(
+    refused_query = select(RefusedBlob).where(
         col(RefusedBlob.workspace_id) == workspace_id, col(RefusedBlob.hash) == digest
     )
-    if (await session.exec(named)).first() is not None:
+    if (await session.exec(refused_query)).first() is not None:
         return True
 
     # Bytes the workspace keeps without a file: a whiteboard's pictures, the
     # tutor's figures. See `LooseBlob`.
-    kept = select(LooseBlob).where(
+    loose_query = select(LooseBlob).where(
         col(LooseBlob.workspace_id) == workspace_id, col(LooseBlob.hash) == digest
     )
-    return (await session.exec(kept)).first() is not None
+    return (await session.exec(loose_query)).first() is not None
 
 
 def declared_size(request: Request) -> int | None:
     """A Store sends Content-Length. Without one, the body's size is unknown
     until it has been buffered -- which is the thing a limit exists to stop."""
-    declared = request.headers.get("content-length")
-    return None if declared is None else int(declared)
+    content_length = request.headers.get("content-length")
+    return None if content_length is None else int(content_length)
 
 
 # -- the stream -----------------------------------------------------------------------
 
 
-def sent(event_payload: dict[str, Any]) -> str:
+def format_event(event_payload: dict[str, Any]) -> str:
     return f"data: {json.dumps(event_payload)}\n\n"
+
+
+def format_notice(notice: Notice) -> str:
+    """A notice, as an event of its own name: a client reading only unnamed
+    events, which are changes to files, never mistakes one for a change."""
+    return f"event: {notice.event}\n{format_event(notice.payload)}"
 
 
 HEARTBEAT = ": hb\n\n"
 
 
 async def follow(
-    backend: Backend, workspace_id: UUID, after: int, queue: asyncio.Queue[Emitted]
+    backend: Backend,
+    workspace_id: UUID,
+    after: int,
+    queue: asyncio.Queue[StreamItem],
+    may_stay: Callable[[], Awaitable[bool]],
+    read_notices: Callable[[], Awaitable[Sequence[Notice]]] | None = None,
 ) -> AsyncIterator[str]:
-    """Replay what the token's position missed, then follow live.
+    """Replay what the token's position missed, then what `read_notices` says
+    stands now (where each watched file does), then follow live, for as
+    long as `may_stay` says the person may still be in the workspace.
 
     Subscribing happens before the replay reads, so an event committed in
     between lands in both -- and the position cursor drops the duplicate.
+    A notice has no position and is sent as it comes. One told between the
+    subscribing and `read_notices`'s read is sent after it, saying the same or
+    newer; the client keeps the state checked last.
+
+    ASKED ONCE A HEARTBEAT. The token was checked when the stream connected,
+    and a stream may stay open for hours; somebody who has since lost the
+    workspace (taken out of the course, a guest whose link was turned off)
+    has the stream ended at the next heartbeat, whether it was idle or busy.
     """
     cursor = after
     async with backend.database.session() as session:
         replay = await backend.schema.stream.since(session, workspace_id, after)
-    for emitted in replay:
-        cursor = emitted.position
-        yield sent(emitted.event.payload())
+    for emission in replay:
+        cursor = emission.position
+        yield format_event(emission.event.payload())
+    for notice in [] if read_notices is None else await read_notices():
+        yield format_notice(notice)
+    loop = asyncio.get_running_loop()
+    checked_at = loop.time()
     while True:
+        if loop.time() - checked_at >= backend.heartbeat_seconds:
+            if not await may_stay():
+                return
+            checked_at = loop.time()
         try:
-            emitted = await asyncio.wait_for(queue.get(), backend.heartbeat_seconds)
+            emission = await asyncio.wait_for(queue.get(), backend.heartbeat_seconds)
         except asyncio.TimeoutError:
             yield HEARTBEAT
             continue
-        if emitted.position <= cursor:
+        if isinstance(emission, Notice):
+            yield format_notice(emission)
             continue
-        cursor = emitted.position
-        yield sent(emitted.event.payload())
+        if emission.position <= cursor:
+            continue
+        cursor = emission.position
+        yield format_event(emission.event.payload())
 
 
 # -- the router, and the work behind it ------------------------------------------------
@@ -642,7 +699,7 @@ async def follow(
 # work behind a route. A consumer in this process -- an assistant assembling
 # the files a user can see, a job writing a file on somebody's behalf -- calls
 # the function instead of making an HTTP request to itself, which is the same
-# work without the serialisation, the socket, or a second copy of its own auth.
+# work without the serialization, the socket, or a second copy of its own auth.
 #
 # THE ONE DIFFERENCE from calling over HTTP is who says which user. Over the
 # wire that is `authorize_workspace_access`, run by FastAPI from the request;
@@ -667,26 +724,27 @@ async def lifespan(_app: FastAPI):
     _ = get_backend()
     yield
     for task in list(_warming_later):
-        _cancelled = task.cancel()
-    if built():
+        _ = task.cancel()
+    if is_built():
         await get_backend().registry.shutdown()
+        await get_backend().watcher.wait_until_settled()
 
 
 router = APIRouter(prefix="/wsfs", lifespan=lifespan)
 
 
 @asynccontextmanager
-async def serving(
+async def hold_controller(
     backend: Backend, workspace_id: UUID
 ) -> AsyncGenerator[WorkspaceController]:
     """The workspace's controller, held for the whole submission."""
-    async with backend.registry.visiting(workspace_id) as controller:
+    async with backend.registry.visit(workspace_id) as controller:
         yield controller
 
 
 async def clone(
     *, source: UUID, target: UUID, user: UUID, warm: bool = True
-) -> Cloned:
+) -> CloneResult:
     """Copy one workspace's live tree into another.
 
     Every file and folder the source can still see, appended to the target as
@@ -710,27 +768,27 @@ async def clone(
     the rooms yourself.
     """
     backend = get_backend()
-    async with serving(backend, target) as controller:
-        cloned = await controller.submit(
+    async with hold_controller(backend, target) as controller:
+        clone_result = await controller.submit(
             lambda: clone_within(backend, controller, user, source)
         )
     if warm:
         # Outside the controller: the workspace's writes are done, and
         # holding its one writer for a couple of seconds per file would
-        # stall everybody else in it for the sake of an optimisation.
-        await warmed(backend, cloned.files)
-    return cloned
+        # stall everybody else in it for the sake of an optimization.
+        await warm_entries(backend, clone_result.files)
+    return clone_result
 
 
 async def place(
     *,
     workspace: UUID,
-    files: Mapping[str, str],
+    files: Mapping[str, placing.Content],
     user: UUID,
     prune: bool = False,
     overwrite: bool = True,
     warm: bool = True,
-) -> Placed:
+) -> PlacementResult:
     """Make a workspace hold these files, at these paths, with this text.
 
     THE WHOLE OF IT, unlike `clone`, which has no route at all. One workspace
@@ -748,9 +806,10 @@ async def place(
     a thing a host may mean and a browser may not -- so they are reachable
     only by calling this, and never by asking for them in a body.
 
-    `files` maps a `/`-separated path to the text it should hold.
-    Folders along the way are created as needed and reused when they are
-    already there.
+    `files` maps a `/`-separated path to the text it should hold, or to
+    bytes already in the blob store (`BinaryBody`, by hash: a copy of
+    another file's). Folders along the way are created as needed and reused
+    when they are already there.
 
     DECLARATIVE, and therefore worth calling twice: a path already holding
     exactly that text is left completely alone -- no transaction, no
@@ -777,17 +836,136 @@ async def place(
     Raises `place.Unusable`, before writing anything, for a call that
     cannot be satisfied at all: a path that is not a path, one path given
     twice, or one path asked to be both a file and the folder above
-    another. What the WORKSPACE declines comes back in `Placed.refused`.
+    another. What the WORKSPACE declines comes back in `PlacementResult.refused_paths`.
     """
     backend = get_backend()
-    wanted = placing.parsed(files)  # raises before the controller is taken
-    async with serving(backend, workspace) as controller:
-        placed = await controller.submit(
-            lambda: place_within(backend, controller, user, wanted, prune, overwrite)
+    targets = placing.parse_files(files)  # raises before the controller is taken
+    async with hold_controller(backend, workspace) as controller:
+        placement = await controller.submit(
+            lambda: place_within(backend, controller, user, targets, prune, overwrite)
         )
     if warm:
-        await warmed(backend, placed.files)
-    return placed
+        await warm_entries(backend, placement.files)
+    return placement
+
+
+async def revise(
+    *,
+    workspace: UUID,
+    path: str,
+    edit: Callable[[str | None], str],
+    user: UUID,
+    warm: bool = True,
+) -> PlacementResult:
+    """Write a file with what `edit` makes of its current text: None when
+    nothing is there (or bytes, or a folder), which it may refuse by raising.
+
+    `place` with the read inside, and that is the point. Reading a file and
+    then placing its edited text is two steps another writer can come between,
+    and the second step would write over them; here the read and the write
+    are one unit of work in the workspace's controller, which serializes the
+    workspace's writes, so an edit always edits what it read. An exception
+    from `edit` writes nothing and is raised from here.
+
+    In-process only, like `place`'s overwrite: it presents no token a client
+    saw. `user` is who this is done on behalf of, and nothing checks them.
+    Raises `place.Unusable` for a path that is not one.
+    """
+    backend = get_backend()
+    target = placing.segments(path)
+    async with hold_controller(backend, workspace) as controller:
+        placement = await controller.submit(
+            lambda: revise_within(backend, controller, user, target, edit)
+        )
+    if warm:
+        await warm_entries(backend, placement.files)
+    return placement
+
+
+async def revise_within(
+    backend: Backend,
+    controller: WorkspaceController,
+    user_id: UUID,
+    target: placing.Segments,
+    edit: Callable[[str | None], str],
+) -> tuple[PlacementResult, list[CommittedEvent]]:
+    async with open_submission(backend, controller, user_id) as submission:
+        paths = placing.held_paths(
+            await backend.schema.tree.nodes(submission.session, controller.workspace_id)
+        )
+        node = paths.get(target)
+        now = (
+            None
+            if node is None or node.is_folder
+            else await placing.text_of(backend.schema, submission.session, node)
+        )
+        text = edit(now)
+        placement, events = await placing.place_into(submission, {target: text})
+        await submission.session.commit()
+        return placement, events
+
+
+async def remove(*, workspace: UUID, path: str, user: UUID) -> str | None:
+    """Delete the file, or the folder and everything in it, at this path.
+
+    In-process only, like `place`'s `prune`, and for the same reason: it
+    presents the tokens it read rather than ones a client saw, so it is "delete
+    whatever is there now" -- a thing a host may mean on somebody's behalf
+    (the tutor tidying its own notes) and a browser may not.
+
+    Answers None once it is gone, or why not: nothing at that path, or the
+    workspace refusing a delete. Raises `place.Unusable` for a path that is
+    not one. `user` is who this is done on behalf of, and nothing checks them.
+    """
+    backend = get_backend()
+    target = placing.segments(path)
+    async with hold_controller(backend, workspace) as controller:
+        return await controller.submit(
+            lambda: remove_within(backend, controller, user, target)
+        )
+
+
+async def remove_within(
+    backend: Backend,
+    controller: WorkspaceController,
+    user_id: UUID,
+    target: placing.Segments,
+) -> tuple[str | None, list[CommittedEvent]]:
+    """ONE database transaction: the subtree deepest first, as `prune`
+    deletes, so no folder is tombstoned with its contents still live."""
+    async with open_submission(backend, controller, user_id) as submission:
+        paths = placing.held_paths(
+            await backend.schema.tree.nodes(submission.session, controller.workspace_id)
+        )
+        to_delete = sorted(
+            (path for path in paths if path[: len(target)] == target),
+            key=len,
+            reverse=True,
+        )
+        if not to_delete:
+            return f"nothing is at {placing.join_path(target)}", []
+        events: list[CommittedEvent] = []
+        for path in to_delete:
+            node = paths[path]
+            outcome = await service.adjudicate(
+                submission,
+                Delete(
+                    transaction=mint(),
+                    id=node.id,
+                    seen_versions=SeenVersions(
+                        name_version=node.name_version,
+                        parent_version=node.parent_version,
+                        deleted_version=node.deleted_version,
+                        content_version=node.content_version,
+                    ),
+                ),
+            )
+            if isinstance(outcome.response, Rejection):
+                await submission.session.rollback()
+                return outcome.response.reason, []
+            events.extend(outcome.events)
+        await submission.session.commit()
+        return None, events
 
 
 @router.post(
@@ -796,25 +974,29 @@ async def place(
 async def initialize(
     workspace_id: Annotated[UUID, APIPath()],
     body: Annotated[InitializeRequest, Body()],
-    user: UUID = Depends(authorize_workspace_access),
+    reach: Reach = Depends(authorize_workspace_reach),
     backend: Backend = Depends(backend_dependency),
 ) -> InitializeResponse:
-    async with serving(backend, workspace_id) as controller:
+    """A reader is answered like anybody else: their queued changes come
+    back refused (`Refusal.READ_ONLY`), their snapshots are recorded."""
+    async with hold_controller(backend, workspace_id) as controller:
         return await controller.submit(
-            lambda: initialize_within(backend, controller, user, body)
+            lambda: initialize_within(backend, controller, reach.user_id, body, reach.writable)
         )
 
 
 @router.post("/workspaces/{workspace_id}/transactions")
 async def transact(
     workspace_id: Annotated[UUID, APIPath()],
-    body: Annotated[Submitted, Body()],
-    user: UUID = Depends(authorize_workspace_access),
+    body: Annotated[SubmittedRequest, Body()],
+    reach: Reach = Depends(authorize_workspace_reach),
     backend: Backend = Depends(backend_dependency),
 ) -> Response:
-    async with serving(backend, workspace_id) as controller:
+    """A change from somebody who may only read is refused, 409 with
+    `Refusal.READ_ONLY`, as a change the workspace can't take is."""
+    async with hold_controller(backend, workspace_id) as controller:
         outcome = await controller.submit(
-            lambda: apply_within(backend, controller, user, body)
+            lambda: apply_within(backend, controller, reach.user_id, body, reach.writable)
         )
     return JSONResponse(
         outcome.response.model_dump(mode="json", exclude_none=True),
@@ -826,9 +1008,9 @@ async def transact(
 async def add_files(
     workspace_id: Annotated[UUID, APIPath()],
     body: Annotated[PlacementRequest, Body()],
-    user: UUID = Depends(authorize_workspace_access),
+    user: UUID = Depends(authorize_workspace_write),
     backend: Backend = Depends(backend_dependency),
-) -> Placed:
+) -> PlacementResult:
     """Add these files, at these paths, with this text.
 
     THE ADDITIVE HALF of `place`, and the only half with a URL. A client
@@ -866,7 +1048,7 @@ async def add_files(
     `WARM_AHEAD_MOST_CHARS` are left for their first open.
     """
     try:
-        placed = await place(
+        placement = await place(
             workspace=workspace_id,
             files=body.files,
             # From the request, never from the body. Over the wire this is
@@ -879,8 +1061,8 @@ async def add_files(
         )
     except placing.Unusable as unusable:
         raise HTTPException(400, str(unusable)) from unusable
-    warm_later(backend, worth_warming_ahead(placed, body.files))
-    return placed
+    warm_later(backend, worth_warming_ahead(placement, body.files))
+    return placement
 
 
 @router.put("/workspaces/{workspace_id}/blobs/{digest}")
@@ -958,8 +1140,8 @@ async def fetch_blob(
     lets into a workspace whose own content log names it.
     """
     async with backend.database.session() as session:
-        referenced = await referenced_by(backend, session, workspace_id, digest)
-    if not (referenced and await backend.blobs.holds(digest)):
+        is_referenced = await is_blob_referenced(backend, session, workspace_id, digest)
+    if not (is_referenced and await backend.blobs.holds(digest)):
         raise HTTPException(404, "no such blob")
     return Response(
         await backend.blobs.read(digest), media_type="application/octet-stream"
@@ -967,7 +1149,7 @@ async def fetch_blob(
 
 
 @router.get("/workspaces/{workspace_id}/entries/{entry_id}/content")
-async def content(
+async def read_content(
     workspace_id: Annotated[UUID, APIPath()],
     entry_id: Annotated[UUID, APIPath()],
     content: UUID | None = None,
@@ -986,7 +1168,7 @@ async def content(
 
 
 @router.get("/workspaces/{workspace_id}/entries/{entry_id}/history")
-async def history(
+async def read_history(
     workspace_id: Annotated[UUID, APIPath()],
     entry_id: Annotated[UUID, APIPath()],
     before: datetime | None = None,
@@ -1003,8 +1185,16 @@ async def history(
 
     Paged by `before` rather than by an offset, because rows arrive while
     somebody is reading and an offset would show one twice or skip one.
+
+    Each accepted version names who saved it, as the host shows a person:
+    the watcher's `people`, which says the same of a watched file's versions.
+    Nobody is named to a caller the host says is not told who people are
+    here (`People.tells`).
     """
     async with backend.database.session() as session:
+        people = backend.watcher.people
+        if people is not None and not await people.tells(session, workspace_id, user):
+            people = None
         versions, more = await history_of.of_entry(
             session,
             workspace_id,
@@ -1012,12 +1202,26 @@ async def history(
             user,
             before,
             max(1, min(limit, 100)),
+            people=people,
         )
         return History(versions=versions, more=more)
 
 
+@router.get("/workspaces/{workspace_id}/watched", response_model_by_alias=True)
+async def list_watched_files(
+    workspace_id: Annotated[UUID, APIPath()],
+    _: UUID = Depends(authorize_workspace_access),
+    backend: Backend = Depends(backend_dependency),
+) -> list[WatchedState]:
+    """The files of this workspace the app acts on (`watch.py`), each with
+    its schema, the version in effect and what is wrong with the version it
+    holds. Empty for a workspace with none."""
+    async with backend.database.session() as session:
+        return await backend.watcher.states(session, workspace_id)
+
+
 @router.get("/workspaces/{workspace_id}/entries/{entry_id}/executions")
-async def executions(
+async def list_executions(
     workspace_id: Annotated[UUID, APIPath()],
     entry_id: Annotated[UUID, APIPath()],
     limit: int = 20,
@@ -1034,14 +1238,14 @@ async def executions(
         )
         return Executions(
             executions=[
-                Executed(
+                ExecutionRecord(
                     transaction=row.id,
                     snapshot=row.snapshot,
                     entry=row.entry_id,
                     at=Occurrence(
-                        minted=minted_at(row.id),
+                        minted_at=minted_at(row.id),
                         offset=row.utc_offset,
-                        accepted=row.timestamp,
+                        accepted_at=row.timestamp,
                     ),
                     outputs=row.outputs,
                     ok=row.ok,
@@ -1052,16 +1256,16 @@ async def executions(
 
 
 @router.get("/workspaces/{workspace_id}/snapshots/{snapshot_id}")
-async def snapshot_taken(
+async def read_snapshot(
     workspace_id: Annotated[UUID, APIPath()],
     snapshot_id: Annotated[UUID, APIPath()],
     _: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
-) -> SnapshotTaken:
+) -> SnapshotRecord:
     """Which entries a snapshot named, and at which versions."""
     async with backend.database.session() as session:
         rows = await records.entries_in(session, workspace_id, snapshot_id)
-        return SnapshotTaken(
+        return SnapshotRecord(
             snapshot=snapshot_id,
             entries=[
                 SnapshotEntry(
@@ -1077,7 +1281,7 @@ async def snapshot_taken(
 
 
 @router.get("/workspaces/{workspace_id}/drafts")
-async def stranded_drafts(
+async def list_stranded_drafts(
     workspace_id: Annotated[UUID, APIPath()],
     _: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
@@ -1090,14 +1294,14 @@ async def stranded_drafts(
     """
     async with backend.database.session() as session:
         return StrandedDrafts(
-            drafts=await refusals.stranded(session, workspace_id)
+            drafts=await refusals.list_stranded(session, workspace_id)
         )
 
 
 @router.post("/workspaces/{workspace_id}/drafts/cleared", status_code=204)
 async def clear_drafts(
     workspace_id: Annotated[UUID, APIPath()],
-    body: Clearing,
+    body: ClearedDrafts,
     _: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
 ) -> None:
@@ -1112,7 +1316,7 @@ async def clear_drafts(
 
 
 @router.post("/workspaces/{workspace_id}/reconstruction")
-async def reconstruction(
+async def reconstruct_entries(
     workspace_id: Annotated[UUID, APIPath()],
     body: ReconstructionRequest,
     _: UUID = Depends(authorize_workspace_access),
@@ -1123,14 +1327,14 @@ async def reconstruction(
     A POST because the question is a list, and a long one -- a snapshot of
     a whole workspace names four tokens per entry. Nothing is mutated.
 
-    The work is `reconstruct.reconstructed`, which anything inside this
+    The work is `reconstruct.reconstruct_filesystem`, which anything inside this
     process can call directly. An assistant assembling the files a user
     could see when they asked a question wants the same answer this
     returns, and should not have to make an HTTP request to itself for it.
     """
     async with backend.database.session() as session:
         return ReconstructionResponse(
-            entries=await reconstruct.reconstructed(
+            entries=await reconstruct.reconstruct_filesystem(
                 session,
                 backend.schema.text,
                 workspace_id,
@@ -1151,31 +1355,45 @@ async def reconstruction(
                 " `: hb` comment every heartbeat. Declared here because"
                 " this payload is what a client's confirmed map is"
                 " mutated by -- an undeclared one could not be generated."
+                " Beside them, `event: watched` events, each a"
+                " `WatchedState` without its schema: where a watched file"
+                " stands, once for each as the stream opens and again"
+                " whenever a check changes it."
             ),
         }
     },
 )
-async def events(
+async def stream_events(
     workspace_id: UUID,
     token: str,
     backend: Backend = Depends(backend_dependency),
 ) -> StreamingResponse:
     """The token is the credential here -- EventSource cannot carry a
     header, which is why it is single-use and position-bound."""
+    # Whether its person may still be in the workspace is asked again every
+    # heartbeat, and the stream ends when they may not (`follow`). Said here
+    # rather than above, which the generated client carries.
     async with backend.database.session() as session:
-        after = await claim_token(backend, session, workspace_id, token)
-    queue: asyncio.Queue[Emitted] = asyncio.Queue()
+        after, user_id = await claim_token(backend, session, workspace_id, token)
+    queue: asyncio.Queue[StreamItem] = asyncio.Queue()
 
-    async def subscribed() -> AsyncIterator[str]:
+    async def is_allowed() -> bool:
+        return await still_reaches(workspace_id, user_id)
+
+    async def read_notices() -> list[Notice]:
+        async with backend.database.session() as session:
+            return await backend.watcher.notices(session, workspace_id)
+
+    async def follow_stream() -> AsyncIterator[str]:
         _ = await backend.registry.acquire_stream(workspace_id, queue)
         try:
-            async for chunk in follow(backend, workspace_id, after, queue):
+            async for chunk in follow(backend, workspace_id, after, queue, is_allowed, read_notices):
                 yield chunk
         finally:
             await backend.registry.release_stream(workspace_id, queue)
 
     return StreamingResponse(
-        subscribed(),
+        follow_stream(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
@@ -1197,7 +1415,7 @@ async def events(
 # bytes a caller supplies into a document other people are reading.
 
 
-async def held(backend: Backend, workspace_id: UUID, entry_id: UUID) -> None:
+async def require_entry_in_workspace(backend: Backend, workspace_id: UUID, entry_id: UUID) -> None:
     """That this workspace is the one this entry belongs to.
 
     The same two lines `resolve_content` opens with, and for the same
@@ -1228,7 +1446,7 @@ async def ensure_room(
     room can hold answers -- bytes written over it, or a deletion -- and
     the caller's own read is the first moment anybody could know that.
     """
-    await held(backend, workspace_id, entry_id)
+    await require_entry_in_workspace(backend, workspace_id, entry_id)
     standing = await backend.keeper.ensure(str(entry_id))
     return RoomStanding(base=None if standing is None else UUID(standing))
 
@@ -1253,16 +1471,16 @@ async def warm_room(
     belongs -- whether a person made it or a workspace was cloned for one.
     Answered before the work starts, because the answer is not the point.
     """
-    await held(backend, workspace_id, entry_id)
+    await require_entry_in_workspace(backend, workspace_id, entry_id)
     later.add_task(backend.keeper.ensure, str(entry_id))
 
 
 @router.post("/workspaces/{workspace_id}/rooms/{entry_id}/stored", status_code=204)
-async def room_stored(
+async def record_stored_version(
     workspace_id: Annotated[UUID, APIPath()],
     entry_id: Annotated[UUID, APIPath()],
-    body: RoomStored,
-    _: UUID = Depends(authorize_workspace_access),
+    body: StoredVersion,
+    _: UUID = Depends(authorize_workspace_write),
     backend: Backend = Depends(backend_dependency),
 ) -> None:
     """A member of this room wrote the file.
@@ -1272,8 +1490,8 @@ async def room_stored(
     the collaboration server what the room contains. One POST here, and
     everybody else's settle finds nothing to do.
     """
-    await held(backend, workspace_id, entry_id)
-    await backend.keeper.stored(str(entry_id), str(body.version))
+    await require_entry_in_workspace(backend, workspace_id, entry_id)
+    await backend.keeper.note_stored(str(entry_id), str(body.version))
 
 
 @router.post("/workspaces/{workspace_id}/rooms/{entry_id}/updates", status_code=204)
@@ -1281,7 +1499,7 @@ async def hand_over(
     workspace_id: Annotated[UUID, APIPath()],
     entry_id: Annotated[UUID, APIPath()],
     request: Request,
-    _: UUID = Depends(authorize_workspace_access),
+    _: UUID = Depends(authorize_workspace_write),
     backend: Backend = Depends(backend_dependency),
 ) -> Response:
     """Put a client's own document update into the room for it.
@@ -1299,7 +1517,7 @@ async def hand_over(
     Sized like a blob, and for the same reason: this is the one route here
     whose body a caller chooses the length of.
     """
-    await held(backend, workspace_id, entry_id)
+    await require_entry_in_workspace(backend, workspace_id, entry_id)
     size = declared_size(request)
     if size is None or size > backend.max_blob_bytes:
         return JSONResponse({"rejected": True, "reason": "too large"}, 413)

@@ -2,9 +2,9 @@
  * What `minted.ts`'s tests call: its functions, with times in and out as ISO
  * strings, which a test can write down. Imported by `minted.ts` as a type only.
  */
-import { accepted, localised, mintedAt, offset, reading } from "./minted";
+import { readAcceptTime, localize, readMintTime, offset, readWallClock } from "./minted";
 
-export const mintedIso = (id: string) => mintedAt(id)?.toISOString();
+export const formatMintTime = (id: string) => readMintTime(id)?.toISOString();
 
 /** A date whose clock says `timezoneOffset`, as `getTimezoneOffset` reports it. */
 export const offsetFor = (timezoneOffset: number) =>
@@ -14,18 +14,18 @@ export const offsetFor = (timezoneOffset: number) =>
     : String(offset({ getTimezoneOffset: () => timezoneOffset } as Date));
 
 export const readingOf = (instant: string, minutes: number | null) => {
-  const read = reading(new Date(instant), minutes);
+  const reading = readWallClock(new Date(instant), minutes);
   return {
-    stamp: read.stamp,
-    hour: read.local.getUTCHours(),
-    offset: read.offset,
-    zoned: read.zoned,
-    instant: read.instant.toISOString(),
+    stamp: reading.stamp,
+    hour: reading.local.getUTCHours(),
+    offset: reading.offset,
+    zoned: reading.zoned,
+    instant: reading.instant.toISOString(),
   };
 };
 
-export const localisedStamp = (minted: string | null, offset: number) =>
-  localised({ minted, offset, accepted: null })?.stamp;
+export const localizeToStamp = (mintedTime: string | null, offset: number) =>
+  localize({ minted_at: mintedTime, offset, accepted_at: null })?.stamp;
 
-export const acceptedIso = (at: string | null) =>
-  accepted({ minted: null, offset: null, accepted: at })?.toISOString();
+export const formatAcceptTime = (at: string | null) =>
+  readAcceptTime({ minted_at: null, offset: null, accepted_at: at })?.toISOString();

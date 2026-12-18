@@ -19,6 +19,20 @@ import path from "node:path";
 export const APP = process.env.APP ?? "http://localhost:5173";
 
 /**
+ * Context options that record every page as a video, when `VIDEO` names a
+ * directory: one `.webm` per page, written when its context closes. Spread
+ * into any `browser.newContext` a script makes itself; {@link newContext}
+ * already does.
+ *
+ *   VIDEO=/some/dir SLOW=150 node e2e/browser/json-dual-editing.mjs
+ *
+ * `SLOW` (milliseconds) waits before each browser action, so a person
+ * watching can follow along; it is read by {@link launch}.
+ */
+export const recording = (viewport = { width: 1500, height: 1000 }) =>
+  process.env.VIDEO ? { recordVideo: { dir: process.env.VIDEO, size: viewport } } : {};
+
+/**
  * FOUND, NOT HARDCODED. Playwright caches a browser per build number and per
  * architecture -- this container has `chromium-1234/chrome-linux` and
  * `chromium-1243/chrome-linux-arm64` side by side -- so a literal path is a
@@ -64,8 +78,10 @@ export const chromePath = () => chromePaths()[0];
  * The launch flag covers the browser process; `ignoreHTTPSErrors` on the
  * context covers requests Playwright routes itself. Without such a proxy
  * both are unnecessary and harmless.
+ *
+ * `args` are more Chromium flags, such as a fake camera (`call.mjs`).
  */
-export const launch = async () => {
+export const launch = async ({ args = [] } = {}) => {
   /**
    * The first that STARTS, not the first that exists: a full build whose
    * system libraries are missing (`libcairo.so.2`, say) fails at launch, and
@@ -74,10 +90,13 @@ export const launch = async () => {
   let failure;
   for (const executablePath of chromePaths()) {
     try {
-      return await chromium.launch({
-        executablePath,
-        args: ["--no-sandbox", "--disable-dev-shm-usage", "--ignore-certificate-errors"],
-      });
+      return keepingVideos(
+        await chromium.launch({
+          executablePath,
+          args: ["--no-sandbox", "--disable-dev-shm-usage", "--ignore-certificate-errors", ...args],
+          slowMo: Number(process.env.SLOW ?? 0),
+        }),
+      );
     } catch (error) {
       failure = error;
     }
@@ -85,9 +104,25 @@ export const launch = async () => {
   throw failure;
 };
 
+/**
+ * With `VIDEO` set, `browser.close()` closes each context first. Playwright
+ * finishes a page's video when its context closes, and closing the browser
+ * alone doesn't wait for that: a script that ended there left empty or cut-off
+ * files.
+ */
+export const keepingVideos = (browser) => {
+  if (!process.env.VIDEO) return browser;
+  const close = browser.close.bind(browser);
+  browser.close = async (...options) => {
+    await Promise.all(browser.contexts().map((context) => context.close().catch(() => {})));
+    return close(...options);
+  };
+  return browser;
+};
+
 export const newContext = async (browser) => {
-  const context = await browser.newContext({ viewport: { width: 1500, height: 1000 }, ignoreHTTPSErrors: true });
-  // `RECORD=1`: every room logs its document's updates (development builds only; see `workspace/room.svelte.ts`).
+  const context = await browser.newContext({ viewport: { width: 1500, height: 1000 }, ignoreHTTPSErrors: true, ...recording() });
+  // `RECORD=1`: every room logs its document's updates (development builds only; see `workspace/room-record.ts`).
   if (process.env.RECORD) await context.addInitScript(() => (window.__record = true));
   return context;
 };
@@ -102,11 +137,11 @@ export const newContext = async (browser) => {
  * only one of those that cannot break when the login page is restyled.
  *
  * The user must be ENROLLED in the course or the workspace renders the word
- * "Forbidden" and nothing else; enrolment has no route. See the SQL in
+ * "Forbidden" and nothing else; enrollment has no route. See the SQL in
  * DRIVING-THE-APP.md.
  */
 /**
- * Enrol `email` in the seeded course, so `enter` finds a workspace rather than
+ * Enroll `email` in the seeded course, so `enter` finds a workspace rather than
  * "Forbidden". Harmless when already enrolled. See `enroll.sh`, which this
  * finds beside itself, whatever folder the script runs from.
  */
@@ -165,6 +200,10 @@ export const openFile = async (page, name) => {
  * keeps a line's element and moves it, by its `top`, rather than moving the
  * element -- after enough edits the page order is not the line order, and
  * reading `innerText` straight off reports a file whose lines are shuffled.
+ *
+ * And a line's `textContent`, not its `innerText`: another person's caret is
+ * drawn inside the line as an absolutely positioned span, which `innerText`
+ * counts as a block and reports as a line break where their caret is.
  */
 export const editorText = async (page) =>
   (
@@ -174,7 +213,7 @@ export const editorText = async (page) =>
         all.map((lines) =>
           [...lines.querySelectorAll(":scope > .view-line")]
             .sort((x, y) => parseFloat(x.style.top) - parseFloat(y.style.top))
-            .map((line) => line.innerText)
+            .map((line) => line.textContent)
             .join("\n"),
         ),
       )
@@ -294,16 +333,23 @@ export const ask = async (page, question, { timeout = 180_000 } = {}) => {
     await page.keyboard.type(question, { delay: 8 });
   });
   const before = (await panel.innerText()).length;
-  await page.getByRole("button", { name: "Submit" }).click();
+  const submit = panel.getByRole("button", { name: "Submit" });
+  await submit.click();
 
-  // The reply streams, so wait for growth and then for it to stop growing --
-  // reading at the first sign of text returns half a sentence.
+  // DONE IS THE BUTTON SAYING "Submit" AGAIN. It says "Stop" from the moment
+  // a question is sent until its answer is finished, tool rounds and all.
+  // Text alone is not enough: a model may write a sentence, then go quiet
+  // while it reads files, and reading at the first pause returns half an
+  // answer -- and the next question, typed over it, is refused. Growth then
+  // stillness is kept as well, for an answer that is drawn a moment after
+  // its stream ends.
   const deadline = Date.now() + timeout;
   let last = -1;
   while (Date.now() < deadline) {
-    await page.waitForTimeout(2_500);
+    await page.waitForTimeout(1_500);
     const text = await panel.innerText();
-    if (text.length > before + question.length + 20 && text.length === last) break;
+    const ready = await submit.isVisible().catch(() => false);
+    if (ready && text.length > before + question.length + 20 && text.length === last) break;
     last = text.length;
   }
   const after = await panel.innerText();

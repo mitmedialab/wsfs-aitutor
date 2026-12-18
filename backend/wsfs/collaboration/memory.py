@@ -17,8 +17,15 @@ from .local import RoomNotFound
 
 @final
 class InMemory:
+    """An `ICollaboration` whose rooms are pycrdt documents in this process.
+
+    For tests only: nothing survives the object.
+    """
+
     def __init__(self) -> None:
         self.rooms: dict[str, Doc[Any]] = {}
+        """Each room's document, by room id. A test may type into one
+        directly, as a member's editor would."""
 
     async def create(self, room: str) -> None:
         self.rooms.setdefault(room, Doc())
@@ -28,6 +35,7 @@ class InMemory:
         return b"" if doc is None else doc.get_update()
 
     async def send(self, room: str, update: bytes) -> None:
+        """Raises `RoomNotFound` for a room nobody created, as a service would."""
         doc = self.rooms.get(room)
         if doc is None:
             raise RoomNotFound(f"room {room} was never created")

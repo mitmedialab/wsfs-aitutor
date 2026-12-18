@@ -1,7 +1,14 @@
+<!--
+  @component
+  Picks one of the courses this person may administer, by name
+  (`GET /admin/course/list`). Its accessible name is "Course".
+-->
 <script lang="ts">
     import { request } from "$lib/api";
+    import SearchSelect from "./SearchSelect.svelte";
 
     interface Props {
+        /** The encoded id of the course chosen; bindable. "" until one is. */
         courseID: string;
     }
 
@@ -13,9 +20,10 @@
         <span class="loading loading-ring w-1/2"></span>
     </center>
 {:then {courses }}
-    <select class="select select-bordered" bind:value={courseID}>
-        {#each courses as course}
-            <option value={course.id}>{course.name}</option>
-        {/each}
-    </select>
+    <SearchSelect
+        bind:value={courseID}
+        placeholder="Search courses"
+        label="Course"
+        options={courses.map((course) => ({ value: course.id, label: course.name }))}
+    />
 {/await}

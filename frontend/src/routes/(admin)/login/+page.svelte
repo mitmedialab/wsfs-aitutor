@@ -1,6 +1,22 @@
+<!--
+  @component
+  The sign-in page, at `/login/?route=<base64 path>`.
+
+  What it offers comes from one request, `GET /login/providers`:
+
+  - **One button per sign-in provider** this deployment has credentials for.
+    Each one is a full page load to `/login/<provider>`, which brings the
+    person back to `route`.
+  - **In development only** (`development` in that answer), signing in as
+    anybody, with no password: one link per seeded person, and a field for
+    any other email. Both are plain page loads of `GET /dev/session`, which
+    sets the same cookie a real sign-in sets and goes on to `route`.
+  - **Neither:** a line saying nothing is set up, and where to read how.
+
+  The last email typed is remembered in `localStorage` (`dev-email`).
+-->
 <script lang="ts">
-  import { goto } from "$app/navigation";
-  import { base64Decode, request } from "$lib/api";
+  import { base64Decode, base64Encode, request } from "$lib/api";
   import type { Data } from "./+page";
 
   interface Props {
@@ -11,108 +27,109 @@
 
   const { route } = data;
 
-  // Only the providers this deployment has credentials for (none, on a fresh
-  // clone: development signs in with the form below).
-  const providers = request("authProviders").then(
-    ({ providers }) => providers,
-    () => [],
-  );
+  /**
+   * Where a sign-in that names nowhere to go lands: the person's courses,
+   * which is what somebody who has just signed in came for.
+   */
+  const COURSES = "/app/";
+
+  /** Where `/dev/session` sends the browser once signed in: a local path. */
+  const destination = (() => {
+    try {
+      const decodedRoute = route ? base64Decode(route) : COURSES;
+      return decodedRoute.startsWith("/") && !decodedRoute.startsWith("//") ? decodedRoute : COURSES;
+    } catch {
+      return COURSES;
+    }
+  })();
+
+  /** The same, as a provider's `?route=` takes it. */
+  const providerRoute = route ?? base64Encode(COURSES);
+
+  const authProviders = request("authProviders");
+
+  const devSession = (email: string) =>
+    `${API_BASE}/dev/session?${new URLSearchParams({ email, route: destination })}`;
 
   let email = $state<string>(localStorage.getItem("dev-email") ?? "");
-  let password = $state<string>();
-  let dev = $state<boolean>();
-
-  const login = {
-    test: async () => {
-      const response = await request("devAuth", "query", {
-        email: email ?? "",
-      });
-
-      document.cookie = `refresh_token=${response.refresh_token}; path=/`;
-      if (route) window.location.href = base64Decode(route);
-      else window.location.href = "/"
-    },
-  };
-
-  $effect(() => {
-    localStorage.setItem("dev-email", email ?? "");
-  });
 </script>
 
-<div class="bg-gray-100 h-screen flex items-center justify-center">
+<div class="bg-gray-100 min-h-screen flex items-center justify-center p-4">
   <div class="w-full max-w-md p-6 bg-white rounded-lg shadow-md">
-    <div class="flex flex-col space-y-4">
-      {#await providers then providers}
+    <h1 class="text-2xl font-semibold text-center mb-6">Sign in</h1>
+
+    {#await authProviders}
+      <div class="flex justify-center"><span class="loading loading-spinner"></span></div>
+    {:then { providers, development }}
+      <div class="flex flex-col space-y-3">
         {#each providers as { path, label }}
           <a
             class="btn btn-outline btn-lg w-full text-xl font-semibold"
-            href="{API_BASE}/login/{path}?route={route}"
+            href="{API_BASE}/login/{path}?route={providerRoute}"
             rel="external"
           >
             {label}
           </a>
         {/each}
+      </div>
 
+      {#if development}
         {#if providers.length > 0}
-          <!-- Divider -->
           <div class="divider">OR</div>
         {/if}
-      {/await}
+        <section aria-labelledby="development-sign-in" class="bg-amber-50 border border-amber-200 rounded-lg p-4">
+          <h2 id="development-sign-in" class="font-semibold">Development sign-in</h2>
+          <p class="text-sm text-gray-600 mb-3">
+            This server runs in development, so anyone can be signed in by email alone. There is no
+            password. A deployment has no such form.
+          </p>
 
-      <!-- Admin Login Form -->
-      <div class="bg-gray-50 p-4 rounded-lg shadow-sm opacity-75">
-        <div class="text-center text-sm text-gray-600 mb-4">
-          Admin access only
-        </div>
+          <ul class="flex flex-col gap-1 mb-4">
+            {#each development.people as person}
+              <li>
+                <a class="btn btn-sm btn-ghost w-full justify-start h-auto py-1" href={devSession(person.email)} rel="external">
+                  <span class="flex flex-col items-start text-left">
+                    <span class="font-mono">{person.email}</span>
+                    <span class="text-xs font-normal text-gray-500">{person.about}</span>
+                  </span>
+                </a>
+              </li>
+            {/each}
+          </ul>
 
-        <!-- Admin Login Form. Not submitted as a form: the button signs in
-             with a request, and a submit would reload this page under it,
-             sometimes before the request has answered. -->
-        <form onsubmit={(event) => event.preventDefault()}>
-          <div class="form-control mb-3">
-            <label class="label">
-              <span class="label-text text-xs">Email</span>
-            </label>
-            <input
-              type="text"
-              placeholder="Enter username"
-              class="input input-sm input-bordered w-full"
-              required
-              bind:value={email}
-            />
-          </div>
-          <div class="form-control mb-3">
-            <label class="label">
-              <span class="label-text text-xs">Password</span>
-            </label>
-            <input
-              type="password"
-              placeholder="Enter password"
-              class="input input-sm input-bordered w-full"
-              bind:value={password}
-            />
-          </div>
-          <div class="flex flex-row items-center justify-center mb-3">
-            <label class="cursor-pointer label">
-              <input
-                type="checkbox"
-                class="checkbox checkbox-sm mr-2"
-                bind:checked={dev}
-              />
-              <span class="label-text text-xs">Dev Mode</span>
-            </label>
-          </div>
-          <button
-            type="submit"
-            class="btn btn-outline btn-sm w-full"
-            onclick={() => {
-              dev ? login.test() : void 0;
-            }}
+          <!-- A plain GET form: the browser loads `/dev/session`, which signs
+               in and redirects, so no script has to install a cookie. -->
+          <form
+            method="GET"
+            action="{API_BASE}/dev/session"
+            class="flex gap-2 items-end"
+            onsubmit={() => localStorage.setItem("dev-email", email)}
           >
-            Sign in as Admin
-          </button>
-        </form>
-      </div>
-    </div>
+            <label class="form-control grow">
+              <span class="label-text text-xs mb-1">Any other email</span>
+              <input
+                name="email"
+                type="email"
+                placeholder="someone@example.edu"
+                class="input input-sm input-bordered w-full"
+                required
+                bind:value={email}
+              />
+            </label>
+            <input type="hidden" name="route" value={destination} />
+            <button type="submit" class="btn btn-sm btn-primary">Sign in</button>
+          </form>
+        </section>
+      {:else if providers.length === 0}
+        <p class="text-sm text-gray-600 text-center">
+          No way to sign in is set up on this server. The README's “Signing in” section says how to
+          add one.
+        </p>
+      {/if}
+    {:catch}
+      <p class="text-sm text-gray-600 text-center" role="alert">
+        The server didn't answer. Try again in a moment.
+      </p>
+    {/await}
   </div>
 </div>

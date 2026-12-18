@@ -63,11 +63,11 @@ class _Base:
     def take(self, count: int) -> bytes:
         return self._units[self._at : self._advance(count)]
 
-    def drop(self, removed: str, *, validate: bool) -> None:
-        was = self._units[self._at : self._advance(utf16_len(removed))]
-        if validate and was != _units(removed):
+    def drop(self, text: str, *, validate: bool) -> None:
+        actual = self._units[self._at : self._advance(utf16_len(text))]
+        if validate and actual != _units(text):
             raise ValueError(
-                f"delete mismatch: expected {removed!r}, found {_text(was)!r}"
+                f"delete mismatch: expected {text!r}, found {_text(actual)!r}"
             )
 
     def rest(self) -> bytes:
@@ -83,7 +83,7 @@ class _Base:
         return end
 
 
-def _appended(op: YjsDeltaOp, base: _Base, *, validate: bool) -> bytes:
+def _append(op: YjsDeltaOp, base: _Base, *, validate: bool) -> bytes:
     if "retain" in op:
         return base.take(op["retain"])
     if "insert" in op:
@@ -99,7 +99,7 @@ def apply_delta(base: str, delta: Delta, *, validate: bool = True) -> str:
     cursor = _Base(base)
     out = bytearray()
     for op in delta:
-        out += _appended(op, cursor, validate=validate)
+        out += _append(op, cursor, validate=validate)
     out += cursor.rest()
     return _text(bytes(out))
 
@@ -110,7 +110,7 @@ def apply_deltas(base: str, deltas: Iterable[Delta], *, validate: bool = True) -
     return base
 
 
-def _merged(delta: Delta, op: YjsDeltaOp) -> Delta:
+def _merge_runs(delta: Delta, op: YjsDeltaOp) -> Delta:
     """Runs of the same operation are one operation."""
     kind, *_ = op
     if delta and kind in delta[-1]:
@@ -151,23 +151,23 @@ def diff_to_delta(before: str, after: str, *, cleanup: str = "Efficiency") -> De
     delta: Delta = []
     for tag, text in parts:
         if text:
-            delta = _merged(delta, _AS_OPERATION[tag](text))
+            delta = _merge_runs(delta, _AS_OPERATION[tag](text))
     return delta
 
 
 def invert_delta(delta: Delta) -> Delta:
     """The delta undoing `delta` -- inserts become deletes, and vice versa."""
-    inverted: Delta = []
+    inverse: Delta = []
     for op in delta:
         if "retain" in op:
-            inverted.append(RetainOperation(retain=op["retain"]))
+            inverse.append(RetainOperation(retain=op["retain"]))
         elif "insert" in op:
-            inverted.append(DeleteOperation(delete=op["insert"]))
+            inverse.append(DeleteOperation(delete=op["insert"]))
         elif "delete" in op:
-            inverted.append(InsertOperation(insert=op["delete"]))
+            inverse.append(InsertOperation(insert=op["delete"]))
         else:
             raise ValueError(f"unknown delta operation: {op!r}")
-    return inverted
+    return inverse
 
 
 def recover_base(

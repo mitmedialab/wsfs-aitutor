@@ -10,24 +10,46 @@ import type {
   FileTreeResetEvent,
 } from "@pierre/trees";
 
+/** Stops the handlers it was returned for. Calling it twice does nothing more. */
 export type Unsubscribe = () => void;
 
+/**
+ * What the tree says, by name, with each event's arguments. Subscribe with
+ * `Tree.Model`'s `subscribe`. A draft (see its `draft`) is not announced until
+ * it is named: then it arrives as `add` under its final path.
+ */
 export type Events = {
-  added: [event: FileTreeAddEvent];
-  removed: [event: FileTreeRemoveEvent];
-  moved: [event: FileTreeMoveEvent];
+  /** A file or folder appeared. */
+  add: [event: FileTreeAddEvent];
+  /** A file or folder went. */
+  remove: [event: FileTreeRemoveEvent];
+  /** A file or folder moved, by a rename or a drop. */
+  move: [event: FileTreeMoveEvent];
+  /** The whole tree was replaced. */
   reset: [event: FileTreeResetEvent];
-  batched: [event: FileTreeBatchEvent];
-  mutated: [event: FileTreeMutationEvent];
-  "selection changed": [paths: readonly string[]];
-  "focus changed": [path: string | null];
-  "search changed": [value: string | null];
-  renamed: [event: FileTreeRenameEvent];
-  "rename refused": [error: string];
-  dropped: [event: FileTreeDropResult];
-  "drop refused": [error: string, context: FileTreeDropContext];
+  /** Several changes landed together. */
+  batch: [event: FileTreeBatchEvent];
+  /**
+   * Any of the five above, said just before the specific one. A named draft's
+   * `add` comes without it.
+   */
+  mutation: [event: FileTreeMutationEvent];
+  "selection change": [paths: readonly string[]];
+  /** The focused row changed; `null` when nothing is focused. */
+  "focus change": [path: string | null];
+  /** The search box changed; `null` when it was closed. */
+  "search change": [value: string | null];
+  /** Someone finished renaming a row in place. */
+  rename: [event: FileTreeRenameEvent];
+  /** A rename was refused, with the reason to show. A blank name says "Name cannot be empty." */
+  "rename refusal": [error: string];
+  /** Someone dropped rows somewhere they were allowed to go. */
+  drop: [event: FileTreeDropResult];
+  /** A drop was refused, with the reason and where it was aimed. */
+  "drop refusal": [error: string, context: FileTreeDropContext];
 };
 
+/** A handler for any of the {@link Events}, by name. Leave out the ones you don't need. */
 export type Handlers = {
   [Name in keyof Events]?: (...args: Events[Name]) => void;
 };
@@ -35,9 +57,11 @@ export type Handlers = {
 /** Storing handlers by name erases their argument types; the two public methods restore them. */
 type ErasedHandler = (...args: any[]) => void;
 
+/** Hands each named event to the handlers subscribed to it, in the order they subscribed. */
 export class Emitter {
   readonly #byName = new Map<keyof Events, Set<ErasedHandler>>();
 
+  /** Start calling `handlers`. Returns the {@link Unsubscribe} that stops all of them. */
   subscribe(handlers: Handlers): Unsubscribe {
     const removals = Object.entries(handlers)
       .filter(([, handler]) => handler !== undefined)
@@ -47,6 +71,11 @@ export class Emitter {
     };
   }
 
+  /**
+   * Call every handler for `name` with `args`. Who hears it is fixed when the
+   * call starts: unsubscribing during it, from any handler, takes effect from
+   * the next event.
+   */
   emit<Name extends keyof Events>(name: Name, ...args: Events[Name]): void {
     const handlers = this.#byName.get(name);
     if (handlers === undefined) return;
@@ -63,21 +92,22 @@ export class Emitter {
   }
 }
 
+/** Says a tree mutation twice: as `mutation`, then by the name for its operation. */
 export const announceMutation = (
   emitter: Emitter,
   event: FileTreeMutationEvent,
 ): void => {
-  emitter.emit("mutated", event);
+  emitter.emit("mutation", event);
   switch (event.operation) {
     case "add":
-      return emitter.emit("added", event);
+      return emitter.emit("add", event);
     case "remove":
-      return emitter.emit("removed", event);
+      return emitter.emit("remove", event);
     case "move":
-      return emitter.emit("moved", event);
+      return emitter.emit("move", event);
     case "reset":
       return emitter.emit("reset", event);
     case "batch":
-      return emitter.emit("batched", event);
+      return emitter.emit("batch", event);
   }
 };

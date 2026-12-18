@@ -205,9 +205,9 @@ try {
 
   // ── 5. Editing the text changes the drawing, in the other tab ─────────────
   console.log("\nediting the text");
-  const colourBefore = shape?.props?.color;
-  // The rectangle's colour, as a person would change it: find it, select the word, type.
-  await find(b, `"color":"${colourBefore}"`);
+  const colorBefore = shape?.props?.color;
+  // The rectangle's color, as a person would change it: find it, select the word, type.
+  await find(b, `"color":"${colorBefore}"`);
   await b.keyboard.press("ArrowRight");
   await b.keyboard.press("ArrowLeft");
   await b.keyboard.press("Shift+Control+ArrowLeft");
@@ -215,7 +215,7 @@ try {
   check(
     await until(a, async () => (await stored()) && shapesIn(await stored())[0]?.props?.color === "red", 20_000),
     "the text edit is stored",
-    `${colourBefore} -> ${shapesIn(await stored())[0]?.props?.color}`,
+    `${colorBefore} -> ${shapesIn(await stored())[0]?.props?.color}`,
   );
   const strokeOf = (page) =>
     shapeIn(page)

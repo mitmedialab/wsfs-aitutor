@@ -92,10 +92,10 @@ class Writer {
     if (required <= this.bytes.byteLength) return;
     let capacity = this.bytes.byteLength;
     while (capacity < required) capacity *= 2;
-    const grown = new Uint8Array(capacity);
-    grown.set(this.bytes.subarray(0, this.length));
-    this.bytes = grown;
-    this.view = new DataView(grown.buffer);
+    const grownBytes = new Uint8Array(capacity);
+    grownBytes.set(this.bytes.subarray(0, this.length));
+    this.bytes = grownBytes;
+    this.view = new DataView(grownBytes.buffer);
   }
 
   u8(value: number) {
@@ -208,16 +208,16 @@ const classify = (value: unknown): Tag =>
 
 const CONTAINERS = new Set<Tag>([TAG.array, TAG.record, TAG.map, TAG.set]);
 
-type Context = { references: References; seen: Set<object> };
+type Context = { references: References; seenObjects: Set<object> };
 
 const SYMBOL_KIND = { known: 0, registered: 1, local: 2 } as const;
 
 const writeSymbol = (writer: Writer, value: symbol) => {
-  const known = KNOWN_SYMBOLS.indexOf(value);
-  if (known >= 0) return writeSymbolAs(writer, SYMBOL_KIND.known, `${known}`);
-  const registered = Symbol.keyFor(value);
-  if (registered !== undefined)
-    return writeSymbolAs(writer, SYMBOL_KIND.registered, registered);
+  const knownIndex = KNOWN_SYMBOLS.indexOf(value);
+  if (knownIndex >= 0) return writeSymbolAs(writer, SYMBOL_KIND.known, `${knownIndex}`);
+  const registeredKey = Symbol.keyFor(value);
+  if (registeredKey !== undefined)
+    return writeSymbolAs(writer, SYMBOL_KIND.registered, registeredKey);
   writeSymbolAs(writer, SYMBOL_KIND.local, value.description ?? "");
 };
 
@@ -344,10 +344,10 @@ function* pairs(values: unknown[]): Generator<[unknown, unknown]> {
     yield [values[index], values[index + 1]];
 }
 
-const enterContainer = ({ seen }: Context, value: object) => {
-  if (seen.has(value))
+const enterContainer = ({ seenObjects }: Context, value: object) => {
+  if (seenObjects.has(value))
     throw new CodecError("Cannot encode a circular structure");
-  seen.add(value);
+  seenObjects.add(value);
 };
 
 /** Only objects and functions can belong to the other thread. */
@@ -368,7 +368,7 @@ const write = (writer: Writer, value: unknown, context: Context) => {
   if (!CONTAINERS.has(tag)) return encoders[tag](writer, value, context);
   enterContainer(context, value as object);
   encoders[tag](writer, value, context);
-  context.seen.delete(value as object);
+  context.seenObjects.delete(value as object);
 };
 
 const read = (reader: Reader, context: Context): any => {
@@ -404,13 +404,13 @@ export const codec = {
   encode(value: unknown, references: References = withoutReferences) {
     const writer = new Writer();
     writer.u8(VERSION);
-    write(writer, value, { references, seen: new Set() });
+    write(writer, value, { references, seenObjects: new Set() });
     return writer.finish();
   },
 
   decode(bytes: Uint8Array, references: References = withoutReferences) {
     const reader = new Reader(rejectShared(bytes));
     readVersion(reader);
-    return read(reader, { references, seen: new Set() });
+    return read(reader, { references, seenObjects: new Set() });
   },
 };

@@ -12,17 +12,21 @@ from uuid import UUID
 
 from conftest import (
     TestClient,
-    TestCourseEvent,
+    TestActivity,
     TestSession,
     TestStudent,
     TestStudentHeader,
     TestWorkspace,
 )
+from database.models.course_activity import CourseActivity
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
-from llms.tutor import tutor
-from llms.tutor.contract import Asking, Attaching
+from llms.tutor import screen
+from llms.tutor.contract import EditorView, ScreenFile, UserQuery
+from llms.tutor.workspace import TutorView
+from routes.__tests__.filesystems import tables as filesystem_tables
+from routes.dependencies import authorize_workspace_access
 from wsfs import models as wsfs
 from wsfs.backend import get_backend
 from wsfs.minted import mint
@@ -67,16 +71,16 @@ class _Client:
             **more,
         )
 
-    async def snapshot(self, entry: UUID, created: UUID, content: UUID) -> tuple[UUID, dict]:
+    async def snapshot(self, entry: UUID, created_version: UUID, content: UUID) -> tuple[UUID, dict]:
         return await self.submit(
             op="snapshot",
             id=str(entry),
             entries=[
                 {
                     "id": str(entry),
-                    "name_version": str(created),
-                    "parent_version": str(created),
-                    "deleted_version": str(created),
+                    "name_version": str(created_version),
+                    "parent_version": str(created_version),
+                    "deleted_version": str(created_version),
                     "content_version": str(content),
                 }
             ],
@@ -92,6 +96,17 @@ class _Client:
         return body and body["content"]
 
 
+def _view(workspace: UUID, user: UUID, snapshot: UUID | None) -> TutorView:
+    """A question's view of the files, as `briefing.brief_tutor` builds one."""
+    return TutorView(
+        backend=get_backend(),
+        workspace_id=workspace,
+        user_id=user,
+        workspace_snapshot_id=snapshot,
+        authorize=authorize_workspace_access,
+    )
+
+
 async def _student_in(
     session: TestSession,
     client: TestClient,
@@ -99,6 +114,7 @@ async def _student_in(
     header: tuple[str, str],
     workspace: UUID,
 ) -> _Client:
+    await filesystem_tables(session)  # who may open a workspace is asked of these
     await WorkspaceSubscription(user_id=student.id, workspace_id=workspace).create(session)
     return _Client(client, header, workspace)
 
@@ -109,60 +125,101 @@ async def test_a_snapshot_may_name_what_the_server_kept_but_did_not_apply(
     test_student: TestStudent,
     test_student_header: TestStudentHeader,
     test_workspace: TestWorkspace,
-    test_course_event: TestCourseEvent,
+    test_activity: TestActivity,
 ):
     await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
     me = await _student_in(
         test_session, test_client, test_student, test_student_header, test_workspace.id
     )
 
-    entry, created = await me.create("main.py", "one")
+    entry, first_version = await me.create("main.py", "one")
 
-    saved, answer = await me.write(entry, created, "two")
+    second_version, answer = await me.write(entry, first_version, "two")
     assert answer["rejected"] is False, answer
-    refused, answer = await me.write(entry, created, "three, against a stale token")
+    refused_version, answer = await me.write(entry, first_version, "three, against a stale token")
     assert answer["rejected"] is True, answer
-    draft, answer = await me.write(entry, saved, "four, reached nobody", draft=True)
+    draft, answer = await me.write(entry, second_version, "four, reached nobody", draft=True)
     assert answer.get("draft") is True, answer
 
     # Kept, and each reads back as the text that was on screen -- through
-    # the route, and through what the tutor is shown for a question asking
-    # with that snapshot.
-    backend = get_backend()
-    for named, text in [
-        (saved, "two"),
-        (refused, "three, against a stale token"),
+    # the route, and through what the tutor reads for a question asking with
+    # that snapshot, which names the file on screen.
+    for version, text in [
+        (second_version, "two"),
+        (refused_version, "three, against a stale token"),
         (draft, "four, reached nobody"),
     ]:
-        taken, answer = await me.snapshot(entry, created, named)
+        snapshot, answer = await me.snapshot(entry, first_version, version)
         assert answer["rejected"] is False, (text, answer)
-        assert await me.text_of(entry, named) == text
-        async with backend.database.session() as session:
-            shown, _ = await tutor._shown(  # pyright: ignore[reportPrivateUsage]
-                session,
-                backend.schema.text,
-                backend.blobs,
-                test_workspace.id,
-                Asking(message=mint(), text="why?", snapshot=taken, attached=[Attaching(entry=entry)]),
-            )
-        assert f"\n{text}\n" in shown, shown
+        assert await me.text_of(entry, version) == text
+        query = UserQuery(
+            message_id=mint(),
+            text="why?",
+            workspace_snapshot_id=snapshot,
+            files_on_screen=[ScreenFile(entry=entry, path="main.py", editor=EditorView(kind="code"))],
+        )
+        view = _view(test_workspace.id, test_student.id, snapshot)
+        description = await screen.describe_screen(view, query)
+        assert "\n- main.py, 1 line" in description, description
+        read_result = await view.read_file({"path": "main.py"})
+        assert read_result["text"].splitlines()[1:] == [f"1\t{text}"], read_result
 
     # A version nobody sent is still a state that never existed.
-    _, answer = await me.snapshot(entry, created, mint())
+    _, answer = await me.snapshot(entry, first_version, mint())
     assert answer["rejected"] is True
     assert "never issued" in answer["reason"]
 
-    # Another workspace's draft is not this workspace's to name.
-    elsewhere = await Workspace(
-        name=f"elsewhere {mint()}",
-        user_id=test_student.id,
-        course_event_id=test_course_event.id,
-    ).create(test_session)
+    # Another workspace's draft (the same student's work in another
+    # activity) is not this workspace's to name.
+    other = await CourseActivity(name=f"elsewhere {mint()}", course_id=test_activity.course_id).create(test_session)
+    elsewhere = await Workspace(name="default", user_id=test_student.id, activity_id=other.id).create(test_session)
     them = await _student_in(
         test_session, test_client, test_student, test_student_header, elsewhere.id
     )
     theirs, theirs_created = await them.create("main.py", "theirs")
     their_draft, answer = await them.write(theirs, theirs_created, "x", draft=True)
     assert answer.get("draft") is True, answer
-    _, answer = await me.snapshot(entry, created, their_draft)
+    _, answer = await me.snapshot(entry, first_version, their_draft)
     assert answer["rejected"] is True
+
+
+async def test_a_question_names_the_files_on_screen_and_what_their_editor_shows(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    """Named, with what the editor shows, and not written out: the tutor
+    reads what it needs, as the files were when the question was asked."""
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(
+        test_session, test_client, test_student, test_student_header, test_workspace.id
+    )
+    entry, first_version = await me.create("main.py", "def f():\n    return 1 / 0\n\nf()\n")
+    other, other_created = await me.create("notes.md", "a secret only a read shows\n")
+    snapshot, answer = await me.snapshot(entry, first_version, first_version)
+    assert answer["rejected"] is False, answer
+
+    query = UserQuery(
+        message_id=mint(),
+        text="why?",
+        workspace_snapshot_id=snapshot,
+        files_on_screen=[
+            ScreenFile(
+                entry=entry,
+                path="src/main.py",
+                editor=EditorView(kind="code", visible_region="lines 1-4 in view; cursor on line 2"),
+            ),
+            ScreenFile(entry=other, path="notes.md", editor=EditorView(kind="code")),
+        ],
+    )
+    description = await screen.describe_screen(_view(test_workspace.id, test_student.id, snapshot), query)
+    # notes.md is not in the snapshot, so it is named without its size.
+    on_screen = description.splitlines()
+    on_screen = on_screen[on_screen.index(next(line for line in on_screen if line.startswith("On their screen"))) + 1 :]
+    assert on_screen == [
+        "- src/main.py, 4 lines -- lines 1-4 in view; cursor on line 2",
+        "- notes.md",
+    ], description
+    assert "return 1 / 0" not in description and "secret" not in description

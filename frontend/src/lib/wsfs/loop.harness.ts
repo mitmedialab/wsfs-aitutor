@@ -4,13 +4,13 @@
  * as a type only.
  */
 import { onTestFinished, vi } from "vitest";
-import { jittered, run, type Cycle } from "./loop";
+import { jitter, run, type Cycle } from "./loop";
 
 export const jitterBounds = (delay: number) => {
-  const drawn = Array.from({ length: 2_000 }, () => jittered(delay));
+  const draws = Array.from({ length: 2_000 }, () => jitter(delay));
   return {
-    inside: drawn.every((one) => one >= delay / 2 && one <= delay),
-    spread: Math.max(...drawn) - Math.min(...drawn) > delay / 4,
+    inside: draws.every((one) => one >= delay / 2 && one <= delay),
+    spread: Math.max(...draws) - Math.min(...draws) > delay / 4,
   };
 };
 
@@ -25,9 +25,9 @@ export const timeline = async (
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
-  const started = Date.now();
-  const said: string[] = [];
-  const at = (what: string) => said.push(`${what}@${Date.now() - started}`);
+  const startTime = Date.now();
+  const log: string[] = [];
+  const at = (what: string) => log.push(`${what}@${Date.now() - startTime}`);
   let tokens = 0;
   let stop = () => {};
 
@@ -48,17 +48,17 @@ export const timeline = async (
       until.addEventListener("abort", () => open && at("taken back"));
       if (scenario === "dropping") return Promise.resolve().then(() => void (open = false));
       if (scenario === "heartbeating") {
-        const beating = setInterval(alive, 500);
-        until.addEventListener("abort", () => clearInterval(beating));
+        const heartbeat = setInterval(alive, 500);
+        until.addEventListener("abort", () => clearInterval(heartbeat));
       }
-      return new Promise<void>((ended) =>
+      return new Promise<void>((end) =>
         until.addEventListener("abort", () => {
           open = false;
-          ended();
+          end();
         }),
       );
     },
-    failed: () => at("failed"),
+    onFailure: () => at("failed"),
   };
 
   const loop = run(cycle, TIMING);
@@ -71,7 +71,7 @@ export const timeline = async (
     const horizon = { refusing: 1_200, dropping: 250, swallowed: 1_150, heartbeating: 3_000 };
     await vi.advanceTimersByTimeAsync(horizon[scenario as keyof typeof horizon] ?? 50);
   }
-  const seen = [...said]; // before stopping, which takes back whatever is open
+  const logBeforeStop = [...log]; // before stopping, which takes back whatever is open
   loop.stop();
-  return seen;
+  return logBeforeStop;
 };

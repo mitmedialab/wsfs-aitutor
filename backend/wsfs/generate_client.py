@@ -68,7 +68,7 @@ def _stub() -> "FastAPI":
     return app
 
 
-def typed(document: pathlib.Path, into: pathlib.Path) -> None:
+def write_types(document: pathlib.Path, into: pathlib.Path) -> None:
     _ = subprocess.run(
         ["npx", "--yes", "openapi-typescript@7", str(document), "-o", str(into)],
         check=True,
@@ -78,7 +78,7 @@ def typed(document: pathlib.Path, into: pathlib.Path) -> None:
 
 def main() -> None:
     _ = DOCUMENT.write_text(json.dumps(_stub().openapi(), indent=2) + "\n")
-    typed(DOCUMENT, TYPES)
+    write_types(DOCUMENT, TYPES)
     print(f"wrote {DOCUMENT.name} and {TYPES.name}")
 
 

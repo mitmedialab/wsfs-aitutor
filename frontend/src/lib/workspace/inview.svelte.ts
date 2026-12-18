@@ -12,16 +12,16 @@ import type { PanelApi } from "dockview";
  * be read live rather than worked out at the moment somebody asks.
  */
 export class InView {
-  readonly #showing = new SvelteSet<Id>();
-  readonly #watching = new Map<Id, { dispose: () => void }>();
+  readonly #visibleIds = new SvelteSet<Id>();
+  readonly #subscriptions = new Map<Id, { dispose: () => void }>();
 
   /**
    * Read as a whole rather than asked per entry, so that anything
    * rendering from it depends on the SET and not on whichever entries
    * happened to exist the first time it looked.
    */
-  get showing(): ReadonlySet<Id> {
-    return this.#showing;
+  get visibleIds(): ReadonlySet<Id> {
+    return this.#visibleIds;
   }
 
   watch(panel: {
@@ -30,21 +30,21 @@ export class InView {
   }) {
     this.forget(panel.id);
     const settle = (visible: boolean) =>
-      visible ? this.#showing.add(panel.id) : this.#showing.delete(panel.id);
+      visible ? this.#visibleIds.add(panel.id) : this.#visibleIds.delete(panel.id);
     settle(panel.api.isVisible);
-    this.#watching.set(
+    this.#subscriptions.set(
       panel.id,
       panel.api.onDidVisibilityChange(({ isVisible }) => settle(isVisible)),
     );
   }
 
   forget(entry: Id) {
-    this.#watching.get(entry)?.dispose();
-    this.#watching.delete(entry);
-    this.#showing.delete(entry);
+    this.#subscriptions.get(entry)?.dispose();
+    this.#subscriptions.delete(entry);
+    this.#visibleIds.delete(entry);
   }
 
   dispose() {
-    for (const entry of [...this.#watching.keys()]) this.forget(entry);
+    for (const entry of [...this.#subscriptions.keys()]) this.forget(entry);
   }
 }

@@ -13,7 +13,7 @@
  * buffer until the terminal has an answer.
  */
 import RunWorker from "./run.worker?worker";
-import type { RunRequest, RunResponse, Written } from "./run.worker";
+import type { RunRequest, RunResponse, WrittenFile } from "./run.worker";
 import { STDIN } from "./protocol";
 import { compile, warm } from "./compiler";
 import { make, type Output } from "../python/output";
@@ -29,8 +29,12 @@ import type {
  */
 export const END_OF_INPUT = "\u0004";
 
+/** What a {@link CppKernel} reads the workspace through, and asks `cin` of. */
 export type Environment = {
-  /** Paths are relative to the workspace root. */
+  /**
+   * Paths are relative to the workspace root. Without `put`, files the
+   * program writes are not kept.
+   */
   fs: Pick<FileSystem.Read, "get" | "listDirectory"> &
     Partial<Pick<FileSystem.Write, "put">>;
   /** Asked when the program reads `cin`; `prompt` is what it printed since its last newline. */
@@ -57,8 +61,8 @@ const directoryOf = (path: string) => path.split("/").slice(0, -1).join("/");
 /** What is too much to copy into a program's world on every run. */
 const LIMITS = { files: 500, file: 8 << 20, total: 32 << 20 };
 
-const bytesOf = (held: string | Uint8Array) =>
-  typeof held === "string" ? new TextEncoder().encode(held) : held;
+const bytesOf = (contents: string | Uint8Array) =>
+  typeof contents === "string" ? new TextEncoder().encode(contents) : contents;
 
 /**
  * Every file in the workspace, as bytes: what the program finds when it opens
@@ -72,13 +76,13 @@ const collect = async (fs: Environment["fs"]) => {
     for (const name of names) {
       if (Object.keys(files).length >= LIMITS.files) return;
       const path = directory ? `${directory}/${name}` : name;
-      const held = await fs.get(path);
-      if (held === undefined || held === null) continue;
-      if (typeof held === "object" && "directory" in held) {
+      const entry = await fs.get(path);
+      if (entry === undefined || entry === null) continue;
+      if (typeof entry === "object" && "directory" in entry) {
         await walk(path);
         continue;
       }
-      const bytes = bytesOf(held);
+      const bytes = bytesOf(entry);
       if (bytes.byteLength > LIMITS.file || total + bytes.byteLength > LIMITS.total)
         continue;
       total += bytes.byteLength;
@@ -92,7 +96,7 @@ const collect = async (fs: Environment["fs"]) => {
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
 /** Text if it is text, because that is what the workspace stores a text file as. */
-const stored = (bytes: Uint8Array) => {
+const decodeIfText = (bytes: Uint8Array) => {
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
@@ -102,6 +106,14 @@ const stored = (bytes: Uint8Array) => {
 
 const MAIN = /\bmain\s*\(/;
 
+/**
+ * Compiles and runs one C or C++ file per `run`, in a fresh worker each time.
+ * See this folder's README for what a program can and cannot do.
+ *
+ * @example
+ * const kernel = new CppKernel({ fs, input });
+ * const outputs = await kernel.run({ code, path: "main.cpp" }).result;
+ */
 export default class CppKernel {
   private worker: Worker | undefined;
   private disposed = false;
@@ -110,8 +122,18 @@ export default class CppKernel {
 
   /** Fetch the toolchain now rather than at the first Run. */
   static readonly warm = warm;
+  /** See {@link runnable}. */
   static readonly runnable = runnable;
 
+  /**
+   * Compile `code` as the file at `path` and run it.
+   *
+   * Every workspace file is copied in first, and sibling sources without a
+   * `main` are linked in. Returns at once. `result` never rejects: a compile
+   * error, a crash, a non-zero exit and a stop all end it with an `error`
+   * output. Files the program wrote are put back into the workspace before
+   * it settles.
+   */
   run(request: { code: string; path: string; on?: On }) {
     const { code, path, on } = request;
     const outputs: Output.Specific[] = [];
@@ -121,7 +143,7 @@ export default class CppKernel {
     };
     const text = (name: "out" | "err", value: string) =>
       emit(make("stream", name, value));
-    const failed = (ename: string, evalue: string) =>
+    const emitError = (ename: string, evalue: string) =>
       emit(make("error", { ename, evalue, traceback: [] }));
 
     let stopped = false;
@@ -148,8 +170,8 @@ export default class CppKernel {
             )
               sources.push(other);
 
-        let announced = false;
-        const compiled = await compile(
+        let hasAnnounced = false;
+        const compilation = await compile(
           {
             // Only what a compiler could want: the rest is for the program.
             files: Object.fromEntries(
@@ -162,20 +184,20 @@ export default class CppKernel {
             language,
           },
           (fraction) => {
-            if (announced || fraction >= 1) return;
-            announced = true;
+            if (hasAnnounced || fraction >= 1) return;
+            hasAnnounced = true;
             text("out", "Downloading the C++ compiler (only needed once)…\n");
           },
         );
         if (stopped || this.disposed) return outputs;
-        if (compiled.log.trim()) text("err", compiled.log);
-        if (!compiled.wasm) {
-          failed("CompileError", "the program did not compile");
+        if (compilation.log.trim()) text("err", compilation.log);
+        if (!compilation.wasm) {
+          emitError("CompileError", "the program did not compile");
           return outputs;
         }
-        await this.execute(compiled.wasm, path, files, emit, (s) => (stop = s), () => stopped);
+        await this.execute(compilation.wasm, path, files, emit, (s) => (stop = s), () => stopped);
       } catch (reason) {
-        failed(
+        emitError(
           "Error",
           reason instanceof Error ? reason.message : String(reason),
         );
@@ -219,9 +241,9 @@ export default class CppKernel {
       const answer = (length: number, text?: string) => {
         if (text !== undefined) {
           // `encodeInto` refuses shared memory, so it goes through a copy.
-          const encoded = new TextEncoder().encode(text).subarray(0, bytes.length);
-          bytes.set(encoded);
-          length = encoded.length;
+          const encodedText = new TextEncoder().encode(text).subarray(0, bytes.length);
+          bytes.set(encodedText);
+          length = encodedText.length;
         }
         Atomics.store(state, STDIN.length, length);
         Atomics.store(state, STDIN.state, STDIN.ANSWERED);
@@ -248,14 +270,14 @@ export default class CppKernel {
             break;
           case "question": {
             // A line longer than the buffer is delivered in pieces by the worker's reads.
-            const typed = await this.environment.input(message.prompt);
+            const line = await this.environment.input(message.prompt);
             if (wasStopped()) break;
-            if (typed === END_OF_INPUT) answer(-1);
-            else answer(0, typed + "\n");
+            if (line === END_OF_INPUT) answer(-1);
+            else answer(0, line + "\n");
             break;
           }
-          case "exited":
-            await this.keep(message.written, emit);
+          case "exit":
+            await this.keep(message.writtenFiles, emit);
             if (message.code !== 0)
               emit(
                 make("error", {
@@ -266,8 +288,8 @@ export default class CppKernel {
               );
             finish();
             break;
-          case "crashed":
-            await this.keep(message.written, emit);
+          case "crash":
+            await this.keep(message.writtenFiles, emit);
             emit(make("error", { ename: "RuntimeError", evalue: message.message, traceback: [] }));
             finish();
             break;
@@ -288,14 +310,14 @@ export default class CppKernel {
 
   /** Files the program wrote go into the workspace, where its author can see them. */
   private async keep(
-    written: Written[],
+    writtenFiles: WrittenFile[],
     emit: (output: Output.Specific) => void,
   ) {
     const { put } = this.environment.fs;
     if (!put) return;
-    for (const { path, bytes } of written) {
+    for (const { path, bytes } of writtenFiles) {
       try {
-        await put(path, stored(bytes));
+        await put(path, decodeIfText(bytes));
       } catch (reason) {
         emit(
           make("stream", "err", `Could not save ${path}: ${reason instanceof Error ? reason.message : reason}\n`),
@@ -304,6 +326,7 @@ export default class CppKernel {
     }
   }
 
+  /** Stop any program running, and refuse to start one that is compiling. */
   dispose() {
     this.disposed = true;
     this.worker?.terminate();

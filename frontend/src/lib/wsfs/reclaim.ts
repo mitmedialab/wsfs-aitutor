@@ -13,7 +13,7 @@
  *
  * WHAT IT COLLECTS. Payloads that no queued row names. They are pure garbage:
  * a payload is stored before the row that names it, and a tab that dies in
- * between leaves one behind -- as does `materialised`, which stores whole text
+ * between leaves one behind -- as does `materialize`, which stores whole text
  * before it re-points a row at it, deliberately (see TODO.md). Nothing has
  * ever collected them.
  *
@@ -34,7 +34,7 @@
  */
 import type { Digest } from "./bytes";
 import type { Id } from "./contract";
-import { referenced } from "./kept";
+import { collectDigests } from "./kept";
 import type { Entry } from "./outbox";
 
 /** Where a pass got to, and what it found. */
@@ -44,7 +44,7 @@ export type Reclamation =
   /** There was nothing to do: usage is under target. */
   | { phase: "clear" }
   /** There was, and now there is not. */
-  | { phase: "freed"; freed: number }
+  | { phase: "freed"; freedBytes: number }
   /**
    * Everything discardable is gone and the store is still nearly full.
    *
@@ -52,7 +52,7 @@ export type Reclamation =
    * it is sending it. `workspaces` is where it is, for a consumer that can
    * offer to go there and let it drain.
    */
-  | { phase: "short"; holding: number; workspaces: Id[] };
+  | { phase: "short"; heldBytes: number; workspaces: Id[] };
 
 /** A payload names its workspace as well as its digest: the store is scoped. */
 type Payload = { workspace: Id; digest: Digest; size: number; at?: number };
@@ -60,7 +60,7 @@ type Payload = { workspace: Id; digest: Digest; size: number; at?: number };
 /** What one pass needs from the store, and nothing else. */
 export type Sweepable = {
   /** Every queued row, across every workspace this origin holds. */
-  queued: () => Promise<{ workspace: Id; entry: Entry }[]>;
+  listQueuedRows: () => Promise<{ workspace: Id; entry: Entry }[]>;
   /** Every stored payload: what it belongs to, how big, and when written. */
   payloads: () => Promise<Payload[]>;
   /** Delete these payloads. Nothing else is ever deleted. */
@@ -77,10 +77,11 @@ export type Headroom = { usage: number; quota: number } | undefined;
  * even when it holds garbage, and sweeping on every write would cost more
  * than the space it recovered.
  */
-export const CROWDED = 0.85;
+export const CROWDED_SHARE = 0.85;
 
-export const crowded = (room: Headroom): boolean =>
-  room !== undefined && room.quota > 0 && room.usage / room.quota > CROWDED;
+/** Whether the origin is more than {@link CROWDED_SHARE} full. False when the browser will not say. */
+export const isCrowded = (room: Headroom): boolean =>
+  room !== undefined && room.quota > 0 && room.usage / room.quota > CROWDED_SHARE;
 
 /**
  * What the browser will say about this origin, if anything.
@@ -114,30 +115,30 @@ export const headroom = async (): Promise<Headroom> => {
 export const collectable = (
   payloads: Payload[],
   rows: { workspace: Id; entry: Entry }[],
-  started: number,
+  startTime: number,
 ): Payload[] => {
-  const wanted = new Map<Id, Set<Digest>>();
+  const wantedDigests = new Map<Id, Set<Digest>>();
   for (const { workspace, entry } of rows) {
-    const held = wanted.get(workspace) ?? new Set<Digest>();
-    for (const digest of referenced([entry])) held.add(digest);
-    wanted.set(workspace, held);
+    const digests = wantedDigests.get(workspace) ?? new Set<Digest>();
+    for (const digest of collectDigests([entry])) digests.add(digest);
+    wantedDigests.set(workspace, digests);
   }
   return payloads.filter(
     (payload) =>
-      (payload.at ?? 0) < started &&
-      !wanted.get(payload.workspace)?.has(payload.digest),
+      (payload.at ?? 0) < startTime &&
+      !wantedDigests.get(payload.workspace)?.has(payload.digest),
   );
 };
 
-const named = ({ workspace, digest }: { workspace: Id; digest: Digest }) =>
+const toKey = ({ workspace, digest }: { workspace: Id; digest: Digest }) =>
   `${workspace}:${digest}`;
 
 /** What is left once the garbage is gone, and which workspaces are holding it. */
-const stillHeld = (payloads: Payload[], gone: Set<string>) => {
-  const kept = payloads.filter((payload) => !gone.has(named(payload)));
+const measureRemaining = (payloads: Payload[], missing: Set<string>) => {
+  const remaining = payloads.filter((payload) => !missing.has(toKey(payload)));
   return {
-    holding: kept.reduce((total, one) => total + one.size, 0),
-    workspaces: [...new Set(kept.map(({ workspace }) => workspace))],
+    heldBytes: remaining.reduce((total, one) => total + one.size, 0),
+    workspaces: [...new Set(remaining.map(({ workspace }) => workspace))],
   };
 };
 
@@ -153,23 +154,23 @@ export const sweep = async (
   room: () => Promise<Headroom>,
   now: () => number,
 ): Promise<Reclamation> => {
-  const started = now();
-  const [rows, payloads] = await Promise.all([store.queued(), store.payloads()]);
+  const startTime = now();
+  const [rows, payloads] = await Promise.all([store.listQueuedRows(), store.payloads()]);
 
-  const garbage = collectable(payloads, rows, started);
-  const freed = garbage.reduce((total, one) => total + one.size, 0);
+  const garbage = collectable(payloads, rows, startTime);
+  const freedBytes = garbage.reduce((total, one) => total + one.size, 0);
   if (garbage.length > 0)
     await store.drop(garbage.map(({ workspace, digest }) => ({ workspace, digest })));
 
   const after = await room();
-  if (!crowded(after)) return freed > 0 ? { phase: "freed", freed } : { phase: "clear" };
+  if (!isCrowded(after)) return freedBytes > 0 ? { phase: "freed", freedBytes } : { phase: "clear" };
 
   /**
    * Still crowded with nothing left to take. Everything below is work that
    * has not been sent, so this names where it is rather than pretending
    * another pass would help.
    */
-  return { phase: "short", ...stillHeld(payloads, new Set(garbage.map(named))) };
+  return { phase: "short", ...measureRemaining(payloads, new Set(garbage.map(toKey))) };
 };
 
 /**
@@ -205,15 +206,15 @@ import type {
 } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
   alone as aloneWith,
-  collected,
+  collectGarbage,
   headroomWhen,
-  swept,
+  sweepStore,
 } from "./reclaim.harness";
 
-declare namespace crowded {
+declare namespace isCrowded {
   /** above 85% of the quota is worth a pass; "cannot tell" is never "fine", and never "crowded" */
   export type Cases = Table<
-    typeof crowded,
+    typeof isCrowded,
     [
       [args: [room: { usage: 90; quota: 100 }], expected: true],
       [args: [room: { usage: 85; quota: 100 }], expected: false],
@@ -231,7 +232,7 @@ declare namespace collectable {
    * that wrote it is still about to write the row that names it.
    */
   export type Garbage = Expect<
-    Invoke<typeof collected, []>,
+    Invoke<typeof collectGarbage, []>,
     "=",
     ["W-1:ORPHAN", "W-2:NAMED-IN-W1", "W-1:UNTIMED"]
   >;
@@ -240,16 +241,16 @@ declare namespace collectable {
 declare namespace sweep {
   /** under target, nothing to say */
   export type Clear = Expect<
-    Invoke<typeof swept, [garbage: false, crowdedAfter: false]>,
+    Invoke<typeof sweepStore, [garbage: false, crowdedAfter: false]>,
     "=",
-    { verdict: { phase: "clear" }; dropped: [] }
+    { verdict: { phase: "clear" }; droppedPayloads: [] }
   >;
 
   /** garbage gone and room enough: how much was freed */
-  export type Freed = Expect<
-    Invoke<typeof swept, [garbage: true, crowdedAfter: false]>,
+  export type FreedSpace = Expect<
+    Invoke<typeof sweepStore, [garbage: true, crowdedAfter: false]>,
     "=",
-    { verdict: { phase: "freed"; freed: 40 }; dropped: ["W-1:ORPHAN"] }
+    { verdict: { phase: "freed"; freedBytes: 40 }; droppedPayloads: ["W-1:ORPHAN"] }
   >;
 
   /**
@@ -258,11 +259,11 @@ declare namespace sweep {
    * another pass would help.
    */
   export type Short = Expect<
-    Invoke<typeof swept, [garbage: true, crowdedAfter: true]>,
+    Invoke<typeof sweepStore, [garbage: true, crowdedAfter: true]>,
     "=",
     {
-      verdict: { phase: "short"; holding: 30; workspaces: ["W-1", "W-2"] };
-      dropped: ["W-1:ORPHAN"];
+      verdict: { phase: "short"; heldBytes: 30; workspaces: ["W-1", "W-2"] };
+      droppedPayloads: ["W-1:ORPHAN"];
     }
   >;
 }

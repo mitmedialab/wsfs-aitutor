@@ -1,11 +1,15 @@
 from .utils import compute_delta
 
+"""The shapes every provider shares: a message, a stream's chunks, and usage."""
+
 from openai.types.chat.chat_completion_message_param import ChatCompletionMessageParam
 from pydantic import BaseModel
 
 from typing import NamedTuple
 
 type Msg = ChatCompletionMessageParam
+"""One message of a conversation, in OpenAI's Chat Completions shape, which
+every provider reads (see `providers.base.Tool` for what tool use adds)."""
 
 
 class Usage(NamedTuple):
@@ -20,44 +24,40 @@ class Usage(NamedTuple):
     cache_read_tokens: int | None = None
     cache_write_tokens: int | None = None
 
-    def merged(self, later: "Usage") -> "Usage":
+    def merge(self, later: "Usage") -> "Usage":
         """This, with every field `later` reports taking precedence."""
         return Usage(*(b if b is not None else a for a, b in zip(self, later)))
 
 
 class Chunk:
-    class Text(NamedTuple):
-        """Represents one text-stream update.
+    """The payloads of a stream's chunks: `Text`, or `Pydantic` for a
+    structured answer."""
 
-        Attributes:
-            delta: New text emitted for this chunk.
-            accumulated: Full text accumulated up to and including this chunk.
-            i: Zero-based chunk index in the stream.
-        """
+    class Text(NamedTuple):
+        """One piece of a streamed answer."""
 
         delta: str
-        accumulated: str
+        """What this chunk added."""
+        accumulated_text: str
+        """The whole answer so far, this chunk included."""
         i: int
+        """This chunk's place in the stream, from 0."""
 
     class Pydantic[ModelT: BaseModel](NamedTuple):
-        """Represents one structured-model stream update.
-
-        Attributes:
-            current: Current model snapshot emitted by the stream.
-            previous: Previous snapshot (None for the first emitted chunk).
-            i: Zero-based chunk index in the stream.
-
-        Methods:
-            compute_delta: Returns changed fields from previous -> current as a
-                nested dictionary. For the first chunk (previous is None), returns
-                the full current model dump.
-        """
+        """One step of a structured answer as it fills in."""
 
         current: ModelT
+        """The model as it stands after this chunk."""
         previous: ModelT | None
+        """As it stood before, or None for the first chunk."""
         i: int
+        """This chunk's place in the stream, from 0."""
 
         def compute_delta(self) -> dict[str, object]:
+            """The fields that changed since `previous`, nested as in the
+            model: empty when none did, and the whole model for the first
+            chunk. A list that changed is given whole. See
+            `utils.compute_delta`."""
             if self.previous is None:
                 return self.current.model_dump(mode="python")
 

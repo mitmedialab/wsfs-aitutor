@@ -1,8 +1,12 @@
 """What a shared room owes the file underneath it, and the updates that settle it.
 
-The room is a Liveblocks document; the file is wsfs. This decides which of the
-two is behind and builds the Yjs update that closes the gap. Nothing here
-reaches Liveblocks.
+The room is a Yjs document in the collaboration service; the file is wsfs.
+This decides which of the two is behind (`plan`) and builds the Yjs update
+that closes the gap (`build_seed_update`, `build_carry_update`). Pure: nothing here reaches a
+service or the database. `keeper.py` does that.
+
+The text lives in the document's `Text` named `CONTENT`, which is what the
+browser's editor binds to.
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ from fast_diff_match_patch import diff
 from pycrdt import Doc, Map, Text
 
 CONTENT = "content"
+"""The name of the room document's shared `Text`."""
 
 
 @dataclass(frozen=True)
@@ -36,8 +41,8 @@ class Standing:
 
 
 @dataclass(frozen=True)
-class Held:
-    """A file, as wsfs reports it."""
+class StoredFile:
+    """A file, as wsfs reports it: its text, and the stored version that says it."""
 
     text: str
     version: str
@@ -52,47 +57,71 @@ class Change:
 
 
 @dataclass(frozen=True)
-class Settled:
-    pass
+class NothingToDo:
+    """The room stands where the file does: nothing to do."""
 
 
 @dataclass(frozen=True)
 class Seed:
+    """Nobody ever filled the room: put the file's whole text in it."""
+
     text: str
     version: str
 
 
 @dataclass(frozen=True)
 class Rebase:
+    """The room already says what the file says: only its base moves."""
+
     version: str
 
 
 @dataclass(frozen=True)
 class Carry:
+    """The file moved on from the room's base: carry that change into the room."""
+
     since: str
+    """The room's base, the stored version the change starts from."""
+    version: str
+    """Where the file stands now."""
+
+
+@dataclass(frozen=True)
+class Replacement:
+    """A room this host never filled that holds text already: brought to the
+    file's text by a diff, never seeded on top.
+
+    Left by a service used before on this database (switched away from and
+    back, after `generation.py` reset), or by a host that lost its table of
+    rooms. Seeded, it would say both its own text and the file's.
+    """
+
+    text: str
     version: str
 
 
-Plan = Union[Settled, Seed, Rebase, Carry]
+Plan = Union[NothingToDo, Seed, Rebase, Carry, Replacement]
+"""What a room needs, as `plan` decides it."""
 
 
 # -- what a room owes ------------------------------------------------------------------
 
 
-def unseeded(room: Standing) -> bool:
+def is_unseeded(room: Standing) -> bool:
     """Nobody has ever filled this room.
 
     Asked of the base and not of the text, because a file is allowed to be
-    empty and a room judged by its text would be seeded again every time.
+    empty. See `test_the_room_of_an_empty_file_is_not_seeded_again`.
     """
     return room.base is None
 
 
-def standing_where_the_file_stands(room: Standing, file: Held) -> bool:
+def is_based_on_file(room: Standing, file: StoredFile) -> bool:
+    """The room's base is the file's current version."""
     return room.base == file.version
 
 
-def already_says_it(room: Standing, file: Held) -> bool:
+def already_says_it(room: Standing, file: StoredFile) -> bool:
     """The same conclusion for a write whose bookkeeping has not arrived yet.
 
     The two travel by different routes -- the write through the server, the
@@ -101,11 +130,18 @@ def already_says_it(room: Standing, file: Held) -> bool:
     return room.text == file.text
 
 
-def plan(room: Standing, file: Held) -> Plan:
-    if unseeded(room):
-        return Seed(text=file.text, version=file.version)
-    if standing_where_the_file_stands(room, file):
-        return Settled()
+def plan(room: Standing, file: StoredFile) -> Plan:
+    """What `room` needs to say what `file` says, asked in this order:
+    `Seed` (or, for an unseeded room that holds text, `Rebase` or
+    `Replacement`), `NothingToDo`, `Rebase`, else `Carry`."""
+    if is_unseeded(room):
+        if not room.text:
+            return Seed(text=file.text, version=file.version)
+        if already_says_it(room, file):
+            return Rebase(version=file.version)
+        return Replacement(text=file.text, version=file.version)
+    if is_based_on_file(room, file):
+        return NothingToDo()
     if already_says_it(room, file):
         return Rebase(version=file.version)
     assert room.base is not None
@@ -115,7 +151,7 @@ def plan(room: Standing, file: Held) -> Plan:
 # -- reading and writing a room --------------------------------------------------------
 
 
-def _opened(update: bytes) -> Doc[Any]:
+def _open_doc(update: bytes) -> Doc[Any]:
     doc = Doc()
     doc[CONTENT] = Text()
     if update:
@@ -125,22 +161,26 @@ def _opened(update: bytes) -> Doc[Any]:
 
 def standing_of(update: bytes, base: str | None) -> Standing:
     """What the room holds, put together with what this host remembers."""
-    return Standing(text=str(_opened(update)[CONTENT]), base=base)
+    return Standing(text=str(_open_doc(update)[CONTENT]), base=base)
 
 
-def seeded(text: str) -> bytes:
-    doc = _opened(b"")
+def build_seed_update(text: str) -> bytes:
+    """A whole new document saying `text`, as an update: what fills a room.
+
+    Send it only to a room nobody filled. Its characters are new ones, so in a
+    room that already says `text` it would say it twice."""
+    doc = _open_doc(b"")
     doc[CONTENT] += text
     return doc.get_update()
 
 
-def carried(live: bytes, change: Change) -> bytes:
+def build_carry_update(live: bytes, change: Change) -> bytes:
     """An update taking the room from what it holds to what the file now says.
 
     Built on the room's LIVE state, because a Yjs update computed against a
     stale one is dropped without a word.
     """
-    doc = _opened(live)
+    doc = _open_doc(live)
     was = doc.get_state()
     _carry(doc[CONTENT], change)
     return doc.get_update(was)
@@ -162,21 +202,20 @@ def _edits(change: Change) -> Iterator[Edit]:
     """`change` as edits positioned in `change.before`.
 
     Both sides are stored versions, so this describes only what that writer
-    did. Diffing from the room instead would call another user's unstored
-    typing text to delete.
+    did. See `test_a_carried_change_keeps_another_member_s_unsaved_typing`.
     """
     at = 0
-    reached = 0
+    after_at = 0
     for op, length in diff(change.before, change.after, timelimit=0, checklines=False):
         if op == "=":
             at += length
-            reached += length
+            after_at += length
         elif op == "-":
             yield Edit(at=at, remove=length, insert="")
             at += length
         else:
-            yield Edit(at=at, remove=0, insert=change.after[reached : reached + length])
-            reached += length
+            yield Edit(at=at, remove=0, insert=change.after[after_at : after_at + length])
+            after_at += length
 
 
 def _elsewhere(before: str, live: str):
@@ -187,7 +226,7 @@ def _elsewhere(before: str, live: str):
     """
     blocks = SequenceMatcher(None, before, live, autojunk=False).get_matching_blocks()
 
-    def moved(at: int) -> int:
+    def map_position(at: int) -> int:
         for starts, lands, size in blocks:
             if at < starts:
                 return lands
@@ -195,30 +234,27 @@ def _elsewhere(before: str, live: str):
                 return lands + (at - starts)
         return len(live)
 
-    return moved
+    return map_position
 
 
 def _upto(before: str, live: str):
     """Where a span ENDING at a position in `before` ends in `live`.
 
-    Not the same question as where the position itself moved to, and the
-    difference is somebody else's typing. A position at the boundary between
-    two matched runs moves FORWARD past anything inserted between them -- so
-    using it as an exclusive end would delete that insertion along with the
-    span. This answers with the end of the run the span was in, which is the
-    last character that actually corresponds to what the writer removed.
+    Not where the position itself moved to: that moves forward past anything
+    typed between two matched runs. This answers with the end of the run the
+    span was in. See `test_a_deletion_spares_what_somebody_typed_just_after_it`.
     """
     blocks = SequenceMatcher(None, before, live, autojunk=False).get_matching_blocks()
 
     def ending(at: int) -> int:
-        reached = 0
+        end = 0
         for starts, lands, size in blocks:
             if at <= starts:
                 break
             if at <= starts + size:
                 return lands + (at - starts)
-            reached = lands + size
-        return reached
+            end = lands + size
+        return end
 
     return ending
 
@@ -242,7 +278,7 @@ def _present(live: str, at: int, insert: str, after: str = "") -> int:
     there is to go on, as before.
     """
     longest = len(os.path.commonprefix([live[at : at + len(insert)], insert]))
-    window = after[:_FOLLOWED]
+    window = after[:_FOLLOWING_LENGTH]
     for have in range(longest, -1, -1):
         if live[at + have : at + have + len(window)] == window:
             return have
@@ -250,7 +286,7 @@ def _present(live: str, at: int, insert: str, after: str = "") -> int:
 
 
 # How much of what follows an insertion has to follow the room's copy of it too.
-_FOLLOWED = 16
+_FOLLOWING_LENGTH = 16
 
 
 def _carry(text: Text, change: Change) -> None:
@@ -260,7 +296,7 @@ def _carry(text: Text, change: Change) -> None:
     whole of the bookkeeping this would otherwise need.
     """
     live = str(text)
-    moved = _elsewhere(change.before, live)
+    live_position = _elsewhere(change.before, live)
     ending = _upto(change.before, live)
     for edit in sorted(_edits(change), key=lambda edit: edit.at, reverse=True):
         if not edit.remove:
@@ -271,22 +307,12 @@ def _carry(text: Text, change: Change) -> None:
             if have < len(edit.insert):
                 text.insert(at + have, edit.insert[have:])
             continue
-        at = moved(edit.at)
+        at = live_position(edit.at)
         if edit.remove:
-            """BOTH ENDS are moved, not the start plus a length.
-
-            `remove` counts characters in `before`, and the room has drifted
-            from `before` -- so the same span is a different length here, and
-            adding the old one walks off the end of somebody else's text. It
-            did: pycrdt PANICS rather than raising ("couldn't remove 65
-            elements, only 49 were removed"), which took the room's whole
-            settle with it.
-
-            Moving the end instead deletes the region that CORRESPONDS to
-            what the writer deleted. It cannot run past the text, because
-            `_elsewhere` never answers beyond it, and it does not eat a
-            neighbour's insertion the way a fixed count does.
-            """
+            # Both ends are placed in the room, not the start plus a length:
+            # the span may be shorter here, and pycrdt panics rather than
+            # raising when a deletion runs past the text. See
+            # `test_a_deletion_never_reaches_past_a_room_that_has_shrunk`.
             end = ending(edit.at + edit.remove)
             if end > at:
                 del text[at:end]

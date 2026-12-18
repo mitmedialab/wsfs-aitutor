@@ -12,10 +12,10 @@ import type * as Y from "yjs";
 import { compile, type Action } from "./compile";
 import { project, walk, type Dialect, type Node, type Projection } from "./parse";
 import { worthShowing as matters } from "./settle";
-import { conflictsIn, keeping, orphansIn, seamsIn, undoerFor, write, type Conflict, type Run } from "./shared";
+import { conflictsIn, keepRun, orphansIn, seamsIn, undoerFor, write, type Conflict, type Run } from "./shared";
 
 /** A conflict worth showing: one that broke something or made a value nobody wrote. */
-export type Shown = Conflict & {
+export type ShownConflict = Conflict & {
   /**
    * `together`: two people inserted at the same place at once.
    * `glued`: one number is the remains of two, joined across a deletion.
@@ -26,7 +26,9 @@ export type Shown = Conflict & {
   node?: Node;
 };
 
+/** What a structured view shows: {@link StructuredEditor.state}. */
 export type State = {
+  /** The text's tree as it is now. */
   projection: Projection;
   /**
    * The last projection with no problems at all -- the design's "last good
@@ -35,13 +37,17 @@ export type State = {
    * one that had any tree. Undefined until there has been one.
    */
   lastGood?: Projection;
-  conflicts: Shown[];
+  /** What two people did at once that is worth showing; empty where the text settles itself. */
+  conflicts: ShownConflict[];
+  /** Whether this editor has a write of its own to take back. */
   canUndo: boolean;
   canRedo: boolean;
 };
 
+/** Whether an action was done, and if not, why, in words to show. */
 export type Outcome = { ok: true } | { ok: false; why: string };
 
+/** How a {@link StructuredEditor} reads, writes and tells. */
 export type Options = {
   dialect: Dialect;
   /**
@@ -49,7 +55,7 @@ export type Options = {
    * can do so. A write into the shared text is not a keystroke, and nothing
    * watching Monaco for keystrokes will see it.
    */
-  wrote?: () => void;
+  onWrite?: () => void;
   /** Whether this editor may write at all. */
   readonly?: boolean;
   /**
@@ -72,16 +78,22 @@ export type Options = {
  * made a value nobody wrote. Lives with the settling rules (`settle.ts`),
  * which ask the same question.
  */
-export const worthShowing = (projection: Projection, conflict: Conflict): Shown | undefined => {
-  const found = matters(projection, conflict);
-  return found && { ...found, kind: "together" };
+export const worthShowing = (projection: Projection, conflict: Conflict): ShownConflict | undefined => {
+  const match = matters(projection, conflict);
+  return match && { ...match, kind: "together" };
 };
 
-export class Structured {
+/**
+ * One structured editor of one shared JSON text: read `state`, `subscribe`
+ * to hear it change, act through `apply`, `undo` and `redo`. See the top of
+ * this file.
+ */
+export class StructuredEditor {
+  /** The file's shared text: the one truth. */
   readonly text: Y.Text;
   readonly options: Options;
   /** This editor's own transactions: what its undo takes back, and nothing else. */
-  readonly origin = { structured: Math.random().toString(36).slice(2) };
+  readonly origin = { structuredEditor: Math.random().toString(36).slice(2) };
 
   #state: State;
   /** The text has changed since `#state` was computed. */
@@ -89,7 +101,7 @@ export class Structured {
   #scheduled = false;
   #listeners = new Set<(state: State) => void>();
   #undo: Y.UndoManager;
-  #observe = () => this.#changed();
+  #observe = () => this.#noteChange();
 
   constructor(text: Y.Text, options: Options) {
     this.text = text;
@@ -97,7 +109,7 @@ export class Structured {
     this.#undo = undoerFor(text, this.origin);
     this.#undo.on("stack-item-added", this.#observe);
     this.#undo.on("stack-item-popped", this.#observe);
-    this.#state = this.#computed(undefined);
+    this.#state = this.#compute(undefined);
     text.observe(this.#observe);
   }
 
@@ -105,7 +117,7 @@ export class Structured {
   get state(): State {
     if (this.#stale) {
       this.#stale = false;
-      this.#state = this.#computed(this.#state);
+      this.#state = this.#compute(this.#state);
     }
     return this.#state;
   }
@@ -120,10 +132,10 @@ export class Structured {
   /** Do what a person asked, if it can be done without breaking anything. */
   apply(action: Action): Outcome {
     if (this.options.readonly) return { ok: false, why: "this file is read-only" };
-    const compiled = compile(this.text.toString(), action, this.options.dialect);
-    if (!compiled.ok) return compiled;
-    write(this.text, compiled.edits, this.origin);
-    this.options.wrote?.();
+    const compilation = compile(this.text.toString(), action, this.options.dialect);
+    if (!compilation.ok) return compilation;
+    write(this.text, compilation.edits, this.origin);
+    this.options.onWrite?.();
     return { ok: true };
   }
 
@@ -134,25 +146,25 @@ export class Structured {
    * its own would be made once per client -- two people each deleting the
    * other's run deletes both.
    */
-  resolve(conflict: Conflict, kept: Run): Outcome {
+  resolve(conflict: Conflict, keptRun: Run): Outcome {
     if (this.options.readonly) return { ok: false, why: "this file is read-only" };
     const now = this.#conflicts(this.state.projection).find(
       (one) => one.offset === conflict.offset && one.length === conflict.length,
     );
-    const run = now?.runs.find((one) => one.client === kept.client && one.text === kept.text);
+    const run = now?.runs.find((one) => one.client === keptRun.client && one.text === keptRun.text);
     if (now === undefined || run === undefined)
       return { ok: false, why: "that has already been settled" };
     /**
      * An orphan has one run, and keeping it means typing it again where it
-     * stands: a fresh insertion between live neighbours, which nothing will
+     * stands: a fresh insertion between live neighbors, which nothing will
      * call an orphan. Everything else keeps one run by dropping the others.
      */
     const edits =
       now.runs.length === 1
         ? run.pieces.map(({ offset, length }) => ({ offset, length, content: this.text.toString().slice(offset, offset + length) }))
-        : keeping(now, run);
+        : keepRun(now, run);
     write(this.text, edits, this.origin);
-    this.options.wrote?.();
+    this.options.onWrite?.();
     return { ok: true };
   }
 
@@ -168,7 +180,7 @@ export class Structured {
       now.runs.flatMap((run) => run.pieces.map(({ offset, length }) => ({ offset, length, content: "" }))),
       this.origin,
     );
-    this.options.wrote?.();
+    this.options.onWrite?.();
     return { ok: true };
   }
 
@@ -177,21 +189,21 @@ export class Structured {
     if (this.options.readonly) return { ok: false, why: "this file is read-only" };
     if (this.text.toString().trim() !== "") return { ok: false, why: "the file is not empty" };
     write(this.text, [{ offset: 0, length: this.text.length, content: kind === "object" ? "{}" : "[]" }], this.origin);
-    this.options.wrote?.();
+    this.options.onWrite?.();
     return { ok: true };
   }
 
   undo(): Outcome {
     if (this.options.readonly || !this.#undo.canUndo()) return { ok: false, why: "nothing to undo" };
     this.#undo.undo();
-    this.options.wrote?.();
+    this.options.onWrite?.();
     return { ok: true };
   }
 
   redo(): Outcome {
     if (this.options.readonly || !this.#undo.canRedo()) return { ok: false, why: "nothing to redo" };
     this.#undo.redo();
-    this.options.wrote?.();
+    this.options.onWrite?.();
     return { ok: true };
   }
 
@@ -201,7 +213,7 @@ export class Structured {
     this.#listeners.clear();
   }
 
-  #computed(previous: State | undefined): State {
+  #compute(previous: State | undefined): State {
     const projection = project(this.text.toString(), this.options.dialect);
     const clean = projection.root !== undefined && projection.problems.length === 0;
     const lastGood = clean
@@ -221,25 +233,25 @@ export class Structured {
    * Both kinds: concurrent insertions worth showing, and tokens glued across
    * a deletion -- the second only where the first did not already say so.
    */
-  #conflicts(projection: Projection): Shown[] {
+  #conflicts(projection: Projection): ShownConflict[] {
     if (this.options.settles) return [];
-    const shown = conflictsIn(this.text)
+    const shownConflicts = conflictsIn(this.text)
       .map((conflict) => worthShowing(projection, conflict))
-      .filter((one): one is Shown => one !== undefined);
+      .filter((one): one is ShownConflict => one !== undefined);
     const tokens: { span: { offset: number; length: number }; node: Node }[] = [];
     for (const node of walk(projection.root)) {
       if (node.kind === "number") tokens.push({ span: node, node });
     }
     for (const seam of seamsIn(this.text, tokens.map((token) => token.span))) {
-      const covered = shown.some(
+      const covered = shownConflicts.some(
         (one) => one.offset < seam.offset + seam.length && seam.offset < one.offset + one.length,
       );
       if (covered) continue;
       const node = tokens.find((token) => token.span.offset === seam.offset)?.node;
-      shown.push({ ...seam, kind: "glued", node });
+      shownConflicts.push({ ...seam, kind: "glued", node });
     }
     for (const orphan of orphansIn(this.text)) {
-      const covered = shown.some(
+      const covered = shownConflicts.some(
         (one) => one.offset < orphan.offset + orphan.length && orphan.offset < one.offset + one.length,
       );
       if (covered) continue;
@@ -248,12 +260,12 @@ export class Structured {
         const span = candidate.property ?? candidate;
         if (span.offset <= orphan.offset && orphan.offset < span.offset + span.length) node = candidate;
       }
-      shown.push({ ...orphan, kind: "orphaned", node });
+      shownConflicts.push({ ...orphan, kind: "orphaned", node });
     }
-    return shown.sort((a, b) => a.offset - b.offset);
+    return shownConflicts.sort((a, b) => a.offset - b.offset);
   }
 
-  #changed() {
+  #noteChange() {
     this.#stale = true;
     if (this.#scheduled || this.#listeners.size === 0) return;
     this.#scheduled = true;
@@ -274,14 +286,14 @@ import type {
   keepsTheLastGoodTree,
   quietWhenHarmless,
   readonlyRefuses,
-  settledOnce,
+  resolveTwice,
   showsANumberConflict,
-  shownAfter,
+  actTogether,
   undoesEach,
   undoesOnlyItsOwn,
 } from "./structured.harness";
 
-declare namespace Structured {
+declare namespace StructuredEditor {
   /** each action undoes as one step, and all of them restore the text byte for byte */
   export type Undo = Expect<Invoke<typeof undoesEach, []>, "=", { restored: true; eachStep: true; canUndo: true }>;
 
@@ -306,8 +318,8 @@ declare namespace Structured {
     Invoke<typeof keepsTheLastGoodTree, []>,
     "=",
     {
-      emptied: { root: false; lastGood: "object" };
-      broken: { root: "object"; lastGoodIsNow: '{\n  "name": "demo",\n  "count": 10,\n  "tags": ["a", "b"]\n}' };
+      afterEmptying: { root: false; lastGood: "object" };
+      afterBreaking: { root: "object"; lastGoodIsNow: '{\n  "name": "demo",\n  "count": 10,\n  "tags": ["a", "b"]\n}' };
     }
   >;
 
@@ -315,15 +327,15 @@ declare namespace Structured {
   export type NumberConflict = Expect<
     Invoke<typeof showsANumberConflict, []>,
     "=",
-    { shown: [{ on: ["n"]; offered: ["20", "30"] }]; sameOnBoth: true; after: '{"n": 20, "m": 1}'; left: 0 }
+    { conflicts: [{ on: ["n"]; choices: ["20", "30"] }]; sameOnBoth: true; after: '{"n": 20, "m": 1}'; left: 0 }
   >;
 
   /** two different keys added at once: a structural conflict, and not worth anybody's attention */
-  export type Harmless = Expect<Invoke<typeof quietWhenHarmless, []>, "=", { shown: 0; problems: 0 }>;
+  export type Harmless = Expect<Invoke<typeof quietWhenHarmless, []>, "=", { conflicts: 0; problems: 0 }>;
 
   /** settled by somebody else first: the second choice is refused, not applied on top */
-  export type SettledOnce = Expect<
-    Invoke<typeof settledOnce, []>,
+  export type SingleSettlement = Expect<
+    Invoke<typeof resolveTwice, []>,
     "=",
     { again: { ok: false; why: "that has already been settled" }; text: '{"n": 30}' }
   >;
@@ -336,16 +348,16 @@ declare namespace Structured {
    * kinds no parser can see: values GLUED across a deletion (`[72, 3]`,
    * `"count": 17`) and entries ORPHANED by the removal of what held them.
    */
-  export type Shown = Table<
-    typeof shownAfter,
+  export type ShownConflicts = Table<
+    typeof actTogether,
     [
-      [args: [initial: '{"n": 10}', a: [["n"], { op: "set"; value: 20 }], b: [["n"], { op: "set"; value: 30 }]], expected: { text: '{"n": 2030}'; shown: ["together: 20 | 30"] }],
-      [args: [initial: '{"items": [1, 2, 3]}', a: [["items", 0], { op: "remove" }], b: [["items", 0], { op: "set"; value: 7 }]], expected: { text: '{"items": [72, 3]}'; shown: ["glued: 7 | 2"] }],
-      [args: [initial: '{"count": 1, "items": [1, 2]}', a: [["items"], { op: "remove" }], b: [["items", 0], { op: "set"; value: 7 }]], expected: { text: '{"count": 17}'; shown: ["glued: 1 | 7"] }],
-      [args: [initial: '{"items": [1, 2]}', a: [["items"], { op: "set"; value: 7 }], b: [["items", 0], { op: "set"; value: 7 }]], expected: { text: '{"items": 77}'; shown: ["glued: 7 | 7"] }],
-      [args: [initial: '{"a": 1, "f": {"on": true}}', a: [["f"], { op: "remove" }], b: [["f"], { op: "add"; key: "new"; value: 1 }]], expected: { text: '{"a": 1, "new": 1}'; shown: ['orphaned: , "new": 1'] }],
-      [args: [initial: '{"s": "foo"}', a: [["s"], { op: "set"; value: "bar" }], b: [["s"], { op: "set"; value: "baz" }]], expected: { text: '{"s": "bar""baz"}'; shown: ['together: "bar" | "baz"'] }],
-      [args: [initial: '{"a": 1, "b": 2}', a: [["a"], { op: "set"; value: 5 }], b: [["b"], { op: "set"; value: 6 }]], expected: { text: '{"a": 5, "b": 6}'; shown: [] }],
+      [args: [initial: '{"n": 10}', a: [["n"], { op: "set"; value: 20 }], b: [["n"], { op: "set"; value: 30 }]], expected: { text: '{"n": 2030}'; conflicts: ["together: 20 | 30"] }],
+      [args: [initial: '{"items": [1, 2, 3]}', a: [["items", 0], { op: "remove" }], b: [["items", 0], { op: "set"; value: 7 }]], expected: { text: '{"items": [72, 3]}'; conflicts: ["glued: 7 | 2"] }],
+      [args: [initial: '{"count": 1, "items": [1, 2]}', a: [["items"], { op: "remove" }], b: [["items", 0], { op: "set"; value: 7 }]], expected: { text: '{"count": 17}'; conflicts: ["glued: 1 | 7"] }],
+      [args: [initial: '{"items": [1, 2]}', a: [["items"], { op: "set"; value: 7 }], b: [["items", 0], { op: "set"; value: 7 }]], expected: { text: '{"items": 77}'; conflicts: ["glued: 7 | 7"] }],
+      [args: [initial: '{"a": 1, "f": {"on": true}}', a: [["f"], { op: "remove" }], b: [["f"], { op: "add"; key: "new"; value: 1 }]], expected: { text: '{"a": 1, "new": 1}'; conflicts: ['orphaned: , "new": 1'] }],
+      [args: [initial: '{"s": "foo"}', a: [["s"], { op: "set"; value: "bar" }], b: [["s"], { op: "set"; value: "baz" }]], expected: { text: '{"s": "bar""baz"}'; conflicts: ['together: "bar" | "baz"'] }],
+      [args: [initial: '{"a": 1, "b": 2}', a: [["a"], { op: "set"; value: 5 }], b: [["b"], { op: "set"; value: 6 }]], expected: { text: '{"a": 5, "b": 6}'; conflicts: [] }],
     ]
   >;
 }

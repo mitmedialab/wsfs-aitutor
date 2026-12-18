@@ -26,13 +26,13 @@ export type RunRequest = {
 };
 
 /** A file the program created or changed. */
-export type Written = { path: string; bytes: Uint8Array };
+export type WrittenFile = { path: string; bytes: Uint8Array };
 
 export type RunResponse =
   | { type: "lines"; stream: "stdout" | "stderr"; text: string }
   | { type: "question"; prompt: string }
-  | { type: "exited"; code: number; written: Written[] }
-  | { type: "crashed"; message: string; written: Written[] };
+  | { type: "exit"; code: number; writtenFiles: WrittenFile[] }
+  | { type: "crash"; message: string; writtenFiles: WrittenFile[] };
 
 const send = (message: RunResponse) => postMessage(message);
 
@@ -94,7 +94,7 @@ class Stdout extends Fd {
 
 /** Blocks the worker until the page has an answer; `Atomics.wait` is why this is a worker. */
 class Stdin extends Fd {
-  private held = new Uint8Array(0);
+  private buffer = new Uint8Array(0);
   private eof = false;
   constructor(
     private control: Int32Array,
@@ -110,9 +110,9 @@ class Stdin extends Fd {
     return { ret: 0, fdstat };
   }
   fd_read(size: number) {
-    if (this.held.length === 0 && !this.eof) this.fill();
-    const data = this.held.slice(0, size);
-    this.held = this.held.slice(size);
+    if (this.buffer.length === 0 && !this.eof) this.fill();
+    const data = this.buffer.slice(0, size);
+    this.buffer = this.buffer.slice(size);
     return { ret: 0, data };
   }
   private fill() {
@@ -128,7 +128,7 @@ class Stdin extends Fd {
       this.eof = true;
       return;
     }
-    this.held = this.data.slice(0, length);
+    this.buffer = this.data.slice(0, length);
   }
 }
 
@@ -145,9 +145,9 @@ const mount = (files: Record<string, Uint8Array>) => {
       const existing = at.contents.get(part);
       if (existing instanceof Directory) at = existing;
       else {
-        const made = new Directory(new Map());
-        at.contents.set(part, made);
-        at = made;
+        const directory = new Directory(new Map());
+        at.contents.set(part, directory);
+        at = directory;
       }
     }
     at.contents.set(name, new File(bytes));
@@ -157,7 +157,7 @@ const mount = (files: Record<string, Uint8Array>) => {
 
 /** What differs from what the program started with. */
 const changes = (root: Directory, before: Record<string, Uint8Array>) => {
-  const written: Written[] = [];
+  const writes: WrittenFile[] = [];
   const walk = (directory: Directory, prefix: string) => {
     for (const [name, entry] of directory.contents) {
       const path = prefix + name;
@@ -165,17 +165,17 @@ const changes = (root: Directory, before: Record<string, Uint8Array>) => {
       else if (entry instanceof File) {
         const was = before[path];
         if (was === undefined || !sameBytes(was, entry.data))
-          written.push({ path, bytes: entry.data });
+          writes.push({ path, bytes: entry.data });
       }
     }
   };
   walk(root, "");
-  return written;
+  return writes;
 };
 
 addEventListener("message", async (event: MessageEvent<RunRequest>) => {
   const { wasm, args, control, data, files } = event.data;
-  const preopened = new PreopenDirectory(".", mount(files).contents);
+  const currentDirectory = new PreopenDirectory(".", mount(files).contents);
   const out = new Lines("stdout");
   const err = new Lines("stderr");
   try {
@@ -187,7 +187,7 @@ addEventListener("message", async (event: MessageEvent<RunRequest>) => {
         new Stdout(out),
         new Stdout(err),
         // "." is what a relative path in the program is looked up in.
-        preopened,
+        currentDirectory,
       ],
     );
     const module = await WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>);
@@ -201,14 +201,14 @@ addEventListener("message", async (event: MessageEvent<RunRequest>) => {
       out.end();
       err.end();
     }
-    send({ type: "exited", code, written: changes(preopened.dir as Directory, files) });
+    send({ type: "exit", code, writtenFiles: changes(currentDirectory.dir as Directory, files) });
   } catch (reason) {
     out.end();
     err.end();
     send({
-      type: "crashed",
+      type: "crash",
       message: reason instanceof Error ? reason.message : String(reason),
-      written: changes(preopened.dir as Directory, files),
+      writtenFiles: changes(currentDirectory.dir as Directory, files),
     });
   }
 });

@@ -45,7 +45,7 @@ APP="${AI_TUTOR_BACKEND_CONTAINER:-wsfs-aitutor-backend}"
 DB="${AI_TUTOR_DB_CONTAINER:-wsfs-aitutor-db}"
 CADDY_LOG="${CADDY_LOG:-$BACKEND_DIR/caddy_logs/access.log}"
 STATIC_DIR="${HOST_STATIC_DIR:-$BACKEND_DIR/static}"
-# In the home directory: `backend_logs` is the container's, written as root.
+# In the home directory, out of the checkout.
 SAMPLES="${HEALTH_SAMPLES:-$HOME/wsfs-aitutor-health-samples.log}"
 HEALTH_TZ="${HEALTH_TZ:-UTC}"
 
@@ -87,7 +87,7 @@ else
     echo "  frontend: no BUILD_INFO in $STATIC_DIR"
 fi
 echo "  checkout: $(git -C "$REPO_DIR" log -1 --format='%h %s (%cr)') on $(git -C "$REPO_DIR" rev-parse --abbrev-ref HEAD)"
-for c in "$APP" "$DB" wsfs-aitutor-caddy-server; do
+for c in "$APP" "$DB" "${AI_TUTOR_CADDY_CONTAINER:-wsfs-aitutor-caddy-server}"; do
     printf '  %-24s %s\n' "$c" "$(state "$c")"
 done
 echo "  memory now: $($DOCKER stats --no-stream --format '{{.Name}} {{.MemUsage}} (cpu {{.CPUPerc}})' "$APP" 2>/dev/null || echo down)"
@@ -118,7 +118,10 @@ if [ -r "$CADDY_LOG" ]; then
     # beside it, so a day may span several: the three newest of those, then
     # the live one, decompressed in order. Parsed by the backend container's
     # Python, so nothing is needed on the host.
-    { ls -1tr "${CADDY_LOG%.log}"-*.log* 2>/dev/null | tail -n 3; echo "$CADDY_LOG"; } \
+    # `|| true`: on a host whose log has not rolled yet there are none of
+    # those, and under `pipefail` the failed `ls` would end the group before
+    # it named the live log.
+    { ls -1tr "${CADDY_LOG%.log}"-*.log* 2>/dev/null | tail -n 3 || true; echo "$CADDY_LOG"; } \
         | while read -r f; do zcat -f "$f"; done | tail -c 400M | $DOCKER exec -i "$APP" python3 -c '
 import sys, json, re, collections, datetime as dt
 hours, hourly = float(sys.argv[1]), sys.argv[2] == "1"
@@ -191,7 +194,7 @@ for line in sys.stdin:
         h[4].append(float(rec.get("duration", 0)))
 
 print(f"  {total:,} requests: " + "  ".join(f"{k}xx {status[k]:,}" for k in (2, 3, 4, 5)) + f"  (of the 5xx, 503 busy: {status[503]:,})")
-saves = routes.get("POST /workspaces/{id}/transactions", [])
+saves = [d for r, ds in routes.items() if r.startswith("POST") and r.endswith("/workspaces/{id}/transactions") for d in ds]
 api = [d for r, ds in routes.items() for d in ds]
 print(f"  saves:   {len(saves):,}, p50 {ms(pct(saves, .5))}  p95 {ms(pct(saves, .95))}  p99 {ms(pct(saves, .99))}")
 print(f"  all API: {len(api):,}, p50 {ms(pct(api, .5))}  p95 {ms(pct(api, .95))}  p99 {ms(pct(api, .99))}")
@@ -231,9 +234,9 @@ select window_ as "window",
     (select count(*) from wsfs_refused_text_content r where r.timestamp >= lo and r.timestamp < hi) as refused,
     (select count(*) from wsfs_executions e where e.timestamp >= lo and e.timestamp < hi) as runs,
     (select count(*) filter (where not ok) from wsfs_executions e where e.timestamp >= lo and e.timestamp < hi) as "runs w/ error",
-    (select count(*) from wsfs_chat_asked a where a.timestamp >= lo and a.timestamp < hi) as asks,
-    (select count(*) from wsfs_chat_answered a where a.timestamp >= lo and a.timestamp < hi) as answers,
-    (select count(*) filter (where failure is not null) from wsfs_chat_answered a where a.timestamp >= lo and a.timestamp < hi) as "tutor failed"
+    (select count(*) from wsfs_chat_questions a where a.timestamp >= lo and a.timestamp < hi) as asks,
+    (select count(*) from wsfs_chat_answers a where a.timestamp >= lo and a.timestamp < hi) as answers,
+    (select count(*) filter (where failure is not null) from wsfs_chat_answers a where a.timestamp >= lo and a.timestamp < hi) as "tutor failed"
 from w;
 
 \echo

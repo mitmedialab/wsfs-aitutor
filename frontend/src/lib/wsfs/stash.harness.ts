@@ -3,7 +3,7 @@
  * of every stash note before and after. Imported by `stash.ts` as a type only.
  */
 import { onTestFinished } from "vitest";
-import { forget, stash, stashed } from "./stash";
+import { forget, stash, listStashed } from "./stash";
 
 const clean = () => {
   const tidy = () => {
@@ -21,23 +21,23 @@ export const roundTrip = () => {
   stash("WS-A", note("E-1", "typed", 1));
   stash("WS-A", note("E-2", "also", 2));
   stash("WS-B", note("E-3", "elsewhere", 3));
-  const mine = stashed("WS-A");
+  const mine = listStashed("WS-A");
   const result = {
     mine: mine.map((one) => one.entry),
     text: mine.find((one) => one.entry === "E-1")?.text,
-    theirs: stashed("WS-B").length,
+    theirs: listStashed("WS-B").length,
   };
   forget("WS-A", "E-1");
-  return { ...result, afterForget: stashed("WS-A").map((one) => one.entry) };
+  return { ...result, afterForget: listStashed("WS-A").map((one) => one.entry) };
 };
 
-export const malformed = () => {
+export const readMalformedRows = () => {
   clean();
   localStorage.setItem("wsfs:stash:WS-C:E-1", "{ not json");
   localStorage.setItem("wsfs:stash:WS-C:E-2", JSON.stringify({ nope: 1 }));
   stash("WS-C", note("E-3", "good", 3));
   return {
-    kept: stashed("WS-C").map((one) => one.entry),
+    keptEntries: listStashed("WS-C").map((one) => one.entry),
     badRowGone: localStorage.getItem("wsfs:stash:WS-C:E-1") === null,
   };
 };
@@ -49,7 +49,7 @@ export const skipsNothing = () => {
   stash("WS-D", note("E-2", "good", 2));
   localStorage.setItem("wsfs:stash:WS-D:E-3", "{");
   stash("WS-D", note("E-4", "good", 4));
-  return stashed("WS-D")
+  return listStashed("WS-D")
     .map((one) => one.entry)
     .sort();
 };
@@ -65,7 +65,7 @@ export const noStorage = () => {
   onTestFinished(() => {
     if (real) Object.defineProperty(globalThis, "localStorage", real);
   });
-  const threw = (act: () => void) => {
+  const throws = (act: () => void) => {
     try {
       act();
       return false;
@@ -74,8 +74,8 @@ export const noStorage = () => {
     }
   };
   return {
-    stashed: stashed("WS-E"),
-    stashThrew: threw(() => stash("WS-E", note("E-1", "x", 1))),
-    forgetThrew: threw(() => forget("WS-E", "E-1")),
+    notes: listStashed("WS-E"),
+    stashThrew: throws(() => stash("WS-E", note("E-1", "x", 1))),
+    forgetThrew: throws(() => forget("WS-E", "E-1")),
   };
 };

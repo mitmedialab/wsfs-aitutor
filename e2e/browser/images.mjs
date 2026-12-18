@@ -4,8 +4,9 @@
  *   EMAIL=you@example.edu IMAGE=/path/to/picture.png node browser/images.mjs
  *
  * Proves the whole chain: the upload reaches the blob store, the preview
- * renders it, the open preview is attached to the question, and the model
- * is actually given the pixels rather than "(image/png, not text)".
+ * renders it, the question names the open preview as a picture, and the
+ * tutor reads it with `read_file` and is given the pixels rather than
+ * "(image/png, not text)".
  */
 import path from "node:path";
 import { launch, newContext, enroll, enter, files, ask } from "./agent.mjs";

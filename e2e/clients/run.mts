@@ -3,7 +3,7 @@
  *
  * Not a request generator: each of these is `connect()` from the shipped
  * client, with its outbox, its sync loop, its content cache and its retry
- * behaviour. What is being tested is the guarantee the client makes -- that
+ * behavior. What is being tested is the guarantee the client makes -- that
  * work either lands or is refused out loud, and never quietly disappears --
  * under the concurrency the server is being asked to survive.
  */
@@ -68,7 +68,7 @@ globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
         ? `INITIALIZE carrying [${body.outbox
             .map((o: any) => `${o.op} id=${o.id} tx=${o.transaction}`)
             .join(" ; ")}]`
-        : `${body.op}|${body.name ?? "-"}|tx=${body.transaction}|id=${body.id}|seen=${body.content_version ?? body.seen ?? "-"}`;
+        : `${body.op}|${body.name ?? "-"}|tx=${body.transaction}|id=${body.id}|seen=${body.content_version ?? body.seen_versions ?? "-"}`;
     } catch {
       said = "unparsed";
     }
@@ -113,12 +113,12 @@ const opened = (person: Person, workspace: string): Run => {
 /**
  * Everyone this client can see, by path.
  *
- * A workspace made by `/workspace/create` starts empty, so there is nothing
- * to wait for at connect time -- the round trip is proved by work settling,
- * not by an announcement that never comes. What this is for is the OTHER
- * half: whether a client learns about writes it did not make, which is the
- * stream doing its job and the only thing that makes a shared workspace
- * shared.
+ * A workspace holds only its starter files when the clients connect, so
+ * there is nothing of theirs to wait for at connect time -- the round trip
+ * is proved by work settling, not by an announcement that never comes. What
+ * this is for is the OTHER half: whether a client learns about writes it did
+ * not make, which is the stream doing its job and the only thing that makes
+ * a shared workspace shared.
  */
 const seen = (run: Run): string[] => {
   const view = run.client.index();
@@ -190,7 +190,7 @@ const main = async () => {
   const started = Date.now();
 
   // Everyone works at once. In the shared scenario they are all writing into
-  // one workspace, which is the case the per-workspace controller serialises.
+  // one workspace, which is the case the per-workspace controller serializes.
   await Promise.all(
     runs.map((r, i) =>
       worked(r, scenario === "shared" ? `${r.who.split("@")[0]}` : `file-${i}`),
@@ -275,17 +275,21 @@ const main = async () => {
   for (const line of mismatches) console.log(`    ! ${line}`);
 
   // Every client must have learned about its own work coming back from the
-  // server, and in a shared workspace about everybody else's too.
+  // server, and in a shared workspace about everybody else's too. Counted by
+  // the paths the clients wrote, not every file: the workspace's starter
+  // files were there before any of them.
   let blind = 0;
   const expected = scenario === "shared" ? runs.length : 1;
+  const ours = (run: Run) =>
+    new Set((scenario === "shared" ? runs : [run]).flatMap((r) => [...r.wrote.keys()]));
+  const learned = (run: Run) => {
+    const want = ours(run);
+    return seen(run).filter((p) => want.has(p.replace(/^\//, ""))).length;
+  };
   for (const run of runs) {
     const until = Date.now() + 15_000;
-    while (
-      seen(run).filter((p) => p.endsWith(".py")).length < expected &&
-      Date.now() < until
-    )
-      await sleep(200);
-    if (seen(run).filter((p) => p.endsWith(".py")).length < expected) blind += 1;
+    while (learned(run) < expected && Date.now() < until) await sleep(200);
+    if (learned(run) < expected) blind += 1;
   }
   console.log(
     `  clients seeing all ${expected} expected file(s) via the stream: ${runs.length - blind}/${runs.length}`,

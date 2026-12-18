@@ -24,6 +24,10 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 
+# Worktrees, one folder per branch being worked on; each gets its own dev
+# stack (backend/cli/instance.sh)
+/.worktrees/
+
 # OS
 .DS_Store
 Thumbs.db

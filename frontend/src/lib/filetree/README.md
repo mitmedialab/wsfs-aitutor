@@ -184,12 +184,12 @@ new Tree.Model({ paths, dragAndDrop: true, dropOnRoot: false }); // off
 contents with it. It is the tree's own drop in every other respect: `canDrag`
 still decides whether the drag starts, `canDrop` is asked with
 `target.kind === "root"`, a name the root is already using is refused before
-anything moves, and the outcome arrives as [`dropped` or `drop
-refused`](#6-events) like any other. `dropOnRoot` is the one option
+anything moves, and the outcome arrives as [`drop` or `drop
+refusal`](#6-events) like any other. `dropOnRoot` is the one option
 `Tree.Model` takes that is not `@pierre/trees`'.
 
 While a drop would land on the root, the host carries `data-root-drop-target` —
-which draws a ring in the tree's own focus colour, and is there to hang a rule
+which draws a ring in the tree's own focus color, and is there to hang a rule
 of your own on:
 
 ```css
@@ -197,6 +197,37 @@ file-tree-container[data-root-drop-target] {
   /* or move the built-in one with --trees-root-drop-ring-color, --trees-root-drop-bg */
 }
 ```
+
+### Files from outside the page
+
+The tree's drag and drop is for its own rows. A drag of FILES -- from the
+desktop, a file manager -- started on none of them, so the tree ignores it.
+`fileDropsIn` takes it, on a mounted tree's element:
+
+```ts
+import { fileDropsIn } from "$lib/filetree";
+
+const stop = fileDropsIn(host, {
+  isAccepting: () => !readonly, // asked as the drag moves
+  onDrop: (transfer, folder) => upload(transfer, folder), // "" is the root
+});
+```
+
+It lands by the tree's own rule for its rows -- a folder row is that folder,
+a file row is the folder holding it, a top-level file is the root -- and by
+[the rule above](#drops-on-the-root) for the space below the last row and the
+header. While files are over the tree, where they would land is marked: the
+root with `data-root-drop-target`, as above, and a folder by the tree's own
+`data-item-drag-target` on its row, which its stylesheet paints as it paints
+the target of a dragged row. A row dragged within the tree carries text, not
+files, and is left to the tree.
+
+`onDrop` is handed the `DataTransfer` during the drop event, because the
+browser empties it once the event is over: read what it carries (`items`,
+`webkitGetAsEntry()` for a folder) before returning. When `isAccepting` says
+no, nothing is marked and the drag is answered with `dropEffect = "none"`
+rather than ignored -- a file dropped on a page that says nothing is opened
+by the browser, in place of the page.
 
 ### The rest
 
@@ -266,7 +297,7 @@ editor offers them and a typo is a type error:
 ```
 
 Svelte compiles `--x="y"` on a component into an inherited declaration rather
-than a prop, which is why declaring them buys typing rather than behaviour. They
+than a prop, which is why declaring them buys typing rather than behavior. They
 also work spread from an object, in which case they land on the host inline:
 
 ```svelte
@@ -334,7 +365,7 @@ const actions = [
 | -------------- | ------------------------------------------- |
 | `label`        | What the item reads                         |
 | `run`          | What it does                                |
-| `danger`       | Draws it in the destructive colour          |
+| `danger`       | Draws it in the destructive color          |
 | `divided`      | Draws a divider above it                    |
 
 ### An action can also be a note
@@ -356,9 +387,9 @@ the reader is already looking when they go to find the item that is missing, so
 it is the one place worth spending a line on. `ContextMenu.isNote(action)`
 narrows one, which is what keeps `run` required on every action that is not one.
 
-Its colour is `--trees-menu-fg-muted`, defaulting to a mix of the menu's own
+Its color is `--trees-menu-fg-muted`, defaulting to a mix of the menu's own
 text rather than to any theme key: a theme is free to give its section headers
-the same colour as its body text (GitHub Light spells both `#2f363d`), and a
+the same color as its body text (GitHub Light spells both `#2f363d`), and a
 note at exactly the weight of the item below it is not a note.
 
 `entries` holds the mutations the standard actions are made of —
@@ -367,13 +398,13 @@ note at exactly the weight of the item below it is not a note.
 
 ### It wears whatever the tree is wearing
 
-Every colour chains through the tree's own resolved variables before reaching a
+Every color chains through the tree's own resolved variables before reaching a
 default, so a [theme](#7-themes) or a `--trees-*-override` palette carries into
 the menu with nothing to wire up:
 
 | The menu's        | comes from                                              |
 | ----------------- | ------------------------------------------------------- |
-| background        | `--trees-search-bg` — a menu is a raised surface, like the search field, which is the one colour a palette is free to make transparent |
+| background        | `--trees-search-bg` — a menu is a raised surface, like the search field, which is the one color a palette is free to make transparent |
 | text              | `--trees-search-fg`                                     |
 | border, divider   | `--trees-border-color`                                  |
 | hover             | `--trees-bg-muted`                                      |
@@ -426,24 +457,24 @@ it. Handlers are fully typed by event name.
 
 ```ts
 const stop = model.subscribe({
-  added: ({ path }) => log(`+ ${path}`),
-  removed: ({ path, recursive }) => log(`- ${path}`),
-  moved: ({ from, to }) => log(`${from} → ${to}`),
+  add: ({ path }) => log(`+ ${path}`),
+  remove: ({ path, recursive }) => log(`- ${path}`),
+  move: ({ from, to }) => log(`${from} → ${to}`),
   reset: ({ pathCountBefore, pathCountAfter }) => log("reset"),
-  batched: ({ events }) => log(`${events.length} at once`),
-  mutated: ({ operation }) => log(operation),
-  "selection changed": (paths) => log(paths),
-  "focus changed": (path) => log(path),
-  "search changed": (value) => log(value),
-  renamed: ({ sourcePath, destinationPath }) => log("renamed"),
-  "rename refused": (error) => log(error),
-  dropped: ({ draggedPaths, target }) => log("dropped"),
-  "drop refused": (error, context) => log(error),
+  batch: ({ events }) => log(`${events.length} at once`),
+  mutation: ({ operation }) => log(operation),
+  "selection change": (paths) => log(paths),
+  "focus change": (path) => log(path),
+  "search change": (value) => log(value),
+  rename: ({ sourcePath, destinationPath }) => log("renamed"),
+  "rename refusal": (error) => log(error),
+  drop: ({ draggedPaths, target }) => log("dropped"),
+  "drop refusal": (error, context) => log(error),
 });
 ```
 
-`renamed` / `rename refused` need `renaming` enabled, and `dropped` /
-`drop refused` need `dragAndDrop` enabled — the model relays the upstream
+`rename` / `rename refusal` need `renaming` enabled, and `drop` /
+`drop refusal` need `dragAndDrop` enabled — the model relays the upstream
 callbacks rather than replacing them, so a config that already supplies
 `onRename` or `onDropComplete` keeps working.
 
@@ -479,7 +510,7 @@ importing it only carries the themes actually loaded:
 | `themes.describe(name)` | One descriptor, for the row of a picker                        |
 | `themes.load(name)`     | The theme itself, fetched once and remembered                  |
 | `themes.styles(name)`   | `Tree.Style` — the `--trees-theme-*` props, ready to spread     |
-| `themes.css(name)`      | The same as a `style` attribute, host colours included          |
+| `themes.css(name)`      | The same as a `style` attribute, host colors included          |
 
 Names are a literal union, so `themes.load("draclua")` is a type error rather
 than a runtime one. A picker is `themes.all({ scheme: "dark" })`.
@@ -534,5 +565,5 @@ let item: Tree.Item; // Tree.Directory | Tree.File
 let mode: Tree.SearchMode;
 ```
 
-`Tree.Events` is the event map itself, so `Tree.Events["renamed"][0]` names the
+`Tree.Events` is the event map itself, so `Tree.Events["rename"][0]` names the
 payload of a single event without importing from `@pierre/trees` directly.

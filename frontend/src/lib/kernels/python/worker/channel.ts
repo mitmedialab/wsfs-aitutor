@@ -43,7 +43,7 @@ export const DEFAULT_PATIENCE: Patience = {
  * them. Runs on the thread that owns the objects, usually the main thread.
  */
 export class ChannelHost {
-  private pending?: { payload: Uint8Array; sent: number; request: number };
+  private pending?: { payload: Uint8Array; slicesSent: number; request: number };
 
   constructor(readonly memory: AsyncMemory) {}
 
@@ -54,7 +54,7 @@ export class ChannelHost {
    */
   send(payload: Uint8Array, request: number) {
     if (!this.memory.isAwaiting(request)) return;
-    this.pending = { payload, sent: 0, request };
+    this.pending = { payload, slicesSent: 0, request };
     this.memory.writeSize(payload.byteLength);
     this.flushNextSlice();
   }
@@ -72,13 +72,13 @@ export class ChannelHost {
   }
 
   private flushNextSlice() {
-    const { payload, sent, request } = this.pending!;
+    const { payload, slicesSent, request } = this.pending!;
     const slice = slices(payload.byteLength, this.memory.memory.byteLength);
     this.memory.memory.set(
-      payload.subarray(slice.start(sent), slice.end(sent)),
+      payload.subarray(slice.start(slicesSent), slice.end(slicesSent)),
     );
     this.pending =
-      sent + 1 < slice.count ? { payload, sent: sent + 1, request } : undefined;
+      slicesSent + 1 < slice.count ? { payload, slicesSent: slicesSent + 1, request } : undefined;
 
     /** The worker can stop waiting between the check and the write. */
     this.memory.writeAnswer(request);
@@ -126,7 +126,7 @@ export class ChannelWorker {
    */
   private awaitAnswer(request: number) {
     const { interval, limit } = this.patience;
-    for (let waited = 0; waited < limit; waited += interval) {
+    for (let waitTime = 0; waitTime < limit; waitTime += interval) {
       if (this.memory.waitForSize(interval) === "timed-out") {
         if (this.memory.interrupted)
           throw new InterruptedError("Interrupted while waiting for the host");

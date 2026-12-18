@@ -48,12 +48,12 @@ async def test_a_model_nobody_offers_is_refused_before_anything_is_written(
 ):
     # A tutor that has a key, so that it offers something to refuse against
     # (one without answers every question by saying it is not set up).
-    with _answering(_tutor_with(monkeypatch, CLAUDE_API_KEY="k")):
+    with _answer_with(_tutor_with(monkeypatch, CLAUDE_API_KEY="k")):
         at = await subscribed(test_session, test_student, test_workspace)
         response = await test_client.post(
             f"{at}/chat",
             headers=[test_student_header],
-            json={"message": str(uuid4()), "text": "hello?", "model": "no-such-model"},
+            json={"message_id": str(uuid4()), "text": "hello?", "model": "no-such-model"},
         )
         assert response.status_code == 422, response.text
         assert "no such model" in response.text
@@ -97,21 +97,21 @@ async def test_a_stranger_is_kept_out(
 
 
 @contextlib.contextmanager
-def _answering(tutor):
+def _answer_with(tutor):
     """The routes answering with `tutor`, for the length of the block."""
     from main import app
     from llms.tutor import tutor as tutoring
-    from llms.tutor.routes import answering_dependency
+    from llms.tutor.routes import generations_dependency
     from database.sqlmodel_utils.associations import now
 
     # ONE, for every request in the block: a question's answer is found again
-    # by its token, in the Tutoring that is giving it.
-    answering = tutoring.Tutoring(tutor, now)
-    app.dependency_overrides[answering_dependency] = lambda: answering
+    # by its token, in the Generations that is giving it.
+    generations = tutoring.Generations(tutor, now)
+    app.dependency_overrides[generations_dependency] = lambda: generations
     try:
         yield
     finally:
-        app.dependency_overrides.pop(answering_dependency, None)
+        app.dependency_overrides.pop(generations_dependency, None)
 
 
 def _tutor_with(monkeypatch, **keys: str | None):
@@ -135,19 +135,19 @@ def _tutor_with(monkeypatch, **keys: str | None):
 def test_with_no_key_the_tutor_is_not_configured(monkeypatch):
     tutor = _tutor_with(monkeypatch)
 
-    assert not tutor.configured
-    assert tutor.offered == ()
+    assert not tutor.is_configured
+    assert tutor.offered_models == ()
 
 
 def test_the_default_is_the_first_provider_with_a_key(monkeypatch):
     only_openai = _tutor_with(monkeypatch, OPENAI_API_KEY="k")
-    assert only_openai.configured
+    assert only_openai.is_configured
     assert only_openai.model == "gpt-5.6-terra"
-    assert only_openai.offered == ("gpt-5.6-terra",)
+    assert only_openai.offered_models == ("gpt-5.6-terra",)
 
     two = _tutor_with(monkeypatch, OPENAI_API_KEY="k", CLAUDE_API_KEY="k")
     assert two.model == "claude-sonnet-5"
-    assert set(two.offered) == {"claude-sonnet-5", "gpt-5.6-terra"}
+    assert set(two.offered_models) == {"claude-sonnet-5", "gpt-5.6-terra"}
 
 
 def test_tutor_model_overrides_the_default(monkeypatch):
@@ -155,12 +155,12 @@ def test_tutor_model_overrides_the_default(monkeypatch):
         monkeypatch, CLAUDE_API_KEY="k", GEMINI_API_KEY="k", TUTOR_MODEL="gemini-3.8-flash"
     )
     assert tutor.model == "gemini-3.8-flash"
-    assert tutor.offered[0] == "gemini-3.8-flash"
+    assert tutor.offered_models[0] == "gemini-3.8-flash"
 
 
 def test_a_model_whose_provider_has_no_key_is_not_configured(monkeypatch):
     tutor = _tutor_with(monkeypatch, CLAUDE_API_KEY="k", TUTOR_MODEL="gpt-5.6-terra")
-    assert not tutor.configured
+    assert not tutor.is_configured
 
 
 async def test_a_question_to_a_tutor_with_no_key_is_told_why(
@@ -173,20 +173,20 @@ async def test_a_question_to_a_tutor_with_no_key_is_told_why(
 ):
     from llms.tutor.routes import NOT_CONFIGURED
 
-    with _answering(_tutor_with(monkeypatch)):
+    with _answer_with(_tutor_with(monkeypatch)):
         at = await subscribed(test_session, test_student, test_workspace)
         # As the panel asks: naming a level, sometimes a model, neither of
         # which a tutor with no key has. Told why, not refused as malformed.
-        for naming in ({}, {"thinking": "low"}, {"model": "claude-sonnet-5", "thinking": "default"}):
-            asked = await test_client.post(
+        for extra_fields in ({}, {"thinking_level": "low"}, {"model": "claude-sonnet-5", "thinking_level": "default"}):
+            response = await test_client.post(
                 f"{at}/chat",
                 headers=[test_student_header],
-                json={"message": str(uuid4()), "text": "hello?", **naming},
+                json={"message_id": str(uuid4()), "text": "hello?", **extra_fields},
             )
-            assert asked.status_code == 200, (naming, asked.text)
-            heard = await test_client.get(
+            assert response.status_code == 200, (extra_fields, response.text)
+            stream_response = await test_client.get(
                 f"{at}/chat/stream",
-                params={"token": asked.json()["token"]},
+                params={"token": response.json()["token"]},
                 headers=[test_student_header],
             )
-            assert NOT_CONFIGURED in heard.text, naming
+            assert NOT_CONFIGURED in stream_response.text, extra_fields

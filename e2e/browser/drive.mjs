@@ -43,8 +43,10 @@ try {
   check("workspace opened", !String(await tab.locator("body").innerText()).includes("Forbidden"),
     `files: ${JSON.stringify(tree)}`);
 
-  // Skipping dunders is not fussiness: `__init__.py` sorts first and is empty,
-  // so "the first .py" opens a blank file and every check after it is a lie.
+  // Skipping dunders is not fussiness: a workspace that ran Python before runs
+  // stopped writing `__init__.py` may still hold an empty one, which sorts
+  // first, so "the first .py" would open a blank file and every check after it
+  // would be a lie.
   const FILE = process.env.FILE ?? tree.find((f) => f.endsWith(".py") && !f.startsWith("__"));
   await openFile(tab, FILE);
   check("file opened", await tab.locator(".monaco-editor").first().isVisible(), FILE);

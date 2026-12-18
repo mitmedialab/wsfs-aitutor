@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { WorkspaceConfig } from './WorkspaceConfig';
+/**
+ * A workspace, as one subscriber sees it.
+ */
 export type routes__workspace__endpoints__GetWorkspace__Response = {
     shared: boolean;
     peer_to_peer: boolean;

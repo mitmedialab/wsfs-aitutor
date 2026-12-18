@@ -105,7 +105,7 @@ export type AddedPanelByView<T extends ViewKey = ViewKey> = {
   split: ISplitviewPanel;
 }[T];
 
-/** A collection of svelte components (v5 / "runes mode" and/or v4 / "legacy mode") that can be used as panel componets (their props are restricted according to the view type) */
+/** A collection of svelte components (v5 / "runes mode" and/or v4 / "legacy mode") that can be used as panel components (their props are restricted according to the view type) */
 export type ComponentsConstraint<ViewType extends ViewKey> = Record<
   string,
   Exclude<
@@ -117,7 +117,7 @@ export type ComponentsConstraint<ViewType extends ViewKey> = Record<
 export type CustomComponentConstraint<Props extends Record<string, any>> =
   Record<string, Component<Props, Record<string, any>, any>>;
 
-/** A collection of snippets that can be used as panel componets (their props are restricted according to the view type) */
+/** A collection of snippets that can be used as panel components (their props are restricted according to the view type) */
 export type SnippetsConstraint<ViewType extends ViewKey> = Record<
   string,
   Snippet<[PanelComponentProps<ViewType>]>
@@ -143,7 +143,7 @@ type SnippetOrComponentTuple<TProps extends Record<string, any>> =
 
 /**
  * What a tab context menu is rendered with. Deliberately the argument shape
- * upstream's `IContextMenuItemComponentProps` carries, so a later licence
+ * upstream's `IContextMenuItemComponentProps` carries, so a later license
  * purchase is a swap rather than a rewrite.
  */
 export type ITabContextMenuProps = {
@@ -179,11 +179,11 @@ export type DockviewSpecificComponentConstraint = {
  */
 export type SelectivelyRequiredPanelComponentPropsByView<
   T extends RecordLike = RecordLike,
-  Required extends OriginalPanelPropKeys = "params"
+  RequiredKey extends OriginalPanelPropKeys = "params"
 > = {
   [ViewType in ViewKey]: RequiredAndPartial<
     PanelComponentPropsByView<T>[ViewType],
-    Required
+    RequiredKey
   >;
 };
 
@@ -276,6 +276,15 @@ type SpreadAddSnippetPanelOptions<
       /**/
       | [];
 
+/**
+ * A panel param that follows `getter`. Put what this returns anywhere in a
+ * panel's params, and the panel is handed the new value each time something
+ * `getter` reads changes, until the panel is removed. The same as
+ * `api.reactive`.
+ *
+ * @example
+ * api.addComponentPanel("file", { path: reactive(() => current.path) });
+ */
 export const reactive = <T>(getter: () => T): T =>
   new ReactivePanelUpdater(getter) as T;
 
@@ -285,6 +294,11 @@ export type ExtendedGridAPI<
   Snippets extends SnippetsConstraint<ViewType>,
   Additional extends AdditionalAddPanelOptions<ViewType> = AdditionalAddPanelOptions<ViewType>
 > = {
+  /**
+   * Opens a panel drawn by `components[name]`, with these params and options.
+   * The panel's id is the option `id`, else one made from `name`. Resolves
+   * once the component has mounted, with what it exports.
+   */
   addComponentPanel: <K extends keyof Components & string>(
     name: string extends K ? never : K,
     ...params: SpreadAddComponentPanelOptions<
@@ -298,11 +312,17 @@ export type ExtendedGridAPI<
     panel: AddedPanelByView<ViewType>;
     reference: string;
   }>;
+  /**
+   * Opens a panel drawn by `snippets[name]`, handed the params. The panel's
+   * id is the option `id`, else one made from `name`. Resolves once the
+   * snippet has mounted.
+   */
   addSnippetPanel: <K extends keyof Snippets & string>(
     name: string extends K ? never : K,
     ...params: SpreadAddSnippetPanelOptions<ViewType, K, Snippets, Additional>
   ) => Promise<{ panel: AddedPanelByView<ViewType>; reference: string }>;
 
+  /** See {@link reactive}. */
   reactive: <T>(getter: () => T) => T;
 };
 
@@ -334,7 +354,7 @@ type CustomizedViewProps<
   Additional extends AdditionalAddPanelOptions<ViewType> = never
 > = {
   /**
-   * CAUTION: Snippets with no arguments (like the one below) do unfortunately satisfy the `components` type costraint, but must be provided within the `snippets` object
+   * CAUTION: Snippets with no arguments (like the one below) do unfortunately satisfy the `components` type constraint, but must be provided within the `snippets` object
    * @example
    * ```ts
    * {#snippet snippetWithNoArguments()}
@@ -489,8 +509,8 @@ export const createExtendedAPI = <
   };
 
   const addSnippetPanel: Target["addSnippetPanel"] = async (name, ...args) => {
-    const [mounting, panel, reference] = common(prefix.snippet, name, ...args);
-    await mounting;
+    const [pendingMount, panel, reference] = common(prefix.snippet, name, ...args);
+    await pendingMount;
     return { panel, reference };
   };
 
@@ -555,15 +575,15 @@ export const getComponentToMount = <
   }
 
   const { length } = isSnippet ? prefix.snippet : prefix.component;
-  const sanitized = name.slice(length);
+  const bareName = name.slice(length);
   const component = isSnippet
     ? CastedSnippetRender
-    : (components?.[sanitized]! as ConstrainedComponent);
+    : (components?.[bareName]! as ConstrainedComponent);
   const propsPostProcessor = isSnippet
-    ? getSnippetPostProcessor<ViewType, Snippets>(snippets!, sanitized)
+    ? getSnippetPostProcessor<ViewType, Snippets>(snippets!, bareName)
     : undefined;
 
-  return { component, propsPostProcessor, name: sanitized };
+  return { component, propsPostProcessor, name: bareName };
 };
 
 export type Renderables<ViewType extends ViewKey> = Record<

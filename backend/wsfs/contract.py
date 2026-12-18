@@ -3,7 +3,7 @@
 A second copy of a contract does not stay a copy. There was one, written as
 TypeScript beside the architecture notes, and by the time anybody checked it
 disagreed with this file about what a draft was. The client's types are
-GENERATED from this one (`release/frontend/generate.py`), so the two cannot
+GENERATED from this one (`wsfs/generate_client.py`), so the two cannot
 drift without the build saying so.
 
 Identity is client-minted throughout. A transaction id is chosen by the client
@@ -32,6 +32,8 @@ from .models import Type
 
 
 class Operation(str, enum.Enum):
+    """What a submitted request does: its `op`."""
+
     CREATE = "create"
     DELETE = "delete"
     RENAME = "rename"
@@ -43,11 +45,15 @@ class Operation(str, enum.Enum):
 
 
 class Kind(str, enum.Enum):
+    """What a file's content is: text, or the bytes of a blob."""
+
     TEXT = "text"
     BINARY = "binary"
 
 
 class Event(str, enum.Enum):
+    """What changed, in a stream event: which property of an entry."""
+
     CREATE = "create"
     NAME = "name"
     PARENT = "parent"
@@ -57,7 +63,7 @@ class Event(str, enum.Enum):
 
 
 def to_nfc(name: str) -> str:
-    """Unicode normalisation belongs at the door, and only here.
+    """Unicode normalization belongs at the door, and only here.
 
     A macOS client's NFD `café` and a Linux client's NFC `café` must
     not become two siblings a user cannot tell apart, and the controller is the
@@ -85,7 +91,9 @@ Offset = Annotated[int, Field(ge=-FURTHEST_FROM_UTC, le=FURTHEST_FROM_UTC)]
 Berlin in summer is +120, Los Angeles is -420."""
 
 
-class Transacted(BaseModel):
+class TransactionRequest(BaseModel):
+    """What every submitted request carries: its transaction, and its entry."""
+
     transaction: UUID
     """Client-minted. Becomes the primary key of the row this applies, and the
     CAS token the next mutation of that property must present.
@@ -116,21 +124,32 @@ class Transacted(BaseModel):
 
 
 class TextBody(BaseModel):
+    """A file's content as text."""
+
     type: Literal[Kind.TEXT] = Kind.TEXT
     content: str
 
 
 class BinaryBody(BaseModel):
+    """A file's content as a blob, uploaded first and named by its hash."""
+
     type: Literal[Kind.BINARY] = Kind.BINARY
     hash: str
+    """The blob's sha256, in hex."""
     size: int
+    """In bytes."""
     mime: str
 
 
 Body = Annotated[TextBody | BinaryBody, Field(discriminator="type")]
 
 
-class Create(Transacted):
+class Create(TransactionRequest):
+    """Make a file or a folder, with the id the client minted for it.
+
+    The transaction is also the new entry's first version of every property.
+    """
+
     op: Literal[Operation.CREATE] = Operation.CREATE
     type: Type
     name: EntryName
@@ -150,24 +169,30 @@ class Create(Transacted):
 
     @model_validator(mode="after")
     def content_belongs_to_files(self) -> "Create":
+        """A file has content and a folder none; anything else fails validation."""
         if (self.content is None) is (self.type is Type.FILE):
             raise ValueError("a file is created with content, a folder without")
         return self
 
 
-class Rename(Transacted):
+class Rename(TransactionRequest):
+    """Give an entry a new name, if its name is still `name_version`."""
+
     op: Literal[Operation.RENAME] = Operation.RENAME
     name: EntryName
     name_version: UUID
 
 
-class Reparent(Transacted):
+class Reparent(TransactionRequest):
+    """Put an entry in another folder (None: the workspace's top level), if
+    its parent is still `parent_version`."""
+
     op: Literal[Operation.REPARENT] = Operation.REPARENT
     parent: UUID | None = None
     parent_version: UUID
 
 
-class Seen(BaseModel):
+class SeenVersions(BaseModel):
     """Every token of the entry a delete was looking at.
 
     Delete is the destructive operation, and the question worth asking is not
@@ -182,12 +207,14 @@ class Seen(BaseModel):
     """Required, and null for a folder, which holds none."""
 
 
-class Delete(Transacted):
+class Delete(TransactionRequest):
+    """Delete an entry, if it is still the one `seen_versions` describes."""
+
     op: Literal[Operation.DELETE] = Operation.DELETE
-    seen: Seen
+    seen_versions: SeenVersions
 
 
-class Move(Transacted):
+class Move(TransactionRequest):
     """A rename and a reparent as one transaction.
 
     A filesystem `mv` changes where an entry lives and what it is called at
@@ -203,7 +230,9 @@ class Move(Transacted):
     parent_version: UUID
 
 
-class Write(Transacted):
+class Write(TransactionRequest):
+    """Store new content for a file, if its content is still `content_version`."""
+
     op: Literal[Operation.WRITE] = Operation.WRITE
     content_version: UUID
     """Never null: a file is born with content, so there is always a token to
@@ -254,7 +283,7 @@ class Write(Transacted):
     """
 
 
-class Seen_(BaseModel):
+class SeenEntry(BaseModel):
     """One entry as a snapshot found it: the four tokens that ARE the entry."""
 
     id: UUID
@@ -264,7 +293,7 @@ class Seen_(BaseModel):
     content_version: UUID | None = None
 
 
-class Snapshot(Transacted):
+class Snapshot(TransactionRequest):
     """A claim that the workspace looked like this.
 
     NOT A MUTATION. It changes nothing about any entry, so it presents no
@@ -279,10 +308,10 @@ class Snapshot(Transacted):
     """
 
     op: Literal[Operation.SNAPSHOT] = Operation.SNAPSHOT
-    entries: list[Seen_]
+    entries: list[SeenEntry]
 
 
-class Execute(Transacted):
+class Execute(TransactionRequest):
     """One run of one file, against a snapshot, and what came out.
 
     Refused when the snapshot is unknown, because output whose subject cannot
@@ -295,7 +324,7 @@ class Execute(Transacted):
     ok: bool = True
 
 
-Submitted = Annotated[
+SubmittedRequest = Annotated[
     Create | Delete | Rename | Reparent | Move | Write | Snapshot | Execute,
     Field(discriminator="op"),
 ]
@@ -306,7 +335,10 @@ no longer online-only, because the client already knows the id."""
 # -- responses ---------------------------------------------------------------
 
 
-class Acknowledged(BaseModel):
+class Acknowledgment(BaseModel):
+    """The request was applied, or had been already: a retry is answered the
+    same way. Any events it causes follow on the stream; a `draft` causes none."""
+
     rejected: Literal[False] = False
 
     draft: bool = False
@@ -314,13 +346,16 @@ class Acknowledged(BaseModel):
 
     Set only in answer to a request that asked for it. It is not a refusal --
     nothing was declined and nothing was lost -- and it is not an ordinary
-    acknowledgement either, because NO STREAM EVENT WILL EVER FOLLOW IT. A
+    acknowledgment either, because NO STREAM EVENT WILL EVER FOLLOW IT. A
     client holding this in its outbox must let it go on this answer, the way
     it does for a rejection.
     """
 
 
-class Rejected(BaseModel):
+class Rejection(BaseModel):
+    """The request was refused, and changed no entry. `reason` is one of
+    `Refusal`'s when a client may have to route on it."""
+
     rejected: Literal[True] = True
     reason: str
     version: UUID | None = None
@@ -328,7 +363,7 @@ class Rejected(BaseModel):
     client rebases onto before retrying."""
 
 
-Response = Acknowledged | Rejected
+Response = Acknowledgment | Rejection
 
 
 @final
@@ -377,6 +412,19 @@ class Refusal:
     FOLDER_FULL = "that folder already holds too many entries"
     CREATE_REFUSED = "the create this depends on was refused"
 
+    READ_ONLY = "this workspace is read-only for you"
+    """The host lets this person read the workspace but not change it.
+
+    Final, like a name already taken: nothing the client could rebase onto
+    would change the answer. The refusal is stored like any other, so what
+    was typed is kept rather than lost. Snapshots and runs are not changes and
+    are never refused for it.
+    """
+
+    PINNED = "that file can't be deleted, renamed or moved"
+    """A file the app acts on (`watch.py`): its name at the root is how the
+    app finds it. Final, like `READ_ONLY`. Its text may still be written."""
+
     PATH_OCCUPIED = "something already holds that path"
     """A placement that was told to add and found the path taken.
 
@@ -398,7 +446,7 @@ class Refusal:
     conflict sends a client into a retry loop it cannot win."""
 
     @staticmethod
-    def modified(*, name: bool, content: bool) -> str:
+    def describe_modification(*, name: bool, content: bool) -> str:
         what = "content and name" if name and content else "name" if name else "content"
         return f"later versions modified the {what} of the entry"
 
@@ -410,23 +458,23 @@ class Occurrence(BaseModel):
     """When one transaction happened, in both clocks that saw it.
 
     Two clocks because they answer different questions and disagree for honest
-    reasons. `minted` is the client's, and it is when the USER acted -- which,
-    after a week offline, is the only one that means anything to them. `accepted`
+    reasons. `minted_at` is the client's, and it is when the USER acted -- which,
+    after a week offline, is the only one that means anything to them. `accepted_at`
     is this server's, and it is when the change entered the workspace and became
     something other clients could see. An offline session makes the gap between
     them days wide, and neither number is the other's approximation.
     """
 
-    minted: datetime | None = None
+    minted_at: datetime | None = None
     """UTC, read out of the transaction's UUIDv7 -- see `minted.minted_at`. Null
     when the id is not a v7, which is a client saying nothing about when it
     acted. Client-reported either way, so it is only as good as their clock."""
 
     offset: Offset | None = None
-    """The client's minutes east of UTC as it acted, so `minted` can be shown on
+    """The client's minutes east of UTC as it acted, so `minted_at` can be shown on
     the clock they were actually looking at. Null when they did not say."""
 
-    accepted: datetime | None
+    accepted_at: datetime | None
     """UTC, from this server's clock, at the moment the transaction was applied.
     The trustworthy half of the pair, and the one to reconcile against when a
     client's clock is plainly wrong.
@@ -457,7 +505,7 @@ class Metadata(BaseModel):
     parent_version: UUID
     deleted_version: UUID
     content_version: UUID | None = None
-    modified: Occurrence
+    modified_at: Occurrence
     """When the newest of the four rows above landed -- the entry's mtime.
 
     Only the newest, and deliberately: every token here IS a transaction id, so
@@ -492,7 +540,7 @@ class RoomStanding(BaseModel):
     room can hold."""
 
 
-class RoomStored(BaseModel):
+class StoredVersion(BaseModel):
     """A member of this room wrote the file.
 
     Told rather than discovered: the room already holds the text, so the only
@@ -507,7 +555,7 @@ class ReconstructionRequest(BaseModel):
     entries: list[Versions]
 
 
-class Clearing(BaseModel):
+class ClearedDrafts(BaseModel):
     """Drafts whose work has since reached everybody else."""
 
     transactions: list[UUID]
@@ -547,6 +595,11 @@ class Version(BaseModel):
     """The refusal's reason, for a version the system declined. Null for a
     draft, whose reason is always the same one and is already its standing."""
 
+    saved_by: str | None = None
+    """Who saved it, as the host shows a person (`watch.People`), for a
+    version the workspace accepted. Null for a draft or a refusal, which are
+    always the reader's own, and when the host can't say."""
+
 
 class History(BaseModel):
     versions: list[Version]
@@ -559,7 +612,7 @@ class History(BaseModel):
     """
 
 
-class Executed(BaseModel):
+class ExecutionRecord(BaseModel):
     """One recorded run, as it is read back."""
 
     transaction: UUID
@@ -571,7 +624,7 @@ class Executed(BaseModel):
 
 
 class Executions(BaseModel):
-    executions: list[Executed]
+    executions: list[ExecutionRecord]
 
 
 class SnapshotEntry(BaseModel):
@@ -582,12 +635,12 @@ class SnapshotEntry(BaseModel):
     content_version: UUID | None = None
 
 
-class SnapshotTaken(BaseModel):
+class SnapshotRecord(BaseModel):
     snapshot: UUID
     entries: list[SnapshotEntry]
 
 
-class Stranded(BaseModel):
+class StrandedDraft(BaseModel):
     """A draft whose work is still only where it was typed."""
 
     transaction: UUID
@@ -603,10 +656,10 @@ class StrandedDrafts(BaseModel):
     cannot report its own, which is why the flag is the server's.
     """
 
-    drafts: list[Stranded]
+    drafts: list[StrandedDraft]
 
 
-class Reconstructed(BaseModel):
+class ReconstructedEntry(BaseModel):
     """What those transactions said -- whichever way each of them went.
 
     Nothing here says whether a transaction was accepted. That is deliberate:
@@ -621,7 +674,7 @@ class Reconstructed(BaseModel):
     deleted: bool | None = None
     content: Body | None = None
 
-    unresolved: list[str] = []
+    unresolved_versions: list[str] = []
     """Which of the tokens asked about this server has never seen.
 
     Empty is the answer a caller wants. Anything in it names work that never
@@ -632,17 +685,17 @@ class Reconstructed(BaseModel):
 
 
 class ReconstructionResponse(BaseModel):
-    entries: list[Reconstructed]
+    entries: list[ReconstructedEntry]
 
 
-class Moved(BaseModel):
+class Location(BaseModel):
     """Where an entry went, and what it is called now."""
 
     name: str
     parent: UUID | None = None
 
 
-CARRIES_A_VALUE = {
+EVENTS_WITH_A_VALUE = {
     Event.CREATE,
     Event.NAME,
     Event.PARENT,
@@ -666,16 +719,16 @@ class StreamEvent(BaseModel):
     type: Event
     id: UUID
     transaction: UUID
-    value: Metadata | Moved | str | UUID | bool | None = None
+    value: Metadata | Location | str | UUID | bool | None = None
     user: UUID | None = None
     at: Occurrence
     """When the transaction this announces happened. A create's `value` carries
-    the same pair as the entry's `modified`, because at a birth they are the
+    the same pair as the entry's `modified_at`, because at a birth they are the
     same transaction."""
 
     def payload(self) -> dict[str, Any]:
         wire = self.model_dump(mode="json", exclude_none=True, exclude={"value"})
-        if self.type in CARRIES_A_VALUE:
+        if self.type in EVENTS_WITH_A_VALUE:
             # An explicit null: a parent event's value is None at the root.
             wire["value"] = to_jsonable_python(self.value, exclude_none=True)
         return wire
@@ -684,7 +737,7 @@ class StreamEvent(BaseModel):
 # -- initialize ----------------------------------------------------------------
 
 
-class Rejection(BaseModel):
+class RejectedTransaction(BaseModel):
     transaction: UUID
     reason: str
     version: UUID | None = None
@@ -695,20 +748,20 @@ MOST_TRANSACTIONS_PER_INITIALIZE = 10_000
 
 
 class InitializeRequest(BaseModel):
-    outbox: list[Submitted] = Field(
+    outbox: list[SubmittedRequest] = Field(
         default_factory=list, max_length=MOST_TRANSACTIONS_PER_INITIALIZE
     )
     """In counter order. Replay depends on it."""
 
 
 class InitializeResponse(BaseModel):
-    """DEPARTURE: `applied` is transaction ids. The contract echoes back the
+    """DEPARTURE: `applied_transactions` is transaction ids. The contract echoes back the
     full requests, which the client already holds and evicts by id."""
 
     token: str
     entries: list[Metadata]
-    applied: list[UUID]
-    rejected: list[Rejection]
+    applied_transactions: list[UUID]
+    rejected_transactions: list[RejectedTransaction]
 
 
 class TextContentResponse(BaseModel):

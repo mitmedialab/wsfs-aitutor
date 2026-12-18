@@ -84,33 +84,35 @@ class _Provider:
 
 @pytest.fixture
 def provider(monkeypatch: pytest.MonkeyPatch):
-    made = _Provider()
+    fake = _Provider()
     real = httpx.AsyncClient
-    monkeypatch.setattr(auth, "AsyncClient", lambda: real(transport=httpx.MockTransport(made)))
+    monkeypatch.setattr(auth, "AsyncClient", lambda: real(transport=httpx.MockTransport(fake)))
     monkeypatch.setattr(auth, "oidc_issuer", ISSUER)
-    monkeypatch.setattr(auth, "_oidc_discovered", None)
+    monkeypatch.setattr(auth, "_oidc_discovery_document", None)
     monkeypatch.setattr(auth.oidc_config, "client_id", CLIENT)
     monkeypatch.setattr(auth.oidc_config, "client_secret", "not-a-real-secret")
-    return made
+    return fake
 
 
 async def _signed_in(client: TestClient) -> httpx.Response:
     """Start at the login route, come back to the callback as the provider would."""
-    started = await client.get("/login/oidc", params={"route": ""})
-    assert started.status_code == 302, started.text
-    sent_to = urlparse(started.headers["location"])
+    start = await client.get("/login/oidc", params={"route": ""})
+    assert start.status_code == 302, start.text
+    sent_to = urlparse(start.headers["location"])
     assert f"{sent_to.scheme}://{sent_to.netloc}{sent_to.path}" == f"{ISSUER}/authorize"
     state = parse_qs(sent_to.query)["state"][0]
+    # The redirect URI registered with the provider: it must not move.
+    assert parse_qs(sent_to.query)["redirect_uri"][0].endswith("/login/mit/callback")
     return await client.get(
-        "/login/oidc/callback",
+        "/login/mit/callback",
         params={"code": "the-code", "state": state},
-        cookies={"state": started.cookies["state"]},
+        cookies={"state": start.cookies["state"]},
     )
 
 
 async def _account(session: TestSession) -> User:
     await create_tables_for_models(session, User, AfterAuthRedirect)
-    return await User(email=f"{uuid4().hex}@example.edu", role="student").create(session)
+    return await User(email=f"{uuid4().hex}@example.edu").create(session)
 
 
 async def test_somebody_with_an_account_is_signed_in(
@@ -161,6 +163,6 @@ async def test_a_callback_with_somebody_elses_state_is_refused(
 ):
     await _account(test_session)
     answer = await test_client.get(
-        "/login/oidc/callback", params={"code": "the-code", "state": "forged"}, cookies={"state": "mine"}
+        "/login/mit/callback", params={"code": "the-code", "state": "forged"}, cookies={"state": "mine"}
     )
     assert answer.status_code == 400

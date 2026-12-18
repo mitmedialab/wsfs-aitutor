@@ -8,18 +8,25 @@
  */
 export type Digest = string;
 
+/**
+ * Where an outbox keeps the payloads its rows name. {@link inMemory} for
+ * tests, or the IndexedDB store `startPersistence` opens.
+ */
 export type Store = {
   /**
-   * @param content
-   * `at` is the digest when the caller has already computed it -- which it
-   * has whenever it needed to write the row that NAMES these bytes before
-   * storing them. Hashing a payload twice is the only alternative.
-   * @param at
-   * @returns
+   * Keep `content` under its sha256, and resolve to that digest. Text is
+   * kept as its UTF-8 bytes.
+   *
+   * @param at The digest, when the caller has already computed it -- which
+   *   it has whenever it needed to write the row that NAMES these bytes
+   *   before storing them. Hashing a payload twice is the only alternative.
    */
   put: (content: Uint8Array | string, at?: Digest) => Promise<Digest>;
+  /** The bytes under `digest`, or undefined if they are not here. */
   read: (digest: Digest) => Promise<Uint8Array | undefined>;
+  /** The bytes under `digest` decoded as UTF-8, or undefined if they are not here. */
   text: (digest: Digest) => Promise<string | undefined>;
+  /** Let these go. A store may keep any that something still names. */
   forget: (digests: Iterable<Digest>) => Promise<void>;
 };
 
@@ -83,7 +90,9 @@ export const inMemory = (): Store => {
   };
 };
 
+/** UTF-8 bytes as text. */
 export const asText = (bytes: Uint8Array) => decoder.decode(bytes);
+/** Text as UTF-8 bytes. */
 export const asBytes = (text: string) => encoder.encode(text);
 
 // ── tests ────────────────────────────────────────────────────────────────────

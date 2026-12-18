@@ -35,6 +35,7 @@ if [ -n "$DEV_ID" ]; then
     export AI_TUTOR_DB_CONTAINER="wsfs-aitutor-db-$DEV_ID"
     export AI_TUTOR_API_CONTAINER="wsfs-aitutor-api-$DEV_ID"
     export AI_TUTOR_Y_SWEET_CONTAINER="wsfs-aitutor-y-sweet-$DEV_ID"
+    export AI_TUTOR_EPHEMERAL_DB_CONTAINER="wsfs-aitutor-ephemeral-db-$DEV_ID"
     export AI_TUTOR_BACKEND_PORTS="127.0.0.1::80"
     export AI_TUTOR_DB_PORTS="127.0.0.1::5432"
 else
@@ -43,6 +44,7 @@ else
     export AI_TUTOR_DB_CONTAINER="wsfs-aitutor-db"
     export AI_TUTOR_API_CONTAINER="wsfs-aitutor-api"
     export AI_TUTOR_Y_SWEET_CONTAINER="wsfs-aitutor-y-sweet"
+    export AI_TUTOR_EPHEMERAL_DB_CONTAINER="wsfs-aitutor-ephemeral-db"
     export AI_TUTOR_BACKEND_PORTS="8001:80"
     export AI_TUTOR_DB_PORTS="5556:5432"
 fi

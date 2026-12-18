@@ -1,0 +1,44 @@
+{
+  "name": "backend-tests",
+  "displayName": "Backend tests (warm pytest)",
+  "description": "Run the backend's pytest tests from the editor, one at a time, on a warm server (backend/quicktest).",
+  "publisher": "wsfs-aitutor-local",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "Testing"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "workspaceContains:backend/quicktest/client.py"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "backendTests.restartServer",
+        "title": "Backend tests: Restart the warm test server"
+      },
+      {
+        "command": "backendTests.showLog",
+        "title": "Backend tests: Show the warm test server's log"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=out/extension.js",
+    "check": "tsc --noEmit",
+    "package": "npm run build && vsce package --no-rewrite-relative-links --no-dependencies --allow-missing-repository --skip-license -o backend-tests.vsix",
+    "install-extension": "npm run package && ./install.sh backend-tests.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.3",
+    "@types/vscode": "1.100.0",
+    "@vscode/vsce": "3.6.0",
+    "esbuild": "0.25.5",
+    "typescript": "5.8.3"
+  }
+}

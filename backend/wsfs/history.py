@@ -30,12 +30,13 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from .contract import Kind, Occurrence, Refusal, Standing, Version
 from .minted import minted_at
-from .models import CONTENT, REFUSED_CONTENT, Entry, RefusedText, TextContent
+from .models import CONTENT, REFUSED_CONTENT, ContentRow, Entry, RefusedText, TextContent
+from .watch import People
 
 
-def _occurred(transaction: UUID, offset: int | None, accepted: datetime | None):
+def _build_occurrence(transaction: UUID, offset: int | None, accepted_at: datetime | None):
     return Occurrence(
-        minted=minted_at(transaction), offset=offset, accepted=accepted
+        minted_at=minted_at(transaction), offset=offset, accepted_at=accepted_at
     )
 
 
@@ -49,19 +50,24 @@ def _standing(reason: str) -> Standing:
     return Standing.DRAFT if reason == Refusal.NOT_SHARED else Standing.REFUSED
 
 
-async def _applied(
+async def _list_applied_versions(
     session: AsyncSession,
     entry_id: UUID,
     before: datetime | None,
     limit: int,
+    people: People | None,
 ) -> list[Version]:
     """The logs are keyed by entry, not by workspace.
 
     Scoping them is `of_entry`'s job, done once against the entry itself --
     which is where the workspace is recorded -- rather than repeated as a
     column these tables do not have.
+
+    Each names who saved it: every row records its writer (`user_id`), and
+    the host says how to show them -- the same way a watched file's history
+    does (`watch.SavedVersion`). Without `people`, nobody is named.
     """
-    found: list[Version] = []
+    found_rows: list[tuple[type[ContentRow], ContentRow]] = []
     for log in CONTENT:
         where = [col(log.entry_id) == entry_id]
         if before is not None:
@@ -71,17 +77,19 @@ async def _applied(
                 select(log).where(*where).order_by(desc(col(log.timestamp))).limit(limit)
             )
         ).all()
-        found.extend(
-            Version(
-                transaction=row.id,
-                at=_occurred(row.id, row.utc_offset, row.timestamp),
-                standing=Standing.APPLIED,
-                kind=Kind.TEXT if log is TextContent else Kind.BINARY,
-                size=_sized(row),
-            )
-            for row in rows
+        found_rows.extend((log, row) for row in rows)
+    names_by_user = {} if people is None else await people.describe_people(session, {row.user_id for _, row in found_rows})
+    return [
+        Version(
+            transaction=row.id,
+            at=_build_occurrence(row.id, row.utc_offset, row.timestamp),
+            standing=Standing.APPLIED,
+            kind=Kind.TEXT if log is TextContent else Kind.BINARY,
+            size=_measure(row),
+            saved_by=names_by_user.get(row.user_id),
         )
-    return found
+        for log, row in found_rows
+    ]
 
 
 async def _mine(
@@ -92,38 +100,38 @@ async def _mine(
     before: datetime | None,
     limit: int,
 ) -> list[Version]:
-    found: list[Version] = []
-    for kept in REFUSED_CONTENT:
+    versions: list[Version] = []
+    for table in REFUSED_CONTENT:
         where = [
-            col(kept.entry_id) == entry_id,
-            col(kept.workspace_id) == workspace_id,
-            col(kept.user_id) == user_id,
+            col(table.entry_id) == entry_id,
+            col(table.workspace_id) == workspace_id,
+            col(table.user_id) == user_id,
         ]
         if before is not None:
-            where.append(col(kept.timestamp) < before)
+            where.append(col(table.timestamp) < before)
         rows = (
             await session.exec(
-                select(kept)
+                select(table)
                 .where(*where)
-                .order_by(desc(col(kept.timestamp)))
+                .order_by(desc(col(table.timestamp)))
                 .limit(limit)
             )
         ).all()
-        found.extend(
+        versions.extend(
             Version(
                 transaction=row.transaction,
-                at=_occurred(row.transaction, None, row.timestamp),
+                at=_build_occurrence(row.transaction, None, row.timestamp),
                 standing=_standing(row.reason),
-                kind=Kind.TEXT if kept is RefusedText else Kind.BINARY,
-                size=_sized(row),
+                kind=Kind.TEXT if table is RefusedText else Kind.BINARY,
+                size=_measure(row),
                 why=None if row.reason == Refusal.NOT_SHARED else row.reason,
             )
             for row in rows
         )
-    return found
+    return versions
 
 
-def _sized(row: Any) -> int:
+def _measure(row: Any) -> int:
     """How big the file was, which every content row records directly.
 
     Not measured from what the row stores: a text row holds a DELTA against
@@ -140,8 +148,10 @@ async def of_entry(
     user_id: UUID,
     before: datetime | None,
     limit: int,
+    people: People | None = None,
 ) -> tuple[list[Version], bool]:
-    """This entry's versions, newest first, and whether there are more.
+    """This entry's versions, newest first, and whether there are more, each
+    accepted one naming who saved it as `people` shows them.
 
     ONE MORE THAN ASKED FOR is how `more` is answered: counting the whole
     history to say "yes there are others" would read every row to report one
@@ -158,13 +168,13 @@ async def of_entry(
         entry would read its history through a door opened for this one."""
         return [], False
 
-    wanted = limit + 1
-    found = [
-        *await _applied(session, entry_id, before, wanted),
-        *await _mine(session, workspace_id, entry_id, user_id, before, wanted),
+    fetch_count = limit + 1
+    versions = [
+        *await _list_applied_versions(session, entry_id, before, fetch_count, people),
+        *await _mine(session, workspace_id, entry_id, user_id, before, fetch_count),
     ]
-    found.sort(key=_ordering, reverse=True)
-    return found[:limit], len(found) > limit
+    versions.sort(key=_ordering, reverse=True)
+    return versions[:limit], len(versions) > limit
 
 
 def _ordering(version: Version) -> datetime:
@@ -174,4 +184,4 @@ def _ordering(version: Version) -> datetime:
     wrong one to sort by: two clients' clocks disagree, and a history that
     interleaved them would put a version before the one it was a change to.
     """
-    return version.at.accepted or datetime.min
+    return version.at.accepted_at or datetime.min

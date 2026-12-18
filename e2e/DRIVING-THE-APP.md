@@ -92,23 +92,26 @@ Two things to know:
 
 - It exists **only** under `ENVIRONMENT=development`. `routes/dev.py` raises at
   import if that is not set, deliberately, so it cannot be shipped by accident.
+  On a deployed server, an agent signs in with a token an admin issued
+  instead: see [AGENT-LOGIN.md](../AGENT-LOGIN.md).
 - The cookie is `Secure`. Browsers accept that over `http://localhost` but drop
   it silently over a LAN address, which presents as a redirect loop rather than
   as an auth failure.
 
-## Enrolment is the one thing with no route
+## Enrollment is the one thing with no route
 
 A user who is not enrolled in the course gets a workspace that renders the
 single word **`Forbidden`**. `/dev/session` will happily create the user and
 sign them in first, so this looks like a broken app rather than a missing row.
 
-Enrolment is exposed only behind an admin session, and an admin session is
-itself a database flag — so bootstrapping an admin to make one row costs more
-than making the row. [`browser/enroll.sh`](browser/enroll.sh) does it:
+Enrollment is exposed only behind a platform admin's session, and being a
+platform admin is itself a database flag — so bootstrapping one to make one row
+costs more than making the row. [`browser/enroll.sh`](browser/enroll.sh) does it:
 
 ```bash
 ./e2e/browser/enroll.sh agent@example.edu                 # defaults to Intro to Programming
 ./e2e/browser/enroll.sh agent@example.edu "Another Course"
+./e2e/browser/enroll.sh agent@example.edu "Intro" instructor   # a role in that course: student (default), assistant, instructor
 ./e2e/browser/enroll.sh --list                             # courses and activity slugs
 ```
 
@@ -279,7 +282,7 @@ panel `section`. An unqualified locator is a Playwright strict-mode violation,
 not a useful error. Use `section[data-region="assistant"]`.
 
 **Monaco renders a space as a non-breaking space**, so text plainly on screen
-fails `includes()` against the string that was typed. Normalise ` ` before
+fails `includes()` against the string that was typed. Normalize ` ` before
 comparing. Monaco also mounts more than once — the file, the chat attachment,
 the whiteboard — so read _every_ `.view-lines` and join, rather than trusting
 `.first()`. (Both are inherited from `usage.mjs`; they have not changed.)
@@ -291,14 +294,15 @@ newest that exists. `CHROME=/path/to/chrome` overrides.
 
 **`data-region` is the stable selector vocabulary.** The workspace labels its
 structure: `explorer`, `tree`, `file`, `file-toolbar`, `runner`, `run`, `clear`,
-`run-history`, `outputs`, `execution`, `assistant`, `attached-files`,
-`attached-runs`, `problem-header`, `workspace-identity`, `header`, `shell`.
+`run-history`, `outputs`, `execution`, `assistant`, `files-on-screen`,
+`screen-file-runs`, `no-files-on-screen`, `problem-header`,
+`workspace-identity`, `header`, `shell`.
 Prefer these over class names.
 
 ### Known noise, and which of it is real
 
 - `net::ERR_ABORTED …/rooms/0` and `…/chat/stream` on shutdown are the app's own
-  long-poll connections being cancelled when the browser closes. Expected.
+  long-poll connections being canceled when the browser closes. Expected.
 - `liveblocks.io/loading.svg` is blocked by COEP — it sends no
   `Cross-Origin-Resource-Policy` header and the app sets `require-corp` because
   pyodide needs it. Cosmetic, happens in production too, genuinely broken.
@@ -337,6 +341,10 @@ COMMIT;
 SQL
 ```
 
+The text files were created with stays behind in `wsfs_texts`. It belongs to
+no user: one row serves every file created with that text, and nothing
+deletes it.
+
 Note the `-i`. Without it `docker exec` does not forward stdin, and a heredoc
 runs nothing at all while reporting no error — which looks exactly like a
 `DELETE` that matched no rows.
@@ -350,5 +358,5 @@ which predates these tables.)
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
 | [`browser/agent.mjs`](browser/agent.mjs)                                       | the library — `launch`, `enter`, `files`, `openFile`, `write`, `runCode`, `ask`, `editorText` |
 | [`browser/drive.mjs`](browser/drive.mjs)                                       | end-to-end proof and smoke test; exits non-zero on any failed check                  |
-| [`browser/enroll.sh`](browser/enroll.sh)                                       | enrol a user in a course; `--list` shows courses and activity slugs                  |
+| [`browser/enroll.sh`](browser/enroll.sh)                                       | enroll a user in a course; `--list` shows courses and activity slugs                  |
 | [`browser/lib.mjs`](browser/lib.mjs), [`browser/usage.mjs`](browser/usage.mjs) | the older harness — login form, workspace picker, multi-person collaboration         |

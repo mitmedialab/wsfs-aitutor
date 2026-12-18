@@ -41,29 +41,29 @@ async def resolve_content(
     directly -- the token IS the write, so there is nothing to translate.
     """
     entry = await session.get(Entry, entry_id)
-    known = entry is not None and entry.workspace_id == workspace_id
+    in_workspace = entry is not None and entry.workspace_id == workspace_id
 
-    held = None
-    if known:
-        held = (
+    content_row = None
+    if in_workspace:
+        content_row = (
             await _newest_write(workspace_schema, session, workspace_id, entry_id)
             if content_id is None
-            else await _written(session, content_id)
+            else await _find_write(session, content_id)
         )
-        if held is not None and held.entry_id != entry_id:
-            held = None
+        if content_row is not None and content_row.entry_id != entry_id:
+            content_row = None
 
-    if held is None and content_id is not None:
-        held = await _refused_write(session, workspace_id, entry_id, content_id)
+    if content_row is None and content_id is not None:
+        content_row = await _refused_write(session, workspace_id, entry_id, content_id)
 
-    if held is None:
+    if content_row is None:
         raise HTTPException(
-            404, "no such entry" if not known else "entry has no such content"
+            404, "no such entry" if not in_workspace else "entry has no such content"
         )
-    return held
+    return content_row
 
 
-async def _written(
+async def _find_write(
     session: AsyncSession, content_id: UUID
 ) -> TextContent | BlobContent | None:
     return await session.get(TextContent, content_id) or await session.get(
@@ -87,20 +87,20 @@ async def _refused_write(
     a dropped connection: refused twice, two rows, and the one this client was
     holding when it gave up is the later.
     """
-    for refused in REFUSED_CONTENT:
-        found = (
+    for table in REFUSED_CONTENT:
+        row = (
             await session.exec(
-                select(refused)
+                select(table)
                 .where(
-                    col(refused.workspace_id) == workspace_id,
-                    col(refused.transaction) == content_id,
-                    col(refused.entry_id) == entry_id,
+                    col(table.workspace_id) == workspace_id,
+                    col(table.transaction) == content_id,
+                    col(table.entry_id) == entry_id,
                 )
-                .order_by(desc(col(refused.timestamp)))
+                .order_by(desc(col(table.timestamp)))
             )
         ).first()
-        if found is not None:
-            return found
+        if row is not None:
+            return row
     return None
 
 
@@ -113,4 +113,4 @@ async def _newest_write(
     node = await workspace_schema.tree.node(session, workspace_id, entry_id)
     if node is None or node.content is None:
         return None
-    return await _written(session, node.content.version)
+    return await _find_write(session, node.content.version)
