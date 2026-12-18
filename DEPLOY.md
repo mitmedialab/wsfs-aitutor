@@ -138,7 +138,7 @@ for the next build.
 ```
 
 It refuses to start while `backend/.env` lacks what production needs, and
-says what is missing. Then it builds the backend's image, starts Postgres,
+says what is missing, or while another program listens on port 80 or 443. Then it builds the backend's image, starts Postgres,
 the backend and Caddy, and waits until the backend answers. The backend
 brings the database up to date (its migrations) every time it starts. The
 first start also has Caddy get the certificate, which takes a few seconds once

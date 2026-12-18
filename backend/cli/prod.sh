@@ -80,6 +80,29 @@ if [ -f "$STATIC_DIR/BUILD_INFO" ]; then
     sed 's/^/    /' "$STATIC_DIR/BUILD_INFO"
 fi
 
+# --- Ports 80 and 443 -------------------------------------------------------------
+
+# Caddy needs them. Another program holding one (an earlier site on this host)
+# would fail the start halfway, after the backend and database are up, so
+# say so before anything starts. Caddy itself holds them on an update.
+CADDY_CONTAINER="${AI_TUTOR_CADDY_CONTAINER:-wsfs-aitutor-caddy-server}"
+if command -v ss >/dev/null 2>&1 \
+    && [ -z "$(docker ps -q --filter "name=^${CADDY_CONTAINER}\$")" ]; then
+    held=()
+    for port in "${AI_TUTOR_HTTP_PORT:-80}" "${AI_TUTOR_HTTPS_PORT:-443}"; do
+        if ss -ltn "sport = :$port" 2>/dev/null | grep -q LISTEN; then
+            held+=("$port")
+        fi
+    done
+    if [ ${#held[@]} -gt 0 ]; then
+        if [ ${#held[@]} -eq 1 ]; then what="port ${held[0]}"; else what="ports ${held[0]} and ${held[1]}"; fi
+        echo "Something else on this host listens on $what, which Caddy needs." >&2
+        echo "Stop it first. This shows what it is:" >&2
+        echo "    sudo ss -ltnp | grep -E ':($(IFS='|'; echo "${held[*]}")) '" >&2
+        exit 1
+    fi
+fi
+
 # Made here, as this user, so that they aren't made by docker, as root.
 mkdir -p "$BACKEND_DIR/backend_logs" "$BACKEND_DIR/caddy_logs" "$BACKEND_DIR/blobs"
 
