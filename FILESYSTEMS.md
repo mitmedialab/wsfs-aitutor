@@ -115,8 +115,7 @@ Opening it (`POST /workspace/guest-link/redeem`) lets in:
 
 - somebody signed in, as themselves, whether or not they are in the course,
   blocked from the activity, or kept out by its peer-to-peer rule: the link
-  is the permission, and the admin form's description of the switch says
-  so;
+  is the permission, as the switch's description in the settings form says;
 - anybody else, as a **guest**: an account (`users.guest`) with a made-up
   address that cannot receive mail (`guest-…@guest.invalid`), signed in by
   the same refresh cookie as any sign-in. Every write a guest makes carries

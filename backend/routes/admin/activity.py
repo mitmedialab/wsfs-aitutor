@@ -22,7 +22,7 @@ link name another activity has) is a 422 whose detail is the problems,
 each at its JSON pointer in the file.
 """
 
-from database.models.course import Course, with_models
+from database.models.course import Course
 from database.models.course_enrollment import COURSE_ROLES
 from database.models.user import User
 from database.models.course_activity import (
@@ -43,7 +43,6 @@ from routes.activity import (
     release_fields,
     release_of,
 )
-from llms.tutor.deployed import TUTOR
 from routes import filesystems, roles, settings_files
 from routes.tutor_settings import require_offered, tutor_settings
 from llms.tutor.briefing import teaching
@@ -422,24 +421,6 @@ async def get_associations(
             for association in associations
         ]
     )
-
-
-@router.get("/workspace/config/schema", operation_id="workspace.config.schema")
-async def get_workspace_config_schema() -> dict[str, Any]:
-    """`WorkspaceConfig`'s JSON schema, which the admin page draws its form
-    from, with the models this server offers as the tutor's model's choices.
-    Asks for no sign-in.
-
-    Titled and described for the staff who read the form, not with the
-    class's docstring, which is written for whoever reads the code."""
-    schema = with_models(WorkspaceConfig.model_json_schema(), list(TUTOR.offered))
-    schema["title"] = "Workspace settings for the activity"
-    schema["description"] = (
-        "Settings for every student's workspace in this activity, as the activity's "
-        "settings.json holds them. The tutor's settings here hold over the course's "
-        "(the course's settings.json)."
-    )
-    return schema
 
 
 @router.get("/workspace/config", operation_id="workspace.config.get")

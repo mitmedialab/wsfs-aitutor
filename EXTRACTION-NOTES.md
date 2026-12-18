@@ -470,9 +470,9 @@ here too.
   settings are not forms of their own any more: "Activity settings and files"
   and "Course settings and files" show the activity's or the course's own
   files as the workspace does (in a frame, `/app/embed/`), with `settings.json`
-  open first as its form and what the tutor is told beside them. A link to a
-  panel they replaced opens the one that took its place (`RETIRED` in
-  `catalog.ts`).
+  open first as its form and what the tutor is told beside them. (A link to a
+  panel they replaced opened the one that took its place, until those
+  redirects and the retired forms' schema routes were deleted.)
 - **Long frontend files are split.** `Workspace.svelte`, `FileView.svelte` and
   `FileTree.svelte` are split into single-job modules under `lib/workspace/`
   (listed in its README); `json/document.ts` into `paths`, `rebase`,

@@ -52,8 +52,7 @@ class WorkspaceConfig(BaseModel):
     that one workspace (see `routes/workspace/guest_links.py`). The link is
     the permission, so it lets in whoever holds it, past every rule of the
     course: enrollment, blocks, peer-to-peer. Turning it off ends every guest
-    link in the activity, and the access of everybody who came in by one.
-    The description is what the admin page's form shows."""
+    link in the activity, and the access of everybody who came in by one."""
 
     tutor: TutorConfig = pydantic.Field(
         default_factory=TutorConfig,

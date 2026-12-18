@@ -14,9 +14,7 @@
 
 <!--
   @component
-  The admin page, at `/admin/` (or `/admin/?panel=<Name>` to open one panel;
-  a retired panel's name opens the one that took its place, `panelNamed` in
-  `catalog.ts`).
+  The admin page, at `/admin/` (or `/admin/?panel=<Name>` to open one panel).
   A strip saying who is signed in, with the way back to the courses and out;
   under it the panels, listed by what they do, with the one chosen beside
   the list; and on the right what they answered (History). `+page.ts` decides

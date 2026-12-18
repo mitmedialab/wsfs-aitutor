@@ -489,23 +489,6 @@ export class DefaultService {
         });
     }
     /**
-     * Get Course Tutor Config Schema
-     * `TutorConfig`'s JSON schema, with the models this server offers as the
-     * model's choices: what the admin page draws a course's tutor settings
-     * form from. Asks for no sign-in.
-     *
-     * Titled and described for the staff who read the form, not with the
-     * class's docstring, which is written for whoever reads the code.
-     * @returns any Successful Response
-     * @throws ApiError
-     */
-    public static courseTutorConfigSchema(): CancelablePromise<Record<string, any>> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/admin/course/tutor-config/schema',
-        });
-    }
-    /**
      * Get Course Tutor Config
      * How the tutor behaves across a course (`TutorConfig`): nothing set,
      * when the course has set nothing. 403 unless the caller administers the
@@ -703,23 +686,6 @@ export class DefaultService {
             errors: {
                 422: `Validation Error`,
             },
-        });
-    }
-    /**
-     * Get Workspace Config Schema
-     * `WorkspaceConfig`'s JSON schema, which the admin page draws its form
-     * from, with the models this server offers as the tutor's model's choices.
-     * Asks for no sign-in.
-     *
-     * Titled and described for the staff who read the form, not with the
-     * class's docstring, which is written for whoever reads the code.
-     * @returns any Successful Response
-     * @throws ApiError
-     */
-    public static workspaceConfigSchema(): CancelablePromise<Record<string, any>> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/admin/workspace/config/schema',
         });
     }
     /**

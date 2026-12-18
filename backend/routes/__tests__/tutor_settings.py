@@ -18,8 +18,6 @@ from uuid import uuid4
 import pytest
 from fastapi import status
 
-import routes.admin.course as admin_course
-import routes.admin.activity as admin_activity
 import routes.tutor_settings as tutor_settings
 from conftest import TestClient, TestSession
 from database.models.course import Course, TutorConfig
@@ -49,8 +47,6 @@ def catalog(monkeypatch: pytest.MonkeyPatch) -> _Catalog:
     """The server offering `plain` and `deep`, everywhere settings are read."""
     one = _Catalog()
     monkeypatch.setattr(tutor_settings, "TUTOR", one)
-    monkeypatch.setattr(admin_course, "TUTOR", one)
-    monkeypatch.setattr(admin_activity, "TUTOR", one)
     return one
 
 
@@ -140,18 +136,6 @@ async def test_staff_set_a_courses_tutor_settings_and_students_may_not(
     course, _, _, students, _, instructors = await _sitting(test_session)
     course_id = encode_uuid(course.id)
 
-    schema = (await test_client.get("/admin/course/tutor-config/schema")).json()
-    assert [choice["enum"][0] for choice in schema["properties"]["model"]["oneOf"]] == [None, "plain", "deep"]
-    assert [choice["enum"][0] for choice in schema["properties"]["changes"]["oneOf"]] == [
-        None,
-        "never",
-        "offer",
-        "offer_or_apply",
-    ]
-    # Told to staff, in their words: not the class's docstring.
-    assert schema["title"] == "Tutor settings for the course"
-    assert "TUTOR.md" in schema["description"] and "`" not in schema["description"]
-
     unset = await test_client.get("/admin/course/tutor-config", headers=instructors, params={"course_id": course_id})
     assert unset.status_code == status.HTTP_200_OK, unset.text
     assert unset.json() == TutorConfig().model_dump()
@@ -182,12 +166,6 @@ async def test_an_activitys_tutor_settings_are_saved_with_its_others_and_checked
 ):
     _, event, _, _, _, instructors = await _sitting(test_session)
     activity = encode_uuid(event.id)
-
-    schema = (await test_client.get("/admin/workspace/config/schema")).json()
-    model = schema["$defs"]["TutorConfig"]["properties"]["model"]
-    assert [choice["enum"][0] for choice in model["oneOf"]] == [None, "plain", "deep"]
-    assert schema["title"] == "Workspace settings for the activity"
-    assert schema["properties"]["tutor_enabled"]["title"] == "The tutor answers"
 
     saved = await test_client.post(
         "/admin/workspace/config",
