@@ -1,0 +1,233 @@
+"""A bounded gate in front of the connection pool.
+
+The pool is already admission control -- `pool.connect()` is the gate,
+`CAPACITY` the limit, and SQLAlchemy's 30-second `pool_timeout` the policy.
+It is just the worst shape of it: the queue behind it is unbounded, the wait
+is longer than any client still cares about, and the refusal arrives from
+inside a handler that has already parsed a body, authorized a user and done
+its first query. Full price, paid for a request that is not served.
+
+This is the same decision made earlier and cheaper. A request that cannot be
+admitted is refused before it touches anything, in one place instead of
+wherever a session happened to be opened.
+
+WHY IT IS NOT JUST A SHORTER `pool_timeout`: saturation is self-feeding.
+In-flight work is arrival rate times service time, and once requests start
+waiting for connections the service time rises -- which raises the in-flight
+count, at the same arrival rate, which lengthens the wait again. That is the
+0-to-50-in-2.4-seconds shape of the incident this was written for, and the
+reason it stayed pinned rather than drifting back down. Capping what may be
+in flight cuts the loop: the requests that are admitted cannot be slowed by
+queueing that never happens.
+
+THE HALF THAT IS NOT HERE. Shedding works only if what is shed comes back
+later and spread out. A client that retries a 503 immediately has turned a
+latency problem into an amplification problem, and is worse off than if it
+had waited. `Retry-After` is on every refusal for that reason -- but the
+client has to honor it, and this cannot make it. See the note in `main` on
+which callers currently do.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from collections.abc import Iterable
+
+from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.responses import Response
+
+logger = logging.getLogger(__name__)
+
+RESERVED_CONNECTIONS = 12
+"""Connections the gate does not hand out.
+
+A SLOT IS NOT A CONNECTION, and this is the correction for that. The gate
+counts requests; the pool counts connections; and a request that fans out
+holds several at once while occupying one slot. So the reserve has to cover
+the fan-out of whatever is in flight, not merely the work that arrives by
+some other door.
+
+The one fan-out that matters is room warming. `warm_entries` is awaited INSIDE
+`add_files` and inside a clone -- it is not background work, whatever its
+name suggests -- and it fills rooms several at a time, each reconstructing a
+file on its own session. That is bounded process-wide at 8 by `WARMING_GATE`
+rather than per call, precisely so a number can be written down here: with a
+per-call gate, five concurrent placements would want some forty-five
+connections against five slots, and the pool would empty with this gate wide
+open.
+
+Eight for that, plus a little for the genuinely uncounted: a stream's replay
+read, and whatever a lifespan does.
+
+WHAT THIS DOES NOT COVER is a reconnect herd. Streams are waved through and
+each still takes two short sessions, so sixty clients returning at once are
+sixty times two connections this gate never sees. Four of them fit here, not
+sixty. What actually bounds that shape is the client coalescing in
+`warming.ts`, not any reserve that would still leave room to serve anybody.
+"""
+
+WAIT_SECONDS = 2.0
+"""How long a request may queue before it is refused.
+
+Long enough to ride out a burst that clears -- most do -- and short enough
+that the answer arrives while somebody still wants it.
+"""
+
+RETRY_AFTER_SECONDS = 2
+
+UNQUEUED_PATHS = ("/health", "/healthz")
+"""Paths that must answer while everything else is being refused.
+
+A liveness probe behind the gate turns "busy" into "restarted", which is the
+one response guaranteed to make a saturated server worse.
+
+NOTHING SERVES THESE YET. There is no health route in this app and the
+Caddyfile checks nothing, so today this list protects a door that does not
+exist. It is here so that adding the route is all anybody has to remember,
+and it is listed as insurance rather than as a protection now in force.
+"""
+
+LONG_LIVED_SUFFIXES = ("/stream", "/collaboration/rooms/watch")
+"""Suffixes of routes that are held open rather than answered and closed.
+
+An SSE stream lives for minutes. Counting one against a concurrency limit
+would mean a handful of connected clients exhausting the gate while doing
+nothing at all -- so these are not admitted, they are waved through. They are
+cheap to leave out: a stream reads the database once, during replay, and then
+holds no connection for the rest of its life. A room watch (`COLLABORATION=none`)
+is the same shape: one short query to check who is asking, then up to half a
+minute holding nothing.
+"""
+
+
+WAITS_ON_A_MODEL: tuple[str, ...] = ()
+"""Routes that spend their time waiting on a language model, not the database.
+
+EMPTY HERE: the tutor answers through a stream (see `LONG_LIVED_SUFFIXES`), so none of
+the routes in this repository asks a model while its caller waits. A route
+that does -- an add-on's, say -- belongs in this list, as a pattern such as
+`r"/workspaces/[^/]+/judge$"`.
+
+A SLOT IS SIZED AS A CONNECTION, and these hold none while they wait: the
+auth dependency gives its connection back before the route body runs, and
+the model is asked with no session open. Counted against `limit`, they
+reserved a connection each for seconds -- for minutes, when a provider hung
+-- that nobody used, and once enough of them were waiting, every save was
+refused while the pool sat empty. That is what the production stalls were,
+and what the profiling reproduced: 44% of saves shed at 13 ms each.
+
+So they have their own limit, `MODEL_LIMIT`, and cannot touch the other.
+
+Patterns rather than suffixes: a route elsewhere that merely ends the same
+way can be a database write, and belongs behind the connection gate.
+"""
+
+MODEL_LIMIT = 20
+"""How many model-bound requests may be in flight at once.
+
+Not a connection count, so not sized against the pool. Production asks one
+of these about every three minutes per student watching a file and takes
+about three seconds to answer, so 120 students is two or three in flight;
+twenty is room for a slow provider, and a limit on what a hung one can
+pile up.
+"""
+
+
+class Admission(BaseHTTPMiddleware):
+    """Refuse early, cheaply, and with a number attached.
+
+    RELEASES AT RESPONSE-START, not after the body reaches the client.
+    `call_next` returns once the downstream app has sent `http.response.start`
+    and the body is streamed afterwards, so the slot is given back a little
+    before the request is over. That is deliberate rather than tolerated: by
+    that point every session the handler opened has been closed and its
+    connection returned, so holding the slot through the write to a slow
+    socket would be reserving a connection nobody is going to ask for.
+    """
+
+    def __init__(
+        self,
+        app,  # pyright: ignore[reportMissingParameterType]
+        *,
+        limit: int,
+        wait_seconds: float = WAIT_SECONDS,
+        retry_after: int = RETRY_AFTER_SECONDS,
+        never_queued: Iterable[str] = UNQUEUED_PATHS,
+        long_lived: Iterable[str] = LONG_LIVED_SUFFIXES,
+        waits_on_a_model: Iterable[str] = WAITS_ON_A_MODEL,
+        model_limit: int = MODEL_LIMIT,
+    ) -> None:
+        super().__init__(app)
+        self.limit = max(1, limit)
+        self.model_limit = max(1, model_limit)
+        self._wait = wait_seconds
+        self._retry_after = str(retry_after)
+        self._never_queued = tuple(never_queued)
+        self._long_lived = tuple(long_lived)
+        self._on_a_model = re.compile("|".join(waits_on_a_model) or r"(?!)")
+        self._slots = asyncio.Semaphore(self.limit)
+        self._model_slots = asyncio.Semaphore(self.model_limit)
+        self.admitted_count = 0
+        self.shed_count = 0
+        self.wait_count = 0
+        """Counted rather than logged per request: a gate that is doing its job
+        under load would otherwise write a line per refusal, at exactly the
+        moment the process has nothing to spare."""
+
+    def is_waved_through(self, path: str) -> bool:
+        return path in self._never_queued or path.endswith(self._long_lived)
+
+    def waits_on_a_model(self, path: str) -> bool:
+        return self._on_a_model.search(path) is not None
+
+    async def dispatch(self, request: Request, call_next) -> Response:  # pyright: ignore[reportMissingParameterType]
+        path = request.url.path
+        if self.is_waved_through(path):
+            return await call_next(request)
+
+        on_a_model = self.waits_on_a_model(path)
+        slots, limit = (
+            (self._model_slots, self.model_limit)
+            if on_a_model
+            else (self._slots, self.limit)
+        )
+        if not await self._wait_for_slot(slots):
+            self.shed_count += 1
+            logger.warning(
+                "503 %s %s: %d %s already in flight",
+                request.method,
+                path,
+                limit,
+                "model-bound requests" if on_a_model else "requests",
+            )
+            return JSONResponse(
+                {"detail": "The server is busy. Try again in a moment."},
+                status_code=503,
+                headers={"Retry-After": self._retry_after},
+            )
+
+        self.admitted_count += 1
+        try:
+            return await call_next(request)
+        finally:
+            slots.release()
+
+    async def _wait_for_slot(self, slots: asyncio.Semaphore) -> bool:
+        """A slot, or False if one did not come free in time.
+
+        `wait_for` cancels the pending `acquire` on timeout, and since 3.11
+        `Semaphore.acquire` hands a permit back if it was granted as the
+        cancellation arrived -- so a refusal here cannot leak a slot. On an
+        older runtime this would slowly starve the gate to zero.
+        """
+        if slots.locked():
+            self.wait_count += 1
+        try:
+            await asyncio.wait_for(slots.acquire(), self._wait)
+        except (TimeoutError, asyncio.TimeoutError):
+            return False
+        return True

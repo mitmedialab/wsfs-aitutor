@@ -1,0 +1,175 @@
+/// <reference types="vitest/config" />
+import adapter from "@sveltejs/adapter-static";
+import { sveltekit } from "@sveltejs/kit/vite";
+import { defineConfig, type UserConfig } from "vite";
+import tailwindcss from "@tailwindcss/vite";
+import { applyConfig as applyMonacoConfig } from "./config/editor/vite.js";
+import { applyConfig as applyKernelConfig } from "./config/python-kernel/vite.js";
+import sweaterVest from "./suede.sweater-vest/vite-plugin/plugin.ts";
+import namespaceTests from "./suede.nests/vite-plugin/plugin.mts";
+
+/**
+ * `production` under `npm run build`, which sets `mode`; `development`
+ * otherwise. Baked into the client as `MODE`, and decides `API_BASE`: ""
+ * (the backend on the same origin) in production, `/backend` (the proxy
+ * below) otherwise.
+ */
+const mode = process.env.mode ?? "development";
+
+// Where the dev server finds the backend, for the proxy only -- `API_BASE` is
+// baked into the client and cannot double as this. Set by `dev.sh` to the
+// backend's container name when this runs in a sibling container.
+const backend = process.env.BACKEND_URL ?? "http://localhost:8001";
+
+/**
+ * What test discovery never walks into: the two test libraries themselves
+ * (each carries tests of its own, which vendoring must not add to this
+ * suite) and what a build or a copy leaves lying around.
+ *
+ * NOT `suede.schemer`, on purpose: it is a library this app draws forms with
+ * (`src/lib/editors/settings/`), changed a little here (its README.md), and
+ * its own tests are what say those changes kept it working.
+ */
+const NOT_OURS = [
+  "suede.sweater-vest/**",
+  "suede.nests/**",
+  "build/**",
+  "static/**",
+  "config/**",
+];
+
+/**
+ * Components whose snippet tests run ON A PAGE ONLY -- `npm run report`, in
+ * Chromium -- and are left out of the Vitest run.
+ *
+ * Not because their tests measure (those skip themselves under jsdom and say
+ * so, see `src/lib/harness.ts`) but because the component cannot even be
+ * IMPORTED there: `Editor` is a monaco editor and `FileView` mounts one, and
+ * monaco reaches for `document.queryCommandSupported` and its own stylesheets
+ * as it loads.
+ */
+const PAGE_ONLY = ["src/lib/workspace/FileView.svelte", "src/lib/editors/code/Editor.svelte"];
+
+/**
+ * `svelte-kit sync` (run by `npm run check` and `prepare`) reads this config
+ * as a build, and sweater-vest hides the `/vests` route for a build. Sync
+ * would then write no types for that route, and svelte-check would fail on
+ * it in any checkout where the dev server hasn't run. Sync only writes types,
+ * so it gets no sweater-vest at all.
+ */
+const SYNCING = process.argv.includes("sync");
+
+const config = defineConfig({
+  plugins: [
+    tailwindcss(),
+    /**
+     * Component tests: `{#snippet}`s inside a component, taking `typeof Self`
+     * first. Under Vitest each is a test (the `sweater-vest` project below);
+     * on the dev server each is a page at `/vests/<component>/<snippet>`
+     * (`src/routes/vests/`), which `npm run report` opens in Chromium. In a
+     * build the snippets are removed before Svelte sees them, and the
+     * `/vests` route is renamed out of SvelteKit's sight for the length of
+     * the build -- see `suede.sweater-vest/README.md`.
+     */
+    SYNCING
+      ? null
+      : sweaterVest({
+          exclude: process.env.VITEST ? [...NOT_OURS, ...PAGE_ONLY] : NOT_OURS,
+        }),
+    sveltekit({
+      compilerOptions: {
+        // Force runes mode for the project, except for libraries. Can be removed in svelte 6.
+        runes: ({ filename }) =>
+          filename.split(/[/\\]/).includes("node_modules") ? undefined : true,
+      },
+      // ONE BUILD AT THE SITE ROOT: the workspace at `/app/`, `/login` and
+      // `/admin` beside it. `build-static-frontend.sh` ships `build/` as it is.
+      adapter: adapter({ pages: "build" }),
+      // A page left open across a deploy polls `_app/version.json` and, once
+      // the served build differs from the one it loaded, `updated.current`
+      // flips and the layout asks for a refresh. Sixty seconds is the window
+      // in which a student can still be on the old design.
+      version: { pollInterval: 60_000 },
+    }),
+  ],
+  server: {
+    host: true,
+    port: 5173,
+    strictPort: true,
+    // Everything is served from here, so the HMR socket needs no directions:
+    // it connects back to whatever host and port the page was opened on.
+    headers: {
+      "Cross-Origin-Embedder-Policy": "require-corp",
+      "Cross-Origin-Opener-Policy": "same-origin",
+    },
+    proxy: {
+      "/backend": {
+        target: backend,
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/backend/, ""),
+      },
+    },
+  },
+  worker: { format: "es" },
+  // `@tldraw/assets/imports.vite` is a list of `?url` imports (the whiteboard's
+  // self-hosted fonts and icons), which only Vite itself can resolve -- the
+  // pre-bundler cannot.
+  optimizeDeps: { exclude: ["pyodide", "@yowasp/clang", "@tldraw/assets"] },
+  define: {
+    API_BASE: JSON.stringify(mode === "production" ? "" : "/backend"),
+    MODE: JSON.stringify(mode),
+  },
+  build: {
+    // Source maps make the build need about a third more memory (some 4.5 GB
+    // at its peak, against 3), which a small production host may not have:
+    // `SOURCEMAP=false` leaves them out (backend/cli/build-frontend.sh does).
+    sourcemap: process.env.SOURCEMAP !== "false",
+  },
+  test: {
+    projects: [
+      /** Snippet tests in components, under jsdom. */
+      sweaterVest.project({ test: { setupFiles: ["./src/lib/testing/settle-timers.ts"] } }),
+      /**
+       * Tests written as types (`declare namespace fn { export type X =
+       * Expect<...> }`) beside the code, mostly `src/lib/wsfs/`. The plugin is
+       * this project's alone: in the root's plugins it would also collect
+       * these modules into the `sweater-vest` project and run them twice.
+       * It is inert outside Vitest either way. jsdom, because the client
+       * primitives under test reach for `localStorage`, `window` and
+       * `document` as they do in the browser they ship to.
+       */
+      {
+        extends: true,
+        plugins: [namespaceTests({ exclude: NOT_OURS })],
+        test: {
+          name: "nests",
+          environment: "jsdom",
+          include: [],
+          /**
+           * OFF, or a second run fails. Vitest 5 keeps transformed modules on
+           * disk between runs, and a module served from there skips the
+           * plugin's `transform` -- which is where nests records the tests it
+           * appended, so the collector's imports then name tests nobody
+           * registered ("Cannot find module …namespace.test.ts").
+           */
+          fsModuleCache: false,
+        },
+      },
+    ],
+  },
+});
+
+/**
+ * Cast because the helper is typed against the copy of vite ITS package
+ * resolves, and this app resolves its own -- two installs, structurally the
+ * same and nominally different.
+ */
+const configured = applyKernelConfig(
+  applyMonacoConfig(config as Parameters<typeof applyMonacoConfig>[0], {
+    // Where `pyright.worker.js` is served from: the root of the build, where
+    // the helper copies it, whichever page asks for it.
+    base: JSON.stringify("/"),
+  }),
+) as UserConfig;
+
+export default configured;

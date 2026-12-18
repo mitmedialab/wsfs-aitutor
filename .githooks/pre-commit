@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Every file the commit will hold must pass the scan. See scripts/scan.sh.
+exec "$(git rev-parse --show-toplevel)/scripts/scan.sh" staged

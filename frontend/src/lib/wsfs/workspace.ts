@@ -1,0 +1,722 @@
+/**
+ * One workspace, open.
+ *
+ * Everything a consumer touches hangs off this: the tree renders the effective
+ * view, the editor and the kernel read content through the same chain, and all
+ * three therefore cannot disagree about what a file contains.
+ *
+ * `connect` is here: the state -- what the server has confirmed, the outbox,
+ * and the view the two make -- and the sync loop that keeps it. The rest is
+ * beside it, each lent that state by `connect`: `mutations.ts` (every way to
+ * change a file, queued and sent), `snapshots.ts` (what the workspace looked
+ * like, and runs recorded against it), `rescue.ts` (the last write as a page
+ * goes, and the notes it leaves) and `waiting.ts` (waiting, for so long, for
+ * the server to answer or to know an entry). The types `connect` takes and
+ * hands back are in `types.ts`, and exported from here as they always were.
+ */
+import { digestOf, inMemory } from "./bytes";
+import * as changes from "./changes";
+import * as confirmed from "./confirmed";
+import { cache, type Content } from "./content";
+import type { Metadata, WatchedState } from "./contract";
+import * as effective from "./effective";
+import { mergeHistory, type HistoryVersion } from "./history";
+import { nothing, nowhere } from "./kept";
+import { mint } from "./identity";
+import { offset } from "./minted";
+import * as loop from "./loop";
+import { mutations } from "./mutations";
+import * as outbox from "./outbox";
+import * as paths from "./paths";
+import { rescueAndRecovery } from "./rescue";
+import { createRecorder } from "./snapshots";
+import type { ChangeListener, Options, Workspace } from "./types";
+import { createAnswers, createArrivals } from "./waiting";
+import { createWarmer } from "./warming";
+
+export type {
+  ChangeListener,
+  Creation,
+  Options,
+  Recovery,
+  SharedWriteOptions,
+  SnapshotBasis,
+  Submission,
+  Workspace,
+} from "./types";
+
+/**
+ * Open a workspace: start syncing it with the server and hand back the
+ * object everything else reads and writes through.
+ *
+ * Returns at once. The first Initialize is already on its way, replaying
+ * whatever `restoredOutbox` held; `entries()` is empty until it answers. Call
+ * `stop` when done with it.
+ *
+ * @example
+ * const { database } = await startPersistence(id, onStorageChange);
+ * const workspace = connect({
+ *   workspace: id,
+ *   transport: http(API_BASE + "/wsfs", authorizedHeaders),
+ *   bytes: database.bytes,
+ *   outboxStore: database.kept,
+ *   restoredOutbox: database.restored,
+ * });
+ * workspace.watch(() => render(workspace.index()));
+ */
+export const connect = (options: Options): Workspace => {
+  const { workspace, transport } = options;
+  const bytes = options.bytes ?? inMemory();
+  const store = options.outboxStore ?? nowhere;
+  const restoredOutbox = options.restoredOutbox ?? nothing;
+  const queue = outbox.queue(restoredOutbox.entries, store);
+  const listeners = new Set<ChangeListener>();
+
+  let map = confirmed.empty();
+  let effectiveView = effective.of(map, []);
+  let index = paths.index(effectiveView.view);
+
+  const { answeredTransactions, recordAnswer, awaitAnswer } = createAnswers(store, restoredOutbox.answeredTransactions);
+
+  const content: Content = cache((entry, version) =>
+    transport.content(workspace, entry, version),
+  );
+
+  /**
+   * The one door state leaves by. What is announced is the difference between
+   * the view that was showing and the one now showing -- so a recomputation
+   * that changes nothing a consumer can see announces nothing, whatever
+   * prompted it.
+   */
+  const recompute = () => {
+    const before = effectiveView;
+    effectiveView = effective.of(map, queue.entries());
+    index = paths.index(effectiveView.view);
+    const what = changes.between(before, effectiveView);
+    if (what.length === 0) return;
+    listeners.forEach((listener) => listener(what));
+  };
+
+  /**
+   * Content arrives before it is asked for, so the kernel's filesystem calls
+   * are answered out of state rather than out of a request it must wait on.
+   *
+   * Through `createWarmer` rather than straight to `content.prefetch`, because
+   * the two moments this is called from are both bursts: a stream replaying
+   * everything a reconnect missed, and a snapshot naming every file in the
+   * workspace. See `warming.ts` -- the entry is looked up again when the
+   * request actually goes, so a file written twenty-five times during a
+   * disconnect is fetched once, at the version it ended on.
+   */
+  const warmer = createWarmer({
+    current: (id) => map.get(id),
+    fetch: (entry) => content.prefetch(entry),
+  });
+
+  const warmEntry = (entry: Metadata | undefined) => warmer.request(entry);
+
+  const { releaseArrived: arrivals, awaitArrival: knownToTheServer } = createArrivals((entry) => map.has(entry));
+
+  const applyEvent = (event: import("./contract").StreamEvent) => {
+    map = confirmed.applyEvent(map, event);
+    if (event.type === "write") content.forget(event.id);
+    bytes.forget(queue.evict([event.transaction]));
+    recompute();
+    arrivals();
+    warmEntry(map.get(event.id));
+  };
+
+  /**
+   * Where each watched file stands, by name: the newest the stream said. Each
+   * stream says them all as it opens, so after a reconnect this is current
+   * again whatever was missed while it was down.
+   */
+  const watchedStates = new Map<string, WatchedState>();
+  const watchedListeners = new Set<(state: WatchedState) => void>();
+  const hearWatchedState = (state: WatchedState) => {
+    watchedStates.set(state.name, state);
+    watchedListeners.forEach((listener) => listener(state));
+  };
+
+  const entryAt = (path: paths.Path) => {
+    const entry = index.at(path);
+    if (entry === undefined) throw new Error(`No such entry: ${path}`);
+    return entry;
+  };
+
+  const mutator = mutations({
+    workspace,
+    transport,
+    options,
+    queue,
+    bytes,
+    content,
+    confirmedView: () => map,
+    view: () => effectiveView.view,
+    index: () => index,
+    entryAt,
+    recompute: recompute,
+    recordAnswer,
+    nudge: () => sync.nudge(),
+  });
+  const { submit, writeEntry, flight } = mutator;
+
+  const recorder = createRecorder({
+    confirmedView: () => map,
+    view: () => effectiveView.view,
+    queue,
+    recordedTransactions: answeredTransactions,
+    waitUntilHeard: awaitAnswer,
+    submit,
+    options,
+  });
+
+  const rescuer = rescueAndRecovery({
+    workspace,
+    transport,
+    content,
+    view: () => effectiveView.view,
+    written: writeEntry,
+  });
+
+  const sync = loop.run(
+    {
+      reconcile: async () => {
+        /**
+         * What cannot be read is dropped BEFORE the batch goes, not after.
+         * Its bytes are gone, so it can never be sent however many times this
+         * comes round -- and leaving it in place used to stop everything
+         * behind it from being sent either.
+         */
+        const { requests: presented, unreadable } = await outbox.presentQueue(
+          queue.entries(),
+          queue,
+          bytes,
+        );
+        if (unreadable.length > 0) {
+          bytes.forget(
+            queue.evict(unreadable.map(({ transaction }) => transaction)),
+          );
+          options.onLoss?.(unreadable);
+        }
+        const snapshot = await transport.initialize(workspace, presented);
+        /**
+         * Replay is an answer like any other, and it used to be the one that
+         * was not written down. A draft sent during Initialize left the queue
+         * and was recorded nowhere, so a client that had reloaded called its
+         * own landed work unsettled for ever -- which is exactly the question
+         * a consumer asks before handing a snapshot to anybody else.
+         */
+        const answers = [
+          ...snapshot.applied_transactions,
+          ...snapshot.rejected_transactions.map(({ transaction }) => transaction),
+        ];
+        answers.forEach(recordAnswer);
+        bytes.forget(queue.evict(answers));
+        map = confirmed.snapshot(snapshot.entries);
+        recompute();
+        // The other door `map` changes by, so anybody waiting to hear that
+        // their entry exists has to be let go here as well as in `applyEvent` --
+        // a reconnect that arrives as a snapshot is otherwise a wait that only
+        // its timeout ends.
+        arrivals();
+        snapshot.entries.forEach(warmEntry);
+        flight.resume();
+        return snapshot.token;
+      },
+      follow: (token, alive, until) =>
+        new Promise<void>((resolve) => {
+          const finish = () => (subscription.close(), resolve());
+          const subscription = transport.follow(workspace, token, {
+            alive,
+            event: applyEvent,
+            onWatchedState: hearWatchedState,
+            onFailure: finish,
+          });
+          until.addEventListener("abort", finish, { once: true });
+        }),
+    },
+    options.timing,
+  );
+
+  return {
+    id: workspace,
+    entries: () => effectiveView.view,
+    index: () => index,
+    watch: (listener) => (
+      listeners.add(listener),
+      () => listeners.delete(listener)
+    ),
+    followWatchedFiles: (listener) => {
+      watchedStates.forEach((state) => listener(state));
+      watchedListeners.add(listener);
+      return () => void watchedListeners.delete(listener);
+    },
+
+    /**
+     * ASYNC, so a path not in the index yet REJECTS rather than throws. A
+     * caller writing `read(path).then(...).catch(...)` -- a file opened the
+     * moment its upload appeared in the tree -- would otherwise never see the
+     * error, and never try again.
+     */
+    read: async (path) => content.read(entryAt(path)),
+    readCached: (path) => content.peek(entryAt(path)),
+    /**
+     * Straight to the transport, past the cache. The cache is keyed by the
+     * token an entry is CURRENTLY at, which is exactly the version this is
+     * never asked about -- and reconciling is rare enough that a read costs
+     * less than a second cache keyed a second way.
+     */
+    at: async (entry, version) => {
+      /**
+       * The outbox first, because it holds versions the server has never
+       * heard of. Asking the wire for one of those gets a 404, which is the
+       * right answer to the wrong question: this client is the only place
+       * that write exists, and it is right here.
+       *
+       * Safe for every other caller. A room reconciling asks about versions
+       * it read off the STREAM, and those are applied by definition -- they
+       * cannot be sitting in this queue.
+       */
+      const queuedItem = queue.find(version);
+      if (queuedItem !== undefined) {
+        const text = await outbox.textOf(queuedItem, queue, bytes);
+        return { kind: "text", text };
+      }
+      return transport.content(workspace, entry, version);
+    },
+
+    history: async (entry, page = {}) => {
+      /**
+       * Queued work is only in front of the FIRST page. Later pages reach
+       * further back than anything this client is still holding, so putting
+       * the outbox in front of each would repeat it down the list.
+       */
+      const first = page.before === undefined;
+      try {
+        const serverPage = await transport.history(workspace, entry, page);
+        return {
+          versions: first
+            ? mergeHistory(queue.entries(), entry, serverPage.versions)
+            : serverPage.versions.map((one) => one as HistoryVersion),
+          more: serverPage.more,
+          hasServerAnswered: true,
+        };
+      } catch {
+        /**
+         * THE CASE THIS FEATURE IS MOST FOR. Somebody who cannot reach the
+         * server is exactly the person asking where their work went, and the
+         * answer is in the outbox -- which is here. Refusing to show it
+         * because the other half is unreachable would withhold the only half
+         * that was ever at risk.
+         *
+         * `hasServerAnswered` is false so a reader can say the list is partial rather than
+         * letting it look like the whole history.
+         */
+        return {
+          versions: first ? mergeHistory(queue.entries(), entry, []) : [],
+          more: false,
+          hasServerAnswered: false,
+        };
+      }
+    },
+
+    tutor: {
+      ask: (query) =>
+        transport.ask(workspace, {
+          ...query,
+          text: query.text,
+          /** Minted here when a caller does not, so a retry is free. */
+          message_id: query.message_id ?? mint(),
+          offset: query.offset ?? offset(),
+        }),
+      hear: (token) => transport.hear(workspace, token),
+      submitToolAnswer: (token, call, answer) =>
+        transport.submitToolAnswer(workspace, token, call, answer),
+      submitCardChoice: (cardChoice) => transport.submitCardChoice(workspace, cardChoice),
+      transcript: (page) => transport.conversation(workspace, page),
+    },
+
+    assets: {
+      put: async (bytes, mime, purpose) => {
+        const digest = await digestOf(bytes);
+        await transport.storeAsset(workspace, digest, bytes, mime, purpose);
+        return digest;
+      },
+      get: (digest) => transport.fetchAsset(workspace, digest),
+    },
+
+    room: {
+      /**
+       * WAITS FOR THE ENTRY TO EXIST before asking for its room. A room is
+       * opened the moment a file is opened, and a file made seconds ago may
+       * still be ahead of the server -- see `awaitArrival` in `waiting.ts`.
+       */
+      settle: async (entry) => {
+        await knownToTheServer(entry);
+        return transport.settleRoom(workspace, entry);
+      },
+      warm: (entry) => transport.warmRoom(workspace, entry),
+      reportStore: (entry, version) => transport.reportRoomStore(workspace, entry, version),
+      handOver: (entry, update) => transport.handOver(workspace, entry, update),
+    },
+
+    snapshot: recorder.snapshot,
+    recordExecution: recorder.recordExecution,
+    restore: mutator.restore,
+    write: mutator.write,
+    rescue: rescuer.rescue,
+    recover: rescuer.recover,
+
+    clearDrafts: (transactions) => transport.clearDrafts(workspace, transactions),
+
+    keep: mutator.keep,
+    writeShared: mutator.writeShared,
+    create: mutator.create,
+    folder: mutator.folder,
+    move: mutator.move,
+    remove: mutator.remove,
+    unsettled: recorder.unsettled,
+
+    /**
+     * Warming stops with the workspace: its debouncer holds timers and page
+     * listeners, and a stopped workspace warming content nobody will read is
+     * a request made on behalf of something that no longer exists.
+     */
+    stop: () => (warmer.stop(), flight.stop(), sync.stop()),
+    nudge: sync.nudge,
+  };
+};
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`, and
+// `suede.nests/README.md`). Erased like every other type: nothing here reaches
+// a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
+import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type {
+  afterAReload,
+  atVersions,
+  createEndToEnd,
+  forwardCalls,
+  historyOf,
+  openFresh,
+  readAcrossWrites,
+  moveAndRefuse,
+  replayOnReconnect,
+  roomAfterAReconnect,
+  roomCalls,
+  roomForANewFile,
+  settleWithoutTheEntry,
+  writeAroundShared,
+  countRestarts,
+  callTheTutor,
+  hearWatchedFromTheStream,
+  writeBytes,
+} from "./workspace.harness";
+
+declare namespace connect {
+  /** a fresh client reconciles, and sees the server's tree and its files */
+  export type FreshClient = Expect<
+    Invoke<typeof openFresh, []>,
+    "=",
+    { paths: ["lib", "main.py"]; read: true; contentReads: ["MAIN"] }
+  >;
+
+  /**
+   * A create, end to end. The ids come back AT ONCE -- the change is
+   * announced before the request has gone, and a caller that learned its id
+   * from the answer would hear about its own work first. The new file shows,
+   * and reads back, before anybody has answered: the cache remembers what
+   * this client queued under the token it will be recorded against. And the
+   * stream carrying it back changes nothing anybody can see -- the overlay
+   * and the confirmation cancel -- so all that is said is that it landed.
+   */
+  export type Creation = Expect<
+    Invoke<typeof createEndToEnd, []>,
+    "=",
+    {
+      synchronous: true;
+      paths: ["lib", "lib/new.py", "main.py"];
+      appearances: 1;
+      request: { op: "create"; name: "new.py"; parent: "LIB" };
+      textReadBack: "hi";
+      serverReads: 0;
+      afterTheStream: ["acceptance"];
+    }
+  >;
+
+  /**
+   * Undo is not an operation here, it is a recomputation: a refused move
+   * snaps back on its own, and the change that takes it back says so (only
+   * the parent: the name never changed).
+   */
+  export type RefusedMove = Expect<
+    Invoke<typeof moveAndRefuse, []>,
+    "=",
+    {
+      during: ["lib", "lib/main.py"];
+      after: ["lib", "main.py"];
+      answer: true;
+      retractions: ["reparent"];
+    }
+  >;
+
+  /**
+   * Rule one, enforced: content from an editor moves as a CRDT update, so
+   * writing text around an open shared document would say the same work
+   * twice. The error names the method that is not obvious.
+   */
+  export type SharedRefusesWrite = Expect<
+    Invoke<typeof writeAroundShared, []>,
+    "=",
+    "main.py has a shared document open"
+  >;
+}
+
+declare namespace connect.followWatchedFiles {
+  /**
+   * The stream's word on the watched files: each state to whoever listens,
+   * the newest of each file at once to a listener that comes later, and
+   * nothing after it stops. None of it is a change to the tree.
+   */
+  export type FromTheStream = Expect<
+    Invoke<typeof hearWatchedFromTheStream, []>,
+    "=",
+    {
+      early: ["settings.json@V-1", "settings.json@V-2", "course.json@V-7", "settings.json@V-3"];
+      late: ["settings.json@V-2", "course.json@V-7"];
+      changes: 0;
+    }
+  >;
+}
+
+declare namespace connect.content {
+  /**
+   * Content across writes. While this client's write is queued, the file
+   * still reads as the server last said -- the token is the server's, and
+   * the cache must not be told a write landed before it did (an editor
+   * holding the buffer knows better, and is the consumer's to prefer). Once
+   * the stream carries it, it is in hand at once and nobody is asked: the
+   * cache remembered it under the transaction it would be recorded as.
+   * Somebody else's write is a token nobody here holds, and is asked for.
+   */
+  export type AcrossWrites = Expect<
+    Invoke<typeof readAcrossWrites, []>,
+    "=",
+    {
+      whileQueued: "server's MAIN";
+      onceOwnConfirmed: "new text";
+      readsForOwn: 0;
+      afterTheirs: "their text";
+    }
+  >;
+
+  /**
+   * `at` asks the outbox first: a version only this client holds would be a
+   * truthful 404 from the server, and the text is right here. Anything else
+   * goes to the server.
+   */
+  export type At = Expect<
+    Invoke<typeof atVersions, []>,
+    "=",
+    {
+      queuedPayload: { kind: "text"; text: "only here" };
+      readsForQueued: 0;
+      older: { kind: "text"; text: "older" };
+    }
+  >;
+
+  /**
+   * A write names bytes by hash, so the bytes are stored first, under the
+   * hash the write then names.
+   */
+  export type Bytes = Expect<
+    Invoke<typeof writeBytes, []>,
+    "=",
+    {
+      order: ["submit after 1 stored"];
+      storeCall: { mime: "application/octet-stream" };
+      content: { type: "binary"; hash: true; size: 2; mime: "application/octet-stream" };
+    }
+  >;
+}
+
+declare namespace connect.history {
+  /**
+   * Queued work is in front of the FIRST page, and only that one -- a later
+   * page reaches further back than anything still queued. Offline, the
+   * queued half is still shown, because somebody who cannot reach the server
+   * is exactly the person asking where their work went; `hasServerAnswered` is false so
+   * the list does not pass for the whole history.
+   */
+  export type MergedHistory = [
+    Expect<
+      Invoke<typeof historyOf, [scenario: "first"]>,
+      "=",
+      {
+        versions: [{ transaction: "the write"; standing: "queued" }, { transaction: "V-1"; standing: "applied" }];
+        more: true;
+        hasServerAnswered: true;
+      }
+    >,
+    Expect<
+      Invoke<typeof historyOf, [scenario: "offline"]>,
+      "=",
+      { versions: [{ transaction: "the write"; standing: "queued" }]; more: false; hasServerAnswered: false }
+    >,
+    Expect<
+      Invoke<typeof historyOf, [scenario: "later"]>,
+      "=",
+      { versions: [{ transaction: "V-0"; standing: "applied" }]; more: false; hasServerAnswered: true }
+    >,
+  ];
+}
+
+declare namespace connect.reconnect {
+  /**
+   * A write made offline is still written down when its request fails, and
+   * the caller hears why. When the connection is back, Initialize is shown
+   * it with its text filled back in from the byte store; its answer takes it
+   * off the outbox and is recorded; and the pump does NOT send it again --
+   * the same work twice is the duplication everything here exists to avoid.
+   */
+  export type Replay = Expect<
+    Invoke<typeof replayOnReconnect, []>,
+    "=",
+    {
+      caller: "offline";
+      outboxWhileOffline: [true];
+      replay: [{ id: "MAIN"; against: "V-1"; text: "typed offline"; draft: false; mine: true }];
+      outboxAfterwards: 0;
+      isRecorded: true;
+      pumpRequests: 0;
+    }
+  >;
+
+  /**
+   * The outbox a previous page load left is presented to the first
+   * Initialize. A row whose bytes are gone can never be sent, so it is said
+   * out loud through `onLoss` and dropped BEFORE the batch goes rather than
+   * stopping everything behind it.
+   */
+  export type AfterAReload = Expect<
+    Invoke<typeof afterAReload, []>,
+    "=",
+    {
+      presentation: [{ transaction: "TX-KEPT"; id: "MAIN"; against: "V-1"; text: "typed before the reload"; draft: false }];
+      lostTransactions: ["TX-LOST"];
+      pumpRequests: 0;
+    }
+  >;
+
+  /**
+   * A token the server never issued means this client's state is unsound,
+   * and it starts over at Initialize -- by either route a request takes. An
+   * ordinary refusal is a conflict, not a reason to.
+   */
+  export type Unsound = [
+    Expect<
+      Invoke<typeof countRestarts, [reason: "the version presented was never issued", via: "move"]>,
+      "=",
+      { reconciliations: 1 }
+    >,
+    Expect<Invoke<typeof countRestarts, [reason: "stale", via: "move"]>, "=", { reconciliations: 0 }>,
+    Expect<
+      Invoke<typeof countRestarts, [reason: "the version presented was never issued", via: "write"]>,
+      "=",
+      { reconciliations: 1 }
+    >,
+  ];
+}
+
+declare namespace connect.room {
+  /**
+   * WAITS FOR THE ENTRY TO EXIST. A file made a moment ago may still be
+   * ahead of the server, and asking for its room then gets a truthful 404
+   * that nothing retries. The wait ends on the stream event that confirms
+   * the create -- which the change feed does not announce, because it
+   * changes nothing anybody can see.
+   */
+  export type WaitsForTheEntry = Expect<
+    Invoke<typeof roomForANewFile, []>,
+    "=",
+    { beforeTheStream: 0; answer: "V-ROOM"; settleCalls: [["WS-1", true]] }
+  >;
+
+  /** a reconnect that arrives as a snapshot is the other door, and lets the wait go too */
+  export type OrTheSnapshot = Expect<
+    Invoke<typeof roomAfterAReconnect, []>,
+    "=",
+    { beforeTheSnapshot: 0; answer: "V-ROOM" }
+  >;
+
+  /**
+   * IT GIVES UP AND GOES ANYWAY. A refused create is never confirmed, and a
+   * room hanging in "opening" for ever is worse than one 404, logged, once.
+   */
+  export type GivesUp = Expect<
+    Invoke<typeof settleWithoutTheEntry, []>,
+    "=",
+    { justBefore: 0; atThirtySeconds: 1; answer: "V-ROOM" }
+  >;
+
+  /** an entry the server holds is asked about at once; the rest of the host is scoped to this workspace */
+  export type Host = Expect<
+    Invoke<typeof roomCalls, []>,
+    "=",
+    {
+      settledVersion: "V-ROOM";
+      calls: [
+        ["settleRoom", "WS-1", "MAIN"],
+        ["warmRoom", "WS-1", "MAIN"],
+        ["reportRoomStore", "WS-1", "MAIN", "V-2"],
+        ["handOver", "WS-1", "MAIN", [1, 2, 3]],
+      ];
+    }
+  >;
+}
+
+declare namespace connect.passThrough {
+  /** an asset is named by its sha256, which `put` returns; drafts are cleared on the server, not here */
+  export type AssetsAndClearedDrafts = Expect<
+    Invoke<typeof forwardCalls, []>,
+    "=",
+    {
+      digest: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+      blob: true;
+      calls: [
+        [
+          "storeAsset",
+          "WS-1",
+          "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+          [97, 98, 99],
+          "image/png",
+          "whiteboard",
+        ],
+        ["fetchAsset", "WS-1", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"],
+        ["clearDrafts", "WS-1", ["TX-1", "TX-2"]],
+      ];
+    }
+  >;
+
+  /**
+   * A question's id is minted here when the caller sends none -- a fresh one
+   * each time, so a retry that sends the same one is the caller's choice --
+   * and the clock's offset filled in. Whatever the caller did send is kept.
+   */
+  export type Tutor = Expect<
+    Invoke<typeof callTheTutor, []>,
+    "=",
+    {
+      mintedIds: ["string", true];
+      offsets: ["filled", 61];
+      givenId: "M-1";
+      rest: [
+        ["hear", "WS-1", "K"],
+        ["submitToolAnswer", "WS-1", "K", "C-1", { ok: true }],
+        ["submitCardChoice", "WS-1", { message_id: "M-1"; call: "C-1"; choice: "dismissed" }],
+        ["conversation", "WS-1", { limit: 5 }],
+      ];
+    }
+  >;
+}

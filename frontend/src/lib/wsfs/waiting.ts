@@ -1,0 +1,163 @@
+/**
+ * Waiting for the server to have heard of something, for so long and no
+ * longer.
+ *
+ * Two things are waited on. An answer to one of this client's own
+ * transactions (`createAnswers`): a snapshot naming a write waits for it, because
+ * one that overtook the write would name a version the server has not got
+ * yet. And an entry existing at all (`createArrivals`): a room is opened the moment
+ * a file is, and the server answers for an entry minted a moment ago with a
+ * truthful 404. Both give up in the end and go anyway. `connect`
+ * (`workspace.ts`) makes one of each and lets them go as answers and events
+ * arrive; they are tested through it (`connect.snapshot`, `connect.room`).
+ */
+import type { Id, Transaction } from "./contract";
+import type { OutboxStore } from "./kept";
+
+/** What `createAnswers` hands back. */
+export type Answers = {
+  /**
+   * Every transaction this client sent that the server answered.
+   *
+   * The confirmed map says what each entry is at NOW, which is a different
+   * question from what the server can rebuild, and three things fall through
+   * the gap: a draft, a refusal, and an applied write that a later write has
+   * since superseded. None of them is any entry's current version; all three
+   * are on the server and rebuildable from it.
+   *
+   * An answer is the proof. Whatever the server decided, it wrote the
+   * transaction down before saying so.
+   *
+   * Written down with the queue, and NEVER PRUNED.
+   *
+   * It used to drop whatever the confirmed map covered, on the reasoning that
+   * a current version is already answered for. That is true exactly until the
+   * next write to that file: the map only ever holds what an entry is at NOW,
+   * so a transaction pruned while it was current became, the moment something
+   * superseded it, a transaction neither the map nor this set could speak for
+   * -- and `unsettled` called work that was safely on the server unsettled,
+   * for ever.
+   *
+   * Which is the opposite of this set's whole purpose. It is three ids per
+   * answer; being complete is worth more than being small.
+   */
+  answeredTransactions: Set<Transaction>;
+  /** The server answered `transaction`: write it down, and let go of anybody waiting for it. */
+  recordAnswer: (transaction: Transaction) => void;
+  /**
+   * Settles once the server has answered `transaction`, however it ruled --
+   * or once `within` has passed. Resolves to which of the two it was.
+   */
+  awaitAnswer: (transaction: Transaction, within: number) => Promise<boolean>;
+};
+
+/**
+ * The answers this client has had to its own transactions, starting from
+ * those a previous page load wrote down (`RestoredOutbox.answeredTransactions`), and anybody
+ * waiting for one. Each answer is written down through `store`.
+ */
+export const createAnswers = (store: OutboxStore, transactions: Iterable<Transaction>): Answers => {
+  const recordedTransactions = new Set<Transaction>(transactions);
+
+  /** Everybody waiting for the server to answer one of this client's own. */
+  const awaitingAnswer = new Map<Transaction, Set<() => void>>();
+
+  const recordAnswer = (transaction: Transaction) => {
+    recordedTransactions.add(transaction);
+    store.recordAnswers([transaction]);
+    const waiters = awaitingAnswer.get(transaction);
+    awaitingAnswer.delete(transaction);
+    waiters?.forEach((wake) => wake());
+  };
+
+  const awaitAnswer = (transaction: Transaction, within: number): Promise<boolean> =>
+    new Promise<boolean>((resolve) => {
+      if (recordedTransactions.has(transaction)) return resolve(true);
+      const waiters = awaitingAnswer.get(transaction) ?? new Set<() => void>();
+      const settle = (wasAnswered: boolean) => () => {
+        clearTimeout(timer);
+        waiters.delete(answer);
+        if (waiters.size === 0) awaitingAnswer.delete(transaction);
+        resolve(wasAnswered);
+      };
+      const answer = settle(true);
+      const timer = setTimeout(settle(false), within);
+      waiters.add(answer);
+      awaitingAnswer.set(transaction, waiters);
+    });
+
+  return { answeredTransactions: recordedTransactions, recordAnswer, awaitAnswer };
+};
+
+/** What `createArrivals` hands back. */
+export type Arrivals = {
+  /** Let go of anybody whose entry the server has now answered for. */
+  releaseArrived: () => void;
+  /**
+   * Settles once the server has heard of `entry` -- or once waiting has gone
+   * on long enough to be its own answer.
+   *
+   * WHAT THIS IS FOR. An entry is minted here and shows in the tree at once,
+   * and the transaction that tells the server about it goes out through the
+   * outbox. Anything that asks the SERVER about that entry in the gap between
+   * those two gets a truthful 404, and opening a room is exactly such a thing:
+   * `POST /rooms/{entry}` answers "no such entry in this workspace", `open`
+   * rejects, and nothing ever tries again -- so a file made a moment ago is
+   * stuck unshared for as long as it stays open, while its content saves
+   * perfectly well through the ordinary route.
+   *
+   * IT GIVES UP AND GOES ANYWAY rather than waiting for ever. An entry whose
+   * create was refused is never confirmed, and a promise that never settles
+   * would swap a visible failure for a room that hangs in "opening" with
+   * nothing in the console. Going ahead after the wait means the worst case is
+   * exactly the behavior this replaced: one 404, logged, once.
+   */
+  awaitArrival: (entry: Id, within?: number) => Promise<void>;
+};
+
+/**
+ * Waiting for entries to exist on the server. `isKnown` is whether the
+ * confirmed map holds one now; `releaseArrived` is called whenever that map
+ * changes.
+ */
+export const createArrivals = (isKnown: (entry: Id) => boolean): Arrivals => {
+  /**
+   * Everybody waiting for the server to have heard of an entry at all.
+   *
+   * WHY NOT `listeners`. The obvious place to wait is the change feed, and it
+   * is the wrong one: `recompute` announces the difference between the view
+   * that was showing and the one now showing, and a create being CONFIRMED
+   * usually changes neither -- the entry has been in the view optimistically
+   * since the moment it was minted. So the one event this needs to hear is
+   * precisely the one the feed is designed not to mention. Hung off `applyEvent`
+   * instead (both in `workspace.ts`), which runs for every stream event
+   * whether or not it moved anything a consumer can see.
+   */
+  const awaitingEntry = new Map<Id, Set<() => void>>();
+
+  const releaseArrived = () => {
+    for (const [entry, waiters] of awaitingEntry) {
+      if (!isKnown(entry)) continue;
+      awaitingEntry.delete(entry);
+      waiters.forEach((wake) => wake());
+    }
+  };
+
+  const awaitArrival = (entry: Id, within = 30_000): Promise<void> =>
+    new Promise<void>((resolve) => {
+      if (isKnown(entry)) return resolve();
+
+      const waiters = awaitingEntry.get(entry) ?? new Set<() => void>();
+      const settle = () => {
+        clearTimeout(timer);
+        waiters.delete(settle);
+        if (waiters.size === 0) awaitingEntry.delete(entry);
+        resolve();
+      };
+      const timer = setTimeout(settle, within);
+      waiters.add(settle);
+      awaitingEntry.set(entry, waiters);
+    });
+
+  return { releaseArrived, awaitArrival };
+};

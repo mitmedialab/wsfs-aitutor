@@ -1,0 +1,286 @@
+"""How an answer is produced, kept and written down: `Generations` and the
+`Generation` it runs, behind the routes that ask and hear.
+
+No model and no database: the tutor says what each test scripts, the clocks
+move when the script says so, and `record` keeps the `AnswerRecord` it is handed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, AsyncIterator, Sequence
+
+import pytest
+
+from llms.providers.base import Tool, ToolCall
+from llms.tutor import tutor as tutoring
+from llms.tutor.tutor import LIFETIME_AFTER_END, AnswerRecord, ChatMessage, Generations, Usage
+
+ASKED = [ChatMessage(role="user", text="Why does this loop never end?")]
+
+
+@dataclass
+class Tick:
+    """In a script: this many seconds pass before the next piece."""
+
+    seconds: float
+
+
+class _Clock:
+    """A monotonic clock that moves only when a script says so."""
+
+    def __init__(self) -> None:
+        self.at = 0.0
+
+    def __call__(self) -> float:
+        return self.at
+
+
+class _Wall:
+    """A wall clock that moves only when a test says so."""
+
+    def __init__(self) -> None:
+        self.at = datetime(2026, 1, 5, 9, 0, tzinfo=timezone.utc)
+
+    def __call__(self) -> datetime:
+        return self.at
+
+
+class _Scripted:
+    """A tutor that answers with its script, whatever it is asked.
+
+    A script is strings and `Usage` to say, `Tick`s to let time pass, and
+    an exception to fail with. `converse` (the tool loop) asks `round` for
+    each round's script, given the tools offered.
+    """
+
+    model = "default-model"
+
+    def __init__(self, *script: Any, clock: _Clock | None = None, rounds: Any = None) -> None:
+        self.script = script
+        self.clock = clock or _Clock()
+        self.rounds = rounds
+        self.conversations: list[tuple[list[Any], Sequence[Any]]] = []
+
+    def find_default_level(self, model: str | None = None) -> str:
+        return "low" if model == "other-model" else "default"
+
+    def messages(self, conversation: Sequence[ChatMessage]) -> list[Any]:
+        return [{"role": one.role, "content": one.text} for one in conversation]
+
+    async def _said(self, script: Sequence[Any]) -> AsyncIterator[Any]:
+        for piece in script:
+            if isinstance(piece, Tick):
+                self.clock.at += piece.seconds
+            elif isinstance(piece, Exception):
+                raise piece
+            else:
+                yield piece
+
+    def answer(self, conversation: Sequence[ChatMessage], model: str | None = None, thinking_level: Any = None) -> AsyncIterator[Any]:
+        return self._said(self.script)
+
+    def converse(self, messages: list[Any], tools: Sequence[Any], model: Any, thinking_level: Any) -> AsyncIterator[Any]:
+        self.conversations.append((list(messages), tools))
+        return self._said(self.rounds(tools))
+
+
+class _Recorded:
+    """`record`, keeping what it was handed."""
+
+    def __init__(self) -> None:
+        self.answer_record: asyncio.Future[AnswerRecord] = asyncio.get_running_loop().create_future()
+
+    async def __call__(self, result: AnswerRecord) -> None:
+        self.answer_record.set_result(result)
+
+    async def wait(self) -> AnswerRecord:
+        return await asyncio.wait_for(self.answer_record, 5)
+
+
+async def _heard(generations: Generations, token: str) -> list[Any]:
+    generation = generations.claim(token)
+    assert generation is not None
+    return [piece async for piece in generation.follow()]
+
+
+# -- one answer ------------------------------------------------------------------------
+
+
+async def test_a_listener_who_attaches_after_the_end_still_hears_all_of_it():
+    """The answer is kept, not queued. The request that asks returns before
+    anybody listens, so attaching late is the ordinary case, and a second
+    listener hears the same."""
+    generations, recorder = Generations(_Scripted("It ", "never ", "ends."), now=_Wall()), _Recorded()
+    token = generations.start(ASKED, recorder)
+    await recorder.wait()
+
+    assert await _heard(generations, token) == ["It ", "never ", "ends."]
+    assert await _heard(generations, token) == ["It ", "never ", "ends."]
+
+
+async def test_a_token_names_its_answer_until_the_answer_is_old():
+    """Not single-use: a page that reloaded mid-answer picks it up again. Kept
+    for `LIFETIME_AFTER_END` after it ends; forgotten when the next answer
+    starts after that."""
+    wall = _Wall()
+    generations, recorder = Generations(_Scripted("Hi."), now=wall), _Recorded()
+    token = generations.start(ASKED, recorder)
+    await recorder.wait()
+    assert generations.claim(token) is not None
+    assert generations.claim(token) is generations.claim(token)
+
+    wall.at += LIFETIME_AFTER_END - timedelta(seconds=1)
+    generations.start(ASKED, _Recorded())
+    assert generations.claim(token) is not None
+
+    wall.at += timedelta(seconds=2)
+    generations.start(ASKED, _Recorded())
+    assert generations.claim(token) is None
+
+
+async def test_time_to_first_character_is_counted_from_the_first_that_says_something():
+    """Providers open a stream with empty frames. Counted from those, the
+    time would say when the connection opened, not when the answer began."""
+    clock = _Clock()
+    tutor = _Scripted(Tick(1), "", Tick(2), "Hi", Tick(4), "!", clock=clock)
+    generations, recorder = Generations(tutor, now=_Wall(), clock=clock), _Recorded()
+    generations.start(ASKED, recorder)
+
+    result = await recorder.wait()
+    assert (result.first_ms, result.total_ms) == (3000, 7000)
+
+
+async def test_a_failed_answer_is_recorded_with_the_model_and_level_it_was_asked_for():
+    """Resolved when asked, not read off the tutor afterwards: the tutor's own
+    `model` is only the default. A failed turn is the one a comparison most
+    wants to tell apart."""
+    tutor = _Scripted("Partly", RuntimeError("overloaded"))
+    generations, recorder = Generations(tutor, now=_Wall()), _Recorded()
+    generations.start(ASKED, recorder, model="other-model")
+
+    result = await recorder.wait()
+    assert (result.text, result.failure) == ("Partly", "overloaded")
+    assert (result.model, result.thinking_level) == ("other-model", "low")
+
+
+# -- an answer that uses tools ---------------------------------------------------------
+
+DRAW = ToolCall(id="c1", name="draw", input={"shape": "circle"})
+DRAWING = Tool(name="draw", description="Draw a shape.", input_schema={"type": "object", "properties": {}})
+"""The one tool offered: only an offered tool is carried out."""
+
+
+def _always_a_call(tools: Sequence[Any]) -> list[Any]:
+    """Calls a tool whenever one is offered; answers in words when none is."""
+    return [DRAW, Usage(10, 1, None, None)] if tools else ["In words.", Usage(10, 1, None, None)]
+
+
+async def _with_tools(tutor: _Scripted, server: dict[str, Any]) -> AnswerRecord:
+    async def pictures(_: Any) -> list[dict[str, Any]]:
+        return []
+
+    generations, recorder = Generations(tutor, now=_Wall()), _Recorded()
+    generations.start_with_tools(ASKED, recorder, None, None, [DRAWING], server, pictures)
+    return await recorder.wait()
+
+
+async def test_the_last_round_offers_no_tools_so_the_answer_ends_in_words():
+    """A bound on cost, and on a tutor stuck redrawing the same graph."""
+    tutor = _Scripted(rounds=_always_a_call)
+    result = await _with_tools(tutor, {"draw": lambda _: {"ok": True}})
+
+    assert len(tutor.conversations) == tutoring.MOST_TOOL_ROUNDS + 1
+    assert [bool(tools) for _, tools in tutor.conversations][-2:] == [True, False]
+    assert result.text == "In words."
+
+
+async def test_every_round_is_billed():
+    tutor = _Scripted(rounds=_always_a_call)
+    result = await _with_tools(tutor, {"draw": lambda _: {"ok": True}})
+
+    rounds = tutoring.MOST_TOOL_ROUNDS + 1
+    assert result.usage == Usage(10 * rounds, rounds, None, None)
+
+
+async def test_the_model_s_turn_goes_back_as_the_provider_gave_it():
+    """The provider's turn carries what it needs to go on from it (thinking
+    and its signatures; see `providers.base.Tool`), so it is sent back whole."""
+    turn = {"role": "assistant", "content": "", "tool_calls": ["..."], "anthropic_content": ["signed"]}
+    tutor = _Scripted(rounds=lambda offered: [DRAW, turn] if offered else ["Done."])
+    await _with_tools(tutor, {"draw": lambda _: {"ok": True, "text": "drawn"}})
+
+    second, _ = tutor.conversations[1]
+    assert second[-2] is turn
+    assert second[-1] == {
+        "role": "tool",
+        "tool_call_id": "c1",
+        "content": [{"type": "text", "text": "drawn"}],
+    }
+
+
+async def test_a_browser_that_never_answers_a_call_is_given_up_on(monkeypatch: pytest.MonkeyPatch):
+    """The model is told to carry on without it, and the answer goes on."""
+    monkeypatch.setattr(tutoring, "TOOL_WAIT_SECONDS", 0.01)
+    tutor = _Scripted(rounds=lambda offered: [DRAW] if len(tutor.conversations) == 1 else ["Without it."])
+    result = await _with_tools(tutor, server={})  # `draw` is the browser's
+
+    assert result.failure is None
+    assert result.text == "Without it."
+    [part] = [part for part in result.parts or [] if part["type"] == "tool"]
+    assert part["result"]["ok"] is False
+    assert "did not answer" in part["result"]["text"]
+
+
+async def test_a_tool_that_was_not_offered_is_refused_and_never_reaches_the_browser():
+    """A model can name a tool it was not given -- one a course's settings
+    left out, such as `propose_edit` where the tutor may not change the
+    work. The call is refused here, never sent to the browser to carry out,
+    and the answer goes on."""
+    events: list[dict[str, Any]] = []
+    tutor = _Scripted(
+        rounds=lambda offered: [ToolCall(id="c1", name="propose_edit", input={"path": "main.py"})]
+        if len(tutor.conversations) == 1
+        else ["Without it."]
+    )
+
+    async def pictures(_: Any) -> list[dict[str, Any]]:
+        return []
+
+    generations, recorder = Generations(tutor, now=_Wall()), _Recorded()
+    token = generations.start_with_tools(ASKED, recorder, None, None, [DRAWING], {}, pictures)
+    generation = generations.claim(token)
+    assert generation is not None
+    async for delta in generation.follow():
+        if isinstance(delta, dict):
+            events.append(delta)
+    result = await recorder.wait()
+
+    assert (result.failure, result.text) == (None, "Without it.")
+    [call] = [event for event in events if event["type"] == "tool"]
+    assert call["name"] == "propose_edit" and call["client"] is False
+    [part] = [part for part in result.parts or [] if part["type"] == "tool"]
+    assert part["result"]["ok"] is False
+    assert "no tool named propose_edit" in part["result"]["text"]
+
+
+async def test_a_server_tool_that_fails_is_told_to_the_model_and_the_answer_goes_on():
+    """A read that raises -- a database hiccup, a bug -- is one failed call,
+    not a failed answer."""
+
+    async def broken(_: Any) -> dict[str, Any]:
+        raise RuntimeError("the database went away")
+
+    tutor = _Scripted(rounds=lambda offered: [DRAW] if len(tutor.conversations) == 1 else ["Without it."])
+    result = await _with_tools(tutor, {"draw": broken})
+
+    assert (result.failure, result.text) == (None, "Without it.")
+    second, _ = tutor.conversations[1]
+    assert second[-1] == {
+        "role": "tool",
+        "tool_call_id": "c1",
+        "content": [{"type": "text", "text": "That tool failed: the database went away. Carry on without it."}],
+        "is_error": True,
+    }

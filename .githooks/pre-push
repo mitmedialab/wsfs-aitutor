@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Every commit being pushed, and every pushed tip's tree, must pass the scan.
+# git gives the refs being pushed on stdin; scan.sh reads them. See scripts/scan.sh.
+exec "$(git rev-parse --show-toplevel)/scripts/scan.sh" push "$1"

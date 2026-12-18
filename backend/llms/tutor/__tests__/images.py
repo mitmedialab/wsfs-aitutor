@@ -1,0 +1,80 @@
+"""Pictures handed to the tutor: which go as they are, which are shrunk to
+what a provider takes (`fit_image`), and where they go in the message the model
+is given (`_messages`).
+"""
+
+import base64
+import io
+
+from PIL import Image as Pillow
+
+from llms.tutor.llm import _messages
+from llms.tutor.tutor import MOST_IMAGE_BYTES, Image, ChatMessage, fit_image
+
+
+def png(width: int, height: int) -> bytes:
+    out = io.BytesIO()
+    Pillow.effect_noise((width, height), 64).convert("RGB").save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_small_image_goes_as_it_is() -> None:
+    data = png(64, 64)
+    image = fit_image("plot.png", "image/png", data)
+    assert image == Image(name="plot.png", mime="image/png", data=data)
+
+
+def test_non_image_is_not_an_image() -> None:
+    assert fit_image("notes.pdf", "application/pdf", b"%PDF") is None
+    assert fit_image("photo.png", "image/png", b"not really a png") is None
+
+
+def test_wide_but_small_image_is_shrunk_too() -> None:
+    out = io.BytesIO()
+    Pillow.new("RGB", (6000, 200), "white").save(out, format="PNG")
+    data = out.getvalue()
+    assert len(data) < MOST_IMAGE_BYTES
+    image = fit_image("banner.png", "image/png", data)
+    assert image is not None and image.mime == "image/jpeg"
+    with Pillow.open(io.BytesIO(image.data)) as shrunk:
+        assert shrunk.size[0] <= 1568
+
+
+def test_transparent_background_becomes_white() -> None:
+    out = io.BytesIO()
+    Pillow.new("RGBA", (2000, 2000), (0, 0, 0, 0)).save(out, format="PNG")
+    image = fit_image("plot.png", "image/png", out.getvalue())
+    assert image is not None
+    with Pillow.open(io.BytesIO(image.data)) as flat:
+        assert flat.getpixel((10, 10)) == (255, 255, 255)
+
+
+def test_big_image_is_shrunk() -> None:
+    data = png(3000, 2200)
+    assert len(data) > MOST_IMAGE_BYTES
+    image = fit_image("photo.png", "image/png", data)
+    assert image is not None
+    assert image.mime == "image/jpeg"
+    assert len(image.data) <= MOST_IMAGE_BYTES
+    with Pillow.open(io.BytesIO(image.data)) as shrunk:
+        assert max(shrunk.size) <= 1568
+
+
+def test_unreadable_big_image_is_dropped() -> None:
+    assert fit_image("photo.png", "image/png", b"x" * (MOST_IMAGE_BYTES + 1)) is None
+
+
+def test_text_only_message_stays_a_string() -> None:
+    assert _messages([ChatMessage(role="user", text="hi")]) == [{"role": "user", "content": "hi"}]
+
+
+def test_images_become_parts_before_the_text() -> None:
+    picture = Image(name="plot.png", mime="image/png", data=b"\x89PNG")
+    [message] = _messages([ChatMessage(role="user", text="what is this?", images=(picture,))])
+    assert message["role"] == "user"
+    parts = message["content"]
+    assert [part["type"] for part in parts] == ["text", "image_url", "text"]
+    assert parts[0]["text"] == "Image 1: plot.png"
+    base64_text = base64.b64encode(b"\x89PNG").decode()
+    assert parts[1]["image_url"]["url"] == f"data:image/png;base64,{base64_text}"
+    assert parts[2]["text"] == "what is this?"

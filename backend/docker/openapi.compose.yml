@@ -1,0 +1,25 @@
+# Generates generated/openapi.json, which the frontend's `npm run generate-client`
+# turns into its API client. See backend/cli/api.sh.
+#
+# Kept out of prod.compose.yml: the production host only serves an already-built
+# frontend, so it has no reason to run codegen.
+services:
+  api:
+    extends:
+      file: common.compose.yml
+      service: backend-image
+    container_name: ${AI_TUTOR_API_CONTAINER:-wsfs-aitutor-api}
+    volumes:
+      - ../generated:/app/generated
+    command: python -m scripts.generate_openapi --output "./generated/openapi.json"
+    env_file:
+      - path: ../.env
+        required: false
+    # THE DEV ROUTES BELONG IN THE CLIENT: `main.py` mounts `/dev/*` only under
+    # this, and without them the client has no `devAuth`, which the login
+    # page's dev sign-in calls ("method is not a function"). Only the schema is
+    # made here; no server runs, and a deployed backend still has no such routes.
+    environment:
+      ENVIRONMENT: development
+    restart: "no"
+

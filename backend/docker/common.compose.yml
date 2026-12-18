@@ -1,0 +1,59 @@
+services:
+  db-credentials:
+    environment: &db-credentials
+      DB_USER: &db-user ${DB_USER:-postgres}
+      DB_PASSWORD: &db-password ${DB_PASSWORD:-postgres}
+      DB_HOST: &db-host db
+      DB_NAME: &db-name ${DB_NAME:-postgres}
+
+  db-healthcheck:
+    healthcheck: &db-healthcheck
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 1s
+      timeout: 1s
+      retries: 30
+
+  db-image:
+    image: &db-image pgvector/pgvector:pg16
+
+  backend-image:
+    build: &backend-image
+      context: ..
+      dockerfile: ./docker/backend.Dockerfile
+
+  app:
+    container_name: ${AI_TUTOR_BACKEND_CONTAINER:-wsfs-aitutor-backend}
+    environment: *db-credentials
+    build: *backend-image
+    ports:
+      - "${AI_TUTOR_BACKEND_PORTS:-8001:80}"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  ephemeral-db:
+    extends: db-credentials
+    container_name: ${AI_TUTOR_EPHEMERAL_DB_CONTAINER:-wsfs-aitutor-ephemeral-db}
+    image: *db-image
+    environment:
+      POSTGRES_USER: *db-user
+      POSTGRES_PASSWORD: *db-password
+      POSTGRES_DB: *db-name
+    healthcheck: *db-healthcheck
+
+  db:
+    extends: db-credentials
+    container_name: ${AI_TUTOR_DB_CONTAINER:-wsfs-aitutor-db}
+    # WHERE ITS DATA IS. A folder beside this file by default. Where that
+    # folder is a shared mount whose file owners Postgres cannot keep (some
+    # VM and container file sharing), set AI_TUTOR_DB_DATA=ai_tutor_db to use
+    # a named volume on the docker host's own disk instead. A file that uses
+    # this service declares that volume.
+    volumes:
+      - ${AI_TUTOR_DB_DATA:-./.local_db}:/var/lib/postgresql/data
+    image: *db-image
+    environment:
+      POSTGRES_USER: *db-user
+      POSTGRES_PASSWORD: *db-password
+      POSTGRES_DB: *db-name
+    healthcheck: *db-healthcheck

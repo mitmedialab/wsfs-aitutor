@@ -1,0 +1,23 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { Occurrence } from './Occurrence';
+import type { ScreenFileRecord } from './ScreenFileRecord';
+/**
+ * One exchange, as the panel reads it back.
+ */
+export type Turn = {
+    message_id: string;
+    at: Occurrence;
+    text: string;
+    workspace_snapshot_id?: (string | null);
+    files_on_screen?: Array<ScreenFileRecord>;
+    answer?: (string | null);
+    failure?: (string | null);
+    model?: (string | null);
+    thinking_level?: (string | null);
+    parts?: null;
+    choices?: Record<string, 'applied' | 'dismissed'>;
+};
+

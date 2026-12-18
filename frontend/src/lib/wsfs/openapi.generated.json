@@ -1,0 +1,3657 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "wsfs schema stub",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/wsfs/workspaces/{workspace_id}/initialize": {
+      "post": {
+        "summary": "Initialize",
+        "description": "A reader is answered like anybody else: their queued changes come\nback refused (`Refusal.READ_ONLY`), their snapshots are recorded.",
+        "operationId": "initialize_wsfs_workspaces__workspace_id__initialize_post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InitializeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InitializeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/transactions": {
+      "post": {
+        "summary": "Transact",
+        "description": "A change from somebody who may only read is refused, 409 with\n`Refusal.READ_ONLY`, as a change the workspace can't take is.",
+        "operationId": "transact_wsfs_workspaces__workspace_id__transactions_post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Create"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Delete"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Rename"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Reparent"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Move"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Write"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Snapshot"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Execute"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/files": {
+      "post": {
+        "summary": "Add Files",
+        "description": "Add these files, at these paths, with this text.\n\nTHE ADDITIVE HALF of `place`, and the only half with a URL. A client\nlogged in on behalf of a user putting files into that user's workspace\nis an ordinary thing to mean, and having to walk the tree, mint an id\nper folder and chain CAS tokens by hand to say it is a tax on saying\nsomething harmless. What it may NOT mean is the rest of `place`:\n`overwrite=False` is passed here and not read from the body, and\n`prune` has no field at all -- so nothing arriving over this route can\nchange text it did not write or delete anything whatsoever.\n\nA path already holding something else is refused, per path, rather\nthan written over, and everything that had nowhere to conflict still\nlands. That is the same shape every other refusal in this package has\nand the reason this answers 200 with a list rather than 409 with\nnothing: one occupied path is a fact about the workspace, not a\nmalformed call.\n\nREPEATABLE, like the function behind it. A path already holding\nexactly this text is `unchanged` -- no transaction, no event, no\nflicker for anybody with the file open -- so a client that cannot tell\nwhether its last attempt landed can simply send it again.\n\n400, and only 400, for `place.Unusable`: a path that is not a path,\none path spelled two ways, or one path asked to be both a file and the\nfolder above another. That is the CALL being wrong, it is caught\nbefore anything is written, and a workspace half-described by it would\nbe a state nobody asked for.\n\nANSWERED BEFORE THE ROOMS ARE FILLED. Filling is three calls to the\ncollaboration server per file, and a fresh workspace is nothing but\nnew files -- awaited here, a 29-file problem set took ten seconds to\nanswer, and five students arriving together forty. It is started\ninstead and left running (see `warm_later`), and files larger than\n`WARM_AHEAD_MOST_CHARS` are left for their first open.",
+        "operationId": "add_files_wsfs_workspaces__workspace_id__files_post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlacementRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacementResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/blobs/{digest}": {
+      "put": {
+        "summary": "Store",
+        "description": "Under a workspace because that is the only question a host's\n`authorize` can answer -- which is also why the id appears in the path\nand not in this signature: the host's dependency is what reads it. The\nbytes themselves are stored once for the deployment and named by their\nhash -- two workspaces holding the same file hold one copy -- but\nsomebody who may reach no workspace at all may not fill the\ndeployment's disk either.",
+        "operationId": "store_wsfs_workspaces__workspace_id__blobs__digest__put",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "digest",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Digest"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "Fetch Blob",
+        "description": "Served only to a workspace that WRITES these bytes somewhere.\n\nA hash is not a secret: it travels in `X-Content-Hash`, in every\n`BinaryBody`, and through any client that ever held the file. So\nknowing one buys nothing here -- the caller has to be someone the host\nlets into a workspace whose own content log names it.",
+        "operationId": "fetch_blob_wsfs_workspaces__workspace_id__blobs__digest__get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "digest",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Digest"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/assets/{digest}": {
+      "put": {
+        "summary": "Store Asset",
+        "description": "Bytes this workspace keeps without them being a file: stored like\nany blob, and recorded as the workspace's so `fetch_blob` serves them\nback. See `LooseBlobRow`.",
+        "operationId": "store_asset_wsfs_workspaces__workspace_id__assets__digest__put",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "digest",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Digest"
+            }
+          },
+          {
+            "name": "purpose",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "board",
+              "title": "Purpose"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/entries/{entry_id}/content": {
+      "get": {
+        "summary": "Read Content",
+        "description": "Omitting `content` asks for the entry's newest.",
+        "operationId": "read_content_wsfs_workspaces__workspace_id__entries__entry_id__content_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Entry Id"
+            }
+          },
+          {
+            "name": "content",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Content"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/entries/{entry_id}/history": {
+      "get": {
+        "summary": "Read History",
+        "description": "What this file has said, newest first.\n\nScoped to the CALLER for everything except what the workspace\naccepted: a draft is work that reached nobody, so the author is the\nonly person who has ever seen it, and listing somebody else's would\npublish typing they never shared.\n\nPaged by `before` rather than by an offset, because rows arrive while\nsomebody is reading and an offset would show one twice or skip one.\n\nEach accepted version names who saved it, as the host shows a person:\nthe watcher's `people`, which says the same of a watched file's versions.\nNobody is named to a caller the host says is not told who people are\nhere (`People.tells`).",
+        "operationId": "read_history_wsfs_workspaces__workspace_id__entries__entry_id__history_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Entry Id"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 10,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/History"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/watched": {
+      "get": {
+        "summary": "List Watched Files",
+        "description": "The files of this workspace the app acts on (`watch.py`), each with\nits schema, the version in effect and what is wrong with the version it\nholds. Empty for a workspace with none.",
+        "operationId": "list_watched_files_wsfs_workspaces__workspace_id__watched_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WatchedState"
+                  },
+                  "title": "Response List Watched Files Wsfs Workspaces  Workspace Id  Watched Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/entries/{entry_id}/executions": {
+      "get": {
+        "summary": "List Executions",
+        "description": "What running this file has produced, newest first.",
+        "operationId": "list_executions_wsfs_workspaces__workspace_id__entries__entry_id__executions_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Entry Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Executions"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/snapshots/{snapshot_id}": {
+      "get": {
+        "summary": "Read Snapshot",
+        "description": "Which entries a snapshot named, and at which versions.",
+        "operationId": "read_snapshot_wsfs_workspaces__workspace_id__snapshots__snapshot_id__get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "snapshot_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Snapshot Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotRecord"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/drafts": {
+      "get": {
+        "summary": "List Stranded Drafts",
+        "description": "Work that is still only where it was typed.\n\nUncleared drafts, which is the one question a client cannot answer for\nitself: the case worth reporting is the machine that never came back,\nand its own record of what it was holding went with it.",
+        "operationId": "list_stranded_drafts_wsfs_workspaces__workspace_id__drafts_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrandedDrafts"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/drafts/cleared": {
+      "post": {
+        "summary": "Clear Drafts",
+        "description": "These drafts' work has since reached everybody else.\n\nCleared, not deleted. The row is still what that client had, and a\nsnapshot may still name it.",
+        "operationId": "clear_drafts_wsfs_workspaces__workspace_id__drafts_cleared_post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearedDrafts"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/reconstruction": {
+      "post": {
+        "summary": "Reconstruct Entries",
+        "description": "What a client was looking at, from the transactions it wrote down.\n\nA POST because the question is a list, and a long one -- a snapshot of\na whole workspace names four tokens per entry. Nothing is mutated.\n\nThe work is `reconstruct.reconstruct_filesystem`, which anything inside this\nprocess can call directly. An assistant assembling the files a user\ncould see when they asked a question wants the same answer this\nreturns, and should not have to make an HTTP request to itself for it.",
+        "operationId": "reconstruct_entries_wsfs_workspaces__workspace_id__reconstruction_post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReconstructionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconstructionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/stream": {
+      "get": {
+        "summary": "Stream Events",
+        "description": "The token is the credential here -- EventSource cannot carry a\nheader, which is why it is single-use and position-bound.",
+        "operationId": "stream_events_wsfs_workspaces__workspace_id__stream_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One `data:` line per event, in position order, and a `: hb` comment every heartbeat. Declared here because this payload is what a client's confirmed map is mutated by -- an undeclared one could not be generated. Beside them, `event: watched` events, each a `WatchedState` without its schema: where a watched file stands, once for each as the stream opens and again whenever a check changes it.",
+            "content": {
+              "text/event-stream": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamEvent"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}": {
+      "post": {
+        "summary": "Ensure Room",
+        "description": "Make this entry's room exist and say what the file says.\n\nIdempotent, and the only way a room is ever filled. Free when there is\nnothing to do, which is the common case by a wide margin: the common\nreason to ask is that somebody just saved and every other client with\nthe file open heard about it.\n\nA null base is not a failure. It is what a file that is not text a\nroom can hold answers -- bytes written over it, or a deletion -- and\nthe caller's own read is the first moment anybody could know that.",
+        "operationId": "ensure_room_wsfs_workspaces__workspace_id__rooms__entry_id__post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Entry Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomStanding"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/warm": {
+      "post": {
+        "summary": "Warm Room",
+        "description": "Fill this room now, so that opening the file later is instant.\n\nCreating a room, asking what it holds and filling it is three calls to\nthe collaboration server and takes a second or two. Somebody opening a\nfile waits for all of it, because an editor bound to a room that has\nnot been filled shows an empty document and then saves that over the\nreal file.\n\nNobody is waiting when a file is CREATED, so that is where this\nbelongs -- whether a person made it or a workspace was cloned for one.\nAnswered before the work starts, because the answer is not the point.",
+        "operationId": "warm_room_wsfs_workspaces__workspace_id__rooms__entry_id__warm_post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Entry Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/stored": {
+      "post": {
+        "summary": "Record Stored Version",
+        "description": "A member of this room wrote the file.\n\nThe cheap half of the whole design: this host is told where the file\nnow stands instead of every client that hears about the write asking\nthe collaboration server what the room contains. One POST here, and\neverybody else's settle finds nothing to do.",
+        "operationId": "record_stored_version_wsfs_workspaces__workspace_id__rooms__entry_id__stored_post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Entry Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoredVersion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/updates": {
+      "post": {
+        "summary": "Hand Over",
+        "description": "Put a client's own document update into the room for it.\n\nThe one thing a client cannot do for itself when it can reach this\nhost and not the collaboration server. Its work is already kept as a\ndraft and cannot be lost -- but nobody else would see it until that\nconnection came back, which can be a long time and is not a good\nenough reason.\n\nFORWARDED, NOT INTERPRETED. The update carries its own identities, so\nit merges exactly once however many routes it arrives by, including\nthis client's own connection when that returns.\n\nSized like a blob, and for the same reason: this is the one route here\nwhose body a caller chooses the length of.",
+        "operationId": "hand_over_wsfs_workspaces__workspace_id__rooms__entry_id__updates_post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Entry Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/chat": {
+      "post": {
+        "summary": "Ask",
+        "description": "Put a question to the tutor, and say where to hear the answer.\n\nTWO CALLS, NOT ONE. Answering takes seconds and a request should not,\nso this records the question, starts the work and returns -- and the\nstream below attaches to work that is already under way. A client that\nnever attaches changes nothing: the answer is written down when it\nfinishes, because a person who asks and closes the tab has still\nasked.\n\nASKING TWICE IS ANSWERED ONCE. The message id is the client's, so a\nretried request finds its own question already here. It still gets a\ntoken, because the reason to retry is usually that the first answer\nnever arrived.\n\nA MODEL AND A LEVEL ARE CHECKED BEFORE ANYTHING IS WRITTEN. Neither\nis rounded to something workable: a name the tutor does not offer is a\nbad request and is answered as one, ahead of the question row, so a\ntypo does not leave a turn in somebody's transcript that was never put\nto anybody.\n\nREFUSED HERE, CLAMPED IN THE PANEL, and the split is the point. The\nmodels route says which levels each model has, so a panel draws only\nthose and a person cannot pick a level that does not exist; a level\narriving from a course configuration -- which nobody is looking at,\nand which may name `off` for a model that has no `off` -- is moved to\nthe nearest one there BEFORE it is sent. What reaches here is\ntherefore always somebody's actual choice, and a wrong one is worth\nsaying out loud rather than quietly answering differently.",
+        "operationId": "ask_wsfs_workspaces__workspace_id__chat_post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryReceipt"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "Read Conversation",
+        "description": "This person's conversation here, newest first.\n\nScoped to the caller as well as the workspace: a workspace can have\nmore than one person in it, and what somebody asked a tutor is theirs.",
+        "operationId": "read_conversation_wsfs_workspaces__workspace_id__chat_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 10,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Transcript"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/chat/tools": {
+      "post": {
+        "summary": "Post Tool Answer",
+        "description": "The browser, reporting on a tool the tutor asked it to use.",
+        "operationId": "post_tool_answer_wsfs_workspaces__workspace_id__chat_tools_post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          },
+          {
+            "name": "call",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Call"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolAnswer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/chat/choices": {
+      "post": {
+        "summary": "Record Choice",
+        "description": "The person applied, or dismissed, a change the tutor offered them.\n\nKept so the card reads back as it was left (`Turn.choices`). 404 for a\nquestion that is not theirs in this workspace: a transcript is its\nasker's own. Saying it again is answered the same way, so a client may\nresend it.",
+        "operationId": "record_choice_wsfs_workspaces__workspace_id__chat_choices_post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CardChoice"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/chat/stream": {
+      "get": {
+        "summary": "Hear",
+        "description": "The answer, as it is written.\n\nThe token names a generation running in this process rather than a\ndurable fact, so it is not spent by being read: a page that reloaded\nmid-answer picks the same one up again. What retires it is the answer\nbeing old, not somebody having heard it.",
+        "operationId": "hear_wsfs_workspaces__workspace_id__chat_stream_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One `data:` line per delta, then one saying it ended. Declared so a client can be generated against it.",
+            "content": {
+              "text/event-stream": {},
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswerEvent"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AnswerEvent": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "delta",
+              "end",
+              "tool",
+              "tool_result"
+            ],
+            "title": "Type"
+          },
+          "delta": {
+            "type": "string",
+            "title": "Delta",
+            "default": ""
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "default": ""
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "title": "AnswerEvent",
+        "description": "One line of the answer stream.\n\nTWO KINDS, and the second is not a courtesy. A delta is a piece; `end`\ncarries the whole text and whatever went wrong, so a client that joined\nlate, missed a frame, or wants to check what it assembled has the answer\nitself rather than only the pieces of it."
+      },
+      "BinaryBody": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "binary",
+            "title": "Type",
+            "default": "binary"
+          },
+          "hash": {
+            "type": "string",
+            "title": "Hash"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "mime": {
+            "type": "string",
+            "title": "Mime"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hash",
+          "size",
+          "mime"
+        ],
+        "title": "BinaryBody",
+        "description": "A file's content as a blob, uploaded first and named by its hash."
+      },
+      "CardChoice": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Message Id"
+          },
+          "call": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Call"
+          },
+          "choice": {
+            "type": "string",
+            "enum": [
+              "applied",
+              "dismissed"
+            ],
+            "title": "Choice"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id",
+          "call",
+          "choice"
+        ],
+        "title": "CardChoice",
+        "description": "The person pressed Apply (and it worked) or Dismiss on a card the\ntutor offered. See `ChatChoice`."
+      },
+      "Change": {
+        "type": "string",
+        "enum": [
+          "created",
+          "written",
+          "unchanged",
+          "deleted"
+        ],
+        "title": "Change",
+        "description": "What one path needed doing to it.\n\nUNCHANGED is the one worth having a word for. It is not a failure and not\na no-op the caller should ignore -- it is this function's whole claim to\nbeing safe to run repeatedly, and a caller watching for churn wants to see\nthat the second run was all of these."
+      },
+      "ClearedDrafts": {
+        "properties": {
+          "transactions": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Transactions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "transactions"
+        ],
+        "title": "ClearedDrafts",
+        "description": "Drafts whose work has since reached everybody else."
+      },
+      "Create": {
+        "properties": {
+          "transaction": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Transaction"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1439.0,
+                "minimum": -1439.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset"
+          },
+          "op": {
+            "type": "string",
+            "const": "create",
+            "title": "Op",
+            "default": "create"
+          },
+          "type": {
+            "$ref": "#/components/schemas/Type"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/TextBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/BinaryBody"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "type",
+                  "mapping": {
+                    "binary": "#/components/schemas/BinaryBody",
+                    "text": "#/components/schemas/TextBody"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          }
+        },
+        "type": "object",
+        "required": [
+          "transaction",
+          "id",
+          "type",
+          "name",
+          "content"
+        ],
+        "title": "Create",
+        "description": "Make a file or a folder, with the id the client minted for it.\n\nThe transaction is also the new entry's first version of every property."
+      },
+      "Delete": {
+        "properties": {
+          "transaction": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Transaction"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1439.0,
+                "minimum": -1439.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset"
+          },
+          "op": {
+            "type": "string",
+            "const": "delete",
+            "title": "Op",
+            "default": "delete"
+          },
+          "seen_versions": {
+            "$ref": "#/components/schemas/SeenVersions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "transaction",
+          "id",
+          "seen_versions"
+        ],
+        "title": "Delete",
+        "description": "Delete an entry, if it is still the one `seen_versions` describes."
+      },
+      "EditorView": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Kind"
+          },
+          "visible_region": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visible Region"
+          },
+          "execution_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Execution Ids"
+          },
+          "model_text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Text"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "picture_sha256": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture Sha256"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "EditorView",
+        "description": "What one file's editor showed when the person asked, as the tutor is\ntold it.\n\nONE SHAPE FOR EVERY EDITOR. A text editor says where the person is in\nthe file and leaves the file to be read at the snapshot; a whiteboard\nor a structured document -- a flashcard deck, a beat, a notebook, a JSON\nfile -- carries its own content, as it was on screen, because its\neditor holds more than the file says yet (unsaved typing) or says it\nanother way (a board's items). Both are on screen the same way, side by\nside included, and the tutor is told about each."
+      },
+      "Event": {
+        "type": "string",
+        "enum": [
+          "create",
+          "name",
+          "parent",
+          "move",
+          "delete",
+          "write"
+        ],
+        "title": "Event",
+        "description": "What changed, in a stream event: which property of an entry."
+      },
+      "Execute": {
+        "properties": {
+          "transaction": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Transaction"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1439.0,
+                "minimum": -1439.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset"
+          },
+          "op": {
+            "type": "string",
+            "const": "execute",
+            "title": "Op",
+            "default": "execute"
+          },
+          "snapshot": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Snapshot"
+          },
+          "outputs": {
+            "items": {},
+            "type": "array",
+            "title": "Outputs"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "transaction",
+          "id",
+          "snapshot"
+        ],
+        "title": "Execute",
+        "description": "One run of one file, against a snapshot, and what came out.\n\nRefused when the snapshot is unknown, because output whose subject cannot\nbe named is not evidence of anything."
+      },
+      "ExecutionRecord": {
+        "properties": {
+          "transaction": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Transaction"
+          },
+          "snapshot": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Snapshot"
+          },
+          "entry": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Entry"
+          },
+          "at": {
+            "$ref": "#/components/schemas/Occurrence"
+          },
+          "outputs": {
+            "items": {},
+            "type": "array",
+            "title": "Outputs"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          }
+        },
+        "type": "object",
+        "required": [
+          "transaction",
+          "snapshot",
+          "entry",
+          "at",
+          "outputs",
+          "ok"
+        ],
+        "title": "ExecutionRecord",
+        "description": "One recorded run, as it is read back."
+      },
+      "Executions": {
+        "properties": {
+          "executions": {
+            "items": {
+              "$ref": "#/components/schemas/ExecutionRecord"
+            },
+            "type": "array",
+            "title": "Executions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "executions"
+        ],
+        "title": "Executions"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "History": {
+        "properties": {
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/Version"
+            },
+            "type": "array",
+            "title": "Versions"
+          },
+          "more": {
+            "type": "boolean",
+            "title": "More"
+          }
+        },
+        "type": "object",
+        "required": [
+          "versions",
+          "more"
+        ],
+        "title": "History"
+      },
+      "InitializeRequest": {
+        "properties": {
+          "outbox": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/Create"
+                },
+                {
+                  "$ref": "#/components/schemas/Delete"
+                },
+                {
+                  "$ref": "#/components/schemas/Rename"
+                },
+                {
+                  "$ref": "#/components/schemas/Reparent"
+                },
+                {
+                  "$ref": "#/components/schemas/Move"
+                },
+                {
+                  "$ref": "#/components/schemas/Write"
+                },
+                {
+                  "$ref": "#/components/schemas/Snapshot"
+                },
+                {
+                  "$ref": "#/components/schemas/Execute"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "op",
+                "mapping": {
+                  "create": "#/components/schemas/Create",
+                  "delete": "#/components/schemas/Delete",
+                  "execute": "#/components/schemas/Execute",
+                  "move": "#/components/schemas/Move",
+                  "rename": "#/components/schemas/Rename",
+                  "reparent": "#/components/schemas/Reparent",
+                  "snapshot": "#/components/schemas/Snapshot",
+                  "write": "#/components/schemas/Write"
+                }
+              }
+            },
+            "type": "array",
+            "maxItems": 10000,
+            "title": "Outbox"
+          }
+        },
+        "type": "object",
+        "title": "InitializeRequest"
+      },
+      "InitializeResponse": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/Metadata"
+            },
+            "type": "array",
+            "title": "Entries"
+          },
+          "applied_transactions": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Applied Transactions"
+          },
+          "rejected_transactions": {
+            "items": {
+              "$ref": "#/components/schemas/RejectedTransaction"
+            },
+            "type": "array",
+            "title": "Rejected Transactions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "entries",
+          "applied_transactions",
+          "rejected_transactions"
+        ],
+        "title": "InitializeResponse",
+        "description": "DEPARTURE: `applied_transactions` is transaction ids. The contract echoes back the\nfull requests, which the client already holds and evicts by id."
+      },
+      "Kind": {
+        "type": "string",
+        "enum": [
+          "text",
+          "binary"
+        ],
+        "title": "Kind",
+        "description": "What a file's content is: text, or the bytes of a blob."
+      },
+      "Location": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "Location",
+        "description": "Where an entry went, and what it is called now."
+      },
+      "Metadata": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "type": {
+            "$ref": "#/components/schemas/Type"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          },
+          "deleted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted"
+          },
+          "name_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Name Version"
+          },
+          "parent_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Parent Version"
+          },
+          "deleted_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Deleted Version"
+          },
+          "content_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Version"
+          },
+          "modified_at": {
+            "$ref": "#/components/schemas/Occurrence"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "name",
+          "name_version",
+          "parent_version",
+          "deleted_version",
+          "modified_at"
+        ],
+        "title": "Metadata",
+        "description": "Pure namespace, plus the four tokens the next mutation must present.\n\nNo content descriptor ever appears here: `content_version` names the write\nto fetch, not what it holds."
+      },
+      "Move": {
+        "properties": {
+          "transaction": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Transaction"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1439.0,
+                "minimum": -1439.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset"
+          },
+          "op": {
+            "type": "string",
+            "const": "move",
+            "title": "Op",
+            "default": "move"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "name_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Name Version"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          },
+          "parent_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Parent Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "transaction",
+          "id",
+          "name",
+          "name_version",
+          "parent_version"
+        ],
+        "title": "Move",
+        "description": "A rename and a reparent as one transaction.\n\nA filesystem `mv` changes where an entry lives and what it is called at\nonce, and doing that as two transactions can half-succeed: the rename\nlands, the reparent is refused, and the entry ends up somewhere nobody\nasked for. This presents both tokens and takes both positions or neither."
+      },
+      "Occurrence": {
+        "properties": {
+          "minted_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minted At"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1439.0,
+                "minimum": -1439.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset"
+          },
+          "accepted_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepted At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "accepted_at"
+        ],
+        "title": "Occurrence",
+        "description": "When one transaction happened, in both clocks that saw it.\n\nTwo clocks because they answer different questions and disagree for honest\nreasons. `minted_at` is the client's, and it is when the USER acted -- which,\nafter a week offline, is the only one that means anything to them. `accepted_at`\nis this server's, and it is when the change entered the workspace and became\nsomething other clients could see. An offline session makes the gap between\nthem days wide, and neither number is the other's approximation."
+      },
+      "PlacedEntry": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "entry": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Entry"
+          },
+          "type": {
+            "$ref": "#/components/schemas/Type"
+          },
+          "change": {
+            "$ref": "#/components/schemas/Change"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "entry",
+          "type",
+          "change"
+        ],
+        "title": "PlacedEntry"
+      },
+      "PlacementRequest": {
+        "properties": {
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "maxProperties": 1000,
+            "title": "Files"
+          }
+        },
+        "type": "object",
+        "title": "PlacementRequest",
+        "description": "Paths, and the text each should hold.\n\nNO `prune`, and no way to ask for one. Deleting everything a body did not\nname is a thing a host may mean and a client may not, so it stays where\nthe host is -- an argument to the in-process `Mounted.place`, never a\nfield on the wire. See `PlaceFiles`."
+      },
+      "PlacementResult": {
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Workspace"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/PlacedEntry"
+            },
+            "type": "array",
+            "title": "Entries"
+          },
+          "refused_paths": {
+            "items": {
+              "$ref": "#/components/schemas/RefusedPath"
+            },
+            "type": "array",
+            "title": "Refused Paths"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace"
+        ],
+        "title": "PlacementResult"
+      },
+      "Problem": {
+        "properties": {
+          "where": {
+            "type": "string",
+            "title": "Where"
+          },
+          "what": {
+            "type": "string",
+            "title": "What"
+          },
+          "blocks": {
+            "type": "boolean",
+            "title": "Blocks",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "where",
+          "what"
+        ],
+        "title": "Problem",
+        "description": "One thing wrong with a version of a watched file."
+      },
+      "QueryReceipt": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Message Id"
+          },
+          "token": {
+            "type": "string",
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id",
+          "token"
+        ],
+        "title": "QueryReceipt",
+        "description": "Where to listen for the answer.\n\nThe message id comes back too, though the client minted it: a client that\nasked twice is told which question this is the answer to, rather than\nhaving to assume."
+      },
+      "ReconstructedEntry": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          },
+          "deleted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/TextBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/BinaryBody"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "type",
+                  "mapping": {
+                    "binary": "#/components/schemas/BinaryBody",
+                    "text": "#/components/schemas/TextBody"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "unresolved_versions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unresolved Versions",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "ReconstructedEntry",
+        "description": "What those transactions said -- whichever way each of them went.\n\nNothing here says whether a transaction was accepted. That is deliberate:\nthe question this answers is what the USER WAS SEEING, and a client shows\nits own queued work before the server has ruled on it. A transaction later\nrefused still described the screen at the moment it was taken."
+      },
+      "ReconstructionRequest": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/Versions"
+            },
+            "type": "array",
+            "title": "Entries"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entries"
+        ],
+        "title": "ReconstructionRequest"
+      },
+      "ReconstructionResponse": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ReconstructedEntry"
+            },
+            "type": "array",
+            "title": "Entries"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entries"
+        ],
+        "title": "ReconstructionResponse"
+      },
+      "RefusedPath": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "reason"
+        ],
+        "title": "RefusedPath"
+      },
+      "RejectedTransaction": {
+        "properties": {
+          "transaction": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Transaction"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "transaction",
+          "reason"
+        ],
+        "title": "RejectedTransaction"
+      },
+      "Rename": {
+        "properties": {
+          "transaction": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Transaction"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1439.0,
+                "minimum": -1439.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset"
+          },
+          "op": {
+            "type": "string",
+            "const": "rename",
+            "title": "Op",
+            "default": "rename"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "name_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Name Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "transaction",
+          "id",
+          "name",
+          "name_version"
+        ],
+        "title": "Rename",
+        "description": "Give an entry a new name, if its name is still `name_version`."
+      },
+      "Reparent": {
+        "properties": {
+          "transaction": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Transaction"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1439.0,
+                "minimum": -1439.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset"
+          },
+          "op": {
+            "type": "string",
+            "const": "reparent",
+            "title": "Op",
+            "default": "reparent"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          },
+          "parent_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Parent Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "transaction",
+          "id",
+          "parent_version"
+        ],
+        "title": "Reparent",
+        "description": "Put an entry in another folder (None: the workspace's top level), if\nits parent is still `parent_version`."
+      },
+      "RoomStanding": {
+        "properties": {
+          "base": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base"
+          }
+        },
+        "type": "object",
+        "required": [
+          "base"
+        ],
+        "title": "RoomStanding",
+        "description": "Where a room's text stands, as this host remembers it."
+      },
+      "SavedVersion": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Version"
+          },
+          "saved_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved At"
+          },
+          "saved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "saved_at",
+          "saved_by"
+        ],
+        "title": "SavedVersion",
+        "description": "One version of a watched file, as the file's history has it."
+      },
+      "ScreenFile": {
+        "properties": {
+          "entry": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Entry"
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Path"
+          },
+          "editor": {
+            "$ref": "#/components/schemas/EditorView"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entry",
+          "path",
+          "editor"
+        ],
+        "title": "ScreenFile",
+        "description": "One file on the person's screen as they asked, and what its editor\nshowed. Every panel showing one counts, side by side included; a file\nshown twice is here once."
+      },
+      "ScreenFileRecord": {
+        "properties": {
+          "entry": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Entry"
+          },
+          "executions": {
+            "items": {
+              "$ref": "#/components/schemas/ExecutionRecord"
+            },
+            "type": "array",
+            "title": "Executions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entry"
+        ],
+        "title": "ScreenFileRecord",
+        "description": "A file that was on screen with an earlier question, and the runs its\nterminal showed, as the transcript reads them back (`ChatAttachment`)."
+      },
+      "SeenEntry": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Name Version"
+          },
+          "parent_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Parent Version"
+          },
+          "deleted_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Deleted Version"
+          },
+          "content_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name_version",
+          "parent_version",
+          "deleted_version"
+        ],
+        "title": "SeenEntry",
+        "description": "One entry as a snapshot found it: the four tokens that ARE the entry."
+      },
+      "SeenVersions": {
+        "properties": {
+          "name_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Name Version"
+          },
+          "parent_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Parent Version"
+          },
+          "deleted_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Deleted Version"
+          },
+          "content_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name_version",
+          "parent_version",
+          "deleted_version",
+          "content_version"
+        ],
+        "title": "SeenVersions",
+        "description": "Every token of the entry a delete was looking at.\n\nDelete is the destructive operation, and the question worth asking is not\n\"has the deleted flag moved\" -- it almost never has -- but \"is this still\nthe thing I was told to destroy\"."
+      },
+      "Snapshot": {
+        "properties": {
+          "transaction": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Transaction"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1439.0,
+                "minimum": -1439.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset"
+          },
+          "op": {
+            "type": "string",
+            "const": "snapshot",
+            "title": "Op",
+            "default": "snapshot"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/SeenEntry"
+            },
+            "type": "array",
+            "title": "Entries"
+          }
+        },
+        "type": "object",
+        "required": [
+          "transaction",
+          "id",
+          "entries"
+        ],
+        "title": "Snapshot",
+        "description": "A claim that the workspace looked like this.\n\nNOT A MUTATION. It changes nothing about any entry, so it presents no\ntoken, cannot conflict, and is not in the event stream. What it can be\nrefused for is naming a version that was never issued -- a claim about a\nstate that never existed is not worth keeping.\n\n`id` is inherited and unused: a snapshot is about the workspace rather\nthan about one entry. It carries the transaction's own id so that dedup,\nthe outbox and `utc_offset` all work exactly as they do for everything\nelse."
+      },
+      "SnapshotEntry": {
+        "properties": {
+          "entry": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Entry"
+          },
+          "name_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Name Version"
+          },
+          "parent_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Parent Version"
+          },
+          "deleted_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Deleted Version"
+          },
+          "content_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entry",
+          "name_version",
+          "parent_version",
+          "deleted_version"
+        ],
+        "title": "SnapshotEntry"
+      },
+      "SnapshotRecord": {
+        "properties": {
+          "snapshot": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Snapshot"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/SnapshotEntry"
+            },
+            "type": "array",
+            "title": "Entries"
+          }
+        },
+        "type": "object",
+        "required": [
+          "snapshot",
+          "entries"
+        ],
+        "title": "SnapshotRecord"
+      },
+      "Standing": {
+        "type": "string",
+        "enum": [
+          "applied",
+          "draft",
+          "refused"
+        ],
+        "title": "Standing",
+        "description": "Where one version of a file stands.\n\nThree, not two, because a draft is neither of the others: not what the\nworkspace holds, and not the system declining -- it is a client saying it\ncould not share this yet. Telling a user their own caution was a refusal\nwould report it as a failure."
+      },
+      "StoredVersion": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "title": "StoredVersion",
+        "description": "A member of this room wrote the file.\n\nTold rather than discovered: the room already holds the text, so the only\nthing that changed is where this host believes it stands. Knowing that is\nwhat makes every other client's settle cost nothing."
+      },
+      "StrandedDraft": {
+        "properties": {
+          "transaction": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Transaction"
+          },
+          "entry": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Entry"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "transaction",
+          "entry",
+          "user_id",
+          "at"
+        ],
+        "title": "StrandedDraft",
+        "description": "A draft whose work is still only where it was typed."
+      },
+      "StrandedDrafts": {
+        "properties": {
+          "drafts": {
+            "items": {
+              "$ref": "#/components/schemas/StrandedDraft"
+            },
+            "type": "array",
+            "title": "Drafts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "drafts"
+        ],
+        "title": "StrandedDrafts",
+        "description": "What one client had and nobody else ever got.\n\nThe question drafts exist to answer. A machine that never comes back\ncannot report its own, which is why the flag is the server's."
+      },
+      "StreamEvent": {
+        "properties": {
+          "type": {
+            "$ref": "#/components/schemas/Event"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "transaction": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Transaction"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Metadata"
+              },
+              {
+                "$ref": "#/components/schemas/Location"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User"
+          },
+          "at": {
+            "$ref": "#/components/schemas/Occurrence"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "id",
+          "transaction",
+          "at"
+        ],
+        "title": "StreamEvent",
+        "description": "DEPARTURE: a create's metadata rides in `value`, as every other event's\npayload does. The contract spreads it over the event, where its `type`\n(\"file\"/\"folder\") is shadowed by the event's own `type` (\"create\") and the\nclient can no longer tell a file from a folder.\n\n`transaction` does the job the old `version` field did as well: it is the\nid of the transaction this event announces, which IS the new token for the\nproperty it changed. On an event for property P, set the value and set P's\ntoken to `transaction`."
+      },
+      "TextBody": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "text",
+            "title": "Type",
+            "default": "text"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          }
+        },
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "title": "TextBody",
+        "description": "A file's content as text."
+      },
+      "ToolAnswer": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 32000,
+            "title": "Text",
+            "default": ""
+          },
+          "images": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Images"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data"
+          }
+        },
+        "type": "object",
+        "title": "ToolAnswer",
+        "description": "What the browser says back after doing what the tutor asked of it."
+      },
+      "Transcript": {
+        "properties": {
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/Turn"
+            },
+            "type": "array",
+            "title": "Turns"
+          },
+          "more": {
+            "type": "boolean",
+            "title": "More"
+          }
+        },
+        "type": "object",
+        "required": [
+          "turns",
+          "more"
+        ],
+        "title": "Transcript"
+      },
+      "Turn": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Message Id"
+          },
+          "at": {
+            "$ref": "#/components/schemas/Occurrence"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "workspace_snapshot_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Snapshot Id"
+          },
+          "files_on_screen": {
+            "items": {
+              "$ref": "#/components/schemas/ScreenFileRecord"
+            },
+            "type": "array",
+            "title": "Files On Screen"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "thinking_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thinking Level"
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
+          },
+          "choices": {
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "applied",
+                "dismissed"
+              ]
+            },
+            "type": "object",
+            "title": "Choices"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id",
+          "at",
+          "text"
+        ],
+        "title": "Turn",
+        "description": "One exchange, as the panel reads it back."
+      },
+      "Type": {
+        "type": "string",
+        "enum": [
+          "file",
+          "folder"
+        ],
+        "title": "Type"
+      },
+      "UserQuery": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Message Id"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 32000,
+            "minLength": 1,
+            "title": "Text"
+          },
+          "workspace_snapshot_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Snapshot Id"
+          },
+          "files_on_screen": {
+            "items": {
+              "$ref": "#/components/schemas/ScreenFile"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Files On Screen"
+          },
+          "focused_path": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focused Path"
+          },
+          "background_tab_paths": {
+            "items": {
+              "type": "string",
+              "maxLength": 1000
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Background Tab Paths"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "thinking_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thinking Level"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id",
+          "text"
+        ],
+        "title": "UserQuery",
+        "description": "A question, and everything needed to answer it in context."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "Version": {
+        "properties": {
+          "transaction": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Transaction"
+          },
+          "at": {
+            "$ref": "#/components/schemas/Occurrence"
+          },
+          "standing": {
+            "$ref": "#/components/schemas/Standing"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/Kind"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why"
+          },
+          "saved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "transaction",
+          "at",
+          "standing",
+          "kind"
+        ],
+        "title": "Version",
+        "description": "One thing this file has said, and where that stands."
+      },
+      "Versions": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name Version"
+          },
+          "parent_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Version"
+          },
+          "deleted_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted Version"
+          },
+          "content_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "Versions",
+        "description": "One entry, at the transactions a client was looking at.\n\nEvery field but `id` is optional so that a caller can ask about as little\nas it knows. A client replicating a whole filesystem sends all four; one\nasking only what a file held sends `content_version` alone."
+      },
+      "WatchedState": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "checked_version": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SavedVersion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "type": "array",
+            "title": "Problems"
+          },
+          "in_effect": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SavedVersion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "in_effect_since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "In Effect Since"
+          },
+          "schema_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Hash"
+          },
+          "schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "title",
+          "current",
+          "checked_at",
+          "checked_version",
+          "problems",
+          "in_effect",
+          "in_effect_since",
+          "schema_hash"
+        ],
+        "title": "WatchedState",
+        "description": "A watched file of one workspace, as an editor is told it: by the route,\nwith its schema, and by the stream (`WATCHED_STATE`), without."
+      },
+      "Write": {
+        "properties": {
+          "transaction": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Transaction"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1439.0,
+                "minimum": -1439.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset"
+          },
+          "op": {
+            "type": "string",
+            "const": "write",
+            "title": "Op",
+            "default": "write"
+          },
+          "content_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Content Version"
+          },
+          "content": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TextBody"
+              },
+              {
+                "$ref": "#/components/schemas/BinaryBody"
+              }
+            ],
+            "title": "Content",
+            "discriminator": {
+              "propertyName": "type",
+              "mapping": {
+                "binary": "#/components/schemas/BinaryBody",
+                "text": "#/components/schemas/TextBody"
+              }
+            }
+          },
+          "draft": {
+            "type": "boolean",
+            "title": "Draft",
+            "default": false
+          },
+          "shared": {
+            "type": "boolean",
+            "title": "Shared",
+            "default": false
+          },
+          "predecessor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Predecessor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "transaction",
+          "id",
+          "content_version",
+          "content"
+        ],
+        "title": "Write",
+        "description": "Store new content for a file, if its content is still `content_version`."
+      }
+    }
+  }
+}
