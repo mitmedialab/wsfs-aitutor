@@ -128,7 +128,7 @@ const config = defineConfig({
   test: {
     projects: [
       /** Snippet tests in components, under jsdom. */
-      sweaterVest.project(),
+      sweaterVest.project({ test: { setupFiles: ["./src/lib/testing/settle-timers.ts"] } }),
       /**
        * Tests written as types (`declare namespace fn { export type X =
        * Expect<...> }`) beside the code, mostly `src/lib/wsfs/`. The plugin is
