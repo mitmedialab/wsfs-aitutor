@@ -28,7 +28,7 @@ import { offset } from "./minted";
 import type * as outbox from "./outbox";
 import * as paths from "./paths";
 import type { Transport } from "./transport";
-import type { Creating, Options, Submitting, Workspace } from "./types";
+import type { Creating, Options, Submission, Workspace } from "./types";
 import type { Answers } from "./waiting";
 import * as writes from "./writes";
 import { heldAs } from "./writes";
@@ -85,7 +85,7 @@ export type Mutations = Pick<
     mime: string,
     draft?: boolean,
     shared?: boolean,
-  ) => Submitting;
+  ) => Submission;
   /** The pump content writes go through (`writes.ts`): resumed after each Initialize, stopped with the workspace. */
   flight: writes.Pump;
 };
@@ -207,7 +207,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     mime: string,
     draft = false,
     shared = false,
-  ): Submitting => {
+  ): Submission => {
     const version = entry.content_version;
     if (version == null) throw new Error(`Not a file: ${entry.name}`);
     const transaction = mint();

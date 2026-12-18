@@ -38,7 +38,7 @@ import type { WorkspaceAddOn } from "$lib/addons";
 export const tally = (): WorkspaceAddOn => ({
   attach: (workspace) => {
     let runs = 0;
-    const stop = workspace.on("ran", ({ path, ok }) => {
+    const stop = workspace.on("runEnd", ({ path, ok }) => {
       runs += 1;
       if (!ok && runs >= 3) void workspace.tutor.ask(`Why might ${path} keep failing?`);
     });
@@ -68,17 +68,17 @@ Each call returns a function that stops the listener.
 
 | Event | Said when | With |
 |---|---|---|
-| `acted` | the person does anything: types in a file (`edit`), types to the tutor (`prompt typing`), asks (`asked`), starts a run (`run`), opens, switches or closes a tab (`panel opened`, `panel active`, `panel closed`), or clicks, presses a key or scrolls anywhere in the workspace (`interaction`, at most every two seconds) | `{ kind, what }` |
-| `ran` | a run in a file's terminal ends | `{ entry, path, ok, because? }` |
-| `opened` | a file opens in a tab of its own | `{ entry, path }` |
+| `action` | the person does anything: types in a file (`edit`), types to the tutor (`prompt typing`), asks (`asked`), starts a run (`run`), opens, switches or closes a tab (`panel opened`, `panel active`, `panel closed`), or clicks, presses a key or scrolls anywhere in the workspace (`interaction`, at most every two seconds) | `{ kind, what }` |
+| `runEnd` | a run in a file's terminal ends | `{ entry, path, ok, because? }` |
+| `fileOpen` | a file opens in a tab of its own | `{ entry, path }` |
 
-New kinds of `acted` may be added, so ignore any kind you do not know.
+New kinds of `action` may be added, so ignore any kind you do not know.
 
 ### What it can do: the `WorkspaceHandle`
 
 | | |
 |---|---|
-| `looking()` | the first file on screen and its current text: `{ entry, path, text }`, or `undefined` |
+| `readFileOnScreen()` | the first file on screen and its current text: `{ entry, path, text }`, or `undefined` |
 | `tutor.ask(prompt, context?)` | ask the tutor as if the person had asked, with every file on screen, as their own question carries them; `context` goes to the tutor but is not shown in the chat |
 | `open(path)` | open a file, or bring its tab forward |
 | `highlight(path, from, to, ms)` | open a file and mark lines `from` to `to` for `ms` milliseconds; resolves to a function that clears the mark early |
@@ -90,13 +90,13 @@ New kinds of `acted` may be added, so ignore any kind you do not know.
 | Field | |
 |---|---|
 | `banner?: Snippet` | drawn above the workspace, under its own notices, for as long as the add-on is attached; when there is nothing to say, draw nothing |
-| `aside?: Snippet<[Studying]>` | a panel drawn in the assistant's place; the file tree is then fixed (nothing can be created, renamed, deleted, uploaded or downloaded), and only the first add-on that has an aside gets the panel |
+| `aside?: Snippet<[AsideHandle]>` | a panel drawn in the assistant's place; the file tree is then fixed (nothing can be created, renamed, deleted, uploaded or downloaded), and only the first add-on that has an aside gets the panel |
 | `readonly?: (path) => boolean` | open matching files read-only; this is decided when each file opens |
 | `downloadable?: boolean` | `false` stops the workspace being downloaded as a copy; if left out it is `true`, unless the add-on has an `aside` |
 
 A snippet can be written in the page that creates the add-on
 (`{#snippet banner()}…{/snippet}`). An add-on written in TypeScript can turn
-a component into one with `drawn(Component, props)`, as the nudge does with
+a component into one with `createComponentSnippet(Component, props)`, as the nudge does with
 [`NudgeBanner.svelte`](frontend/src/lib/addons/examples/NudgeBanner.svelte).
 To change what the banner shows, keep the state in a class with `$state`
 fields and pass the class to the component.
@@ -105,12 +105,12 @@ fields and pass the class to the component.
 
 [`fake.ts`](frontend/src/lib/addons/fake.ts) gives a handle with no workspace
 behind it. You say events to it as the workspace would, then read back what
-the add-on asked for (`asked`, `opened`, `highlighted`):
+the add-on asked for (`prompts`, `openedPaths`, `highlights`):
 
 ```ts
-const { handle, say, asked } = fakeWorkspace();
+const { handle, say, prompts } = fakeWorkspace();
 const detach = myAddOn().attach(handle);
-say("acted", { kind: "edit", what: {} });
+say("action", { kind: "edit", what: {} });
 ```
 
 Vitest only collects this repository's two kinds of tests; a plain

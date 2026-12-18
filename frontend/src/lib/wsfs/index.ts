@@ -20,7 +20,7 @@ export type {
   Changed,
   Creating,
   Options,
-  Submitting,
+  Submission,
   Workspace,
 } from "./workspace";
 

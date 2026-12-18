@@ -41,10 +41,10 @@ export const makeConversation = (stream: () => AsyncIterable<AnswerEvent> = asyn
   const workspace = {
     tutor: {
       transcript: async () => ({ turns: [EXCHANGE], more: false }),
-      chose: async (cardChoice: unknown) => void kept.push(cardChoice),
+      submitCardChoice: async (cardChoice: unknown) => void kept.push(cardChoice),
       ask: async () => ({ message_id: "M-2", token: "K" }),
       hear: stream,
-      toolAnswered: async () => undefined,
+      submitToolAnswer: async () => undefined,
     },
   } as unknown as Workspace;
   const conversation = new Conversation();

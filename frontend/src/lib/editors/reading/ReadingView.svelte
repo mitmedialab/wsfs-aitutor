@@ -100,12 +100,12 @@
   onMount(() => {
     // A new, empty file becomes an empty reading, for its author to write in the file's text.
     if (!readonly && text.toString().trim() === "") doc.begin();
-    documents.opened(handle);
+    documents.register(handle);
     return root ? holdFocus(root) : undefined;
   });
   onDestroy(() => {
     untrack(() => text).unobserve(onChange);
-    documents.closed(handle.entry, handle);
+    documents.unregister(handle.entry, handle);
     unsubscribe();
     unwatch();
     doc.destroy();
@@ -178,8 +178,8 @@
   class="reading"
   data-region="reading"
   bind:this={root}
-  onpointerdown={() => documents.touched(entry)}
-  onfocusin={() => documents.touched(entry)}
+  onpointerdown={() => documents.markActive(entry)}
+  onfocusin={() => documents.markActive(entry)}
 >
   <header>
     <h2>{reading.title || "Reading"}</h2>

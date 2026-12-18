@@ -239,8 +239,8 @@ const CALLS = {
     for await (const one of wire.hear("WS-1", "TOKEN")) result.push(one.type);
     return result;
   },
-  toolAnswered: (wire) => wire.toolAnswered("WS-1", "T/1 &", "C-1", { ok: true, text: "ran" }),
-  chose: (wire) => wire.chose("WS-1", { message_id: "M-1", call: "C-1", choice: "applied" }),
+  submitToolAnswer: (wire) => wire.submitToolAnswer("WS-1", "T/1 &", "C-1", { ok: true, text: "ran" }),
+  submitCardChoice: (wire) => wire.submitCardChoice("WS-1", { message_id: "M-1", call: "C-1", choice: "applied" }),
   follow: (wire) =>
     new Promise((done) =>
       wire.follow("WS-1", "TOKEN", {

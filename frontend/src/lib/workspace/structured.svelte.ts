@@ -53,15 +53,15 @@ export const settlingJson = ({
       picture: () => pictureOf(panel()),
       edit: (edits, seenVersion) => asText.edit(edits, "tutor", seenVersion),
     });
-    if (handle) documents.opened(handle);
-    const touched = () => handle && documents.touched(handle.entry);
+    if (handle) documents.register(handle);
+    const touched = () => handle && documents.markActive(handle.entry);
     panel()?.addEventListener("pointerdown", touched, true);
     panel()?.addEventListener("focusin", touched, true);
     return () => {
       settler.destroy();
       panel()?.removeEventListener("pointerdown", touched, true);
       panel()?.removeEventListener("focusin", touched, true);
-      if (handle) documents.closed(handle.entry, handle);
+      if (handle) documents.unregister(handle.entry, handle);
       asText?.destroy();
     };
   });

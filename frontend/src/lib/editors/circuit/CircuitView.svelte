@@ -139,11 +139,11 @@
       picture: () => pictureOf(board),
       edit: (edits, lastRead) => doc.edit(edits, "tutor", lastRead),
     });
-    documents.opened(handle);
+    documents.register(handle);
   });
   onDestroy(() => {
     text.unobserve(observer);
-    if (handle) documents.closed(entry, handle);
+    if (handle) documents.unregister(entry, handle);
     unsubscribe();
     doc.destroy();
   });
@@ -363,8 +363,8 @@
   class="circuit"
   data-region="circuit"
   bind:this={root}
-  onpointerdown={() => documents.touched(entry)}
-  onfocusin={() => documents.touched(entry)}
+  onpointerdown={() => documents.markActive(entry)}
+  onfocusin={() => documents.markActive(entry)}
   onkeydown={keydown}
 >
   {#if problems.length > 0}

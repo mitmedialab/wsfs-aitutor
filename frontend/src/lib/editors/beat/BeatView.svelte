@@ -159,12 +159,12 @@
       picture: () => pictureOf(grid),
       edit: (edits, lastRead) => doc.edit(edits, "tutor", lastRead),
     });
-    documents.opened(handle);
+    documents.register(handle);
   });
   onDestroy(() => {
     text.unobserve(observer);
     player.destroy();
-    if (handle) documents.closed(entry, handle);
+    if (handle) documents.unregister(entry, handle);
     unsubscribe();
     doc.destroy();
   });
@@ -272,8 +272,8 @@
   class="beat"
   data-region="beat"
   bind:this={root}
-  onpointerdown={() => documents.touched(entry)}
-  onfocusin={() => documents.touched(entry)}
+  onpointerdown={() => documents.markActive(entry)}
+  onfocusin={() => documents.markActive(entry)}
 >
   {#if problems.length > 0}
     <button

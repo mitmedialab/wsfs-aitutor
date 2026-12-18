@@ -39,7 +39,7 @@ export const fileTabs = ({
   maximized,
   snapshot,
   events,
-  acted,
+  reportAction,
   pathOf,
   editorProps,
   readOnly,
@@ -59,10 +59,10 @@ export const fileTabs = ({
   /** Undone when the last tab closes. See `Maximized`. */
   maximized: Maximized;
   snapshot: (options?: SnapshotOptions) => Snapshot;
-  /** What the add-ons hear: `opened`, from here. */
+  /** What the add-ons hear: `fileOpen`, from here. */
   events: Events<WorkspaceEvents>;
-  /** Said to the add-ons as `acted`. */
-  acted: (kind: string, what?: Record<string, unknown>) => void;
+  /** Said to the add-ons as `action`. */
+  reportAction: (kind: string, what?: Record<string, unknown>) => void;
   /** Where an entry is now, for the add-ons, which know files by path. */
   pathOf: (entry: Id) => string;
   /** What every open file's editor is wired with. */
@@ -160,17 +160,17 @@ export const fileTabs = ({
       ),
       tabsAPI.onDidActivePanelChange(({ panel }) => {
         tree.select(panel?.id);
-        acted("panel active", { entry: panel?.id, visible: onScreen() });
+        reportAction("panel active", { entry: panel?.id, visible: onScreen() });
       }),
       tabsAPI.onDidAddPanel((panel) => {
         inView.watch(panel);
-        acted("panel opened", { entry: panel.id, visible: onScreen() });
-        events.say("opened", { entry: panel.id, path: pathOf(panel.id) });
+        reportAction("panel opened", { entry: panel.id, visible: onScreen() });
+        events.say("fileOpen", { entry: panel.id, path: pathOf(panel.id) });
       }),
       tabsAPI.onDidRemovePanel((panel) => {
         tree.deselect(panel.id);
         inView.forget(panel.id);
-        acted("panel closed", { entry: panel.id, visible: onScreen() });
+        reportAction("panel closed", { entry: panel.id, visible: onScreen() });
         // Closing is the last chance to keep what was typed, and letting the
         // file go is what makes reopening it start clean rather than resume.
         openFiles.get(panel.id)?.sharedText?.dispose();

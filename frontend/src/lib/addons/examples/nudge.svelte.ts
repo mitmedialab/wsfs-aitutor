@@ -1,5 +1,5 @@
 import type { WorkspaceAddOn, WorkspaceHandle } from "../index";
-import { drawn } from "../drawn";
+import { createComponentSnippet } from "../drawn";
 import NudgeBanner from "./NudgeBanner.svelte";
 
 export type NudgeOptions = {
@@ -19,7 +19,7 @@ export class Nudge implements WorkspaceAddOn {
   idle = $state(false);
   readonly seconds: number;
   readonly question: string;
-  readonly banner = drawn(NudgeBanner, { nudge: this });
+  readonly banner = createComponentSnippet(NudgeBanner, { nudge: this });
 
   #workspace: WorkspaceHandle | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -32,7 +32,7 @@ export class Nudge implements WorkspaceAddOn {
   attach = (workspace: WorkspaceHandle) => {
     this.#workspace = workspace;
     this.#wait();
-    const stop = workspace.on("acted", () => this.#wait());
+    const stop = workspace.on("action", () => this.#wait());
     return () => {
       stop();
       clearTimeout(this.#timer);
@@ -45,13 +45,13 @@ export class Nudge implements WorkspaceAddOn {
   ask = async () => {
     const workspace = this.#workspace;
     if (workspace === undefined) return;
-    const looking = workspace.looking();
+    const fileOnScreen = workspace.readFileOnScreen();
     this.#wait();
     await workspace.tutor.ask(
       this.question,
       `The student had done nothing in the workspace for ${this.seconds} seconds, ` +
         `then asked for a hint from a banner` +
-        (looking ? `, with ${looking.path} on screen.` : "."),
+        (fileOnScreen ? `, with ${fileOnScreen.path} on screen.` : "."),
     );
   };
 
@@ -68,8 +68,8 @@ export class Nudge implements WorkspaceAddOn {
  * is clicked. Anything the person does puts the banner away and starts the
  * count again.
  *
- * What it shows of the seam: hearing `acted`, a `banner` drawn from state
- * the add-on keeps, and `tutor.ask` with `looking()` as context.
+ * What it shows of the seam: hearing `action`, a `banner` drawn from state
+ * the add-on keeps, and `tutor.ask` with `readFileOnScreen()` as context.
  *
  * Turn it on in development with `?addons=nudge`.
  */
@@ -89,20 +89,20 @@ declare namespace nudge {
     Invoke<typeof timeline, []>,
     "=",
     {
-      attached: false;
+      atAttach: false;
       quietForTwentyNine: false;
       quietForThirty: true;
-      afterActing: false;
+      afterAction: false;
       busyForAMinute: false;
       quietAgain: true;
-      afterAsking: false;
-      asked: [
+      afterQuestion: false;
+      prompts: [
         {
           prompt: "Any hint?";
           context: "The student had done nothing in the workspace for 30 seconds, then asked for a hint from a banner.";
         },
       ];
-      longAfterDetaching: false;
+      longAfterDetach: false;
     }
   >;
 }

@@ -193,14 +193,14 @@ export type Transport = {
    */
   hear: (workspace: Id, token: string) => AsyncIterable<AnswerEvent>;
   /** The browser's result for a tool the tutor asked it to use. */
-  toolAnswered: (
+  submitToolAnswer: (
     workspace: Id,
     token: string,
     call: string,
     answer: ToolAnswer,
   ) => Promise<void>;
   /** What the person did with a change the tutor offered: applied or dismissed. */
-  chose: (workspace: Id, cardChoice: CardChoice) => Promise<void>;
+  submitCardChoice: (workspace: Id, cardChoice: CardChoice) => Promise<void>;
   /** This person's conversation here, newest first. */
   conversation: (
     workspace: Id,
@@ -695,7 +695,7 @@ export const http = (
       }
     },
 
-    toolAnswered: async (workspace, token, call, answer) => {
+    submitToolAnswer: async (workspace, token, call, answer) => {
       await posted(
         `${workspaces(workspace)}/chat/tools?token=${encodeURIComponent(token)}&call=${encodeURIComponent(call)}`,
         answer,
@@ -707,7 +707,7 @@ export const http = (
      * per card and answers the same one again the same way, so a resend can
      * only say what was already said.
      */
-    chose: async (workspace, cardChoice) => {
+    submitCardChoice: async (workspace, cardChoice) => {
       await posted(`${workspaces(workspace)}/chat/choices`, cardChoice, { replayable: true });
     },
 
@@ -1091,12 +1091,12 @@ declare namespace http {
        * and neither is promised to be URL-safe -- with the answer as the body.
        */
       [
-        args: [call: "toolAnswered"],
+        args: [call: "submitToolAnswer"],
         expected: Json<"/wsfs/workspaces/WS-1/chat/tools?token=T%2F1%20%26&call=C-1", { ok: true; text: "ran" }>,
       ],
       /** What the person did with an offered change is its `CardChoice`, verbatim, at `/chat/choices`. */
       [
-        args: [call: "chose"],
+        args: [call: "submitCardChoice"],
         expected: Json<"/wsfs/workspaces/WS-1/chat/choices", { message_id: "M-1"; call: "C-1"; choice: "applied" }>,
       ],
       /**
@@ -1280,17 +1280,17 @@ declare namespace http {
        * Nothing waiting for that call (404) is thrown at once: the
        * generation has ended or already has its answer.
        */
-      [args: [call: "toolAnswered", script: [404]], expected: { sent: 1; thrown: "POST /workspaces/WS-1/chat/tools?token=T%2F1%20%26&call=C-1: 404" }],
+      [args: [call: "submitToolAnswer", script: [404]], expected: { sent: 1; thrown: "POST /workspaces/WS-1/chat/tools?token=T%2F1%20%26&call=C-1: 404" }],
       /**
        * Busy is thrown too, once: a tool's answer is a POST nobody marked
        * replayable, and the route answers a second copy of an answer it has
        * already claimed 404 anyway.
        */
-      [args: [call: "toolAnswered", script: [503]], expected: { sent: 1; thrown: "POST /workspaces/WS-1/chat/tools?token=T%2F1%20%26&call=C-1: 503" }],
+      [args: [call: "submitToolAnswer", script: [503]], expected: { sent: 1; thrown: "POST /workspaces/WS-1/chat/tools?token=T%2F1%20%26&call=C-1: 503" }],
       /** A choice IS sent again when the server is busy: saying it twice says it once. */
-      [args: [call: "chose", script: [503, 204]], expected: { sent: 2; got: null }],
+      [args: [call: "submitCardChoice", script: [503, 204]], expected: { sent: 2; got: null }],
       /** A question that is not the caller's (404) is thrown at once. */
-      [args: [call: "chose", script: [404]], expected: { sent: 1; thrown: "POST /workspaces/WS-1/chat/choices: 404" }],
+      [args: [call: "submitCardChoice", script: [404]], expected: { sent: 1; thrown: "POST /workspaces/WS-1/chat/choices: 404" }],
       /** reading the conversation is a GET, so a busy one is asked again */
       [
         args: [call: "conversation", script: [503, { status: 200; json: { turns: []; more: false } }]],

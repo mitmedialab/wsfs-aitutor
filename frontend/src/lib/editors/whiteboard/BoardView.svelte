@@ -71,8 +71,8 @@
           assets,
           user: user ?? { id: String(text.doc?.clientID ?? ""), name: "" },
           onEditor: (editor) => {
-            if (!editor) return boards.closed(entry);
-            boards.opened({
+            if (!editor) return boards.unregister(entry);
+            boards.register({
               entry,
               path,
               summary: () => board.summarize(editor),
@@ -97,7 +97,7 @@
     })();
     return () => {
       gone = true;
-      boards.closed(entry);
+      boards.unregister(entry);
       stop?.();
     };
   });
@@ -141,7 +141,7 @@
     class="board"
     data-region="board"
     bind:this={host}
-    onpointerdowncapture={() => boards.touched(entry)}
+    onpointerdowncapture={() => boards.markActive(entry)}
   ></div>
 </div>
 {#if failure}

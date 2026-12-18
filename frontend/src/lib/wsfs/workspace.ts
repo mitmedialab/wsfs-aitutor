@@ -41,7 +41,7 @@ export type {
   Recovery,
   Sharing,
   Showing,
-  Submitting,
+  Submission,
   Workspace,
 } from "./types";
 
@@ -331,9 +331,9 @@ export const connect = (options: Options): Workspace => {
           offset: query.offset ?? offset(),
         }),
       hear: (token) => transport.hear(workspace, token),
-      toolAnswered: (token, call, answer) =>
-        transport.toolAnswered(workspace, token, call, answer),
-      chose: (cardChoice) => transport.chose(workspace, cardChoice),
+      submitToolAnswer: (token, call, answer) =>
+        transport.submitToolAnswer(workspace, token, call, answer),
+      submitCardChoice: (cardChoice) => transport.submitCardChoice(workspace, cardChoice),
       transcript: (page) => transport.conversation(workspace, page),
     },
 
@@ -713,8 +713,8 @@ declare namespace connect.forwarded {
       given: "M-1";
       rest: [
         ["hear", "WS-1", "K"],
-        ["toolAnswered", "WS-1", "K", "C-1", { ok: true }],
-        ["chose", "WS-1", { message_id: "M-1"; call: "C-1"; choice: "dismissed" }],
+        ["submitToolAnswer", "WS-1", "K", "C-1", { ok: true }],
+        ["submitCardChoice", "WS-1", { message_id: "M-1"; call: "C-1"; choice: "dismissed" }],
         ["conversation", "WS-1", { limit: 5 }],
       ];
     }

@@ -40,7 +40,7 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const fake = h.fakeWorkspace(h.LOOKING)}
+  {@const fake = h.fakeWorkspace(h.FILE_ON_SCREEN)}
   {@const nudge = h.nudgeOn(fake.handle)}
   <div bind:this={pocket.shell}>
     <NudgeBanner {nudge} />
@@ -53,7 +53,7 @@
     h.askButtonIn(pocket.shell)?.click();
     flushSync();
 
-    expect(fake.asked).toEqual([
+    expect(fake.prompts).toEqual([
       {
         prompt: nudge.question,
         context:
@@ -67,7 +67,7 @@
 
 <!--
   The same banner as the workspace draws it: the add-on's `banner`, a
-  snippet made from this component by `drawn`.
+  snippet made from this component by `createComponentSnippet`.
 -->
 {#snippet drawnAsTheAddOnsBanner(
   NudgeBanner: typeof Self,
@@ -75,7 +75,7 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const fake = h.fakeWorkspace(h.LOOKING)}
+  {@const fake = h.fakeWorkspace(h.FILE_ON_SCREEN)}
   {@const nudge = h.nudgeOn(fake.handle)}
   <div bind:this={pocket.shell}>
     {@render nudge.banner()}

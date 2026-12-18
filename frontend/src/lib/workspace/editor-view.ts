@@ -12,7 +12,7 @@
 type Range = { startLineNumber: number; endLineNumber: number };
 
 /** What `editorView` asks of an editor: Monaco's own methods, by these names. */
-export type Viewed = {
+export type ViewedEditor = {
   getVisibleRanges(): Range[];
   getPosition(): { lineNumber: number } | null;
   getSelection(): (Range & { startColumn: number; endColumn: number }) | null;
@@ -22,7 +22,7 @@ export type Viewed = {
 const span = (start: number, end: number) => (start === end ? `line ${start}` : `lines ${start}-${end}`);
 
 /** "lines 12-40 of 120 in view; cursor on line 21; lines 20-22 selected", or undefined when there is nothing to say. */
-export function editorView(editor: Viewed | undefined): string | undefined {
+export function editorView(editor: ViewedEditor | undefined): string | undefined {
   if (!editor) return undefined;
   const parts: string[] = [];
   const total = editor.getModel()?.getLineCount();
@@ -55,7 +55,7 @@ declare namespace editorView {
    * The lines in view, unless the whole file is; the cursor; a selection,
    * when something is selected.
    */
-  export type Said = Table<
+  export type Description = Table<
     typeof viewOf,
     [
       [args: [lines: 120, inView: [12, 40], cursor: 21, selected: [20, 1, 22, 5]], expected: "lines 12-40 of 120 in view; cursor on line 21; lines 20-22 selected"],

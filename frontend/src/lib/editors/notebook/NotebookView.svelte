@@ -150,7 +150,7 @@
   onMount(() => (root ? holdFocus(root) : undefined));
   onMount(() => {
     if (!readonly && text.toString().trim() === "") notebook.begin();
-    if (handle) documents.opened(handle);
+    if (handle) documents.register(handle);
     // Which document the person is working in: what the tutor is asked about.
     root?.addEventListener("pointerdown", touched, true);
     root?.addEventListener("focusin", touched, true);
@@ -158,12 +158,12 @@
   onDestroy(() => {
     unsubscribe();
     if (handle) {
-      documents.closed(handle.entry, handle);
+      documents.unregister(handle.entry, handle);
       handle.destroy();
     }
     notebook.destroy();
   });
-  const touched = () => handle && documents.touched(handle.entry);
+  const touched = () => handle && documents.markActive(handle.entry);
 
   /** A cell's text area: filled once, then kept in step by `sync` and written from by `input`. */
   const area = (node: HTMLTextAreaElement, cell: Cell) => {

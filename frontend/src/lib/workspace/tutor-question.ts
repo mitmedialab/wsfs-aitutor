@@ -55,7 +55,7 @@ export const createTutorAsker = ({
   openFiles,
   runs,
   conversation,
-  acted,
+  reportAction,
   settings,
   focusedEntry = () => undefined,
 }: {
@@ -68,8 +68,8 @@ export const createTutorAsker = ({
   /** Which runs each terminal is showing: the ones that go along. */
   runs: RunHistory;
   conversation: Conversation;
-  /** Said to the add-ons as `acted`. */
-  acted: (kind: string, what?: Record<string, unknown>) => void;
+  /** Said to the add-ons as `action`. */
+  reportAction: (kind: string, what?: Record<string, unknown>) => void;
   /**
    * The model and the thinking level, read as the question goes: either may
    * have changed since this was made.
@@ -88,7 +88,7 @@ export const createTutorAsker = ({
      * a student who has just asked for help is the least idle person in the
      * room. This used to be reachable only through the chat box's `oninput`.
      */
-    acted("asked", { length: text.length });
+    reportAction("asked", { length: text.length });
     const { snapshot: current, submission } = submitSnapshot(workspace, snapshot);
     /**
      * EVERY FILE ON SCREEN, each as its editor has it, read now -- before

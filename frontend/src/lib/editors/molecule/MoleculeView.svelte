@@ -138,11 +138,11 @@
       picture: () => pictureOf(root),
       edit: (edits, lastRead) => doc.edit(edits, "tutor", lastRead),
     });
-    documents.opened(handle);
+    documents.register(handle);
   });
   onDestroy(() => {
     text.unobserve(observer);
-    if (handle) documents.closed(entry, handle);
+    if (handle) documents.unregister(entry, handle);
     unsubscribe();
     tidier.destroy();
     doc.destroy();
@@ -286,7 +286,7 @@
 
 <!-- Only noting which document was touched last, for the tutor: not an interaction of its own. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="molecule" data-region="molecule" bind:this={root} onpointerdown={() => documents.touched(entry)} onfocusin={() => documents.touched(entry)}>
+<div class="molecule" data-region="molecule" bind:this={root} onpointerdown={() => documents.markActive(entry)} onfocusin={() => documents.markActive(entry)}>
   {#if textProblems.length > 0}
     <button type="button" class="notice" data-region="molecule-problem" title="Show it in the text" onclick={() => textProblems[0] && reveal?.(textProblems[0].offset)}>
       <Alert class="size-3.5 shrink-0" />

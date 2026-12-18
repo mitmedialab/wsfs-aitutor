@@ -1,11 +1,11 @@
 /**
- * What the person is doing, said to the add-ons as `acted`.
+ * What the person is doing, said to the add-ons as `action`.
  *
  * Every part of the workspace that sees somebody working says so through
- * `acted` -- an edit, a run, a question, a tab -- and `listen` covers the
+ * `reportAction` -- an edit, a run, a question, a tab -- and `listen` covers the
  * rest: a plain click, key or scroll anywhere in the workspace. The kinds
  * are listed on `WorkspaceEvents` in `lib/addons`; `Workspace.svelte`
- * makes one of these and hands `acted` to every part that needs it.
+ * makes one of these and hands `reportAction` to every part that needs it.
  */
 import type { Events, WorkspaceEvents } from "../addons";
 import type { UserEdit } from "./edits";
@@ -29,15 +29,15 @@ export class Activity {
    * in a file, typing to the tutor, running something, opening a tab, or a
    * plain click anywhere in the workspace.
    *
-   * Said to the add-ons, as `acted`: the one place to hear what a person is
+   * Said to the add-ons, as `action`: the one place to hear what a person is
    * doing from. An arrow, so it can be handed around on its own.
    */
-  readonly acted = (kind: string, what: Record<string, unknown> = {}) =>
-    this.#events.say("acted", { kind, what });
+  readonly reportAction = (kind: string, what: Record<string, unknown> = {}) =>
+    this.#events.say("action", { kind, what });
 
   /** Typing is acting: an edit of the person's own, said as `edit`. */
   readonly edited = (edit: UserEdit) => {
-    this.acted("edit", {
+    this.reportAction("edit", {
       did: edit.did,
       via: edit.via,
       offset: edit.at,
@@ -51,7 +51,7 @@ export class Activity {
   /**
    * A plain click, keystroke or scroll anywhere in the workspace.
    *
-   * THE CATCH-ALL BEHIND `acted`. The named doors -- an edit, a run, a
+   * THE CATCH-ALL BEHIND `action`. The named doors -- an edit, a run, a
    * question -- cover the things worth naming; this covers the rest, because
    * somebody reading their own traceback, scrolling through their code or
    * dragging a panel is there, and working.
@@ -63,7 +63,7 @@ export class Activity {
     const at = Date.now();
     if (at - this.#stirred < STIR) return;
     this.#stirred = at;
-    this.acted("interaction", { how });
+    this.reportAction("interaction", { how });
   }
 
   /**

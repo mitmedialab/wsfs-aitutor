@@ -342,7 +342,7 @@ export class Conversation {
     const workspace = this.#workspace;
     const messageId = turn.endsWith(ANSWER_SUFFIX) ? turn.slice(0, -ANSWER_SUFFIX.length) : undefined;
     if (workspace === undefined || messageId === undefined) return;
-    await workspace.tutor.chose({ message_id: messageId, call, choice }).catch(() => undefined);
+    await workspace.tutor.submitCardChoice({ message_id: messageId, call, choice }).catch(() => undefined);
   }
 
   /** The workspace this conversation is in, once attached. */
@@ -399,7 +399,7 @@ export class Conversation {
           // is posted, because the server is waiting for it.
           void carryOut(workspace, tool.name, tool.input, screen).then((answer) =>
             workspace.tutor
-              .toolAnswered(token, tool.id, answer)
+              .submitToolAnswer(token, tool.id, answer)
               .catch(() => undefined),
           );
         continue;

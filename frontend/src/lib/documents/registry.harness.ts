@@ -18,7 +18,7 @@ const handle = (path: string, entry = path): DocumentHandle => ({
 
 /** A registry with nothing in it, and a clock that moves only when `tick` says. */
 const fresh = () => {
-  for (const one of documents.all) documents.closed(one.entry);
+  for (const one of documents.all) documents.unregister(one.entry);
   vi.useFakeTimers({ now: 1_000 });
   onTestFinished(() => {
     vi.useRealTimers();
@@ -31,11 +31,11 @@ export const used = (opened: string[], touched: string[]) => {
   const tick = fresh();
   for (const path of opened) {
     tick();
-    documents.opened(handle(path));
+    documents.register(handle(path));
   }
   for (const path of touched) {
     tick();
-    documents.touched(path);
+    documents.markActive(path);
   }
   return { all: documents.all.map((one) => one.path), current: documents.current?.path ?? null };
 };
@@ -49,9 +49,9 @@ export const remounted = () => {
   fresh();
   const before = { ...handle("deck.cards", "e1"), describe: () => "the old panel's" };
   const after = { ...handle("deck.cards", "e1"), describe: () => "the new panel's" };
-  documents.opened(before);
-  documents.opened(after);
-  documents.closed("e1", before);
+  documents.register(before);
+  documents.register(after);
+  documents.unregister("e1", before);
   return { open: documents.all.length, current: documents.current?.describe() ?? null };
 };
 
@@ -59,17 +59,17 @@ export const remounted = () => {
 export const closedWithItsHandle = () => {
   fresh();
   const mine = handle("deck.cards", "e1");
-  documents.opened(mine);
-  documents.closed("e1", mine);
+  documents.register(mine);
+  documents.unregister("e1", mine);
   return documents.all.length;
 };
 
 /** A file closed by its id alone: how many are left open. */
 export const closedByEntry = () => {
   fresh();
-  documents.opened(handle("deck.cards", "e1"));
-  documents.opened(handle("song.beat", "e2"));
-  documents.closed("e1");
+  documents.register(handle("deck.cards", "e1"));
+  documents.register(handle("song.beat", "e2"));
+  documents.unregister("e1");
   return documents.all.map((one) => one.path);
 };
 
@@ -78,7 +78,7 @@ export const found = (opened: string[], wanted: string | null) => {
   const tick = fresh();
   for (const path of opened) {
     tick();
-    documents.opened(handle(path));
+    documents.register(handle(path));
   }
   return documents.find(wanted ?? undefined)?.path ?? null;
 };

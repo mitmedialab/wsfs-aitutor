@@ -3,14 +3,14 @@
  * against, a question to the tutor is sent with, and a host is handed
  * through `onSnapshot`.
  *
- * `snapshotTaker` builds the one function that takes them, over the open
+ * `createSnapshotTaker` builds the one function that takes them, over the open
  * files of one workspace (`open-file.svelte.ts`); `submitSnapshot` is the
  * step every sender shares: store what is on screen, then name it on the
  * server. `recording.ts` and `tutor-question.ts` are its two senders.
  * `describeTabs` reads from one what a question says besides: the file in
  * focus, and the ones open in tabs behind.
  */
-import type { Submitting, Workspace } from "../wsfs";
+import type { Submission, Workspace } from "../wsfs";
 import type { Id } from "./tree-model";
 import type { OpenFile } from "./open-file.svelte";
 import type { InView } from "./inview.svelte";
@@ -67,7 +67,7 @@ export type EntrySnapshot = {
    * old one -- so this is what names the version the user was actually
    * looking at.
    */
-  stored?: string;
+  storedTransaction?: string;
 };
 
 export type Snapshot = {
@@ -99,7 +99,7 @@ export type SnapshotOptions = {
  * is the one to read first -- an entry showing it has a version named
  * here that the user has already moved past, so store before sending.
  */
-export const snapshotTaker = ({
+export const createSnapshotTaker = ({
   workspace,
   openFiles,
   inView,
@@ -183,7 +183,7 @@ export const snapshotTaker = ({
          *  runs they mean, and the count beside the attachment has to be the
          *  same number the terminal is drawing. See `runs.svelte.ts`. */
         executions: runs.shown(open?.sharedText?.executions ?? []).length,
-        ...(storedTransactions.has(entry.id) ? { stored: storedTransactions.get(entry.id) } : {}),
+        ...(storedTransactions.has(entry.id) ? { storedTransaction: storedTransactions.get(entry.id) } : {}),
       });
     }
     return {
@@ -199,7 +199,7 @@ export const snapshotTaker = ({
 const collectStoredWrites = (snapshot: Snapshot) =>
   new Map(
     snapshot.entries.flatMap((one) =>
-      one.stored === undefined ? [] : [[one.entry, one.stored] as const],
+      one.storedTransaction === undefined ? [] : [[one.entry, one.storedTransaction] as const],
     ),
   );
 
@@ -215,7 +215,7 @@ const collectStoredWrites = (snapshot: Snapshot) =>
 export const submitSnapshot = (
   workspace: Pick<Workspace, "snapshot">,
   takeSnapshot: (options?: SnapshotOptions) => Snapshot,
-): { snapshot: Snapshot; files: Id[]; submission: Submitting } => {
+): { snapshot: Snapshot; files: Id[]; submission: Submission } => {
   const snapshot = takeSnapshot({ resolveDirty: true });
   const files = snapshot.entries.map((one) => one.entry);
   const submission = workspace.snapshot(files, { stored: collectStoredWrites(snapshot) });

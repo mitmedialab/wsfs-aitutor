@@ -9,7 +9,7 @@ import { createRawSnippet, mount, unmount, type Component, type Snippet } from "
  * Drawn in an element of its own that takes no room (`display: contents`),
  * so it lays out as if it were the component alone.
  */
-export const drawn = <Props extends Record<string, unknown>>(
+export const createComponentSnippet = <Props extends Record<string, unknown>>(
   component: Component<Props>,
   props: Props,
 ): Snippet =>

@@ -79,7 +79,7 @@ export const readThenEdit = <
 
 /** The open documents, most recently used first. Use the one instance, {@link documents}. */
 class Documents {
-  /** Raw, so a handle is held as the editor gave it and `closed` can tell it apart. */
+  /** Raw, so a handle is held as the editor gave it and `unregister` can tell it apart. */
   #open = $state.raw<{ handle: DocumentHandle; active: number }[]>([]);
 
   /** Every open document, most recently used first. */
@@ -109,13 +109,13 @@ class Documents {
    */
 
   /** Register a document as open and the most recently used, in place of any earlier handle for its file. */
-  opened(handle: DocumentHandle) {
+  register(handle: DocumentHandle) {
     const now = untrack(() => this.#open);
     this.#open = [...now.filter((o) => o.handle.entry !== handle.entry), { handle, active: Date.now() }];
   }
 
   /** Mark a document as the one the person is working on now (a press or focus in its editor). */
-  touched(entry: string) {
+  markActive(entry: string) {
     const now = untrack(() => this.#open);
     if (!now.some((o) => o.handle.entry === entry)) return;
     const at = Date.now();
@@ -126,7 +126,7 @@ class Documents {
    * Forget a document. Given `handle`, only that handle goes: a panel
    * remounted for the same file has registered its own by then, and keeps it.
    */
-  closed(entry: string, handle?: DocumentHandle) {
+  unregister(entry: string, handle?: DocumentHandle) {
     const now = untrack(() => this.#open);
     this.#open = now.filter((o) => o.handle.entry !== entry || (handle !== undefined && o.handle !== handle));
   }

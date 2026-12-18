@@ -6,8 +6,8 @@
  * in the middle of an edit, a run or an open. With nobody listening, saying
  * something costs one lookup, which is why the workspace can say everything.
  */
-export class Events<Said extends Record<string, unknown>> {
-  readonly #listeners = new Map<keyof Said, Set<(detail: never) => void>>();
+export class Events<EventMap extends Record<string, unknown>> {
+  readonly #listeners = new Map<keyof EventMap, Set<(detail: never) => void>>();
 
   readonly #report: (reason: unknown) => void;
 
@@ -19,12 +19,12 @@ export class Events<Said extends Record<string, unknown>> {
   }
 
   /** Hear `event` until the function this returns is called. */
-  on<Event extends keyof Said>(event: Event, listener: (detail: Said[Event]) => void): () => void {
-    let held = this.#listeners.get(event);
-    if (held === undefined) this.#listeners.set(event, (held = new Set()));
-    const added = listener as (detail: never) => void;
-    held.add(added);
-    return () => void held.delete(added);
+  on<Event extends keyof EventMap>(event: Event, listener: (detail: EventMap[Event]) => void): () => void {
+    let listeners = this.#listeners.get(event);
+    if (listeners === undefined) this.#listeners.set(event, (listeners = new Set()));
+    const storedListener = listener as (detail: never) => void;
+    listeners.add(storedListener);
+    return () => void listeners.delete(storedListener);
   }
 
   /**
@@ -34,12 +34,12 @@ export class Events<Said extends Record<string, unknown>> {
    * while it runs is not told this time, and one stopped while it runs still
    * is.
    */
-  say<Event extends keyof Said>(event: Event, detail: Said[Event]): void {
-    const held = this.#listeners.get(event);
-    if (held === undefined || held.size === 0) return;
-    for (const listener of [...held])
+  say<Event extends keyof EventMap>(event: Event, detail: EventMap[Event]): void {
+    const listeners = this.#listeners.get(event);
+    if (listeners === undefined || listeners.size === 0) return;
+    for (const listener of [...listeners])
       try {
-        (listener as (detail: Said[Event]) => void)(detail);
+        (listener as (detail: EventMap[Event]) => void)(detail);
       } catch (reason) {
         this.#report(reason);
       }
@@ -47,7 +47,7 @@ export class Events<Said extends Record<string, unknown>> {
 }
 
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { changedWhileSaying, heard } from "./events.harness";
+import type { changeListenersWhileSaying, sayToThreeListeners } from "./events.harness";
 
 declare namespace Events {
   /**
@@ -55,17 +55,17 @@ declare namespace Events {
    * stopped hears nothing more; and one that throws is reported without
    * keeping the next from hearing.
    */
-  export type Heard = [
-    Expect<Invoke<typeof heard, [throwing: false]>, "=", { got: [1, 10, 20]; reported: 0 }>,
-    Expect<Invoke<typeof heard, [throwing: true]>, "=", { got: [1, 10, 20]; reported: 2 }>,
+  export type Delivery = [
+    Expect<Invoke<typeof sayToThreeListeners, [throwing: false]>, "=", { values: [1, 10, 20]; reportCount: 0 }>,
+    Expect<Invoke<typeof sayToThreeListeners, [throwing: true]>, "=", { values: [1, 10, 20]; reportCount: 2 }>,
   ];
   /**
    * Who hears is settled as `say` starts: a listener added by another
    * mid-say first hears the next one, and a listener stopped mid-say still
    * hears this one.
    */
-  export type SettledAsSayingStarts = Expect<
-    Invoke<typeof changedWhileSaying, []>,
+  export type HearersFixedAtStart = Expect<
+    Invoke<typeof changeListenersWhileSaying, []>,
     "=",
     ["first 1", "second 1", "first 2", "added 2"]
   >;

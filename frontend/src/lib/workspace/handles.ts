@@ -1,11 +1,11 @@
 /**
  * What a workspace lets others do in it: the handle an add-on is given
- * (`WorkspaceHandle`, whose `Studying` part an add-on's own panel is also
+ * (`WorkspaceHandle`, whose `AsideHandle` part an add-on's own panel is also
  * handed) and the hands the tutor's code tools are given (`CodeHands`).
  *
  * Both reach files the same way, by path -- open it in the dock and wait for
  * it, find its editor, mark lines in it -- so that is one thing here,
- * `reaching`, and the two handles are built over it. `Workspace.svelte`
+ * `createReach`, and the two handles are built over it. `Workspace.svelte`
  * builds all three once its dock is up.
  */
 import type { editor } from "monaco-editor";
@@ -25,7 +25,7 @@ import type { EntrySnapshot, Snapshot, SnapshotOptions } from "./snapshot";
  * code stored before it moves on, and a way to point at lines. An add-on's
  * `WorkspaceHandle` is this and more (`lib/addons`).
  */
-export type Studying = {
+export type AsideHandle = {
   /** Store whatever is typed and not yet saved, and wait for the server to
    *  answer -- at most `ms`. Text already sent is left to arrive on its own. */
   settle: (ms?: number) => Promise<void>;
@@ -53,22 +53,22 @@ export type Reach = {
    * The entry at `path`, opened. Waits for it to exist: a workspace made a
    * moment ago may not have its starter files in the index yet.
    */
-  opening: (path: string) => Promise<EntrySnapshot | undefined>;
+  openPath: (path: string) => Promise<EntrySnapshot | undefined>;
   /**
    * The open file at `path` and its editor, once both are there: opened
    * if it was not, and waited for -- a file opened a moment ago has no
    * editor yet. The editor is undefined for a file shown in an editor of
    * its own (a deck, a notebook) rather than as text.
    */
-  editing: (
+  openEditor: (
     path: string,
   ) => Promise<{ open: SharedTextFile; editor: editor.IStandaloneCodeEditor | undefined } | undefined>;
   /** Lines `from` to `to` of `path`, opened and marked for `ms`; what clears them, or undefined if it never opened. */
-  marking: (path: string, from: number, to: number, ms: number) => Promise<(() => void) | undefined>;
+  markLines: (path: string, from: number, to: number, ms: number) => Promise<(() => void) | undefined>;
 };
 
 /** How files are reached by path in one workspace. See {@link Reach}. */
-export const reaching = ({
+export const createReach = ({
   snapshot,
   openFiles,
   openEntry,
@@ -79,7 +79,7 @@ export const reaching = ({
   /** Open an entry in the dock, or bring its tab forward. */
   openEntry: (entry: FileTreeModel.Entry) => Promise<void>;
 }): Reach => {
-  const opening = async (path: string) => {
+  const openPath = async (path: string) => {
     const find = () =>
       snapshot().entries.find((one) => one.path === path || nameOf(one.path) === nameOf(path));
     let entry = find();
@@ -91,8 +91,8 @@ export const reaching = ({
     return entry;
   };
 
-  const editing = async (path: string) => {
-    const entry = await opening(path);
+  const openEditor = async (path: string) => {
+    const entry = await openPath(path);
     if (!entry) return undefined;
     let open = openFiles.get(entry.entry)?.sharedText;
     for (let tries = 0; !(open?.shared && open.editor) && tries < 50; tries += 1) {
@@ -102,8 +102,8 @@ export const reaching = ({
     return open && { open, editor: open.editor };
   };
 
-  const marking = async (path: string, from: number, to: number, ms: number) => {
-    const editor = (await editing(path))?.editor;
+  const markLines = async (path: string, from: number, to: number, ms: number) => {
+    const editor = (await openEditor(path))?.editor;
     if (!editor) return undefined;
     const marks = editor.createDecorationsCollection([
       {
@@ -120,7 +120,7 @@ export const reaching = ({
     return () => (clearTimeout(timer), marks.clear());
   };
 
-  return { opening, editing, marking };
+  return { openPath, openEditor, markLines };
 };
 
 /**
@@ -131,7 +131,7 @@ export const addonHandle = ({
   workspace,
   snapshot,
   openFiles,
-  reach: { opening, marking },
+  reach: { openPath, markLines },
   events,
   askTheTutor,
   kernels,
@@ -149,7 +149,7 @@ export const addonHandle = ({
   kernels: () => KernelPool;
 }): WorkspaceHandle => ({
   on: (event, listener) => events.on(event, listener),
-  looking: () => {
+  readFileOnScreen: () => {
     const first = snapshot().visible.at(0);
     if (first === undefined) return undefined;
     const text = openFiles.get(first.entry)?.sharedText?.source ?? "";
@@ -170,9 +170,9 @@ export const addonHandle = ({
       new Promise((done) => setTimeout(done, ms)),
     ]);
   },
-  open: async (path) => void (await opening(path)),
+  open: async (path) => void (await openPath(path)),
   run: async (path, inputs, ms = 20_000) => {
-    const entry = await opening(path);
+    const entry = await openPath(path);
     if (!entry) return undefined;
     let code = openFiles.get(entry.entry)?.sharedText?.source;
     for (let tries = 0; code === undefined && tries < 50; tries += 1) {
@@ -192,7 +192,7 @@ export const addonHandle = ({
     });
     return { code: source, outputs, finished };
   },
-  highlight: async (path, from, to, ms) => (await marking(path, from, to, ms)) ?? (() => {}),
+  highlight: async (path, from, to, ms) => (await markLines(path, from, to, ms)) ?? (() => {}),
 });
 
 /** How long lines the tutor points at stay marked. */
@@ -209,8 +209,8 @@ export const codeHands = ({
   workspace,
   snapshot,
   openFiles,
-  reach: { opening, editing, marking },
-  acted,
+  reach: { openPath, openEditor, markLines },
+  reportAction,
   limits,
 }: {
   workspace: Pick<Workspace, "read" | "index" | "folder" | "create">;
@@ -218,8 +218,8 @@ export const codeHands = ({
   /** The files open in the dock, by entry. */
   openFiles: ReadonlyMap<Id, OpenFile>;
   reach: Reach;
-  /** Said to the add-ons as `acted`. */
-  acted: (kind: string, what?: Record<string, unknown>) => void;
+  /** Said to the add-ons as `action`. */
+  reportAction: (kind: string, what?: Record<string, unknown>) => void;
   /**
    * What the student may not change, read each time it is asked: a
    * read-only workspace, an add-on's own panel in place of the chat, and
@@ -244,7 +244,7 @@ export const codeHands = ({
       const read = await workspace.read(path).catch(() => undefined);
       return read?.kind === "text" ? read.text : undefined;
     },
-    show: async (path, from, to) => (await marking(path, from, to, SHOWN_MS)) !== undefined,
+    show: async (path, from, to) => (await markLines(path, from, to, SHOWN_MS)) !== undefined,
     /**
      * THROUGH THE EDITOR, as one step of its undo history, so one Ctrl-Z
      * takes it back. Made in the editor, it is the binding's edit like any
@@ -259,7 +259,7 @@ export const codeHands = ({
     apply: async (path, find, replace): Promise<Applied> => {
       const refusal = hands.refusal(path);
       if (refusal) return { ok: false, why: refusal };
-      const target = await editing(path);
+      const target = await openEditor(path);
       const room = target?.open.shared;
       if (!target || !room) return { ok: false, why: `${path} could not be opened` };
       const { open, editor } = target;
@@ -300,7 +300,7 @@ export const codeHands = ({
       }
       /** A programmatic change, which `UserEdits` rightly does not count as typing: stored by saying so. */
       open.wrote();
-      acted("tutor change applied", { path });
+      reportAction("tutor change applied", { path });
       return { ok: true };
     },
     create: async (path, content): Promise<Applied> => {
@@ -318,8 +318,8 @@ export const codeHands = ({
       } catch (reason) {
         return { ok: false, why: reason instanceof Error ? reason.message : String(reason) };
       }
-      acted("tutor file created", { path });
-      void opening(path);
+      reportAction("tutor file created", { path });
+      void openPath(path);
       return { ok: true };
     },
   };

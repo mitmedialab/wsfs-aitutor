@@ -97,8 +97,8 @@ const server = ({
     handOver: logged("handOver"),
     ask: logged("ask", { token: "K" }),
     hear: logged("hear"),
-    toolAnswered: logged("toolAnswered"),
-    chose: logged("chose"),
+    submitToolAnswer: logged("submitToolAnswer"),
+    submitCardChoice: logged("submitCardChoice"),
     conversation: logged("conversation"),
   } as unknown as Transport;
 
@@ -718,8 +718,8 @@ export const tutoring = async () => {
   await workspace.tutor.ask({ text: "why?" } as never);
   await workspace.tutor.ask({ text: "again", message_id: "M-1", offset: 61 } as never);
   workspace.tutor.hear("K");
-  await workspace.tutor.toolAnswered("K", "C-1", { ok: true } as never);
-  await workspace.tutor.chose({ message_id: "M-1", call: "C-1", choice: "dismissed" });
+  await workspace.tutor.submitToolAnswer("K", "C-1", { ok: true } as never);
+  await workspace.tutor.submitCardChoice({ message_id: "M-1", call: "C-1", choice: "dismissed" });
   await workspace.tutor.transcript({ limit: 5 });
   const [first, second, third] = calls.filter(([method]) => method === "ask").map(([, , query]) => query as { message_id: string });
   return {

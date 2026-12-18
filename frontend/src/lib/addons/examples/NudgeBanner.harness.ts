@@ -3,12 +3,12 @@
  *
  * Imported by the component as a type only, so it never reaches a build.
  */
-import type { Looking, WorkspaceHandle } from "../index";
+import type { FileOnScreen, WorkspaceHandle } from "../index";
 import { Nudge } from "./nudge.svelte";
 
 export { fakeWorkspace } from "../fake";
 
-export const LOOKING: Looking = {
+export const FILE_ON_SCREEN: FileOnScreen = {
   entry: "E-1",
   path: "week-2/loops.py",
   text: "for step in range(3):\n    print(step)\n",

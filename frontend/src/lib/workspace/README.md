@@ -18,7 +18,7 @@ the shadcn-svelte components are `../components`.
 | `override.ts` | reads and writes of an open file going through its room |
 | `kernels.ts` | the Python kernel pool, the C/C++ runner, and runs out of sight |
 | `handles.ts` | what add-ons (`WorkspaceHandle`) and the tutor's code tools (`CodeHands`) may do |
-| `activity.ts` | what the person is doing, said to the add-ons as `acted` |
+| `activity.ts` | what the person is doing, said to the add-ons as `action` |
 | `leaving.ts` | keeping what was typed when the page is hidden or goes |
 | `maximized.svelte.ts` | whether the documents have the whole workspace, and what that hides |
 

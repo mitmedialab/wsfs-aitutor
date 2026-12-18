@@ -46,18 +46,18 @@ class Boards {
   }
 
   /** Register a board as open and the most recently used, in place of any earlier handle for its file. */
-  opened(handle: BoardHandle) {
+  register(handle: BoardHandle) {
     this.#open = [...this.#open.filter((o) => o.handle.entry !== handle.entry), { handle, active: Date.now() }];
   }
 
   /** Mark a board as the one the person is working on now. */
-  touched(entry: string) {
+  markActive(entry: string) {
     const slot = this.#open.find((o) => o.handle.entry === entry);
     if (slot) slot.active = Date.now();
   }
 
   /** Forget a board, whichever handle registered it. */
-  closed(entry: string) {
+  unregister(entry: string) {
     this.#open = this.#open.filter((o) => o.handle.entry !== entry);
   }
 }

@@ -10,7 +10,7 @@
  * `FileTree.svelte` starts this as it is set up.
  */
 import { Tree } from "../filetree";
-import type { Change, Submitting } from "../wsfs";
+import type { Change, Submission } from "../wsfs";
 import { warmRoom } from "./collaborator";
 import type { Chosen } from "./transfer";
 import type { Model } from "./tree-model";
@@ -36,13 +36,13 @@ import { depth, pathInWorkspace, type Id, type Path } from "./tree-paths";
 const trackOwnSubmissions = () => {
   type Transaction = string;
   const transactions = new Set<Transaction>();
-  const track = ({ transaction }: Submitting) =>
+  const track = ({ transaction }: Submission) =>
     transactions.add(transaction);
-  const untrack = ({ transaction }: Submitting) =>
+  const untrack = ({ transaction }: Submission) =>
     transactions.delete(transaction);
   return {
     tracked: ({ by }: Change) => transactions.has(by),
-    trackUntilSettled: <T extends Submitting>(submission: T) => {
+    trackUntilSettled: <T extends Submission>(submission: T) => {
       track(submission);
       const off = untrack.bind(null, submission);
       submission.settled.then(off, off);
@@ -110,7 +110,7 @@ export const syncingTree = ({
    * Everywhere else these are seconds apart, because a person is typing
    * between them, and nothing has ever had to wait.
    */
-  let lastSubmitted: Submitting | undefined;
+  let lastSubmitted: Submission | undefined;
 
   /**
    * What it is waiting for, read through a call.
@@ -226,7 +226,7 @@ export const syncingTree = ({
    * one call here that is allowed to fail quietly -- but not to fail loudly,
    * which is what it did when it was left floating.
    */
-  const warmOnceMade = async (submission: Submitting & { entry: Id }) => {
+  const warmOnceMade = async (submission: Submission & { entry: Id }) => {
     try {
       if ((await submission.settled).rejected) return;
       await warmRoom(workspace, submission.entry);

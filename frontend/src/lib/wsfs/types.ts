@@ -1,7 +1,7 @@
 /**
  * What a workspace is to whoever holds one: what `connect` takes
  * (`Options`), the `Workspace` it hands back, and what its calls answer --
- * `Submitting`, `Creating`, `Recovery` and the rest. Types only; `connect` is
+ * `Submission`, `Creating`, `Recovery` and the rest. Types only; `connect` is
  * in `workspace.ts`, which re-exports all of these as it always did.
  */
 import type { Store } from "./bytes";
@@ -119,13 +119,13 @@ export type Changed = changes.Watching;
  * by the same recomputation that showed it, and the reason is in the response
  * for a caller that wants to say something about it.
  */
-export type Submitting = {
+export type Submission = {
   transaction: Transaction;
   settled: Promise<Response>;
 };
 
 /** A create also names the entry it is bringing into existence. */
-export type Creating = Submitting & { entry: Id };
+export type Creating = Submission & { entry: Id };
 
 /**
  * Whether the entry's room already holds the text being written.
@@ -145,7 +145,7 @@ export type Sharing = { inRoom?: boolean };
  * server refuses.
  *
  * Every mutation is queued in the outbox and sent from there, and returns a
- * {@link Submitting}: the transaction id at once, the server's answer later.
+ * {@link Submission}: the transaction id at once, the server's answer later.
  * Made by {@link connect}.
  */
 export type Workspace = {
@@ -228,7 +228,7 @@ export type Workspace = {
    * restoring over work you have not seen is how a restore loses more than it
    * recovers. The version restored from is still in the history afterwards.
    */
-  restore: (entry: Id, version: Version) => Promise<Submitting>;
+  restore: (entry: Id, version: Version) => Promise<Submission>;
   /**
    * Bytes the workspace keeps without them being a file in it -- pictures on
    * a whiteboard, figures the tutor drew. Named by their sha256, which `put`
@@ -296,13 +296,13 @@ export type Workspace = {
     /** The answer `ask` started, delta by delta; ends after the `ended` delta. */
     hear: (token: string) => AsyncIterable<AnswerEvent>;
     /** Report on a tool the tutor asked this page to use. */
-    toolAnswered: (token: string, call: string, answer: ToolAnswer) => Promise<void>;
+    submitToolAnswer: (token: string, call: string, answer: ToolAnswer) => Promise<void>;
     /**
      * Keep what the person did with a change the tutor offered as a card:
      * applied or dismissed. The transcript gives it back (`Turn.choices`), so
      * a reload shows the card as it was left. Saying it again is harmless.
      */
-    chose: (cardChoice: CardChoice) => Promise<void>;
+    submitCardChoice: (cardChoice: CardChoice) => Promise<void>;
     /** This person's conversation in this workspace, newest first, a page at a time. */
     transcript: (page: { before?: string; limit?: number }) => Promise<Transcript>;
   };
@@ -333,7 +333,7 @@ export type Workspace = {
    * heard of at all is left out -- a snapshot that goes late and approximate
    * is worth more than one that never goes.
    */
-  snapshot: (entries: Id[], showing?: Showing) => Submitting;
+  snapshot: (entries: Id[], showing?: Showing) => Submission;
   /**
    * Record what running a file produced, against a snapshot.
    *
@@ -345,7 +345,7 @@ export type Workspace = {
     snapshot: Transaction,
     outputs: unknown[],
     ok: boolean,
-  ) => Submitting;
+  ) => Submission;
   /**
    * Make the file at `path` say this. Shows at once; sent after any write to
    * the same file still in front of it.
@@ -359,7 +359,7 @@ export type Workspace = {
     path: paths.Path,
     content: string | Uint8Array,
     mime?: string,
-  ) => Submitting;
+  ) => Submission;
   /**
    * Record this without making it the file's content.
    *
@@ -375,7 +375,7 @@ export type Workspace = {
     entry: Id,
     content: string | Uint8Array,
     mime?: string,
-  ) => Submitting;
+  ) => Submission;
   /**
    * The write a shared document makes for the file it speaks for.
    *
@@ -388,7 +388,7 @@ export type Workspace = {
     content: string | Uint8Array,
     mime?: string,
     options?: Sharing,
-  ) => Submitting;
+  ) => Submission;
   /**
    * THE LAST ATTEMPT, made as the page goes away.
    *
@@ -453,13 +453,13 @@ export type Workspace = {
    * the server if somebody else moved it first. Throws if nothing is at
    * `from`, or if the folder `to` names does not exist.
    */
-  move: (from: paths.Path, to: paths.Path) => Submitting;
+  move: (from: paths.Path, to: paths.Path) => Submission;
   /**
    * Delete the entry at `path`. A folder is tombstoned alone: its contents
    * keep their rows and lose their paths. Refused by the server if the entry
    * changed since this client last saw it. Throws if nothing is at `path`.
    */
-  remove: (path: paths.Path) => Submitting;
+  remove: (path: paths.Path) => Submission;
 
   /**
    * Which of these transactions this client has not yet heard the server

@@ -7,7 +7,7 @@
  * a file's terminal (`Runner.svelte`) is what reports a run starting.
  */
 import type { Output } from "../kernels/python";
-import type { Submitting, Workspace } from "../wsfs";
+import type { Submission, Workspace } from "../wsfs";
 import { WithEvents } from "../with-events";
 import type { Id } from "./tree-model";
 import type { OpenFile } from "./open-file.svelte";
@@ -22,7 +22,7 @@ import { submitSnapshot, type Snapshot, type SnapshotOptions } from "./snapshot"
 export class Model extends WithEvents<{
   executed: [
     entry: Id,
-    snapshot: Submitting,
+    snapshot: Submission,
     output: Output.Specific[],
     outcome: Outcome,
   ];
@@ -50,7 +50,7 @@ export const recordingRuns = ({
   snapshot,
   openFiles,
   model,
-  acted,
+  reportAction,
 }: {
   workspace: Pick<Workspace, "snapshot" | "executed">;
   snapshot: (options?: SnapshotOptions) => Snapshot;
@@ -58,8 +58,8 @@ export const recordingRuns = ({
   openFiles: ReadonlyMap<Id, OpenFile>;
   /** Where each run is announced as `executed`. */
   model: Model;
-  /** Said to the add-ons as `acted`. */
-  acted: (kind: string, what?: Record<string, unknown>) => void;
+  /** Said to the add-ons as `action`. */
+  reportAction: (kind: string, what?: Record<string, unknown>) => void;
 }) =>
   async ({ entry, at, result }: Started) => {
     if (entry === undefined) return;
@@ -68,7 +68,7 @@ export const recordingRuns = ({
      * one. A program that takes a minute used to leave the person who
      * started it looking idle for that minute.
      */
-    acted("run", { entry });
+    reportAction("run", { entry });
     /**
      * What ran is what was on screen, so unsaved typing is stored first and
      * the snapshot names that write. See `submitSnapshot`.

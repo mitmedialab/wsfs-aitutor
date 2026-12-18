@@ -31,7 +31,7 @@
   export type { EditorHooks, Execution, NonModelEditorProps } from "./open-file.svelte";
   export type { EntrySnapshot, Snapshot, SnapshotOptions } from "./snapshot";
   export type { CppRunner, KernelPool } from "./kernels";
-  export type { Studying } from "./handles";
+  export type { AsideHandle } from "./handles";
   export { Model } from "./recording";
 
   /**
@@ -88,10 +88,10 @@
   import { Events, type WorkspaceAddOn, type WorkspaceEvents, type WorkspaceHandle } from "../addons";
   import { cleaner } from "./utils";
   import type { EditorHooks, NonModelEditorProps, OpenFile } from "./open-file.svelte";
-  import { snapshotTaker, type Snapshot, type SnapshotOptions } from "./snapshot";
+  import { createSnapshotTaker, type Snapshot, type SnapshotOptions } from "./snapshot";
   import { openFilesOverride } from "./override";
   import { cppRunnerFor, kernelPoolFor } from "./kernels";
-  import { addonHandle, codeHands, reaching } from "./handles";
+  import { addonHandle, codeHands, createReach } from "./handles";
   import { recordingRuns, type Model } from "./recording";
   import { createTutorAsker } from "./tutor-question";
   import { keepingOnLeaving } from "./leaving";
@@ -243,7 +243,7 @@
 
   let studying = $state.raw<WorkspaceHandle>();
 
-  /** What the add-ons hear. See `activity.ts`, `finished` and `tabs.ts`. */
+  /** What the add-ons hear. See `activity.ts`, `reportRunEnd` and `tabs.ts`. */
   const events = new Events<WorkspaceEvents>();
 
   const chrome = $derived(themes[appearance.theme].className);
@@ -305,12 +305,12 @@
   });
 
   /**
-   * What the person does, said to the add-ons as `acted`: the named doors
-   * below call `acted`, and a plain click, key or scroll anywhere in the
+   * What the person does, said to the add-ons as `action`: the named doors
+   * below call `reportAction`, and a plain click, key or scroll anywhere in the
    * shell is heard here. See `activity.ts`.
    */
   const activity = new Activity(events);
-  const acted = activity.acted;
+  const reportAction = activity.reportAction;
 
   let shell = $state<HTMLElement | undefined>(undefined);
 
@@ -355,7 +355,7 @@
     cleanup.add(inView, () => rooms.dispose());
 
     /** What the person is looking at, as of the moment it is asked. See `snapshot.ts`. */
-    const snapshot = snapshotTaker({ workspace, openFiles, inView, runs });
+    const snapshot = createSnapshotTaker({ workspace, openFiles, inView, runs });
 
     type TabsAPI = ViewAPI<"dock", typeof tabs>;
     let _tabsAPI: TabsAPI | undefined = undefined;
@@ -439,7 +439,7 @@
                * The LENGTH is said and the text is not: what a student is
                * drafting to a tutor is theirs until they send it.
                */
-              typed: (length: number) => acted("prompt typing", { length }),
+              typed: (length: number) => reportAction("prompt typing", { length }),
             },
             {
               /* A host's own panel gets more room than the assistant. */
@@ -502,7 +502,7 @@
      * Files reached by path, for the add-ons and the tutor's tools. Opening
      * one goes through `openEntry`, below.
      */
-    const reach = reaching({ snapshot, openFiles, openEntry: (entry) => openEntry(entry) });
+    const reach = createReach({ snapshot, openFiles, openEntry: (entry) => openEntry(entry) });
 
     /**
      * WHAT AN ADD-ON IS HANDED, and its panel (`aside`) too. It asks the
@@ -527,7 +527,7 @@
           snapshot,
           openFiles,
           reach,
-          acted,
+          reportAction,
           limits: () => ({ readonly, aside: aside !== undefined, addons }),
         }),
       ),
@@ -538,17 +538,17 @@
 
     /**
      * A run, finished, as its terminal reports it: said to the add-ons as
-     * `ran`, the one place to hear how each run ended -- `acted` hears that
+     * `runEnd`, the one place to hear how each run ended -- `action` hears that
      * it started.
      */
-    const finished = (entry: Id, outcome: Outcome) =>
-      events.say("ran", { entry, path: pathOf(entry), ...outcome });
+    const reportRunEnd = (entry: Id, outcome: Outcome) =>
+      events.say("runEnd", { entry, path: pathOf(entry), ...outcome });
 
     /** Where an entry is now, for the add-ons, which know files by path. */
     const pathOf = (entry: Id) => openFiles.get(entry)?.path ?? workspace.index().of(entry) ?? "";
 
     /** A run, recorded against what was on screen as it started. See `recording.ts`. */
-    const onCodeExecution = recordingRuns({ workspace, snapshot, openFiles, model, acted });
+    const onCodeExecution = recordingRuns({ workspace, snapshot, openFiles, model, reportAction });
 
     /** A question, sent with what the person is looking at. See `tutor-question.ts`. */
     const askTheTutor = createTutorAsker({
@@ -557,7 +557,7 @@
       openFiles,
       runs,
       conversation,
-      acted,
+      reportAction,
       settings: () => ({ model: tutorModel, thinking: thinking.level }),
       /** The dock's active panel: the file the person last worked in. */
       focusedEntry: () => tabsAPI.activePanel?.id,
@@ -583,7 +583,7 @@
       maximized,
       snapshot,
       events,
-      acted,
+      reportAction,
       pathOf,
       editorProps,
       readOnly: (path) => readonly || addons.some((addon) => addon.readonly?.(path) === true),
@@ -595,7 +595,7 @@
         textSize: textSizes.documents,
         runs,
         maximized,
-        onFinished: (outcome: Outcome) => finished(id, outcome),
+        onFinished: (outcome: Outcome) => reportRunEnd(id, outcome),
         onRun: onCodeExecution,
       }),
     });
@@ -733,7 +733,7 @@
 </div>
 
 <style>
-  /* Lines marked by `Studying.highlight` and the tutor's `show` (`handles.ts`).
+  /* Lines marked by `AsideHandle.highlight` and the tutor's `show` (`handles.ts`).
      Global because Monaco draws them, not this component. */
   :global(.wsfs-hinted-line) {
     background: color-mix(in oklab, #f59e0b 22%, transparent);
