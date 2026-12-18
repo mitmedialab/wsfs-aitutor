@@ -20,12 +20,12 @@
   import { onMount } from "svelte";
   import { page } from "$app/state";
   import { authorizeOrRedirect } from "$lib/api";
-  import { framedFilesFrom, sayChanged } from "$lib/embedded";
+  import { parseFramedFiles, sayChanged } from "$lib/embedded";
   import OpenWorkspace from "../OpenWorkspace.svelte";
   import { describeFailure, type Target } from "../opening";
 
   /** Read once, as the page opens: another frame is another page. */
-  const framedFiles = framedFilesFrom(page.url.search);
+  const framedFiles = parseFramedFiles(page.url.search);
 
   let target = $state<Target>();
   let failure = $state<string>();

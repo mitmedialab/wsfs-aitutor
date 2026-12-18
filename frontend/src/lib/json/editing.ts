@@ -77,7 +77,7 @@ export const KINDS: Kind[] = ["string", "number", "boolean", "null", "object", "
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type { convertText, freshIn } from "./editing.harness";
 
-declare namespace typed {
+declare namespace parseDraft {
   /** a string box means exactly what was typed; a number box a finite number or nothing; no other box is typed into */
   export type Meaning = Table<
     typeof parseDraft,
@@ -93,7 +93,7 @@ declare namespace typed {
   >;
 }
 
-declare namespace converted {
+declare namespace convert {
   /** a value changed to another type keeps what it can, and is otherwise that type's empty value */
   export type KeepsWhatItCan = Table<
     typeof convertText,

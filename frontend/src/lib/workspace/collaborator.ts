@@ -126,7 +126,7 @@ declare namespace copyName {
   export type Later = Expect<Invoke<typeof namesOf, [generation: "G-2"]>, "=", "wsfs:G-2:E-1">;
 }
 
-declare namespace persisting {
+declare namespace persist {
   /**
    * Putting a copy down twice -- a second teardown, or a browser tearing the
    * page down around the first -- never throws, and what was typed is kept.

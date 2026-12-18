@@ -119,7 +119,7 @@
       duration: Number.POSITIVE_INFINITY,
     });
 
-  let entering = $state<Enter>();
+  let enter = $state<Enter>();
   let readonly = $state(false);
   /** Whether this person has the tutor here. See `readPaneSettings` in `opening.ts`. */
   let tutor = $state(true);
@@ -158,7 +158,7 @@
 
       // Whichever service this deployment chose (`COLLABORATION`): its own
       // rooms under `none`, Y-Sweet or Liveblocks otherwise.
-      entering = (await collaboration()).enter;
+      enter = (await collaboration()).enter;
       const client = connect({
         workspace: response.raw_workspace_id,
         transport: http(BACKEND, authorizedHeaders, reauthorize),
@@ -275,10 +275,10 @@
 
 {#if failure}
   <p class="text-destructive p-4 text-sm" data-region="open-failed">{failure}</p>
-{:else if workspace && entering}
+{:else if workspace && enter}
   <WorkspacePane
     {workspace}
-    enter={entering}
+    {enter}
     {storage}
     {room}
     {tutor}

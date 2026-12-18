@@ -50,15 +50,15 @@
   /** What every document editor is given: see `EditorProps`. */
   type Props = EditorProps;
 
-  let { entry, path, text, readonly = false, reportWrite, reveal }: Props = $props();
+  let { entry, path, text, readonly = false, onWrite, reveal }: Props = $props();
 
   // Once: the panel mounts a new view for a new room (`{#key}`), and readonly does not change under one.
   const doc = new JsonDocument(untrack(() => text), MOLECULE, {
     readonly: untrack(() => readonly),
-    onWrite: () => reportWrite?.(),
+    onWrite: () => onWrite?.(),
     schedule: (callback) => requestAnimationFrame(callback),
   });
-  const tidier = new Tidier(doc, { onWrite: () => reportWrite?.() });
+  const tidier = new Tidier(doc, { onWrite: () => onWrite?.() });
 
   let molecule = $state.raw<Molecule>(doc.value);
   let textProblems = $state.raw(doc.problems);

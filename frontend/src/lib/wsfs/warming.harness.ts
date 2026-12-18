@@ -84,7 +84,7 @@ export const boundedFanOut = async () => {
     settleDelays: QUICK_DELAYS,
     atOnce: 6,
   });
-  // what `snapshot.entries.forEach(readied)` does on every open
+  // what `snapshot.entries.forEach(warmEntry)` does on every open
   for (const entry of entries.values()) warmer.request(entry);
   await settle();
   while (completions < 60) {

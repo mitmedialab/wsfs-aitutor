@@ -21,11 +21,11 @@
   import type { Test } from "../../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./ReadingView.harness";
 
-  let { entry, path, text, readonly = false, reportWrite }: EditorProps = $props();
+  let { entry, path, text, readonly = false, onWrite }: EditorProps = $props();
 
   const doc = new JsonDocument(untrack(() => text), READING, {
     readonly: untrack(() => readonly),
-    onWrite: () => reportWrite?.(),
+    onWrite: () => onWrite?.(),
     schedule: (callback) => requestAnimationFrame(callback),
   });
 

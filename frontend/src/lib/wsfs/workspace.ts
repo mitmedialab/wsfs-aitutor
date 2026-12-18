@@ -76,7 +76,7 @@ export const connect = (options: Options): Workspace => {
   let effectiveView = effective.of(map, []);
   let index = paths.index(effectiveView.view);
 
-  const { answeredTransactions: recorded, recordAnswer: answered, awaitAnswer: heard } = createAnswers(store, restoredOutbox.answeredTransactions);
+  const { answeredTransactions, recordAnswer, awaitAnswer } = createAnswers(store, restoredOutbox.answeredTransactions);
 
   const content: Content = cache((entry, version) =>
     transport.content(workspace, entry, version),
@@ -156,7 +156,7 @@ export const connect = (options: Options): Workspace => {
     index: () => index,
     entryAt,
     recompute: recompute,
-    recordAnswer: answered,
+    recordAnswer,
     nudge: () => sync.nudge(),
   });
   const { submit, writeEntry, flight } = mutator;
@@ -165,8 +165,8 @@ export const connect = (options: Options): Workspace => {
     confirmedView: () => map,
     view: () => effectiveView.view,
     queue,
-    recordedTransactions: recorded,
-    waitUntilHeard: heard,
+    recordedTransactions: answeredTransactions,
+    waitUntilHeard: awaitAnswer,
     submit,
     options,
   });
@@ -211,7 +211,7 @@ export const connect = (options: Options): Workspace => {
           ...snapshot.applied,
           ...snapshot.rejected.map(({ transaction }) => transaction),
         ];
-        answers.forEach(answered);
+        answers.forEach(recordAnswer);
         bytes.forget(queue.evict(answers));
         map = confirmed.snapshot(snapshot.entries);
         recompute();

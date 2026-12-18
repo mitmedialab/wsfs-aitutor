@@ -71,7 +71,7 @@ export const settleJson = ({
  * A FILE DRAWN BY AN EDITOR OF ITS OWN is written from two places at once
  * -- its editor and the text beside it -- and every local write into its
  * shared text is stored, whoever made it. Typing in Monaco is stored
- * through `UserEdits` and the editors call `wrote` themselves; this is the
+ * through `UserEdits` and the editors call `onWrite` themselves; this is the
  * net under both, because an edit in the text beside a beat was seen
  * reaching the other tab and NOT being stored until this tab's next write.
  * A peer's edit arrives in a transaction that is not local, and is theirs

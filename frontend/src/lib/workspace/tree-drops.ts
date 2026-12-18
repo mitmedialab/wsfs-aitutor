@@ -113,7 +113,7 @@ export const readDropItems = (
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type { readTransferOfShape, walkDropOf } from "./tree-drops.harness";
 
-declare namespace walked {
+declare namespace walkDrop {
   /** A file dropped on its own is its own name. */
   export type OneFile = Expect<
     Invoke<typeof walkDropOf, [droppedSpec: { "main.py": "print(1)\n" }]>,
@@ -151,7 +151,7 @@ declare namespace walked {
   >;
 }
 
-declare namespace droppedIn {
+declare namespace readDropItems {
   /** An entry where there is one, the file where there is not, and the plain list without items. */
   export type Fallbacks = Table<
     typeof readTransferOfShape,

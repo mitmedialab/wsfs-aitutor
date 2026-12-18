@@ -33,7 +33,7 @@ export const framedUrl = (framedFiles: FramedFiles): string => {
 };
 
 /** What a framed page's address names, or nothing if it names no files it shows. */
-export const framedFilesFrom = (search: string): FramedFiles | undefined => {
+export const parseFramedFiles = (search: string): FramedFiles | undefined => {
   const query = new URLSearchParams(search);
   const open = query.get("open") || undefined;
   const activity = query.get("activity");
@@ -76,17 +76,17 @@ declare namespace framedUrl {
   export type Course = Expect<Invoke<typeof framedUrl, [{ files: "course"; course: "K1" }]>, "=", "/app/embed/?files=course&course=K1">;
 }
 
-declare namespace framedFilesFrom {
+declare namespace parseFramedFiles {
   /** the address the admin page frames is read back as it was made */
   export type Activity = Expect<
-    Invoke<typeof framedFilesFrom, ["?files=activity&activity=A1&open=settings.json"]>,
+    Invoke<typeof parseFramedFiles, ["?files=activity&activity=A1&open=settings.json"]>,
     "=",
     { files: "activity"; activity: "A1"; open: "settings.json" }
   >;
   /** a course's files, nothing to open */
-  export type Course = Expect<Invoke<typeof framedFilesFrom, ["?files=course&course=K1"]>, "=", { files: "course"; course: "K1" }>;
+  export type Course = Expect<Invoke<typeof parseFramedFiles, ["?files=course&course=K1"]>, "=", { files: "course"; course: "K1" }>;
   /** files that need an activity, without one, are nothing to show */
-  export type MissingActivity = Expect<Invoke<typeof framedFilesFrom, ["?files=activity&course=K1"]>, "=", undefined>;
+  export type MissingActivity = Expect<Invoke<typeof parseFramedFiles, ["?files=activity&course=K1"]>, "=", undefined>;
   /** a person's work is not shown in a frame */
-  export type Work = Expect<Invoke<typeof framedFilesFrom, ["?activity=A1"]>, "=", undefined>;
+  export type Work = Expect<Invoke<typeof parseFramedFiles, ["?activity=A1"]>, "=", undefined>;
 }

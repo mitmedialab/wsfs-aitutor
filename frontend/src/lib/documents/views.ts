@@ -34,7 +34,7 @@ export type EditorProps = {
   /** Show the document without letting it change: edits through it, the person's or the tutor's, are refused. */
   readonly?: boolean;
   /** Called after each change the person makes, so the file is saved. */
-  reportWrite?: () => void;
+  onWrite?: () => void;
   /** Show the file's text beside the editor, at this offset. */
   reveal?: (offset: number) => void;
 };

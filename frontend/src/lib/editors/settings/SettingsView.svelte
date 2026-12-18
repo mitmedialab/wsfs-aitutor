@@ -33,7 +33,7 @@
     path,
     text,
     readonly = false,
-    reportWrite,
+    onWrite,
     reveal,
     watchedFiles,
   }: EditorProps & {
@@ -44,7 +44,7 @@
   /** Settled here, as every structured editor's document is; every string is text. */
   const doc = new JsonDocument<Json | undefined>(untrack(() => text), PLAIN_FORMAT, {
     readonly: untrack(() => readonly),
-    onWrite: () => reportWrite?.(),
+    onWrite: () => onWrite?.(),
   });
 
   /** What the text says now: nothing yet, a problem reading it, or something other than an object. */
@@ -328,7 +328,7 @@
       path="settings.json"
       {text}
       watchedFiles={fixture.watchedFiles}
-      reportWrite={() => (pocket.writeCount += 1)}
+      onWrite={() => (pocket.writeCount += 1)}
     />
   </div>
   {test(async ({ expect, waitFor, user }) => {

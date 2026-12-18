@@ -128,7 +128,7 @@ export const renames = (from: Path, to: Path) => isSpokenFor(from) && from !== t
 import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type { checkGuard, placeAmong } from "./tree-paths.harness";
 
-declare namespace placing {
+declare namespace createPlacer {
   /** At the root, as the Upload button has always placed what it is given. */
   export type AtTheRoot = Table<
     typeof placeAmong,
