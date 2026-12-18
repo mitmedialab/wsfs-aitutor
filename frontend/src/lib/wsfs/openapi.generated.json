@@ -799,7 +799,7 @@
         ],
         "responses": {
           "200": {
-            "description": "One `data:` line per event, in position order, and a `: hb` comment every heartbeat. Declared here because this payload is what a client's confirmed map is mutated by -- an undeclared one could not be generated.",
+            "description": "One `data:` line per event, in position order, and a `: hb` comment every heartbeat. Declared here because this payload is what a client's confirmed map is mutated by -- an undeclared one could not be generated. Beside them, `event: watched` events, each a `WatchedState` without its schema: where a watched file stands, once for each as the stream opens and again whenever a check changes it.",
             "content": {
               "text/event-stream": {},
               "application/json": {
@@ -2697,6 +2697,46 @@
         "title": "RoomStored",
         "description": "A member of this room wrote the file.\n\nTold rather than discovered: the room already holds the text, so the only\nthing that changed is where this host believes it stands. Knowing that is\nwhat makes every other client's settle cost nothing."
       },
+      "Saved": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Version"
+          },
+          "saved_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved At"
+          },
+          "saved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "saved_at",
+          "saved_by"
+        ],
+        "title": "Saved",
+        "description": "One version of a watched file, as the file's history has it."
+      },
       "Seen": {
         "properties": {
           "name_version": {
@@ -3368,6 +3408,10 @@
             "type": "string",
             "title": "Name"
           },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
           "current": {
             "anyOf": [
               {
@@ -3380,29 +3424,44 @@
             ],
             "title": "Current"
           },
-          "looked_at": {
+          "checked": {
             "anyOf": [
               {
                 "type": "string",
-                "format": "uuid"
+                "format": "date-time"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Looked At"
+            "title": "Checked"
+          },
+          "looked_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Saved"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "type": "array",
+            "title": "Problems"
           },
           "in_effect": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "uuid"
+                "$ref": "#/components/schemas/Saved"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "In Effect"
+            ]
           },
           "in_effect_since": {
             "anyOf": [
@@ -3416,12 +3475,16 @@
             ],
             "title": "In Effect Since"
           },
-          "problems": {
-            "items": {
-              "$ref": "#/components/schemas/Problem"
-            },
-            "type": "array",
-            "title": "Problems"
+          "schema_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Hash"
           },
           "schema": {
             "anyOf": [
@@ -3439,14 +3502,17 @@
         "type": "object",
         "required": [
           "name",
+          "title",
           "current",
+          "checked",
           "looked_at",
+          "problems",
           "in_effect",
           "in_effect_since",
-          "problems"
+          "schema_hash"
         ],
         "title": "WatchedState",
-        "description": "A watched file of one workspace, as an editor is told it."
+        "description": "A watched file of one workspace, as an editor is told it: by the route,\nwith its schema, and by the stream (`WATCHED`), without."
       },
       "Write": {
         "properties": {

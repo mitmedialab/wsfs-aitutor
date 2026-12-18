@@ -12,8 +12,9 @@
  *   4. staff open "Course settings and files" in the admin page, where the
  *      course's settings.json opens as a form, and set changes to "Offer
  *      each change" with the form's own drop-down: the file is saved and
- *      applied, the course has it, the student's workspace says `offer`, and
- *      the student's "Edits on" switch is gone
+ *      applied, the form says so (saved by them) without a reload, the
+ *      course has it, the student's workspace says `offer`, and the
+ *      student's "Edits on" switch is gone
  *   5. the activity's settings say the tutor changes nothing and keeps no
  *      notes: asked to fix main.py, the tutor offers no card and main.py is
  *      unchanged, and the Files menu leaves out /tutor and /memory. The
@@ -287,6 +288,8 @@ try {
     "and the form says its file is in effect",
     await courseForm.locator('[data-region="settings-standing-words"]').textContent().catch(() => null),
   );
+  const courseWords = await courseForm.locator('[data-region="settings-standing-words"]').textContent().catch(() => "");
+  check(courseWords?.includes(`saved by ${STAFF}`), "saved by the staff who chose it, without a reload", courseWords);
 
   await work.page.close();
   const offered = await visit(students, STUDENT, `/app/?activity=${activity}`);

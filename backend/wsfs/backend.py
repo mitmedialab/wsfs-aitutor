@@ -67,20 +67,23 @@ def get_backend() -> Backend:
     """The backend, built once per process from the app's database, the blob
     store the environment names, and the collaboration service it chooses
     (`COLLABORATION`, see `collaboration/__init__.py`), watching the files
-    the host names (`routes/watched.py`)."""
+    the host names (`routes/watched.py`). The watcher hears of every commit
+    from the controllers, and tells their streams what it makes of them."""
     # The host's, and imported here rather than at the top: the host's
     # modules import this package.
-    from routes.watched import KINDS, WATCHES
+    from routes.watched import KINDS, PEOPLE, WATCHES
 
     schema = Workspaces()
-    watcher = Watcher(db, schema, kinds=KINDS, watches=WATCHES)
+    watcher = Watcher(db, schema, kinds=KINDS, watches=WATCHES, people=PEOPLE)
+    registry = ControllerRegistry(
+        db, schema.stream, grace_seconds=GRACE_SECONDS, committed=watcher.committed
+    )
+    watcher.tell = registry.tell
     return Backend(
         schema=schema,
         database=db,
         blobs=blob_store(),
-        registry=ControllerRegistry(
-            db, schema.stream, grace_seconds=GRACE_SECONDS, committed=watcher.committed
-        ),
+        registry=registry,
         heartbeat_seconds=HEARTBEAT_SECONDS,
         max_blob_bytes=MAX_BLOB_BYTES,
         keeper=Keeper(

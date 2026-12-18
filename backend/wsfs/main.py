@@ -97,7 +97,7 @@ from .contract import (
     TextContentResponse,
     Write,
 )
-from .controller import WorkspaceController
+from .controller import Notice, Streamed, WorkspaceController
 from .models import (
     BlobContent,
     Entry,
@@ -632,6 +632,12 @@ def sent(event_payload: dict[str, Any]) -> str:
     return f"data: {json.dumps(event_payload)}\n\n"
 
 
+def told(notice: Notice) -> str:
+    """A notice, as an event of its own name: a client reading only unnamed
+    events, which are changes to files, never mistakes one for a change."""
+    return f"event: {notice.event}\n{sent(notice.payload)}"
+
+
 HEARTBEAT = ": hb\n\n"
 
 
@@ -639,14 +645,19 @@ async def follow(
     backend: Backend,
     workspace_id: UUID,
     after: int,
-    queue: asyncio.Queue[Emitted],
+    queue: asyncio.Queue[Streamed],
     may_stay: Callable[[], Awaitable[bool]],
+    standing: Callable[[], Awaitable[Sequence[Notice]]] | None = None,
 ) -> AsyncIterator[str]:
-    """Replay what the token's position missed, then follow live, for as
+    """Replay what the token's position missed, then what `standing` says
+    stands now (where each watched file does), then follow live, for as
     long as `may_stay` says the person may still be in the workspace.
 
     Subscribing happens before the replay reads, so an event committed in
     between lands in both -- and the position cursor drops the duplicate.
+    A notice has no position and is sent as it comes. One told between the
+    subscribing and `standing`'s read is sent after it, saying the same or
+    newer; the client keeps the state checked last.
 
     ASKED ONCE A HEARTBEAT. The token was checked when the stream connected,
     and a stream may stay open for hours; somebody who has since lost the
@@ -659,6 +670,8 @@ async def follow(
     for emission in replay:
         cursor = emission.position
         yield sent(emission.event.payload())
+    for notice in [] if standing is None else await standing():
+        yield told(notice)
     loop = asyncio.get_running_loop()
     checked_at = loop.time()
     while True:
@@ -670,6 +683,9 @@ async def follow(
             emission = await asyncio.wait_for(queue.get(), backend.heartbeat_seconds)
         except asyncio.TimeoutError:
             yield HEARTBEAT
+            continue
+        if isinstance(emission, Notice):
+            yield told(emission)
             continue
         if emission.position <= cursor:
             continue
@@ -1330,6 +1346,10 @@ async def reconstruction(
                 " `: hb` comment every heartbeat. Declared here because"
                 " this payload is what a client's confirmed map is"
                 " mutated by -- an undeclared one could not be generated."
+                " Beside them, `event: watched` events, each a"
+                " `WatchedState` without its schema: where a watched file"
+                " stands, once for each as the stream opens and again"
+                " whenever a check changes it."
             ),
         }
     },
@@ -1346,15 +1366,19 @@ async def events(
     # rather than above, which the generated client carries.
     async with backend.database.session() as session:
         after, user_id = await claim_token(backend, session, workspace_id, token)
-    queue: asyncio.Queue[Emitted] = asyncio.Queue()
+    queue: asyncio.Queue[Streamed] = asyncio.Queue()
 
     async def allowed() -> bool:
         return await still_reaches(workspace_id, user_id)
 
+    async def standing() -> list[Notice]:
+        async with backend.database.session() as session:
+            return await backend.watcher.notices(session, workspace_id)
+
     async def subscribed() -> AsyncIterator[str]:
         _ = await backend.registry.acquire_stream(workspace_id, queue)
         try:
-            async for chunk in follow(backend, workspace_id, after, queue, allowed):
+            async for chunk in follow(backend, workspace_id, after, queue, allowed, standing):
                 yield chunk
         finally:
             await backend.registry.release_stream(workspace_id, queue)

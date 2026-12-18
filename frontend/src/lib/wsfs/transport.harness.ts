@@ -4,7 +4,7 @@
  * `transport.ts` as a type only.
  */
 import { onTestFinished } from "vitest";
-import type { StreamEvent, Submitted } from "./contract";
+import type { StreamEvent, Submitted, Watched } from "./contract";
 import { http, RETRYING, type Retrying, type Transport } from "./transport";
 
 /**
@@ -169,23 +169,36 @@ const chunked = (...chunks: string[]) =>
 const event = (id: string) =>
   `data: ${JSON.stringify({ type: "write", id, transaction: "T", value: null })}\n`;
 
+/** Where a watched file stands, as the stream names it: an event of its own. */
+const watched = (name: string) => `event: watched\ndata: ${JSON.stringify({ name, title: "Settings" })}\n\n`;
+
 export const followed = async () => {
   const half = event("E-2");
   answering({
     status: 200,
     headers: { "content-type": "text/event-stream" },
-    body: chunked(": heartbeat\n\n", event("E-1"), half.slice(0, 10), half.slice(10)),
+    body: chunked(
+      ": heartbeat\n\n",
+      event("E-1"),
+      half.slice(0, 10),
+      half.slice(10),
+      `\n${watched("settings.json")}`,
+      `event: someday\n${event("E-9")}\n`,
+      `${event("E-3")}\n`,
+    ),
   });
   let alive = 0;
   const events: string[] = [];
+  const told: string[] = [];
   const failed = await new Promise<string>((done) => {
     transport().follow("WS-1", "TOKEN", {
       alive: () => void (alive += 1),
       event: (one: StreamEvent) => void events.push(one.id),
+      watched: (one: Watched) => void told.push(one.name),
       failed: (reason) => done(reason instanceof Error ? reason.message : String(reason)),
     });
   });
-  return { alive, events, failed };
+  return { alive, events, watched: told, failed };
 };
 
 export const heard = async () => {

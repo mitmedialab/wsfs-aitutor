@@ -18,7 +18,7 @@ import { digestOf, inMemory } from "./bytes";
 import * as changes from "./changes";
 import * as confirmed from "./confirmed";
 import { cache, type Content } from "./content";
-import type { Metadata } from "./contract";
+import type { Metadata, Watched } from "./contract";
 import * as effective from "./effective";
 import { merged, type Told } from "./history";
 import { nothing, nowhere } from "./kept";
@@ -126,6 +126,18 @@ export const connect = (options: Options): Workspace => {
     readied(map.get(event.id));
   };
 
+  /**
+   * Where each watched file stands, by name: the newest the stream said. Each
+   * stream says them all as it opens, so after a reconnect this is current
+   * again whatever was missed while it was down.
+   */
+  const watchedNow = new Map<string, Watched>();
+  const watchedListeners = new Set<(state: Watched) => void>();
+  const heardWatched = (state: Watched) => {
+    watchedNow.set(state.name, state);
+    watchedListeners.forEach((listener) => listener(state));
+  };
+
   const entryAt = (path: paths.Path) => {
     const entry = index.at(path);
     if (entry === undefined) throw new Error(`No such entry: ${path}`);
@@ -218,6 +230,7 @@ export const connect = (options: Options): Workspace => {
           const subscription = transport.follow(workspace, token, {
             alive,
             event: applied,
+            watched: heardWatched,
             failed: done,
           });
           until.addEventListener("abort", done, { once: true });
@@ -234,6 +247,11 @@ export const connect = (options: Options): Workspace => {
       listeners.add(changed),
       () => listeners.delete(changed)
     ),
+    watched: (listener) => {
+      watchedNow.forEach((state) => listener(state));
+      watchedListeners.add(listener);
+      return () => void watchedListeners.delete(listener);
+    },
 
     /**
      * ASYNC, so a path not in the index yet REJECTS rather than throws. A
@@ -391,6 +409,7 @@ import type {
   sharedRefusesWrite,
   startsOver,
   tutoring,
+  watchedFromTheStream,
   writingBytes,
 } from "./workspace.harness";
 
@@ -450,6 +469,23 @@ declare namespace connect {
     Invoke<typeof sharedRefusesWrite, []>,
     "=",
     "main.py has a shared document open"
+  >;
+}
+
+declare namespace connect.watched {
+  /**
+   * The stream's word on the watched files: each state to whoever listens,
+   * the newest of each file at once to a listener that comes later, and
+   * nothing after it stops. None of it is a change to the tree.
+   */
+  export type FromTheStream = Expect<
+    Invoke<typeof watchedFromTheStream, []>,
+    "=",
+    {
+      early: ["settings.json@V-1", "settings.json@V-2", "course.json@V-7", "settings.json@V-3"];
+      late: ["settings.json@V-2", "course.json@V-7"];
+      changes: 0;
+    }
   >;
 }
 

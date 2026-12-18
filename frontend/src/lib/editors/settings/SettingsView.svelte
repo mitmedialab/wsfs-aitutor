@@ -6,14 +6,15 @@
   each problem the server found at its field (`problems.ts`). Mounted by
   `FileView.svelte` for a file at a workspace's root that the workspace's
   watched list names with a schema (`watched.svelte.ts`); the file's text
-  can be shown beside it, as any structured editor's can.
+  can be shown beside it, as any structured editor's can. Where the file
+  stands follows what the workspace's stream says; nothing here asks.
 
   ```svelte
   <SettingsView entry={id} path="settings.json" {text} watched={watchedFiles(workspace)} />
   ```
 -->
 <script lang="ts">
-  import { onDestroy, onMount, untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { Schema, root, themes } from "../../../../suede.schemer";
   import type { RenderNode } from "../../../../suede.schemer/types";
   import type { Problem } from "../../client";
@@ -22,7 +23,7 @@
   import type { Json } from "../../json/parse";
   import { DocumentModel } from "./model.svelte";
   import { pathOf } from "./pointers";
-  import { blocks, placeProblems, standingOf, standingWords } from "./problems";
+  import { blocks, placeProblems, problemsAbout, standingOf, standingWords } from "./problems";
   import type { WatchedFiles } from "./watched.svelte";
   import type Self from "./SettingsView.svelte";
   import type { Test, Widen } from "../../../../suede.sweater-vest/dsl.import.meta.vitest";
@@ -62,29 +63,26 @@
   const model = $derived(new DocumentModel(doc, editable ? "edit" : "view"));
   const unsubscribe = doc.subscribe(() => model.mirror());
 
-  /**
-   * ANY CHANGE TO THE TEXT, whoever made it, is a version on its way to the
-   * server, and the server checks it once it lands: follow it, so the form
-   * says what came of it.
-   */
-  const changed = () => watched.wrote(path);
-  untrack(() => text).observe(changed);
-
-  onMount(() => watched.follow());
   onDestroy(() => {
-    untrack(() => text).unobserve(changed);
     unsubscribe();
     unwatch();
     doc.destroy();
   });
 
+  /**
+   * Where the file stands, as the server last said: once a change to the
+   * text is saved, the workspace shows the new version (checking), and the
+   * stream says what came of it. Nothing here asks.
+   */
   const status = $derived(watched.at(path));
   const standing = $derived(status ? standingOf(status) : undefined);
+  /** Which version the problems shown are about, when it isn't the one the file holds. */
+  const about = $derived(status ? problemsAbout(status) : undefined);
 
   /**
-   * The schema and the problems by what they say, not by which fetch they
-   * came in: the list is fetched again and again while a check is on its way,
-   * and the same schema must not draw the form afresh each time.
+   * The schema and the problems by what they say, not by which state they
+   * came in: every check the stream tells of is a new state, and the same
+   * schema must not draw the form afresh each time.
    */
   const schemaText = $derived(JSON.stringify(status?.schema ?? null));
   const problemsText = $derived(JSON.stringify(status?.problems ?? []));
@@ -135,9 +133,12 @@
 
 <div class="settings" data-region="settings">
   {#if standing || unplaced.length > 0}
-    <header data-region="settings-standing" data-standing={standing?.kind}>
+    <header data-region="settings-standing" data-standing={standing?.kind} data-in-effect={status?.in_effect?.version}>
       {#if standing}
         <p class="standing" data-region="settings-standing-words">{standingWords(standing)}</p>
+      {/if}
+      {#if about}
+        <p class="about" data-region="settings-problems-about">{about}</p>
       {/if}
       {#each unplaced as problem}
         <p class="problem" data-region="settings-problem" data-blocks={String(blocks(problem))} data-stale={stale || undefined}>
@@ -237,6 +238,11 @@
   [data-standing="refused"] .standing {
     color: var(--destructive);
   }
+  .about {
+    font-size: 12px;
+    color: var(--muted-foreground);
+    margin: 0 0 4px;
+  }
 
   .problem,
   .text-problem,
@@ -297,8 +303,9 @@
     expect(h.inputAt(pocket.root, "tags.0")?.value).toBe("loops");
     expect(h.inputAt(pocket.root, "tags.1")?.value).toBe("practice");
     expect(h.inputAt(pocket.root, "tutor.mode")?.value).toBe("hints");
-    await waitFor(() => expect(h.standingIn(pocket.root)).toBe(`In effect: the version of ${h.when(h.SINCE)}.`));
+    await waitFor(() => expect(h.standingIn(pocket.root)).toBe(`In effect since ${h.when(h.SINCE)}, saved by ${h.ADA}.`));
     expect(h.topProblems(pocket.root)).toEqual([]);
+    expect(h.aboutIn(pocket.root)).toBe("");
   })}
 {/snippet}
 
@@ -444,8 +451,10 @@
       { text: "starter_files.0: No such starter file.", blocks: "true" },
     ]);
     expect(h.standingIn(pocket.root)).toBe(
-      `Not in effect yet: what is marked below has to be fixed first. The version of ${h.when(h.SINCE)} is in effect until then.`,
+      `Not in effect yet: what is marked below has to be fixed first. Until then, the version in effect since ${h.when(h.SINCE)}, saved by ${h.ADA}, holds.`,
     );
+    // The problems are the version's the file holds: nothing to say about which.
+    expect(h.aboutIn(pocket.root)).toBe("");
   })}
 {/snippet}
 
@@ -469,7 +478,7 @@
     expect(h.topProblems(pocket.root)).toEqual([
       { text: "Note: TUTOR.md isn't there yet; it is skipped until it is.", blocks: "false" },
     ]);
-    expect(h.standingIn(pocket.root)).toContain(`In effect: the version of ${h.when(h.SINCE)}.`);
+    expect(h.standingIn(pocket.root)).toBe(`In effect since ${h.when(h.SINCE)}, saved by ${h.ADA}.`);
   })}
 {/snippet}
 
@@ -536,10 +545,15 @@
 {/snippet}
 
 <!--
-  After a write the form asks again where the file stands, and goes on
-  asking while the server hasn't checked the version it holds.
+  TOLD, NOT ASKED. After the list's one answer, where the file stands follows
+  what the workspace says: a save landing is a version being checked, the
+  stream says it was refused and why, and then that a later one took effect,
+  saved by whom. While a later version is being checked, the last check's
+  problems stay, faded, and say which version they are about. A state told
+  late, checked before the one shown, changes nothing. Nothing is fetched
+  again.
 -->
-{#snippet followsAWriteUntilItIsChecked(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
+{#snippet followsWhatTheWorkspaceSays(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
   {@const watched = h.watchedWith([h.stateOf()])}
   <div bind:this={pocket.root}>
     <SettingsView entry="entry-1" path="settings.json" text={h.textOf()} watched={watched.watched} />
@@ -547,15 +561,67 @@
   {test(async ({ expect, waitFor, user, capture }) => {
     await waitFor(() => expect(h.inputAt(pocket.root, "slug")).not.toBe(null));
     await waitFor(() => expect(h.standingIn(pocket.root)).toContain("In effect"));
-    // The server has the write, and hasn't checked it yet.
-    watched.answer([h.stateOf({ current: h.LATER, looked_at: h.NOW })]);
-    const asked = watched.asked();
-    await user.type(h.inputAt(pocket.root, "slug")!, "b");
+    await user.type(h.inputAt(pocket.root, "slug")!, "B");
+
+    // Saved: the workspace holds a version the server hasn't checked.
+    watched.hold("settings.json", h.LATER);
     await waitFor(() => expect(h.standingIn(pocket.root)).toContain("checking it now"));
-    await capture(pocket.root, "checking");
-    // Checked, and in effect.
-    watched.answer([h.stateOf({ current: h.LATER, looked_at: h.LATER, in_effect: h.LATER, in_effect_since: h.LATER_SINCE })]);
-    await waitFor(() => expect(h.standingIn(pocket.root)).toBe(`In effect: the version of ${h.when(h.LATER_SINCE)}.`));
-    expect(watched.asked()).toBeGreaterThan(asked + 1);
+    expect(h.standingIn(pocket.root)).toContain(`Until then, the version in effect since ${h.when(h.SINCE)}, saved by ${h.ADA}, holds.`);
+
+    // Checked, and refused: the problem at its field.
+    const slugProblem = { where: "/slug", what: "A link name is lowercase letters, digits and dashes.", blocks: true };
+    const wasRefused = h.stateOf({
+      current: h.LATER,
+      checked: h.LATER_SINCE,
+      looked_at: h.saved(h.LATER, h.BOB, h.LATER_SINCE),
+      problems: [slugProblem],
+    });
+    watched.tell(wasRefused);
+    await waitFor(() => expect(h.messagesAt(pocket.root, "slug")).toHaveLength(1));
+    expect(h.standingIn(pocket.root)).toContain("what is marked below has to be fixed first");
+    expect(h.aboutIn(pocket.root)).toBe("");
+
+    // Saved again: being checked, and the marks are the last check's, and say so.
+    watched.hold("settings.json", h.LAST);
+    await waitFor(() => expect(h.standingIn(pocket.root)).toContain("checking it now"));
+    expect(h.aboutIn(pocket.root)).toBe(
+      `What is marked is about the version saved at ${h.when(h.LATER_SINCE)} by ${h.BOB}, not the text as it is now.`,
+    );
+    expect(pocket.root.querySelector('[data-region="field-problem"][data-stale]')).not.toBe(null);
+    await capture(pocket.root, "checking, with the last check's problems");
+
+    // Checked, and in effect: saved by whoever saved it.
+    const inEffect = h.saved(h.LAST, h.BOB, h.LAST_SINCE);
+    watched.tell(h.stateOf({ current: h.LAST, checked: h.LAST_SINCE, looked_at: inEffect, in_effect: inEffect, in_effect_since: h.LAST_SINCE }));
+    await waitFor(() => expect(h.standingIn(pocket.root)).toBe(`In effect since ${h.when(h.LAST_SINCE)}, saved by ${h.BOB}.`));
+    expect(h.messagesAt(pocket.root, "slug")).toEqual([]);
+    expect(h.aboutIn(pocket.root)).toBe("");
+
+    // Told late: older than what is shown, so nothing changes.
+    watched.tell(wasRefused);
+    await h.frames(2);
+    expect(h.standingIn(pocket.root)).toBe(`In effect since ${h.when(h.LAST_SINCE)}, saved by ${h.BOB}.`);
+    expect(watched.asked()).toBe(1);
+  })}
+{/snippet}
+
+<!--
+  A STATE WITH ANOTHER SCHEMA'S HASH, as after a deploy that changed the
+  settings: the list is fetched again, once for that hash, and the form is
+  drawn from the new schema.
+-->
+{#snippet aNewSchemaIsFetchedOnce(SettingsView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
+  {@const watched = h.watchedWith([h.stateOf()])}
+  <div bind:this={pocket.root}>
+    <SettingsView entry="entry-1" path="settings.json" text={h.textOf()} watched={watched.watched} />
+  </div>
+  {test(async ({ expect, waitFor }) => {
+    await waitFor(() => expect(h.inputAt(pocket.root, "slug")).not.toBe(null));
+    expect(h.fieldAt(pocket.root, "summary")).toBe(null);
+    watched.answer([h.stateOf({ schema_hash: "schema-2", schema: h.SCHEMA_WITH_A_SUMMARY })]);
+    watched.tell(h.stateOf({ checked: h.LATER_SINCE, schema_hash: "schema-2", schema: undefined }));
+    watched.tell(h.stateOf({ checked: h.LAST_SINCE, schema_hash: "schema-2", schema: undefined }));
+    await waitFor(() => expect(h.fieldAt(pocket.root, "summary")).not.toBe(null));
+    expect(watched.asked()).toBe(2);
   })}
 {/snippet}

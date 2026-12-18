@@ -2536,7 +2536,7 @@ export class DefaultService {
      * Events
      * The token is the credential here -- EventSource cannot carry a
      * header, which is why it is single-use and position-bound.
-     * @returns StreamEvent One `data:` line per event, in position order, and a `: hb` comment every heartbeat. Declared here because this payload is what a client's confirmed map is mutated by -- an undeclared one could not be generated.
+     * @returns StreamEvent One `data:` line per event, in position order, and a `: hb` comment every heartbeat. Declared here because this payload is what a client's confirmed map is mutated by -- an undeclared one could not be generated. Beside them, `event: watched` events, each a `WatchedState` without its schema: where a watched file stands, once for each as the stream opens and again whenever a check changes it.
      * @throws ApiError
      */
     public static eventsWsfsWorkspacesWorkspaceIdStreamGet({

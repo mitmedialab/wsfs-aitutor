@@ -239,7 +239,9 @@ move, write or delete.
   must present.
 - Applied, a transaction takes the next **position** in the workspace's one
   ordered stream.
-- That stream is what every open tab follows (`/workspace/stream`).
+- That stream is what every open tab follows (`/workspace/stream`). Beside
+  the changes, it says where the files the app acts on stand, as each is
+  checked ([FILESYSTEMS.md](FILESYSTEMS.md#files-the-app-acts-on)).
 
 **Refusal** (`refusals.py`). A transaction the server declined, kept with
 what it would have written, so nothing anyone typed is lost. The usual reason

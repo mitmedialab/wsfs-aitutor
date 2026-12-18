@@ -74,6 +74,13 @@ export type ReconstructionResponse = Schemas["ReconstructionResponse"];
 export type Event = Schemas["Event"];
 /** One accepted transaction, as the event stream carries it to every client. */
 export type StreamEvent = Schemas["StreamEvent"];
+/**
+ * Where one of a workspace's watched files stands (`backend/wsfs/watch.py`):
+ * the files the app acts on, such as a course's `settings.json`. The stream
+ * says it as an `event: watched`, without `schema`; the route that lists
+ * them gives `schema` as well.
+ */
+export type Watched = Schemas["WatchedState"];
 
 /**
  * The server's answer to one submitted transaction. `rejected: false` with

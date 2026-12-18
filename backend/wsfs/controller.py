@@ -4,7 +4,8 @@ One controller per workspace per process. All writes -- transactional requests
 AND Initialize -- flow through submit(), which serializes them and fans
 committed events out to subscribed streams, and then tells the watcher
 (`watch.py`), which checks the files the app acts on. Reads (Content, blobs) bypass it
-entirely; MVCC handles them.
+entirely; MVCC handles them. What the watcher concludes reaches the same
+streams as a `Notice` (`ControllerRegistry.tell`).
 
 Initialize's one-consistent-view guarantee comes from that exclusion, not from
 an isolation level.
@@ -26,8 +27,9 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 import logging
-from typing import Callable, TypeVar, final
+from typing import Any, Callable, TypeVar, final
 from uuid import UUID
 
 from .stream import Emitted, Positions, Stream
@@ -40,6 +42,24 @@ _log = logging.getLogger(__name__)
 Committed = Callable[[UUID, list[Emitted]], None]
 """Told of each write's events once it has committed, inside the workspace's
 write lock: it must not block (`watch.Watcher.committed` only notes it)."""
+
+@final
+@dataclass(frozen=True)
+class Notice:
+    """Something a stream says that is not a change to a file: where a watched
+    file stands, say (`watch.WATCHED`). Sent as an event of its own name.
+
+    It has NO POSITION, so a stream sends it as it comes and a replay never
+    has it: whoever tells one also tells a stream, as it opens, what stands
+    then (`main.follow`'s `standing`)."""
+
+    event: str
+    """The event's name, which the client reads it by."""
+    payload: dict[str, Any]
+
+
+Streamed = Emitted | Notice
+"""What a stream's queue holds."""
 
 SubmitFn = Callable[[], Awaitable[tuple[T, list[Emitted]]]]
 """One unit of work for `WorkspaceController.submit`. It opens its own
@@ -60,7 +80,7 @@ class WorkspaceController:
         self._committed = committed
         """The workspace's position counter, which `service.approve` takes from."""
         self._serial = asyncio.Lock()  # the queue: one write at a time
-        self.streams: set[asyncio.Queue[Emitted]] = set()
+        self.streams: set[asyncio.Queue[Streamed]] = set()
         """The queue of each open stream on this workspace."""
 
     async def submit(self, fn: SubmitFn[T]) -> T:
@@ -133,7 +153,7 @@ class ControllerRegistry:
             await self._leave(workspace_id)
 
     async def acquire_stream(
-        self, workspace_id: UUID, queue: asyncio.Queue[Emitted]
+        self, workspace_id: UUID, queue: asyncio.Queue[Streamed]
     ) -> WorkspaceController:
         """Open a stream on this workspace: `queue` gets every event committed
         from now on. Pair with `release_stream`."""
@@ -143,7 +163,7 @@ class ControllerRegistry:
         return controller
 
     async def release_stream(
-        self, workspace_id: UUID, queue: asyncio.Queue[Emitted]
+        self, workspace_id: UUID, queue: asyncio.Queue[Streamed]
     ) -> None:
         """Close a stream `acquire_stream` opened. The controller retires
         `grace_seconds` after nothing holds it."""
@@ -152,6 +172,16 @@ class ControllerRegistry:
             if controller is not None:
                 controller.streams.discard(queue)
         await self._leave(workspace_id)
+
+    def tell(self, workspace_id: UUID, notice: Notice) -> None:
+        """Put `notice` on every stream open on this workspace now. A stream
+        holds its controller, so a workspace with none open has nobody to
+        tell. Never blocks: the queues are unbounded."""
+        controller = self._controllers.get(workspace_id)
+        if controller is None:
+            return
+        for queue in list(controller.streams):
+            queue.put_nowait(notice)
 
     async def _enter(self, workspace_id: UUID) -> WorkspaceController:
         async with self._lock:

@@ -7,7 +7,7 @@
  * writes a model's JSON Schema (`$defs`, `$ref`, `anyOf` with null).
  */
 import * as Y from "yjs";
-import type { Problem, WatchedState } from "../../client";
+import type { Problem, Saved, WatchedState } from "../../client";
 import { layout } from "../../json/document";
 import type { Json } from "../../json/parse";
 import { WatchedFiles } from "./watched.svelte";
@@ -106,47 +106,79 @@ export const textOf = (content: Json | string = SETTINGS) => {
 /** The file's value, read back out of its text. */
 export const valueIn = (text: Y.Text) => JSON.parse(text.toString());
 
-/** Made-up version ids: an older one, what the file holds now, and one written after it. */
+/** Made-up version ids: an older one, what the file holds now, and two written after it. */
 export const BEFORE = "00000000-0000-4000-8000-000000000001";
 export const NOW = "00000000-0000-4000-8000-000000000002";
 export const LATER = "00000000-0000-4000-8000-000000000003";
+export const LAST = "00000000-0000-4000-8000-000000000004";
 
-/** When the version in effect took effect, in the tests that have one; and when a later one did. */
+/** When the version in effect was saved and took effect, in the tests that have one; and when later ones were. */
 export const SINCE = "2026-12-01T15:00:00Z";
-export const LATER_SINCE = "2026-12-02T09:30:00Z";
+export const LATER_SINCE = "2026-12-02T09:30:00.250001Z";
+export const LAST_SINCE = "2026-12-02T09:31:00Z";
 
-/** `settings.json` as the server would say it stands: in effect now, unless told otherwise. */
+/** Who saved the versions, made up. */
+export const ADA = "ada@example.edu";
+export const BOB = "bob@example.edu";
+
+/** A version as the server says it: saved then, by them. */
+export const saved = (version: string, by = ADA, at = SINCE): Saved => ({ version, saved_at: at, saved_by: by });
+
+/** `settings.json` as the server would say it stands: in effect now, saved by Ada, unless told otherwise. */
 export const stateOf = (overrides: Partial<WatchedState> = {}): WatchedState => ({
   name: "settings.json",
+  title: "Activity settings",
   current: NOW,
-  looked_at: NOW,
-  in_effect: NOW,
-  in_effect_since: SINCE,
+  checked: SINCE,
+  looked_at: saved(NOW),
   problems: [],
+  in_effect: saved(NOW),
+  in_effect_since: SINCE,
+  schema_hash: "schema-1",
   schema: SCHEMA as unknown as Record<string, unknown>,
   ...overrides,
 });
 
 /** Refused: the server looked at the version the file holds, and these keep it from taking effect. */
 export const refused = (problems: Problem[]) =>
-  stateOf({ in_effect: BEFORE, problems });
+  stateOf({ in_effect: saved(BEFORE), problems });
+
+/** The made-up settings with one field more, as a deploy might change them. */
+export const SCHEMA_WITH_A_SUMMARY = {
+  ...SCHEMA,
+  properties: { ...SCHEMA.properties, summary: { title: "Summary", type: "string" } },
+} as unknown as Record<string, unknown>;
 
 /**
  * The workspace's watched files, answering `states` rather than asking a
  * server -- until `answer` says what to answer from then on -- and counting
- * the asking. It follows a write within a few tens of milliseconds.
+ * the asking. What the workspace says is the test's to say: `tell` is the
+ * stream saying where a file stands, `hold` the workspace showing a new
+ * version of a file (a save landing).
  */
 export const watchedWith = (states: WatchedState[]) => {
   let asked = 0;
   let answering = states;
+  const listeners = new Set<(state: WatchedState) => void>();
+  const changes = new Set<() => void>();
+  const versions = new Map<string, string | null>();
   const watched = new WatchedFiles("workspace-1", {
     fetch: async () => (asked++, answering),
-    timing: { settle: 20, every: 20, tries: 20 },
+    told: {
+      watched: (listener) => (listeners.add(listener), () => void listeners.delete(listener)),
+      version: (name) => versions.get(name),
+      changed: (listener) => (changes.add(listener), () => void changes.delete(listener)),
+    },
   });
   return {
     watched,
     asked: () => asked,
     answer: (next: WatchedState[]) => void (answering = next),
+    tell: (state: WatchedState) => listeners.forEach((listener) => listener(state)),
+    hold: (name: string, version: string) => {
+      versions.set(name, version);
+      changes.forEach((changed) => changed());
+    },
   };
 };
 
@@ -167,6 +199,10 @@ export const messagesAt = (root: HTMLElement, path: string) =>
 /** What the top of the form says. */
 export const standingIn = (root: HTMLElement) =>
   root.querySelector('[data-region="settings-standing-words"]')?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+
+/** Which version the top of the form says the problems are about, if it says. */
+export const aboutIn = (root: HTMLElement) =>
+  root.querySelector('[data-region="settings-problems-about"]')?.textContent?.replace(/\s+/g, " ").trim() ?? "";
 
 /** The problems listed at the top of the form, rather than at a field. */
 export const topProblems = (root: HTMLElement) =>

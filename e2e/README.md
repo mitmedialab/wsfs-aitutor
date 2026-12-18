@@ -399,8 +399,9 @@ a course of the run's own, so nothing changes in the seeded one. Staff write
 does; then `/activity/TUTOR.md` ("begin with ONWARD instead") and it follows
 the activity's. Staff set the course's changes to "Offer each change" in the
 admin page's "Course settings and files", with the drop-down of the form its
-`settings.json` opens as: once the file is saved and applied, the student's
-workspace says `offer`, and their "Edits on" switch is gone. Then the
+`settings.json` opens as: once the file is saved and applied, the form
+says it is in effect, saved by them, the student's workspace says `offer`,
+and their "Edits on" switch is gone. Then the
 activity says the tutor changes nothing and keeps no notes, and its
 `settings.json`, opened in "Activity settings and files", shows so, with the
 course's `TUTOR.md` and then the activity's in the preview beside it: asked to
@@ -436,6 +437,23 @@ model. Each run adds an activity to the seeded course.
 
 ```bash
 node e2e/browser/layouts.mjs
+```
+
+`browser/settings-status.mjs` is where a settings file stands, told to every
+page that has it open (see "Files the app acts on" in `FILESYSTEMS.md`). The
+platform admin makes a course of the run's own with an activity, and an
+instructor opens the activity's `settings.json` in `/app/embed/` (what the
+admin page frames): its tab says "Activity settings", and its top says it is
+in effect, saved by the admin. The admin changes when it opens through the
+admin route, and the instructor's page shows the new value and a new version
+in effect without a reload. The instructor types a link name that isn't one:
+the page says it isn't in effect and marks the field. A second page opened
+after that says the same at once, and fixes it; the first then says it is in
+effect, saved by the instructor. Each page asks for the watched list once.
+Needs the development seed's platform admin, and no model.
+
+```bash
+node e2e/browser/settings-status.mjs
 ```
 
 `browser/filesystems.mjs` is the file systems beside a person's work, for
