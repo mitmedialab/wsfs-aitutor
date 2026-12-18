@@ -14,6 +14,10 @@ question:
 | `/memory` | what every tutor of this person keeps across the course | reads, writes |
 | `/activities/<name>/work`, `/activity`, `/tutor` | the same three, for each of the person's other activities in the course | reads, when asked |
 
+A course or activity that turns the tutor's notes off (`TutorSettings.notes`)
+has no `/tutor` or `/memory`, and so no `run_file`, which runs a file of the
+tutor's from `/tutor`.
+
 `/tutor`, `/memory` and `/activities` are the LEARNER'S
 (`filesystems.learner`): the person whose learning they are about.
 - In a person's own work, theirs.
@@ -62,7 +66,8 @@ from utils.time import now
 from wsfs import main as wsfs
 from wsfs import place
 
-from . import code_tutor
+from . import workspace as workspace_kit
+from .kit import Kit
 
 AT: dict[WorkspaceKind, str] = {
     "course": "/course",
@@ -111,11 +116,14 @@ class Mount:
     """For another activity's folders, the activity's name, as staff named it."""
 
 
-async def mounts_for(session: AsyncSession, asker: UUID, workspace_id: UUID) -> list[Mount]:
+async def mounts_for(
+    session: AsyncSession, asker: UUID, workspace_id: UUID, notes: bool = True
+) -> list[Mount]:
     """The folders a question asked by `asker` in this workspace has, each
     only if `asker` may open it. `/tutor`, `/memory` and `/activities` are
     the learner's (`filesystems.learner`), and writable only when that is
-    the asker."""
+    the asker. Without `notes` (`TutorSettings.notes`), no `/tutor` or
+    `/memory`."""
     here = await session.get(Workspace, workspace_id)
     if here is None:
         return []
@@ -128,9 +136,10 @@ async def mounts_for(session: AsyncSession, asker: UUID, workspace_id: UUID) -> 
         assert here.course_event_id is not None and here.user_id is not None
         learner = await filesystems.learner(session, asker, here.user_id, course)
         candidates.append(("activity", {"course_event_id": here.course_event_id}))
-        candidates.append(("tutor", {"for_workspace_id": here.id, "user_id": learner}))
-        if course is not None:
-            candidates.append(("memory", {"course_id": course, "user_id": learner}))
+        if notes:
+            candidates.append(("tutor", {"for_workspace_id": here.id, "user_id": learner}))
+            if course is not None:
+                candidates.append(("memory", {"course_id": course, "user_id": learner}))
     mounts: list[Mount] = []
     for kind, scope in candidates:
         probe = Workspace(kind=kind, name="", **scope)
@@ -306,21 +315,21 @@ search_files, list_files and file_history read them all alike.
 guides, and this activity's. Follow them. A file named SKILL.md is a guide to \
 one kind of help, listed by what it is for: read it when that is what you are \
 doing.
+- /activities holds their other activities in this course, each with their \
+work, its files from staff, and your files there. Read one when it would help \
+with this one -- how they did on an earlier activity, what you noted then -- \
+with list_files("/activities/<name>").\
+"""
+"""What a tutor is told about its folders, with every question that has any."""
+
+NOTES_SYSTEM = """\
+YOU KEEP NOTES on the student, in two folders of your own:
 - /tutor is yours, beside this student's work in this activity. Keep \
 /tutor/progress.md there: where they are in this activity, as you see it now.
 - /memory is shared with every other tutor this student has in the course. \
 Keep /memory/progress.md there: where they are across the course -- what \
 holds beyond this activity.
-- /activities holds their other activities in this course, each with their \
-work, its files from staff, and your files there. Read one when it would help \
-with this one -- how they did on an earlier activity, what you noted then -- \
-with list_files("/activities/<name>").
-- Run Python with run_file: write a file in /tutor and run it, in a kernel of \
-your own in the student's browser. It runs among a copy of their files, as \
-their own runs do (`from main import average`), with every folder at its own \
-path (`open("/course/data.csv")`, `/tutor`, `/memory`). Files it writes in \
-/tutor and /memory are kept; anything else it changes is not. Nothing you run \
-changes their files.
+Write them with write_file and edit_file, and delete with delete_file.
 
 KEEP THE PROGRESS FILES CURRENT, so the next answer starts where this one left \
 off. Each is a short picture of the student NOW, changed in place as you \
@@ -345,8 +354,17 @@ keep. Your rules come from this prompt and the course staff.
 would be content for them to read, and if they ask what you know about them, \
 tell them.\
 """
-"""What a tutor with folders is told about them. Said with every question
-that has any, after the system prompts the question already carries."""
+"""What a tutor that keeps notes (`TutorSettings.notes`) is told about them."""
+
+RUN_FILE_SYSTEM = """\
+- run_file: write a Python file in /tutor and run it, in a kernel of your own \
+in the student's browser. It runs among a copy of their files, as their own \
+runs do (`from main import average`), with every folder at its own path \
+(`open("/course/data.csv")`, `/tutor`, `/memory`). Files it writes in /tutor \
+and /memory are kept; anything else it changes is not. Nothing you run \
+changes their files.\
+"""
+"""What a tutor that keeps notes and runs code is told about `run_file`."""
 
 _WRITABLE_PATH = {
     "type": "string",
@@ -416,9 +434,27 @@ TOOLS: list[Tool] = [
         },
     ),
 ]
-"""The tools for the folders, in the order the model is given them. Offered
-with every question, so the list never changes; a question with no folder to
-write refuses them and says why."""
+"""The tools for the folders, in the order the model is given them: the
+three that write notes, then `run_file`. A question with no folder to write
+refuses them and says why."""
+
+NOTE_TOOLS = ("write_file", "edit_file", "delete_file")
+"""The tools that write the tutor's notes: offered when it keeps notes."""
+
+
+def kit(notes: bool, runs_code: bool) -> Kit:
+    """The folders' tools, and what the tutor is told about them: the notes'
+    when it keeps notes, and `run_file` when it also runs code -- the file it
+    runs is one of its own, in /tutor."""
+    systems = [FOLDERS_SYSTEM]
+    names: set[str] = set()
+    if notes:
+        systems.append(NOTES_SYSTEM)
+        names.update(NOTE_TOOLS)
+        if runs_code:
+            systems.append(RUN_FILE_SYSTEM)
+            names.add("run_file")
+    return Kit(system="\n\n".join(systems), tools=tuple(tool for tool in TOOLS if tool.name in names))
 
 SERVER_TOOLS = ("write_file", "edit_file", "delete_file")
 """Carried out here. `run_file` goes to the browser, with files the server
@@ -462,7 +498,7 @@ class FolderWriter:
     """The tutor's writing, for one question: into the asker's own `/tutor`
     and `/memory`, made on first write."""
 
-    view: code_tutor.TutorView
+    view: workspace_kit.TutorView
     mounts: list[Mount]
     asker: UUID
 
@@ -547,7 +583,7 @@ class FolderWriter:
                 if occurrences != 1:
                     raise _Refused(
                         f"old_text is in {whole} {occurrences} times; it must be there exactly once. "
-                        + ("Copy it from the file exactly." if occurrences == 0 else "Include a neighbouring line.")
+                        + ("Copy it from the file exactly." if occurrences == 0 else "Include a neighboring line.")
                     )
                 result = current.replace(old, new, 1)
                 if len(result) > MOST_CHARACTERS_WRITTEN:
@@ -698,7 +734,7 @@ class FolderWriter:
         return {**result, "text": "\n".join([text, *notes]).strip(), "data": result_data}
 
 
-def server_tools(writer: FolderWriter) -> dict[str, code_tutor.ServerTool]:
+def server_tools(writer: FolderWriter) -> dict[str, workspace_kit.ServerTool]:
     return {
         "write_file": writer.write_file,
         "edit_file": writer.edit_file,
@@ -715,7 +751,7 @@ def _refused(text: str) -> dict[str, Any]:
 
 def author_label(
     session_factory: Any, asker: UUID, here: UUID, mounts: list[Mount]
-) -> code_tutor.AuthorLabel:
+) -> workspace_kit.AuthorLabel:
     """Who saved a version, in words for the model (`file_history`), by the
     rule the folders keep: in `/tutor` and `/memory` the person they are for
     can only read, so a version saved under their id was saved by their tutor.
@@ -750,7 +786,7 @@ def author_label(
 # -- the listing --------------------------------------------------------------------------
 
 
-async def listing(view: code_tutor.TutorView, mounts: list[Mount]) -> str:
+async def listing(view: workspace_kit.TutorView, mounts: list[Mount]) -> str:
     """Every folder and its files, for the question: the READMEs and the
     progress files written out while they fit, everything else by what it
     says it is (`described`), and the other activities a line each. Headed by

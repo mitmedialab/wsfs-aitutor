@@ -1,0 +1,201 @@
+"""The tutor's settings through the routes (`routes/tutor_settings.py`):
+
+- a workspace load tells the page the settings it needs, as resolved now;
+- the model is the course's: a student may not name another, on load or
+  when asking, and staff may;
+- staff set a course's settings, and an activity's, and a model the server
+  does not offer is refused.
+
+A stand-in catalog of models keeps the names the test's own.
+"""
+
+from __future__ import annotations
+
+from uuid import uuid4
+
+import pytest
+from fastapi import status
+
+import routes.admin.course as admin_course
+import routes.admin.course_event as admin_course_event
+import routes.tutor_settings as tutor_settings
+from conftest import TestClient, TestSession
+from database.models.course import Course, TutorConfig
+from database.models.file_system import StarterFile, StarterFileMetaData, StarterFilePlacement
+from database.models.workspace import Workspace
+from database.sqlmodel_utils.management import create_tables_for_models
+from llms.tutor import models as tutor_models
+from routes.__tests__.filesystems import a_course, someone, tables, work_of
+from utils.base58 import encode_uuid
+
+
+class _Catalog:
+    model = "plain"
+    offered = ("plain", "deep")
+
+    def thinking(self, model: str | None = None) -> tuple[str, ...]:
+        return {"plain": ("off", "low", "medium", "high"), "deep": ("low", "high")}.get(model or self.model, ())
+
+    def level(self, model: str | None = None) -> str | None:
+        return {"plain": "medium", "deep": "high"}.get(model or self.model)
+
+
+@pytest.fixture
+def catalog(monkeypatch: pytest.MonkeyPatch) -> _Catalog:
+    """The server offering `plain` and `deep`, everywhere settings are read."""
+    one = _Catalog()
+    monkeypatch.setattr(tutor_settings, "TUTOR", one)
+    monkeypatch.setattr(admin_course, "TUTOR", one)
+    monkeypatch.setattr(admin_course_event, "TUTOR", one)
+    return one
+
+
+async def _sitting(session: TestSession):
+    await tables(session)
+    await create_tables_for_models(session, StarterFile, StarterFileMetaData, StarterFilePlacement, *tutor_models.TABLES)
+    course, event, _ = await a_course(session)
+    student, students = await someone(session, (course, "student"))
+    staff, instructors = await someone(session, (course, "instructor"))
+    return course, event, student, students, staff, instructors
+
+
+async def test_a_workspace_load_says_how_the_tutor_is_set_up_now(
+    test_session: TestSession, test_client: TestClient, catalog: _Catalog
+):
+    course, event, _, students, _, _ = await _sitting(test_session)
+    activity = encode_uuid(event.id)
+
+    async def loaded() -> dict:
+        response = await test_client.get(
+            "/workspace/default", headers=students, params={"slug_or_course_event_id": activity}
+        )
+        assert response.status_code == status.HTTP_200_OK, response.text
+        return response.json()
+
+    first = await loaded()
+    assert (first["model"], first["thinking"]) == ("plain", ["off", "low", "medium", "high"])
+    assert (first["tutor_changes"], first["tutor_notes"]) == ("offer_or_apply", True)
+
+    row = await test_session.get(Course, course.id)
+    assert row is not None
+    row.tutor_config = TutorConfig(changes="offer", notes=False, model="deep", thinking=["high"])
+    await test_session.commit()
+    again = await loaded()
+    assert (again["model"], again["thinking"]) == ("deep", ["high"])
+    assert (again["tutor_changes"], again["tutor_notes"]) == ("offer", False)
+
+
+async def test_a_student_may_not_name_another_model_and_staff_may(
+    test_session: TestSession, test_client: TestClient, catalog: _Catalog
+):
+    course, event, student, students, staff, instructors = await _sitting(test_session)
+    activity = encode_uuid(event.id)
+
+    refused = await test_client.get(
+        "/workspace/default", headers=students, params={"slug_or_course_event_id": activity, "model": "deep"}
+    )
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.text
+    assert "answers with plain" in refused.text
+    # Refused before anything was made.
+    assert (await test_session.exec(Workspace.__table__.select().where(Workspace.user_id == student.id))).all() == []  # type: ignore[attr-defined]
+
+    unknown = await test_client.get(
+        "/workspace/default", headers=students, params={"slug_or_course_event_id": activity, "model": "nope"}
+    )
+    assert unknown.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, unknown.text
+
+    tried = await test_client.get(
+        "/workspace/default", headers=instructors, params={"slug_or_course_event_id": activity, "model": "deep"}
+    )
+    assert tried.status_code == status.HTTP_200_OK, tried.text
+    assert (tried.json()["model"], tried.json()["thinking"]) == ("deep", ["low", "high"])
+
+
+async def test_asking_with_another_model_is_refused_for_a_student_before_anything_is_written(
+    test_session: TestSession, test_client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    from llms.tutor.__tests__.routes import _answering, _tutor_with
+
+    course, event, student, students, _, _ = await _sitting(test_session)
+    work = await work_of(test_session, student, event)
+    with _answering(_tutor_with(monkeypatch, CLAUDE_API_KEY="k", GEMINI_API_KEY="k")):
+        at = f"/wsfs/workspaces/{work.id}"
+        response = await test_client.post(
+            f"{at}/chat",
+            headers=students,
+            json={"message": str(uuid4()), "text": "hello?", "model": "gemini-3.8-flash"},
+        )
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
+        transcript = await test_client.get(f"{at}/chat", headers=students)
+        assert transcript.json()["turns"] == []
+
+
+async def test_staff_set_a_courses_tutor_settings_and_students_may_not(
+    test_session: TestSession, test_client: TestClient, catalog: _Catalog
+):
+    course, _, _, students, _, instructors = await _sitting(test_session)
+    course_id = encode_uuid(course.id)
+
+    schema = (await test_client.get("/admin/course/tutor-config/schema")).json()
+    assert [choice["enum"][0] for choice in schema["properties"]["model"]["oneOf"]] == [None, "plain", "deep"]
+    assert [choice["enum"][0] for choice in schema["properties"]["changes"]["oneOf"]] == [
+        None,
+        "never",
+        "offer",
+        "offer_or_apply",
+    ]
+    # Told to staff, in their words: not the class's docstring.
+    assert schema["title"] == "Tutor settings for the course"
+    assert "TUTOR.md" in schema["description"] and "`" not in schema["description"]
+
+    unset = await test_client.get("/admin/course/tutor-config", headers=instructors, params={"course_id": course_id})
+    assert unset.status_code == status.HTTP_200_OK, unset.text
+    assert unset.json() == TutorConfig().model_dump()
+
+    config = {"changes": "never", "notes": False, "runs_code": None, "model": "deep", "thinking": ["high", "low"]}
+    saved = await test_client.post(
+        "/admin/course/tutor-config", headers=instructors, json={"course_id": course_id, "config": config}
+    )
+    assert saved.status_code == status.HTTP_200_OK, saved.text
+    assert saved.json() == {**config, "thinking": ["low", "high"]}
+    read = await test_client.get("/admin/course/tutor-config", headers=instructors, params={"course_id": course_id})
+    assert read.json() == saved.json()
+
+    not_theirs = await test_client.post(
+        "/admin/course/tutor-config", headers=students, json={"course_id": course_id, "config": config}
+    )
+    assert not_theirs.status_code == status.HTTP_403_FORBIDDEN, not_theirs.text
+    unknown = await test_client.post(
+        "/admin/course/tutor-config",
+        headers=instructors,
+        json={"course_id": course_id, "config": {**config, "model": "nope"}},
+    )
+    assert unknown.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, unknown.text
+
+
+async def test_an_activitys_tutor_settings_are_saved_with_its_others_and_checked(
+    test_session: TestSession, test_client: TestClient, catalog: _Catalog
+):
+    _, event, _, _, _, instructors = await _sitting(test_session)
+    activity = encode_uuid(event.id)
+
+    schema = (await test_client.get("/admin/workspace/config/schema")).json()
+    model = schema["$defs"]["TutorConfig"]["properties"]["model"]
+    assert [choice["enum"][0] for choice in model["oneOf"]] == [None, "plain", "deep"]
+    assert schema["title"] == "Workspace settings for the activity"
+    assert schema["properties"]["tutor_enabled"]["title"] == "The tutor answers"
+
+    saved = await test_client.post(
+        "/admin/workspace/config",
+        headers=instructors,
+        json={"course_event_id": activity, "config": {"tutor": {"changes": "offer", "runs_code": False}}},
+    )
+    assert saved.status_code == status.HTTP_200_OK, saved.text
+    assert saved.json()["tutor"]["changes"] == "offer" and saved.json()["tutor"]["runs_code"] is False
+
+    unknown = await test_client.post(
+        "/admin/workspace/config",
+        headers=instructors,
+        json={"course_event_id": activity, "config": {"tutor": {"model": "nope"}}},
+    )
+    assert unknown.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, unknown.text

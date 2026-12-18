@@ -16,5 +16,7 @@ export type routes__workspace__endpoints__DefaultWorkspaceForCourseEvent__Respon
     encoded_user_id: string;
     model?: (string | null);
     thinking?: (Array<string> | null);
+    tutor_changes?: ('never' | 'offer' | 'offer_or_apply' | null);
+    tutor_notes?: (boolean | null);
 };
 

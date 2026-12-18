@@ -87,7 +87,9 @@ try {
   // ── 2 ───────────────────────────────────────────────────────────────────
   console.log("\nasked to fix it, the tutor offers a change as a card");
   // A tutor that asked what they expected waits for the answer, as a teacher would.
-  if (!explains) await ask(a, "I expected it to say there are no marks yet, not crash.");
+  // BY THE QUESTION, not by a missing explanation: the question itself names the
+  // empty list ("what did you expect when marks is empty?"), which reads as one.
+  if (asksFirst || !explains) await ask(a, "I expected it to say there are no marks yet, not crash.");
   const fixing = await ask(a, "Can you fix it?");
   const card = a.locator('[data-region="tool-proposal"][data-state="offered"]').first();
   const offered = await until(a, async () => (await card.count()) > 0, 120_000);

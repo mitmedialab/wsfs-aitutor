@@ -5,6 +5,10 @@
   document or the board is a card to apply or dismiss; on, the change is made
   as the tutor makes it, still one step to undo. See `consent.svelte.ts`.
 
+  DRAWN ONLY WHERE THERE IS A CHOICE: an activity whose tutor settings say
+  every change is a card, or that the tutor changes nothing, has no switch
+  (`consent.offered`).
+
   IN THE PANEL'S HEADING, not the composer's toolbar: the toolbar draws a
   rule only when there is a choice of thinking levels, and a switch every
   workspace has would draw it everywhere.
@@ -20,6 +24,7 @@
   );
 </script>
 
+{#if consent.offered}
 <button
   type="button"
   class="flex h-5 shrink-0 items-center gap-1 rounded px-1 text-(length:--text-2xs) {consent.changesWithoutAsking
@@ -34,3 +39,4 @@
   <PencilLine class="size-3.5" />
   {consent.changesWithoutAsking ? "Edits on" : "Asks first"}
 </button>
+{/if}

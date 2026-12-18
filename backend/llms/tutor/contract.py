@@ -42,7 +42,7 @@ class BoardShown(BaseModel):
 
     PRESENT ONLY WHEN A BOARD IS OPEN, and its presence is what turns on the
     board's tools (graphs, figures, editing the board), beside the workspace
-    tools every question is offered (`code_tutor.py`).
+    tools every question is offered (`workspace.py`).
     """
 
     entry: UUID | None = None
@@ -65,7 +65,7 @@ class DocumentShown(BaseModel):
     write well, and looks at the picture to see what the person sees.
 
     PRESENT ONLY WHEN SUCH A DOCUMENT IS OPEN (and no board is), and its
-    presence is what turns on the document tools. See `document_tutor.py`.
+    presence is what brings the document kit. See `document.py`.
     """
 
     entry: UUID | None = None
@@ -120,8 +120,12 @@ class Asking(BaseModel):
     OPTIONAL AND PER-QUESTION. The tutor has a system prompt of its own and
     this does not replace it -- it is said after it and before anything that
     was ever asked, which is where a caller with something extra to say about
-    THIS workspace belongs: what is being taught, what not to give away, who
-    the person is.
+    THIS workspace belongs: an agent, or a host embedding the workspace.
+
+    NOT HOW TO TEACH. That is the course's and the activity's, in their
+    `TUTOR.md`, which the server reads itself (`briefing.py`); the app sends
+    nothing here. Said before the kits and those instructions, so where they
+    differ the course's hold.
 
     NOT WRITTEN DOWN, deliberately. What a transcript holds is what was said
     to and by the tutor, and instructions nobody uttered are neither. A caller

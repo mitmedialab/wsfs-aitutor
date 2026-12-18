@@ -25,8 +25,9 @@ from database.sqlmodel_utils.locks import one_at_a_time
 from routes.dependencies import DBSessionDependency, UserIDDependency
 from routes import filesystems, roles
 from routes.workspace import starter_files
-from llms.tutor.deployed import TUTOR
+from routes.tutor_settings import require_model, thinking_for, tutor_settings
 from utils.base58 import encode_uuid, decode_uuid
+from typing import Any, Literal
 from uuid import UUID
 
 import logging
@@ -41,56 +42,22 @@ router = APIRouter(prefix="/workspace")
 logger = logging.getLogger(__name__)
 
 
-class TutorSettings(BaseModel):
-    """Which model answers in a workspace, and what it may be asked for."""
-
-    model: str
-    """The model's own id, as its provider spells it -- what a question sends
-    and what the transcript records. See `llms/tutor/llm.py`."""
-
-    thinking: list[str]
-    """The levels that model may be asked for, least first.
-
-    THE MODEL'S OWN, OR A SUBSET OF THEM. A sitting is free to offer fewer
-    than the model has -- three of the four can be told not to think at all,
-    and a course that would rather nobody did can simply not offer `off` --
-    but never MORE, since a level the model does not have is refused when the
-    question is asked rather than when it is offered.
-
-    Empty means no choice to make, which draws no control at all.
-    """
-
-
-def _running(model: str) -> TutorSettings:
-    """A model, with every level it offers. See `tutoring.py`."""
-    return TutorSettings(model=model, thinking=list(TUTOR.thinking(model)))
-
-
-def tutor_settings_for(model: str | None = None) -> TutorSettings:
-    """Which tutor settings this sitting runs with: the configured model and
-    its levels, unless `model` names another.
-
-    `model` is a caller saying "this model, now" -- which is what somebody
-    testing a model means. It is not written down anywhere: a model looked at
-    for a minute is not what that student is running.
-    """
-    if model is not None:
-        if model not in TUTOR.offered:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=(
-                    f"no such model: {model}."
-                    f" Offered: {', '.join(TUTOR.offered)}"
-                ),
-            )
-        """REFUSED RATHER THAN IGNORED. Somebody who mistypes a model name is
-        testing a model, and silently handing them the configured one would have
-        them read an answer from something other than what they think they are
-        looking at -- which is the one failure this whole parameter exists to
-        avoid."""
-        return _running(model)
-
-    return _running(TUTOR.model)
+async def tutor_shown(
+    db_session: AsyncSession, viewer: UUID, workspace: Workspace, model: str | None
+) -> dict[str, Any]:
+    """The tutor's settings a workspace load tells the page
+    (`routes/tutor_settings.py`): which model answers -- the configured one,
+    or `model` when the viewer may choose it -- its levels, and what the
+    tutor may change and whether it keeps notes. Refuses (422, 403) a model
+    the viewer may not have, as a question naming it would be."""
+    settings = await tutor_settings(db_session, workspace)
+    chosen = await require_model(db_session, viewer, settings, model)
+    return {
+        "model": chosen,
+        "thinking": list(thinking_for(settings, chosen)),
+        "tutor_changes": settings.changes,
+        "tutor_notes": settings.notes,
+    }
 
 
 def _work_only(workspace: Workspace) -> None:
@@ -516,16 +483,18 @@ class DefaultWorkspaceForCourseEvent:
         """Whether this request made the workspace."""
         starter_files: list["DefaultWorkspaceForCourseEvent.Response.StarterFile"]
         course_event_description: str
-        """The activity's description, which the tutor is given as its
-        instructions."""
+        """The activity's description. The tutor is told it, by the server,
+        where the activity has no `TUTOR.md` of its own
+        (`llms/tutor/briefing.py`)."""
         encoded_user_id: str
         """The workspace owner's encoded id."""
 
         model: str | None = None
-        """Which model answers questions in this workspace: the configured
-        one, or the one the request's `model` forced.
+        """Which model answers questions in this workspace: the course's or
+        the activity's, or the one the request's `model` named, when the
+        caller may choose one (`routes/tutor_settings.py`).
 
-        Nullable in the schema, but `tutor_settings_for`, the one place that
+        Nullable in the schema, but `tutor_shown`, the one place that
         decides, always names a model.
         """
 
@@ -545,6 +514,17 @@ class DefaultWorkspaceForCourseEvent:
         Empty -- or null, when this sitting names no model at all -- draws no
         control rather than a dead one.
         """
+
+        tutor_changes: Literal["never", "offer", "offer_or_apply"] | None = None
+        """What the tutor may do to the student's work here
+        (`TutorConfig.changes`): with `offer_or_apply`, the page offers the
+        student the switch that lets it change their work without asking;
+        otherwise not, and every change is a card. Null from an older server:
+        `offer_or_apply`."""
+
+        tutor_notes: bool | None = None
+        """Whether the tutor keeps notes here (`TutorConfig.notes`), and so
+        whether the Files menu offers them. Null from an older server: on."""
 
 
 @router.get("/default", operation_id="course_event.default.get")
@@ -578,10 +558,12 @@ async def get_course_event_default(
     gets a coherent pair in one answer.
 
     FOR LOOKING AT A MODEL, NOT FOR RUNNING ONE: nothing is written down. An
-    unknown name is refused rather than ignored. See `tutor_settings_for`.
+    unknown name is refused (422), and so is a model other than the
+    activity's for somebody who may not choose one (403): see
+    `routes/tutor_settings.py`.
     """
     return await _default_workspace(
-        slug_or_course_event_id, db_session, user_id, model, give_starter_files=True
+        slug_or_course_event_id, db_session, user_id, model, give_starter_files=True, viewer=user_id
     )
 
 
@@ -592,8 +574,10 @@ async def _default_workspace(
     model: str | None,
     *,
     give_starter_files: bool,
+    viewer: UUID,
 ) -> DefaultWorkspaceForCourseEvent.Response:
-    """`/workspace/default` for `user_id`, the workspace's owner.
+    """`/workspace/default` for `user_id`, the workspace's owner, as `viewer`
+    sees it: the tutor's model is the one `viewer` may have.
 
     `give_starter_files` is False when somebody else is opening the owner's
     workspace (`/workspace/default/owner`): only the owner's own open places
@@ -615,13 +599,16 @@ async def _default_workspace(
         course_event_id, db_session
     )
 
-    tutor = tutor_settings_for(model=model)
-    """Decided here rather than by the panel that draws the control.
+    tutor = await tutor_shown(
+        db_session, viewer, Workspace(kind="work", name="", course_event_id=course_event_id), model
+    )
+    """Decided here rather than by the panel that draws the control, and
+    before any workspace is made, so a model refused makes nothing.
 
     Which levels a model has is settled long before anybody opens a workspace,
     and the load that already carries the starter files' headers and the course
     description can carry it too -- which is what spares the client a second
-    round trip to find out. See `tutor_settings_for`.
+    round trip to find out. See `tutor_shown`.
     """
 
     workspace_id, new = await _work_for(db_session, user_id, course_event_id)
@@ -643,8 +630,7 @@ async def _default_workspace(
         starter_files=starter_files,
         course_event_description=course_event_description,
         encoded_user_id=encode_uuid(user_id),
-        model=None if tutor is None else tutor.model,
-        thinking=None if tutor is None else tutor.thinking,
+        **tutor,
     )
 
 
@@ -765,8 +751,9 @@ async def get_course_event_default_for_owner(
     nobody.
 
     SOMEBODY LET IN BY A GUEST LINK is not told the owner's email, nor the
-    activity's description (the tutor's instructions, which may say more
-    than a visitor should read): both come back empty.
+    activity's description, which may say more than a visitor should read:
+    both come back empty. Their tutor is still told the activity's
+    instructions, by the server (`llms/tutor/briefing.py`).
     """
     owner_id = decode_uuid(owner)
     if owner_id == user_id:
@@ -810,7 +797,7 @@ async def get_course_event_default_for_owner(
     ).one()
 
     default = await _default_workspace(
-        slug_or_course_event_id, db_session, owner_id, model, give_starter_files=False
+        slug_or_course_event_id, db_session, owner_id, model, give_starter_files=False, viewer=user_id
     )
     if by_guest_link:
         owner_email = None

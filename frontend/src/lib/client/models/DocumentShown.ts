@@ -13,7 +13,7 @@
  * write well, and looks at the picture to see what the person sees.
  *
  * PRESENT ONLY WHEN SUCH A DOCUMENT IS OPEN (and no board is), and its
- * presence is what turns on the document tools. See `document_tutor.py`.
+ * presence is what brings the document kit. See `document.py`.
  */
 export type DocumentShown = {
     entry?: (string | null);

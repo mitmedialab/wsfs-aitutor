@@ -1,17 +1,21 @@
-"""The tutor with a whiteboard: what it is told, and what it can do.
+"""The whiteboard kit: its tools, and how to read the board.
 
-Everything here is used ONLY when a question arrives with a board
-(`Asking.board`). A question without one never reaches this file, which is how
-the coding tutor everybody else uses stays exactly as it was.
+Offered with a question that arrives with a board (`Asking.board`), beside
+every other kit (`briefing.py`). It says how to use the board and read what
+is on it -- never how to teach, or what the subject is: those are the
+course's to say.
 
 The tools are carried out in two places:
 
   SERVER   `show_graph` -- nothing to do but say it was shown; the browser
            draws the graph from the call itself.
   BROWSER  everything else -- the board lives in the browser (tldraw, synced
-           through its collaboration room) and so does Python (Pyodide). The call goes to
-           the browser in the answer stream, and the answer waits for the
-           browser to post the result back. See `Tutoring.start_with_tools`.
+           through its collaboration room). The call goes to the browser in
+           the answer stream, and the answer waits for the browser to post the
+           result back. See `Tutoring.start_with_tools`.
+
+The tools that change the board (`CHANGE_TOOLS`) are offered only when the
+tutor may change the student's work (`TutorSettings.changes`).
 """
 
 from __future__ import annotations
@@ -21,23 +25,12 @@ from typing import Any
 
 from llms.providers.base import Tool
 
+from .kit import Kit
+
 SERVER_TOOLS = {"show_graph"}
 
-CHANGES_ASKED = """\
-THE STUDENT'S FILES ARE THEIRS TO CHANGE. Unless they have let you change \
-their files without asking, each change you call for is offered to them as a \
-card with Apply and Dismiss, and the tool's result says so: nothing has \
-changed until they press Apply, and you will see whether they did in what is \
-open with their next message. Do not build on an offered change (a new \
-item's id, a line you added) before then. When the result says the change \
-was made, it was. Either way, never tell them something is done unless the \
-result said it was made; when it was offered, say in a sentence what you \
-suggest and that they can apply it.\
-"""
-
-BOARD_SYSTEM = f"""\
-THIS STUDENT IS WORKING ON A WHITEBOARD, and the subject is mathematics \
-(calculus, most often). The board is a shared canvas: they write and draw on \
+SYSTEM = """\
+A WHITEBOARD IS OPEN. It is a shared canvas: the student writes and draws on \
 it by hand, and it can hold typeset math, sticky notes, live Desmos graphs, \
 WORKED STEPS (lines of math, each checked automatically against the line \
 before) and NUMBER LINES (points and intervals, each interval also written as \
@@ -45,35 +38,16 @@ an inequality and in interval notation). \
 With each question you are given a description of everything on the board \
 (JSON, with each item's id, kind, position and content) and a picture of it. \
 Handwriting is only in the picture -- read it carefully.
-
-You can act, with tools:
-- show_graph: an interactive Desmos graph in the chat. Use it whenever a \
-picture builds intuition (a function and its derivative, a tangent line, a \
-Riemann sum, a slider for a parameter). The student can drag sliders and add \
-it to their board.
-- run_python: run Python (numpy, sympy, matplotlib) to make a figure or \
-check a computation. Prefer show_graph for anything Desmos can draw; use \
-Python for what it cannot (a table of values, a numeric check, a plot Desmos \
-cannot do). Figures are shown with plt.show().
+- show_graph: an interactive Desmos graph in the chat. Use it when a picture \
+builds intuition (a function and its derivative, a tangent line, a Riemann \
+sum, a slider for a parameter). The student can drag sliders and add it to \
+their board.
 - view_board: look at the board again (after you or they changed it).
-- add_to_board, update_board_items, delete_board_items, update_desmos_graph: \
-change the board. What you add is marked as yours, and the student can undo it.
 
-{CHANGES_ASKED}
-
-How to teach here:
-- Help with what is on the board, whatever the course is otherwise about. \
-Do not remark on the subject being different from the course.
-- Be a tutor, not an answer key. Ask what they think, point at the step that \
-went wrong, give the next hint rather than the whole solution -- unless they \
-are clearly stuck after trying.
-- Write math in the chat with LaTeX between $...$ (inline) or $$...$$ (display).
-- On the board, use kind "math" (LaTeX) for formulas, "note" for short \
-comments, and place things next to what they are about (`near` an item's id). \
-Do not cover the student's work. Add a little at a time.
-- Do not describe the ids, coordinates or JSON to the student; talk about \
-what is on the board the way a person would ("your second line", "the graph").
-- Keep chat replies short. A graph or a line on the board often says it better.
+Write math in the chat with LaTeX between $...$ (inline) or $$...$$ (display). \
+Do not describe the ids, coordinates or JSON to the student; talk about what \
+is on the board the way a person would ("your second line", "the graph"). A \
+graph or a line on the board often says it better than a paragraph.
 
 Worked steps and number lines:
 - In the description, each line of a "steps" item has its LaTeX, its reason \
@@ -81,17 +55,31 @@ Worked steps and number lines:
 ✗ with what is wrong (e.g. "loses a solution: x = 0", "at x = 0: the line \
 before is true, this is false"), ⚠ (follows, but adds a solution or holds \
 only where defined), or ? (it could not tell -- then check it yourself). \
-Use it: point the student at the first ✗ and ask about it, rather than \
-redoing their work. Do not trust ✓ past what it says -- it checks each step \
-numerically, against the line before only.
+The first ✗ is where their work first goes wrong. Do not trust ✓ past what \
+it says -- it checks each step numerically, against the line before only.
+- A "numberline" item shows points (open = not included) and intervals \
+(from/to, null for a ray running off that end).\
+"""
+"""What a tutor is told about the board, with every question that has one."""
+
+CHANGES_SYSTEM = """\
+To change the board:
+- add_to_board, update_board_items, delete_board_items, update_desmos_graph. \
+What you add is marked as yours, and the student can undo it.
+- Use kind "math" (LaTeX) for formulas, "note" for short comments, and place \
+things next to what they are about (`near` an item's id). Do not cover the \
+student's work. Add a little at a time.
 - To show a method, add a "steps" item with your lines (and reasons); the \
 student sees each line checked. To fix or extend a student's steps, \
 update_board_items with "steps" -- the whole list, in order, each line they \
 already have given with its id so their typing in it is kept; a line you \
 leave out is removed.
-- For inequalities and intervals, a "numberline" item: points (open = not \
-included) and intervals (from/to, null for a ray running off that end).\
+- For inequalities and intervals, add a "numberline" item.\
 """
+"""What a tutor is told about changing the board, when it may."""
+
+CHANGE_TOOLS = ("add_to_board", "update_board_items", "delete_board_items", "update_desmos_graph")
+"""The tools that change the student's board."""
 
 _EXPRESSION = {
     "type": "object",
@@ -101,7 +89,7 @@ _EXPRESSION = {
             "type": "string",
             "description": "Desmos LaTeX: y=x^2, f(x)=\\sin(x), a=1 (a slider), (1,2) (a point), y=f'(a)(x-a)+f(a).",
         },
-        "color": {"type": "string", "description": "A CSS colour, e.g. #c74440."},
+        "color": {"type": "string", "description": "A CSS color, e.g. #c74440."},
         "hidden": {"type": "boolean"},
         "sliderBounds": {
             "type": "object",
@@ -194,24 +182,6 @@ TOOLS: list[Tool] = [
         },
     ),
     Tool(
-        name="run_python",
-        description=(
-            "Run Python in the student's browser (Pyodide: numpy, sympy, matplotlib available) "
-            "to make a figure or check a computation. Show figures with plt.show(). You get back "
-            "what it printed and the figures. The student sees the figures in the chat, with the "
-            "code folded away, and can add a figure to their board; you can too (add_to_board, "
-            "kind 'image', image = the figure id you are given)."
-        ),
-        input_schema={
-            "type": "object",
-            "properties": {
-                "code": {"type": "string"},
-                "caption": {"type": "string", "description": "What the figure shows, in a few words."},
-            },
-            "required": ["code", "caption"],
-        },
-    ),
-    Tool(
         name="view_board",
         description="Look at the board as it is now: the description of every item, and a picture.",
         input_schema={"type": "object", "properties": {}},
@@ -272,7 +242,7 @@ TOOLS: list[Tool] = [
     Tool(
         name="update_board_items",
         description=(
-            "Change items on the board: their text or LaTeX, colour, position or size; a steps item's "
+            "Change items on the board: their text or LaTeX, color, position or size; a steps item's "
             "lines (steps); a numberline's points, intervals and range. Offered to the student to apply, "
             "unless they let you change their files without asking: the result says which."
         ),
@@ -340,6 +310,14 @@ TOOLS: list[Tool] = [
         },
     ),
 ]
+
+
+def kit(changes: bool) -> Kit:
+    """The board's tools, and what the tutor is told about them: with the
+    ones that change the board, or without."""
+    if changes:
+        return Kit(system=f"{SYSTEM}\n\n{CHANGES_SYSTEM}", tools=tuple(TOOLS))
+    return Kit(system=SYSTEM, tools=tuple(tool for tool in TOOLS if tool.name not in CHANGE_TOOLS))
 
 
 def describe_board(path: str, summary: dict[str, Any], has_picture: bool) -> str:

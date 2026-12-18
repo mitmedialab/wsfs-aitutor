@@ -203,17 +203,14 @@ class ITutor(Protocol):
 
 
 SYSTEM = """\
-You are the tutor embedded in a coding workspace. The person you are helping is \
-learning. Each question names the files on their screen, and what their editor \
-shows of each.
+You are the tutor in a learning workspace. The person you are helping is \
+learning, in a course. Each question names what is on their screen: the files, \
+and what their editor shows of each, and a whiteboard or a document when one \
+is open.
 
-Be direct and brief. Answer the question that was asked, in the fewest words \
-that actually answer it. Prefer showing the line that matters to restating the \
-whole file back at them.
-
-When something is wrong, say what is wrong and why, then how to fix it. When \
-they are close, say what is already right before what is missing. Do not \
-rewrite their work in your own style; it is theirs.
+Help with whatever they have open, whatever the course is otherwise about, \
+unless the course's instructions say otherwise. Do not remark on the subject \
+being different from the course.
 
 If a run on their screen raised, read its output before answering -- the \
 error is usually in it.
@@ -222,8 +219,14 @@ If you have been shown an image, it is something they are looking at -- a \
 screenshot, a photo of a worksheet, a plot their code drew. Read it as \
 carefully as the files.
 
-If you cannot see enough to answer, say what you would need to see.\
+If you cannot see enough to answer, say what you would need to see.
+
+How to teach -- how much to give away, how long to answer, the subject and \
+its words -- is the course's to say, and comes after what your tools are \
+for.\
 """
+"""What every tutor is, said first with every question. It says nothing of
+how to teach: that is the course's and the activity's (`briefing.py`)."""
 
 
 # -- what a question is shown ---------------------------------------------------------
@@ -1141,8 +1144,8 @@ class Tutoring:
         pictures: Callable[[Sequence[str]], Awaitable[list[dict[str, Any]]]],
         preparers: Mapping[str, Preparer] | None = None,
     ) -> str:
-        """`start`, for a tutor that may use tools. See `board_tutor.py` and
-        `code_tutor.py`.
+        """`start`, for a tutor that may use tools. See `briefing.py` and
+        `kit.py`.
 
         `server` does the tools that need nothing from the browser; every
         other call goes to the browser in the answer stream and waits for its
@@ -1170,6 +1173,7 @@ class Tutoring:
         preparers: Mapping[str, Preparer],
     ) -> None:
         tutor = cast(Any, self._tutor)
+        offered = {tool.name for tool in tools}
         answering_model = model or tutor.model
         hard = thinking or tutor.level(model)
         failure: str | None = None
@@ -1209,9 +1213,19 @@ class Tutoring:
                 # (see `Tool` in `llms/providers/base.py`).
                 messages.append(turn or {"role": "assistant", "content": text})
                 for call in calls:
-                    on_server = call.name in server
+                    # ONLY WHAT WAS OFFERED IS CARRIED OUT. A model can name a
+                    # tool it was not given -- one the course's settings left
+                    # out, say -- and that call must not reach the browser,
+                    # which would carry it out.
+                    is_offered = call.name in offered
+                    on_server = is_offered and call.name in server
                     browser_input, result_without_browser, finish = call.input, None, None
-                    if not on_server and call.name in preparers:
+                    if not is_offered:
+                        result_without_browser = {
+                            "ok": False,
+                            "text": f"There is no tool named {call.name} here. Carry on with the tools you have.",
+                        }
+                    elif not on_server and call.name in preparers:
                         browser_input, result_without_browser, finish = await _prepared(preparers[call.name], call.input)
                     await generation.event(
                         {
@@ -1425,7 +1439,7 @@ MOST_TOOL_ROUNDS = 12
 words -- a bound on cost, and on a tutor stuck redrawing the same graph.
 See `test_the_last_round_offers_no_tools_so_the_answer_ends_in_words`.
 
-TWELVE SINCE EVERY QUESTION CAN LOOK AROUND (`code_tutor.py`). Listing the
+TWELVE SINCE EVERY QUESTION CAN LOOK AROUND (`workspace.py`). Listing the
 files, reading two of them, a search, a run's output, then pointing at lines
 and offering a change is seven rounds before a word is said, and the six this
 used to be cut a careful tutor off halfway through looking. Each round sends
@@ -1438,9 +1452,9 @@ ServerTool = Callable[[dict[str, Any]], "dict[str, Any] | Awaitable[dict[str, An
 """A tool carried out on the server: given the call's input, its result
 (`{ok, text, images, data}`), at once or awaited.
 
-EITHER, so that `board_tutor.shown_graph` -- which has nothing to wait for --
+EITHER, so that `board.shown_graph` -- which has nothing to wait for --
 stays a plain function, and a tool that reads the workspace can be a
-coroutine bound to its question (`code_tutor.TutorView`)."""
+coroutine bound to its question (`workspace.TutorView`)."""
 
 Preparer = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 """What the server adds to a browser tool's call before the browser gets it,

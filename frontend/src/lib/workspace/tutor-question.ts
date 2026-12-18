@@ -59,10 +59,14 @@ export const questionsToTheTutor = ({
   /** Said to the add-ons as `acted`. */
   acted: (kind: string, what?: Record<string, unknown>) => void;
   /**
-   * The standing instructions, the model and the thinking level, read as
-   * the question goes: each may have changed since this was made.
+   * The model and the thinking level, read as the question goes: either may
+   * have changed since this was made.
+   *
+   * NO INSTRUCTIONS: how the tutor teaches is the course's and the
+   * activity's to say, in their `TUTOR.md`, and the server reads those itself
+   * (`backend/llms/tutor/briefing.py`).
    */
-  settings: () => { system: string; model: string | undefined; thinking: string | undefined };
+  settings: () => { model: string | undefined; thinking: string | undefined };
 }) =>
   async (text: string, extra: { context?: string; message?: string } = {}) => {
     /**
@@ -105,7 +109,7 @@ export const questionsToTheTutor = ({
       })
       .join("\n\n");
     /**
-     * The problem travels WITH the question, not in `system`: it changes
+     * The problem travels WITH the question, not in the system prompt: it changes
      * from one question to the next, and a system prompt that changes is
      * one no provider can serve from its cache.
      */
@@ -135,11 +139,10 @@ export const questionsToTheTutor = ({
     const files = (snapshotTransaction === undefined ? [] : attachments).filter(
       (one) => !isBoard(one.path) && one.entry !== shownDocument?.entry,
     );
-    const { system, model, thinking } = settings();
+    const { model, thinking } = settings();
     await conversation.ask(
       text,
       files,
-      system,
       snapshotTransaction,
       model,
       thinking,

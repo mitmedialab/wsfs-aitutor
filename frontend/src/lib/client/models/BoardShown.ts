@@ -8,7 +8,7 @@
  *
  * PRESENT ONLY WHEN A BOARD IS OPEN, and its presence is what turns on the
  * board's tools (graphs, figures, editing the board), beside the workspace
- * tools every question is offered (`code_tutor.py`).
+ * tools every question is offered (`workspace.py`).
  */
 export type BoardShown = {
     entry?: (string | null);

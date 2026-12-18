@@ -1,7 +1,7 @@
 <!--
   @component
-  Makes a course event in a course: its name, description (the tutor's system
-  prompt), chat endpoint and when it opens to students, as a date, a time and
+  Makes a course event in a course: its name, description (the tutor's
+  instructions, unless `/activity/TUTOR.md` has some), chat endpoint and when it opens to students, as a date, a time and
   a time zone (`ReleaseInput`). Today at 00:00 in this browser's zone, unless
   changed: open at once. `CourseEventSetup` does this and the rest of an
   event's setup in one panel.

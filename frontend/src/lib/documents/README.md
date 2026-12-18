@@ -52,9 +52,12 @@ keeps work through a lost network is in `lib/workspace/room.svelte.ts`.
 
 A question asked with such a document on screen (and no board) carries all
 three as `Asking.document`, and offers the tutor `view_document` and
-`edit_document` (`backend/llms/tutor/document_tutor.py`), carried out in the
-browser by `lib/tutor/tools.ts`. The whiteboard does the same with its own
-tools (`board_tutor.py`), and is where this design started.
+`edit_document` (the document's kit, `backend/llms/tutor/document.py`),
+carried out in the browser by `lib/tutor/tools.ts`. The whiteboard does the
+same with its own kit (`board.py`), and is where this design started. Either
+way it is the same tutor ([TUTOR.md](../../../../TUTOR.md#one-tutor)): what is
+open decides only which tools it has. `edit_document` is left out where the
+activity says the tutor changes nothing.
 
 ## A new format
 
@@ -68,5 +71,6 @@ recent one to copy.
    `doc.type`, registering a handle here.
 3. A row in `VIEWS` (`views.ts`) deciding it by name and naming its editor,
    which `FileView.svelte` mounts beside the file's text; and a paragraph in
-   `document_tutor.py`'s prompt saying what its JSON means. Add the new
+   `document.py`'s kit saying what its JSON means (what it is, not how to
+   teach with it: that is the course's `TUTOR.md`). Add the new
    extension to the names pinned under `chosenView` there.

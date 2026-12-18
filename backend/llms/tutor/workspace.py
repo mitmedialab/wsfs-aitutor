@@ -1,9 +1,11 @@
 """The tutor in the student's workspace: what it can look at, and what it can offer.
 
-Every question to a tutor that can use tools is offered these (`routes.py`),
-after the board's or the document's own tools when one of those is open. The
-same list every time for each kind of question, so a provider can serve the
-prompt's start from its cache.
+The workspace's KIT (`kit.py`): every question to a tutor that can use tools
+is offered these (`briefing.py`), after the board's or the document's own
+tools when one of those is open -- the reads always, and `propose_edit` and
+`create_file` (`CHANGE_TOOLS`) unless the activity says the tutor changes
+nothing (`TutorSettings.changes`). The same list every time for each kind of
+question, so a provider can serve the prompt's start from its cache.
 
 The tools are carried out in two places:
 
@@ -52,8 +54,9 @@ from wsfs.models import (
 from wsfs.service import Workspaces
 
 from . import tutor as tutoring
+from .kit import Kit
 
-WORKSPACE_SYSTEM = """\
+SYSTEM = """\
 YOU CAN LOOK AROUND THE STUDENT'S WORKSPACE, with tools. Each question names \
 the files on their screen and what their editor shows of each -- the lines in \
 view, the cursor, a selection -- but not what is in them: read what you need. \
@@ -68,32 +71,25 @@ oldest): when, by whom, how big.
 - read_run_output: what their latest runs of a file printed, and whether they \
 raised.
 These see the files as they were when the student asked.
+- show_lines: open a file on their screen and highlight lines in it, to point \
+at code instead of quoting it.
 
-On their screen:
-- show_lines: open a file and highlight lines in it, to point at code instead \
-of quoting it.
-- propose_edit: offer one small change -- the exact text to replace, copied \
-from the file with its indentation, and what to put there instead. The student \
-sees it as a card with the change and an Apply button. Their files are theirs \
-to change: nothing changes unless they press it (or have let you apply your \
-changes yourself, and the result says so), and you are not told whether they \
-did -- read the file again if it matters.
-- create_file: offer a new file, the same way.
-
-How to use them:
-- Look before you guess. When the answer depends on what is in a file, or on \
-what the program printed, read it -- start where their editor is.
-- Point rather than paste: show_lines and a sentence beat copying their code \
-back to them.
-- Offer an edit only when they ask you for code, or are stuck after trying. \
-Keep it to the few lines that matter and say in a sentence what it changes and \
-why. Never rewrite a whole file or hand over a whole solution: the work is \
-theirs.
-- Never say you changed one of their files unless the result said it was \
-applied.\
+Look before you guess: when the answer depends on what is in a file, or on \
+what the program printed, read it -- start where their editor is. Point rather \
+than paste: show_lines and a sentence beat copying their code back to them.\
 """
-"""What a tutor with these tools is told about them. Said with every question
-that offers them, after the system prompts the question already carries."""
+"""What a tutor is told about looking around the workspace. Said with every
+question."""
+
+CHANGES_SYSTEM = """\
+To change their files:
+- propose_edit: one small change to a text file -- the exact text to replace, \
+copied from the file with its indentation, and what to put there instead. Keep \
+it to the lines that matter, and say in a sentence what it changes and why.
+- create_file: a new file.\
+"""
+"""What a tutor is told about changing the student's files, when it may
+(`TutorSettings.changes`)."""
 
 _PATH = {
     "type": "string",
@@ -216,7 +212,7 @@ TOOLS: list[Tool] = [
             "Apply and Dismiss buttons, and nothing changes unless they press Apply (or have let "
             "you apply changes yourself: the result says which). `find` is the exact text to "
             "replace, copied from the file without line numbers and with its indentation, and must "
-            "be in the file exactly once: include a neighbouring line if it is not unique. Answers "
+            "be in the file exactly once: include a neighboring line if it is not unique. Answers "
             "at once, before they choose."
         ),
         input_schema={
@@ -248,7 +244,20 @@ TOOLS: list[Tool] = [
         },
     ),
 ]
-"""Every workspace tool, in the order the model is given them."""
+"""Every workspace tool, in the order the model is given them: the ones that
+look first, then the two that change the student's files (`CHANGE_TOOLS`)."""
+
+CHANGE_TOOLS = ("propose_edit", "create_file")
+"""The tools that change the student's files: offered only when the tutor may
+(`TutorSettings.changes`)."""
+
+
+def kit(changes: bool) -> Kit:
+    """The workspace's tools, and what the tutor is told about them: with the
+    ones that change the student's files, or without."""
+    if changes:
+        return Kit(system=f"{SYSTEM}\n\n{CHANGES_SYSTEM}", tools=tuple(TOOLS))
+    return Kit(system=SYSTEM, tools=tuple(tool for tool in TOOLS if tool.name not in CHANGE_TOOLS))
 
 SERVER_TOOLS = ("list_files", "read_file", "search_files", "file_history", "read_run_output")
 """The ones carried out here; the rest go to the browser."""
@@ -878,6 +887,26 @@ async def _files_at_snapshot(
             content=_Content("text", 0, "text/plain") if version is None else contents.get(version),
         )
     return _FileSet(files=files, as_of="as it was when the student asked")
+
+
+async def text_at(backend: Backend, workspace_id: UUID, path: str) -> str | None:
+    """A text file's contents as they are now, by its path in a workspace
+    (`TUTOR.md`); None when there is no text file there. Read for the server
+    itself, whoever is asking: see `briefing.instructions`."""
+    async with backend.database.session() as session:
+        current = await _current_files(session, backend.schema, workspace_id, None)
+        file = current.files.get(path)
+        if file is None or file.content is None or file.content.kind != "text":
+            return None
+        if file.content_version is None:
+            return ""
+        [one] = await reconstruct.reconstructed(
+            session,
+            backend.schema.text,
+            workspace_id,
+            [Versions(id=file.entry, content_version=file.content_version)],
+        )
+    return one.content.content if isinstance(one.content, TextBody) else None
 
 
 async def _current_files(

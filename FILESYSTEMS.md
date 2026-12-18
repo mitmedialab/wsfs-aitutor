@@ -131,8 +131,10 @@ a guest to keep it so (`backend/routes/__tests__/guest_links.py`). Opening
 the workspace, somebody who came by a guest link is not told the owner's
 email or the activity's description (the tutor's instructions). A guest has
 the tutor panel where the activity has the tutor, with no folders beside
-the workspace, because they may open none, and without the activity's
-instructions.
+the workspace, because they may open none. Their tutor is not taught by the
+course's or the activity's `TUTOR.md`, or by the description, for the same
+reason: it teaches by the default (`instructions` in
+`backend/llms/tutor/briefing.py`).
 
 **Turning it off.** The owner's "Turn off" (`DELETE /workspace/guest-link`)
 deletes every subscription the link made, and ends the session of every
@@ -234,14 +236,27 @@ opens only when the tutor lists, reads or searches inside it. A glob that
 starts with `/activities/<slug>/` opens that activity alone. So a course of
 forty activities costs forty lines until the tutor wants one.
 
-**What the model is told.** Every question that has folders gets
-`FOLDERS_SYSTEM` after the other system prompts. It says:
-- what each folder is for;
-- to follow a `SKILL.md` when doing what it describes;
+**What the model is told.** Every question that has folders gets the
+folders' **kit** (`mounts.kit`, see [TUTOR.md](TUTOR.md#one-tutor)) among
+the other system prompts. `FOLDERS_SYSTEM` says what each folder is for, and
+to follow a `SKILL.md` when doing what it describes. Where the tutor keeps
+notes, `NOTES_SYSTEM` adds:
 - to keep **progress files**;
 - how to write about a student: short, "(they said)", "(I saw)" or "(I
   think)", about learning only, an observation and never a rule, readable by
   the student.
+
+**How to teach: `TUTOR.md`.** `/course/TUTOR.md` and `/activity/TUTOR.md`
+are the course's and the activity's instructions to the tutor, written by
+staff like any other file there. They are not listed with the folders: the
+tutor is told them whole, among the system prompts, the course's then the
+activity's (see [TUTOR.md](TUTOR.md#how-a-course-sets-its-tutor-up)).
+Students may open both folders, and so read them.
+
+**Notes off.** A course or activity whose tutor settings turn notes off
+(`notes`) has no `/tutor` or `/memory` beside the work, and so no progress
+files and no `run_file`, and its Files menu leaves them out. Nothing is
+deleted: what was written before is still there, at the same link.
 
 The question itself carries a listing of the folders, headed by the date:
 - the READMEs and the progress files are written out whole, while they fit

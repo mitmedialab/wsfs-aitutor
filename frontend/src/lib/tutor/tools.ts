@@ -4,8 +4,9 @@
  * When the tutor uses a tool that needs the page -- the whiteboard, Python,
  * the student's editor -- the call arrives in the answer stream and is
  * carried out here; the result goes back to the server, which hands it to
- * the model and carries on. See `backend/llms/tutor/board_tutor.py`,
- * `document_tutor.py` and `code_tutor.py` for the tools themselves.
+ * the model and carries on. See the kits in `backend/llms/tutor/` --
+ * `board.py`, `document.py`, `workspace.py`, `scratch.py` and `mounts.py` --
+ * for the tools themselves, and `briefing.py` for which a question gets.
  *
  * Every question is offered the workspace tools (`code.svelte.ts`); one
  * asked with a board or a structured document open is offered that one's

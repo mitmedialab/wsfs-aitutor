@@ -1,5 +1,5 @@
 from database.models.user import WithUserReference
-from database.models.course import WithCourseReference
+from database.models.course import TutorConfig, WithCourseReference
 from database.sqlmodel_utils.associations import ID, ForeignKeyField, WithTime
 from database.sqlmodel_utils.tablenames import tablename
 from database.sqlmodel_utils.factory import Factory
@@ -25,9 +25,13 @@ class WorkspaceConfig(BaseModel):
     existed read back with the default.
     """
 
-    tutor_enabled: bool = True
+    tutor_enabled: bool = pydantic.Field(
+        default=True,
+        title="The tutor answers",
+        description="Off, a question to the tutor is answered with a short refusal instead: for an exam, say.",
+    )
     """Whether the tutor answers in this activity's workspaces. Off, a question
-    is answered with a short refusal instead (see `routes/tutor_availability.py`)
+    is answered with a short refusal instead (see `routes/tutor_settings.py`)
     -- for an exam, say."""
 
     guest_links: bool = pydantic.Field(
@@ -48,6 +52,17 @@ class WorkspaceConfig(BaseModel):
     course: enrolment, blocks, peer-to-peer. Turning it off ends every guest
     link in the activity, and the access of everybody who came in by one.
     The description is what the admin page's form shows."""
+
+    tutor: TutorConfig = pydantic.Field(
+        default_factory=TutorConfig,
+        title="Tutor",
+        description=(
+            "How the tutor behaves in this activity. A setting left unset here is the "
+            "course's. How it teaches is in the activity's TUTOR.md file, and the course's."
+        ),
+    )
+    """How the tutor behaves in this activity, over its course's
+    (`Course.tutor_config`). See `routes/tutor_settings.py`."""
 
 
 class CourseEvent(

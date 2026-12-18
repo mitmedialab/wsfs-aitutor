@@ -50,6 +50,7 @@ import type { routes__admin__auth__AdminCheck__Response } from '../models/routes
 import type { routes__admin__course__CreateCourse__Request } from '../models/routes__admin__course__CreateCourse__Request';
 import type { routes__admin__course__CreateCourse__Response } from '../models/routes__admin__course__CreateCourse__Response';
 import type { routes__admin__course__ListCourses__Response } from '../models/routes__admin__course__ListCourses__Response';
+import type { routes__admin__course__SetCourseTutorConfig__Request } from '../models/routes__admin__course__SetCourseTutorConfig__Request';
 import type { routes__admin__course_event__AssociateCourseEvent__Request } from '../models/routes__admin__course_event__AssociateCourseEvent__Request';
 import type { routes__admin__course_event__BatchCourseEventBlock__Request } from '../models/routes__admin__course_event__BatchCourseEventBlock__Request';
 import type { routes__admin__course_event__CloneCourseEvent__Request } from '../models/routes__admin__course_event__CloneCourseEvent__Request';
@@ -89,6 +90,7 @@ import type { StrandedDrafts } from '../models/StrandedDrafts';
 import type { StreamEvent } from '../models/StreamEvent';
 import type { ToolAnswer } from '../models/ToolAnswer';
 import type { Transcript } from '../models/Transcript';
+import type { TutorConfig } from '../models/TutorConfig';
 import type { WorkspaceConfig } from '../models/WorkspaceConfig';
 import type { Write } from '../models/Write';
 import type { CancelablePromise } from '../core/CancelablePromise';
@@ -487,6 +489,79 @@ export class DefaultService {
         });
     }
     /**
+     * Get Course Tutor Config Schema
+     * `TutorConfig`'s JSON schema, with the models this server offers as the
+     * model's choices: what the admin page draws a course's tutor settings
+     * form from. Asks for no sign-in.
+     *
+     * Titled and described for the staff who read the form, not with the
+     * class's docstring, which is written for whoever reads the code.
+     * @returns any Successful Response
+     * @throws ApiError
+     */
+    public static courseTutorConfigSchema(): CancelablePromise<Record<string, any>> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/admin/course/tutor-config/schema',
+        });
+    }
+    /**
+     * Get Course Tutor Config
+     * How the tutor behaves across a course (`TutorConfig`): nothing set,
+     * when the course has set nothing. 403 unless the caller administers the
+     * course; 404 if there is no such course.
+     * @returns TutorConfig Successful Response
+     * @throws ApiError
+     */
+    public static courseTutorConfigGet({
+        courseId,
+        autoconnect,
+    }: {
+        courseId: string,
+        autoconnect?: any,
+    }): CancelablePromise<TutorConfig> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/admin/course/tutor-config',
+            query: {
+                'course_id': courseId,
+                'autoconnect': autoconnect,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Set Course Tutor Config
+     * Replace how the tutor behaves across a course, and answer it as
+     * stored. Each activity's own settings hold over these
+     * (`routes/tutor_settings.py`). 403 unless the caller administers the
+     * course; 404 if there is none; 422 for a model the server does not offer.
+     * @returns TutorConfig Successful Response
+     * @throws ApiError
+     */
+    public static courseTutorConfigSet({
+        requestBody,
+        autoconnect,
+    }: {
+        requestBody: routes__admin__course__SetCourseTutorConfig__Request,
+        autoconnect?: any,
+    }): CancelablePromise<TutorConfig> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/admin/course/tutor-config',
+            query: {
+                'autoconnect': autoconnect,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Get Course Events For Course
      * A course's activities, every one marked available, whatever its
      * release.
@@ -655,7 +730,11 @@ export class DefaultService {
     /**
      * Get Workspace Config Schema
      * `WorkspaceConfig`'s JSON schema, which the admin page draws its form
-     * from. Asks for no sign-in.
+     * from, with the models this server offers as the tutor's model's choices.
+     * Asks for no sign-in.
+     *
+     * Titled and described for the staff who read the form, not with the
+     * class's docstring, which is written for whoever reads the code.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -1593,7 +1672,7 @@ export class DefaultService {
      * 403 unless they may open the activity (`roles.require_may_open`: enrolled,
      * not blocked, and for a student, once its date has passed). Nothing stops
      * a second workspace in the same activity; `/workspace/default` opens the
-     * first it finds.
+     * one `filesystems.work_of` finds, the same one every time.
      * @returns routes__workspace__endpoints__CreateWorkspace__Response Successful Response
      * @throws ApiError
      */
@@ -1711,7 +1790,9 @@ export class DefaultService {
      * gets a coherent pair in one answer.
      *
      * FOR LOOKING AT A MODEL, NOT FOR RUNNING ONE: nothing is written down. An
-     * unknown name is refused rather than ignored. See `tutor_settings_for`.
+     * unknown name is refused (422), and so is a model other than the
+     * activity's for somebody who may not choose one (403): see
+     * `routes/tutor_settings.py`.
      * @returns routes__workspace__endpoints__DefaultWorkspaceForCourseEvent__Response Successful Response
      * @throws ApiError
      */
@@ -1758,8 +1839,9 @@ export class DefaultService {
      * nobody.
      *
      * SOMEBODY LET IN BY A GUEST LINK is not told the owner's email, nor the
-     * activity's description (the tutor's instructions, which may say more
-     * than a visitor should read): both come back empty.
+     * activity's description, which may say more than a visitor should read:
+     * both come back empty. Their tutor is still told the activity's
+     * instructions, by the server (`llms/tutor/briefing.py`).
      * @returns routes__workspace__endpoints__DefaultWorkspaceForCourseEventOfUser__Response Successful Response
      * @throws ApiError
      */
@@ -1849,13 +1931,18 @@ export class DefaultService {
      * `activity` in it;
      * - `kind=activity`: the activity's, named by `activity` (slug or encoded id);
      * - `kind=tutor`: the tutor's beside `user`'s work in `activity`;
-     * - `kind=memory`: the notes every tutor keeps on `user` across the course.
+     * - `kind=memory`: what every tutor keeps across the course.
      *
-     * `user` is an encoded id and defaults to the caller: staff look at a
-     * student's notes by naming them. 403 unless the caller may read it
-     * (`routes/filesystems.access`), checked before anything is made; 404 for
-     * a tutor's notes beside work that doesn't exist yet; 400 for a missing
-     * argument.
+     * `user` is an encoded id, the owner of the work these go with, and
+     * defaults to the caller. WHOSE NOTES they are is `filesystems.learner`,
+     * as for the tutor's own folders, so this opens the `/tutor` and `/memory`
+     * the tutor reads beside that work for the caller: staff naming a student
+     * get the student's; a classmate in the student's shared work gets their
+     * own, beside it. 403 unless the caller may read them
+     * (`routes/filesystems.access`), checked before anything is made, and for
+     * notes beside somebody else's work, unless the caller is in that work;
+     * 404 for a tutor's notes beside work that doesn't exist yet; 400 for a
+     * missing argument.
      * @returns routes__workspace__files__OpenFiles__Response Successful Response
      * @throws ApiError
      */

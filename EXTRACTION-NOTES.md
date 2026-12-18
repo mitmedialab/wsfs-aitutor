@@ -47,7 +47,7 @@ Each was read before it was added. All come from the same pinned commit.
 | `backend/__tests__/timestamp.py` | the test of the timestamp helpers kept models use |
 | `backend/.gitignore` | the backend's ignores, with research paths taken out |
 | `backend/routes/desmos.py` | the Desmos proxy, now optional (see below) |
-| `backend/routes/tutor_availability.py` | answers "the tutor is unavailable" when an activity has `tutor_enabled` off |
+| `backend/routes/tutor_availability.py` | answers "the tutor is unavailable" when an activity has `tutor_enabled` off (since folded into `routes/tutor_settings.py`) |
 | `backend/scripts/__init__.py`, `generate_openapi.py` | how `npm run api` writes `openapi.json` |
 | `e2e/README.md`, `e2e/DRIVING-THE-APP.md` | how to run the e2e scripts, and how an agent drives the app |
 | `e2e/browser/drive.mjs`, `e2e/browser/enroll.sh` | used by the other browser scripts to sign in and enrol |

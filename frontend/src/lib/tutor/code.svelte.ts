@@ -2,7 +2,7 @@
  * The tutor's hands on the student's code, in the browser: pointing at lines,
  * and offering changes that the student applies with a click.
  *
- * The tools are `backend/llms/tutor/code_tutor.py`'s; the reads among them
+ * The tools are the workspace kit's (`backend/llms/tutor/workspace.py`); the reads among them
  * (list, read, search, run output) are carried out on the server. These three
  * need the student's screen:
  *
@@ -91,7 +91,7 @@ export function placeOf(text: string, find: string): number | string {
   let count = 1;
   for (let at = text.indexOf(find, first + 1); at !== -1; at = text.indexOf(find, at + 1)) count += 1;
   if (count > 1)
-    return `The text to find is in the file ${count} times. Include a neighbouring line so that it is there once.`;
+    return `The text to find is in the file ${count} times. Include a neighboring line so that it is there once.`;
   return first;
 }
 

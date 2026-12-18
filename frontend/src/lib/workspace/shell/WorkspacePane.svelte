@@ -5,7 +5,7 @@
   parent's height.
 
   ```svelte
-  <WorkspacePane {workspace} {entering} {storage} {room} system="" />
+  <WorkspacePane {workspace} {entering} {storage} {room} />
   ```
 -->
 <script lang="ts">
@@ -25,15 +25,16 @@
   import Workspace, { Model } from "../Workspace.svelte";
   import type { WorkspaceAddOn } from "../../addons";
   import type { Enter } from "../room.svelte";
+  import type { Changes } from "../../tutor/consent.svelte";
 
   let {
     workspace,
     entering,
     storage,
     room,
-    system,
     tutorModel,
     tutorThinking,
+    tutorChanges,
     readonly = false,
     addons = [],
   }: {
@@ -45,12 +46,10 @@
     storage?: Faltering;
     /** What the last pass at making room found. */
     room?: Reclamation;
-    /** Standing instructions for the tutor. See `Workspace.svelte`. */
-    system: string;
     /**
      * Which model answers here, or nothing for the server's default.
      *
-     * Passed straight through, like `system`: this component
+     * Passed straight through, like the two below: this component
      * is the arrangement above the workspace and has no opinion about models.
      * See `Workspace.svelte` for why the prop is not called `model`.
      */
@@ -63,6 +62,8 @@
      * `Workspace.svelte`.
      */
     tutorThinking?: string[];
+    /** What the tutor may do with the work. See `Workspace.svelte`. */
+    tutorChanges?: Changes;
     /**
      * Whether or not the workspace is opened in readonly mode.
      *
@@ -132,9 +133,9 @@
       {workspace}
       {entering}
       {model}
-      {system}
       {tutorModel}
       {tutorThinking}
+      {tutorChanges}
       {readonly}
       {addons}
     />

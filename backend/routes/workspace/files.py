@@ -26,7 +26,7 @@ from routes.workspace.endpoints import (
     DefaultWorkspaceForCourseEvent,
     DefaultWorkspaceForCourseEventOfUser,
     GetWorkspace,
-    tutor_settings_for,
+    tutor_shown,
 )
 from utils.base58 import decode_uuid, encode_uuid
 
@@ -35,32 +35,6 @@ router = APIRouter(prefix="/workspace")
 Opened = Literal["course", "activity", "tutor", "memory"]
 """The kinds `/workspace/files` opens: every kind but a person's work, which
 `/workspace/default` opens."""
-
-ABOUT: dict[Opened, str] = {
-    "course": (
-        "These are the course's own files: its syllabus, guides and anything "
-        "else its staff keep for the whole course. Staff write them; everybody "
-        "in the course, and every tutor, reads them."
-    ),
-    "activity": (
-        "These are one activity's own files: guides and notes its staff keep "
-        "for it. Staff write them; everybody who may open the activity, and "
-        "every tutor in it, reads them."
-    ),
-    "tutor": (
-        "These are the tutor's own files beside one person's work in one "
-        "activity: its notes on how that work is going, and code it ran to "
-        "check something. The tutor writes them; the person and course staff "
-        "read them."
-    ),
-    "memory": (
-        "These are the notes every tutor keeps on one person across the whole "
-        "course. The tutors write them; the person and course staff read them."
-    ),
-}
-"""What each kind is for, said to the tutor when somebody asks a question
-with one open, as `/workspace/default` says the activity's description."""
-
 
 class OpenFiles:
     class Response(DefaultWorkspaceForCourseEventOfUser.Response):
@@ -168,7 +142,6 @@ async def open_files(
     email = None
     if person != user_id:
         email = (await db_session.exec(select(User.email).where(User.id == person))).one_or_none()
-    tutor = tutor_settings_for(model=model)
     readonly = level != "write"
     public = encode_uuid(workspace_id)
 
@@ -192,12 +165,13 @@ async def open_files(
         ),
         course_name=course_name,
         course_event_name=event_name,
-        course_event_description=ABOUT[kind],
+        course_event_description=filesystems.ABOUT[kind],
         new=existing_id is None,
         starter_files=[],
         encoded_user_id=encode_uuid(user_id),
-        model=None if tutor is None else tutor.model,
-        thinking=None if tutor is None else tutor.thinking,
+        **await tutor_shown(
+            db_session, user_id, Workspace(kind=kind, name="", **scope), model
+        ),
     )
 
 

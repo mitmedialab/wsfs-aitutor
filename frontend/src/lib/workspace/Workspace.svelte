@@ -19,7 +19,7 @@
   `activity.ts`. Keeping typing as the page goes: `leaving.ts`.
 
   ```svelte
-  <Workspace {workspace} {entering} model={new Model()} system="" />
+  <Workspace {workspace} {entering} model={new Model()} />
   ```
 -->
 <script lang="ts" module>
@@ -70,6 +70,7 @@
   import { TextSizes } from "./textsize.svelte";
   import { RunHistory } from "./runs.svelte";
   import Assistant from "../tutor/Assistant.svelte";
+  import { consent, type Changes } from "../tutor/consent.svelte";
   import { Thinking } from "../tutor/thinking.svelte";
   import { Conversation } from "../tutor/conversation.svelte";
   import { code } from "../tutor/code.svelte";
@@ -94,8 +95,8 @@
     onEditor,
     onSnapshot,
     oneFileAtATime = false,
-    system,
     tutorModel,
+    tutorChanges,
     tutorThinking,
     readonly = false,
     addons = [],
@@ -132,11 +133,6 @@
      */
     oneFileAtATime?: boolean;
     /**
-     * Standing instructions sent with every question to the tutor, after its
-     * own system prompt. Empty for none.
-     */
-    system: string;
-    /**
      * Which model answers questions here, by the name its provider gives it.
      *
      * `tutorModel` and not `model`, which is taken -- by this component's own
@@ -172,6 +168,18 @@
      * this existed.
      */
     tutorThinking?: string[];
+    /**
+     * What the tutor may do with the student's work here, as the server
+     * resolved it from the activity's and the course's tutor settings:
+     * `never`, `offer` (always a card) or `offer_or_apply` (a card, or made
+     * at once if the student chose so). Undefined is the server's default,
+     * `offer_or_apply`. See `tutor/consent.svelte.ts`.
+     *
+     * THE SERVER ALREADY ACTS ON IT -- a tutor that may change nothing is
+     * not offered the tools to -- so what it decides here is only whether
+     * the student's switch counts and is drawn.
+     */
+    tutorChanges?: Changes;
     /**
      * Nothing can be changed: every editor is read-only, and the tree offers
      * no create, rename, delete or upload.
@@ -250,6 +258,11 @@
    * sets them later.
    */
   $effect(() => thinking.told(tutorThinking ?? []));
+
+  /** The same, for whether changes may be made without asking. */
+  $effect(() => {
+    consent.changes = tutorChanges ?? "offer_or_apply";
+  });
 
   /**
    * What the person does, said to the add-ons as `acted`: the named doors
@@ -478,7 +491,7 @@
       runs,
       conversation,
       acted,
-      settings: () => ({ system, model: tutorModel, thinking: thinking.level }),
+      settings: () => ({ model: tutorModel, thinking: thinking.level }),
     });
 
     const editorProps: EditorHooks = {

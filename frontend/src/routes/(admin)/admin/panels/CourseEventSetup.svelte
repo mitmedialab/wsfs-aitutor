@@ -2,8 +2,9 @@
   @component
   One panel for setting up a course event end to end: create it (or pick an
   existing one) and say when it opens to students (`ReleaseInput`: a date, a
-  time and a time zone), then set its slug, its description -- which is the
-  tutor's system prompt -- and its starter files. Starter files can be added
+  time and a time zone), then set its slug, its description -- which the
+  tutor follows as the activity's instructions unless `/activity/TUTOR.md`
+  says otherwise -- and its starter files. Starter files can be added
   one by one, from a folder, or from a zip. The server gives each workspace
   each starter file once, on its owner's next open; the panel says so beside
   them (see `backend/routes/workspace/starter_files.py`).
@@ -346,7 +347,7 @@
       } else
         record({ label: "Set slug", status: "skipped", detail: `unchanged (${currentSlug || "none"})` });
 
-      // 4. Description, the tutor's system prompt.
+      // 4. Description, the tutor's instructions when there is no /activity/TUTOR.md.
       if (description !== savedDescription) {
         await request("courseEventDescriptionPost", "body", {
           course_event_id: eventId,
@@ -466,7 +467,7 @@
 
     <section class="flex flex-col gap-2">
       <div class="flex items-center justify-between gap-2">
-        <h2 class="font-semibold">3. Description (system prompt)</h2>
+        <h2 class="font-semibold">3. Description (the tutor's instructions, unless /activity/TUTOR.md has some)</h2>
         <label class="btn btn-sm">
           Load from file
           <input type="file" accept=".md,.txt,text/*" class="hidden" onchange={loadDescriptionFromDisk} />

@@ -5,6 +5,73 @@ question carries the chat so far, and names the files on the student's
 screen (`backend/llms/tutor/routes.py`). The model answers in up to twelve
 rounds of tool calls (`MOST_TOOL_ROUNDS` in `tutor.py`), then in words.
 
+## One tutor
+
+There is one tutor. Code, a whiteboard, a deck or a reading: every question
+is answered by the same tutor, briefed in the same order
+(`backend/llms/tutor/briefing.py`):
+
+1. what every tutor is (`SYSTEM` in `tutor.py`): neutral, with no subject
+   and no way of teaching of its own;
+2. its **kits** (`kit.py`), each a few paragraphs and the tools that go with
+   them:
+   - the open whiteboard's (`board.py`) or document's (`document.py`), when
+     one is open;
+   - the workspace's (`workspace.py`): reading the files, and offering
+     changes to them;
+   - its own Python (`scratch.py`), when the tutor runs code;
+   - the folders' (`mounts.py`): `/course`, `/activity`, `/activities`, and
+     `/tutor` and `/memory` when it keeps notes;
+3. what it may do to the student's work (`CHANGES`);
+4. **how to teach**: the course's instructions, then the activity's (see
+   below);
+5. where the question is asked, when it is not somebody's work, and that
+   staff are asking, when they are.
+
+What is on screen decides only which kits a question gets. How the tutor
+behaves (how it teaches, what it may change, whether it keeps notes or runs
+code, which model answers) is set by the course and the activity, never by
+the editor. A question with the same things open in the same activity gets
+the same start every time, so a provider can serve it from its cache.
+
+A tool call the model makes that it was not offered is refused, and never
+reaches the browser (`_converse` in `tutor.py`).
+
+## How a course sets its tutor up
+
+**How it teaches is prose, in files.** Staff write `/course/TUTOR.md` in the
+course's files and `/activity/TUTOR.md` in an activity's, in the app like any
+other file (the Files menu, "Course files" and "Activity files"). The tutor
+reads the course's, then the activity's, and follows the activity's where
+they differ. A course with no `TUTOR.md` gets `DEFAULT_TEACHING`: hint first,
+point at what is off, do not hand over the solution, be brief. An activity
+with no `TUTOR.md` falls back to its description. Each file is cut at 20,000
+characters (`MOST_INSTRUCTIONS`), and the tutor is told so.
+
+Students may open both folders, so staff should write nothing in them they
+would not have a student read. A guest, come by a guest link, may not, and
+their tutor is taught by neither (nor by the description, which a guest is not
+sent). It teaches by the default.
+
+**What it may do is a handful of switches** (`TutorConfig`,
+`backend/database/models/course.py`), set for a course in the admin page's
+"Course tutor settings" and for an activity in its "Workspace settings". An
+activity's setting holds over its course's, and a course's over the default.
+"Not set" falls through (`routes/tutor_settings.py`):
+
+| Setting | Default | What it decides |
+| --- | --- | --- |
+| Changes to the student's work | offer, or apply when allowed | `never`: it is not offered the tools that change the work, and says what to change instead. `offer`: each change is a card. `offer_or_apply`: a card, or made at once if the student turned on "Edits on" |
+| The tutor keeps notes | on | off: no `/tutor` or `/memory`, so no notes, no progress files and no `run_file`; the Files menu leaves them out |
+| The tutor runs code | on | off: no `run_python`. It never runs the student's own code either way |
+| Model | the server's | which model answers. A student cannot name another (`?model=` is refused, 403); staff and platform admins may, to try one |
+| Thinking levels offered | every level the model has | which levels the student's slider offers, of those the model has |
+
+`enabled` (whether the tutor answers at all) stays the activity's
+`tutor_enabled`. The workspace's load answers with what was resolved
+(`model`, `thinking`, `tutor_changes`, `tutor_notes`), and the browser draws
+from that.
+
 ## What a question carries
 
 The files on screen are named, not sent (`_shown` in `tutor.py`). Each one
@@ -27,13 +94,16 @@ files the tutor will be told are on screen.
 
 ## Tutor tools
 
-Every question is offered the workspace tools below. A question asked with
-the whiteboard open also gets the board's tools (`board_tutor.py`), and one
-asked in a structured document (a deck, a beat, a notebook, a molecule, a
-reading) gets `view_document` and `edit_document` (`document_tutor.py`,
-`frontend/src/lib/documents/README.md`). Each kind of question gets the same
-list every time, so a provider can serve the start of the prompt from its
-cache.
+Every question is offered the workspace's reads below, and the tools of the
+other kits it gets (see [One tutor](#one-tutor)). A question asked with the
+whiteboard open also gets the board's tools (`board.py`). One asked in a
+structured document (a deck, a beat, a notebook, a molecule, a reading) gets
+`view_document` and `edit_document` (`document.py`,
+`frontend/src/lib/documents/README.md`). The tools that change the student's
+work (`propose_edit`, `create_file`, `edit_document`, the board's changes)
+are left out when the activity says `never`. The note tools are left out
+when notes are off, `run_python` when the tutor does not run code, and
+`run_file` (which runs a file of its own notes) when either is off.
 
 | Tool | Runs | What it sees or does |
 | --- | --- | --- |
@@ -49,8 +119,9 @@ cache.
 | `edit_file(path, old_text, new_text)` | server | changes text that is in a `/tutor` or `/memory` file exactly once |
 | `delete_file(path)` | server | deletes a file or folder from `/tutor` or `/memory` |
 | `run_file(path)` | browser | runs a Python file from `/tutor` or `/memory` in a kernel of its own, with every folder at its own path; what it writes in `/tutor` and `/memory` is kept |
+| `run_python(code)` | browser | runs a scratch snippet of the tutor's own in the student's browser, to check something or draw a figure |
 
-The reads are in `backend/llms/tutor/code_tutor.py`. The browser tools are in
+The reads are in `backend/llms/tutor/workspace.py`. The browser tools are in
 `frontend/src/lib/tutor/code.svelte.ts`. The card is
 `ProposedChange.svelte`, and the workspace does the changing
 (`codeHands`, in `frontend/src/lib/workspace/handles.ts`). The document's
@@ -69,18 +140,21 @@ search them instead.
 **The student stays in charge of their files.** By default no tool changes
 one. `propose_edit` and `create_file`, `edit_document` and the board's
 changes answer "proposed" at once, and the change happens only when the
-student presses Apply or Create. A student can switch on "let the tutor
+student presses Apply or Create. Where the activity allows it
+(`offer_or_apply`, the default), a student can switch on "let the tutor
 change my files without asking" in the chat's heading. The switch is kept in
-their browser (`consent.svelte.ts`). With it on, the same calls make the
-change at once and answer "applied". The card says it was made without
-asking, and the board and document prompts tell the model not to build on an
-offered change before it is applied (`CHANGES_ASKED`). An applied edit is one
+their browser (`consent.svelte.ts`), and is not drawn where the activity says
+`offer`. With it on, the same calls make the change at once and answer
+"applied". The card says it was made without asking. The tutor is told not to
+build on an offered change before it is applied (`CHANGES` in
+`briefing.py`). An applied edit is one
 step in the editor's undo history, so one Ctrl-Z takes it back. `find` must be
 in the file exactly once, character for character; otherwise the tool refuses
 and tells the model why. Apply checks again, so lines the student has changed
 since are left alone. The model is told to look before it guesses, to point at
 lines rather than paste them, to offer an edit only when asked or stuck, and
-never to rewrite a whole file or solution (`WORKSPACE_SYSTEM`).
+never to rewrite a whole file or solution (`SYSTEM` and `CHANGES_SYSTEM` in
+`workspace.py`).
 
 **Read-only.** A read-only workspace (`readonly_filesystem`), a file an add-on
 keeps read-only, or an activity whose side panel owns the files: the browser
@@ -123,8 +197,14 @@ answer goes on without it (`_carried_out` in `tutor.py`).
 
 ## Adding a tool
 
+A tool belongs to a kit (`kit.py`): the paragraphs that say what it is for,
+and the tools. Add it to the kit it belongs with, or make a kit and add it to
+`briefing_for` in `briefing.py`. A tool that changes the student's work goes
+in the kit's `CHANGE_TOOLS`, so `never` leaves it out. Say what the tool
+does, not how to teach with it: that is the course's to say.
+
 A server tool is a function from the call's input to `{"ok": ..., "text":
-...}`, or a coroutine returning that; `routes.py` binds it to the question.
+...}`, or a coroutine returning that; `briefing.py` binds it to the question.
 A browser tool is listed in a module's `TOOLS` but has no server function: the
 call goes to the browser in the answer stream, `lib/tutor/tools.ts` carries it
 out, and `POST /chat/tools` returns the result. Nothing else is needed for
@@ -150,10 +230,14 @@ least one offered. Kimi offers no `off`: with reasoning off it stops using
 its tools, and answers "can you fix it?" with "I can't directly modify
 files". Gemini offers no `off` because its API has none.
 
-Tests: `backend/llms/tutor/__tests__/workspace_tools.py` (the reads),
+Tests: `backend/llms/tutor/__tests__/briefing.py` (the one tutor: settings,
+kits by what is open and by the switches, the course's and the activity's
+instructions, staff and guests), `backend/routes/__tests__/tutor_settings.py`
+(the routes: the load, `?model=`, the admin settings),
+`backend/llms/tutor/__tests__/workspace_tools.py` (the reads),
 `folders.py` (the tutor's own folders), `tool_rounds.py` (the loop, against
 every provider's fake, and a browser call the server prepares), `replayed.py`
 (earlier answers, and how each provider is given them), `offers.py`, the
 tests at the bottom of `code.svelte.ts` and `ProposedChange.svelte`, and,
-with a real model, `e2e/browser/tutor-code.mjs` and `tutor-documents.mjs`
-(`MODEL=<id>` picks the model).
+with a real model, `e2e/browser/tutor-code.mjs`, `tutor-documents.mjs` and
+`tutor-config.mjs` (`MODEL=<id>` picks the model).
