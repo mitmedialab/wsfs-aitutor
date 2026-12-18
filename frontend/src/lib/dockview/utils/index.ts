@@ -179,11 +179,11 @@ export type DockviewSpecificComponentConstraint = {
  */
 export type SelectivelyRequiredPanelComponentPropsByView<
   T extends RecordLike = RecordLike,
-  Required extends OriginalPanelPropKeys = "params"
+  RequiredKey extends OriginalPanelPropKeys = "params"
 > = {
   [ViewType in ViewKey]: RequiredAndPartial<
     PanelComponentPropsByView<T>[ViewType],
-    Required
+    RequiredKey
   >;
 };
 
@@ -509,8 +509,8 @@ export const createExtendedAPI = <
   };
 
   const addSnippetPanel: Target["addSnippetPanel"] = async (name, ...args) => {
-    const [mounting, panel, reference] = common(prefix.snippet, name, ...args);
-    await mounting;
+    const [pendingMount, panel, reference] = common(prefix.snippet, name, ...args);
+    await pendingMount;
     return { panel, reference };
   };
 
@@ -575,15 +575,15 @@ export const getComponentToMount = <
   }
 
   const { length } = isSnippet ? prefix.snippet : prefix.component;
-  const sanitized = name.slice(length);
+  const bareName = name.slice(length);
   const component = isSnippet
     ? CastedSnippetRender
-    : (components?.[sanitized]! as ConstrainedComponent);
+    : (components?.[bareName]! as ConstrainedComponent);
   const propsPostProcessor = isSnippet
-    ? getSnippetPostProcessor<ViewType, Snippets>(snippets!, sanitized)
+    ? getSnippetPostProcessor<ViewType, Snippets>(snippets!, bareName)
     : undefined;
 
-  return { component, propsPostProcessor, name: sanitized };
+  return { component, propsPostProcessor, name: bareName };
 };
 
 export type Renderables<ViewType extends ViewKey> = Record<

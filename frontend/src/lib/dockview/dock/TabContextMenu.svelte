@@ -27,17 +27,17 @@
   let element = $state<HTMLElement>();
 
   /** Where it ends up once measured, which is only known after a render. */
-  let placed = $state<At>();
+  let placement = $state<At>();
 
-  const within = (edge: number, size: number, wanted: number) =>
-    Math.max(0, Math.min(wanted, edge - size));
+  const within = (edge: number, size: number, position: number) =>
+    Math.max(0, Math.min(position, edge - size));
 
   /** A menu asked for near an edge opens back from it rather than off-screen. */
   $effect(() => {
     if (!element) return;
 
     const { width, height } = element.getBoundingClientRect();
-    placed = {
+    placement = {
       x: within(window.innerWidth, width, at.x),
       y: within(window.innerHeight, height, at.y),
     };
@@ -59,8 +59,8 @@
   tabindex="-1"
   data-dockview-svelte="dockcontextmenu"
   style:position="fixed"
-  style:left={`${(placed ?? at).x}px`}
-  style:top={`${(placed ?? at).y}px`}
+  style:left={`${(placement ?? at).x}px`}
+  style:top={`${(placement ?? at).y}px`}
   style:z-index="99"
 >
   {#if "component" in menu}

@@ -36,16 +36,16 @@ export const panel = <T extends ViewKey>(type?: T) => {
     ? never
     : Group | { id: string };
 
-  interface Customized {
+  interface ConfigBuilder {
     direction: (
       direction: TryGet<"direction", Position>
-    ) => Customized & Chainable<ConfigParameter, Customized>;
+    ) => ConfigBuilder & Chainable<ConfigParameter, ConfigBuilder>;
     reference: (
       reference: Reference | WithReference<Reference>
-    ) => Customized & Chainable<ConfigParameter, Customized>;
+    ) => ConfigBuilder & Chainable<ConfigParameter, ConfigBuilder>;
     group: (
       group: GroupReference
-    ) => Customized & Chainable<ConfigParameter, Customized>;
+    ) => ConfigBuilder & Chainable<ConfigParameter, ConfigBuilder>;
     (): Exclude<ConfigParameter, undefined>;
   }
 
@@ -53,13 +53,13 @@ export const panel = <T extends ViewKey>(type?: T) => {
 
   const proxy = new Proxy(() => options, {
     get(_, prop) {
-      switch (prop as keyof Customized) {
+      switch (prop as keyof ConfigBuilder) {
         case "direction":
           return ((direction) => {
             options["position"] ??= {};
             options["position"]["direction"] = direction;
             return proxy;
-          }) satisfies Customized["direction"];
+          }) satisfies ConfigBuilder["direction"];
         case "reference":
           return ((reference) => {
             options["position"] ??= {};
@@ -68,14 +68,14 @@ export const panel = <T extends ViewKey>(type?: T) => {
                 ? reference
                 : (reference as WithReference).reference;
             return proxy;
-          }) satisfies Customized["reference"];
+          }) satisfies ConfigBuilder["reference"];
         case "group":
           return ((group) => {
             options["position"] ??= {};
             options["position"]["referenceGroup"] =
               typeof group === "string" ? group : (group as { id: string }).id;
             return proxy;
-          }) satisfies Customized["group"];
+          }) satisfies ConfigBuilder["group"];
         default:
           return (setting: any) => {
             options[prop as string] = setting;
@@ -83,7 +83,7 @@ export const panel = <T extends ViewKey>(type?: T) => {
           };
       }
     },
-  }) as Chainable<ConfigParameter, Customized> & Customized;
+  }) as Chainable<ConfigParameter, ConfigBuilder> & ConfigBuilder;
 
   return proxy;
 };
