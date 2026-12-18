@@ -20,10 +20,11 @@ skipped until it is there, and the rest takes effect.
 PEOPLE ARE NOT HERE. Enrollments, blocks, LTI and who is a platform admin
 are about people, and stay in the admin page's panels.
 
-THE FIRST FILE. An activity made before settings were files has none until
-`ensure` writes it from the database, the first time anybody sets something
-or opens its files to change them; the course's likewise. That is also when
-the activity's old starter files (`StarterFile`) move into its `/activity`.
+THE FIRST FILE. Making a course or an activity writes its file (`ensure`,
+from its row). One made before settings were files gets its file at the next
+start (`written_at_start`), or sooner, when anything sets it; that is also
+when an activity's old starter files (`StarterFile`) move into its
+`/activity`.
 """
 
 from __future__ import annotations
@@ -57,6 +58,7 @@ from utils.time import wall_clock_to_instant, zone_named
 from wsfs import place as placing
 from wsfs.backend import get_backend
 from wsfs.main import place
+from wsfs.models import WatchedFile
 from wsfs.tree import Node
 from wsfs.watch import Problem, Watch
 
@@ -516,33 +518,63 @@ async def author_for(session: AsyncSession, course_id: UUID) -> UUID | None:
     return (await session.exec(select(User.id).where(col(User.platform_admin)).order_by(col(User.id)))).first()
 
 
-async def moved_at_start() -> None:
-    """Every activity that still has old starter files gets its settings
-    file, and its starter files move into its files (`ensure`), written as
-    `author_for` its course. At start, before any student's work is given
-    them: until then an activity's old starter files are given to nobody,
-    and nothing records that they were, so nothing is lost by the wait."""
+async def written_at_start() -> None:
+    """Every course and activity that has no settings file yet gets one
+    from its row (`ensure`), written as `author_for` its course, and an
+    activity's old starter files move into its files with it. At start, so
+    staff find the file in its files from the first, and before any
+    student's work is given the starter files: until they move they are
+    given to nobody, and nothing records that they were, so nothing is lost
+    by the wait. One that has nobody to write as keeps waiting, and says so."""
     try:
         async with db.session() as session:
-            waiting = (
+            has_file = (
+                select(Workspace.id)
+                .join(WatchedFile, col(WatchedFile.workspace_id) == col(Workspace.id))
+                .where(col(WatchedFile.name) == SETTINGS)
+                # A row for a file that isn't there says so: no version.
+                .where(col(WatchedFile.looked_at).is_not(None))
+            )
+            activities = (
                 await session.exec(
-                    select(CourseActivity.id, CourseActivity.course_id)
-                    .where(col(CourseActivity.id).in_(select(StarterFile.activity_id)))
+                    select(CourseActivity.id, CourseActivity.course_id).where(
+                        ~select(Workspace.id)
+                        .where(col(Workspace.kind) == "activity")
+                        .where(col(Workspace.activity_id) == col(CourseActivity.id))
+                        .where(col(Workspace.id).in_(has_file))
+                        .exists()
+                        | col(CourseActivity.id).in_(select(StarterFile.activity_id))
+                    )
+                )
+            ).all()
+            courses = (
+                await session.exec(
+                    select(Course.id).where(
+                        ~select(Workspace.id)
+                        .where(col(Workspace.kind) == "course")
+                        .where(col(Workspace.course_id) == col(Course.id))
+                        .where(col(Workspace.id).in_(has_file))
+                        .exists()
+                    )
                 )
             ).all()
     except Exception:
-        _log.exception("finding the activities whose starter files are still to move")
+        _log.exception("finding the courses and activities with no settings file yet")
         return
-    for activity_id, course_id in waiting:
+    waiting: list[tuple[Kind, UUID, UUID]] = [
+        *(("course", course_id, course_id) for course_id in courses),
+        *(("activity", activity_id, course_id) for activity_id, course_id in activities),
+    ]
+    for kind, owner, course_id in waiting:
         try:
             async with db.session() as session:
                 author = await author_for(session, course_id)
             if author is None:
-                _log.warning("activity %s keeps its old starter files: nobody to write them as", activity_id)
+                _log.warning("%s %s has no settings file yet: nobody to write it as", kind, owner)
                 continue
-            await ensure("activity", activity_id, author)
+            await ensure(kind, owner, author)
         except Exception:
-            _log.exception("moving the starter files of activity %s", activity_id)
+            _log.exception("writing the first settings file of %s %s", kind, owner)
 
 
 async def _starter_files_moved(activity_id: UUID, workspace_id: UUID, user: UUID) -> list[str]:

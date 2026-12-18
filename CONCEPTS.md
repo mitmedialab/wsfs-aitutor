@@ -112,7 +112,9 @@ given once, at the same path, on its owner's next open.
 **Layout** (`layout`). What a student sees in an activity: `full`, their
 files and editors with the tutor beside them; `file_and_chat`, one starter
 file (`layout_file`) with the tutor beside it, and the tutor may change only
-that file; or `chat`, the tutor alone.
+that file; or `chat`, the tutor alone, across the whole page. Only a
+student's own work is shaped this way: the activity's, the course's and the
+tutor's files always open whole.
 
 ## Workspaces
 

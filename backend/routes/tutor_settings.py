@@ -170,6 +170,10 @@ async def tutor_settings(
     """A model the server no longer offers is the server's own, rather than
     every question refused over a setting nobody is looking at."""
     assert resolved.changes is not None and resolved.notes is not None and resolved.runs_code is not None
+    shaped = event_config if workspace.kind == "work" else None
+    """The layout shapes a student's own work only: the activity's, the
+    course's and the tutor's files always open whole, or an activity set to
+    `chat` would show the people editing `/activity` nothing but the tutor."""
     return TutorSettings(
         enabled=event_config is None or event_config.tutor_enabled,
         changes=resolved.changes,
@@ -182,8 +186,8 @@ async def tutor_settings(
         instructions=tuple(
             resolved.instructions if resolved.instructions is not None else DEFAULT_INSTRUCTIONS
         ),
-        layout=event_config.layout if event_config is not None else "full",
-        layout_file=_in_work(event_config.layout_file) if event_config is not None else None,
+        layout=shaped.layout if shaped is not None else "full",
+        layout_file=_in_work(shaped.layout_file) if shaped is not None else None,
     )
 
 

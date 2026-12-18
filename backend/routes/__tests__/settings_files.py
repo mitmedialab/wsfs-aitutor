@@ -349,3 +349,28 @@ async def test_old_settings_get_their_first_file_from_the_database(test_session:
     assert settings["name"] == event.name and settings["slug"] == f"activity-{str(event_id)[:8]}"
     assert (await _state(workspace)).problems == []
     assert await _slug(test_session, event_id) == settings["slug"]
+
+
+async def test_at_start_every_course_and_activity_gets_its_settings_file(test_session: TestSession):
+    """Made before settings were files: written from their rows at start,
+    and the activity's old starter files move with them."""
+    course, event, _, _ = await _course(test_session)
+    course_id, course_name, event_id = course.id, course.name, event.id
+    await StarterFile(activity_id=event_id, path="main.py", content="print('old')\n").create(test_session)
+    # The course's files made already, and looked at: a row that says
+    # there is no settings file is not a settings file.
+    await get_backend().watcher.check(await filesystems.made(test_session, "course", course_id=course_id))
+
+    await settings_files.written_at_start()
+
+    course_files = await filesystems.find(test_session, "course", course_id=course_id)
+    assert course_files is not None
+    assert (await _settings(course_files))["name"] == course_name
+    activity_files = await _files_of(test_session, event_id)
+    assert (await _settings(activity_files))["starter_files"] == ["/activity/main.py"]
+    assert await _text(activity_files, "main.py") == "print('old')\n"
+
+    # A second start writes nothing more.
+    before = await _state(activity_files)
+    await settings_files.written_at_start()
+    assert (await _state(activity_files)).current == before.current

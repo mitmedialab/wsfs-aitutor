@@ -248,11 +248,12 @@ and the editor draws them as a form from their schema.
 - **Paths** in the settings name files in `/course/` or `/activity/`. A
   path to a file that isn't there yet is a note, and skipped until it is
   there; the rest of the version takes effect.
-- **The first file.** An activity or course made before settings were files
-  gets its file from its row the first time anything sets it
-  (`settings_files.ensure`). At start, every activity that still has old
-  starter files gets its file then, written as its course's first
-  instructor, and the files move into `/activity`.
+- **The first file.** Making a course or an activity writes its file.
+  One made before settings were files gets its file from its row at the
+  next start (`settings_files.written_at_start`), written as its course's
+  first instructor, and an activity's old starter files move into
+  `/activity` with it. Anything that sets one before then writes it first
+  (`settings_files.ensure`).
 - **Copying an activity** copies its `/activity` files, settings and all,
   and writes the copy's own name, release and link name into the copy's
   file.

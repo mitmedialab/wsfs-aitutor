@@ -230,6 +230,27 @@ async def test_the_layout_says_which_files_the_tutor_may_change(test_session: Te
     assert "propose_edit" not in briefed.preparers
 
 
+async def test_the_layout_shapes_only_a_students_work(test_session: TestSession):
+    """The activity's own files open whole under any layout: staff editing
+    `/activity` of an activity set to `chat` still see their files, and the
+    tutor there may still change them."""
+    here = await _Here.made(test_session)
+    event = await test_session.get(CourseActivity, here.event.id)
+    assert event is not None
+    event.workspace_config = WorkspaceConfig(layout="chat")
+    await test_session.commit()
+    activity_files = await test_session.get(
+        Workspace, await filesystems.made(test_session, "activity", activity_id=here.event.id)
+    )
+    assert activity_files is not None
+
+    assert (await _settings(test_session, here.work)).layout == "chat"
+    shown = await _settings(test_session, activity_files)
+    assert shown.layout == "full" and shown.layout_file is None
+    briefed = await _briefed(test_session, here, asker=here.staff, workspace=activity_files)
+    assert {"propose_edit", "create_file"} <= set(_names(briefed))
+
+
 async def test_what_is_open_brings_its_kit_first_and_the_settings_still_hold(test_session: TestSession):
     here = await _Here.made(test_session)
     on_board = await _briefed(test_session, here, board=BoardShown(path="sketch.tldr", summary={"items": []}))

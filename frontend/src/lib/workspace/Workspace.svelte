@@ -410,7 +410,8 @@
           /* A host's own panel gets more room than the assistant. */
           size: aside ? 420 : 340,
           minimumWidth: 200,
-          maximumWidth: 640,
+          /* Alone on the page (the `chat` layout), it takes the whole width. */
+          ...(layout.kind === "chat" ? {} : { maximumWidth: 640 }),
           position: { direction: "right", referencePanel: dock.reference },
         },
       ),
@@ -571,10 +572,23 @@
 
     cleanup.add(...dockTabs.following());
 
-    /** The one file this layout shows, open from the start. */
+    /**
+     * The one file this layout shows, open from the start: as soon as the
+     * workspace's index holds it, which may be after this runs.
+     */
     if (layout.kind === "file_and_chat" && layout.file) {
-      const shownFile = snapshot().entries.find((one) => one.path === layout.file);
-      if (shownFile) void openEntry({ id: shownFile.entry, path: shownFile.path });
+      const path = layout.file;
+      const opened = () => {
+        const found = workspace.index().at(path);
+        if (found) void openEntry({ id: found.id, path });
+        return found !== undefined;
+      };
+      if (!opened()) {
+        const stop = workspace.watch(() => {
+          if (opened()) stop();
+        });
+        cleanup.add(stop);
+      }
     }
 
     /**

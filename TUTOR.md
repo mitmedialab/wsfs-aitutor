@@ -89,7 +89,9 @@ the student sees. In `file_and_chat`, one starter file beside the chat
 (`layout_file`), the tutor is offered `propose_edit` for that file only, and
 no `create_file`; a call for any other file is answered "not changed" by the
 server, before the browser sees it (`workspace.only_edits`). In `chat`, the
-chat alone, it is offered nothing that changes the work. The workspace's load answers with what was resolved
+chat alone, it is offered nothing that changes the work. A layout is about
+a student's work only: asked in `/activity` or `/course`, the tutor is never
+limited by one, and those files always open whole. The workspace's load answers with what was resolved
 (`model`, `thinking`, `tutor_changes`, `tutor_notes`, `layout`,
 `layout_file`), and the browser draws
 from that.
