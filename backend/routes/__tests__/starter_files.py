@@ -14,7 +14,7 @@ from sqlmodel import col, select
 
 from conftest import TestClient, TestSession
 from database.models.course import Course
-from database.models.course_event import CourseEvent, CourseEventSlug
+from database.models.course_activity import CourseActivity, ActivitySlug
 from database.models.file_system import StarterFile, StarterFileMetaData, StarterFilePlacement
 from database.sqlmodel_utils.management import create_tables_for_models
 from routes.__tests__.roles import course_with_events, someone
@@ -42,21 +42,21 @@ def warming(monkeypatch: pytest.MonkeyPatch) -> list[UUID]:
     return warm_requests
 
 
-async def _activity(session: TestSession, *, peer_to_peer: bool = False) -> tuple[Course, CourseEvent]:
+async def _activity(session: TestSession, *, peer_to_peer: bool = False) -> tuple[Course, CourseActivity]:
     await role_tables(session)
     await create_tables_for_models(
-        session, CourseEventSlug, StarterFile, StarterFileMetaData, StarterFilePlacement, *wsfs.TABLES
+        session, ActivitySlug, StarterFile, StarterFileMetaData, StarterFilePlacement, *wsfs.TABLES
     )
     course, [event] = await course_with_events(session, PAST, peer_to_peer=peer_to_peer)
     return course, event
 
 
-async def _set(client: TestClient, admin: dict[str, str], event: CourseEvent, files: dict[str, str]):
+async def _set(client: TestClient, admin: dict[str, str], event: CourseActivity, files: dict[str, str]):
     """What an admin's Execute in the starter files panel sends."""
     answer = await client.post(
         "/admin/fs/starter_files",
         json={
-            "course_event_id": encode_uuid(event.id),
+            "activity_id": encode_uuid(event.id),
             "starter_files": {path: {"content": text} for path, text in files.items()},
         },
         headers=admin,
@@ -65,9 +65,9 @@ async def _set(client: TestClient, admin: dict[str, str], event: CourseEvent, fi
     return answer.json()
 
 
-async def _open(client: TestClient, header: dict[str, str], event: CourseEvent) -> dict:
+async def _open(client: TestClient, header: dict[str, str], event: CourseActivity) -> dict:
     answer = await client.get(
-        "/workspace/default", params={"slug_or_course_event_id": encode_uuid(event.id)}, headers=header
+        "/workspace/default", params={"slug_or_activity_id": encode_uuid(event.id)}, headers=header
     )
     assert answer.status_code == status.HTTP_200_OK, answer.text
     return answer.json()
@@ -202,7 +202,7 @@ async def test_a_students_own_file_at_a_starter_files_path_is_never_overwritten(
     [placement] = (
         await test_session.exec(select(StarterFilePlacement).where(col(StarterFilePlacement.workspace_id) == workspace))
     ).all()
-    starter = (await test_session.exec(select(StarterFile).where(col(StarterFile.course_event_id) == event.id))).one()
+    starter = (await test_session.exec(select(StarterFile).where(col(StarterFile.activity_id) == event.id))).one()
     assert placement.starter_file_id == starter.id
 
     tree = await _tree(workspace)
@@ -227,7 +227,7 @@ async def test_a_visitor_opening_someone_elses_workspace_places_nothing(
     await _set(test_client, admin, event, {"first.py": "1\n", "second.py": "2\n"})
     visit = await test_client.get(
         "/workspace/default/owner",
-        params={"owner": encode_uuid(owner.id), "slug_or_course_event_id": encode_uuid(event.id)},
+        params={"owner": encode_uuid(owner.id), "slug_or_activity_id": encode_uuid(event.id)},
         headers=visitor,
     )
     assert visit.status_code == status.HTTP_200_OK, visit.text
@@ -292,10 +292,10 @@ async def test_starter_file_paths_no_workspace_could_hold_are_refused_when_set(
         answer = await test_client.post(
             "/admin/fs/starter_files",
             json={
-                "course_event_id": encode_uuid(event.id),
+                "activity_id": encode_uuid(event.id),
                 "starter_files": {path: {"content": text} for path, text in files.items()},
             },
             headers=admin,
         )
         assert answer.status_code == status.HTTP_400_BAD_REQUEST, answer.text
-    assert (await test_session.exec(select(StarterFile).where(col(StarterFile.course_event_id) == event.id))).all() == []
+    assert (await test_session.exec(select(StarterFile).where(col(StarterFile.activity_id) == event.id))).all() == []

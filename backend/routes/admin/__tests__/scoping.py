@@ -1,6 +1,6 @@
 """An assistant or instructor administers their own course, and no other.
 
-Every route behind a course or course-event admin panel is called three ways
+Every route behind a course or activity admin panel is called three ways
 for two courses: by the staff of course A (allowed on A, refused on B), by a
 student of A (refused on both), and by a platform admin (allowed on both).
 """
@@ -8,14 +8,14 @@ student of A (refused on both), and by a platform admin (allowed on both).
 from conftest import TestClient, TestSession
 from database.models.course import Course
 from database.models.course_enrollment import CourseEnrollment, CourseRole
-from database.models.course_event import (
-    CourseEvent,
-    CourseEventRoleAccessBlock,
-    CourseEventSlug,
-    CourseEventUserAccessBlock,
+from database.models.course_activity import (
+    CourseActivity,
+    ActivityRoleAccessBlock,
+    ActivitySlug,
+    ActivityUserAccessBlock,
 )
 from database.models.file_system import StarterFile, StarterFileMetaData
-from database.models.relationships import CoursEventAssociation
+from database.models.relationships import ActivityAssociation
 from database.models.user import User
 from database.sqlmodel_utils.management import create_tables_for_models
 from routes.__tests__.fixture import add_user_and_get_auth_header
@@ -35,22 +35,21 @@ async def tables(session: TestSession):
         session,
         User,
         Course,
-        CourseEvent,
+        CourseActivity,
         CourseEnrollment,
-        CourseEventRoleAccessBlock,
-        CourseEventUserAccessBlock,
-        CourseEventSlug,
-        CoursEventAssociation,
+        ActivityRoleAccessBlock,
+        ActivityUserAccessBlock,
+        ActivitySlug,
+        ActivityAssociation,
         StarterFile,
         StarterFileMetaData,
     )
 
 
 async def event_in(session: TestSession, course: Course):
-    return await CourseEvent(
+    return await CourseActivity(
         name=f"Event {uuid4().hex[:8]}",
         course_id=course.id,
-        description="",
         chat_endpoint="",
         released_at=now(),
     ).create(session)
@@ -73,7 +72,7 @@ async def someone(session: TestSession, course: Course | None, role: CourseRole 
 Call = tuple[str, str, dict[str, Any]]
 
 
-def calls(course: Course, event: CourseEvent, other_event: CourseEvent, user: User) -> dict[str, Call]:
+def calls(course: Course, event: CourseActivity, other_event: CourseActivity, user: User) -> dict[str, Call]:
     """Every course-panel route, aimed at `course` and its `event`.
 
     `other_event` is a second event in the same course: an association needs
@@ -83,24 +82,23 @@ def calls(course: Course, event: CourseEvent, other_event: CourseEvent, user: Us
         "events for course": ("get", "/admin/for_course", {"params": {"course_id_str": encode_uuid(course.id)}}),
         "create event": (
             "post",
-            "/admin/course_event/create",
-            {"json": {"course_id": encode_uuid(course.id), "name": f"New {uuid4().hex[:8]}", "description": "", "chat_endpoint": "", "release_local": "2027-01-05T09:00", "time_zone": "America/New_York"}},
+            "/admin/activity/create",
+            {"json": {"course_id": encode_uuid(course.id), "name": f"New {uuid4().hex[:8]}", "chat_endpoint": "", "release_local": "2027-01-05T09:00", "time_zone": "America/New_York"}},
         ),
-        "associate": ("post", "/admin/course_event/associate", {"json": {"support": encode_uuid(other_event.id), "target": e}}),
-        "associations": ("get", "/admin/course_event/associations", {"params": {"course_event_id_str": e}}),
-        "description": ("post", "/admin/description", {"json": {"course_event_id": e, "description": "d"}}),
-        "config": ("get", "/admin/workspace/config", {"params": {"course_event_id": e}}),
-        "set config": ("post", "/admin/workspace/config", {"json": {"course_event_id": e, "config": {}}}),
-        "block": ("post", "/admin/course_event/block", {"json": {"course_event_id": e, "type": "user", "value": encode_uuid(user.id), "action": "add"}}),
-        "details": ("get", "/admin/course_event/update", {"params": {"course_event_id_str": e}}),
-        "update": ("post", "/admin/course_event/update", {"json": {"course_event_id": e, "name": f"Renamed {uuid4().hex[:8]}", "description": "", "peer2peer": False, "release_local": "2027-01-05T09:00", "time_zone": "UTC"}}),
-        "set release": ("post", "/admin/course_event/release", {"json": {"course_event_id": e, "release_local": "2027-01-05T09:00", "time_zone": "Europe/Berlin"}}),
-        "batch block": ("post", "/admin/course_event/block/batch", {"json": {"course_event_id": e, "emails": [user.email], "action": "add"}}),
-        "slug": ("get", "/admin/course_event/slug", {"params": {"course_event_id": e}}),
-        "set slug": ("post", "/admin/course_event/slug", {"params": {"course_event_id": e, "slug": f"slug-{uuid4().hex[:8]}"}}),
-        "starter files": ("get", "/admin/fs/starter_files", {"params": {"course_event_id": e}}),
-        "set starter files": ("post", "/admin/fs/starter_files", {"json": {"course_event_id": e, "starter_files": {}}}),
-        "clone": ("post", "/admin/course_event/clone", {"json": {"course_event_id": e, "name": f"Copy {uuid4().hex[:8]}"}}),
+        "associate": ("post", "/admin/activity/associate", {"json": {"support": encode_uuid(other_event.id), "target": e}}),
+        "associations": ("get", "/admin/activity/associations", {"params": {"activity_id_str": e}}),
+        "config": ("get", "/admin/workspace/config", {"params": {"activity_id": e}}),
+        "set config": ("post", "/admin/workspace/config", {"json": {"activity_id": e, "config": {}}}),
+        "block": ("post", "/admin/activity/block", {"json": {"activity_id": e, "type": "user", "value": encode_uuid(user.id), "action": "add"}}),
+        "details": ("get", "/admin/activity/update", {"params": {"activity_id_str": e}}),
+        "update": ("post", "/admin/activity/update", {"json": {"activity_id": e, "name": f"Renamed {uuid4().hex[:8]}", "peer2peer": False, "release_local": "2027-01-05T09:00", "time_zone": "UTC"}}),
+        "set release": ("post", "/admin/activity/release", {"json": {"activity_id": e, "release_local": "2027-01-05T09:00", "time_zone": "Europe/Berlin"}}),
+        "batch block": ("post", "/admin/activity/block/batch", {"json": {"activity_id": e, "emails": [user.email], "action": "add"}}),
+        "slug": ("get", "/admin/activity/slug", {"params": {"activity_id": e}}),
+        "set slug": ("post", "/admin/activity/slug", {"params": {"activity_id": e, "slug": f"slug-{uuid4().hex[:8]}"}}),
+        "starter files": ("get", "/admin/fs/starter_files", {"params": {"activity_id": e}}),
+        "set starter files": ("post", "/admin/fs/starter_files", {"json": {"activity_id": e, "starter_files": {}}}),
+        "clone": ("post", "/admin/activity/clone", {"json": {"activity_id": e, "name": f"Copy {uuid4().hex[:8]}"}}),
     }
 
 
@@ -175,7 +173,7 @@ async def test_an_association_needs_both_activities_to_be_yours(
 
     for support, target in ((b_event, a_event), (a_event, b_event)):
         response = await test_client.post(
-            "/admin/course_event/associate",
+            "/admin/activity/associate",
             headers=header,
             json={"support": encode_uuid(support.id), "target": encode_uuid(target.id)},
         )
@@ -192,12 +190,12 @@ async def test_a_copy_goes_only_from_a_course_you_staff_to_a_course_you_staff(
     user, header = await someone(test_session, a, "instructor")
     await CourseEnrollment(user_id=user.id, course_id=b.id, role="assistant").create(test_session)
 
-    async def copy(event: CourseEvent, into: Course) -> int:
+    async def copy(event: CourseActivity, into: Course) -> int:
         response = await test_client.post(
-            "/admin/course_event/clone",
+            "/admin/activity/clone",
             headers=header,
             json={
-                "course_event_id": encode_uuid(event.id),
+                "activity_id": encode_uuid(event.id),
                 "name": f"Copy {uuid4().hex[:8]}",
                 "course_id": encode_uuid(into.id),
             },
@@ -218,10 +216,10 @@ async def test_an_unknown_activity_is_refused_to_staff_and_not_found_by_admins(
     a, _ = await course_with_event(test_session)
     _, staff = await someone(test_session, a, "instructor")
     _, admin = await someone(test_session, None, None, platform_admin=True)
-    nowhere = {"params": {"course_event_id_str": encode_uuid(uuid4())}}
+    nowhere = {"params": {"activity_id_str": encode_uuid(uuid4())}}
 
-    staff_answer = await test_client.get("/admin/course_event/update", headers=staff, **nowhere)
-    admin_answer = await test_client.get("/admin/course_event/update", headers=admin, **nowhere)
+    staff_answer = await test_client.get("/admin/activity/update", headers=staff, **nowhere)
+    admin_answer = await test_client.get("/admin/activity/update", headers=admin, **nowhere)
     assert (staff_answer.status_code, admin_answer.status_code) == (FORBIDDEN, 404)
 
 
@@ -255,9 +253,9 @@ async def test_a_role_block_names_a_course_role(
 
     async def block(value: str) -> int:
         response = await test_client.post(
-            "/admin/course_event/block",
+            "/admin/activity/block",
             headers=header,
-            json={"course_event_id": encode_uuid(event.id), "type": "role", "value": value, "action": "add"},
+            json={"activity_id": encode_uuid(event.id), "type": "role", "value": value, "action": "add"},
         )
         return response.status_code
 

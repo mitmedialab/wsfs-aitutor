@@ -34,7 +34,7 @@ WHERE. The launch's course in the platform (its *context*, in the launch's
 deployment) is remembered,
 and enrolls people only once an administrator has connected it to a course
 here. The link's custom parameter `activity` (or an `activity` in the URL the
-link targets) names the course event to open.
+link targets) names the activity to open.
 
 TWO AT ONCE -- a class clicking a new link together, or a double click -- take
 turns: what each would make (an account, a course, an enrollment) is decided
@@ -54,7 +54,7 @@ from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from database.models.course_enrollment import CourseEnrollment
-from database.models.course_event import CourseEvent, CourseEventSlug
+from database.models.course_activity import CourseActivity, ActivitySlug
 from database.models.user import User
 from database.sqlmodel_utils.associations import ID
 from database.sqlmodel_utils.locks import one_at_a_time
@@ -185,7 +185,7 @@ async def enroll(session: AsyncSession, user: User, course_id: ID) -> None:
 
 
 def activity_of(launch: Launch) -> str | None:
-    """The course event the link names: its `activity` custom parameter, or
+    """The activity the link names: its `activity` custom parameter, or
     an `activity` in the URL it targets."""
     activity = launch.custom.get("activity", "").strip()
     if activity:
@@ -215,9 +215,9 @@ async def landing(
         return ("go", "/")
     event = (
         await session.exec(
-            select(CourseEvent)
-            .join(CourseEventSlug, col(CourseEventSlug.course_event_id) == col(CourseEvent.id))
-            .where(col(CourseEventSlug.slug) == activity)
+            select(CourseActivity)
+            .join(ActivitySlug, col(ActivitySlug.activity_id) == col(CourseActivity.id))
+            .where(col(ActivitySlug.slug) == activity)
         )
     ).first()
     if event is None:

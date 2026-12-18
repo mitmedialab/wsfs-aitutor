@@ -4,7 +4,7 @@ A user is a platform admin or not (`users.platform_admin`); `student`,
 `assistant` and `instructor` are on an enrollment and hold in that course only
 (`routes/roles.py`). Each rule is tested here:
 
-- the activities list (`/course-event/all`) shows each enrolled course apart,
+- the activities list (`/activity/all`) shows each enrolled course apart,
   with the asker's role in it;
 - the admin page answers platform admins and anybody who staffs a course;
   making courses and users, enrolling, and the encode/decode routes answer
@@ -24,18 +24,18 @@ A user is a platform admin or not (`users.platform_admin`); `student`,
 from conftest import TestClient, TestSession
 from database.models.course import Course
 from database.models.course_enrollment import CourseEnrollment, CourseRole
-from database.models.course_event import (
-    CourseEvent,
-    CourseEventRoleAccessBlock,
-    CourseEventSlug,
-    CourseEventUserAccessBlock,
+from database.models.course_activity import (
+    CourseActivity,
+    ActivityRoleAccessBlock,
+    ActivitySlug,
+    ActivityUserAccessBlock,
 )
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
 from routes.__tests__.fixture import add_user_and_get_auth_header
-from routes.course_event import GetAllCourseEvents
+from routes.activity import GetAllActivities
 from utils.base58 import encode_uuid
 from utils.time import now
 
@@ -51,11 +51,11 @@ async def tables(session: TestSession):
         session,
         User,
         Course,
-        CourseEvent,
+        CourseActivity,
         CourseEnrollment,
-        CourseEventRoleAccessBlock,
-        CourseEventUserAccessBlock,
-        CourseEventSlug,
+        ActivityRoleAccessBlock,
+        ActivityUserAccessBlock,
+        ActivitySlug,
         Workspace,
         WorkspaceSubscription,
     )
@@ -82,10 +82,9 @@ async def someone(session: TestSession, *in_courses: tuple[Course, CourseRole], 
 async def course_with_events(session: TestSession, *days_from_now: int, peer_to_peer=False):
     course = await Course(name=f"Course {uuid4().hex}", description="").create(session)
     events = [
-        await CourseEvent(
+        await CourseActivity(
             name=f"Event {uuid4().hex[:8]}",
             course_id=course.id,
-            description="",
             chat_endpoint="",
             peer_to_peer=peer_to_peer,
             released_at=now() + timedelta(days=days),
@@ -96,9 +95,9 @@ async def course_with_events(session: TestSession, *days_from_now: int, peer_to_
 
 
 async def listed(test_client: TestClient, header, course: Course):
-    response = await test_client.get("/course-event/all", headers=header)
+    response = await test_client.get("/activity/all", headers=header)
     assert response.status_code == status.HTTP_200_OK
-    courses = GetAllCourseEvents.Response(**response.json()).courses
+    courses = GetAllActivities.Response(**response.json()).courses
     return {
         entry.id: entry
         for listed_course in courses
@@ -116,11 +115,11 @@ async def test_each_course_is_listed_apart_with_the_askers_role_in_it(
     learning, (opens_later,) = await course_with_events(test_session, 3)
     teaching, (not_yet,) = await course_with_events(test_session, 3)
     empty_course = await Course(name=f"Course {uuid4().hex}", description="").create(test_session)
-    await CourseEventSlug(course_event_id=opens_later.id, slug=f"later-{uuid4().hex[:8]}").create(test_session)
+    await ActivitySlug(activity_id=opens_later.id, slug=f"later-{uuid4().hex[:8]}").create(test_session)
     _, header = await someone(test_session, (learning, "student"), (teaching, "instructor"), (empty_course, "student"))
 
-    response = await test_client.get("/course-event/all", headers=header)
-    courses = {course.id: course for course in GetAllCourseEvents.Response(**response.json()).courses}
+    response = await test_client.get("/activity/all", headers=header)
+    courses = {course.id: course for course in GetAllActivities.Response(**response.json()).courses}
 
     assert set(courses) == {encode_uuid(c.id) for c in (learning, teaching, empty_course)}
     as_student, as_staff, empty = (courses[encode_uuid(c.id)] for c in (learning, teaching, empty_course))
@@ -131,8 +130,8 @@ async def test_each_course_is_listed_apart_with_the_askers_role_in_it(
     assert (empty.role, empty.activities) == ("student", [])
 
 
-async def slug_of(session: TestSession, event: CourseEvent) -> str:
-    return (await session.exec(select(CourseEventSlug.slug).where(CourseEventSlug.course_event_id == event.id))).one()
+async def slug_of(session: TestSession, event: CourseActivity) -> str:
+    return (await session.exec(select(ActivitySlug.slug).where(ActivitySlug.activity_id == event.id))).one()
 
 
 async def test_the_admin_page_answers_platform_admins_and_course_staff(
@@ -231,11 +230,11 @@ async def test_a_block_on_a_role_hides_the_activity_from_that_role_in_its_course
         test_session, -1, -1, -1
     )
     b, _ = await course_with_events(test_session)
-    await CourseEventRoleAccessBlock(course_event_id=no_students.id, role="student").create(
+    await ActivityRoleAccessBlock(activity_id=no_students.id, role="student").create(
         test_session
     )
-    await CourseEventRoleAccessBlock(
-        course_event_id=no_assistants.id, role="assistant"
+    await ActivityRoleAccessBlock(
+        activity_id=no_assistants.id, role="assistant"
     ).create(test_session)
 
     async def sees(*in_courses, platform_admin=False):
@@ -265,28 +264,26 @@ async def test_who_may_join_a_shared_workspace(
 ):
     await tables(test_session)
     course, (solo,) = await course_with_events(test_session, -1)
-    pairs = await CourseEvent(
+    pairs = await CourseActivity(
         name=f"Pairs {uuid4().hex[:8]}",
         course_id=course.id,
-        description="",
         chat_endpoint="",
         peer_to_peer=True,
         released_at=now() - timedelta(days=1),
     ).create(test_session)
-    later = await CourseEvent(
+    later = await CourseActivity(
         name=f"Later {uuid4().hex[:8]}",
         course_id=course.id,
-        description="",
         chat_endpoint="",
         peer_to_peer=True,
         released_at=now() + timedelta(days=7),
     ).create(test_session)
     elsewhere, _ = await course_with_events(test_session)
 
-    async def workspace_of(event: CourseEvent, *in_courses, shared=True):
+    async def workspace_of(event: CourseActivity, *in_courses, shared=True):
         owner, _ = await someone(test_session, *in_courses)
         workspace = await Workspace(
-            name="w", user_id=owner.id, course_event_id=event.id
+            name="w", user_id=owner.id, activity_id=event.id
         ).create(test_session)
         if shared:
             await workspace.share(test_session)
@@ -295,8 +292,8 @@ async def test_who_may_join_a_shared_workspace(
     async def join(workspace: Workspace, *in_courses, platform_admin=False, blocked=False) -> int:
         user, header = await someone(test_session, *in_courses, platform_admin=platform_admin)
         if blocked:
-            await CourseEventUserAccessBlock(
-                course_event_id=workspace.course_event_id, user_id=user.id
+            await ActivityUserAccessBlock(
+                activity_id=workspace.activity_id, user_id=user.id
             ).create(test_session)
         response = await test_client.post(
             "/workspace/subscribe",

@@ -20,10 +20,10 @@ Nothing is cached. A role changed by an admin holds from the next request.
 """
 
 from database.models.course_enrollment import CourseEnrollment, CourseRole
-from database.models.course_event import (
-    CourseEvent,
-    CourseEventRoleAccessBlock,
-    CourseEventUserAccessBlock,
+from database.models.course_activity import (
+    CourseActivity,
+    ActivityRoleAccessBlock,
+    ActivityUserAccessBlock,
     is_released,
 )
 from database.models.user import User
@@ -108,17 +108,17 @@ async def may_use_admin(session: AsyncSession, user_id: ID) -> bool:
     return len(await staffed_courses(session, user_id)) > 0
 
 
-async def course_of_event(session: AsyncSession, course_event_id: ID) -> ID | None:
+async def course_of_activity(session: AsyncSession, activity_id: ID) -> ID | None:
     """The course an activity belongs to; None if there is no such activity."""
     return (
         await session.exec(
-            select(CourseEvent.course_id).where(CourseEvent.id == course_event_id)
+            select(CourseActivity.course_id).where(CourseActivity.id == activity_id)
         )
     ).one_or_none()
 
 
 NOT_YOURS = "You do not administer this course."
-"""The detail of every 403 `require_course` and `require_event` raise."""
+"""The detail of every 403 `require_course` and `require_activity` raise."""
 
 
 async def require_course(session: AsyncSession, user_id: ID, course_id: ID) -> None:
@@ -127,17 +127,17 @@ async def require_course(session: AsyncSession, user_id: ID, course_id: ID) -> N
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=NOT_YOURS)
 
 
-async def require_event(
-    session: AsyncSession, user_id: ID, course_event_id: ID
+async def require_activity(
+    session: AsyncSession, user_id: ID, activity_id: ID
 ) -> None:
-    """Refuse (403) unless this user may administer the event's course.
+    """Refuse (403) unless this user may administer the activity's course.
 
-    A platform admin passes whether or not the event exists, so a route answers
-    them as it always has (a 404, say). Anybody else is refused for an event
-    there is no course to check against."""
+    A platform admin passes whether or not the activity exists, so a route
+    answers them as it always has (a 404, say). Anybody else is refused for an
+    activity there is no course to check against."""
     if await is_platform_admin(session, user_id):
         return
-    course_id = await course_of_event(session, course_event_id)
+    course_id = await course_of_activity(session, activity_id)
     if course_id is None or not await may_administer_course(
         session, user_id, course_id
     ):
@@ -148,10 +148,10 @@ NOT_ENROLLED = "You are not enrolled in this activity's course."
 NOT_FOR_YOU = "This activity is not open to you."
 
 
-async def require_may_open(session: AsyncSession, user_id: ID, course_event_id: ID) -> None:
+async def require_may_open(session: AsyncSession, user_id: ID, activity_id: ID) -> None:
     """Refuse (403) unless this user may open the activity.
 
-    The rule `/course-event/all` lists by, so a link opens exactly what the
+    The rule `/activity/all` lists by, so a link opens exactly what the
     list offers:
     - enrolled in the activity's course, in any role (`NOT_ENROLLED`; also for
       an activity that doesn't exist, which isn't told apart);
@@ -164,23 +164,23 @@ async def require_may_open(session: AsyncSession, user_id: ID, course_event_id: 
     See `routes/__tests__/opening.py`.
     """
     event = (
-        await session.exec(select(CourseEvent).where(CourseEvent.id == course_event_id))
+        await session.exec(select(CourseActivity).where(CourseActivity.id == activity_id))
     ).one_or_none()
     role = None if event is None else await role_in_course(session, user_id, event.course_id)
     if event is None or role is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=NOT_ENROLLED)
     is_blocked = (
         await session.exec(
-            select(CourseEventUserAccessBlock.id).where(
-                CourseEventUserAccessBlock.course_event_id == course_event_id,
-                CourseEventUserAccessBlock.user_id == user_id,
+            select(ActivityUserAccessBlock.id).where(
+                ActivityUserAccessBlock.activity_id == activity_id,
+                ActivityUserAccessBlock.user_id == user_id,
             )
         )
     ).first() is not None or (
         await session.exec(
-            select(CourseEventRoleAccessBlock.id).where(
-                CourseEventRoleAccessBlock.course_event_id == course_event_id,
-                CourseEventRoleAccessBlock.role == role,
+            select(ActivityRoleAccessBlock.id).where(
+                ActivityRoleAccessBlock.activity_id == activity_id,
+                ActivityRoleAccessBlock.role == role,
             )
         )
     ).first() is not None

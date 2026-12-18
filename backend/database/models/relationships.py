@@ -1,4 +1,4 @@
-from database.models.course_event import CourseEvent, WithCourseEventReference
+from database.models.course_activity import CourseActivity, WithActivityReference
 from database.sqlmodel_utils.associations import ID, ForeignKeyField
 from database.sqlmodel_utils.tablenames import tablename
 from database.sqlmodel_utils.factory import Factory
@@ -7,37 +7,34 @@ from sqlmodel import select, and_
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 
-class CoursEventAssociation(
-    WithCourseEventReference,
+class ActivityAssociation(
+    WithActivityReference,
     Factory,
     tablename("plural"),
     table=True,
 ):
-    """Shows the work of one activity (`supporting_course_event_id`) beside
-    another's (`course_event_id`).
+    """Shows the work of one activity (`supporting_activity_id`) beside
+    another's (`activity_id`)."""
 
-    TODO: Rename to CourseEventToCourseEvent. Also note misspelling in cours(e).
-    """
-
-    supporting_course_event_id: ID = ForeignKeyField(
-        CourseEvent,
+    supporting_activity_id: ID = ForeignKeyField(
+        CourseActivity,
         nullable=False,
-        description="The id of the associated course event.",
+        description="The id of the associated activity.",
     )
 
     @classmethod
-    async def Get_Associations(cls, db_session: AsyncSession, course_event_id: ID):
+    async def Get_Associations(cls, db_session: AsyncSession, activity_id: ID):
         """The activities whose work is shown beside this one's."""
         return (
             await db_session.exec(
-                select(CourseEvent)
+                select(CourseActivity)
                 .join(
-                    CoursEventAssociation,
+                    ActivityAssociation,
                     and_(
-                        CoursEventAssociation.supporting_course_event_id
-                        == CourseEvent.id
+                        ActivityAssociation.supporting_activity_id
+                        == CourseActivity.id
                     ),
                 )
-                .where(CoursEventAssociation.course_event_id == course_event_id)
+                .where(ActivityAssociation.activity_id == activity_id)
             )
         ).all()

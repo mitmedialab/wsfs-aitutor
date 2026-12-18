@@ -24,14 +24,14 @@ from conftest import (
     TestAdminHeader,
     TestClient,
     TestCourse,
-    TestCourseEvent,
+    TestActivity,
     TestSession,
     TestStudent,
     TestStudentHeader,
 )
 from database.models.course import Course
 from database.models.course_enrollment import CourseEnrollment
-from database.models.course_event import CourseEvent, CourseEventSlug
+from database.models.course_activity import CourseActivity, ActivitySlug
 from database.models.user import User
 from database.sqlmodel_utils.management import create_tables_for_models
 from lti.__tests__.mock_platform import (
@@ -56,7 +56,7 @@ TOOL = "https://tool.example.org"
 @pytest.fixture
 async def lti(test_session: TestSession, test_client: TestClient, monkeypatch: pytest.MonkeyPatch):
     await create_tables_for_models(
-        test_session, User, Course, CourseEvent, CourseEventSlug, CourseEnrollment, *TABLES
+        test_session, User, Course, CourseActivity, ActivitySlug, CourseEnrollment, *TABLES
     )
     test_client.cookies.clear()
     monkeypatch.setenv("LTI_TOOL_URL", TOOL)
@@ -81,9 +81,9 @@ async def _register(session: TestSession, platform: MockPlatform, trust_email: b
     return row
 
 
-async def _activity(session: TestSession, event: TestCourseEvent) -> str:
+async def _activity(session: TestSession, event: TestActivity) -> str:
     slug = f"week-1-{uuid.uuid4().hex[:6]}"
-    await CourseEventSlug(course_event_id=event.id, slug=slug).create(session)
+    await ActivitySlug(activity_id=event.id, slug=slug).create(session)
     return slug
 
 
@@ -201,12 +201,12 @@ async def test_a_first_launch_makes_a_student_enrolls_them_and_opens_the_activit
     test_session: TestSession,
     test_client: TestClient,
     test_course: TestCourse,
-    test_course_event: TestCourseEvent,
+    test_activity: TestActivity,
 ):
     course_id = test_course.id
     row = await _register(test_session, lti)
     await _connect(test_session, row, test_course)
-    activity = await _activity(test_session, test_course_event)
+    activity = await _activity(test_session, test_activity)
 
     response, auth_params, _ = await _launch(test_client, lti, **{claim("custom"): {"activity": activity}})
     assert response.status_code == status.HTTP_303_SEE_OTHER, response.text
@@ -293,11 +293,11 @@ async def test_where_a_launch_lands(
     test_session: TestSession,
     test_client: TestClient,
     test_course: TestCourse,
-    test_course_event: TestCourseEvent,
+    test_activity: TestActivity,
 ):
     row = await _register(test_session, lti)
     await _connect(test_session, row, test_course)
-    activity = await _activity(test_session, test_course_event)
+    activity = await _activity(test_session, test_activity)
 
     # Named in the URL the link targets, rather than a custom parameter.
     by_url, _, _ = await _launch(
@@ -314,8 +314,8 @@ async def test_where_a_launch_lands(
     assert missing.status_code == 200 and "doesn&#x27;t exist" in missing.text
 
     other = await Course(name=f"Other {uuid.uuid4().hex[:6]}", description="").create(test_session)
-    elsewhere_event = await CourseEvent(
-        name="Elsewhere", course_id=other.id, description="", chat_endpoint=""
+    elsewhere_event = await CourseActivity(
+        name="Elsewhere", course_id=other.id, chat_endpoint=""
     ).create(test_session)
     elsewhere = await _activity(test_session, elsewhere_event)
     crossed, _, _ = await _launch(test_client, lti, **{claim("custom"): {"activity": elsewhere}})

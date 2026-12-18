@@ -8,18 +8,18 @@ deployment it serves the built frontend from `./static` at `/`.
 from database.root import db, CAPACITY
 from utils.admission import Admission, RESERVED
 from routes import (
+    activity,
     agent_login,
     auth,
     call,
     collaboration,
-    course_event,
     desmos,
     lti,
     user,
 )
 from routes.admin import (
+    activity as admin_activity,
     agent as admin_agent,
-    course_event as admin_course_event,
     auth as admin_auth,
     user as admin_user,
     course as admin_course,
@@ -137,14 +137,14 @@ app.include_router(agent_login.router)
 
 app.include_router(admin_auth.router)
 app.include_router(admin_course.router)
-app.include_router(admin_course_event.router)
+app.include_router(admin_activity.router)
 app.include_router(admin_user.router)
 app.include_router(admin_file_system.router)
 app.include_router(admin_agent.router)
 app.include_router(admin_lti.router)
 
 app.include_router(call.router)
-app.include_router(course_event.router)
+app.include_router(activity.router)
 app.include_router(collaboration.router)
 app.include_router(desmos.router)
 app.include_router(lti.router)

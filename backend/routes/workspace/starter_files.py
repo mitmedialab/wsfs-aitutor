@@ -46,7 +46,7 @@ async def give(
     db_session: AsyncSession,
     *,
     workspace_id: UUID,
-    course_event_id: UUID,
+    activity_id: UUID,
     owner_id: UUID,
 ) -> None:
     """Place every starter file this workspace was never given, and record it.
@@ -63,7 +63,7 @@ async def give(
     ungiven = (
         await db_session.exec(
             select(StarterFile.id, StarterFile.path, StarterFile.content)
-            .where(col(StarterFile.course_event_id) == course_event_id)
+            .where(col(StarterFile.activity_id) == activity_id)
             .where(
                 ~exists().where(
                     col(StarterFilePlacement.starter_file_id) == col(StarterFile.id),

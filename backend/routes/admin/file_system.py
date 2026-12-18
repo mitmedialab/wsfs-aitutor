@@ -1,6 +1,6 @@
 from database.models.file_system import StarterFile, StarterFileMetaData
-from database.models.course_event import (
-    CourseEvent,
+from database.models.course_activity import (
+    CourseActivity,
 )
 from routes.admin.auth import admin_prefix
 from routes import roles
@@ -28,7 +28,7 @@ class SetStarterFiles:
         the file's metadata is removed."""
 
     class Request(BaseModel):
-        course_event_id: str
+        activity_id: str
         """The activity's encoded id."""
         starter_files: Dict[str, "SetStarterFiles.Entry"]
         """Every starter file the activity should have, by `/`-separated path.
@@ -41,7 +41,7 @@ class SetStarterFiles:
 
 
 async def get_existing(
-    course_event_id: str,
+    activity_id: str,
     db_session: DBSessionDependency,
 ) -> Sequence[Tuple[StarterFile, StarterFileMetaData | None]]:
     """An activity's starter files, each with its metadata or None."""
@@ -53,8 +53,8 @@ async def get_existing(
                 StarterFileMetaData.MatchToStarterFile(),
                 isouter=True,
             )
-            .join(CourseEvent, StarterFile.MatchToCourseEvent())
-            .where(CourseEvent.id == decode_uuid(course_event_id))
+            .join(CourseActivity, StarterFile.MatchToActivity())
+            .where(CourseActivity.id == decode_uuid(activity_id))
         )
     ).all()
 
@@ -81,7 +81,7 @@ async def populate_starter_files(
     empty one, one spelled two ways, or a file at a path another file needs
     as a folder (`wsfs.place.parsed`).
     """
-    await roles.require_event(db_session, admin_id, decode_uuid(request.course_event_id))
+    await roles.require_activity(db_session, admin_id, decode_uuid(request.activity_id))
     try:
         placing.parsed(
             {path: entry.content for path, entry in request.starter_files.items()}
@@ -91,7 +91,7 @@ async def populate_starter_files(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"No workspace could hold these starter files: {unusable}",
         ) from unusable
-    existing = await get_existing(request.course_event_id, db_session)
+    existing = await get_existing(request.activity_id, db_session)
 
     response = SetStarterFiles.Response(actions=[])
 
@@ -132,7 +132,7 @@ async def populate_starter_files(
     for path, content in request.starter_files.items():
         if path not in existing_paths:
             new_file = await StarterFile(
-                course_event_id=decode_uuid(request.course_event_id),
+                activity_id=decode_uuid(request.activity_id),
                 path=path,
                 content=content.content,
             ).create(db_session)
@@ -149,14 +149,14 @@ async def populate_starter_files(
 
 @router.get("/fs/starter_files", operation_id="get.admin.fs.starter")
 async def get_starter_files(
-    course_event_id: str,
+    activity_id: str,
     db_session: DBSessionDependency,
     admin_id: CourseAdminIDDependency,
 ) -> Dict[str, SetStarterFiles.Entry]:
     """An activity's starter files, by path. 403 unless the caller
     administers the activity's course."""
-    await roles.require_event(db_session, admin_id, decode_uuid(course_event_id))
-    existing = await get_existing(course_event_id, db_session)
+    await roles.require_activity(db_session, admin_id, decode_uuid(activity_id))
+    existing = await get_existing(activity_id, db_session)
 
     return {
         file.path: SetStarterFiles.Entry(

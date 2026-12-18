@@ -3,9 +3,9 @@ and making it twice answers the first."""
 
 from conftest import TestSession, TestClient, TestAdminHeader, TestCourse
 from database.models.course import Course
-from database.models.course_event import CourseEvent, CourseEventSlug
+from database.models.course_activity import CourseActivity, ActivitySlug
 from database.sqlmodel_utils.management import create_tables_for_models
-from routes.admin.course_event import CreateCourseEvent
+from routes.admin.activity import CreateActivity
 from utils.base58 import encode_uuid
 
 from sqlmodel import select
@@ -18,7 +18,7 @@ def unique_name(prefix: str) -> str:
 
 
 async def tables(session: TestSession):
-    await create_tables_for_models(session, Course, CourseEvent, CourseEventSlug)
+    await create_tables_for_models(session, Course, CourseActivity, ActivitySlug)
 
 
 async def create(
@@ -28,17 +28,16 @@ async def create(
     name: str,
     error_on_duplicate: bool = False,
 ):
-    request = CreateCourseEvent.Request(
+    request = CreateActivity.Request(
         course_id=encode_uuid(course.id),
         name=name,
-        description="A description",
         chat_endpoint="",
         release_local="2026-01-05T09:00",
         time_zone="UTC",
         error_on_duplicate=error_on_duplicate,
     )
     return await client.post(
-        "/admin/course_event/create", headers=[header], json=request.model_dump()
+        "/admin/activity/create", headers=[header], json=request.model_dump()
     )
 
 
@@ -52,7 +51,7 @@ async def test_create_slugifies_the_name(
     name = unique_name("Week One: Loops & Lists")
     response = await create(test_client, test_admin_header, test_course, name)
     assert response.status_code == 200
-    data = CreateCourseEvent.Response(**response.json())
+    data = CreateActivity.Response(**response.json())
     assert data.slug == "week-one-loops-lists-" + name.split(" ")[-1]
 
 
@@ -68,10 +67,10 @@ async def test_create_numbers_a_slug_that_is_taken(
     )
     name = unique_name("Shared Name")
 
-    first = CreateCourseEvent.Response(
+    first = CreateActivity.Response(
         **(await create(test_client, test_admin_header, test_course, name)).json()
     )
-    second = CreateCourseEvent.Response(
+    second = CreateActivity.Response(
         **(await create(test_client, test_admin_header, other, name)).json()
     )
 
@@ -88,12 +87,12 @@ async def test_create_twice_in_one_course_returns_the_first(
 ):
     await tables(test_session)
     name = unique_name("Twice")
-    first = CreateCourseEvent.Response(
+    first = CreateActivity.Response(
         **(await create(test_client, test_admin_header, test_course, name)).json()
     )
     again = await create(test_client, test_admin_header, test_course, name)
     assert again.status_code == 200
-    assert CreateCourseEvent.Response(**again.json()) == first
+    assert CreateActivity.Response(**again.json()) == first
 
     refusal = await create(
         test_client, test_admin_header, test_course, name, error_on_duplicate=True
@@ -102,8 +101,8 @@ async def test_create_twice_in_one_course_returns_the_first(
 
     events = (
         await test_session.exec(
-            select(CourseEvent).where(
-                CourseEvent.course_id == test_course.id, CourseEvent.name == name
+            select(CourseActivity).where(
+                CourseActivity.course_id == test_course.id, CourseActivity.name == name
             )
         )
     ).all()
@@ -111,8 +110,8 @@ async def test_create_twice_in_one_course_returns_the_first(
 
     slugs = (
         await test_session.exec(
-            select(CourseEventSlug).where(
-                CourseEventSlug.course_event_id == events[0].id
+            select(ActivitySlug).where(
+                ActivitySlug.activity_id == events[0].id
             )
         )
     ).all()

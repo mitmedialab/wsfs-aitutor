@@ -1,4 +1,4 @@
-from database.models.course_event import WithCourseEventReference
+from database.models.course_activity import WithActivityReference
 from database.models.workspace import WithWorkspaceReference
 from database.sqlmodel_utils.associations import ID, ForeignKeyField
 from database.sqlmodel_utils.factory import Factory
@@ -13,7 +13,7 @@ from typing import ClassVar
 
 
 class StarterFile(
-    WithCourseEventReference,
+    WithActivityReference,
     Factory,
     tablename("plural"),
     table=True,

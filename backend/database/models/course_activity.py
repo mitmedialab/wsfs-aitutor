@@ -18,7 +18,7 @@ from typing import Annotated, Optional
 
 
 class WorkspaceConfig(BaseModel):
-    """Settings an instructor sets per course event (activity), stored as JSON.
+    """Settings an instructor sets per activity, stored as JSON.
 
     Add a field here for anything an experiment needs to switch per activity:
     a new field with a default needs no migration, since rows written before it
@@ -65,7 +65,7 @@ class WorkspaceConfig(BaseModel):
     (`Course.tutor_config`). See `routes/tutor_settings.py`."""
 
 
-class CourseEvent(
+class CourseActivity(
     WithCourseReference,
     WithTime,
     Factory,
@@ -78,7 +78,7 @@ class CourseEvent(
     `timestamp` is only when it was made. Its name is unique within its
     course only by the admin routes' choice; the database doesn't insist."""
 
-    name: str = Field(nullable=False, description="The name of the course event.")
+    name: str = Field(nullable=False, description="The name of the activity.")
 
     released_at: datetime = Field(
         sa_type=TIMESTAMP(timezone=True),  # pyright: ignore[reportArgumentType]
@@ -103,20 +103,18 @@ class CourseEvent(
     `released_at` holds; it says how to show and edit that instant: `09:00
     EST`, not `14:00 UTC`."""
 
-    description: str = Field(nullable=False, description="A description of the event.")
-
     chat_endpoint: str = Field(
         nullable=False,
-        description="The endpoint for the chat associated with the event.",
+        description="The endpoint for the chat associated with the activity.",
     )
     """
-    @deprecated thought that it would be used to specify different chat endpoints for different course events, 
+    @deprecated thought that it would be used to specify different chat endpoints for different activities, 
     but that seems now better suited for the workspace config (if that is even necessary)
     """
 
     peer_to_peer: bool = Field(
         default=False,
-        description="Whether the event can be shared peer-to-peer or not.",
+        description="Whether the activity can be shared peer-to-peer or not.",
     )
 
     workspace_config: Optional[WorkspaceConfig] = Field(
@@ -128,85 +126,85 @@ class CourseEvent(
     find an activity without settings."""
 
     @classmethod
-    async def Supports_Peer_to_Peer(cls, db_session: AsyncSession, course_event_id: ID):
+    async def Supports_Peer_to_Peer(cls, db_session: AsyncSession, activity_id: ID):
         """The activity's `peer_to_peer`. `Exception` if there is no such activity.
 
         Read from the database each time, so a change holds from the next
         request (`test_turning_peer_to_peer_on_holds_from_the_next_request`).
         """
         peer_to_peer = (
-            await db_session.exec(select(cls.peer_to_peer).where(cls.id == course_event_id))
+            await db_session.exec(select(cls.peer_to_peer).where(cls.id == activity_id))
         ).one_or_none()
         if peer_to_peer is None:
-            raise Exception(f"Course event with id {course_event_id} not found.")
+            raise Exception(f"Activity with id {activity_id} not found.")
         return peer_to_peer
 
     @classmethod
     async def Get_Config(
-        cls, db_session: AsyncSession, course_event_id: ID
+        cls, db_session: AsyncSession, activity_id: ID
     ) -> Optional[WorkspaceConfig]:
         """The activity's settings; None for the defaults. `Exception` if
         there is no such activity."""
-        course_event = (
-            await db_session.exec(select(cls).where(cls.id == course_event_id))
+        activity = (
+            await db_session.exec(select(cls).where(cls.id == activity_id))
         ).one_or_none()
-        if not course_event:
-            raise Exception(f"Course event with id {course_event_id} not found.")
-        return course_event.workspace_config
+        if not activity:
+            raise Exception(f"Activity with id {activity_id} not found.")
+        return activity.workspace_config
 
 
-def is_released(event: CourseEvent, current: datetime) -> bool:
-    """Whether students may open `event` as of `current`: from its
+def is_released(activity: CourseActivity, current: datetime) -> bool:
+    """Whether students may open `activity` as of `current`: from its
     `released_at` on, that instant included. Whoever administers its course
     doesn't wait (`routes.roles.require_may_open`)."""
-    return event.released_at <= current
+    return activity.released_at <= current
 
 
-class WithCourseEventReference(SQLModel, IsAbstractClass):
-    """A base class for models that have a reference to a course event."""
+class WithActivityReference(SQLModel, IsAbstractClass):
+    """A base class for models that have a reference to an activity."""
 
-    course_event_id: ID = ForeignKeyField(
-        CourseEvent,
+    activity_id: ID = ForeignKeyField(
+        CourseActivity,
         nullable=False,
-        description="The id of the associated course event.",
+        description="The id of the associated activity.",
     )
-    """The id of the associated course event."""
+    """The id of the associated activity."""
 
     @classmethod
-    def MatchToCourseEvent(cls):
-        """The join condition to `CourseEvent`."""
-        return and_(cls.course_event_id == CourseEvent.id)
+    def MatchToActivity(cls):
+        """The join condition to `CourseActivity`."""
+        return and_(cls.activity_id == CourseActivity.id)
 
 
-class CourseEventRoleAccessBlock(
-    WithCourseEventReference,
+class ActivityRoleAccessBlock(
+    WithActivityReference,
     Factory,
     tablename("plural"),
     table=True,
 ):
     """Hides an activity from the list everybody with this role in its
-    course sees (`/course-event/all`). A platform admin is judged by their
+    course sees (`/activity/all`). A platform admin is judged by their
     role there too."""
 
     role: str = Field(
         nullable=False,
-        description="A role that is restricted from accessing the course event.",
+        description="A role that is restricted from accessing the activity.",
     )
 
 
-class CourseEventUserAccessBlock(
-    WithCourseEventReference,
+class ActivityUserAccessBlock(
+    WithActivityReference,
     WithUserReference,
     Factory,
     tablename("plural"),
     table=True,
 ):
     """Hides an activity from one user, in the list they see
-    (`/course-event/all`)."""
+    (`/activity/all`)."""
 
 
-class CourseEventSlug(
-    WithCourseEventReference,
+class ActivitySlug(
+    WithActivityReference,
     Factory,
     tablename("plural"),
     table=True,
@@ -217,6 +215,6 @@ class CourseEventSlug(
     slug: str = Field(
         nullable=False,
         unique=True,
-        description="The slug for the course event.",
+        description="The slug for the activity.",
         index=True,
     )

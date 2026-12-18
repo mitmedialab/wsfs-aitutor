@@ -27,11 +27,11 @@ from sqlmodel import col, select
 from conftest import TestClient, TestSession
 from database.models.course import Course
 from database.models.course_enrollment import CourseEnrollment, CourseRole
-from database.models.course_event import (
-    CourseEvent,
-    CourseEventRoleAccessBlock,
-    CourseEventSlug,
-    CourseEventUserAccessBlock,
+from database.models.course_activity import (
+    CourseActivity,
+    ActivityRoleAccessBlock,
+    ActivitySlug,
+    ActivityUserAccessBlock,
 )
 from database.models.user import User
 from database.models.workspace import Workspace
@@ -53,11 +53,11 @@ async def tables(session: TestSession):
         session,
         User,
         Course,
-        CourseEvent,
+        CourseActivity,
         CourseEnrollment,
-        CourseEventRoleAccessBlock,
-        CourseEventUserAccessBlock,
-        CourseEventSlug,
+        ActivityRoleAccessBlock,
+        ActivityUserAccessBlock,
+        ActivitySlug,
         Workspace,
         WorkspaceSubscription,
         *wsfs.TABLES,
@@ -79,10 +79,9 @@ async def a_course(session: TestSession):
     course = await Course(name=f"Course {uuid4().hex}", description="").create(session)
 
     async def event(days: int):
-        return await CourseEvent(
+        return await CourseActivity(
             name=f"Event {uuid4().hex[:8]}",
             course_id=course.id,
-            description="",
             chat_endpoint="",
             released_at=now() + timedelta(days=days),
         ).create(session)
@@ -90,8 +89,8 @@ async def a_course(session: TestSession):
     return course, await event(-1), await event(7)
 
 
-async def work_of(session: TestSession, owner: User, event: CourseEvent) -> Workspace:
-    workspace = await Workspace(name="w", user_id=owner.id, course_event_id=event.id).create(session)
+async def work_of(session: TestSession, owner: User, event: CourseActivity) -> Workspace:
+    workspace = await Workspace(name="w", user_id=owner.id, activity_id=event.id).create(session)
     await WorkspaceSubscription(user_id=owner.id, workspace_id=workspace.id).create(session)
     return workspace
 
@@ -116,16 +115,16 @@ async def test_the_database_holds_each_kind_to_its_own_scope(test_session: TestS
             return True
 
     assert {
-        "work without an owner": await refused(kind="work", course_event_id=event),
+        "work without an owner": await refused(kind="work", activity_id=event),
         "course with an owner": await refused(kind="course", course_id=course, user_id=student),
         "activity with a course": await refused(
-            kind="activity", course_event_id=event, course_id=course
+            kind="activity", activity_id=event, course_id=course
         ),
         "tutor without its person": await refused(kind="tutor", for_workspace_id=work),
         "memory without its course": await refused(kind="memory", user_id=student),
         "a kind there isn't": await refused(kind="notes", course_id=course),
         "course": await refused(kind="course", course_id=course),
-        "activity": await refused(kind="activity", course_event_id=event),
+        "activity": await refused(kind="activity", activity_id=event),
         "tutor": await refused(kind="tutor", for_workspace_id=work, user_id=student),
         "memory": await refused(kind="memory", course_id=course, user_id=student),
         "a second course": await refused(kind="course", course_id=course),
@@ -170,7 +169,7 @@ async def test_made_twice_at_once_is_made_once(test_session: TestSession, test_d
     with pytest.raises(ValueError):
         await filesystems.made(test_session, "memory", course_id=course.id)
     with pytest.raises(ValueError):
-        await filesystems.find(test_session, "work", course_event_id=uuid4(), user_id=uuid4())
+        await filesystems.find(test_session, "work", activity_id=uuid4(), user_id=uuid4())
 
 
 async def test_who_may_read_and_write_each_kind(test_session: TestSession):
@@ -186,13 +185,13 @@ async def test_who_may_read_and_write_each_kind(test_session: TestSession):
     staff_elsewhere, _ = await someone(test_session, (course, "student"), (elsewhere, "instructor"))
     stranger, _ = await someone(test_session, (elsewhere, "student"))
     blocked, _ = await someone(test_session, (course, "student"))
-    await CourseEventUserAccessBlock(course_event_id=open_event.id, user_id=blocked.id).create(test_session)
+    await ActivityUserAccessBlock(activity_id=open_event.id, user_id=blocked.id).create(test_session)
 
     anas_work = await work_of(test_session, ana, open_event)
     ids = {
         "course": await filesystems.made(test_session, "course", course_id=course.id),
-        "open activity": await filesystems.made(test_session, "activity", course_event_id=open_event.id),
-        "later activity": await filesystems.made(test_session, "activity", course_event_id=later_event.id),
+        "open activity": await filesystems.made(test_session, "activity", activity_id=open_event.id),
+        "later activity": await filesystems.made(test_session, "activity", activity_id=later_event.id),
         "ana's tutor": await filesystems.made(
             test_session, "tutor", for_workspace_id=anas_work.id, user_id=ana.id
         ),
@@ -338,7 +337,7 @@ async def test_a_room_is_entered_read_only_by_a_reader(
     student, _ = await someone(test_session, (course, "student"))
     instructor, instructors = await someone(test_session, (course, "instructor"))
     stranger, _ = await someone(test_session)
-    files = await filesystems.made(test_session, "activity", course_event_id=event.id)
+    files = await filesystems.made(test_session, "activity", activity_id=event.id)
     entry = uuid4()
     write_response = await test_client.post(
         f"/wsfs/workspaces/{files}/transactions",
@@ -382,7 +381,7 @@ async def test_only_a_persons_work_is_shared_joined_or_made_read_only(
 async def test_opening_each_kind_of_files(test_session: TestSession, test_client: TestClient):
     await tables(test_session)
     course, event, later = await a_course(test_session)
-    await CourseEventSlug(course_event_id=event.id, slug=f"lab-{uuid4().hex[:8]}").create(test_session)
+    await ActivitySlug(activity_id=event.id, slug=f"lab-{uuid4().hex[:8]}").create(test_session)
     student, students = await someone(test_session, (course, "student"))
     other, others = await someone(test_session, (course, "student"))
     _, instructors = await someone(test_session, (course, "instructor"))
@@ -403,7 +402,7 @@ async def test_opening_each_kind_of_files(test_session: TestSession, test_client
                 await test_session.exec(
                     select(Workspace.id).where(
                         (col(Workspace.course_id) == course.id)
-                        | col(Workspace.course_event_id).in_([event.id, later.id])
+                        | col(Workspace.activity_id).in_([event.id, later.id])
                     ).where(Workspace.kind != "work")
                 )
             ).all()
@@ -464,7 +463,7 @@ async def test_a_joiner_unenrolled_later_loses_the_workspace(
     but every door refuses it from the next request."""
     await tables(test_session)
     course, event, _ = await a_course(test_session)
-    await CourseEventSlug(course_event_id=event.id, slug=f"lab-{uuid4().hex[:8]}").create(test_session)
+    await ActivitySlug(activity_id=event.id, slug=f"lab-{uuid4().hex[:8]}").create(test_session)
     owner, _ = await someone(test_session, (course, "student"))
     assistant, assistants = await someone(test_session, (course, "assistant"))
     work = await work_of(test_session, owner, event)
@@ -521,7 +520,7 @@ async def test_the_owner_unenrolled_or_blocked_loses_their_own_work(test_session
     assert await filesystems.access(test_session, owner.id, owners_work.id) is None
 
     assert await filesystems.access(test_session, blocked.id, blockeds_work.id) == "write"
-    await CourseEventUserAccessBlock(course_event_id=event.id, user_id=blocked.id).create(test_session)
+    await ActivityUserAccessBlock(activity_id=event.id, user_id=blocked.id).create(test_session)
     assert await filesystems.access(test_session, blocked.id, blockeds_work.id) is None
 
     # A platform admin administers every course, enrolled or not.

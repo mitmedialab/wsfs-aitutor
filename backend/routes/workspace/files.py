@@ -16,15 +16,15 @@ from fastapi import APIRouter, HTTPException, status
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from database.models.course_event import CourseEvent, WorkspaceConfig
+from database.models.course_activity import CourseActivity, WorkspaceConfig
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.sqlmodel_utils.associations import ID
 from routes import filesystems, roles
 from routes.dependencies import DBSessionDependency, UserIDDependency
 from routes.workspace.endpoints import (
-    DefaultWorkspaceForCourseEvent,
-    DefaultWorkspaceForCourseEventOfUser,
+    DefaultWorkspaceForActivity,
+    DefaultWorkspaceForActivityOfUser,
     GetWorkspace,
     tutor_shown,
 )
@@ -37,7 +37,7 @@ Opened = Literal["course", "activity", "tutor", "memory"]
 `/workspace/default` opens."""
 
 class OpenFiles:
-    class Response(DefaultWorkspaceForCourseEventOfUser.Response):
+    class Response(DefaultWorkspaceForActivityOfUser.Response):
         """`/workspace/default/owner`'s answer, for a file system that isn't
         somebody's work. `readonly` says whether the caller may change it."""
 
@@ -79,13 +79,13 @@ async def open_files(
     """
     owner = decode_uuid(user) if user else user_id
     event_id = (
-        await DefaultWorkspaceForCourseEvent.ExtractCourseEventIDorThrow(activity, db_session)
+        await DefaultWorkspaceForActivity.ExtractActivityIDorThrow(activity, db_session)
         if activity
         else None
     )
     course_id = decode_uuid(course) if course else None
     if course_id is None and event_id is not None:
-        course_id = await roles.course_of_event(db_session, event_id)
+        course_id = await roles.course_of_activity(db_session, event_id)
     if kind in ("course", "activity"):
         # Nobody's: whoever is named, these are the same files, and the
         # answer names nobody (it would tell the caller anybody's email).
@@ -111,7 +111,7 @@ async def open_files(
     elif kind == "activity":
         if event_id is None:
             raise _needs("an activity")
-        scope = {"course_event_id": event_id}
+        scope = {"activity_id": event_id}
     else:
         if event_id is None:
             raise _needs("an activity")
@@ -138,7 +138,7 @@ async def open_files(
         await filesystems.course_named(db_session, course_id) if course_id else None
     ) or ""
     event_name = (await filesystems.event_named(db_session, event_id) if event_id else None) or ""
-    config = await CourseEvent.Get_Config(db_session, event_id) if event_id else None
+    config = await CourseActivity.Get_Config(db_session, event_id) if event_id else None
     email = None
     if person != user_id:
         email = (await db_session.exec(select(User.email).where(User.id == person))).one_or_none()
@@ -164,8 +164,7 @@ async def open_files(
             readonly_filesystem=readonly,
         ),
         course_name=course_name,
-        course_event_name=event_name,
-        course_event_description=filesystems.ABOUT[kind],
+        activity_name=event_name,
         new=existing_id is None,
         starter_files=[],
         encoded_user_id=encode_uuid(user_id),

@@ -12,7 +12,7 @@ from sqlmodel import col, func, select
 from conftest import TestClient, TestSession
 from database.models.course import Course
 from database.models.course_enrollment import CourseEnrollment
-from database.models.course_event import CourseEvent, CourseEventSlug
+from database.models.course_activity import CourseActivity, ActivitySlug
 from database.models.file_system import StarterFile, StarterFilePlacement, StarterFileMetaData
 from database.models.user import User
 from database.models.workspace import Workspace
@@ -26,7 +26,7 @@ from wsfs import models as wsfs
 from wsfs import place as placing
 from wsfs.backend import get_backend
 
-SEEDED = (User, Course, CourseEvent, CourseEventSlug, CourseEnrollment, StarterFile, Workspace, WorkspaceSubscription)
+SEEDED = (User, Course, CourseActivity, ActivitySlug, CourseEnrollment, StarterFile, Workspace, WorkspaceSubscription)
 
 
 async def _counts(session: TestSession) -> dict[str, int]:
@@ -45,7 +45,7 @@ async def test_seeding_twice_is_seeding_once(test_session: TestSession):
     assert await _counts(test_session) == once
 
     course = (await test_session.exec(select(Course).where(col(Course.name) == "Intro to Programming"))).one()
-    slugs = (await test_session.exec(select(CourseEventSlug.slug))).all()
+    slugs = (await test_session.exec(select(ActivitySlug.slug))).all()
     assert {"week-1-python", "week-1-cpp"} <= set(slugs), slugs
     for email in ("admin@example.edu", "student1@example.edu", "student2@example.edu"):
         user = (await test_session.exec(select(User).where(col(User.email) == email))).one()
@@ -70,7 +70,7 @@ async def test_seeded_activities_can_be_shared_between_students(test_session: Te
     await populate_for_development()
 
     course = (await test_session.exec(select(Course).where(col(Course.name) == "Intro to Programming"))).one()
-    events = (await test_session.exec(select(CourseEvent).where(col(CourseEvent.course_id) == course.id))).all()
+    events = (await test_session.exec(select(CourseActivity).where(col(CourseActivity.course_id) == course.id))).all()
     assert len(events) == 2
     assert all(event.peer_to_peer for event in events), [event.name for event in events]
 
@@ -90,14 +90,14 @@ async def test_a_seeded_workspace_gets_its_starter_file_on_its_owners_first_open
     seeded_id = (
         await test_session.exec(
             select(Workspace.id)
-            .join(CourseEventSlug, col(CourseEventSlug.course_event_id) == col(Workspace.course_event_id))
-            .where(col(CourseEventSlug.slug) == "week-1-python", col(Workspace.user_id) == admin.id)
+            .join(ActivitySlug, col(ActivitySlug.activity_id) == col(Workspace.activity_id))
+            .where(col(ActivitySlug.slug) == "week-1-python", col(Workspace.user_id) == admin.id)
         )
     ).one()
 
     response = await test_client.get(
         "/workspace/default",
-        params={"slug_or_course_event_id": "week-1-python"},
+        params={"slug_or_activity_id": "week-1-python"},
         headers={"Authorization": f"Bearer {create_access_token(admin.id)}"},
     )
 

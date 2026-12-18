@@ -16,9 +16,9 @@ from database.root import db, Database
 from database.sqlmodel_utils.management import create_tables_for_models, ModelTracker
 from database.models.user import User
 from database.models.course import Course
-from database.models.course_event import CourseEvent
+from database.models.course_activity import CourseActivity
 from database.models.course_enrollment import CourseEnrollment
-from database.models.relationships import CoursEventAssociation
+from database.models.relationships import ActivityAssociation
 from database.models.workspace import Workspace
 from utils.environment_variable import set_test_override
 from utils.base58 import encode_uuid
@@ -140,36 +140,35 @@ TestCourse = Course
 
 
 @fixture(scope="function")
-async def test_course_event(
+async def test_activity(
     test_session: TestSession,
     test_course: TestCourse,
     test_model_tracker: TestModelTracker,
 ):
     """A new activity in `test_course`, dated now (so open to students), not
     peer-to-peer, with no slug, settings or starter files."""
-    await create_tables_for_models(test_session, CourseEvent)
-    course_event = await CourseEvent(
-        name=f"Test Course Event{encode_uuid(uuid.uuid4())}",
+    await create_tables_for_models(test_session, CourseActivity)
+    activity = await CourseActivity(
+        name=f"Test Activity{encode_uuid(uuid.uuid4())}",
         course_id=test_course.id,
-        description="",
         chat_endpoint="",
     ).create(test_session)
-    (await test_model_tracker.refresh()).track(course_event)
-    yield course_event
-    await test_session.delete(course_event)
+    (await test_model_tracker.refresh()).track(activity)
+    yield activity
+    await test_session.delete(activity)
 
 
-TestCourseEvent = CourseEvent
+TestActivity = CourseActivity
 
 
 @fixture(scope="function")
 async def test_workspace(
     test_session: TestSession,
     test_student: TestStudent,
-    test_course_event: TestCourseEvent,
+    test_activity: TestActivity,
     test_model_tracker: TestModelTracker,
 ):
-    """`test_student`'s workspace in `test_course_event`, not shared.
+    """`test_student`'s workspace in `test_activity`, not shared.
 
     `test_student` is enrolled in the course, as a student, since a workspace
     is reached only by somebody its course lets in (`routes/filesystems.py`).
@@ -179,12 +178,12 @@ async def test_workspace(
     """
     await create_tables_for_models(test_session, Workspace, CourseEnrollment)
     await CourseEnrollment(
-        user_id=test_student.id, course_id=test_course_event.course_id
+        user_id=test_student.id, course_id=test_activity.course_id
     ).create(test_session)
     workspace = await Workspace(
         name=f"Test Workspace{encode_uuid(uuid.uuid4())}",
         user_id=test_student.id,
-        course_event_id=test_course_event.id,
+        activity_id=test_activity.id,
     ).create(test_session)
     (await test_model_tracker.refresh()).track(workspace)
     yield workspace

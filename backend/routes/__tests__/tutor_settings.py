@@ -17,7 +17,7 @@ import pytest
 from fastapi import status
 
 import routes.admin.course as admin_course
-import routes.admin.course_event as admin_course_event
+import routes.admin.activity as admin_activity
 import routes.tutor_settings as tutor_settings
 from conftest import TestClient, TestSession
 from database.models.course import Course, TutorConfig
@@ -46,7 +46,7 @@ def catalog(monkeypatch: pytest.MonkeyPatch) -> _Catalog:
     one = _Catalog()
     monkeypatch.setattr(tutor_settings, "TUTOR", one)
     monkeypatch.setattr(admin_course, "TUTOR", one)
-    monkeypatch.setattr(admin_course_event, "TUTOR", one)
+    monkeypatch.setattr(admin_activity, "TUTOR", one)
     return one
 
 
@@ -67,7 +67,7 @@ async def test_a_workspace_load_says_how_the_tutor_is_set_up_now(
 
     async def loaded() -> dict:
         response = await test_client.get(
-            "/workspace/default", headers=students, params={"slug_or_course_event_id": activity}
+            "/workspace/default", headers=students, params={"slug_or_activity_id": activity}
         )
         assert response.status_code == status.HTTP_200_OK, response.text
         return response.json()
@@ -92,7 +92,7 @@ async def test_a_student_may_not_name_another_model_and_staff_may(
     activity = encode_uuid(event.id)
 
     refused = await test_client.get(
-        "/workspace/default", headers=students, params={"slug_or_course_event_id": activity, "model": "deep"}
+        "/workspace/default", headers=students, params={"slug_or_activity_id": activity, "model": "deep"}
     )
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.text
     assert "answers with plain" in refused.text
@@ -100,12 +100,12 @@ async def test_a_student_may_not_name_another_model_and_staff_may(
     assert (await test_session.exec(Workspace.__table__.select().where(Workspace.user_id == student.id))).all() == []  # type: ignore[attr-defined]
 
     unknown = await test_client.get(
-        "/workspace/default", headers=students, params={"slug_or_course_event_id": activity, "model": "nope"}
+        "/workspace/default", headers=students, params={"slug_or_activity_id": activity, "model": "nope"}
     )
     assert unknown.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, unknown.text
 
     tried = await test_client.get(
-        "/workspace/default", headers=instructors, params={"slug_or_course_event_id": activity, "model": "deep"}
+        "/workspace/default", headers=instructors, params={"slug_or_activity_id": activity, "model": "deep"}
     )
     assert tried.status_code == status.HTTP_200_OK, tried.text
     assert (tried.json()["model"], tried.json()["thinking"]) == ("deep", ["low", "high"])
@@ -188,7 +188,7 @@ async def test_an_activitys_tutor_settings_are_saved_with_its_others_and_checked
     saved = await test_client.post(
         "/admin/workspace/config",
         headers=instructors,
-        json={"course_event_id": activity, "config": {"tutor": {"changes": "offer", "runs_code": False}}},
+        json={"activity_id": activity, "config": {"tutor": {"changes": "offer", "runs_code": False}}},
     )
     assert saved.status_code == status.HTTP_200_OK, saved.text
     assert saved.json()["tutor"]["changes"] == "offer" and saved.json()["tutor"]["runs_code"] is False
@@ -196,6 +196,6 @@ async def test_an_activitys_tutor_settings_are_saved_with_its_others_and_checked
     unknown = await test_client.post(
         "/admin/workspace/config",
         headers=instructors,
-        json={"course_event_id": activity, "config": {"tutor": {"model": "nope"}}},
+        json={"activity_id": activity, "config": {"tutor": {"model": "nope"}}},
     )
     assert unknown.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, unknown.text
