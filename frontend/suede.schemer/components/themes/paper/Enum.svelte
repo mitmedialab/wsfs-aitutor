@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Field } from "../../Field.svelte";
-  import { onEnumChange } from "../../defaults/common.js";
+  import { enumLabel, enumShown, onEnumChange } from "../../defaults/common.js";
   import PlaceholderOption from "../../defaults/PlaceholderOption.svelte";
   import Label from "./Label.svelte";
 
@@ -9,13 +9,13 @@
 
 <Label {node} {model} item={parent === "array"}>
   <select
-    value={model.get(node)}
+    value={enumShown(node, model)}
     disabled={!model.editable}
     onchange={onEnumChange(node, model)}
   >
     <PlaceholderOption />
-    {#each node.options as option}
-      <option value={option}>{option}</option>
+    {#each node.options as option, i}
+      <option value={String(option)}>{enumLabel(node, i)}</option>
     {/each}
   </select>
 </Label>

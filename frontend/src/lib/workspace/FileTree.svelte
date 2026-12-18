@@ -217,7 +217,7 @@
        under the tree says why they are not there. -->
   {#if !readonly}
     <div
-      class="flex shrink-0 gap-1 border-b p-1.5"
+      class="flex shrink-0 flex-wrap gap-1 border-b p-1.5"
       data-region="tree-new"
       data-text-scale="chrome"
     >
@@ -310,7 +310,7 @@
     data-text-scale="chrome"
   >
     {#if downloadable || !readonly}
-      <div class="flex gap-1">
+      <div class="flex flex-wrap gap-1">
         {#if downloadable}
           <Button
             variant="ghost"

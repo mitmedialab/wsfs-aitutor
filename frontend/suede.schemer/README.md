@@ -26,5 +26,18 @@ tests run in this app's Vitest suite.
   (`anyOf` a string and a null, `default: null`) gave the string variant a
   null default, and `root` threw "Invalid default value" for the whole
   schema.
+- **A union of titled single values is one select** (`titledChoice` in
+  `nodes.ts`). Each branch a `const` or an `enum` of one, with its `title`
+  (`{ "const": "never", "title": "Never" }`), makes an `enum` node with
+  `labels`, so the field is one drop-down of those titles. It was a choice of
+  "Type" (by title), then a select of the one value the type allowed.
+- **An enum offering null shows "not set" as that choice** (`enumShown`,
+  `onEnumChange` in `components/defaults/common.ts`, and `Field.svelte`). Left
+  out of the data, it is that choice, chosen; it has no opt-in or opt-out
+  button; and choosing null for an optional field leaves the field out rather
+  than writing `null`.
+- **A value or null is that value, optional** (`variant` in `nodes.ts`).
+  pydantic's `x: str | None = None` is drawn as the string, opted in and out
+  like any optional field, not as a choice between a string and a null.
 
 Everything else is as upstream has it.

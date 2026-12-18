@@ -243,10 +243,34 @@ export const stringValue = (
 ) => (node.const !== undefined ? String(node.const) : model.get(node));
 
 /** The change handler of an enum's `<select>`, mapping the chosen text back to its option. */
-export const onEnumChange = (node: SpecificNode<"enum">, model: SchemaModel) =>
-  model.on(node, (value) =>
-    node.options.find((option) => String(option) === value),
-  );
+/**
+ * An enum's choice, as its select's value: the option as text. Nothing
+ * chosen is the placeholder, unless null is one of the choices: then nothing
+ * chosen IS that choice ("not set"), and the select says so by its name.
+ */
+export const enumShown = (node: SpecificNode<"enum">, model: SchemaModel) => {
+  const value = model.get(node);
+  if (value === undefined) return node.options.includes(null) ? "null" : "";
+  return String(value);
+};
+
+/** An option's text: its title, when the schema titled the options, else the option itself. */
+export const enumLabel = (node: SpecificNode<"enum">, index: number) =>
+  node.labels?.[index] ?? String(node.options[index]);
+
+/**
+ * Writes the option chosen. An optional field's null choice is the field
+ * left out: "not set" is no key at all, not a key set to null.
+ */
+export const onEnumChange =
+  (node: SpecificNode<"enum">, model: SchemaModel) =>
+  ({ currentTarget: { value } }: { currentTarget: { value: string } }) => {
+    const index = node.options.findIndex((option) => String(option) === value);
+    if (index < 0) return;
+    const option = node.options[index];
+    if (option === null && node.optional) model.remove(node);
+    else model.set(node, option);
+  };
 
 /** What each action button does to the model. */
 export const actions = {

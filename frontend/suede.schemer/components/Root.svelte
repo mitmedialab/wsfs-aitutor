@@ -707,3 +707,74 @@
     }),
   )}
 {/snippet}
+
+<!-- a union of titled single values is one select of their titles; its null choice is "not set", and choosing it leaves the field out -->
+{#snippet titledChoicesAreOneSelectAndNullIsNotSet(
+  Schema: typeof Self,
+  build: typeof root,
+  Model: typeof SchemaModel,
+  themes: typeof acrossThemes,
+  test: Test,
+)}
+  {@const variants = themes.variants(
+    Schema,
+    () => new Model("edit", {} as Record<string, unknown>),
+  )}
+  {#await build( { type: "object", properties: { changes: { title: "Changes", default: null, oneOf: [ { enum: [null], type: "null", title: "Not set here" }, { const: "never", type: "string", title: "Never" }, { enum: ["offer"], type: "string", title: "Offer each change" } ] } } }, ) then tree}
+    <themes.Across {variants} contained={false}>
+      {#snippet variant({ Component, model, theme })}
+        <Component root={tree} {model} {theme} />
+      {/snippet}
+    </themes.Across>
+  {/await}
+  {test(async ({ expect, waitFor, user }) =>
+    themes.each(variants, async ({ element, model }) => {
+      await waitFor(() =>
+        expect(element.querySelector('[data-path="changes"] select')).not.toBeNull(),
+      );
+      const field = element.querySelector('[data-path="changes"]')!;
+      expect(field.querySelectorAll("select")).toHaveLength(1);
+      expect(field.querySelector('[data-action="opt-in"]')).toBeNull();
+      const select = field.querySelector("select") as HTMLSelectElement;
+      const named = Array.from(select.options).filter((o) => !o.disabled);
+      expect(named.map((o) => o.text.trim())).toEqual(["Not set here", "Never", "Offer each change"]);
+      expect(select.value).toBe("null");
+
+      await user.selectOptions(select, "never");
+      expect(model.data).toEqual({ changes: "never" });
+      await user.selectOptions(select, "null");
+      expect(model.data).toEqual({});
+    }),
+  )}
+{/snippet}
+
+<!-- a value or null is that value, opted in and out, with no choice of "type" -->
+{#snippet aValueOrNullIsAnOptionalValue(
+  Schema: typeof Self,
+  build: typeof root,
+  Model: typeof SchemaModel,
+  themes: typeof acrossThemes,
+  test: Test,
+)}
+  {@const variants = themes.variants(
+    Schema,
+    () => new Model("edit", {} as Record<string, unknown>),
+  )}
+  {#await build( { type: "object", properties: { file: { title: "File", default: null, anyOf: [ { type: "string" }, { type: "null" } ] } } }, ) then tree}
+    <themes.Across {variants} contained={false}>
+      {#snippet variant({ Component, model, theme })}
+        <Component root={tree} {model} {theme} />
+      {/snippet}
+    </themes.Across>
+  {/await}
+  {test(async ({ expect, waitFor, user }) =>
+    themes.each(variants, async ({ element }) => {
+      await waitFor(() =>
+        expect(element.querySelector('[data-path="file"] [data-action="opt-in"]')).not.toBeNull(),
+      );
+      expect(element.querySelector('[data-role="variant-selector"]')).toBeNull();
+      await user.click(element.querySelector('[data-path="file"] [data-action="opt-in"]')!);
+      expect(element.querySelector('[data-path="file"] input')).not.toBeNull();
+    }),
+  )}
+{/snippet}

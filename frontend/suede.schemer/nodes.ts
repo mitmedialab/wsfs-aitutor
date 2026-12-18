@@ -162,9 +162,61 @@ const fits = (value: unknown, schema: JSONSchema7) => {
   }
 };
 
+/** The one value a branch allows (its `const`, or an `enum` of one), if that is all it is. */
+const single = (branch: JSONSchema7): { value: unknown } | undefined => {
+  if (branch.const !== undefined) return { value: branch.const };
+  if (Array.isArray(branch.enum) && branch.enum.length === 1)
+    return { value: branch.enum[0] };
+  return undefined;
+};
+
+/**
+ * A union of single values, each with its title (`{ "const": "never",
+ * "title": "Never" }`, or pydantic's `{ "enum": [null], "title": "Not set" }`),
+ * is a choice of one of them by name: one select, not a choice of a "type"
+ * followed by a select of one value.
+ */
+const titledChoice = (
+  schema: JSONSchema7,
+  branches: JSONSchema7[],
+  path: string,
+): RenderNode | undefined => {
+  const values = branches.map(single);
+  if (branches.length === 0 || values.some((one) => one === undefined))
+    return undefined;
+  const options = values.map((one) => one!.value);
+  return {
+    kind: "enum",
+    path,
+    title: schema.title,
+    description: schema.description,
+    options,
+    labels: branches.map((branch, i) => branch.title ?? String(options[i])),
+  };
+};
+
 const variant = (schema: JSONSchema7, path: string, ctx: Context) => {
   const { oneOf, anyOf, title, description } = schema;
   const branches = (oneOf ?? anyOf)!;
+
+  const resolvedBranches = branches
+    .filter(isSchema)
+    .map((branch) => resolve(branch as JSONSchema7, ctx));
+  const choice = titledChoice(schema, resolvedBranches, path);
+  if (choice) return choice;
+
+  // A value or null (pydantic's `x: str | None = None`) is that value, left
+  // out for null: the field is drawn as itself, and an optional one is
+  // opted in and out like any other, rather than chosen between "string"
+  // and "null".
+  const values = resolvedBranches.filter((branch) => branch.type !== "null");
+  if (resolvedBranches.length === 2 && values.length === 1) {
+    const { oneOf, anyOf, default: fallback, ...parentFields } = schema;
+    const effective = mergeSchemas(parentFields, values[0]);
+    if (fallback !== undefined && fallback !== null && fits(fallback, effective))
+      effective.default ??= fallback;
+    return node(effective, path, ctx);
+  }
 
   const variants = branches.filter(isSchema).map((branch, i) => {
     const resolved = resolve(branch as JSONSchema7, ctx);

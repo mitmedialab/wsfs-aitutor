@@ -258,8 +258,8 @@ try {
     await courseFrame.getAttribute("src"),
   );
   const courseForm = panel.frameLocator('iframe[data-region="files-frame"]');
-  // The first select in the field is the form's own drop-down: one choice per
-  // value, by its title. A chosen value's own select follows it.
+  // One drop-down: a choice per value, by its title, "Not set here" among
+  // them, and chosen while the file leaves the setting out.
   const changes = courseForm.locator('[data-path="tutor.changes"] select').first();
   await changes.waitFor({ timeout: 120_000 });
   const choices = await changes.locator("option").allInnerTexts();

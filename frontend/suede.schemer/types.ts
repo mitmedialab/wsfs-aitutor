@@ -68,6 +68,12 @@ export type RenderNode =
       "enum",
       {
         options: unknown[];
+        /**
+         * Each option's text, by position, when the schema titled them: a
+         * `oneOf` (or `anyOf`) of single values, each with its `title`, is
+         * one select of those titles. Without it an option shows as itself.
+         */
+        labels?: string[];
       }
     >
   | Base<

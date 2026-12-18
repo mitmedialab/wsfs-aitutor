@@ -128,8 +128,17 @@
   );
   const value = $derived(model.get(node));
   const resolved = $derived(value !== undefined && value !== null);
-  const optedOut = $derived(node.optional && !resolved);
-  const canOptOut = $derived(!optedOut && node.optional && model.editable);
+  /**
+   * An enum with null among its choices says "not set" itself, as that
+   * choice (`enumShown`): it is never opted in or out, only chosen.
+   */
+  const choosesNull = $derived(
+    node.kind === "enum" && node.options.includes(null),
+  );
+  const optedOut = $derived(node.optional && !resolved && !choosesNull);
+  const canOptOut = $derived(
+    !optedOut && node.optional && model.editable && !choosesNull,
+  );
   const editableArray = $derived(node.kind === "array" && model.editable);
 
   /** The renderer given for this node (or one of its actions): the first of its names, by path then by kind. */

@@ -43,7 +43,7 @@
     </nav>
   </header>
 
-  <div class="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(18rem,26rem)] gap-2 p-2">
+  <div class="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(16rem,22rem)] gap-2 p-2">
     <section class="bg-base-100 min-h-0 overflow-hidden rounded-box shadow-sm" aria-label="Panels">
       <PanelViewer
         platformAdmin={data.platformAdmin}

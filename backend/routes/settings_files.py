@@ -92,7 +92,15 @@ class ActivityTutor(TutorConfig):
 class ActivitySettings(BaseModel):
     """`/activity/settings.json`."""
 
-    model_config = ConfigDict(extra="forbid", title="Activity settings")
+    model_config = ConfigDict(
+        extra="forbid",
+        title="Activity settings",
+        # For the staff who read the form, not the docstring.
+        json_schema_extra={
+            "description": "What students see in this activity, and how the tutor behaves here. "
+            "A change takes effect once it is saved and checked."
+        },
+    )
 
     name: str = Field(min_length=1, title="Name", description="Unique within the course.")
     slug: str = Field(
@@ -155,7 +163,14 @@ class ActivitySettings(BaseModel):
 class CourseSettings(BaseModel):
     """`/course/settings.json`."""
 
-    model_config = ConfigDict(extra="forbid", title="Course settings")
+    model_config = ConfigDict(
+        extra="forbid",
+        title="Course settings",
+        json_schema_extra={
+            "description": "The course's name, and how the tutor behaves across it. "
+            "A change takes effect once it is saved and checked."
+        },
+    )
 
     name: str = Field(min_length=1, title="Name", description="No other course may have it.")
     tutor: TutorConfig = Field(

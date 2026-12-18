@@ -372,12 +372,22 @@
       }));
     };
 
+    /**
+     * The side panels' widths, as shares of the workspace's own, between
+     * their least and their most: a workspace in a narrow window, or in the
+     * admin page's frame, leaves the file in the middle room to be read. On a
+     * desktop window both are at their most, as they always were.
+     */
+    const across = shell?.clientWidth ?? 0;
+    const share = (part: number, least: number, most: number) =>
+      across > 0 ? Math.min(most, Math.max(least, Math.round(across * part))) : most;
+
     const [explorer, assistant] = await Promise.all([
       api.addSnippetPanel(
         "explorer",
         { model: tree },
         {
-          size: 260,
+          size: share(0.2, 150, 260),
           minimumWidth: 170,
           maximumWidth: 520,
           position: { direction: "left", referencePanel: dock.reference },
@@ -408,7 +418,7 @@
         },
         {
           /* A host's own panel gets more room than the assistant. */
-          size: aside ? 420 : 340,
+          size: aside ? 420 : share(0.26, 280, 340),
           minimumWidth: 200,
           /* Alone on the page (the `chat` layout), it takes the whole width. */
           ...(layout.kind === "chat" ? {} : { maximumWidth: 640 }),
@@ -621,7 +631,7 @@
   params: { model },
 }: PanelProps<"grid", { model: FileTreeModel }>)}
   <section
-    class="bg-sidebar grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)] border-r"
+    class="bg-sidebar grid h-full min-h-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] border-r"
     data-region="explorer"
     data-text-scale
     style:--wsfs-text-scale={textSizes.explorer.scale}
