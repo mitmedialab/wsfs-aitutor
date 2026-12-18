@@ -198,6 +198,37 @@ file-tree-container[data-root-drop-target] {
 }
 ```
 
+### Files from outside the page
+
+The tree's drag and drop is for its own rows. A drag of FILES -- from the
+desktop, a file manager -- started on none of them, so the tree ignores it.
+`fileDropsIn` takes it, on a mounted tree's element:
+
+```ts
+import { fileDropsIn } from "$lib/filetree";
+
+const stop = fileDropsIn(host, {
+  accepting: () => !readonly, // asked as the drag moves
+  dropped: (transfer, folder) => upload(transfer, folder), // "" is the root
+});
+```
+
+It lands by the tree's own rule for its rows -- a folder row is that folder,
+a file row is the folder holding it, a top-level file is the root -- and by
+[the rule above](#drops-on-the-root) for the space below the last row and the
+header. While files are over the tree, where they would land is marked: the
+root with `data-root-drop-target`, as above, and a folder by the tree's own
+`data-item-drag-target` on its row, which its stylesheet paints as it paints
+the target of a dragged row. A row dragged within the tree carries text, not
+files, and is left to the tree.
+
+`dropped` is handed the `DataTransfer` during the drop event, because the
+browser empties it once the event is over: read what it carries (`items`,
+`webkitGetAsEntry()` for a folder) before returning. When `accepting` says
+no, nothing is marked and the drag is answered with `dropEffect = "none"`
+rather than ignored -- a file dropped on a page that says nothing is opened
+by the browser, in place of the page.
+
 ### The rest
 
 ```ts

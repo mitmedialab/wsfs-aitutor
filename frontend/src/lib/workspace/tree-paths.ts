@@ -40,6 +40,48 @@ export const numbered = (path: string, suffix: number) => {
     : `${path}-${suffix}`;
 };
 
+/**
+ * Where the paths of one upload land inside `into` (`""` is the root, a
+ * folder ends in `/`), given which paths are `taken` already.
+ *
+ * Only a path's FIRST segment can collide with anything already there --
+ * what is below that is inside something this upload is bringing with it --
+ * so that is the only segment renamed, numbered as above, and every file
+ * under a folder renamed this way follows it. Merging into an existing
+ * folder of the same name would be the other answer, and it is the one that
+ * can overwrite somebody's work.
+ *
+ * Call it once per upload and ask it about each path: nothing is in the tree
+ * yet, because nothing has been added yet, so the names this upload has
+ * already spoken for are only written down here.
+ */
+export const placing = (taken: (path: Path) => boolean, into: Path = "") => {
+  const placements = new Map<Path, Path>();
+  const reservations = new Set<Path>();
+  const vacant = (path: Path): Path => {
+    const used = (candidate: Path) =>
+      bothSpellings(candidate).some(
+        (spelling) => taken(spelling) || reservations.has(spelling),
+      );
+    let suffix = 0;
+    let candidate = path;
+    while (used(candidate)) candidate = numbered(path, ++suffix);
+    return candidate;
+  };
+  return (path: Path): Path => {
+    const [head = "", ...rest] = path.split("/");
+    const inFolder = rest.length > 0;
+    const key = `${into}${head}${inFolder ? "/" : ""}`;
+    let free = placements.get(key);
+    if (free === undefined) {
+      free = vacant(key);
+      placements.set(key, free);
+      for (const spelling of bothSpellings(free)) reservations.add(spelling);
+    }
+    return inFolder ? `${free}${rest.join("/")}` : free;
+  };
+};
+
 /** How many segments deep a path is: a folder sorts before what lives in it. */
 export const depth = (path: string) => path.split("/").length;
 
@@ -84,3 +126,46 @@ export const spokenFor = (path: Path) => headerFor(path) !== undefined;
  */
 export const renames = (from: Path, to: Path) =>
   spokenFor(from) && nameIn(from) !== nameIn(to);
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build. See `tree-paths.harness.ts`.
+import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { placedAmong } from "./tree-paths.harness";
+
+declare namespace placing {
+  /** At the root, as the Upload button has always placed what it is given. */
+  export type AtTheRoot = Table<
+    typeof placedAmong,
+    [
+      [args: [paths: ["lib/"], into: "", uploads: ["main.py"]], expected: ["main.py"]],
+      [args: [paths: ["main.py"], into: "", uploads: ["main.py"]], expected: ["main-1.py"]],
+      [args: [paths: ["proj/"], into: "", uploads: ["proj/a.py", "proj/sub/b.py"]], expected: ["proj-1/a.py", "proj-1/sub/b.py"]],
+    ]
+  >;
+
+  /**
+   * Inside the folder it was dropped on, numbered by what is in THAT folder:
+   * a name the root uses is free one level down.
+   */
+  export type IntoAFolder = Table<
+    typeof placedAmong,
+    [
+      [args: [paths: ["main.py", "lib/"], into: "lib/", uploads: ["main.py"]], expected: ["lib/main.py"]],
+      [args: [paths: ["lib/", "lib/util.py"], into: "lib/", uploads: ["util.py"]], expected: ["lib/util-1.py"]],
+      [args: [paths: ["lib/", "lib/proj/"], into: "lib/", uploads: ["proj/", "proj/a.py"]], expected: ["lib/proj-1/", "lib/proj-1/a.py"]],
+    ]
+  >;
+
+  /**
+   * A file and a folder of one name collide whichever is arriving, and so do
+   * two parts of the same upload.
+   */
+  export type EitherKind = Table<
+    typeof placedAmong,
+    [
+      [args: [paths: ["notes"], into: "", uploads: ["notes/a.md"]], expected: ["notes-1/a.md"]],
+      [args: [paths: [], into: "", uploads: ["notes", "notes/a.md"]], expected: ["notes", "notes-1/a.md"]],
+    ]
+  >;
+}

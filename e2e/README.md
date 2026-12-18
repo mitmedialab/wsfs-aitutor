@@ -527,6 +527,25 @@ an activity:
 node e2e/browser/starter-folders.mjs
 ```
 
+`browser/drop-upload.mjs` is dragging files and folders from a desktop onto
+the explorer. Files over the space below the rows mark the whole tree; over a
+folder's row, that row is marked and painted; over a file inside a folder, the
+folder's row. A file dropped below the rows is at the top of the workspace, in
+the explorer and on the server with what it held; a dropped folder keeps its
+files, a folder inside it and an empty one; a file dropped on a folder's row
+is in that folder, which opens if it was closed; a name already taken is
+numbered (`dropped_root-1.py`);
+and a row of the tree dragged onto a folder (Playwright's own drag) still
+moves it. Headless Chromium cannot drag a real file, so the drags are
+`DragEvent`s at the element under the point, carrying real `File`s made by
+the script; a folder is carried as entries in the shape
+`webkitGetAsEntry()` gives, which a script's `DataTransfer` cannot make. That
+a read-only panel takes no drop is checked in `FileTree.svelte`'s own tests.
+
+```bash
+node e2e/browser/drop-upload.mjs
+```
+
 **If Chromium will not start** (`libcairo.so.2: cannot open shared object
 file`), the full build is missing system libraries. `agent.mjs`'s `launch`
 falls back to the cached headless shell, which needs far fewer; `CHROME=` picks
