@@ -123,6 +123,7 @@ export type { SnapshotEntry } from './models/SnapshotEntry';
 export type { SnapshotTaken } from './models/SnapshotTaken';
 export type { Standing } from './models/Standing';
 export type { StarterFile } from './models/StarterFile';
+export type { StarterFileSetting } from './models/StarterFileSetting';
 export type { Stranded } from './models/Stranded';
 export type { StrandedDrafts } from './models/StrandedDrafts';
 export type { StreamEvent } from './models/StreamEvent';

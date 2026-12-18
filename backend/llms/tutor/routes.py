@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from database.sqlmodel_utils.associations import now
 from routes.dependencies import authorize_workspace_access
+from routes.workspace import starter_files
 from routes.tutor_settings import (
     NOT_A_MEMBER,
     UNAVAILABLE,
@@ -161,6 +162,9 @@ async def ask(
             user,
             request,
             until=now(),
+            starter_metadata=(
+                await starter_files.metadata_in_work(session, workspace_id) if request.attached else None
+            ),
         )
         if not await tutoring.already_asked(session, request.message):
             for row in tutoring.rows_for(workspace_id, user, request):

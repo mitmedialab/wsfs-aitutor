@@ -1,4 +1,5 @@
-"""Starter files: the server gives each workspace its activity's, once each.
+"""Starter files: the server gives each workspace its activity's, once each,
+and the page shows the markdown file their settings name above each.
 
 Set through the admin route, which writes them into the activity's own files
 (`/activity`) and names them in its settings, as the settings file does;
@@ -17,7 +18,7 @@ from sqlmodel import col, select
 from conftest import TestClient, TestSession
 from database.models.course import Course
 from database.models.course_activity import CourseActivity, ActivitySlug
-from database.models.file_system import GivenStarterFile, StarterFile, StarterFileMetaData, StarterFilePlacement
+from database.models.file_system import GivenStarterFile
 from database.sqlmodel_utils.management import create_tables_for_models
 from routes.__tests__.roles import course_with_events, someone
 from routes.__tests__.roles import tables as role_tables
@@ -28,6 +29,8 @@ from wsfs import models as wsfs
 from wsfs import place as placing
 from wsfs.backend import get_backend
 from database.models.course_activity import WorkspaceConfig
+from llms.tutor import tutor
+from llms.tutor.contract import Asking, Attaching
 from routes import settings_files
 from wsfs.main import place
 from wsfs.minted import mint
@@ -50,9 +53,7 @@ def warming(monkeypatch: pytest.MonkeyPatch) -> list[UUID]:
 
 async def _activity(session: TestSession, *, peer_to_peer: bool = False) -> tuple[Course, CourseActivity]:
     await role_tables(session)
-    await create_tables_for_models(
-        session, ActivitySlug, StarterFile, StarterFileMetaData, StarterFilePlacement, GivenStarterFile, *wsfs.TABLES
-    )
+    await create_tables_for_models(session, ActivitySlug, GivenStarterFile, *wsfs.TABLES)
     course, [event] = await course_with_events(session, PAST, peer_to_peer=peer_to_peer)
     return course, event
 
@@ -138,8 +139,8 @@ async def test_a_new_workspace_gets_every_starter_file_folders_included(
         "week1/hello.py": "print('hi')\n",
     }
     assert sorted(workspace["starter_files"], key=lambda f: f["path"]) == [
-        {"path": "notes.md", "metadata": None},
-        {"path": "week1/hello.py", "metadata": None},
+        {"path": "notes.md", "metadata_text": None},
+        {"path": "week1/hello.py", "metadata_text": None},
     ], "paths and headers only: the text is already in the workspace"
     tree = await _tree(UUID(workspace["raw_workspace_id"]))
     assert sorted(warming) == sorted([tree["notes.md"].id, tree["week1/hello.py"].id])
@@ -333,7 +334,10 @@ async def test_a_starter_file_is_a_file_in_the_activity_named_in_its_settings(
         warm=False,
     )
     await settings_files.edit(
-        "activity", event.id, staff.id, lambda data: data.update(starter_files=["/activity/main.py", "/activity/data/"])
+        "activity",
+        event.id,
+        staff.id,
+        lambda data: data.update(starter_files=[{"path": "/activity/main.py"}, {"path": "/activity/data/"}]),
     )
 
     workspace = UUID((await _open(test_client, student, event))["raw_workspace_id"])
@@ -350,40 +354,147 @@ async def test_a_starter_file_is_a_file_in_the_activity_named_in_its_settings(
         op="rename", id=str(tree["main.py"].id), name="start.py", name_version=str(tree["main.py"].name_version),
     )
     await settings_files.edit(
-        "activity", event.id, staff.id, lambda data: data.update(starter_files=["/activity/start.py", "/activity/data/"])
+        "activity",
+        event.id,
+        staff.id,
+        lambda data: data.update(starter_files=[{"path": "/activity/start.py"}, {"path": "/activity/data/"}]),
     )
     await _open(test_client, student, event)
     assert "start.py" not in await _files(workspace), "the same entry, given already"
 
 
-async def test_an_activitys_old_starter_files_move_into_its_files_and_are_not_given_twice(
+async def test_the_open_carries_the_text_shown_above_each_starter_file(
     test_client: TestClient, test_session: TestSession
 ):
-    """Starter files set before they were files (`StarterFile`): the first
-    time the activity's settings file is written they move into `/activity`,
-    its settings name them, and a workspace given them before is recorded as
-    given them still."""
+    """Each starter file's `metadata`, a markdown file in `/activity`, is
+    read as it is at each open: above a file, above each file of a folder
+    (not above itself), and nothing above a file whose metadata isn't
+    there yet."""
     course, event = await _activity(test_session)
-    staff, _ = await someone(test_session, (course, "instructor"))
+    staff, admin = await someone(test_session, (course, "instructor"))
     _, student = await someone(test_session, (course, "student"))
-    event_id, staff_id = event.id, staff.id
-    old = await StarterFile(activity_id=event_id, path="main.py", content="print('old')\n").create(test_session)
-    await StarterFile(activity_id=event_id, path="notes/readme.md", content="# Notes\n").create(test_session)
-    workspace = UUID((await _open(test_client, student, event))["raw_workspace_id"])
-    await StarterFilePlacement(workspace_id=workspace, starter_file_id=old.id).create(test_session)
-
-    await settings_files.ensure("activity", event_id, staff_id)
-
+    await _set(test_client, admin, event, {"main.py": "print(1)\n"})
     activity = await _activity_files(test_session, event)
-    files = await _files(activity)
-    assert files["main.py"] == "print('old')\n" and files["notes/readme.md"] == "# Notes\n"
+    await place(
+        workspace=activity,
+        files={
+            "INSTRUCTIONS.md": "# Count to ten\n",
+            "data/README.md": "# The data\n",
+            "data/a.csv": "1\n",
+            "notes.md": "# Notes\n",
+        },
+        user=staff.id,
+        warm=False,
+    )
+    await settings_files.edit(
+        "activity",
+        event.id,
+        staff.id,
+        lambda data: data.update(
+            starter_files=[
+                {"path": "/activity/main.py", "metadata": "/activity/INSTRUCTIONS.md"},
+                {"path": "/activity/data/", "metadata": "/activity/data/README.md"},
+                {"path": "/activity/notes.md", "metadata": "/activity/LATER.md"},
+            ]
+        ),
+    )
+
+    opened = await _open(test_client, student, event)
+    assert sorted(opened["starter_files"], key=lambda f: f["path"]) == [
+        {"path": "data/README.md", "metadata_text": None},
+        {"path": "data/a.csv", "metadata_text": "# The data\n"},
+        {"path": "main.py", "metadata_text": "# Count to ten\n"},
+        {"path": "notes.md", "metadata_text": None},
+    ]
+    assert "INSTRUCTIONS.md" not in await _files(UUID(opened["raw_workspace_id"])), "given to nobody"
+
+    await place(workspace=activity, files={"INSTRUCTIONS.md": "# Count to twenty\n"}, user=staff.id, warm=False)
+    again = await _open(test_client, student, event)
+    assert {f["path"]: f["metadata_text"] for f in again["starter_files"]}["main.py"] == "# Count to twenty\n"
+
+
+async def test_setting_starter_files_again_keeps_what_is_shown_above_them(
+    test_client: TestClient, test_session: TestSession
+):
+    """The admin route names exactly the files it is given, and one it named
+    before keeps its `metadata`."""
+    course, event = await _activity(test_session)
+    staff, admin = await someone(test_session, (course, "instructor"))
+    await _set(test_client, admin, event, {"main.py": "print(1)\n", "old.py": "print(0)\n"})
+    await place(
+        workspace=await _activity_files(test_session, event),
+        files={"INSTRUCTIONS.md": "# Count to ten\n"},
+        user=staff.id,
+        warm=False,
+    )
+    await settings_files.edit(
+        "activity",
+        event.id,
+        staff.id,
+        lambda data: data.update(
+            starter_files=[
+                {"path": "/activity/main.py", "metadata": "/activity/INSTRUCTIONS.md"},
+                {"path": "/activity/old.py"},
+            ]
+        ),
+    )
+
+    answer = await _set(test_client, admin, event, {"main.py": "print(1)\n", "extra.py": "print(2)\n"})
+
+    assert "No longer a starter file: /activity/old.py" in answer["actions"]
+    event_id = event.id
     test_session.expire_all()
     config = await CourseActivity.Get_Config(test_session, event_id)
     assert config is not None
-    assert sorted(config.starter_files) == ["/activity/main.py", "/activity/notes/readme.md"]
-    assert (await test_session.exec(select(StarterFile).where(col(StarterFile.activity_id) == event_id))).all() == []
+    assert [entry.model_dump() for entry in config.starter_files] == [
+        {"path": "/activity/main.py", "metadata": "/activity/INSTRUCTIONS.md"},
+        {"path": "/activity/extra.py", "metadata": None},
+    ]
 
-    await _open(test_client, student, event)
-    assert await _files(workspace) == {"notes": None, "notes/readme.md": "# Notes\n"}, (
-        "main.py was given before it moved, and the student has no copy now: it stays given"
+
+async def test_the_tutor_is_told_the_path_of_what_is_shown_above_a_starter_file_on_screen(
+    test_client: TestClient, test_session: TestSession
+):
+    """Its path, for `read_file`, not its text; and only in the person's
+    work, where the starter file is."""
+    course, event = await _activity(test_session)
+    staff, admin = await someone(test_session, (course, "instructor"))
+    _, student = await someone(test_session, (course, "student"))
+    await _set(test_client, admin, event, {"main.py": "print(1)\n", "notes.md": "# Notes\n"})
+    activity = await _activity_files(test_session, event)
+    await place(workspace=activity, files={"INSTRUCTIONS.md": "# Count to ten\n"}, user=staff.id, warm=False)
+    await settings_files.edit(
+        "activity",
+        event.id,
+        staff.id,
+        lambda data: data.update(
+            starter_files=[
+                {"path": "/activity/main.py", "metadata": "/activity/INSTRUCTIONS.md"},
+                {"path": "/activity/notes.md"},
+            ]
+        ),
     )
+    workspace = UUID((await _open(test_client, student, event))["raw_workspace_id"])
+    tree = await _tree(workspace)
+
+    backend = get_backend()
+    async with backend.database.session() as session:
+        told = await starter_files.metadata_in_work(session, workspace)
+        assert told == {"main.py": "/activity/INSTRUCTIONS.md"}
+        assert await starter_files.metadata_in_work(session, activity) == {}
+        asking = Asking(
+            message=mint(),
+            text="where do I start?",
+            attached=[
+                Attaching(entry=tree["main.py"].id, path="main.py", seen="lines 1-1 in view"),
+                Attaching(entry=tree["notes.md"].id, path="notes.md"),
+            ],
+        )
+        shown, _ = await tutor._shown(  # pyright: ignore[reportPrivateUsage]
+            session, backend.schema.text, backend.blobs, workspace, asking, told
+        )
+    assert shown.splitlines()[1:] == [
+        "- main.py (its metadata, shown above it: /activity/INSTRUCTIONS.md) -- lines 1-1 in view",
+        "- notes.md",
+    ]
+    assert "Count to ten" not in shown

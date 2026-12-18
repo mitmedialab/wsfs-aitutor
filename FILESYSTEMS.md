@@ -261,8 +261,7 @@ and the editor draws them as a form from their schema.
 - **The first file.** Making a course or an activity writes its file.
   One made before settings were files gets its file from its row at the
   next start (`settings_files.written_at_start`), written as its course's
-  first instructor, and an activity's old starter files move into
-  `/activity` with it. Anything that sets one before then writes it first
+  first instructor. Anything that sets one before then writes it first
   (`settings_files.ensure`).
 - **Copying an activity** copies its `/activity` files, settings and all,
   and writes the copy's own name, release and link name into the copy's
@@ -275,6 +274,32 @@ Each lands in a student's work at the same path, once
 given is recorded by the file's entry in `/activity` (`GivenStarterFile`),
 so a file staff rename there is not given again, and one deleted and made
 again is.
+
+`starter_files` is a list of objects, each a `path` and, if staff want
+something shown above it, `metadata`: a markdown file in `/activity`.
+
+```json
+"starter_files": [
+  { "path": "/activity/main.py", "metadata": "/activity/INSTRUCTIONS.md" },
+  { "path": "/activity/data/" }
+]
+```
+
+- **Above the file.** The workspace shows the metadata file's text in a
+  panel above the starter file (`ProblemHeader.svelte`), above each file of
+  a folder, but not above the metadata file itself. The text is read from
+  `/activity` when the workspace is opened (`metadata_text` in
+  `/workspace/default`'s answer), so an edit there shows at the next open.
+  It goes by the starter file's path in the student's work
+  (`frontend/src/lib/workspace/headers.ts`), so the file tree won't let the
+  student rename, move or delete that file, or a folder it is in.
+- **To the tutor.** When the starter file is on screen, the tutor is told
+  the metadata file's path, not its text, and reads it if it needs to (see
+  [TUTOR.md](TUTOR.md#what-a-question-carries)).
+- **Checked like the other paths.** A metadata path outside `/activity/` is
+  refused, and so is a folder. One that isn't there yet is a note: nothing
+  is shown above the file until it is. The metadata file is given to nobody
+  unless the settings name it as a starter file too.
 
 ## The tutor's folders
 

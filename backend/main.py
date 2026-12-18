@@ -66,8 +66,8 @@ async def lifespan(app: FastAPI):
         from dev import populate_for_development
 
         await populate_for_development()
-    # Give every course and activity its settings file, moving any old
-    # starter files into its files (routes/settings_files.py), then catch up on any write to a file the
+    # Give every course and activity its settings file
+    # (routes/settings_files.py), then catch up on any write to a file the
     # app acts on that committed while nothing was watching (wsfs/watch.py).
     # In the background: a check of a file that hasn't moved on is two
     # reads, but there is one per course and activity.

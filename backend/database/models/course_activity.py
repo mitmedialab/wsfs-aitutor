@@ -17,6 +17,33 @@ from datetime import datetime
 from typing import Annotated, Literal, Optional
 
 
+class StarterFileSetting(BaseModel):
+    """One of an activity's starter files, as its settings name it
+    (`starter_files` in `/activity/settings.json`): a file or a folder in
+    the activity's files, and the markdown file shown above it in each
+    student's work. Titled and described for the staff who read the form."""
+
+    model_config = pydantic.ConfigDict(extra="forbid", title="Starter file")
+
+    path: str = pydantic.Field(
+        title="File or folder",
+        description=(
+            "A file in this activity's files, /activity/main.py, or a folder and "
+            "everything in it, /activity/data/. Each student's work is given it once, "
+            "at the same path."
+        ),
+    )
+    metadata: str | None = pydantic.Field(
+        default=None,
+        title="Shown above it",
+        description=(
+            "A markdown file in this activity's files, /activity/INSTRUCTIONS.md, shown "
+            "above this starter file in each student's work, and named to the tutor when "
+            "the file is on screen. For a folder, above each file in it."
+        ),
+    )
+
+
 class WorkspaceConfig(BaseModel):
     """Settings an instructor sets per activity, stored as JSON.
 
@@ -64,10 +91,11 @@ class WorkspaceConfig(BaseModel):
     """How the tutor behaves in this activity, over its course's
     (`Course.tutor_config`). See `routes/tutor_settings.py`."""
 
-    starter_files: list[str] = pydantic.Field(default_factory=list)
-    """Paths in the activity's files (`/activity`) that each student's work
+    starter_files: list[StarterFileSetting] = pydantic.Field(default_factory=list)
+    """Files in the activity's files (`/activity`) that each student's work
     is given once, at the same path: a file, or a folder and everything in
-    it (`routes/workspace/starter_files.py`)."""
+    it, each with the markdown file shown above it, if any
+    (`routes/workspace/starter_files.py`)."""
 
     layout: Literal["full", "file_and_chat", "chat"] = "full"
     """What a student's workspace shows: the files and editors with the

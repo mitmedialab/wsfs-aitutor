@@ -15,7 +15,7 @@ from conftest import TestClient, TestSession
 from database.models.course import Course
 from database.models.course_enrollment import CourseEnrollment
 from database.models.course_activity import CourseActivity, ActivitySlug
-from database.models.file_system import GivenStarterFile, StarterFile, StarterFilePlacement, StarterFileMetaData
+from database.models.file_system import GivenStarterFile
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
@@ -33,9 +33,6 @@ SEEDED = (User, Course, CourseActivity, ActivitySlug, CourseEnrollment, Workspac
 their settings and starter files."""
 
 FILES = (
-    StarterFile,
-    StarterFileMetaData,
-    StarterFilePlacement,
     GivenStarterFile,
     *(table for table in wsfs.TABLES if table not in SEEDED),
 )

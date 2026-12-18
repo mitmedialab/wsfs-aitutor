@@ -22,7 +22,8 @@
   loading screen in `app.html` is told how far opening has got, and taken
   down however it ends. The server puts the activity's starter files in the
   workspace before it answers (see `backend/routes/workspace/starter_files.py`),
-  so this places none: it only shows each one's header.
+  so this places none: it only shows above each one the text its settings
+  name for it (`headers.ts`).
 -->
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
@@ -40,7 +41,7 @@
     anythingUnsaved,
   } from "$lib/wsfs";
   import { authorizedHeaders, reauthorize, request } from "$lib/api";
-  import { setHeaderFor } from "$lib/workspace/headers";
+  import { setHeaders } from "$lib/workspace/headers";
   import type { Enter } from "$lib/workspace/room.svelte";
   import { collaboration } from "$lib/workspace/collaboration";
   import { setDesmosAvailable, setDesmosScript } from "$lib/editors/whiteboard/desmos";
@@ -140,7 +141,7 @@
       tutorChanges = shows.tutorChanges;
       layout = shows.layout;
 
-      for (const { path, metadata } of opened.starter_files) if (metadata) setHeaderFor(path, metadata);
+      setHeaders(opened.starter_files);
 
       at("connecting");
       const persistence = await startPersistence(opened.raw_workspace_id, (issue, reclaiming) => {

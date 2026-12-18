@@ -416,15 +416,18 @@ node e2e/browser/tutor-config.mjs
 ```
 
 `browser/layouts.mjs` is an activity's layout: what a student sees of their
-work. It makes a new activity with two starter files and sets its layout
-through the admin route, which writes it into the activity's
-`settings.json`. A new student then sees everything under `full`; `main.py`
-open beside the tutor and no explorer under `file_and_chat`; and the tutor
-alone, the width of the page, under `chat`. Staff opening the activity's own
-files see all of them whatever its layout, because a layout shapes only a
-student's work. A layout naming a file that isn't a starter file is
-refused and changes nothing. Needs no model. Each run adds an activity to
-the seeded course.
+work. It makes a new activity with two starter files, `main.py` with
+`INSTRUCTIONS.md` shown above it (its `metadata` in the settings), and sets
+its layout through the admin route, which writes it into the activity's
+`settings.json`. A new student then sees everything under `full`, is not
+given `INSTRUCTIONS.md`, and finds its text in the panel above `main.py`
+when they open it, and nothing above `notes.md`; under `file_and_chat`,
+`main.py` open beside the tutor with the same text above it, and no
+explorer; and under `chat`, the tutor alone, the width of the page. Staff
+opening the activity's own files see all of them whatever its layout,
+because a layout shapes only a student's work. A layout naming a file that
+isn't a starter file is refused and changes nothing. Needs no model. Each
+run adds an activity to the seeded course.
 
 ```bash
 node e2e/browser/layouts.mjs

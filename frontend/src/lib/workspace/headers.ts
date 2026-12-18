@@ -1,35 +1,39 @@
 /**
- * TEMPORARY: the problem a file is an answer to.
+ * What is shown above a starter file: the text of the markdown file its
+ * activity's settings name for it (`metadata` in `/activity/settings.json`),
+ * as the server read it when the workspace opened (`metadata_text` in
+ * `/workspace/default`'s answer). See `backend/routes/workspace/starter_files.py`.
  *
- * The workspace holds programs; it does not hold what the person was asked to
- * write. Until that lives somewhere real -- assignment metadata, a manifest
- * beside the file, whatever the course tool ends up handing us -- it lives
- * here, keyed by the name of the file the student opens.
+ * Keyed by the starter file's PATH in the person's work, exactly as the
+ * workspace spells it (`main.py`, `week1/hello.py`): a file of the same name
+ * in another folder has nothing above it, and a starter file moved or
+ * renamed leaves its text behind -- which is why the tree keeps such a file
+ * where it is (`spokenFor` in `tree-paths.ts`).
  *
- * Keyed by NAME rather than path, and matched without regard for case, so the
- * same table answers for a file wherever it sits in a workspace and whichever
- * way its name was typed. The consequence is the obvious one: two files with
- * the same name in different folders get the same header, which is a trade
- * this table is small enough to be worth.
- *
- * The text is markdown -- it is rendered by the same renderer the tutor's
- * answers go through, so lists, emphasis and code blocks all draw the way
- * they do in the assistant panel.
+ * The text is markdown, rendered by the same renderer the tutor's answers
+ * go through, so lists, emphasis and code blocks draw the way they do in the
+ * assistant panel.
  */
-import { nameOf } from "./paths";
 
-const byName = new Map<string, string>();
+let byPath = new Map<string, string>();
 
-/** The key a path's header is kept under: its name, in lower case. */
-const keyOf = (path: string) => nameOf(path).toLowerCase();
+/** What the open said is shown above each starter file, in place of what any open before said. */
+export const setHeaders = (
+  starters: readonly { path: string; metadata_text?: string | null }[],
+) => {
+  byPath = new Map(
+    starters.flatMap(({ path, metadata_text }) =>
+      metadata_text ? [[path, metadata_text] as const] : [],
+    ),
+  );
+};
 
-/** Show `content` (markdown) above every file with this path's name, in any folder and any case. */
-export const setHeaderFor = (path: string, content: string) =>
-  byName.set(keyOf(path), content);
+/** The markdown shown above the file at this path, if any. */
+export const headerFor = (path: string): string | undefined => byPath.get(path);
 
-/** The problem this file is an answer to, if anybody wrote one down. */
-export const headerFor = (path: string): string | undefined =>
-  byName.get(keyOf(path));
+/** Whether any file with a header is in this folder (`week1/`), at any depth. */
+export const headerIn = (folder: string) =>
+  [...byPath.keys()].some((path) => path.startsWith(folder));
 
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
@@ -39,24 +43,35 @@ import type { headerAt } from "./headers.harness";
 
 declare namespace headerFor {
   /**
-   * Keyed by NAME rather than path: a header answers for a file wherever it
-   * sits, and two files with the same name share one.
+   * Keyed by PATH: only the starter file at that path has the text above it,
+   * not a file of the same name elsewhere, nor one spelled another way.
    */
-  export type ByName = Table<
+  export type ByPath = Table<
     typeof headerAt,
     [
-      [args: [written: "week1/greet.py", asked: "greet.py"], expected: "## Greet somebody"],
-      [args: [written: "solve.py", asked: "drafts/solve.py"], expected: "## Greet somebody"],
-      [args: [written: "add.py", asked: "add.c"], expected: undefined],
+      [args: [written: "main.py", asked: "main.py"], expected: "## Count to ten"],
+      [args: [written: "week1/hello.py", asked: "week1/hello.py"], expected: "## Count to ten"],
+      [args: [written: "week1/hello.py", asked: "hello.py"], expected: undefined],
+      [args: [written: "main.py", asked: "drafts/main.py"], expected: undefined],
+      [args: [written: "Main.py", asked: "main.py"], expected: undefined],
     ]
   >;
 
-  /** whichever way the name was typed, on either side */
-  export type WithoutRegardForCase = Table<
-    typeof headerAt,
+  /** A starter file with no text above it, or empty text, has no header. */
+  export type OnlyWithText = Table<
+    typeof headerWith,
     [
-      [args: [written: "Hello.py", asked: "hello.py"], expected: "## Greet somebody"],
-      [args: [written: "hello.py", asked: "week1/HELLO.PY"], expected: "## Greet somebody"],
+      [args: [text: null], expected: undefined],
+      [args: [text: ""], expected: undefined],
+      [args: [text: "# Read me"], expected: "# Read me"],
     ]
   >;
+
+  /** Each open says them all: what an open before said is gone. */
+  export type EachOpenAnew = Table<
+    typeof headerAfterAnotherOpen,
+    [[args: [path: "main.py"], expected: undefined], [args: [path: "notes.md"], expected: "# Notes"]]
+  >;
 }
+
+import type { headerAfterAnotherOpen, headerWith } from "./headers.harness";

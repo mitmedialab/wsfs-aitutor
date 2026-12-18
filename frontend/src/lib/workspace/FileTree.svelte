@@ -697,10 +697,9 @@
 {/snippet}
 
 <!--
-  A file with a problem attached cannot be renamed. The table is by NAME and
-  global to the module, which is exactly why the rename has to go: the file
-  is that name wherever it is, and renaming it is how the question it answers
-  stops being findable.
+  A starter file with text shown above it cannot be renamed. The text is held
+  by the file's PATH (`headers.ts`), which is exactly why the rename has to
+  go: renaming it is how what the student was asked stops being shown.
 -->
 {#snippet spokenForCannotBeRenamed(
   FileTree: typeof Self,
@@ -733,9 +732,9 @@
 
 <!--
   And the tree's own rename of one is put back. Taking Rename out of the menu
-  does not take the gesture off the row: a move that changes the last segment
-  IS a rename, whichever of the tree's two events carries it -- see `renames`
-  above.
+  does not take the gesture off the row: a move changes the path as a rename
+  does, whichever of the tree's two events carries it -- see `renames` in
+  `tree-paths.ts`.
 -->
 {#snippet spokenForRenameIsPutBack(
   FileTree: typeof Self,

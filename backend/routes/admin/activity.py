@@ -255,8 +255,7 @@ async def clone_activity(
         raise HTTPException(status_code=422, detail="The copy needs a name")
 
     await roles.require_activity(db, user_id, decode_uuid(request.activity_id))
-    # Its files hold its settings, and any old starter files, before they
-    # are copied.
+    # Its files hold its settings before they are copied.
     source_files = await settings_files.ensure("activity", decode_uuid(request.activity_id), user_id)
     db.expire_all()
     source = (
@@ -459,7 +458,7 @@ async def set_workspace_config(
 
     def change(data: dict[str, Any]) -> None:
         data["guest_links"] = config.guest_links
-        data["starter_files"] = list(config.starter_files)
+        data["starter_files"] = [entry.model_dump(mode="json", exclude_none=True) for entry in config.starter_files]
         data["layout"] = config.layout
         data["layout_file"] = config.layout_file
         data["tutor"] = {

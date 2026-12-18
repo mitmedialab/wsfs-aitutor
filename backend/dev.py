@@ -13,9 +13,14 @@ from routes import settings_files
 from wsfs.main import place
 
 
+import logging
+from typing import Any
+
+from fastapi import HTTPException
 from pydantic import BaseModel
 from sqlmodel import SQLModel, select
 
+_log = logging.getLogger(__name__)
 
 PYTHON_STARTER = '''\
 # Week 1: say hello, then greet each name in turn.
@@ -211,11 +216,15 @@ async def populate_for_development():
             warm=False,
         )
         named = f"/activity/{activity.starter_path}"
-        await settings_files.edit(
-            "activity",
-            event.id,
-            admin_user.id,
-            lambda settings: settings.update(
-                starter_files=list(dict.fromkeys([*settings.get("starter_files", []), named]))
-            ),
-        )
+
+        def naming(settings: dict[str, Any], named: str = named) -> None:
+            starters = settings.get("starter_files", [])
+            if not any(isinstance(entry, dict) and entry.get("path") == named for entry in starters):
+                settings["starter_files"] = [*starters, {"path": named}]
+
+        try:
+            await settings_files.edit("activity", event.id, admin_user.id, naming)
+        except HTTPException as refused:
+            # Its settings file as staff left it says what it says: the seed
+            # doesn't keep the server from starting over it.
+            _log.warning("%s's settings don't name its starter file: %s", activity.name, refused.detail)
