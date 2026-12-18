@@ -26,7 +26,7 @@ Programming", with a Python and a C++ activity, an admin and two students at
 |---|---|
 | License | MIT |
 | The whiteboard, which uses tldraw 3.x (watermark in production without a tldraw license key) | Ships enabled |
-| The vendored test libraries `suede.sweater-vest` and `suede.nests` | Vendored as they are, with their `.gitrepo` files |
+| The vendored test libraries `suede.sweater-vest` and `suede.nests` | Vendored as they are, with their `.gitrepo` files. `suede.schemer` (JSON Schema forms, for the settings editor) is vendored the same way, after the extraction, and may be changed here: its `README.md` lists how it differs from upstream |
 | The owner's `.devcontainer/devcontainer.json`, already on `main` | Clean the current file; its history stays |
 | Where a role lives (after the extraction) | On the course enrolment: student, assistant or instructor. Platform admin is the only thing that's global. See "Roles belong to a course" |
 | Roles from an LTI launch | None: a launch enrols a student, and staff are enrolled in the admin panels |

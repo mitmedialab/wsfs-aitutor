@@ -1,0 +1,6 @@
+; A suede dependency record, written by extract. Do not edit by hand.
+; deps.sh recreates ../suede.sweater-vest.schemer beside this dependency wherever it is installed.
+[subrepo]
+	remote = https://github.com/pmalacho-mit/suede.sweater-vest
+	branch = release
+	commit = ece6a15136891f3534c416b4c3c3413e4b775b5e
