@@ -175,6 +175,41 @@ to each, and to the work they go with (`FilesMenu.svelte`). Each opens in
 the ordinary workspace: editors, history, the tutor panel. A person who may
 only read gets it read-only.
 
+## Files the app acts on
+
+Some files are settings the app acts on: a file the app names, at the root
+of every workspace of one kind. A write to one sets off app code that makes
+what it says true elsewhere, usually in a table, so no request has to read
+the file. The file is the only place the thing is set; the table is a copy.
+The mechanism is `backend/wsfs/watch.py`, and the app names its files in
+`backend/routes/watched.py` (`WATCHES`), each as a `Watch`: the kind, the
+name, a function from the file's text to the change, and the file's JSON
+Schema when an editor can draw it as a form.
+
+- **After the commit, never in it.** `WorkspaceController.submit` tells the
+  watcher of each commit's events, inside the write lock, and the watcher
+  only notes the workspace. A task outside the lock waits half a second for
+  the writes to settle, then reads each watched file, and acts only when its
+  version is not the one it last looked at. One check runs at a time per
+  workspace. The write never waits on the check, and a check that fails
+  can't undo the write.
+- **All or nothing, per version.** A watch answers a list of problems, each
+  a JSON pointer into the file and what is wrong there, and never raises.
+  Any problem that `blocks` rolls back whatever the watch changed, and the
+  version before stays in effect. So a table never holds half of one
+  version. A problem that doesn't block is a note: the version takes effect
+  and the note is shown.
+- **Where it stands** is kept in `wsfs_watched_files`, one row per file: the
+  version last looked at, the version in effect and since when, and the
+  problems. `GET /wsfs/workspaces/{id}/watched` gives an editor all of it,
+  with the file's current version and its schema.
+- **At start**, `Watcher.reconcile` checks every workspace of each watched
+  kind, so a write that committed while nothing was watching (a crash
+  between the commit and the check) is caught up.
+- **Pinned.** A watched file can't be deleted, renamed or moved
+  (`Refusal.PINNED`), because its name at the root is how it is found. Its
+  text can still be written.
+
 ## The tutor's folders
 
 A question to the tutor reads the workspace it was asked in. Beside it are
@@ -395,6 +430,10 @@ asking are "course staff (asking you now)", and other staff writes are
 - `backend/routes/__tests__/roles.py`: who may join a shared workspace.
 - `backend/routes/__tests__/guest_links.py`: making, opening, replacing and
   turning off guest links, and every route called as a guest.
+- `backend/wsfs/__tests__/watch.py`: a watched file's write taking effect
+  after the commit, a version with problems changing nothing, the file
+  pinned, other files and kinds setting nothing off, catching up at start,
+  and the route.
 - `backend/llms/tutor/__tests__/folders.py`:
   - the folders by where a question is asked and who asks, staff reading a
     student's notes and writing none;

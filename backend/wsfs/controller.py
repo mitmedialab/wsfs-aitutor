@@ -2,7 +2,8 @@
 
 One controller per workspace per process. All writes -- transactional requests
 AND Initialize -- flow through submit(), which serializes them and fans
-committed events out to subscribed streams. Reads (Content, blobs) bypass it
+committed events out to subscribed streams, and then tells the watcher
+(`watch.py`), which checks the files the app acts on. Reads (Content, blobs) bypass it
 entirely; MVCC handles them.
 
 Initialize's one-consistent-view guarantee comes from that exclusion, not from
@@ -25,6 +26,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable
 from contextlib import asynccontextmanager
+import logging
 from typing import Callable, TypeVar, final
 from uuid import UUID
 
@@ -32,6 +34,12 @@ from .stream import Emitted, Positions, Stream
 from database.root import Database
 
 T = TypeVar("T")
+
+_log = logging.getLogger(__name__)
+
+Committed = Callable[[UUID, list[Emitted]], None]
+"""Told of each write's events once it has committed, inside the workspace's
+write lock: it must not block (`watch.Watcher.committed` only notes it)."""
 
 SubmitFn = Callable[[], Awaitable[tuple[T, list[Emitted]]]]
 """One unit of work for `WorkspaceController.submit`. It opens its own
@@ -44,9 +52,12 @@ class WorkspaceController:
     """One workspace's writer: runs its writes one at a time, and hands each
     one's events to every stream open on it. Got from `ControllerRegistry`."""
 
-    def __init__(self, workspace_id: UUID, positions: Positions) -> None:
+    def __init__(
+        self, workspace_id: UUID, positions: Positions, committed: Committed | None = None
+    ) -> None:
         self.workspace_id = workspace_id
         self.positions = positions
+        self._committed = committed
         """The workspace's position counter, which `service.approve` takes from."""
         self._serial = asyncio.Lock()  # the queue: one write at a time
         self.streams: set[asyncio.Queue[Emitted]] = set()
@@ -64,6 +75,11 @@ class WorkspaceController:
             for event in events:
                 for queue in list(self.streams):
                     queue.put_nowait(event)
+            if events and self._committed is not None:
+                try:
+                    self._committed(self.workspace_id, events)
+                except Exception:  # the write stands whatever a listener does
+                    _log.exception("telling of a commit to %s", self.workspace_id)
             return result
 
 
@@ -80,11 +96,18 @@ class ControllerRegistry:
     """
 
     def __init__(
-        self, database: Database, stream: Stream, *, grace_seconds: float = 30.0
+        self,
+        database: Database,
+        stream: Stream,
+        *,
+        grace_seconds: float = 30.0,
+        committed: Committed | None = None,
     ) -> None:
         self._database = database
         self._stream = stream
         self.grace_seconds = grace_seconds
+        self.committed = committed
+        """Told of every controller's commits (`watch.Watcher.committed`)."""
         self._controllers: dict[UUID, WorkspaceController] = {}
         self._counts: dict[UUID, int] = {}
         self._pending: dict[UUID, asyncio.Task[None]] = {}
@@ -191,7 +214,9 @@ class ControllerRegistry:
         while this one was being seeded still raises the floor.
         """
         controller = WorkspaceController(
-            workspace_id, Positions(max(high_water, self._floors.get(workspace_id, 0)))
+            workspace_id,
+            Positions(max(high_water, self._floors.get(workspace_id, 0))),
+            self.committed,
         )
         self._controllers[workspace_id] = controller
         return controller

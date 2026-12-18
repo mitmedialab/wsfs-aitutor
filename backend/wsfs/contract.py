@@ -421,6 +421,10 @@ class Refusal:
     are never refused for it.
     """
 
+    PINNED = "that file can't be deleted, renamed or moved"
+    """A file the app acts on (`watch.py`): its name at the root is how the
+    app finds it. Final, like `READ_ONLY`. Its text may still be written."""
+
     PATH_OCCUPIED = "something already holds that path"
     """A placement that was told to add and found the path taken.
 

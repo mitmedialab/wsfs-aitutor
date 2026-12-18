@@ -313,6 +313,17 @@ class Tree:
         )
         return (await session.exec(conflicting)).first() is not None
 
+    async def at_root(
+        self, session: AsyncSession, workspace_id: UUID, name: str
+    ) -> Node | None:
+        """The live entry called `name` at the workspace's root, if there is
+        one. At most one: names are unique among live siblings."""
+        namespace, siblings = self._live_children(workspace_id, None)
+        row = (
+            await session.exec(siblings.where(col(namespace.name.name) == name))
+        ).first()
+        return None if row is None else await self.node(session, workspace_id, row[0].id)
+
     async def claimed_first(
         self,
         session: AsyncSession,

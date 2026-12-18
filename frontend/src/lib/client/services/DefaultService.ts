@@ -91,6 +91,7 @@ import type { StreamEvent } from '../models/StreamEvent';
 import type { ToolAnswer } from '../models/ToolAnswer';
 import type { Transcript } from '../models/Transcript';
 import type { TutorConfig } from '../models/TutorConfig';
+import type { WatchedState } from '../models/WatchedState';
 import type { WorkspaceConfig } from '../models/WorkspaceConfig';
 import type { Write } from '../models/Write';
 import type { CancelablePromise } from '../core/CancelablePromise';
@@ -2367,6 +2368,30 @@ export class DefaultService {
             query: {
                 'before': before,
                 'limit': limit,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Watched
+     * The files of this workspace the app acts on (`watch.py`), each with
+     * its schema, the version in effect and what is wrong with the version it
+     * holds. Empty for a workspace with none.
+     * @returns WatchedState Successful Response
+     * @throws ApiError
+     */
+    public static watchedWsfsWorkspacesWorkspaceIdWatchedGet({
+        workspaceId,
+    }: {
+        workspaceId: string,
+    }): CancelablePromise<Array<WatchedState>> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/wsfs/workspaces/{workspace_id}/watched',
+            path: {
+                'workspace_id': workspaceId,
             },
             errors: {
                 422: `Validation Error`,

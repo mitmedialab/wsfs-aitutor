@@ -478,6 +478,51 @@
         }
       }
     },
+    "/wsfs/workspaces/{workspace_id}/watched": {
+      "get": {
+        "summary": "Watched",
+        "description": "The files of this workspace the app acts on (`watch.py`), each with\nits schema, the version in effect and what is wrong with the version it\nholds. Empty for a workspace with none.",
+        "operationId": "watched_wsfs_workspaces__workspace_id__watched_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WatchedState"
+                  },
+                  "title": "Response Watched Wsfs Workspaces  Workspace Id  Watched Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/wsfs/workspaces/{workspace_id}/entries/{entry_id}/executions": {
       "get": {
         "summary": "Executions",
@@ -2337,6 +2382,30 @@
         "title": "PlacementRequest",
         "description": "Paths, and the text each should hold.\n\nNO `prune`, and no way to ask for one. Deleting everything a body did not\nname is a thing a host may mean and a client may not, so it stays where\nthe host is -- an argument to the in-process `Mounted.place`, never a\nfield on the wire. See `PlaceFiles`."
       },
+      "Problem": {
+        "properties": {
+          "where": {
+            "type": "string",
+            "title": "Where"
+          },
+          "what": {
+            "type": "string",
+            "title": "What"
+          },
+          "blocks": {
+            "type": "boolean",
+            "title": "Blocks",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "where",
+          "what"
+        ],
+        "title": "Problem",
+        "description": "One thing wrong with a version of a watched file."
+      },
       "Reconstructed": {
         "properties": {
           "id": {
@@ -3292,6 +3361,92 @@
         ],
         "title": "Versions",
         "description": "One entry, at the transactions a client was looking at.\n\nEvery field but `id` is optional so that a caller can ask about as little\nas it knows. A client replicating a whole filesystem sends all four; one\nasking only what a file held sends `content_version` alone."
+      },
+      "WatchedState": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "looked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Looked At"
+          },
+          "in_effect": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "In Effect"
+          },
+          "in_effect_since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "In Effect Since"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "type": "array",
+            "title": "Problems"
+          },
+          "schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "current",
+          "looked_at",
+          "in_effect",
+          "in_effect_since",
+          "problems"
+        ],
+        "title": "WatchedState",
+        "description": "A watched file of one workspace, as an editor is told it."
       },
       "Write": {
         "properties": {

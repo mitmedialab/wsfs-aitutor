@@ -22,6 +22,7 @@ from .collaboration import from_environment
 from .controller import ControllerRegistry
 from .keeper import Keeper, RememberedRooms, WsfsFiles
 from .service import Workspaces
+from .watch import Watcher
 
 HEARTBEAT_SECONDS: float = 15.0
 GRACE_SECONDS: float = 30.0
@@ -41,6 +42,7 @@ class Backend:
     heartbeat_seconds: float
     max_blob_bytes: int
     keeper: Keeper
+    watcher: Watcher
 
 
 def blob_store() -> Blobs:
@@ -64,13 +66,21 @@ def blob_store() -> Blobs:
 def get_backend() -> Backend:
     """The backend, built once per process from the app's database, the blob
     store the environment names, and the collaboration service it chooses
-    (`COLLABORATION`, see `collaboration/__init__.py`)."""
+    (`COLLABORATION`, see `collaboration/__init__.py`), watching the files
+    the host names (`routes/watched.py`)."""
+    # The host's, and imported here rather than at the top: the host's
+    # modules import this package.
+    from routes.watched import KINDS, WATCHES
+
     schema = Workspaces()
+    watcher = Watcher(db, schema, kinds=KINDS, watches=WATCHES)
     return Backend(
         schema=schema,
         database=db,
         blobs=blob_store(),
-        registry=ControllerRegistry(db, schema.stream, grace_seconds=GRACE_SECONDS),
+        registry=ControllerRegistry(
+            db, schema.stream, grace_seconds=GRACE_SECONDS, committed=watcher.committed
+        ),
         heartbeat_seconds=HEARTBEAT_SECONDS,
         max_blob_bytes=MAX_BLOB_BYTES,
         keeper=Keeper(
@@ -78,6 +88,7 @@ def get_backend() -> Backend:
             files=WsfsFiles(schema, db),
             standings=RememberedRooms(db),
         ),
+        watcher=watcher,
     )
 
 

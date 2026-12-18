@@ -149,6 +149,10 @@ class Submission:
     and drafts. True for everything in-process (`place`, `clone`): those
     callers decided whose behalf they act on themselves."""
 
+    pinned: frozenset[str] = frozenset()
+    """Names at the root that may not be deleted, renamed or moved: the files
+    the app acts on (`watch.Watcher.pinned`). Refused `Refusal.PINNED`."""
+
     looked_up: dict[UUID, Node | None] = field(default_factory=dict)
     """Entries this submission has already read, and the ones it found absent.
 
@@ -388,12 +392,21 @@ async def _bytes_are_missing(submission: Submission, body: Body | None) -> bool:
     # offline clients and a lost `notes.md`. `_deduplicated_name` settles it.
 
 
+def _pinned(submission: Submission, node: Node) -> str | None:
+    """A file the app acts on stays where it is, under its name."""
+    if node.parent is None and node.name in submission.pinned:
+        return Refusal.PINNED
+    return None
+
+
 async def _refuses_delete(submission: Submission, request: Delete) -> str | None:
     node = await submission.node(request.id)
     if node is None:
         return Refusal.ENTRY_UNKNOWN
     if node.deleted:
         return None  # already what was asked for; nothing to refuse
+    if (pinned := _pinned(submission, node)) is not None:
+        return pinned
     if (unissued_reason := await _any_unissued(submission, node, request.seen)) is not None:
         return unissued_reason
     if _still_as_seen(node, request.seen):
@@ -452,6 +465,8 @@ async def _refuses_rename(submission: Submission, request: Rename) -> str | None
         return Refusal.ENTRY_UNKNOWN
     if node.deleted:
         return Refusal.ENTRY_DELETED
+    if (pinned := _pinned(submission, node)) is not None:
+        return pinned
     if (unnameable := refuses_name(request.name)) is not None:
         return unnameable
     if (
@@ -478,6 +493,8 @@ async def _refuses_reparent(submission: Submission, request: Reparent) -> str | 
         return Refusal.ENTRY_UNKNOWN
     if node.deleted:
         return Refusal.ENTRY_DELETED
+    if (pinned := _pinned(submission, node)) is not None:
+        return pinned
     if (
         conflict := await _cas(
             submission,
@@ -509,6 +526,8 @@ async def _refuses_move(submission: Submission, request: Move) -> str | None:
         return Refusal.ENTRY_UNKNOWN
     if node.deleted:
         return Refusal.ENTRY_DELETED
+    if (pinned := _pinned(submission, node)) is not None:
+        return pinned
     if (unnameable := refuses_name(request.name)) is not None:
         return unnameable
     if (stale := await _cas(

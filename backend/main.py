@@ -32,6 +32,7 @@ from wsfs.collaboration import chosen as collaboration_chosen
 from wsfs.collaboration import generation as rooms_generation
 
 from wsfs.main import router as wsfs_router
+from wsfs.backend import get_backend
 from llms.tutor.routes import router as tutor_router
 
 from fastapi import FastAPI, Request
@@ -39,6 +40,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from contextlib import asynccontextmanager
+import asyncio
 import os
 
 
@@ -51,8 +53,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Refuse to start without what a deployment needs, connect, claim this
-    database's rooms for the chosen collaboration service, and in
-    development seed a made-up class."""
+    database's rooms for the chosen collaboration service, in development
+    seed a made-up class, and check the files the app acts on."""
     JWT_Config.secret_key()  # refuses to start a deployment without JWT_SECRET_KEY
     collaboration_chosen()  # and one that names no collaboration service
     db.connect()
@@ -64,7 +66,13 @@ async def lifespan(app: FastAPI):
         from dev import populate_for_development
 
         await populate_for_development()
+    # Catch up on any write to a file the app acts on that committed while
+    # nothing was watching (wsfs/watch.py). In the background: a check of a
+    # file that hasn't moved on is two reads, but there is one per course
+    # and activity.
+    reconciling = asyncio.create_task(get_backend().watcher.reconcile())
     yield
+    _ = reconciling.cancel()
 
 
 app = FastAPI(lifespan=lifespan)

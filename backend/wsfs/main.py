@@ -68,6 +68,7 @@ from . import reconstruct, refusals, service
 from .backend import Backend, backend_dependency, built, get_backend
 from .clone import Cloned
 from .place import Placed
+from .watch import WatchedState
 from .contract import (
     Acknowledged,
     Clearing,
@@ -292,6 +293,7 @@ async def submitting(
             blobs=backend.blobs,
             positions=controller.positions,
             writable=writable,
+            pinned=await backend.watcher.pinned(session, controller.workspace_id),
         )
 
 
@@ -705,6 +707,7 @@ async def lifespan(_app: FastAPI):
         _ = task.cancel()
     if built():
         await get_backend().registry.shutdown()
+        await get_backend().watcher.settled()
 
 
 router = APIRouter(prefix="/wsfs", lifespan=lifespan)
@@ -1172,6 +1175,19 @@ async def history(
             max(1, min(limit, 100)),
         )
         return History(versions=versions, more=more)
+
+
+@router.get("/workspaces/{workspace_id}/watched", response_model_by_alias=True)
+async def watched(
+    workspace_id: Annotated[UUID, APIPath()],
+    _: UUID = Depends(authorize_workspace_access),
+    backend: Backend = Depends(backend_dependency),
+) -> list[WatchedState]:
+    """The files of this workspace the app acts on (`watch.py`), each with
+    its schema, the version in effect and what is wrong with the version it
+    holds. Empty for a workspace with none."""
+    async with backend.database.session() as session:
+        return await backend.watcher.states(session, workspace_id)
 
 
 @router.get("/workspaces/{workspace_id}/entries/{entry_id}/executions")

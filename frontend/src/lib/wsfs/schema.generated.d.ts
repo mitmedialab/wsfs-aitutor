@@ -205,6 +205,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/wsfs/workspaces/{workspace_id}/watched": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Watched
+         * @description The files of this workspace the app acts on (`watch.py`), each with
+         *     its schema, the version in effect and what is wrong with the version it
+         *     holds. Empty for a workspace with none.
+         */
+        get: operations["watched_wsfs_workspaces__workspace_id__watched_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/wsfs/workspaces/{workspace_id}/entries/{entry_id}/executions": {
         parameters: {
             query?: never;
@@ -1092,6 +1114,21 @@ export interface components {
             };
         };
         /**
+         * Problem
+         * @description One thing wrong with a version of a watched file.
+         */
+        Problem: {
+            /** Where */
+            where: string;
+            /** What */
+            what: string;
+            /**
+             * Blocks
+             * @default true
+             */
+            blocks: boolean;
+        };
+        /**
          * Reconstructed
          * @description What those transactions said -- whichever way each of them went.
          *
@@ -1561,6 +1598,28 @@ export interface components {
             content_version?: string | null;
         };
         /**
+         * WatchedState
+         * @description A watched file of one workspace, as an editor is told it.
+         */
+        WatchedState: {
+            /** Name */
+            name: string;
+            /** Current */
+            current: string | null;
+            /** Looked At */
+            looked_at: string | null;
+            /** In Effect */
+            in_effect: string | null;
+            /** In Effect Since */
+            in_effect_since: string | null;
+            /** Problems */
+            problems: components["schemas"]["Problem"][];
+            /** Schema */
+            schema?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /**
          * Write
          * @description Store new content for a file, if its content is still `content_version`.
          */
@@ -1870,6 +1929,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["History"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    watched_wsfs_workspaces__workspace_id__watched_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchedState"][];
                 };
             };
             /** @description Validation Error */

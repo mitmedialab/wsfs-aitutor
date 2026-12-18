@@ -45,6 +45,7 @@ from abc import ABC as IsAbstractClass
 import enum
 from datetime import datetime
 from typing import Any, ClassVar, cast
+from uuid import UUID
 
 from sqlalchemy import CheckConstraint, Index, LargeBinary, UniqueConstraint, TIMESTAMP
 from sqlalchemy.sql.schema import SchemaItem
@@ -58,6 +59,7 @@ from database.sqlmodel_utils.associations import (
     WithTime,
     ForeignKeyField,
     WithTableName,
+    now,
 )
 from database.sqlmodel_utils.columns import EnumField
 from database.sqlmodel_utils.tablenames import tablename
@@ -779,6 +781,39 @@ def refused_for(log: type[TransactionRow]) -> type[RefusedRow]:
     return _REFUSED_FOR[log]
 
 
+class WatchedFile(WithID, named("watched_files"), table=True):
+    """Where one watched file stands (`watch.py`): the version last looked
+    at, the version in effect, and what was wrong with the first when they
+    differ.
+
+    Derived: rebuilt by checking the file again, never by reading this. The
+    row is what an editor shows; nothing decides anything by it."""
+
+    workspace_id: ID = ForeignKeyField(WORKSPACES)
+    name: str = Field(nullable=False)
+    looked_at: UUID | None = Field(default=None, nullable=True)
+    """The content version last checked. Null when there was no such file,
+    or it held bytes."""
+    in_effect: UUID | None = Field(default=None, nullable=True)
+    """The version whose values hold. Null when none has taken effect."""
+    in_effect_since: datetime | None = Field(
+        default=None, sa_type=TIMESTAMP(timezone=True), nullable=True  # pyright: ignore[reportArgumentType]
+    )
+    """When that version took effect."""
+    problems: list[dict[str, Any]] = Field(
+        default_factory=list, sa_type=JSONB, nullable=False
+    )
+    """What is wrong with `looked_at`, as `watch.Problem`s. When none of
+    them blocks, it is in effect and these are notes."""
+    checked: datetime = Field(
+        default_factory=now, sa_type=TIMESTAMP(timezone=True), nullable=False  # pyright: ignore[reportArgumentType]
+    )
+
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
+        UniqueConstraint("workspace_id", "name"),
+    )
+
+
 TABLES: tuple[type[SQLModel], ...] = (
     Entry,
     SharedText,
@@ -796,6 +831,7 @@ TABLES: tuple[type[SQLModel], ...] = (
     Execution,
     ClonedFrom,
     LooseBlob,
+    WatchedFile,
 )
 """Everything the file system owns -- for create_all, or a migration. The
 tutor's tables are `llms.tutor.models.TABLES`."""
