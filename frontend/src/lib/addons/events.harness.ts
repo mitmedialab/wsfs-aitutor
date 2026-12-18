@@ -3,14 +3,14 @@ import { Events } from "./events";
 
 /**
  * Three listeners on one event, the first of which stops listening after the
- * first time; with `throwing`, a fourth in the middle that throws each time.
+ * first time; with `hasThrowingListener`, a fourth in the middle that throws each time.
  */
-export const sayToThreeListeners = (throwing: boolean) => {
+export const sayToThreeListeners = (hasThrowingListener: boolean) => {
   let reportCount = 0;
   const events = new Events<{ ping: number }>(() => (reportCount += 1));
   const values: number[] = [];
   const stop = events.on("ping", (n) => values.push(n));
-  if (throwing)
+  if (hasThrowingListener)
     events.on("ping", () => {
       throw new Error("a mistake in an add-on");
     });

@@ -24,11 +24,11 @@ export const holdFocus = (root: HTMLElement) => {
     if (!isField(target)) return;
     focus = { key: target.dataset.focusKey!, start: target.selectionStart, end: target.selectionEnd };
   };
-  const pressed = (event: Event) => {
+  const forgetField = (event: Event) => {
     // The person's own doing: wherever they pressed, that is where focus goes.
     if (!isField(event.target) || event.target.dataset.focusKey !== focus?.key) focus = undefined;
   };
-  const changed = () => {
+  const restoreFocus = () => {
     if (!focus) return;
     // Focus is somewhere: nothing was lost.
     const active = document.activeElement;
@@ -44,13 +44,13 @@ export const holdFocus = (root: HTMLElement) => {
       again.setSelectionRange(Math.min(start, most), Math.min(end ?? start, most));
     }
   };
-  const observer = new MutationObserver(changed);
+  const observer = new MutationObserver(restoreFocus);
   observer.observe(root, { childList: true, subtree: true });
   for (const kind of ["focusin", "input", "keyup", "select"]) root.addEventListener(kind, remember, true);
-  document.addEventListener("pointerdown", pressed, true);
+  document.addEventListener("pointerdown", forgetField, true);
   return () => {
     observer.disconnect();
     for (const kind of ["focusin", "input", "keyup", "select"]) root.removeEventListener(kind, remember, true);
-    document.removeEventListener("pointerdown", pressed, true);
+    document.removeEventListener("pointerdown", forgetField, true);
   };
 };

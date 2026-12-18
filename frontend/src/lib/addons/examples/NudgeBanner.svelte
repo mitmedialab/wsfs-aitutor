@@ -69,7 +69,7 @@
   The same banner as the workspace draws it: the add-on's `banner`, a
   snippet made from this component by `createComponentSnippet`.
 -->
-{#snippet drawnAsTheAddOnsBanner(
+{#snippet itIsDrawnAsTheAddOnsBanner(
   NudgeBanner: typeof Self,
   pocket: { shell: HTMLElement },
   h: typeof harness,

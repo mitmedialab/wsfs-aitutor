@@ -467,7 +467,7 @@
                   path={params.opened.path}
                   text={room.text}
                   readonly={params.opened.readonly}
-                  wrote={() => params.opened.sharedText?.wrote()}
+                  reportWrite={() => params.opened.sharedText?.wrote()}
                   reveal={(offset: number) => {
                     showingBoardText = true;
                     requestAnimationFrame(() => revealInText(offset));
@@ -501,7 +501,7 @@
                   path={params.opened.path}
                   text={room.text}
                   readonly={params.opened.readonly}
-                  wrote={() => params.opened.sharedText?.wrote()}
+                  reportWrite={() => params.opened.sharedText?.wrote()}
                   reveal={(offset: number) => {
                     showingBoardText = true;
                     requestAnimationFrame(() => revealInText(offset));

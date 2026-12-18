@@ -40,7 +40,7 @@ export const examplesNamed = (value: string | null): WorkspaceAddOn[] => {
 import type { Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
 
 declare namespace namesIn {
-  export type Parsed = Table<
+  export type ParsedNames = Table<
     typeof namesIn,
     [
       [args: [value: null], expected: { known: []; unknown: [] }],

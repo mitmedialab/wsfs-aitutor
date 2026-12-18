@@ -27,13 +27,13 @@ const fresh = () => {
 };
 
 /** Opens each path in turn, then touches some, a millisecond apart: what the registry then lists. */
-export const used = (opened: string[], touched: string[]) => {
+export const registerThenMarkActive = (paths: string[], activePaths: string[]) => {
   const tick = fresh();
-  for (const path of opened) {
+  for (const path of paths) {
     tick();
     documents.register(handle(path));
   }
-  for (const path of touched) {
+  for (const path of activePaths) {
     tick();
     documents.markActive(path);
   }
@@ -45,7 +45,7 @@ export const used = (opened: string[], touched: string[]) => {
  * before the old one's teardown closes the file with the old handle. Which
  * panel's handle is left, by what its `describe` says.
  */
-export const remounted = () => {
+export const remountPanel = () => {
   fresh();
   const before = { ...handle("deck.cards", "e1"), describe: () => "the old panel's" };
   const after = { ...handle("deck.cards", "e1"), describe: () => "the new panel's" };
@@ -56,7 +56,7 @@ export const remounted = () => {
 };
 
 /** An editor closing its file the way every editor does, with the handle it registered: how many are left open. */
-export const closedWithItsHandle = () => {
+export const closeWithItsHandle = () => {
   fresh();
   const mine = handle("deck.cards", "e1");
   documents.register(mine);
@@ -65,7 +65,7 @@ export const closedWithItsHandle = () => {
 };
 
 /** A file closed by its id alone: how many are left open. */
-export const closedByEntry = () => {
+export const closeByEntry = () => {
   fresh();
   documents.register(handle("deck.cards", "e1"));
   documents.register(handle("song.beat", "e2"));
@@ -74,23 +74,23 @@ export const closedByEntry = () => {
 };
 
 /** Opens each path in turn, then asks for one the way the tutor names it. */
-export const found = (opened: string[], wanted: string | null) => {
+export const registerThenFind = (paths: string[], requestedPath: string | null) => {
   const tick = fresh();
-  for (const path of opened) {
+  for (const path of paths) {
     tick();
     documents.register(handle(path));
   }
-  return documents.find(wanted ?? undefined)?.path ?? null;
+  return documents.find(requestedPath ?? undefined)?.path ?? null;
 };
 
 /**
  * The text each edit is said to have been worked out from: one before
  * anything was read, then one after a read, the file having changed since.
  */
-export const seenByEdits = async () => {
+export const editBeforeAndAfterRead = async () => {
   let now = '{"title":"read"}';
   const reads: (string | null)[] = [];
-  const shared = readThenEdit({
+  const sharedHandle = readThenEdit({
     ...handle("deck.cards"),
     text: () => now,
     edit: (_edits, read) => {
@@ -98,9 +98,9 @@ export const seenByEdits = async () => {
       return { ok: true, messages: [] };
     },
   });
-  await shared.edit([]);
-  shared.text();
+  await sharedHandle.edit([]);
+  sharedHandle.text();
   now = '{"title":"changed since"}';
-  await shared.edit([]);
+  await sharedHandle.edit([]);
   return reads;
 };

@@ -25,7 +25,7 @@ import type { DocEdit } from "../json/document";
  * and one line per edit, in order, saying it was done or why not
  * (`set cards[2].back: done`). The lines go back to the tutor as they are.
  */
-export type Edited = { ok: boolean; messages: string[] };
+export type EditResult = { ok: boolean; messages: string[] };
 
 /**
  * One open document, as the tutor reaches it: registered with
@@ -50,7 +50,7 @@ export type DocumentHandle = {
    * would. Made with {@link readThenEdit}, the paths mean the text `text()`
    * last returned.
    */
-  edit: (edits: DocEdit[]) => Edited | Promise<Edited>;
+  edit: (edits: DocEdit[]) => EditResult | Promise<EditResult>;
 };
 
 /**
@@ -65,7 +65,7 @@ export type DocumentHandle = {
  * as the text the edits were worked out from (`JsonDocument.edit`'s `lastRead`).
  */
 export const readThenEdit = <
-  H extends Omit<DocumentHandle, "edit"> & { edit: (edits: DocEdit[], lastRead: string | undefined) => Edited | Promise<Edited> },
+  H extends Omit<DocumentHandle, "edit"> & { edit: (edits: DocEdit[], lastRead: string | undefined) => EditResult | Promise<EditResult> },
 >(
   handle: H,
 ): Omit<H, "edit" | "text"> & DocumentHandle => {
@@ -155,47 +155,47 @@ export const pictureOf = async (element: HTMLElement | undefined): Promise<Blob 
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { closedByEntry, closedWithItsHandle, found, remounted, seenByEdits, used } from "./registry.harness";
+import type { closeByEntry, closeWithItsHandle, registerThenFind, remountPanel, editBeforeAndAfterRead, registerThenMarkActive } from "./registry.harness";
 
 declare namespace documents {
   /** the most recently opened or touched document is the current one, and first in the list */
   export type MostRecentFirst = Table<
-    typeof used,
+    typeof registerThenMarkActive,
     [
-      [args: [opened: ["a.cards", "b.beat"], touched: []], expected: { all: ["b.beat", "a.cards"]; current: "b.beat" }],
-      [args: [opened: ["a.cards", "b.beat"], touched: ["a.cards"]], expected: { all: ["a.cards", "b.beat"]; current: "a.cards" }],
+      [args: [paths: ["a.cards", "b.beat"], activePaths: []], expected: { all: ["b.beat", "a.cards"]; current: "b.beat" }],
+      [args: [paths: ["a.cards", "b.beat"], activePaths: ["a.cards"]], expected: { all: ["a.cards", "b.beat"]; current: "a.cards" }],
       /** opening a file again is not a second document */
-      [args: [opened: ["a.cards", "b.beat", "a.cards"], touched: []], expected: { all: ["a.cards", "b.beat"]; current: "a.cards" }],
-      [args: [opened: [], touched: []], expected: { all: []; current: null }],
+      [args: [paths: ["a.cards", "b.beat", "a.cards"], activePaths: []], expected: { all: ["a.cards", "b.beat"]; current: "a.cards" }],
+      [args: [paths: [], activePaths: []], expected: { all: []; current: null }],
     ]
   >;
 
   /** closing with the old handle, after a remount registered a new one, keeps the new one */
-  export type Remounted = Expect<Invoke<typeof remounted, []>, "=", { open: 1; current: "the new panel's" }>;
+  export type Remount = Expect<Invoke<typeof remountPanel, []>, "=", { open: 1; current: "the new panel's" }>;
 
   /** an editor closing with the handle it registered takes it away */
-  export type ClosedWithItsHandle = Expect<Invoke<typeof closedWithItsHandle, []>, "=", 0>;
+  export type CloseWithItsHandle = Expect<Invoke<typeof closeWithItsHandle, []>, "=", 0>;
 
   /** closing by the file's id alone forgets that file, whatever registered it */
-  export type ClosedByEntry = Expect<Invoke<typeof closedByEntry, []>, "=", ["song.beat"]>;
+  export type CloseByEntry = Expect<Invoke<typeof closeByEntry, []>, "=", ["song.beat"]>;
 
   /** found by its path, else by its path's end, else the current one when none is named */
   export type Find = Table<
-    typeof found,
+    typeof registerThenFind,
     [
-      [args: [opened: ["week-1/deck.cards"], asked: "week-1/deck.cards"], expected: "week-1/deck.cards"],
-      [args: [opened: ["week-1/deck.cards"], asked: "deck.cards"], expected: "week-1/deck.cards"],
+      [args: [paths: ["week-1/deck.cards"], requestedPath: "week-1/deck.cards"], expected: "week-1/deck.cards"],
+      [args: [paths: ["week-1/deck.cards"], requestedPath: "deck.cards"], expected: "week-1/deck.cards"],
       /** a whole path that matches beats a more recent one that only ends the same way */
-      [args: [opened: ["deck.cards", "week-1/deck.cards"], asked: "deck.cards"], expected: "deck.cards"],
+      [args: [paths: ["deck.cards", "week-1/deck.cards"], requestedPath: "deck.cards"], expected: "deck.cards"],
       /** among several ends that match, the most recently used */
-      [args: [opened: ["a/deck.cards", "b/deck.cards"], asked: "deck.cards"], expected: "b/deck.cards"],
-      [args: [opened: ["song.beat", "deck.cards"], asked: null], expected: "deck.cards"],
-      [args: [opened: ["deck.cards"], asked: "song.beat"], expected: null],
+      [args: [paths: ["a/deck.cards", "b/deck.cards"], requestedPath: "deck.cards"], expected: "b/deck.cards"],
+      [args: [paths: ["song.beat", "deck.cards"], requestedPath: null], expected: "deck.cards"],
+      [args: [paths: ["deck.cards"], requestedPath: "song.beat"], expected: null],
     ]
   >;
 }
 
 declare namespace readThenEdit {
   /** edits are worked out from the text last handed out, not the text now; none before a read */
-  export type SeenIsWhatWasRead = Expect<Invoke<typeof seenByEdits, []>, "=", [null, '{"title":"read"}']>;
+  export type SeenIsWhatWasRead = Expect<Invoke<typeof editBeforeAndAfterRead, []>, "=", [null, '{"title":"read"}']>;
 }

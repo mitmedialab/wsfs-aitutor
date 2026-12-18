@@ -11,4 +11,4 @@
  */
 import { afterAll } from "vitest";
 
-afterAll(() => new Promise<void>((settled) => setTimeout(settled, 50)));
+afterAll(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
