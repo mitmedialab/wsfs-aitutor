@@ -40,7 +40,7 @@ export const random = (seed: number) => () => {
  * on its own, to the value the tree says it holds. That second half is what
  * makes "intact" safe to edit.
  */
-export const fuzzed = () => {
+export const fuzz = () => {
   const next = random(7);
   const texts: string[] = [];
   for (const sample of SAMPLES) {
@@ -51,7 +51,7 @@ export const fuzzed = () => {
       texts.push(next() < 0.5 ? sample.slice(0, at) + junk + sample.slice(at) : sample.slice(0, at) + sample.slice(at + 1));
     }
   }
-  let threw = 0;
+  let exceptions = 0;
   let wrong = 0;
   for (const text of texts) {
     try {
@@ -61,8 +61,8 @@ export const fuzzed = () => {
         if (own === undefined || JSON.stringify(valueOf(own)) !== JSON.stringify(valueOf(node))) wrong++;
       }
     } catch {
-      threw++;
+      exceptions++;
     }
   }
-  return { checked: texts.length > 500, threw, wrong };
+  return { checked: texts.length > 500, exceptions, wrong };
 };

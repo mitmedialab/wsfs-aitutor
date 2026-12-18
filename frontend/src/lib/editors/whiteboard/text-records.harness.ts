@@ -350,7 +350,7 @@ export const everyPair = () => {
 /**
  * Two people set one key at once while a third, who saw the first, changes
  * that first value: the first loses, and the third's change to it goes with
- * it rather than standing on its own (`builtOn`).
+ * it rather than standing on its own (`deleteBuiltOn`).
  */
 export const threeOnOneValue = () => {
   const [a, b, c] = boards(3);

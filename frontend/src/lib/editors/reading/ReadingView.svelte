@@ -25,7 +25,7 @@
 
   const doc = new JsonDocument(untrack(() => text), READING, {
     readonly: untrack(() => readonly),
-    wrote: () => wrote?.(),
+    onWrite: () => wrote?.(),
     schedule: (callback) => requestAnimationFrame(callback),
   });
 
@@ -73,7 +73,7 @@
    * write their change away. Read straight from the text, when it reads cleanly.
    */
   const onChange = (_event: Y.YTextEvent, transaction: Y.Transaction) => {
-    if (transaction.origin === doc.structured.origin) return;
+    if (transaction.origin === doc.structuredEditor.origin) return;
     const projection = doc.projection;
     if (projection.root === undefined || projection.problems.length > 0) return;
     syncAll(READING.read(valueOf(projection.root)));
@@ -85,7 +85,7 @@
     syncAll();
   });
   // Problems change with no change in what the reading says (the last good one is still shown).
-  const unwatch = doc.structured.subscribe(() => (problems = doc.problems));
+  const unwatch = doc.structuredEditor.subscribe(() => (problems = doc.problems));
 
   const handle: DocumentHandle = readThenEdit({
     entry: untrack(() => entry),

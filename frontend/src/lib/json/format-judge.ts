@@ -11,11 +11,11 @@ import type * as Y from "yjs";
 import { project, type Span } from "./parse";
 import { documentJudge, overlaps, within, type Judge } from "./settle";
 import { nodeAt } from "./paths";
-import { balanced, laterCopies, listDebris, strayCommas } from "./list-repairs";
+import { isBalanced, laterCopies, listDebris, strayCommas } from "./list-repairs";
 import type { Format } from "./document";
 
 /** The format's judge: the shared rules with its policy, and its own lists kept to one of each id. */
-export const formatJudge = (text: string, format: Pick<Format<unknown>, "policy" | "keyed">, shared?: Y.Text): Judge => {
+export const formatJudge = (text: string, format: Pick<Format<unknown>, "policy" | "keyedLists">, sharedText?: Y.Text): Judge => {
   const projection = project(text, "json");
   const judge = documentJudge(projection, format.policy);
   const clean = projection.root !== undefined && projection.problems.length === 0;
@@ -26,12 +26,12 @@ export const formatJudge = (text: string, format: Pick<Format<unknown>, "policy"
    * living item's `]` and `}` with them. Real debris, typing that landed in
    * something removed, is a value or keystrokes: balanced.
    */
-  const piecesOf = (stray: Parameters<Judge["strayed"]>[0]) =>
+  const piecesOf = (stray: Parameters<Judge["shouldDrop"]>[0]) =>
     stray.runs[0].pieces.map(({ offset, length }) => text.slice(offset, offset + length)).join("");
-  if (!format.keyed?.length)
-    return { ...judge, strayed: (stray, all) => !clean && balanced(piecesOf(stray)) && judge.strayed(stray, all) };
+  if (!format.keyedLists?.length)
+    return { ...judge, shouldDrop: (stray, all) => !clean && isBalanced(piecesOf(stray)) && judge.shouldDrop(stray, all) };
   /** The keyed lists' items that read whole: an object, intact, with an id. */
-  const whole: Span[] = format.keyed.flatMap((path) =>
+  const whole: Span[] = format.keyedLists.flatMap((path) =>
     (nodeAt(projection, path)?.children ?? []).filter(
       (item) => item.kind === "object" && item.intact && typeof item.children.find((child) => child.key?.name === "id")?.value === "string",
     ),
@@ -43,7 +43,7 @@ export const formatJudge = (text: string, format: Pick<Format<unknown>, "policy"
    * item may run across the run's pieces -- one of its values since changed
    * by somebody else -- as long as it starts and ends inside the run.
    */
-  const madeOf = (pieces: readonly Span[]): "items" | "separators" | undefined => {
+  const classifyPieces = (pieces: readonly Span[]): "items" | "separators" | undefined => {
     if (pieces.length === 0) return undefined;
     const last = pieces[pieces.length - 1].offset + pieces[pieces.length - 1].length;
     let items = false;
@@ -65,12 +65,12 @@ export const formatJudge = (text: string, format: Pick<Format<unknown>, "policy"
     return items ? "items" : "separators";
   };
   /** Plain values straight inside a keyed list: debris, since its items are objects. */
-  const bare: Span[] = format.keyed.flatMap((path) =>
+  const bare: Span[] = format.keyedLists.flatMap((path) =>
     (nodeAt(projection, path)?.children ?? []).filter((item) => item.kind !== "object" && item.kind !== "array" && item.kind !== "missing"),
   );
   /** Where each of the keyed lists' items begins. */
   const starts = new Set(
-    format.keyed.flatMap((path) => (nodeAt(projection, path)?.children ?? []).filter((item) => item.kind === "object").map((item) => item.offset)),
+    format.keyedLists.flatMap((path) => (nodeAt(projection, path)?.children ?? []).filter((item) => item.kind === "object").map((item) => item.offset)),
   );
   /** Whether a run is somebody adding an item: its first piece is a separator, then the `{` of one of those items. */
   const adds = (run: Parameters<Judge["matters"]>[0]["runs"][number]) => {
@@ -91,14 +91,14 @@ export const formatJudge = (text: string, format: Pick<Format<unknown>, "policy"
      * of the new items, or the list is broken for a stray comma near, the
      * additions looked like a collision and one whole item was dropped
      * (`.circuit`'s and `.molecule`'s loss soaks, five people). Read two
-     * ways: runs that are whole items with only commas between (`madeOf`),
+     * ways: runs that are whole items with only commas between (`classifyPieces`),
      * or runs that each open by adding an item (`adds`) -- the second also
      * while debris keeps the parse from reading the item whole. A comma too
      * many is `strayCommas`'s to take; what is inside the items is settled
      * on its own.
      */
     matters: (conflict) => {
-      const runs = conflict.runs.map((run) => madeOf(run.pieces));
+      const runs = conflict.runs.map((run) => classifyPieces(run.pieces));
       if (runs.includes("items") && runs.every((one) => one !== undefined)) return false;
       if (conflict.runs.length > 1 && conflict.runs.some(adds) && conflict.runs.every((run) => adds(run) || /^[\s,]*$/.test(run.text)))
         return false;
@@ -111,7 +111,7 @@ export const formatJudge = (text: string, format: Pick<Format<unknown>, "policy"
      * a token. Text that is a string's inside, with an escaped quote, can only
      * have been typed inside a string -- so stranded, it goes.
      */
-    strayed: (stray, all) => {
+    shouldDrop: (stray, all) => {
       /**
        * A FILE THAT READS CLEANLY keeps everything in it, as a notebook
        * does: an item that was moved is an insertion beside text that has
@@ -130,7 +130,7 @@ export const formatJudge = (text: string, format: Pick<Format<unknown>, "policy"
        * it is still exactly the items it was, and the rule below would take
        * every one of them whenever the list is broken for some other reason.
        */
-      if (madeOf(stray.runs[0].pieces) === "items") return false;
+      if (classifyPieces(stray.runs[0].pieces) === "items") return false;
       /**
        * A bare value straight inside a keyed list -- whose items are only ever
        * objects -- is what typing into an item somebody removed at once
@@ -141,13 +141,13 @@ export const formatJudge = (text: string, format: Pick<Format<unknown>, "policy"
       if (bare.some((value) => overlaps(stray, value))) return true;
       const strayText = stray.runs[0]?.text ?? "";
       if (strayText.includes('\\"') && /^(?:[^"\\\u0000-\u001f]|\\.)*$/.test(strayText)) return true;
-      return balanced(piecesOf(stray)) && judge.strayed(stray, all);
+      return isBalanced(piecesOf(stray)) && judge.shouldDrop(stray, all);
     },
     extra: () => [
       ...(judge.extra?.() ?? []),
-      ...laterCopies(text, projection, format.keyed!),
-      ...listDebris(text, projection, format.keyed!),
-      ...(shared ? strayCommas(shared, text, projection, format.keyed!) : []),
+      ...laterCopies(text, projection, format.keyedLists!),
+      ...listDebris(text, projection, format.keyedLists!),
+      ...(sharedText ? strayCommas(sharedText, text, projection, format.keyedLists!) : []),
     ],
   };
 };

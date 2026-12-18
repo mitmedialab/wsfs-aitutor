@@ -1,6 +1,6 @@
 /** What `model.ts`'s tests call. Imported by `model.ts` as a type only. */
 import * as Y from "yjs";
-import { Ledger, lost, total, type Account } from "../../json/ledger.harness";
+import { Ledger, countLost, total, type Account } from "../../json/ledger.harness";
 
 import { random } from "../../json/parse.harness";
 import { NotebookText, type Cell } from "./model";
@@ -512,7 +512,7 @@ export const soakTexts = (
 
 /** Two acts at once, with what the detectors see in the merge -- for finding out why a pair ends badly. */
 export const explain = async (a: Act, b: Act) => {
-  const { conflictsIn, forksIn, strandedIn } = await import("../../json/shared");
+  const { conflictsIn, forksIn, straysIn } = await import("../../json/shared");
   const [one, two] = people(2);
   perform(one, a);
   perform(two, b);
@@ -526,7 +526,7 @@ export const explain = async (a: Act, b: Act) => {
     forks: forksIn(one.text).map((c) =>
       c.runs.map((r) => `${r.client}:${r.text}`),
     ),
-    strays: strandedIn(one.text).map((c) => c.runs[0].text),
+    strays: straysIn(one.text).map((c) => c.runs[0].text),
   };
   settleAll([one, two]);
   return { merged, seen: stateVector, settled: one.text.toString() };
@@ -577,7 +577,7 @@ export const firstLoss = async (
   hear: number,
   crowd = 2,
 ) => {
-  const { conflictsIn, forksIn, strandedIn } = await import("../../json/shared");
+  const { conflictsIn, forksIn, straysIn } = await import("../../json/shared");
   const next = random(seed * 7727);
   const all = people(crowd);
   for (let round = 0; round < rounds; round++) {
@@ -602,7 +602,7 @@ export const firstLoss = async (
           forks: forksIn(to.text).map((c) =>
             c.runs.map((r) => `${r.client}:${JSON.stringify(r.text)}`),
           ),
-          strays: strandedIn(to.text).map((c) =>
+          strays: straysIn(to.text).map((c) =>
             JSON.stringify(c.runs[0].text),
           ),
         };
@@ -731,8 +731,8 @@ export const losses = (
           // What they had seen when they did it -- if they could: moving the top one up does nothing.
           const stateVector = Y.encodeStateVector(person.doc);
           if (perform(person, act)) {
-            if ("remove" in act) ledger.destroying(act.remove, "remove", stateVector);
-            if ("move" in act) ledger.destroying(act.move, "move", stateVector);
+            if ("remove" in act) ledger.recordDestruction(act.remove, "remove", stateVector);
+            if ("move" in act) ledger.recordDestruction(act.move, "move", stateVector);
           }
         }
         watch?.(`${round} c${person.doc.clientID} ${JSON.stringify(performed)}`, all.map((one) => one.text.toString()));
@@ -758,7 +758,7 @@ export const losses = (
 /** A loss soak, as the tests check it: no more than `most` characters lost. */
 export const fewLost = (seeds: number, rounds: number, hear: number, crowd: number, most: number) => {
   const account = losses(seeds, rounds, hear, crowd);
-  return { lost: lost(account) <= most || `${lost(account)} lost of ${account.typed}: ${account.examples.join("; ")}` };
+  return { lost: countLost(account) <= most || `${countLost(account)} lost of ${account.typed}: ${account.examples.join("; ")}` };
 };
 
 /** Every cell removed in turn, the last one included: what each removal answered, and the cells left. */

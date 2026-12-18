@@ -70,7 +70,7 @@
  */
 import type * as Y from "yjs";
 
-import { applied, type Edit } from "../../json/compile";
+import { applyEdits, type Edit } from "../../json/compile";
 import { project, type Json, type Problem, type Span } from "../../json/parse";
 import { write } from "../../json/shared";
 import { boardText, byLines, isRecordFor, parsesAs, scan, shapeOf, type Look, type Reading, type Recordlike } from "./board-file";
@@ -420,7 +420,7 @@ export class TextRecords<T extends Recordlike> {
     }
     edits ??= tokenEdits(text, span, json, "text");
     if (edits !== undefined) {
-      const after = applied(
+      const after = applyEdits(
         slice,
         edits.map((edit) => ({ ...edit, offset: edit.offset - span.offset })),
       );

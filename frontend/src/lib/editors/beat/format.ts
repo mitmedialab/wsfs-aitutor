@@ -180,7 +180,7 @@ export const BEAT = {
       kind === "string" &&
       ((path.length === 1 && path[0] === "title") || (path.length === 3 && path[0] === "tracks" && path[2] === "name")),
   },
-  keyed: [["tracks"]],
+  keyedLists: [["tracks"]],
   empty: starter as () => Beat,
   read: (value: Json | undefined): Beat => {
     const object = value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};

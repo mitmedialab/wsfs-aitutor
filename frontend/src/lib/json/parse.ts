@@ -258,7 +258,7 @@ const settle = (node: Node): boolean => {
 export const project = (text: string, dialect: Dialect = "json"): Projection => {
   if (last?.text === text && last.dialect === dialect) return last;
   last = parse(text, dialect);
-  if (TESTING) frozen(last);
+  if (UNDER_TEST) freeze(last);
   return last;
 };
 let last: Projection | undefined;
@@ -267,8 +267,8 @@ let last: Projection | undefined;
  * Under test, every projection is frozen: code that changes one throws
  * there, in the tests, rather than reaching whoever reads the same text next.
  */
-const TESTING = typeof process !== "undefined" && process.env?.VITEST !== undefined;
-const frozen = (projection: Projection) => {
+const UNDER_TEST = typeof process !== "undefined" && process.env?.VITEST !== undefined;
+const freeze = (projection: Projection) => {
   for (const node of walk(projection.root)) {
     for (const part of [node.children, node.path, node.key, node.property]) if (part) Object.freeze(part);
     Object.freeze(node);
@@ -280,15 +280,15 @@ const frozen = (projection: Projection) => {
 
 const parse = (text: string, dialect: Dialect): Projection => {
   const errors: ParseError[] = [];
-  const parsed = parseTree(text, errors, optionsFor(dialect));
+  const parsedTree = parseTree(text, errors, optionsFor(dialect));
   const problems = errors.map((error) => ({
     offset: error.offset,
     length: error.length,
     line: lineOf(text, error.offset),
     message: describe(error.error),
   }));
-  if (parsed === undefined) return { text, dialect, problems };
-  const root = build(parsed, []);
+  if (parsedTree === undefined) return { text, dialect, problems };
+  const root = build(parsedTree, []);
   for (const error of errors) {
     /**
      * A problem outside the root value -- trailing junk, or a second value
@@ -396,7 +396,7 @@ export const formatOf = (text: string): Format => {
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`).
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { fuzzed, outline, problemsOf, valueAt } from "./parse.harness";
+import type { fuzz, outline, problemsOf, valueAt } from "./parse.harness";
 
 declare namespace project {
   /**
@@ -438,7 +438,7 @@ declare namespace project {
    * never throws, and every node it calls intact reparses on its own to the
    * value the tree says it holds -- which is what makes "intact" safe to edit.
    */
-  export type Fuzzed = Expect<Invoke<typeof fuzzed, []>, "=", { checked: true; threw: 0; wrong: 0 }>;
+  export type FuzzedTexts = Expect<Invoke<typeof fuzz, []>, "=", { checked: true; exceptions: 0; wrong: 0 }>;
 }
 
 declare namespace valueOf {

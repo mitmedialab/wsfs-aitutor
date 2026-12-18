@@ -194,7 +194,7 @@ export class NotebookText {
     text.observe(this.#observe);
     this.#moves = options.readonly
       ? undefined
-      : new Moves<string, { node: Node }>(text, { find: this.#find, carry: this.#carry }, { settling: () => this.#settling, wrote: options.wrote });
+      : new Moves<string, { node: Node }>(text, { find: this.#find, carry: this.#carry }, { settlerOrigin: () => this.#settling, onWrite: options.wrote });
     this.#read();
   }
 
@@ -381,7 +381,7 @@ export class NotebookText {
         : { offset: end(neighbor), length: 0, content: `${between}${own}` };
     const old = this.#moves?.remember(id, moving);
     this.#write([removal, edit]);
-    if (old) this.#moves?.moved(old);
+    if (old) this.#moves?.watch(old);
     return true;
   }
 

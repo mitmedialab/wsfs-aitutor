@@ -138,7 +138,7 @@ export const MOLECULE = {
   policy: {
     text: (path: Segment[], kind) => kind === "string" && path.length === 1 && (path[0] === "name" || path[0] === "notes"),
   },
-  keyed: [["atoms"], ["bonds"]],
+  keyedLists: [["atoms"], ["bonds"]],
   empty: starter as unknown as () => Molecule,
   read: (value: Json | undefined): Molecule => {
     const object = value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};

@@ -9,14 +9,14 @@
  * One insertion every client makes alike, a comma between two whole items
  * (`missingSeparators`). And the last resort, a list still broken once all
  * of those have had their say, written out again (`listRewrite`, over
- * `mended`); `JsonDocument` (`document.ts`) decides when.
+ * `mend`); `JsonDocument` (`document.ts`) decides when.
  */
 import type * as Y from "yjs";
 
 import { compile, targetOf, type Edit } from "./compile";
 import { project, valueOf, type Json, type Node, type Projection, type Segment, type Span } from "./parse";
 import { overlaps, within } from "./settle";
-import { conflictsIn, forksIn, strandedIn } from "./shared";
+import { conflictsIn, forksIn, straysIn } from "./shared";
 import { nodeAt } from "./paths";
 import { layout } from "./plain";
 
@@ -35,8 +35,8 @@ export const laterCopies = (text: string, projection: Projection, lists: readonl
         seenIds.add(id);
         continue;
       }
-      const compiled = compile(text, { op: "remove", target: targetOf(item) });
-      if (compiled.ok && compiled.edits.every((edit) => edit.content === "")) edits.push(...compiled.edits);
+      const compilation = compile(text, { op: "remove", target: targetOf(item) });
+      if (compilation.ok && compilation.edits.every((edit) => edit.content === "")) edits.push(...compilation.edits);
     }
   }
   return edits;
@@ -74,8 +74,8 @@ export const listDebris = (text: string, projection: Projection, lists: readonly
     if (list?.kind !== "array") continue;
     for (const item of list.children) {
       if (item.kind === "object" || item.kind === "missing" || !item.intact) continue;
-      const compiled = compile(text, { op: "remove", target: targetOf(item) });
-      if (compiled.ok && compiled.edits.every((edit) => edit.content === "")) edits.push(...compiled.edits);
+      const compilation = compile(text, { op: "remove", target: targetOf(item) });
+      if (compilation.ok && compilation.edits.every((edit) => edit.content === "")) edits.push(...compilation.edits);
       else edits.push({ offset: item.offset, length: item.length, content: "" });
     }
   }
@@ -90,7 +90,7 @@ export const missingSeparators = (text: string, projection: Projection, lists: r
     .map(({ before }) => before.offset + before.length);
 
 /** Whether a piece of JSON opens as many brackets as it closes, never closing one it did not open (strings aside). */
-export const balanced = (piece: string) => {
+export const isBalanced = (piece: string) => {
   let depth = 0;
   for (const char of piece.replace(/"(?:[^"\\]|\\.)*"?/g, "")) {
     if (char === "{" || char === "[") depth++;
@@ -108,17 +108,17 @@ export const balanced = (piece: string) => {
  * by hand borders nothing deleted, so it is never taken. Keeps one comma between two items and none
  * at either end; the same on every client.
  */
-export const strayCommas = (shared: Y.Text, text: string, projection: Projection, lists: readonly Segment[][]): Edit[] => {
+export const strayCommas = (sharedText: Y.Text, text: string, projection: Projection, lists: readonly Segment[][]): Edit[] => {
   // Where deletions are, by the visible offset they sit at.
-  const deletedAt: number[] = [];
+  const deletionOffsets: number[] = [];
   let visible = 0;
   for (
-    let item = (shared as unknown as { _start: { deleted: boolean; countable: boolean; length: number; right: unknown } | null })._start;
+    let item = (sharedText as unknown as { _start: { deleted: boolean; countable: boolean; length: number; right: unknown } | null })._start;
     item !== null;
     item = item.right as typeof item
   ) {
     if (!item.countable) continue;
-    if (item.deleted) deletedAt.push(visible);
+    if (item.deleted) deletionOffsets.push(visible);
     else visible += item.length;
   }
   if (visible !== text.length) return [];
@@ -127,10 +127,10 @@ export const strayCommas = (shared: Y.Text, text: string, projection: Projection
    * once each bring a comma (`{a},\n ,\n {b}`), with nothing deleted. Not
    * somebody's typing either -- one person's typing collides with nothing.
    */
-  const collided: Span[] = [...conflictsIn(shared), ...forksIn(shared)];
-  if (deletedAt.length === 0 && collided.length === 0) return [];
-  const deletedWithin = (from: number, to: number) =>
-    deletedAt.some((at) => at >= from && at <= to) || collided.some((span) => overlaps(span, { offset: from, length: to - from }));
+  const collisions: Span[] = [...conflictsIn(sharedText), ...forksIn(sharedText)];
+  if (deletionOffsets.length === 0 && collisions.length === 0) return [];
+  const hasDeletionWithin = (from: number, to: number) =>
+    deletionOffsets.some((at) => at >= from && at <= to) || collisions.some((span) => overlaps(span, { offset: from, length: to - from }));
   const edits: Edit[] = [];
   for (const path of lists) {
     const list = nodeAt(projection, path);
@@ -141,12 +141,12 @@ export const strayCommas = (shared: Y.Text, text: string, projection: Projection
     for (let gap = 0; gap < bounds.length; gap += 2) {
       const [from, to] = [bounds[gap], bounds[gap + 1]];
       const between = text.slice(from, to);
-      if (!/^[\s,]*$/.test(between) || !deletedWithin(from, to)) continue;
+      if (!/^[\s,]*$/.test(between) || !hasDeletionWithin(from, to)) continue;
       const inner = gap > 0 && gap < bounds.length - 2;
-      let kept = !inner;
+      let hasKeptOne = !inner;
       for (let at = from; at < to; at++) {
         if (text[at] !== ",") continue;
-        if (!kept) kept = true;
+        if (!hasKeptOne) hasKeptOne = true;
         else edits.push({ offset: at, length: 1, content: "" });
       }
     }
@@ -166,7 +166,7 @@ const idOf = (value: Json | undefined) =>
  * now; an item the damage hides is put back after the one it followed. An
  * item whose id is nowhere in the text any more was removed, and stays so.
  */
-const mended = (list: Node, last: Json[], text: string): Json[] => {
+const mend = (list: Node, last: Json[], text: string): Json[] => {
   const before = new Map(last.map((item) => [idOf(item), item] as const));
   /**
    * Only what is shaped like this list's items: a list the damage left
@@ -201,24 +201,24 @@ const mended = (list: Node, last: Json[], text: string): Json[] => {
  * THE LAST RESORT's rewrite, as a notebook has: a keyed list that is still
  * broken after every rule has had its say, with more than one person's edits
  * in it -- pieces of tracks moved and removed at once, stitched together,
- * which no deletion can take apart -- written out whole again (`mended`).
+ * which no deletion can take apart -- written out whole again (`mend`).
  * Only where there are signs of people at once (insertions that collided,
  * forked, or were stranded), so a person's own unfinished edit is never
  * taken for damage. Where to write what, or nothing; `JsonDocument.repair`
  * decides when, and writes it.
  *
- * `text` and `projection` are `shared` as it is now, which has problems;
+ * `text` and `projection` are `sharedText` as it is now, which has problems;
  * `lastGood` is the last reading of it that had none.
  */
 export const listRewrite = (
-  shared: Y.Text,
+  sharedText: Y.Text,
   text: string,
   projection: Projection,
   lastGood: Projection,
-  keyed: readonly Segment[][],
+  keyedLists: readonly Segment[][],
 ): (Span & { json: string }) | undefined => {
-  const signs: Span[] = [...conflictsIn(shared), ...forksIn(shared), ...strandedIn(shared)];
-  for (const path of keyed) {
+  const signs: Span[] = [...conflictsIn(sharedText), ...forksIn(sharedText), ...straysIn(sharedText)];
+  for (const path of keyedLists) {
     const list = nodeAt(projection, path);
     if (list?.kind !== "array") continue;
     const span = { offset: list.offset, length: list.length };
@@ -227,7 +227,7 @@ export const listRewrite = (
     const good = nodeAt(lastGood, path);
     const last = good ? valueOf(good) : undefined;
     if (!Array.isArray(last)) continue;
-    const value = mended(list, last, text);
+    const value = mend(list, last, text);
     const lineStart = text.lastIndexOf("\n", list.offset - 1) + 1;
     const indent = /^[ \t]*/.exec(text.slice(lineStart))![0];
     const json = layout(value, indent);
@@ -249,10 +249,10 @@ export const listRewrite = (
        * replacing that span would take the document's closing brace too.
        */
       const after = text.slice(0, at.offset) + json + text.slice(at.offset + at.length);
-      const reads = project(after, "json");
-      if (reads.root === undefined || reads.problems.length > 0) continue;
+      const projectionAfter = project(after, "json");
+      if (projectionAfter.root === undefined || projectionAfter.problems.length > 0) continue;
       // ...and keeps every keyed list the document had: a span read too long takes the next list with it.
-      if (keyed.some((other) => nodeAt(lastGood, other) !== undefined && nodeAt(reads, other) === undefined)) continue;
+      if (keyedLists.some((other) => nodeAt(lastGood, other) !== undefined && nodeAt(projectionAfter, other) === undefined)) continue;
       return { offset: at.offset, length: at.length, json };
     }
   }

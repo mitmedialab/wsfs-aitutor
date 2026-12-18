@@ -1,12 +1,12 @@
 /** What `settle.ts`'s tests call. Imported by `settle.ts` as a type only. */
 import * as Y from "yjs";
 
-import type { Asked } from "./compile.harness";
+import type { UntargetedAction } from "./compile.harness";
 import { compile, targetOf, type Action } from "./compile";
 import { random } from "./parse.harness";
 import { project, walk, type Json, type Node, type Segment } from "./parse";
 import { documentJudge, PLAIN, settlement, type Policy } from "./settle";
-import { conflictsIn, forksIn, strandedIn, write } from "./shared";
+import { conflictsIn, forksIn, straysIn, write } from "./shared";
 
 /**
  * One thing a person does: a structured action aimed by path, or typing in
@@ -14,8 +14,8 @@ import { conflictsIn, forksIn, strandedIn, write } from "./shared";
  * characters erased there, or a whole value selected and typed over.
  */
 export type Op =
-  | ({ path: Segment[] } & Asked)
-  | { path: Segment[]; typed: string; at: number }
+  | ({ path: Segment[] } & UntargetedAction)
+  | { path: Segment[]; typedText: string; at: number }
   | { path: Segment[]; erase: number; at: number }
   | { path: Segment[]; over: string };
 
@@ -51,14 +51,14 @@ export const perform = (doc: Y.Doc, op: Op): boolean => {
   const text = doc.getText("content");
   const node = nodeAt(doc, op.path);
   if (node === undefined) return false;
-  if ("typed" in op) {
+  if ("typedText" in op) {
     if (node.kind !== "string") return false;
     // One character per transaction, as `y-monaco` sends keystrokes.
     let at = node.offset + 1 + Math.min(op.at, node.length - 2);
     // Not inside an escape: a person typing there breaks the file on their own.
     if (textOf(doc)[at - 1] === "\\" && at < node.offset + node.length - 1)
       at++;
-    for (let n = 0; n < op.typed.length; n++) text.insert(at + n, op.typed[n]);
+    for (let n = 0; n < op.typedText.length; n++) text.insert(at + n, op.typedText[n]);
     return true;
   }
   if ("erase" in op) {
@@ -88,13 +88,13 @@ export const perform = (doc: Y.Doc, op: Op): boolean => {
       text.insert(node.offset + n, op.over[n]);
     return true;
   }
-  const { path: _, ...asked } = op;
-  const compiled = compile(textOf(doc), {
-    ...asked,
+  const { path: _, ...action } = op;
+  const compilation = compile(textOf(doc), {
+    ...action,
     target: targetOf(node),
   } as Action);
-  if (!compiled.ok) return false;
-  write(text, compiled.edits, "structured");
+  if (!compilation.ok) return false;
+  write(text, compilation.edits, "structured");
   return true;
 };
 
@@ -113,9 +113,9 @@ const settleOne = (doc: Y.Doc, policy: Policy) => {
 const settleAll = (docs: Y.Doc[], policy: Policy) => {
   for (let round = 0; round < 8; round++) {
     syncAll(docs);
-    let wrote = false;
-    for (const doc of docs) wrote = settleOne(doc, policy) || wrote;
-    if (!wrote) return round;
+    let hasWritten = false;
+    for (const doc of docs) hasWritten = settleOne(doc, policy) || hasWritten;
+    if (!hasWritten) return round;
   }
   syncAll(docs);
   return 8;
@@ -177,7 +177,7 @@ const randomOp = (doc: Y.Doc, next: () => number): Op | undefined => {
   if (node.kind === "string" && roll < 0.45)
     return {
       path: node.path,
-      typed: ["x", "yz", " and more", "é"][Math.floor(next() * 4)],
+      typedText: ["x", "yz", " and more", "é"][Math.floor(next() * 4)],
       at: Math.floor(next() * node.length),
     };
   if (node.kind === "string" && roll < 0.6)
@@ -231,7 +231,7 @@ export const soak = (
   settles = true,
 ) => {
   const bad: string[] = [];
-  let reported = false;
+  let hasReported = false;
   for (let seed = 1; seed <= seeds; seed++) {
     if (only !== undefined && seed !== only) continue;
     const next = random(seed * 7919);
@@ -255,19 +255,19 @@ export const soak = (
             const before = [textOf(from), textOf(to)];
             const wasClean = clean(before[0]) && clean(before[1]);
             exchange(from, to);
-            const merged = textOf(to);
-            const wrote = settles && settleOne(to, PLAIN);
+            const mergedText = textOf(to);
+            const hasSettled = settles && settleOne(to, PLAIN);
             if (
               log &&
               wasClean &&
               !clean(textOf(to)) &&
-              !reported &&
+              !hasReported &&
               only !== undefined
             ) {
               log(
-                `FIRST BREAK ${from.clientID}->${to.clientID}\nfrom: ${JSON.stringify(before[0])}\nto:   ${JSON.stringify(before[1])}\nmerged: ${JSON.stringify(merged)}\nsettled: ${JSON.stringify(textOf(to))}`,
+                `FIRST BREAK ${from.clientID}->${to.clientID}\nfrom: ${JSON.stringify(before[0])}\nto:   ${JSON.stringify(before[1])}\nmerged: ${JSON.stringify(mergedText)}\nsettled: ${JSON.stringify(textOf(to))}`,
               );
-              reported = true;
+              hasReported = true;
               const text = to.getText("content");
               const judge = documentJudge(project(text.toString()), PLAIN);
               log(
@@ -277,7 +277,7 @@ export const soak = (
                 `forks: ${JSON.stringify(forksIn(text).map((c) => [c.runs.map((r) => [r.client, r.text]), judge.matters(c)]))}`,
               );
               log(
-                `strays: ${JSON.stringify(strandedIn(text).map((c, _, all) => [c.runs[0].text, judge.strayed(c, all)]))}`,
+                `strays: ${JSON.stringify(straysIn(text).map((c, _, all) => [c.runs[0].text, judge.shouldDrop(c, all)]))}`,
               );
               log(
                 `problems: ${JSON.stringify(project(text.toString()).problems)}`,
@@ -285,7 +285,7 @@ export const soak = (
             }
 
             log?.(
-              `${from.clientID}->${to.clientID}${wrote ? " settled" : ""}: ${JSON.stringify(textOf(to))}${clean(textOf(to)) ? "" : "  BROKEN"}`,
+              `${from.clientID}->${to.clientID}${hasSettled ? " settled" : ""}: ${JSON.stringify(textOf(to))}${clean(textOf(to)) ? "" : "  BROKEN"}`,
             );
           }
         }
@@ -320,8 +320,8 @@ const PAIR_DOC = JSON.stringify(
 
 /** Things one person can do to `PAIR_DOC`, covering every kind of value and every end of every list. */
 const PAIR_OPS: Op[] = [
-  { path: ["title"], typed: "x", at: 2 },
-  { path: ["title"], typed: "yz", at: 5 },
+  { path: ["title"], typedText: "x", at: 2 },
+  { path: ["title"], typedText: "yz", at: 5 },
   { path: ["title"], erase: 2, at: 1 },
   { path: ["title"], op: "set", value: "other" },
   { path: ["title"], over: '"typed over"' },
@@ -339,12 +339,12 @@ const PAIR_OPS: Op[] = [
   { path: ["tags", 0], op: "remove" },
   { path: ["tags", 1], op: "remove" },
   { path: ["tags", 2], op: "remove" },
-  { path: ["tags", 1], typed: "Q", at: 2 },
+  { path: ["tags", 1], typedText: "Q", at: 2 },
   { path: ["tags", 1], op: "set", value: 5 },
   { path: ["tags"], op: "remove" },
   { path: ["owner"], op: "remove" },
   { path: ["owner"], op: "add", key: "role", value: "admin" },
-  { path: ["owner", "name"], typed: "my", at: 3 },
+  { path: ["owner", "name"], typedText: "my", at: 3 },
   { path: ["owner", "age"], op: "set", value: 31 },
   { path: ["owner"], op: "set", value: null },
 ];
@@ -384,7 +384,7 @@ export const holdsUp = (
 };
 
 /** The same, with nobody settling: what the rules are worth. */
-export const unsettled = (
+export const soakWithoutSettling = (
   people: number,
   seeds: number,
   rounds: number,
@@ -398,7 +398,7 @@ export const unsettled = (
  * third's and fourth's land side by side with nothing deleted between them
  * -- `-2-1`, which the parse reads as `-2` and junk. What everybody ends with.
  */
-export const retypedUnseen = (values: [string, string, string, string]) => {
+export const retypeUnseen = (values: [string, string, string, string]) => {
   const docs = [1, 2, 4, 5].map((id) => {
     const doc = new Y.Doc();
     doc.clientID = id;

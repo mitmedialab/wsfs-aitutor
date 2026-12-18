@@ -59,7 +59,7 @@
   // Once: the panel mounts a new view for a new room (`{#key}`), and readonly does not change under one.
   const doc = new JsonDocument(untrack(() => text), CIRCUIT, {
     readonly: untrack(() => readonly),
-    wrote: () => wrote?.(),
+    onWrite: () => wrote?.(),
     schedule: (callback) => requestAnimationFrame(callback),
   });
 

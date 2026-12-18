@@ -92,7 +92,7 @@ export const notebookJudge = (
      * was removed -- kept. Anything else is the remains of an edit to a
      * cell that is gone, and goes once the file is broken by it.
      */
-    strayed: (stray, all) => {
+    shouldDrop: (stray, all) => {
       /**
        * A notebook that parses has no debris in it: cells moved and moved
        * again leave pieces of their text with both old neighbors deleted,

@@ -44,7 +44,7 @@
   /** Settled here, as every structured editor's document is; every string is text. */
   const doc = new JsonDocument<Json | undefined>(untrack(() => text), PLAIN_FORMAT, {
     readonly: untrack(() => readonly),
-    wrote: () => wrote?.(),
+    onWrite: () => wrote?.(),
   });
 
   /** What the text says now: nothing yet, a problem reading it, or something other than an object. */
@@ -56,7 +56,7 @@
     return { blank, problems, shape, read: value !== undefined };
   };
   let reading = $state(read());
-  const unwatch = doc.structured.subscribe(() => (reading = read()));
+  const unwatch = doc.structuredEditor.subscribe(() => (reading = read()));
 
   /** The form changes the file only while its text reads as an object (or is empty), and only for somebody who may write it. */
   const editable = $derived(!readonly && reading.problems.length === 0 && reading.shape === "object");

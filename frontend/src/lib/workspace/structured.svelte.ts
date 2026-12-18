@@ -43,7 +43,7 @@ export const settlingJson = ({
      * notebook (`lib/documents`). Its own document, which does not settle:
      * the settler above does.
      */
-    const asText = now === "json" ? new JsonDocument(room.text, PLAIN_FORMAT, { settle: false, wrote: () => opened().sharedText?.wrote() }) : undefined;
+    const asText = now === "json" ? new JsonDocument(room.text, PLAIN_FORMAT, { settle: false, onWrite: () => opened().sharedText?.wrote() }) : undefined;
     const handle: DocumentHandle | undefined = asText && readThenEdit({
       entry: opened().id,
       path: opened().path,

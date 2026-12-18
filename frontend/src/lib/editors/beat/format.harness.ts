@@ -5,7 +5,7 @@ import { random } from "../../json/parse.harness";
 import { JsonDocument, layout } from "../../json/document";
 import type { Json } from "../../json/parse";
 import { BEAT, describe, newTrack, setStep, type Beat, type Sound, type Written } from "./format";
-import { Ledger, lost, total, type Account, type Cause } from "../../json/ledger.harness";
+import { Ledger, countLost, total, type Account, type Cause } from "../../json/ledger.harness";
 
 /** A small beat with ids that do not change, as a file holds it. */
 export const BEGIN: Written = {
@@ -400,8 +400,8 @@ export const lossesIn = (
         // What they had seen when they did it -- if they could: moving the top one up does nothing.
         const stateVector = Y.encodeStateVector(person.doc);
         if (perform(person, act)) {
-          if ("remove" in act) ledger.destroying(act.remove, "remove", stateVector);
-          if ("move" in act) ledger.destroying(act.move, "move", stateVector);
+          if ("remove" in act) ledger.recordDestruction(act.remove, "remove", stateVector);
+          if ("move" in act) ledger.recordDestruction(act.move, "move", stateVector);
         }
       }
       watch?.(`${round} c${person.doc.clientID} ${JSON.stringify(performed)}`, texts());
@@ -425,5 +425,5 @@ export const lossesIn = (
 /** A loss soak, as the tests check it: no more than `most` characters lost. */
 export const fewLost = (seeds: number, rounds: number, hear: number, crowd: number, most: number) => {
   const account = losses(seeds, rounds, hear, crowd);
-  return { lost: lost(account) <= most || `${lost(account)} lost of ${account.typed}: ${account.examples.join("; ")}` };
+  return { lost: countLost(account) <= most || `${countLost(account)} lost of ${account.typed}: ${account.examples.join("; ")}` };
 };

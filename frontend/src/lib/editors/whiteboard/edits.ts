@@ -247,7 +247,7 @@ export const structuralEdits = (text: string, node: Node, next: unknown, underTe
  * while its entry was removed cannot merge silently into its neighbor; a
  * board's entries are whole records, and the remains of an edit to a
  * removed record never parse as one, so they are found and dropped
- * (`strayed`, in `settling.ts`). What does cost a board is the other rule's failure: two
+ * (`shouldDrop`, in `settling.ts`). What does cost a board is the other rule's failure: two
  * people removing the last two records at once leave a dangling comma, which
  * nobody looking at the drawing would ever see to fix.
  *
@@ -332,13 +332,13 @@ export const entryEdits = (
 const bothTyped = (base: string, mine: string, theirs: string): string => {
   const ours = splice(base, mine);
   const other = splice(base, theirs);
-  const [from, to] = [ours.at, ours.at + ours.removed];
+  const [from, to] = [ours.at, ours.at + ours.removedCount];
   const shift = theirs.length - base.length;
-  if (to <= other.at) return theirs.slice(0, from) + ours.inserted + theirs.slice(to);
-  if (from >= other.at + other.removed) return theirs.slice(0, from + shift) + ours.inserted + theirs.slice(to + shift);
+  if (to <= other.at) return theirs.slice(0, from) + ours.insertedText + theirs.slice(to);
+  if (from >= other.at + other.removedCount) return theirs.slice(0, from + shift) + ours.insertedText + theirs.slice(to + shift);
   // Overlapping: their edit stands, and what we typed goes just after it.
-  const at = other.at + other.inserted.length;
-  return theirs.slice(0, at) + ours.inserted + theirs.slice(at);
+  const at = other.at + other.insertedText.length;
+  return theirs.slice(0, at) + ours.insertedText + theirs.slice(at);
 };
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);

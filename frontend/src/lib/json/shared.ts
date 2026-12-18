@@ -38,10 +38,10 @@ export const anchor = (text: Y.Text, offset: number) =>
 /** Where an anchor is now, or undefined if its document has gone. */
 export const resolve = (
   text: Y.Text,
-  anchored: Y.RelativePosition,
+  position: Y.RelativePosition,
 ): number | undefined => {
   if (text.doc === null) return undefined;
-  return Y.createAbsolutePositionFromRelativePosition(anchored, text.doc)
+  return Y.createAbsolutePositionFromRelativePosition(position, text.doc)
     ?.index;
 };
 
@@ -69,7 +69,7 @@ export type Run = {
   text: string;
   /**
    * Every character of the run by id, deleted ones included: what somebody
-   * else may have typed against, after seeing it (`builtOn`).
+   * else may have typed against, after seeing it (`deleteBuiltOn`).
    */
   clocks?: { clock: number; length: number }[];
   /**
@@ -153,7 +153,7 @@ const structAt = (
 };
 
 /** Whether the character `id` names has been deleted. Collected structs count as deleted. */
-const deletedAt = (text: Y.Text, id: ID | null) =>
+const isDeletedAt = (text: Y.Text, id: ID | null) =>
   id !== null && structAt(text, id)?.deleted === true;
 
 const key = (id: ID | null, otherwise: string) =>
@@ -173,7 +173,7 @@ const lastOf = (item: Item) =>
  * neither. Walking back through the same client's consecutive characters
  * finds where the typing began, and what it began against.
  */
-export const typedAfter = (text: Y.Text, item: Item): ID | null => {
+export const findBurstOrigin = (text: Y.Text, item: Item): ID | null => {
   let at = item;
   let origin = item.origin;
   while (
@@ -192,7 +192,7 @@ export const typedAfter = (text: Y.Text, item: Item): ID | null => {
 /**
  * What the start of an insertion was typed BEFORE: the right neighbor of
  * the first character of the burst `item` belongs to -- the same person's
- * characters, each typed straight after the last (`typedAfter`).
+ * characters, each typed straight after the last (`findBurstOrigin`).
  */
 const burstRight = (text: Y.Text, item: Item): ID | null => {
   let at = item;
@@ -225,7 +225,7 @@ const burstRight = (text: Y.Text, item: Item): ID | null => {
  * third's value standing on its own, `{"n3""note":"n4"}`. The rule is the
  * one for a removed record: changing a thing does not survive its removal.
  */
-export const builtOn = (text: Y.Text, runs: Run[]): Edit[] => {
+export const deleteBuiltOn = (text: Y.Text, runs: Run[]): Edit[] => {
   const ranges = new Map<number, { clock: number; length: number }[]>();
   const add = (client: number, clock: number, length: number) => {
     const list = ranges.get(client) ?? [];
@@ -257,13 +257,13 @@ export const builtOn = (text: Y.Text, runs: Run[]): Edit[] => {
     if (!item.deleted) offset += item.length;
   }
   const takenItems = new Set<{ item: Item; offset: number }>();
-  for (let grew = true; grew;) {
-    grew = false;
+  for (let hasGrown = true; hasGrown;) {
+    hasGrown = false;
     for (const one of all) {
-      if (takenItems.has(one) || !inside(typedAfter(text, one.item))) continue;
+      if (takenItems.has(one) || !inside(findBurstOrigin(text, one.item))) continue;
       takenItems.add(one);
       add(one.item.id.client, one.item.id.clock, one.item.length);
-      grew = true;
+      hasGrown = true;
     }
   }
   return [...takenItems]
@@ -286,12 +286,12 @@ export const builtOn = (text: Y.Text, runs: Run[]): Edit[] => {
  * side can never take the text that was there before either of them.
  */
 export const conflictsIn = (text: Y.Text): Conflict[] => {
-  type Placed = { item: Item; offset: number; right: string };
+  type Placement = { item: Item; offset: number; right: string };
   /** A character that starts somebody's insertion: an item, from character `from` on. */
-  type Member = { placed: Placed; from: number };
-  const placements: Placed[] = [];
-  const after = new Map<string, Placed[]>();
-  const placedOf = new Map<Item, Placed>();
+  type Member = { placement: Placement; from: number };
+  const placements: Placement[] = [];
+  const after = new Map<string, Placement[]>();
+  const placementOf = new Map<Item, Placement>();
 
   let offset = 0;
   for (
@@ -307,7 +307,7 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
       followers.push(one);
       after.set(key(item.origin, ""), followers);
     }
-    placedOf.set(item, one);
+    placementOf.set(item, one);
     if (!item.deleted) offset += item.length;
   }
 
@@ -327,13 +327,13 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
   for (const one of placements) {
     const { origin } = one.item;
     const gap = `${key(origin, "start")}|${one.right}`;
-    join(gap, { placed: one, from: 0 });
+    join(gap, { placement: one, from: 0 });
     if (origin === null) continue;
     /** The character after this one's origin, if it sits inside the same item as the origin. */
     const struct = structAt(text, origin);
     const holder =
       struct !== undefined && origin.clock + 1 < struct.id.clock + struct.length
-        ? placedOf.get(struct)
+        ? placementOf.get(struct)
         : undefined;
     if (
       holder !== undefined &&
@@ -341,18 +341,18 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
       byGap.get(gap)!.length === 1
     )
       join(gap, {
-        placed: holder,
+        placement: holder,
         from: origin.clock + 1 - holder.item.id.clock,
       });
   }
 
-  const runFrom = ({ placed: start, from }: Member): Run => {
+  const runFrom = ({ placement: start, from }: Member): Run => {
     const pieces: Run["pieces"] = [];
     const clocks: NonNullable<Run["clocks"]> = [];
     let text = "";
     const client = start.item.id.client;
     for (
-      let at: Placed | undefined = start, skip = from;
+      let at: Placement | undefined = start, skip = from;
       at !== undefined;
       skip = 0
     ) {
@@ -371,7 +371,7 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
         else pieces.push(piece);
         text += (at.item.content.str ?? "").slice(skip);
       }
-      const current: Placed = at;
+      const current: Placement = at;
       at = after
         .get(lastOf(current.item))
         ?.find(
@@ -384,7 +384,7 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
 
   const conflicts: Conflict[] = [];
   for (const group of byGap.values()) {
-    if (new Set(group.map((member) => member.placed.item.id.client)).size < 2)
+    if (new Set(group.map((member) => member.placement.item.id.client)).size < 2)
       continue;
     const runs = group.map(runFrom).filter((run) => run.pieces.length > 0);
     if (new Set(runs.map((run) => run.client)).size < 2) continue;
@@ -419,10 +419,10 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
  * them itself (`whiteboard/settling.ts`).
  */
 export const forksIn = (text: Y.Text): Conflict[] => {
-  type Placed = { item: Item; offset: number };
-  const placements: Placed[] = [];
-  const placedOf = new Map<Item, Placed>();
-  const after = new Map<string, Placed[]>();
+  type Placement = { item: Item; offset: number };
+  const placements: Placement[] = [];
+  const placementOf = new Map<Item, Placement>();
+  const after = new Map<string, Placement[]>();
   let offset = 0;
   for (
     let item = (text as unknown as { _start: Item | null })._start;
@@ -432,7 +432,7 @@ export const forksIn = (text: Y.Text): Conflict[] => {
     if (!counts(item)) continue;
     const one = { item, offset };
     placements.push(one);
-    placedOf.set(item, one);
+    placementOf.set(item, one);
     if (item.origin !== null) {
       const list = after.get(key(item.origin, "")) ?? [];
       list.push(one);
@@ -442,12 +442,12 @@ export const forksIn = (text: Y.Text): Conflict[] => {
   }
 
   /** An insertion from its first character: what of it is visible, and every clock it holds. */
-  const runOf = (start: Placed): Run => {
+  const runOf = (start: Placement): Run => {
     const pieces: Run["pieces"] = [];
     const clocks: NonNullable<Run["clocks"]> = [];
     let content = "";
     const client = start.item.id.client;
-    for (let at: Placed | undefined = start; at !== undefined;) {
+    for (let at: Placement | undefined = start; at !== undefined;) {
       clocks.push({ clock: at.item.id.clock, length: at.item.length });
       if (!at.item.deleted) {
         const last = pieces.at(-1);
@@ -487,11 +487,11 @@ export const forksIn = (text: Y.Text): Conflict[] => {
     );
     if (new Set(starts.map(({ item }) => item.id.client)).size < 2) continue;
     const runs = starts.map(runOf);
-    /** Whether `seer` was typed with `seen` already there, to its right. */
-    const saw = (seer: Placed, seen: Run) => {
+    /** Whether `seer` was typed with `seenRun` already there, to its right. */
+    const hasSeen = (seer: Placement, seenRun: Run) => {
       let right = seer.item.rightOrigin;
       for (let steps = 0; right !== null && steps < 10_000; steps++) {
-        if (holds(seen, right)) return true;
+        if (holds(seenRun, right)) return true;
         const struct = structAt(text, right);
         if (
           struct === undefined ||
@@ -510,7 +510,7 @@ export const forksIn = (text: Y.Text): Conflict[] => {
     for (let a = 0; a < runs.length; a++)
       for (let b = a + 1; b < runs.length; b++) {
         if (runs[a].client === runs[b].client) continue;
-        if (saw(starts[a], runs[b]) || saw(starts[b], runs[a])) continue;
+        if (hasSeen(starts[a], runs[b]) || hasSeen(starts[b], runs[a])) continue;
         cluster[root(a)] = root(b);
       }
     const groups = new Map<number, Run[]>();
@@ -540,7 +540,7 @@ export const forksIn = (text: Y.Text): Conflict[] => {
 };
 
 /** The edits that settle `conflict` by keeping one person's run and dropping the others'. */
-export const keeping = (conflict: Conflict, keptRun: Run): Edit[] =>
+export const keepRun = (conflict: Conflict, keptRun: Run): Edit[] =>
   conflict.runs
     .filter((run) => run !== keptRun)
     .flatMap((run) =>
@@ -595,7 +595,7 @@ export const seamsIn = (
     between = [];
     offset += item.length;
   }
-  const isDeleted = (id: ID | null) => deletedAt(text, id);
+  const isDeleted = (id: ID | null) => isDeletedAt(text, id);
   /**
    * One person typing one stretch of text, some of it since deleted: the
    * same client, clocks running on without a gap. That is what deleting a
@@ -648,7 +648,7 @@ export const seamsIn = (
       let blind = false;
       if (right.between.length === 0) {
         if (left.item.id.client === right.item.id.client) continue;
-        if (among(typedAfter(text, right.item), inside.slice(0, n))) continue;
+        if (among(findBurstOrigin(text, right.item), inside.slice(0, n))) continue;
         if (among(left.item.rightOrigin, inside.slice(n))) continue;
         blind = true;
       } else if (oneStretch([left.item, ...right.between, right.item])) continue;
@@ -707,7 +707,7 @@ export const seamsIn = (
  * would show.
  */
 export const orphansIn = (text: Y.Text): Conflict[] =>
-  strandedIn(text).filter((orphan) => looksLikeEntry(orphan.runs[0].text));
+  straysIn(text).filter((orphan) => looksLikeEntry(orphan.runs[0].text));
 
 /**
  * Every insertion whose neighbors on both sides are now deleted, whatever it
@@ -718,7 +718,7 @@ export const orphansIn = (text: Y.Text): Conflict[] =>
  * value sitting where a record was removed is the remains of an edit to that
  * record, and drops it (`whiteboard/settling.ts`).
  */
-export const strandedIn = (text: Y.Text): Conflict[] => {
+export const straysIn = (text: Y.Text): Conflict[] => {
   const items: Item[] = [];
   for (
     let item = (text as unknown as { _start: Item | null })._start;
@@ -726,7 +726,7 @@ export const strandedIn = (text: Y.Text): Conflict[] => {
     item = item.right
   )
     if (counts(item)) items.push(item);
-  const isDeleted = (id: ID | null) => deletedAt(text, id);
+  const isDeleted = (id: ID | null) => isDeletedAt(text, id);
   const conflicts: Conflict[] = [];
   let offset = 0;
   let current: Conflict | undefined;
@@ -740,7 +740,7 @@ export const strandedIn = (text: Y.Text): Conflict[] => {
      * against the new value, is still changing the old one.
      */
     const orphan =
-      isDeleted(typedAfter(text, item)) &&
+      isDeleted(findBurstOrigin(text, item)) &&
       (isDeleted(item.rightOrigin) || isDeleted(burstRight(text, item)));
     const continues =
       current !== undefined &&
@@ -812,7 +812,7 @@ export const edgeSeparatorsIn = (text: Y.Text): Edit[] => {
     if (
       lead >= 0 &&
       str[lead] === "," &&
-      (deletedAt(text, item.origin) || deletedAt(text, typedAfter(text, item)))
+      (isDeletedAt(text, item.origin) || isDeletedAt(text, findBurstOrigin(text, item)))
     ) {
       let before = offset - 1;
       while (before >= 0 && /\s/.test(whole[before])) before--;
@@ -843,7 +843,7 @@ export const edgeSeparatorsIn = (text: Y.Text): Edit[] => {
       endsInsertion &&
       trail < str.length &&
       str[trail] === "," &&
-      deletedAt(text, item.rightOrigin)
+      isDeletedAt(text, item.rightOrigin)
     ) {
       let after = offset + item.length;
       while (after < whole.length && /\s/.test(whole[after])) after++;
@@ -881,8 +881,8 @@ import type {
   converges,
   quietWhenTakingTurns,
   sequentially,
-  settled,
-  typedTogether,
+  settleByKeeping,
+  typeTogether,
 } from "./shared.harness";
 
 declare namespace conflictsIn {
@@ -984,17 +984,17 @@ declare namespace conflictsIn {
   >;
 
   /** two people typing at one spot in Monaco is the same thing, and found the same way */
-  export type Typed = Expect<
-    Invoke<typeof typedTogether, [initial: '{"a": 1}', at: 7, a: "2", b: "3"]>,
+  export type TypingAtOneSpot = Expect<
+    Invoke<typeof typeTogether, [initial: '{"a": 1}', at: 7, a: "2", b: "3"]>,
     "=",
     [["2", "3"]]
   >;
 }
 
-declare namespace keeping {
+declare namespace keepRun {
   /** keeping one version, on either side, settles it on both */
   export type Settles = Expect<
-    Invoke<typeof settled, [kept: "30"]>,
+    Invoke<typeof settleByKeeping, [keptText: "30"]>,
     "=",
     {
       one: '{"n": 30, "after": true}';
@@ -1014,7 +1014,7 @@ declare namespace write {
   export type Converges = Expect<
     Invoke<typeof converges, [trials: 150]>,
     "=",
-    { diverged: 0; acted: true }
+    { diverged: 0; hasActed: true }
   >;
 }
 
@@ -1028,10 +1028,10 @@ declare namespace seamsIn {
   export type RareFalseAlarms = Table<
     typeof quietWhenTakingTurns,
     [
-      [args: [turns: 800, seed: 5], expected: { rare: true; structured: true }],
+      [args: [turns: 800, seed: 5], expected: { rare: true; hasStructuredEdits: true }],
       [
         args: [turns: 800, seed: 23],
-        expected: { rare: true; structured: true },
+        expected: { rare: true; hasStructuredEdits: true },
       ],
     ]
   >;

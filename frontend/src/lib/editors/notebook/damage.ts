@@ -101,7 +101,7 @@ const closingBrace = (text: string, at: number): number | undefined => {
 };
 
 /**
- * The cells to write back over a broken list, as `json/list-repairs.ts`'s `mended`
+ * The cells to write back over a broken list, as `json/list-repairs.ts`'s `mend`
  * does for a deck: every cell that still reads whole somewhere in the
  * stretch (`from` to `to`) as it reads NOW, typing since the last clean
  * reading and all; every other cell as it last read cleanly, after the one

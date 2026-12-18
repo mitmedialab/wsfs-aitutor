@@ -143,7 +143,7 @@ export const CIRCUIT = {
       ((path.length === 1 && (path[0] === "title" || path[0] === "notes")) ||
         (path.length === 3 && path[0] === "parts" && path[2] === "label")),
   },
-  keyed: [["parts"]],
+  keyedLists: [["parts"]],
   empty: starter as () => Circuit,
   read: (value: Json | undefined): Circuit => {
     const object = value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};

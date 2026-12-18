@@ -2,8 +2,8 @@
 import { compile, targetOf, type Action } from "./compile";
 import { project, walk, type Dialect, type Json, type Segment } from "./parse";
 
-/** An action without its target, which `edited` finds by path. */
-export type Asked =
+/** An action without its target, which `applyAt` finds by path. */
+export type UntargetedAction =
   | { op: "set"; value: Json }
   | { op: "remove" }
   | { op: "rename"; name: string }
@@ -12,13 +12,13 @@ export type Asked =
   | { op: "dedupe" };
 
 /**
- * `text` after doing `asked` to the value at `path` -- the `which`th one, for
+ * `text` after doing `action` to the value at `path` -- the `which`th one, for
  * a duplicated key -- or why it was refused.
  */
-export const edited = (
+export const applyAt = (
   text: string,
   path: Segment[],
-  asked: Asked,
+  action: UntargetedAction,
   which = 0,
   dialect: Dialect = "json",
 ): string => {
@@ -26,7 +26,7 @@ export const edited = (
     (one) => JSON.stringify(one.path) === JSON.stringify(path),
   )[which];
   if (node === undefined) return "(no such node)";
-  const result = compile(text, { ...asked, target: targetOf(node) } as Action, dialect);
+  const result = compile(text, { ...action, target: targetOf(node) } as Action, dialect);
   return result.ok ? result.after : `refused: ${result.why}`;
 };
 
@@ -34,8 +34,8 @@ export const edited = (
 export const stale = () => {
   const text = '{"a": 1}';
   const node = [...walk(project(text).root)][1];
-  const moved = compile(`  ${text}`, { op: "set", target: targetOf(node), value: 2 });
-  return moved.ok ? moved.after : `refused: ${moved.why}`;
+  const compilation = compile(`  ${text}`, { op: "set", target: targetOf(node), value: 2 });
+  return compilation.ok ? compilation.after : `refused: ${compilation.why}`;
 };
 
 /** How many edits a whole-token change makes, and what they replace. */

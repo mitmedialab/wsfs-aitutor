@@ -16,7 +16,7 @@ import type * as Y from "yjs";
 import { compile, targetOf } from "../../json/compile";
 import { project, type Json, type Span } from "../../json/parse";
 import { overlaps, settlement, within } from "../../json/settle";
-import { conflictsIn, forksIn, strandedIn, write } from "../../json/shared";
+import { conflictsIn, forksIn, straysIn, write } from "../../json/shared";
 import { idFrom, parsesAsCell, render, unitOf, walkCells, type Cell, type Look } from "./nbformat";
 import { cellSpans, cellsSpan, mendedCells, sourceOf } from "./damage";
 import { notebookJudge } from "./judge";
@@ -160,7 +160,7 @@ const rewriteCells = (look: Look, mending: Mending): boolean => {
   const signs: Span[] = [
     ...conflictsIn(mending.text),
     ...forksIn(mending.text),
-    ...strandedIn(mending.text),
+    ...straysIn(mending.text),
   ];
   if (!signs.some((sign) => overlaps(sign, span))) return false;
   const values = mending.cells
@@ -270,7 +270,7 @@ const rewriteDamaged = (look: Look, spans: Span[] | undefined, mending: Mending)
   const signs: Span[] = [
     ...conflictsIn(mending.text),
     ...forksIn(mending.text),
-    ...strandedIn(mending.text),
+    ...straysIn(mending.text),
   ];
   const rewrites = damaged.filter(({ span }) =>
     signs.some((sign) => overlaps(sign, span)),

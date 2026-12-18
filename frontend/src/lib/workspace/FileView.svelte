@@ -629,7 +629,7 @@
               text={room.text}
               {dialect}
               readonly={params.opened.readonly}
-              wrote={() => params.opened.sharedText?.wrote()}
+              onWrite={() => params.opened.sharedText?.wrote()}
               reveal={revealInText}
             />
           {/key}

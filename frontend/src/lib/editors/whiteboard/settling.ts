@@ -4,7 +4,7 @@
  * characters (see the top of `text-records.ts`).
  *
  * `settle` is the one entry: the shared rules (`json/settle.ts`'s
- * `settlement`), judged for a board (`matters`, `strayed`) with values two
+ * `settlement`), judged for a board (`matters`, `shouldDrop`) with values two
  * people glued together pulled apart (`glued`); then, when nothing is left
  * for those, a comma between two entries added at once (`separate`), and
  * the last resort, a damaged record written out again (`rewriteDamaged`).
@@ -15,7 +15,7 @@ import type * as Y from "yjs";
 import { type Edit } from "../../json/compile";
 import { project, walk, type Span } from "../../json/parse";
 import { isTyping, numberRun, overlaps, settlement, within, worthShowing, type Policy } from "../../json/settle";
-import { conflictsIn, forksIn, looksLikeEntry, strandedIn, typedAfter, write, type Conflict } from "../../json/shared";
+import { conflictsIn, forksIn, looksLikeEntry, straysIn, findBurstOrigin, write, type Conflict } from "../../json/shared";
 import { parsesAs, type Look } from "./board-file";
 import { isPlain } from "./edits";
 
@@ -112,7 +112,7 @@ const blind = (text: Y.Text, left: Piece[], right: Piece[]) => {
   const among = (id: Item["origin"], pieces: Piece[]) =>
     id !== null &&
     pieces.some((piece) => piece.items.some((item) => item.id.client === id.client && id.clock >= item.id.clock && id.clock < item.id.clock + item.length));
-  return !among(typedAfter(text, right[0].items[0]), left) && !among(left.at(-1)!.items.at(-1)!.rightOrigin, right);
+  return !among(findBurstOrigin(text, right[0].items[0]), left) && !among(left.at(-1)!.items.at(-1)!.rightOrigin, right);
 };
 
 /**
@@ -183,7 +183,7 @@ export const settle = (look: Look, board: Board): boolean => {
       }
       return numbers;
     },
-    strayed: (stray) => strayed(look, stray),
+    shouldDrop: (stray) => strayed(look, stray),
     extra: () => glued(look, board),
   });
   if (edits.length === 0) return separate(look, board) || rewriteDamaged(look, board);
@@ -303,7 +303,7 @@ const rewriteDamaged = (look: Look, board: Board): boolean => {
     return board.raw.get(entry.key) !== raw && !parsesAs(entry.key, raw);
   });
   if (damaged.length === 0) return false;
-  const signs: Span[] = [...conflictsIn(board.text), ...forksIn(board.text), ...strandedIn(board.text)];
+  const signs: Span[] = [...conflictsIn(board.text), ...forksIn(board.text), ...straysIn(board.text)];
   const rewrites = damaged.filter((entry) => signs.some((sign) => overlaps(sign, entry.value)));
   if (rewrites.length === 0) return false;
   /**
@@ -311,7 +311,7 @@ const rewriteDamaged = (look: Look, board: Board): boolean => {
    * other way round. Typed after the character before the value, which is
    * live and nobody's run, rather than after the damaged value's last
    * character, which is somebody's: a rewrite typed against a run that
-   * then loses would be taken for an edit of it and dropped (`builtOn`).
+   * then loses would be taken for an edit of it and dropped (`deleteBuiltOn`).
    */
   board.text.doc!.transact(() => {
     for (const entry of [...rewrites].sort((a, b) => b.value.offset - a.value.offset)) {

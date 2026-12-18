@@ -17,9 +17,9 @@
 
   import Self from "./JsonNode.svelte";
   import { targetOf } from "./compile";
-  import { converted, freshFor, KINDS, typed, type Control, type Editing } from "./editing";
+  import { convert, freshFor, KINDS, parseDraft, type Control, type ActiveEdit } from "./editing";
   import type { Kind, Node } from "./parse";
-  import type { Shown } from "./structured";
+  import type { ShownConflict } from "./structured";
 
   type Props = {
     /** The value shown, from the projection: read, never changed. */
@@ -29,16 +29,16 @@
     /** Where every change goes, from the tree that holds this row. */
     control: Control;
     /** The value or key being edited as text right now, anywhere in the tree. */
-    editing: Editing | undefined;
+    activeEdit: ActiveEdit | undefined;
     /** Conflicts worth showing, by the offset of the node they landed in. */
-    conflictAt: Map<number, Shown>;
+    conflictAt: Map<number, ShownConflict>;
     /** Draws a conflict under the row it landed in. */
-    conflictCard: Snippet<[Shown]>;
+    conflictCard: Snippet<[ShownConflict]>;
     /** How deep it is: 0 for the root. Rows indent by it, and deep, long lists start folded. */
     depth: number;
   };
 
-  let { node, readonly, control, editing, conflictAt, conflictCard, depth }: Props = $props();
+  let { node, readonly, control, activeEdit, conflictAt, conflictCard, depth }: Props = $props();
 
   const container = $derived(node.kind === "object" || node.kind === "array");
   /**
@@ -49,11 +49,11 @@
   let open = $state(untrack(() => !(depth >= 2 && node.children.length > 12)));
 
   const locked = $derived(readonly || !node.intact);
-  const editingValue = $derived(editing?.field === "value" && editing.offset === node.offset);
-  const editingKey = $derived(editing?.field === "key" && node.key !== undefined && editing.offset === node.key.offset);
+  const isEditingValue = $derived(activeEdit?.field === "value" && activeEdit.offset === node.offset);
+  const isEditingKey = $derived(activeEdit?.field === "key" && node.key !== undefined && activeEdit.offset === node.key.offset);
   const conflict = $derived(conflictAt.get(node.offset));
 
-  let adding = $state<string>();
+  let newKey = $state<string>();
 
   /**
    * Enter commits and unmounts the box, and an unmounted box then reports a
@@ -62,24 +62,24 @@
    * in the shared text and a step in everybody's history.
    */
   const commitValue = (draft: string) => {
-    if (!editingValue) return;
+    if (!isEditingValue) return;
     control.end();
-    const value = typed(node.kind, draft);
+    const value = parseDraft(node.kind, draft);
     if (value === undefined) return;
     if (value === node.value) return;
     control.act({ op: "set", target: targetOf(node), value });
   };
 
   const commitKey = (draft: string) => {
-    if (!editingKey) return;
+    if (!isEditingKey) return;
     control.end();
     if (node.key === undefined || draft === node.key.name) return;
     control.act({ op: "rename", target: targetOf(node), name: draft });
   };
 
   const commitAdd = () => {
-    const key = adding;
-    adding = undefined;
+    const key = newKey;
+    newKey = undefined;
     if (key === undefined || key === "") return;
     control.act({ op: "add", target: targetOf(node), key, value: "" });
   };
@@ -141,10 +141,10 @@
     {/if}
 
     {#if node.key !== undefined}
-      {#if editingKey && editing}
+      {#if isEditingKey && activeEdit}
         <input
           class="edit key-edit"
-          value={editing.draft}
+          value={activeEdit.draft}
           use:focus
           oninput={(event) => control.draft(event.currentTarget.value)}
           onkeydown={(event) => keys(event, commitKey)}
@@ -183,10 +183,10 @@
       </label>
     {:else if node.kind === "null" || node.kind === "missing"}
       <span class="value {node.kind}">{shownValue(node)}</span>
-    {:else if editingValue && editing}
+    {:else if isEditingValue && activeEdit}
       <input
         class="edit value-edit"
-        value={editing.draft}
+        value={activeEdit.draft}
         inputmode={node.kind === "number" ? "decimal" : undefined}
         use:focus
         oninput={(event) => control.draft(event.currentTarget.value)}
@@ -229,7 +229,7 @@
           ><CopyX class="size-3.5" /></button>
         {/if}
         {#if node.kind === "object"}
-          <button type="button" class="action" title="Add a key" onclick={() => ((adding = ""), (open = true))} data-region="json-add"><Plus class="size-3.5" /></button>
+          <button type="button" class="action" title="Add a key" onclick={() => ((newKey = ""), (open = true))} data-region="json-add"><Plus class="size-3.5" /></button>
         {:else if node.kind === "array"}
           <button
             type="button"
@@ -243,7 +243,7 @@
           class="kind"
           title="Change what kind of value this is"
           value={node.kind}
-          onchange={(event) => control.act({ op: "set", target: targetOf(node), value: converted(node, event.currentTarget.value as Kind) })}
+          onchange={(event) => control.act({ op: "set", target: targetOf(node), value: convert(node, event.currentTarget.value as Kind) })}
           data-region="json-kind"
         >
           {#each KINDS as kind (kind)}
@@ -264,21 +264,21 @@
   {#if container && open}
     <ul role="group">
       {#each node.children as child, index (`${child.key?.name ?? ""}#${index}`)}
-        <Self node={child} {readonly} {control} {editing} {conflictAt} {conflictCard} depth={depth + 1} />
+        <Self node={child} {readonly} {control} {activeEdit} {conflictAt} {conflictCard} depth={depth + 1} />
       {/each}
-      {#if adding !== undefined}
+      {#if newKey !== undefined}
         <li class="row" style:padding-left="{(depth + 1) * 14 + 4}px">
           <span class="toggle"></span>
           <input
             class="edit key-edit"
             placeholder="new key"
-            bind:value={adding}
+            bind:value={newKey}
             use:focus
             onkeydown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();
                 commitAdd();
-              } else if (event.key === "Escape") adding = undefined;
+              } else if (event.key === "Escape") newKey = undefined;
             }}
             onblur={commitAdd}
             data-region="json-new-key"
