@@ -91,13 +91,13 @@
     }) => void;
     /**
      * Where the workspace's watched files stand, which decides whether a file
-     * at its root opens as a form. The workspace's own, fetched once for the
-     * tab, when not given.
+     * at its root opens as a form. The workspace's own, fetched once and then
+     * told by its stream, when not given.
      */
     watched?: WatchedFiles;
   };
 
-  let { params }: IDockviewPanelProps<Params> = $props();
+  let { params, api }: IDockviewPanelProps<Params> = $props();
 
   /**
    * A WHITEBOARD IS DECIDED BY NAME, unlike everything else here: a new board
@@ -141,6 +141,16 @@
   const settings = $derived(watched?.formAt(params.opened.path));
   /** A file at the root, while the list that says what it is is on its way. */
   const deciding = $derived(watched?.pending ?? false);
+  /**
+   * Its tab says what its people call it ("Activity settings"), not its bare
+   * name. A watched file can't be renamed, so nothing names the tab again.
+   * No dock in a test, which mounts the panel on its own.
+   */
+  const title = $derived(settings?.title);
+  $effect(() => {
+    const named = title;
+    if (named) untrack(() => api?.setTitle(named));
+  });
 
   /** Files drawn by an editor of their own, whose text is shown only when asked. */
   const visual = $derived(opensIn !== undefined || settings !== undefined);

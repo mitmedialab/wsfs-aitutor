@@ -1264,6 +1264,21 @@ export interface components {
             version: string;
         };
         /**
+         * Saved
+         * @description One version of a watched file, as the file's history has it.
+         */
+        Saved: {
+            /**
+             * Version
+             * Format: uuid
+             */
+            version: string;
+            /** Saved At */
+            saved_at: string | null;
+            /** Saved By */
+            saved_by: string | null;
+        };
+        /**
          * Seen
          * @description Every token of the entry a delete was looking at.
          *
@@ -1599,21 +1614,26 @@ export interface components {
         };
         /**
          * WatchedState
-         * @description A watched file of one workspace, as an editor is told it.
+         * @description A watched file of one workspace, as an editor is told it: by the route,
+         *     with its schema, and by the stream (`WATCHED`), without.
          */
         WatchedState: {
             /** Name */
             name: string;
+            /** Title */
+            title: string;
             /** Current */
             current: string | null;
-            /** Looked At */
-            looked_at: string | null;
-            /** In Effect */
-            in_effect: string | null;
-            /** In Effect Since */
-            in_effect_since: string | null;
+            /** Checked */
+            checked: string | null;
+            looked_at: components["schemas"]["Saved"] | null;
             /** Problems */
             problems: components["schemas"]["Problem"][];
+            in_effect: components["schemas"]["Saved"] | null;
+            /** In Effect Since */
+            in_effect_since: string | null;
+            /** Schema Hash */
+            schema_hash: string | null;
             /** Schema */
             schema?: {
                 [key: string]: unknown;
@@ -2151,7 +2171,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description One `data:` line per event, in position order, and a `: hb` comment every heartbeat. Declared here because this payload is what a client's confirmed map is mutated by -- an undeclared one could not be generated. */
+            /** @description One `data:` line per event, in position order, and a `: hb` comment every heartbeat. Declared here because this payload is what a client's confirmed map is mutated by -- an undeclared one could not be generated. Beside them, `event: watched` events, each a `WatchedState` without its schema: where a watched file stands, once for each as the stream opens and again whenever a check changes it. */
             200: {
                 headers: {
                     [name: string]: unknown;

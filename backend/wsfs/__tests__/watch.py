@@ -8,7 +8,11 @@
 - the file can't be deleted, renamed or moved, and other files can;
 - other kinds of workspace, and other files, set nothing off;
 - a write nobody was watching is caught up at start;
-- the route tells an editor where the file stands, with its schema.
+- the route tells an editor where the file stands, with its title, its
+  schema and the schema's hash, and who saved each version it names;
+- every check that changes where a file stands is told to the workspace's
+  open streams, in order, without the schema; a stream that opens later is
+  told where each file stands as it starts.
 
 A stand-in watch, on a course's own files, copies `name` from the file onto
 the course, so there is something to roll back. Every name is made up.
@@ -16,6 +20,8 @@ the course, so there is something to roll back. Every name is made up.
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import json
 from collections.abc import AsyncIterator
 from uuid import UUID, uuid4
@@ -30,10 +36,11 @@ from routes import filesystems
 from routes.__tests__.filesystems import a_course, someone, tables
 from wsfs import main as wsfs
 from wsfs.backend import get_backend
+from wsfs import backend as wsfs_backend
 from wsfs.contract import Move, Refusal, Rename
-from wsfs.controller import WorkspaceController
+from wsfs.controller import Notice, Streamed, WorkspaceController
 from wsfs.minted import mint
-from wsfs.watch import Problem, Watch, Watcher
+from wsfs.watch import WATCHED, Problem, Watch, Watcher, WatchedState, schema_hash
 
 UNIQUE = uuid4().hex[:8]
 
@@ -61,7 +68,7 @@ async def _named(session: AsyncSession, workspace_id: UUID, text: str | None) ->
     return []
 
 
-WATCH = Watch(kind="course", name="course.json", apply=_named, schema=SCHEMA)
+WATCH = Watch(kind="course", name="course.json", title="Course name", apply=_named, schema=SCHEMA)
 
 
 @pytest.fixture
@@ -84,6 +91,14 @@ async def _course_files(session: TestSession):
     staff, header = await someone(session, (course, "instructor"))
     files = await filesystems.made(session, "course", course_id=course.id)
     return course.id, staff.id, header, files
+
+
+async def _email_of(session: TestSession, user_id: UUID) -> str:
+    from database.models.user import User
+
+    user = await session.get(User, user_id)
+    assert user is not None
+    return user.email
 
 
 def _said(name: str, **more: object) -> str:
@@ -118,8 +133,8 @@ async def test_a_write_to_the_file_takes_effect_and_a_bad_one_changes_nothing(
     await watcher.settled()
     assert await _name_of(test_session, course) == _called("Rivers")
     first = await _state(watcher, files)
-    assert first.current is not None
-    assert (first.looked_at, first.in_effect, first.problems) == (first.current, first.current, [])
+    assert first.current is not None and first.looked_at is not None and first.in_effect is not None
+    assert (first.looked_at.version, first.in_effect.version, first.problems) == (first.current, first.current, [])
 
     # Its watch renames the course, then answers a problem: rolled back.
     await wsfs.place(
@@ -128,8 +143,9 @@ async def test_a_write_to_the_file_takes_effect_and_a_bad_one_changes_nothing(
     await watcher.settled()
     assert await _name_of(test_session, course) == _called("Rivers")
     refused = await _state(watcher, files)
-    assert refused.looked_at == refused.current != first.current
-    assert refused.in_effect == first.current
+    assert refused.looked_at is not None and refused.in_effect is not None
+    assert refused.looked_at.version == refused.current != first.current
+    assert refused.in_effect.version == first.current
     assert refused.problems == [Problem(where="/refuse", what="Not this one.")]
 
     # A note that doesn't block: in effect, and said.
@@ -137,7 +153,7 @@ async def test_a_write_to_the_file_takes_effect_and_a_bad_one_changes_nothing(
     await watcher.settled()
     assert await _name_of(test_session, course) == _called("Estuaries")
     noted = await _state(watcher, files)
-    assert noted.in_effect == noted.current
+    assert noted.in_effect is not None and noted.in_effect.version == noted.current
     assert noted.problems == [Problem(where="/note", what="Noted.", blocks=False)]
 
     await wsfs.place(workspace=files, files={"course.json": "{not json"}, user=staff, warm=False)
@@ -148,7 +164,8 @@ async def test_a_write_to_the_file_takes_effect_and_a_bad_one_changes_nothing(
     await watcher.settled()
     assert await _name_of(test_session, course) == _called("Deltas")
     fixed = await _state(watcher, files)
-    assert (fixed.in_effect, fixed.problems) == (fixed.current, [])
+    assert fixed.in_effect is not None
+    assert (fixed.in_effect.version, fixed.problems) == (fixed.current, [])
 
 
 async def test_other_files_and_other_kinds_set_nothing_off(
@@ -163,7 +180,7 @@ async def test_other_files_and_other_kinds_set_nothing_off(
     assert await _name_of(test_session, course) != _called("Elsewhere")
     # Looked at, and found no such file: said so, nothing in effect.
     state = await _state(watcher, files)
-    assert (state.current, state.in_effect) == (None, None)
+    assert (state.current, state.looked_at, state.in_effect) == (None, None, None)
     assert state.problems == [Problem(where="", what="There's no such file.")]
     async with watcher.database.session() as session:
         assert await watcher.states(session, activity) == []
@@ -223,24 +240,138 @@ async def test_a_write_nobody_watched_is_caught_up_at_start(test_session: TestSe
     await watcher.reconcile()
     assert await _name_of(test_session, course) == _called("Missed")
     looked = await _state(watcher, files)
-    assert looked.in_effect == looked.current is not None
+    assert looked.in_effect is not None and looked.in_effect.version == looked.current is not None
 
 
 async def test_the_route_says_where_each_watched_file_stands(
     test_session: TestSession, test_client: TestClient, watcher: Watcher
 ):
     _, staff, header, files = await _course_files(test_session)
+    email = await _email_of(test_session, staff)
     await wsfs.place(workspace=files, files={"course.json": _said("Streams", refuse=1)}, user=staff, warm=False)
     await watcher.settled()
 
     response = await test_client.get(f"/wsfs/workspaces/{files}/watched", headers=header)
     assert response.status_code == 200, response.text
     (state,) = response.json()
-    assert state["name"] == "course.json"
+    assert (state["name"], state["title"]) == ("course.json", "Course name")
     assert state["schema"] == SCHEMA
-    assert state["in_effect"] is None
-    assert state["looked_at"] == state["current"]
+    assert state["schema_hash"] == schema_hash(SCHEMA) is not None
+    assert state["in_effect"] is None and state["in_effect_since"] is None
+    assert state["looked_at"]["version"] == state["current"]
+    assert state["looked_at"]["saved_by"] == email and state["looked_at"]["saved_at"] is not None
+    assert state["checked"] is not None
     assert state["problems"] == [{"where": "/refuse", "what": "Not this one.", "blocks": True}]
+
+    # Fixed: in effect since it was checked, saved by whoever saved it.
+    await wsfs.place(workspace=files, files={"course.json": _said("Streams")}, user=staff, warm=False)
+    await watcher.settled()
+    (state,) = (await test_client.get(f"/wsfs/workspaces/{files}/watched", headers=header)).json()
+    assert state["in_effect"] == state["looked_at"]
+    assert (state["in_effect"]["version"], state["in_effect"]["saved_by"]) == (state["current"], email)
+    assert state["in_effect_since"] == state["checked"]
+
+
+def _watched(told: list[Streamed]) -> list[dict]:
+    """The watched-file notices a stream's queue was given, in order."""
+    return [item.payload for item in told if isinstance(item, Notice) and item.event == WATCHED]
+
+
+async def _drained(queue: asyncio.Queue[Streamed]) -> list[Streamed]:
+    items: list[Streamed] = []
+    while not queue.empty():
+        items.append(queue.get_nowait())
+    return items
+
+
+async def test_each_check_is_told_to_the_workspaces_open_streams(
+    test_session: TestSession, watcher: Watcher
+):
+    """Applied, refused, applied again: each told as it is made, in that
+    order, with no schema; a workspace with no stream open is told nothing,
+    and a check that finds nothing new tells nothing."""
+    _, staff, _, files = await _course_files(test_session)
+    email = await _email_of(test_session, staff)
+    registry = get_backend().registry
+    queue: asyncio.Queue[Streamed] = asyncio.Queue()
+    _ = await registry.acquire_stream(files, queue)
+    try:
+        await wsfs.place(workspace=files, files={"course.json": _said("Brooks")}, user=staff, warm=False)
+        await watcher.settled()
+        await wsfs.place(
+            workspace=files, files={"course.json": _said("Creeks", refuse=True)}, user=staff, warm=False
+        )
+        await watcher.settled()
+        await wsfs.place(workspace=files, files={"course.json": _said("Creeks")}, user=staff, warm=False)
+        await watcher.settled()
+        await watcher.check(files)  # nothing new: nothing told
+
+        told = _watched(await _drained(queue))
+        assert len(told) == 3
+        applied, refused, again = (WatchedState.model_validate(payload) for payload in told)
+        assert all("schema" not in payload for payload in told)
+        assert {(state.name, state.title, state.schema_hash) for state in (applied, refused, again)} == {
+            ("course.json", "Course name", schema_hash(SCHEMA))
+        }
+        assert applied.in_effect is not None and applied.looked_at == applied.in_effect
+        assert (applied.in_effect.saved_by, applied.problems) == (email, [])
+        assert refused.looked_at is not None and refused.looked_at != applied.looked_at
+        assert refused.in_effect == applied.in_effect
+        assert refused.problems == [Problem(where="/refuse", what="Not this one.")]
+        assert again.in_effect is not None and again.in_effect == again.looked_at != refused.in_effect
+        checked = [state.checked for state in (applied, refused, again)]
+        assert all(checked) and checked == sorted(checked)  # pyright: ignore[reportArgumentType]
+    finally:
+        await registry.release_stream(files, queue)
+
+    # Nobody listening: telling costs nothing and reaches nobody.
+    await wsfs.place(workspace=files, files={"course.json": _said("Ponds")}, user=staff, warm=False)
+    await watcher.settled()
+    assert queue.empty()
+
+
+async def test_a_stream_says_where_each_file_stands_as_it_opens(
+    test_session: TestSession,
+    test_client: TestClient,
+    watcher: Watcher,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A page that connects after a change still hears it: the route's
+    stream, opened after a refused version, says so after its replay, as an
+    event of its own name. The stream ends at its first heartbeat here, so
+    the test can read all of it."""
+    _, staff, header, files = await _course_files(test_session)
+    await wsfs.place(workspace=files, files={"course.json": _said("Springs")}, user=staff, warm=False)
+    await wsfs.place(workspace=files, files={"course.json": _said("Wells", refuse=True)}, user=staff, warm=False)
+    await watcher.settled()
+
+    at = f"/wsfs/workspaces/{files}"
+    opened = await test_client.post(f"{at}/initialize", headers=header, json={"outbox": []})
+    assert opened.status_code == 200, opened.text
+
+    async def gone(*_: object) -> bool:
+        return False
+
+    from main import app
+
+    monkeypatch.setattr(wsfs, "still_reaches", gone)
+    quick = dataclasses.replace(get_backend(), heartbeat_seconds=0.05)
+    app.dependency_overrides[wsfs_backend.backend_dependency] = lambda: quick
+    try:
+        response = await asyncio.wait_for(
+            test_client.get(f"{at}/stream", params={"token": opened.json()["token"]}), timeout=10
+        )
+    finally:
+        app.dependency_overrides.pop(wsfs_backend.backend_dependency, None)
+    assert response.status_code == 200, response.text
+    messages = [message for message in response.text.split("\n\n") if message]
+    watched = [message for message in messages if message.startswith(f"event: {WATCHED}\n")]
+    assert len(watched) == 1, messages
+    state = WatchedState.model_validate(json.loads(watched[0].split("data: ", 1)[1]))
+    assert state.looked_at is not None and state.in_effect is not None
+    assert state.looked_at.version == state.current != state.in_effect.version
+    assert state.problems == [Problem(where="/refuse", what="Not this one.")]
+    assert state.schema_ is None and state.schema_hash == schema_hash(SCHEMA)
 
 
 def test_a_listener_that_raises_does_not_undo_the_write():

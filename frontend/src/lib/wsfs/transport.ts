@@ -21,6 +21,7 @@ import type {
   Asked,
   Asking,
   Transcript,
+  Watched,
 } from "./contract";
 
 /**
@@ -50,6 +51,12 @@ export type Reading = {
   alive: () => void;
   /** One event from the stream, in the order the server sent it. */
   event: (event: StreamEvent) => void;
+  /**
+   * Where one of the workspace's watched files stands (an `event: watched`):
+   * told for each as the stream opens, and again each time the server checks
+   * one. Not a change to a file, so never handed to `event`.
+   */
+  watched?: (state: Watched) => void;
   /**
    * The stream is over: refused, broken, or ended by the server. Called at
    * most once, and never after `close`.
@@ -373,11 +380,17 @@ const held = async (response: Response_): Promise<Payload> => {
  * And `EventSource` drops comment lines, so the heartbeats are invisible to
  * it. A watchdog armed on messages alone cannot tell a quiet workspace from a
  * proxy quietly eating the stream, which is the exact failure it is for.
+ *
+ * A message without an `event:` line is a change to a file. One named
+ * `watched` is where a watched file stands; any other name is one this
+ * client doesn't know, and is skipped.
  */
 const read = async (body: ReadableStream<Uint8Array>, reading: Reading) => {
   const decoder = new TextDecoder();
   const reader = body.getReader();
   let pending = "";
+  /** The `event:` of the message being read, until the blank line that ends it. */
+  let named: string | undefined;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) return;
@@ -386,8 +399,11 @@ const read = async (body: ReadableStream<Uint8Array>, reading: Reading) => {
     const lines = pending.split("\n");
     pending = lines.pop() ?? "";
     for (const line of lines) {
-      if (!line.startsWith("data: ")) continue;
-      reading.event(JSON.parse(line.slice("data: ".length)) as StreamEvent);
+      if (line === "") named = undefined;
+      else if (line.startsWith("event: ")) named = line.slice("event: ".length);
+      else if (!line.startsWith("data: ")) continue;
+      else if (named === undefined) reading.event(JSON.parse(line.slice("data: ".length)) as StreamEvent);
+      else if (named === "watched") reading.watched?.(JSON.parse(line.slice("data: ".length)) as Watched);
     }
   }
 };
@@ -903,14 +919,16 @@ declare namespace http {
   /**
    * The event stream, read with `fetch`: the stream opening, and every chunk
    * after it -- heartbeat comments included -- is life for the watchdog (one
-   * plus four here), every `data:` line is an event,
-   * lines split across chunks are put back together, and the end of the
-   * stream is a failure the loop re-enters on.
+   * plus seven here), every unnamed `data:` line is an event, one under
+   * `event: watched` is where a watched file stands and never an event, one
+   * under a name this client doesn't know is skipped, lines split across
+   * chunks are put back together, and the end of the stream is a failure
+   * the loop re-enters on.
    */
   export type Follow = Expect<
     Invoke<typeof followed, []>,
     "=",
-    { alive: 5; events: ["E-1", "E-2"]; failed: "stream ended" }
+    { alive: 8; events: ["E-1", "E-2", "E-3"]; watched: ["settings.json"]; failed: "stream ended" }
   >;
 
   /** the tutor's answer, delta by delta, read no further once it has ended */

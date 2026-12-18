@@ -9,7 +9,7 @@ import { onTestFinished, vi } from "vitest";
 import { inMemory } from "./bytes";
 import type { Change } from "./changes";
 import type { Payload } from "./content";
-import type { Metadata, Response, StreamEvent, Submitted, Write } from "./contract";
+import type { Metadata, Response, StreamEvent, Submitted, Watched, Write } from "./contract";
 import { entry, folder } from "./fixtures.harness";
 import { remembering } from "./kept";
 import { offset } from "./minted";
@@ -103,9 +103,11 @@ const server = ({
 
   const push = (event: Partial<StreamEvent>) =>
     stream?.event({ transaction: "T", value: null, ...event } as StreamEvent);
+  /** The stream says where a watched file stands. */
+  const tell = (state: Partial<Watched> & { name: string }) => stream?.watched?.(state as Watched);
   /** Requests fail as a dropped connection does. The stream is left as it was. */
   const offline = (is: boolean) => void (down = is);
-  return { transport, requests, contentReads, presentations, calls, tree, push, offline };
+  return { transport, requests, contentReads, presentations, calls, tree, push, tell, offline };
 };
 
 /** A reconnect comes round at once rather than after half a second of backoff. */
@@ -153,6 +155,27 @@ export const opened = async () => {
     read: (await workspace.read("main.py"))?.kind === "text",
     asked: contentReads,
   };
+};
+
+/**
+ * Where the watched files stand, as the stream says it: a listener hears
+ * each state as it comes, and one that starts listening later hears the
+ * newest of each file at once. Nothing of it is a change to the tree.
+ */
+export const watchedFromTheStream = async () => {
+  const { workspace, heard, tell } = await connected();
+  heard.length = 0;
+  const early: string[] = [];
+  workspace.watched((state) => void early.push(`${state.name}@${state.current}`));
+  tell({ name: "settings.json", current: "V-1" });
+  tell({ name: "settings.json", current: "V-2" });
+  tell({ name: "course.json", current: "V-7" });
+  const late: string[] = [];
+  const stop = workspace.watched((state) => void late.push(`${state.name}@${state.current}`));
+  stop();
+  tell({ name: "settings.json", current: "V-3" });
+  await tick();
+  return { early, late, changes: heard.length };
 };
 
 /**

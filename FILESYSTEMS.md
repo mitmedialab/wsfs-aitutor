@@ -181,7 +181,8 @@ what it says true elsewhere, usually in a table, so no request has to read
 the file. The file is the only place the thing is set; the table is a copy.
 The mechanism is `backend/wsfs/watch.py`, and the app names its files in
 `backend/routes/watched.py` (`WATCHES`), each as a `Watch`: the kind, the
-name, a function from the file's text to the change, and the file's JSON
+name, its title ("Activity settings", what the file's tab says instead of its
+name), a function from the file's text to the change, and the file's JSON
 Schema when an editor can draw it as a form.
 
 - **After the commit, never in it.** `WorkspaceController.submit` tells the
@@ -199,8 +200,22 @@ Schema when an editor can draw it as a form.
   and the note is shown.
 - **Where it stands** is kept in `wsfs_watched_files`, one row per file: the
   version last looked at, the version in effect and since when, and the
-  problems. `GET /wsfs/workspaces/{id}/watched` gives an editor all of it,
-  with the file's current version and its schema.
+  problems, which are the version last looked at's. `GET
+  /wsfs/workspaces/{id}/watched` gives an editor all of it, with the file's
+  current version, its title, its schema and the schema's hash, when the
+  server last checked it, and for each version it names when it was saved
+  and by whom (from the file's history; a person is shown by their email, a
+  guest as "a guest": `PEOPLE` in `routes/watched.py`).
+- **Told, not asked.** Each check that changes where a file stands is told to
+  every page that has the workspace open, over its event stream (`GET
+  /wsfs/workspaces/{id}/stream`): an `event: watched` beside the file events,
+  holding the same state without the schema, only its hash. A stream also
+  says where each watched file stands as it opens, after its replay, so a
+  page that connects (or reconnects) after a change still has it. These have
+  no position: they are sent as they come, and the client keeps, of two
+  states of one file, the one checked later. A page whose schema's hash is
+  no longer the one told asks the route again for it, as after a deploy that
+  changed the settings.
 - **At start**, `Watcher.reconcile` checks every workspace of each watched
   kind, so a write that committed while nothing was watching (a crash
   between the commit and the check) is caught up.
@@ -215,11 +230,15 @@ The list decides, not the name: a `settings.json` deeper in, or in a
 workspace of another kind, is just text. The form writes into the file's
 shared text through the JSON engine, one field's change as the smallest edit,
 so it merges with whoever else is editing the file, in the form or in the
-text. Its top says whether the version the file holds is in effect ("In
-effect: the version of" a time), or not yet and why; each problem is shown
-at its field, its JSON pointer read as the form's path, and a problem at ""
-at the top. After a write it asks again, a second or so later and then every
-second, until `looked_at` is `current`. A file the person may not write is a
+text. Its tab is called by the watch's title. Its top says whether the
+version the file holds is in effect ("In effect since 3:42 PM, saved by
+ada@example.edu"), or not yet and why; each problem is shown at its field,
+its JSON pointer read as the form's path, and a problem at "" at the top.
+While a newer version is being checked, the last check's problems stay,
+faded, and say which version they are about. The page asks for the list
+once; after that, the workspace's stream tells it each check, and the
+version the file holds is the workspace's own view of it, so a save shows
+as being checked the moment it lands. A file the person may not write is a
 form they can read and not change.
 
 ### settings.json

@@ -23,6 +23,15 @@ half of another. Either way the outcome is kept in `WatchedFile`, one row per
 file, which is what an editor reads to say which version is in effect and
 what is wrong with the one it holds (`GET /wsfs/workspaces/{id}/watched`).
 
+PUSHED, NOT ASKED FOR. Each time a check changes where a file stands, the
+watcher tells every stream open on its workspace (`tell`, which is
+`ControllerRegistry.tell`): a `watched` event beside the stream's file events
+(`main.follow`), with the file's state but not its schema, only the schema's
+hash, so a page holding an older schema knows to ask for it again. A stream
+that opens later is told where each file stands as it starts, so a page that
+connects after a change, or reconnects, still has it. An editor asks the
+route once, for the schemas, and is told the rest.
+
 AT START, `Watcher.reconcile` checks every workspace of each watched kind, so
 a write that committed while nothing was watching (a crash between the commit
 and the check) is caught up. A check of a file that has not moved on since
@@ -39,9 +48,11 @@ which kinds of workspace, and what each one's text is made into.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol, final
@@ -56,7 +67,8 @@ from database.root import Database
 from database.sqlmodel_utils.associations import now
 
 from .contract import Kind
-from .models import WatchedFile
+from .controller import Notice
+from .models import TextContent, WatchedFile
 from .service import Workspaces
 from .stream import Emitted
 from .tree import Node
@@ -97,6 +109,9 @@ class Watch:
     """Which workspaces have it: those `Kinds.kind_of` calls this."""
     name: str
     """The file: this name at their root."""
+    title: str
+    """What the people editing it call it ("Activity settings"), shown in
+    place of its bare name."""
     apply: Apply
     schema: dict[str, Any] | Callable[[], dict[str, Any]] | None = None
     """The JSON Schema its text follows, if it is JSON an editor can draw as a
@@ -119,21 +134,81 @@ class Kinds(Protocol):
         ...
 
 
+class People(Protocol):
+    """How the host shows a person, to say who saved a version."""
+
+    async def shown(self, session: AsyncSession, users: Collection[UUID]) -> dict[UUID, str]:
+        """Each of these people as the host shows them; one it can't say is
+        left out."""
+        ...
+
+
+Tell = Callable[[UUID, Notice], None]
+"""Put a notice on every stream open on a workspace (`ControllerRegistry.tell`).
+It must not block: it is called inside a check."""
+
+WATCHED = "watched"
+"""The stream's event that says where a watched file stands."""
+
+
+class Saved(BaseModel):
+    """One version of a watched file, as the file's history has it."""
+
+    version: UUID
+    """The file's content version."""
+    saved_at: datetime | None
+    """When the server took it. None only for a version the history no
+    longer has."""
+    saved_by: str | None
+    """Who saved it, as the host shows a person (`People`); None when it
+    can't say."""
+
+
 class WatchedState(BaseModel):
-    """A watched file of one workspace, as an editor is told it."""
+    """A watched file of one workspace, as an editor is told it: by the route,
+    with its schema, and by the stream (`WATCHED`), without."""
 
     name: str
+    title: str
+    """What the people editing it call it (`Watch.title`)."""
     current: UUID | None
     """The file's content version now. When it is not `looked_at`, a check
     is on its way."""
-    looked_at: UUID | None
-    in_effect: UUID | None
-    in_effect_since: datetime | None
+    checked: datetime | None
+    """When the server last looked at it; None for never. Of two states of
+    one file, the one checked later is the newer."""
+    looked_at: Saved | None
+    """The version the server last looked at, which `problems` are about.
+    None when it found no such file, or one holding bytes."""
     problems: list[Problem]
+    """What is wrong with `looked_at`. None that blocks means it took effect,
+    and these are notes."""
+    in_effect: Saved | None
+    """The version whose values hold; None when none has taken effect."""
+    in_effect_since: datetime | None
+    """When `in_effect` took effect."""
+    schema_hash: str | None
+    """A digest of the watch's JSON Schema as it is now: a page holding a
+    schema with another hash asks the route for the new one."""
     schema_: dict[str, Any] | None = Field(default=None, alias="schema")
-    """The watch's JSON Schema."""
+    """The watch's JSON Schema: from the route, never in a stream's event."""
 
     model_config = {"populate_by_name": True}
+
+    def notice(self) -> Notice:
+        """This state as a stream tells it: without the schema."""
+        return Notice(
+            event=WATCHED, payload=self.model_dump(mode="json", by_alias=True, exclude={"schema_"})
+        )
+
+
+def schema_hash(schema: dict[str, Any] | None) -> str | None:
+    """A digest of a JSON Schema: the same for the same schema, whatever the
+    order of its keys."""
+    if schema is None:
+        return None
+    canonical = json.dumps(schema, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
 
 class _Refused(Exception):
@@ -161,6 +236,11 @@ class Watcher:
     kinds: Kinds | None = None
     watches: Sequence[Watch] = ()
     settle_seconds: float = 0.5
+    people: People | None = None
+    """Who saved a version, as the host shows them; without it, nobody is
+    named."""
+    tell: Tell | None = None
+    """Where a check's outcome goes: the workspace's open streams."""
 
     _kind_of: OrderedDict[UUID, str | None] = field(default_factory=OrderedDict)
     _dirty: set[UUID] = field(default_factory=set)
@@ -186,23 +266,62 @@ class Watcher:
         return frozenset(watch.name for watch in self.of(await self._kind(session, workspace_id)))
 
     async def states(self, session: AsyncSession, workspace_id: UUID) -> list[WatchedState]:
-        """Where each of this workspace's watched files stands."""
-        states: list[WatchedState] = []
-        for watch in self.of(await self._kind(session, workspace_id)):
-            node = await self.schema.tree.at_root(session, workspace_id, watch.name)
-            row = await self._row(session, workspace_id, watch.name)
-            states.append(
-                WatchedState(
-                    name=watch.name,
-                    current=_version(node),
-                    looked_at=None if row is None else row.looked_at,
-                    in_effect=None if row is None else row.in_effect,
-                    in_effect_since=None if row is None else row.in_effect_since,
-                    problems=[] if row is None else [Problem(**p) for p in row.problems],
-                    schema=watch.schema_now(),
+        """Where each of this workspace's watched files stands, with its
+        schema."""
+        return [
+            await self._state(session, workspace_id, watch, with_schema=True)
+            for watch in self.of(await self._kind(session, workspace_id))
+        ]
+
+    async def notices(self, session: AsyncSession, workspace_id: UUID) -> list[Notice]:
+        """Where each of this workspace's watched files stands, as a stream
+        tells it when it opens. Empty for a workspace with none."""
+        return [
+            (await self._state(session, workspace_id, watch, with_schema=False)).notice()
+            for watch in self.of(await self._kind(session, workspace_id))
+        ]
+
+    async def _state(
+        self, session: AsyncSession, workspace_id: UUID, watch: Watch, *, with_schema: bool
+    ) -> WatchedState:
+        node = await self.schema.tree.at_root(session, workspace_id, watch.name)
+        row = await self._row(session, workspace_id, watch.name)
+        schema = watch.schema_now()
+        versions = [] if row is None else [v for v in (row.looked_at, row.in_effect) if v is not None]
+        saved = await self._saved(session, versions)
+        return WatchedState(
+            name=watch.name,
+            title=watch.title,
+            current=_version(node),
+            checked=None if row is None else row.checked,
+            looked_at=None if row is None or row.looked_at is None else saved[row.looked_at],
+            problems=[] if row is None else [Problem(**p) for p in row.problems],
+            in_effect=None if row is None or row.in_effect is None else saved[row.in_effect],
+            in_effect_since=None if row is None else row.in_effect_since,
+            schema_hash=schema_hash(schema),
+            schema=schema if with_schema else None,
+        )
+
+    async def _saved(self, session: AsyncSession, versions: Collection[UUID]) -> dict[UUID, Saved]:
+        """When each of these versions was saved, and by whom, from the
+        file's history."""
+        if not versions:
+            return {}
+        rows = (
+            await session.exec(
+                select(TextContent.id, TextContent.timestamp, TextContent.user_id).where(
+                    col(TextContent.id).in_(list(versions))
                 )
             )
-        return states
+        ).all()
+        shown = {} if self.people is None else await self.people.shown(session, {user for _, _, user in rows})
+        found = {
+            version: Saved(version=version, saved_at=at, saved_by=shown.get(user)) for version, at, user in rows
+        }
+        return {
+            version: found.get(version, Saved(version=version, saved_at=None, saved_by=None))
+            for version in versions
+        }
 
     # -- what a commit sets off ---------------------------------------------
 
@@ -317,6 +436,14 @@ class Watcher:
             row.in_effect = version
             row.in_effect_since = row.checked
         await session.commit()
+        if self.tell is not None:
+            # Inside the workspace's check, so its streams hear its checks in
+            # the order they were made. The outcome stands whatever this does.
+            try:
+                state = await self._state(session, workspace_id, watch, with_schema=False)
+                self.tell(workspace_id, state.notice())
+            except Exception:
+                _log.exception("telling where %s of %s stands", watch.name, workspace_id)
 
     # -- reading -------------------------------------------------------------
 

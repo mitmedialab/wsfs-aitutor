@@ -96,6 +96,11 @@ async def _state(workspace: UUID) -> WatchedState:
     return state
 
 
+def _in_effect(state: WatchedState) -> UUID | None:
+    """The version in effect, if any."""
+    return None if state.in_effect is None else state.in_effect.version
+
+
 async def _row(session: TestSession, activity_id: UUID) -> CourseActivity:
     session.expire_all()
     row = await session.get(CourseActivity, activity_id)
@@ -119,8 +124,9 @@ async def test_a_new_activity_has_its_settings_in_its_files(test_client: TestCli
     assert (settings["release"], settings["time_zone"]) == ("2027-01-05T09:00", "America/New_York")
     assert settings["layout"] == "full" and settings["starter_files"] == []
     state = await _state(workspace)
-    assert state.in_effect == state.current and state.problems == []
+    assert _in_effect(state) == state.current and state.problems == []
     assert state.schema_ is not None and state.schema_["title"] == "Activity settings"
+    assert state.title == "Activity settings"
 
 
 async def test_what_the_file_says_takes_effect(test_client: TestClient, test_session: TestSession):
@@ -157,19 +163,19 @@ async def test_a_version_with_a_problem_changes_nothing_and_says_where(
     other = await _made(test_client, header, course, "Recursion")
     activity_id = decode_uuid((await _made(test_client, header, course, "Loops"))["id"])
     workspace = await _files_of(test_session, activity_id)
-    in_effect = (await _state(workspace)).in_effect
+    in_effect = _in_effect(await _state(workspace))
 
     await _changed(workspace, staff, name="Recursion", slug=other["slug"], peer_to_peer=True)
 
     state = await _state(workspace)
-    assert state.in_effect == in_effect and state.current != in_effect
+    assert _in_effect(state) == in_effect and state.current != in_effect
     assert {(problem.where, problem.blocks) for problem in state.problems} == {("/name", True), ("/slug", True)}
     row = await _row(test_session, activity_id)
     assert (row.name, row.peer_to_peer) == ("Loops", False)
 
     await _changed(workspace, staff, name="Loops", slug="loops-2", peer_to_peer=True)
     state = await _state(workspace)
-    assert state.in_effect == state.current and state.problems == []
+    assert _in_effect(state) == state.current and state.problems == []
     assert (await _row(test_session, activity_id)).peer_to_peer is True
 
 
@@ -202,7 +208,7 @@ async def test_a_path_not_there_yet_is_a_note_and_the_rest_takes_effect(
     )
 
     state = await _state(workspace)
-    assert state.in_effect == state.current
+    assert _in_effect(state) == state.current
     assert {(problem.where, problem.blocks) for problem in state.problems} == {
         ("/starter_files/0", False),
         ("/tutor/instructions/0", False),

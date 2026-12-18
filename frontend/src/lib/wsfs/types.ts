@@ -17,6 +17,7 @@ import type {
   Transaction,
   Transcript,
   Version,
+  Watched,
 } from "./contract";
 import type * as effective from "./effective";
 import type { Told } from "./history";
@@ -169,6 +170,15 @@ export type Workspace = {
    * recomputation that changed something visible. Returns the unsubscribe.
    */
   watch: (listener: Changed) => () => void;
+  /**
+   * Be told where the workspace's watched files stand -- the files the app
+   * acts on, such as a course's `settings.json` (`backend/wsfs/watch.py`) --
+   * as the event stream says it: for each file at once, the newest state
+   * heard of it, then each state as it arrives. The stream says each as it
+   * opens and again whenever the server checks one, so a listener needs
+   * nothing else to stay current. Without `schema`. Returns the unsubscribe.
+   */
+  watched: (listener: (state: Watched) => void) => () => void;
 
   /**
    * What the file at `path` holds now, from the cache or the server.

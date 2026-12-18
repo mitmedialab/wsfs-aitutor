@@ -114,6 +114,7 @@ export type { routes__workspace__endpoints__Subscribed__Response } from './model
 export type { routes__workspace__endpoints__SubscribeToWorkspace__Request } from './models/routes__workspace__endpoints__SubscribeToWorkspace__Request';
 export type { routes__workspace__endpoints__SubscribeToWorkspace__Response } from './models/routes__workspace__endpoints__SubscribeToWorkspace__Response';
 export type { routes__workspace__files__OpenFiles__Response } from './models/routes__workspace__files__OpenFiles__Response';
+export type { Saved } from './models/Saved';
 export type { SeededPerson } from './models/SeededPerson';
 export type { Seen } from './models/Seen';
 export type { Seen_ } from './models/Seen_';

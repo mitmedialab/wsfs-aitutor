@@ -451,8 +451,8 @@ async def apply_course(session: AsyncSession, workspace_id: UUID, text: str | No
 
 
 WATCHES: tuple[Watch, ...] = (
-    Watch(kind="course", name=SETTINGS, apply=apply_course, schema=course_schema),
-    Watch(kind="activity", name=SETTINGS, apply=apply_activity, schema=activity_schema),
+    Watch(kind="course", name=SETTINGS, title="Course settings", apply=apply_course, schema=course_schema),
+    Watch(kind="activity", name=SETTINGS, title="Activity settings", apply=apply_activity, schema=activity_schema),
 )
 
 
