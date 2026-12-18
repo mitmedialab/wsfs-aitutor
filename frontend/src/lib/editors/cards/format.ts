@@ -124,8 +124,8 @@ export const indexOf = (deck: Deck, id: string) => deck.cards.findIndex((card) =
  */
 export const nextCard = (deck: Deck, after?: string): Card | undefined => {
   const ready = deck.cards.filter((card) => card.front.trim() !== "" || card.back.trim() !== "");
-  const ordered = [...ready].sort((a, b) => a.box - b.box || a.seen - b.seen || indexOf(deck, a.id) - indexOf(deck, b.id));
-  return ordered.find((card) => card.id !== after) ?? ordered[0];
+  const studyOrder = [...ready].sort((a, b) => a.box - b.box || a.seen - b.seen || indexOf(deck, a.id) - indexOf(deck, b.id));
+  return studyOrder.find((card) => card.id !== after) ?? studyOrder[0];
 };
 
 /** How many cards are in each box, 1 to 5. */
@@ -151,7 +151,7 @@ export const describe = (deck: Deck) => {
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Configure, Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { everyPair, fewLost, gradedTogether, holdsUp, together, tutorUndo } from "./format.harness";
+import type { everyPair, fewLost, gradeTogether, holdsUp, together, tutorUndo } from "./format.harness";
 
 declare namespace DECK {
   /** two people at once, each a keystroke at a time, then hearing each other and settling */
@@ -229,8 +229,8 @@ declare namespace DECK {
   >;
 
   /** both grading one card at once: one person's grade, whole, never glued numbers */
-  export type GradedTogether = Table<
-    typeof gradedTogether,
+  export type TwoGradesAtOnce = Table<
+    typeof gradeTogether,
     [
       [args: [true, true], expected: { same: true; valid: true; oneGrade: true }],
       [args: [true, false], expected: { same: true; valid: true; oneGrade: true }],
@@ -270,7 +270,7 @@ declare namespace DECK {
    * moving cards, grading, the tutor's edits, typing into the file's text --
    * ends as one deck
    */
-  export type EveryPair = Expect<Invoke<typeof everyPair, []>, "=", { tried: 400; bad: [] }>;
+  export type EveryPair = Expect<Invoke<typeof everyPair, []>, "=", { attempts: 400; bad: [] }>;
 
   /**
    * two and three people doing anything -- with quotes and Enter in what
@@ -281,9 +281,9 @@ declare namespace DECK {
   export type Soak = Configure<{ timeout: 30_000 }, Table<
     typeof holdsUp,
     [
-      [args: [seeds: 30, rounds: 30, hear: 0.95, most: 1, crowd: 2], expected: { diverged: 0; fewInvalid: true }],
-      [args: [seeds: 30, rounds: 30, hear: 0.9, most: 4, crowd: 3], expected: { diverged: 0; fewInvalid: true }],
-      [args: [seeds: 30, rounds: 30, hear: 0.5, most: 10, crowd: 3], expected: { diverged: 0; fewInvalid: true }],
+      [args: [seeds: 30, rounds: 30, hear: 0.95, most: 1, crowd: 2], expected: { divergences: 0; fewInvalid: true }],
+      [args: [seeds: 30, rounds: 30, hear: 0.9, most: 4, crowd: 3], expected: { divergences: 0; fewInvalid: true }],
+      [args: [seeds: 30, rounds: 30, hear: 0.5, most: 10, crowd: 3], expected: { divergences: 0; fewInvalid: true }],
     ]
   >>;
 
@@ -296,8 +296,8 @@ declare namespace DECK {
   export type Loss = Configure<{ timeout: 60_000 }, Table<
     typeof fewLost,
     [
-      [args: [seeds: 30, rounds: 30, hear: 0.9, crowd: 3, most: 0], expected: { lost: true }],
-      [args: [seeds: 30, rounds: 40, hear: 0.5, crowd: 5, most: 0], expected: { lost: true }],
+      [args: [seeds: 30, rounds: 30, hear: 0.9, crowd: 3, most: 0], expected: { lossWithinBound: true }],
+      [args: [seeds: 30, rounds: 40, hear: 0.5, crowd: 5, most: 0], expected: { lossWithinBound: true }],
     ]
   >>;
 }

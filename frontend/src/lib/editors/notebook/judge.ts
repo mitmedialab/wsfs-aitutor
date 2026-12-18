@@ -28,9 +28,9 @@ const inLine = (cells: Node | undefined, stray: Span) =>
 /** Whether `stray` is inside `cell`'s list of lines, and that list reads as lines (`sourceOf`). */
 const inSource = (text: string, cell: Span, stray: Span) => {
   const raw = text.slice(cell.offset, end(cell));
-  const opening = /"source"\s*:\s*\[/.exec(raw);
-  if (opening === null || sourceOf(raw) === undefined) return false;
-  const from = cell.offset + opening.index + opening[0].length;
+  const openingMatch = /"source"\s*:\s*\[/.exec(raw);
+  if (openingMatch === null || sourceOf(raw) === undefined) return false;
+  const from = cell.offset + openingMatch.index + openingMatch[0].length;
   const close = text.indexOf("]", from);
   return stray.offset >= from && close >= 0 && end(stray) <= close;
 };
@@ -226,10 +226,10 @@ const danglingIn = (
   for (const gap of gaps) {
     // Only a gap that is nothing but commas and whitespace is between cells: anything else, and the cells are not where they seem.
     if (!/^[\s,]*$/.test(text.slice(gap.from, gap.to))) continue;
-    let kept = !gap.keep;
+    let hasKeptOne = !gap.keep;
     for (let at = gap.from; at < gap.to; at++) {
       if (text[at] !== ",") continue;
-      if (!kept) kept = true;
+      if (!hasKeptOne) hasKeptOne = true;
       else edits.push({ offset: at, length: 1, content: "" });
     }
   }

@@ -19,7 +19,7 @@
   import { MonacoBinding } from "y-monaco";
   import { untrack } from "svelte";
   import type { EditableFile } from "./models.svelte";
-  import { analyze, prepare, servicesStarted, workspace } from "./workspace";
+  import { analyze, prepare, markServicesStarted, workspace } from "./workspace";
   import { relative } from "./utils";
   import { languageFeatures, languageFeatureOptions } from "./features.svelte";
   import { SharedUndo } from "./undo";
@@ -126,9 +126,9 @@
     file: Attachable,
     onEditor?: OnEditor,
     readOnly = false,
-    created?: (editor: monaco.editor.IStandaloneCodeEditor) => void,
+    onCreate?: (editor: monaco.editor.IStandaloneCodeEditor) => void,
   ) => {
-    const modified = await prepare(file.path, file.source);
+    const codeContent = await prepare(file.path, file.source);
 
     const wrapper = new MonacoEditorLanguageClientWrapper();
 
@@ -139,7 +139,7 @@
       editorAppConfig: {
         useDiffEditor: false,
         monacoWorkerFactory: configureDefaultWorkerFactory,
-        codeResources: { modified },
+        codeResources: { modified: codeContent },
         editorOptions: {
           /**
            * An embedded editor sits inside something that clips, and a hover
@@ -181,23 +181,23 @@
      * the moment it is on screen -- or a file opened locked stays locked for
      * as long as analysis takes, after it was opened. That also binds it.
      */
-    const watching = onEditor?.(editor);
-    created?.(editor);
+    const watcher = onEditor?.(editor);
+    onCreate?.(editor);
 
-    servicesStarted();
+    markServicesStarted();
     await analyze(file.path);
 
     const model = editor.getModel();
     if (!model) throw new Error("Model not found");
 
     file.source = model.getValue();
-    workspace.navigation.arrived(relative(file.path), editor);
+    workspace.navigation.revealPendingTarget(relative(file.path), editor);
 
     // An import typed into the file has to be delivered like the ones it was
     // opened with; a short wait keeps this off every keystroke.
     let reanalyze: ReturnType<typeof setTimeout> | undefined;
     const disposables = [
-      watching,
+      watcher,
       model.onDidChangeContent(() => {
         file.source = model.getValue();
         clearTimeout(reanalyze);
@@ -249,7 +249,7 @@
 
   let container = $state<HTMLElement>();
   let current = $state<ReturnType<typeof attachEditor>>();
-  /** The editor as soon as it exists -- see `created` in `attachEditor`. */
+  /** The editor as soon as it exists -- see `onCreate` in `attachEditor`. */
   let editorInstance = $state.raw<monaco.editor.IStandaloneCodeEditor>();
 
   $effect(() => {
@@ -353,8 +353,8 @@
     const name = presence?.name ?? "";
     const editor = editorInstance;
     if (!sourceSync || !awareness || !editor?.getModel()) return;
-    const shown = untrack(() => showPresence(editor, sourceSync, awareness, name));
-    return () => shown.dispose();
+    const presenceDisplay = untrack(() => showPresence(editor, sourceSync, awareness, name));
+    return () => presenceDisplay.dispose();
   });
 </script>
 
@@ -378,20 +378,20 @@
   h: typeof harness,
   test: Test,
 )}
-  {@const opened = h.shared("watched-at-once.py")}
+  {@const fixture = h.createSharedFile("watched-at-once.py")}
   <div bind:this={pocket.host} style="height: 200px; width: 100%">
-    <EditorView file={opened.file} onEditor={opened.onEditor} onBinding={opened.onBinding} />
+    <EditorView file={fixture.file} onEditor={fixture.onEditor} onBinding={fixture.onBinding} />
   </div>
   {test(async ({ expect, note }) => {
     const editor = await h.editorIn(pocket.host);
     editor.setPosition({ lineNumber: 1, column: 1 });
     editor.trigger("keyboard", "type", { text: "x" });
-    await h.until(() => opened.happened.length === 2);
-    note(`${opened.happened.join(", then ")}; edits seen: ${opened.edits.length}`);
+    await h.until(() => fixture.events.length === 2);
+    note(`${fixture.events.join(", then ")}; edits seen: ${fixture.edits.length}`);
 
-    expect(opened.happened).toEqual(["watched", "bound"]);
-    expect(opened.text.toString()).toBe("xprint('hi')\n");
-    expect(opened.edits.map(({ did, insertedText, shared }) => ({ did, insertedText, shared }))).toEqual([
+    expect(fixture.events).toEqual(["editor", "binding"]);
+    expect(fixture.text.toString()).toBe("xprint('hi')\n");
+    expect(fixture.edits.map(({ did, insertedText, shared }) => ({ did, insertedText, shared }))).toEqual([
       { did: "typed", insertedText: "x", shared: true },
     ]);
   })}
@@ -422,9 +422,9 @@
     const ada = await h.editorIn(pocket.ada);
     await h.editorIn(pocket.ben);
     ada.setSelection({ startLineNumber: 1, startColumn: 8, endLineNumber: 1, endColumn: 13 });
-    const drawn = (host: HTMLElement, what: string) => host.querySelectorAll(what).length;
-    await h.until(() => drawn(pocket.ben, ".remote-caret") === 1 && drawn(pocket.ben, ".remote-name") === 1);
-    await h.until(() => drawn(pocket.ada, ".remote-caret") === 1);
+    const countDrawn = (host: HTMLElement, what: string) => host.querySelectorAll(what).length;
+    await h.until(() => countDrawn(pocket.ben, ".remote-caret") === 1 && countDrawn(pocket.ben, ".remote-name") === 1);
+    await h.until(() => countDrawn(pocket.ada, ".remote-caret") === 1);
     await capture?.(pocket.ben);
     const name = pocket.ben.querySelector<HTMLElement>(".remote-name")!;
     const caret = pocket.ben.querySelector<HTMLElement>(".remote-caret")!;
@@ -433,12 +433,12 @@
     expect(name.textContent).toBe("Ada");
     expect(getComputedStyle(name).backgroundColor).toBe("rgb(25, 113, 194)");
     expect(getComputedStyle(caret).borderLeftColor).toBe("rgb(25, 113, 194)");
-    expect(drawn(pocket.ben, ".remote-selection")).toBe(1);
-    expect(drawn(pocket.ada, ".remote-name")).toBe(0);
+    expect(countDrawn(pocket.ben, ".remote-selection")).toBe(1);
+    expect(countDrawn(pocket.ada, ".remote-name")).toBe(0);
 
     pocket.adaOpen = false;
-    await h.until(() => drawn(pocket.ben, ".remote-caret") === 0);
-    expect(drawn(pocket.ben, ".remote-name")).toBe(0);
-    expect(drawn(pocket.ben, ".remote-selection")).toBe(0);
+    await h.until(() => countDrawn(pocket.ben, ".remote-caret") === 0);
+    expect(countDrawn(pocket.ben, ".remote-name")).toBe(0);
+    expect(countDrawn(pocket.ben, ".remote-selection")).toBe(0);
   })}
 {/snippet}

@@ -56,7 +56,7 @@ const object = (value: unknown): Record<string, Json> =>
 export const letter = (index: number) => String.fromCharCode(97 + index);
 
 /** The letters a `multi` answer holds, or a `choice` answer's one. */
-export const chosen = (answer: string) =>
+export const parseChoices = (answer: string) =>
   new Set(
     answer
       .split(",")
@@ -103,7 +103,7 @@ export const READING: Format<Reading> = {
 
 /** Whether an answered `choice` or `multi` is right: exactly the correct options. */
 export const right = (block: Block) => {
-  const choices = chosen(block.answer);
+  const choices = parseChoices(block.answer);
   return block.options.every((option, index) => option.correct === choices.has(letter(index)));
 };
 
@@ -114,7 +114,7 @@ export const right = (block: Block) => {
  */
 export const verdict = (block: Block) => {
   if (right(block)) return "Right!";
-  const choices = chosen(block.answer);
+  const choices = parseChoices(block.answer);
   const wrong = block.options.filter((option, index) => choices.has(letter(index)) && !option.correct);
   if (wrong.length === 0) return "Not quite: there is more to pick.";
   return wrong.some((option) => option.why !== "")
@@ -156,7 +156,7 @@ export const describe = (reading: Reading) => {
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { changedLines, together, told } from "./format.harness";
+import type { changedLines, together, describeAfter } from "./format.harness";
 
 declare namespace READING {
   /** reading a file: junk, blocks with no id or an unknown kind, and a second copy of an id are skipped; missing fields are empty */
@@ -204,25 +204,25 @@ declare namespace READING {
   export type ChangedLines = Table<
     typeof changedLines,
     [
-      [args: [{ pick: "c1"; option: 1 }], expected: { lines: true; changed: ['"answer": "b",'] }],
-      [args: [{ pick: "c1"; option: 1 }, { check: "c1" }], expected: { lines: true; changed: ['"answer": "b",', '"checked": true'] }],
+      [args: [{ pick: "c1"; option: 1 }], expected: { lines: true; changedLines: ['"answer": "b",'] }],
+      [args: [{ pick: "c1"; option: 1 }, { check: "c1" }], expected: { lines: true; changedLines: ['"answer": "b",', '"checked": true'] }],
       [
         args: [{ pick: "m1"; option: 0 }, { pick: "m1"; option: 2 }, { check: "m1" }],
-        expected: { lines: true; changed: ['"answer": "a,c",', '"checked": true'] },
+        expected: { lines: true; changedLines: ['"answer": "a,c",', '"checked": true'] },
       ],
-      [args: [{ type: "2"; exercise: "s1"; at: 0 }, { check: "s1" }], expected: { lines: true; changed: ['"answer": "2",', '"checked": true'] }],
+      [args: [{ type: "2"; exercise: "s1"; at: 0 }, { check: "s1" }], expected: { lines: true; changedLines: ['"answer": "2",', '"checked": true'] }],
       /** code with quotes and a new line in it is still one line of the file */
       [
         args: [{ type: 'xs = [1]\nprint("xs")'; exercise: "k1"; at: 0 }],
-        expected: { lines: true; changed: ['"answer": "xs = [1]\\nprint(\\"xs\\")",'] },
+        expected: { lines: true; changedLines: ['"answer": "xs = [1]\\nprint(\\"xs\\")",'] },
       ],
       /** changing a checked answer un-checks it: the file is back to one changed line */
       [
         args: [{ pick: "c1"; option: 0 }, { check: "c1" }, { pick: "c1"; option: 1 }],
-        expected: { lines: true; changed: ['"answer": "b",'] },
+        expected: { lines: true; changedLines: ['"answer": "b",'] },
       ],
       /** un-picking the only pick of a select-all leaves the file as it started */
-      [args: [{ pick: "m1"; option: 1 }, { pick: "m1"; option: 1 }], expected: { lines: true; changed: [] }],
+      [args: [{ pick: "m1"; option: 1 }, { pick: "m1"; option: 1 }], expected: { lines: true; changedLines: [] }],
     ]
   >;
 
@@ -233,29 +233,29 @@ declare namespace READING {
       /** different exercises: both kept */
       [
         args: [{ pick: "c1"; option: 1 }, { type: "print(xs)"; exercise: "k1"; at: 0 }],
-        expected: { same: true; valid: true; answers: { c1: "b"; k1: "print(xs)" }; checked: [] },
+        expected: { same: true; valid: true; answers: { c1: "b"; k1: "print(xs)" }; checkedIds: [] },
       ],
       /** both typing in one answer: both typings kept, as text merges */
       [
         args: [{ type: "ab"; exercise: "s1"; at: 0 }, { type: "cd"; exercise: "s1"; at: 0 }],
-        expected: { same: true; valid: true; answers: { s1: "abcd" }; checked: [] },
+        expected: { same: true; valid: true; answers: { s1: "abcd" }; checkedIds: [] },
       ],
       /** checking one while picking in another */
       [
         args: [{ check: "s1" }, { pick: "m1"; option: 2 }],
-        expected: { same: true; valid: true; answers: { m1: "c" }; checked: ["s1"] },
+        expected: { same: true; valid: true; answers: { m1: "c" }; checkedIds: ["s1"] },
       ],
       /** the tutor changing the reading's text while the student types an answer */
       [
         args: [{ tutor: [{ op: "set"; path: "blocks[0].text"; value: "## Lists\n\nSquare brackets make a list." }] }, { type: "2"; exercise: "s1"; at: 0 }],
-        expected: { same: true; valid: true; answers: { s1: "2" }; checked: [] },
+        expected: { same: true; valid: true; answers: { s1: "2" }; checkedIds: [] },
       ],
     ]
   >;
 
   /** what the tutor is told: every exercise with its options, the right ones marked, and each answer and whether it is right */
-  export type Told = Table<
-    typeof told,
+  export type Description = Table<
+    typeof describeAfter,
     [
       [
         args: [{ pick: "m1"; option: 0 }, { pick: "m1"; option: 1 }, { check: "m1" }, { type: "3"; exercise: "s1"; at: 0 }],

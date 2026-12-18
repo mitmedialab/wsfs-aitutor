@@ -47,12 +47,12 @@ export class OpenDocuments {
    * Closing an editor retracts the content behind every file that imports it,
    * so anything still needed has to be delivered again.
    */
-  closed(uri: string) {
+  markClosed(uri: string) {
     this.versions.delete(uri);
     this.listeners.forEach((listen) => listen(uri));
   }
 
-  onClosed = (listen: (uri: string) => void) => {
+  onClose = (listen: (uri: string) => void) => {
     this.listeners.add(listen);
     return () => this.listeners.delete(listen);
   };

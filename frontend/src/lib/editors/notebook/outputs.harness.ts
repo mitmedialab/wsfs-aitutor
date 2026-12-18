@@ -4,7 +4,7 @@ import * as Y from "yjs";
 import type { Output } from "./model";
 import { NotebookText } from "./model";
 import { START } from "./model.harness";
-import { ASSET_MIME, coalesced, fromKernel, held, inlined, LIMIT, type Holding } from "./outputs";
+import { ASSET_MIME, coalesce, fromKernel, holdOutputs, inline, LIMIT, type Holding } from "./outputs";
 
 /** A workspace's blob store, in memory: digests are made up, but stable per content. */
 const memoryStore = () => {
@@ -20,9 +20,9 @@ const memoryStore = () => {
       return digest;
     },
     get: async (digest: string) => {
-      const held = blobs.get(digest);
-      if (!held) throw new Error(`no ${digest}`);
-      return new Blob([held.bytes as BlobPart], { type: held.mime });
+      const entry = blobs.get(digest);
+      if (!entry) throw new Error(`no ${digest}`);
+      return new Blob([entry.bytes as BlobPart], { type: entry.mime });
     },
   };
 };
@@ -64,58 +64,58 @@ const canonical = (value: unknown): string =>
       : JSON.stringify(value);
 
 /** A run's outputs, held: what the file keeps, and what comes back. */
-export const holding = async () => {
+export const holdLargeOutputs = async () => {
   const store = memoryStore();
-  const kept = await held(RUN, store.put);
-  const holdings = kept.map((one) => (one.data as Record<string, unknown> | undefined)?.[ASSET_MIME] as Holding | undefined);
-  const back = await inlined(kept, store.get);
+  const heldOutputs = await holdOutputs(RUN, store.put);
+  const holdings = heldOutputs.map((one) => (one.data as Record<string, unknown> | undefined)?.[ASSET_MIME] as Holding | undefined);
+  const back = await inline(heldOutputs, store.get);
   return {
-    outputs: kept.map((one) => one.output_type),
-    held: holdings.map((one) => (one ? Object.keys(one.held) : [])),
+    outputs: heldOutputs.map((one) => one.output_type),
+    heldMimes: holdings.map((one) => (one ? Object.keys(one.held) : [])),
     /** the figure keeps the kernel's text/plain; the bare picture gets one written */
-    plain: kept.slice(1, 4).map((one) => String((one.data as Record<string, unknown>)?.["text/plain"]).slice(0, 13)),
+    plain: heldOutputs.slice(1, 4).map((one) => String((one.data as Record<string, unknown>)?.["text/plain"]).slice(0, 13)),
     /** a long stream keeps its beginning in place */
-    head: String(kept[0].text).startsWith("starting\nline 0\n") && String(kept[0].text).length <= 2048,
-    smaller: size(kept) * 20 < size(RUN),
-    stored: store.blobs.size,
-    exact: canonical(back) === canonical(coalesced(RUN)),
+    head: String(heldOutputs[0].text).startsWith("starting\nline 0\n") && String(heldOutputs[0].text).length <= 2048,
+    smaller: size(heldOutputs) * 20 < size(RUN),
+    storedCount: store.blobs.size,
+    exact: canonical(back) === canonical(coalesce(RUN)),
   };
 };
 
 /** Nothing to store into: everything stays inline, prints merged as Jupyter does. */
 export const offline = async () => {
-  const kept = await held(RUN, async () => {
+  const heldOutputs = await holdOutputs(RUN, async () => {
     throw new Error("offline");
   });
   return {
-    same: JSON.stringify(kept) === JSON.stringify(coalesced(RUN)),
-    outputs: kept.length,
+    same: JSON.stringify(heldOutputs) === JSON.stringify(coalesce(RUN)),
+    outputs: heldOutputs.length,
   };
 };
 
 /** Held twice: already-held outputs are left as they are. */
 export const twice = async () => {
   const store = memoryStore();
-  const once = await held(RUN, store.put);
+  const once = await holdOutputs(RUN, store.put);
   const puts = store.puts();
-  const again = await held(once, store.put);
+  const again = await holdOutputs(once, store.put);
   return { same: JSON.stringify(once) === JSON.stringify(again), morePuts: store.puts() - puts };
 };
 
 /** A run's mark is written into the cell's metadata, next to what is there, and read back. */
-export const marked = async () => {
+export const markRun = async () => {
   const doc = new Y.Doc();
   const text = doc.getText("t");
   text.insert(0, START);
   const notebook = new NotebookText(text, { schedule: (callback) => callback() });
   const store = memoryStore();
-  const kept = await held(RUN, store.put);
-  notebook.setOutputs("load", kept, 3, { kernel: "k1", at: "2026-12-04T00:00:00.000Z" });
+  const heldOutputs = await holdOutputs(RUN, store.put);
+  notebook.setOutputs("load", heldOutputs, 3, { kernel: "k1", at: "2026-12-04T00:00:00.000Z" });
   notebook.flush();
   const file = JSON.parse(text.toString());
   const cell = notebook.cells.find((one) => one.id === "load");
   const result = {
-    ran: cell?.ran,
+    runMark: cell?.runMark,
     count: cell?.count,
     metadata: file.cells[1].metadata,
     smallFile: text.length < 20_000,
@@ -131,23 +131,23 @@ export const dataUrl = async () => {
     { output_type: "display_data", data: { "image/png": `data:image/png;base64,${PNG}` }, metadata: {} },
     { output_type: "display_data", data: { "image/png": "not base64 at all!" }, metadata: {} },
   ];
-  const kept = await held(run, store.put);
-  const back = await inlined(kept, store.get);
+  const heldOutputs = await holdOutputs(run, store.put);
+  const back = await inline(heldOutputs, store.get);
   return {
-    held: kept.map((one) => Object.keys(((one.data as Record<string, unknown>)[ASSET_MIME] as Holding | undefined)?.held ?? {})),
+    heldMimes: heldOutputs.map((one) => Object.keys(((one.data as Record<string, unknown>)[ASSET_MIME] as Holding | undefined)?.held ?? {})),
     bare: (back[0].data as Record<string, unknown>)["image/png"] === PNG,
     untouched: JSON.stringify(back[1]) === JSON.stringify(run[1]),
   };
 };
 
 /** A notebook leaving the workspace -- a download, a zip -- has its bytes put back, and other files are as they are. */
-export const downloaded = async () => {
+export const downloadNotebook = async () => {
   const { gatherArchive } = await import("../../workspace/transfer");
   const store = memoryStore();
   const original = JSON.parse(START);
-  original.cells[1].outputs = coalesced(RUN);
+  original.cells[1].outputs = coalesce(RUN);
   const file = JSON.parse(START);
-  file.cells[1].outputs = await held(RUN, store.put);
+  file.cells[1].outputs = await holdOutputs(RUN, store.put);
   const text = `${JSON.stringify(file, null, 1)}\n`;
   const files: Record<string, string> = { "work/plot.ipynb": text, "work/notes.txt": "hello" };
   const workspace = {
@@ -159,19 +159,19 @@ export const downloaded = async () => {
     assets: { put: store.put, get: store.get },
   };
   const out = await gatherArchive(workspace as never, "work");
-  const decoded = Object.fromEntries(out.map((one) => [one.name, one.bytes && new TextDecoder().decode(one.bytes)]));
+  const decodedFiles = Object.fromEntries(out.map((one) => [one.name, one.bytes && new TextDecoder().decode(one.bytes)]));
   return {
     names: out.map((one) => one.name),
     smallInside: text.length < 20_000,
-    whole: canonical(JSON.parse(decoded["work/plot.ipynb"]!)) === canonical(original),
-    jupyterLayout: decoded["work/plot.ipynb"]!.startsWith('{\n "cells": [') && decoded["work/plot.ipynb"]!.endsWith("}\n"),
-    notes: decoded["work/notes.txt"],
+    whole: canonical(JSON.parse(decodedFiles["work/plot.ipynb"]!)) === canonical(original),
+    jupyterLayout: decodedFiles["work/plot.ipynb"]!.startsWith('{\n "cells": [') && decodedFiles["work/plot.ipynb"]!.endsWith("}\n"),
+    notes: decodedFiles["work/notes.txt"],
   };
 };
 
 /** The kernel's stdout, a line at a time with no newlines, becomes one Jupyter stream with them. */
 export const kernelLines = () =>
-  coalesced(
+  coalesce(
     [
       { output_type: "stream", name: "stdout", text: "line 0" },
       { output_type: "stream", name: "stdout", text: "line 1" },

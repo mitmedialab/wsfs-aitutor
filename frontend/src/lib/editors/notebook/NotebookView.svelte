@@ -25,7 +25,7 @@
   import { characterEdit } from "../../json/compile";
   import { objectUrlFor } from "../whiteboard/assets";
   import { NotebookText, type Cell, type Output } from "./model";
-  import { bareBase64, coalesced, fromKernel, held, holdingOf, isBinary, type Get, type Put } from "./outputs";
+  import { bareBase64, coalesce, fromKernel, holdOutputs, holdingOf, isBinary, type Get, type Put } from "./outputs";
   import { notebookHandle } from "./tutor";
   import { holdFocus } from "../../documents/focus";
   import { documents, pictureOf, readThenEdit } from "../../documents/registry.svelte";
@@ -39,7 +39,7 @@
     /** Show the cells without letting them change; nothing can be run. */
     readonly?: boolean;
     /** Called after every write, so the file gets stored. */
-    wrote?: () => void;
+    onWrite?: () => void;
     /** Runs a cell's code. Without it there is no Run button. */
     run?: Run;
     /** Show this offset in the file's text -- where a problem is. */
@@ -61,19 +61,19 @@
     path?: string;
   };
 
-  let { text, readonly = false, wrote, run, reveal, assets, kernel, entry, path }: Props = $props();
+  let { text, readonly = false, onWrite, run, reveal, assets, kernel, entry, path }: Props = $props();
 
   // Once: the panel mounts a new view for a new room (`{#key}`), and readonly does not change under one.
   const notebook = new NotebookText(untrack(() => text), {
     readonly: untrack(() => readonly),
-    wrote: () => wrote?.(),
+    onWrite: () => onWrite?.(),
     schedule: (callback) => requestAnimationFrame(callback),
   });
 
   let cells = $state.raw<Cell[]>(notebook.cells);
   let reading = $state.raw(notebook.reading);
   /** Cells running here, and what they have printed so far. */
-  let running = $state<Record<string, Output[]>>({});
+  let runningOutputs = $state<Record<string, Output[]>>({});
   let count = 0;
 
   /** Each cell's text area, so what somebody else typed is in it before the next keystroke here. */
@@ -110,13 +110,13 @@
    * is made on what the file says now (`setSource`'s `previousSource`), so a box that
    * was behind the file deletes none of what it had not shown yet.
    */
-  const showing = new WeakMap<HTMLTextAreaElement, string>();
+  const shownSources = new WeakMap<HTMLTextAreaElement, string>();
 
   const sync = (area: HTMLTextAreaElement, source: string) => {
-    showing.set(area, source);
+    shownSources.set(area, source);
     if (area.value === source) return;
     const change = characterEdit(0, area.value, source);
-    const moved = (at: number) =>
+    const mapOffset = (at: number) =>
       at <= change.offset
         ? at
         : at >= change.offset + change.length
@@ -125,7 +125,7 @@
     const focused = document.activeElement === area;
     const [start, stop] = [area.selectionStart, area.selectionEnd];
     area.value = source;
-    if (focused) area.setSelectionRange(moved(start), moved(stop));
+    if (focused) area.setSelectionRange(mapOffset(start), mapOffset(stop));
     fit(area);
   };
 
@@ -152,8 +152,8 @@
     if (!readonly && text.toString().trim() === "") notebook.begin();
     if (handle) documents.register(handle);
     // Which document the person is working in: what the tutor is asked about.
-    root?.addEventListener("pointerdown", touched, true);
-    root?.addEventListener("focusin", touched, true);
+    root?.addEventListener("pointerdown", markHandleActive, true);
+    root?.addEventListener("focusin", markHandleActive, true);
   });
   onDestroy(() => {
     unsubscribe();
@@ -163,12 +163,12 @@
     }
     notebook.destroy();
   });
-  const touched = () => handle && documents.markActive(handle.entry);
+  const markHandleActive = () => handle && documents.markActive(handle.entry);
 
   /** A cell's text area: filled once, then kept in step by `sync` and written from by `input`. */
   const area = (node: HTMLTextAreaElement, cell: Cell) => {
     node.value = cell.source;
-    showing.set(node, cell.source);
+    shownSources.set(node, cell.source);
     node.dataset.focusKey = `source:${cell.id}`;
     areas.set(cell.id, node);
     requestAnimationFrame(() => fit(node));
@@ -179,14 +179,14 @@
     };
   };
 
-  const typed = (cell: Cell, node: HTMLTextAreaElement) => {
-    if (!notebook.setSource(cell.id, node.value, showing.get(node))) {
+  const writeInput = (cell: Cell, node: HTMLTextAreaElement) => {
+    if (!notebook.setSource(cell.id, node.value, shownSources.get(node))) {
       // Held, or gone: what the file says goes back in.
       const now = notebook.cells.find((one) => one.id === cell.id);
       if (now) sync(node, now.source);
     }
     // What the box shows is what the next keystroke is made on; the rest of the file comes in as it is read.
-    else showing.set(node, node.value);
+    else shownSources.set(node, node.value);
     fit(node);
   };
 
@@ -195,7 +195,7 @@
     if (event.key === "Tab" && !event.shiftKey) {
       event.preventDefault();
       node.setRangeText("    ", node.selectionStart, node.selectionEnd, "end");
-      typed(cell, node);
+      writeInput(cell, node);
     } else if (event.key === "Enter" && event.shiftKey && cell.kind === "code") {
       event.preventDefault();
       void execute(cell);
@@ -203,27 +203,27 @@
   };
 
   const execute = async (cell: Cell) => {
-    if (!run || readonly || running[cell.id] !== undefined) return;
+    if (!run || readonly || runningOutputs[cell.id] !== undefined) return;
     const outputs: Output[] = [];
-    running[cell.id] = outputs;
+    runningOutputs[cell.id] = outputs;
     try {
       await run(cell.source, (output) => {
         outputs.push(fromKernel(output));
-        running[cell.id] = [...outputs];
+        runningOutputs[cell.id] = [...outputs];
       });
     } catch (reason) {
       outputs.push({ output_type: "error", ename: "Error", evalue: String(reason), traceback: [] });
     } finally {
       count++;
-      // Still shown from `running` while the bytes go to the store.
-      const storedOutputs = assets ? await held(outputs, assets.put).catch(() => coalesced(outputs)) : coalesced(outputs);
+      // Still shown from `runningOutputs` while the bytes go to the store.
+      const storedOutputs = assets ? await holdOutputs(outputs, assets.put).catch(() => coalesce(outputs)) : coalesce(outputs);
       notebook.setOutputs(cell.id, storedOutputs, count, kernel ? { kernel, at: new Date().toISOString() } : undefined);
-      delete running[cell.id];
+      delete runningOutputs[cell.id];
     }
   };
 
   /** Text from an output's multiline string, as Jupyter keeps it: a string or a list of them. */
-  const joined = (value: unknown) => (Array.isArray(value) ? value.join("") : typeof value === "string" ? value : "");
+  const joinText = (value: unknown) => (Array.isArray(value) ? value.join("") : typeof value === "string" ? value : "");
   const ANSI = /\u001b\[[0-9;]*m/g;
 
   /** Held text somebody asked to see, by digest. */
@@ -244,11 +244,11 @@
 </script>
 
 {#snippet outputsOf(list: Output[])}
-  {#each coalesced(list) as output, index (index)}
+  {#each coalesce(list) as output, index (index)}
     {#if output.output_type === "stream"}
-      <pre class="output" class:err={output.name === "stderr"} data-region="cell-output">{joined(output.text)}</pre>
+      <pre class="output" class:err={output.name === "stderr"} data-region="cell-output">{joinText(output.text)}</pre>
     {:else if output.output_type === "error"}
-      <pre class="output err" data-region="cell-output">{output.ename}: {output.evalue}{"\n"}{joined(
+      <pre class="output err" data-region="cell-output">{output.ename}: {output.evalue}{"\n"}{joinText(
           (output.traceback as string[] | undefined)?.join("\n"),
         ).replace(ANSI, "")}</pre>
     {:else}
@@ -263,7 +263,7 @@
           {#if url}
             <img class="figure" alt="output" src={url} data-region="cell-output" data-digest={picture[1].digest} />
           {:else}
-            <pre class="output" data-region="cell-output">{joined(data["text/plain"])}</pre>
+            <pre class="output" data-region="cell-output">{joinText(data["text/plain"])}</pre>
           {/if}
         {/await}
       {:else if long && assets}
@@ -271,13 +271,13 @@
           <pre class="output" class:err={holding?.stream === "stderr"} data-region="cell-output">{fetchedTexts[long[1].digest]}</pre>
         {:else}
           <button type="button" class="more" data-region="cell-output-more" onclick={() => show(long[1].digest)}
-            >{joined(data["text/plain"])} — show it</button
+            >{joinText(data["text/plain"])} — show it</button
           >
         {/if}
       {:else if typeof data["image/png"] === "string"}
         <img class="figure" alt="output" src={`data:image/png;base64,${bareBase64(data["image/png"])}`} data-region="cell-output" />
       {:else if data["text/plain"] !== undefined}
-        <pre class="output" data-region="cell-output">{joined(data["text/plain"])}</pre>
+        <pre class="output" data-region="cell-output">{joinText(data["text/plain"])}</pre>
       {/if}
     {/if}
   {/each}
@@ -331,7 +331,7 @@
       >
         <div class="gutter">
           {#if cell.kind === "code"}
-            <span class="count" data-region="cell-count">[{running[cell.id] ? "*" : (cell.count ?? " ")}]</span>
+            <span class="count" data-region="cell-count">[{runningOutputs[cell.id] ? "*" : (cell.count ?? " ")}]</span>
           {/if}
         </div>
         <div class="body">
@@ -354,7 +354,7 @@
                 size="icon-xs"
                 variant="ghost"
                 title="Run this cell (Shift+Enter)"
-                disabled={readonly || running[cell.id] !== undefined}
+                disabled={readonly || runningOutputs[cell.id] !== undefined}
                 onclick={() => execute(cell)}
                 data-region="cell-run"><Play /></Button
               >
@@ -391,16 +391,16 @@
             readonly={readonly || cell.held}
             rows="1"
             use:area={cell}
-            oninput={(event) => typed(cell, event.currentTarget)}
+            oninput={(event) => writeInput(cell, event.currentTarget)}
             onkeydown={(event) => keydown(event, cell)}
             data-region="cell-source"
           ></textarea>
           {#if cell.kind === "code"}
             <div class="outputs" data-region="cell-outputs">
-              {@render outputsOf(running[cell.id] ?? cell.outputs)}
+              {@render outputsOf(runningOutputs[cell.id] ?? cell.outputs)}
             </div>
-            {#if !running[cell.id] && kernel && cell.ran && cell.ran.kernel !== kernel && cell.outputs.length > 0}
-              <p class="elsewhere" data-region="cell-ran-elsewhere" title={cell.ran.at ? `Ran ${new Date(cell.ran.at).toLocaleString()}` : undefined}>
+            {#if !runningOutputs[cell.id] && kernel && cell.runMark && cell.runMark.kernel !== kernel && cell.outputs.length > 0}
+              <p class="elsewhere" data-region="cell-ran-elsewhere" title={cell.runMark.at ? `Ran ${new Date(cell.runMark.at).toLocaleString()}` : undefined}>
                 These outputs are from another session's kernel. What that run defined is not defined in yours until you
                 run the cell here.
               </p>

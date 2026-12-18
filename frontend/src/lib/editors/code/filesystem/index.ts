@@ -10,15 +10,15 @@ import { LazyFile } from "./lazy";
 export { FileProvider } from "./provider";
 export { LazyFile } from "./lazy";
 
-type Mounted = { file: LazyFile; origin: string; unregister: () => void };
+type MountedFile = { file: LazyFile; origin: string; unregister: () => void };
 
 class Mount {
-  private files = new Map<string, Mounted>();
+  private files = new Map<string, MountedFile>();
   private unwatch?: FileProvider.Unsubscribe;
 
   constructor(
     readonly provider: FileProvider,
-    private readonly attach: (path: string, provider: FileProvider) => Mounted,
+    private readonly attach: (path: string, provider: FileProvider) => MountedFile,
     private readonly announce: FileProvider.Listener,
   ) {}
 
@@ -108,7 +108,7 @@ export class Filesystem {
     return () => this.listeners.delete(listen);
   };
 
-  private register = (path: string, provider: FileProvider): Mounted => {
+  private register = (path: string, provider: FileProvider): MountedFile => {
     const file = new LazyFile(this.toUri(path), path, provider);
     const registration = this.overlay.registerFile(file);
     return { file, origin: path, unregister: () => registration.dispose() };

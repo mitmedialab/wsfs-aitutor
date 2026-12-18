@@ -21,7 +21,7 @@
  *
  * Jupyter shows the richest type it knows, so elsewhere this reads as its
  * `text/plain` -- which is written when the kernel gave none -- the way a
- * widget's output, which also names state held elsewhere, does. `inlined`
+ * widget's output, which also names state held elsewhere, does. `inline`
  * puts the bytes back exactly, for a file that leaves the workspace.
  *
  * Every picture is held, whatever its size: a few hundred bytes of base64 in
@@ -79,7 +79,7 @@ export const isBinary = (mime: string) =>
 
 const isJson = (mime: string) => /(^application\/|\+)json$/.test(mime);
 
-const joined = (value: unknown) =>
+const joinText = (value: unknown) =>
   Array.isArray(value)
     ? value.join("")
     : typeof value === "string"
@@ -125,7 +125,7 @@ export const fromKernel = (output: Output): Output =>
     : output;
 
 /** Jupyter's habit: consecutive prints to one stream are one output. */
-export const coalesced = (outputs: Output[]): Output[] => {
+export const coalesce = (outputs: Output[]): Output[] => {
   const out: Output[] = [];
   for (const output of outputs) {
     const last = out.at(-1);
@@ -136,7 +136,7 @@ export const coalesced = (outputs: Output[]): Output[] => {
     )
       out[out.length - 1] = {
         ...last,
-        text: joined(last.text) + joined(output.text),
+        text: joinText(last.text) + joinText(output.text),
       };
     else out.push(output);
   }
@@ -144,7 +144,7 @@ export const coalesced = (outputs: Output[]): Output[] => {
 };
 
 /** What a run's outputs become in the file: bytes and long text held in the workspace. */
-export async function held(outputs: Output[], put: Put): Promise<Output[]> {
+export async function holdOutputs(outputs: Output[], put: Put): Promise<Output[]> {
   const store = async (bytes: Uint8Array, mime: string) => {
     try {
       return await put(bytes, mime, "notebook-output");
@@ -154,10 +154,10 @@ export async function held(outputs: Output[], put: Put): Promise<Output[]> {
   };
   const text = (value: string) => new TextEncoder().encode(value);
 
-  const kept = await Promise.all(
-    coalesced(outputs).map(async (output): Promise<Output[]> => {
+  const outputLists = await Promise.all(
+    coalesce(outputs).map(async (output): Promise<Output[]> => {
       if (output.output_type === "stream") {
-        const whole = joined(output.text);
+        const whole = joinText(output.text);
         if (whole.length <= LIMIT) return [output];
         const bytes = text(whole);
         const digest = await store(bytes, "text/plain");
@@ -219,7 +219,7 @@ export async function held(outputs: Output[], put: Put): Promise<Output[]> {
           if (digest !== undefined)
             ref = { digest, size: bytes.length, encoding: "json" };
         } else {
-          const joinedText = joined(value);
+          const joinedText = joinText(value);
           if (joinedText.length <= LIMIT) return;
           bytes = text(joinedText);
           const digest = await store(bytes, mime);
@@ -245,7 +245,7 @@ export async function held(outputs: Output[], put: Put): Promise<Output[]> {
       return [{ ...output, data }];
     }),
   );
-  return kept.flat();
+  return outputLists.flat();
 }
 
 /** The holding in an output, when it has one. */
@@ -266,7 +266,7 @@ export const holdingOf = (output: Output): Holding | undefined => {
  * back, for a file that leaves the workspace. A value that cannot be
  * fetched stays a reference.
  */
-export async function inlined(outputs: Output[], get: Get): Promise<Output[]> {
+export async function inline(outputs: Output[], get: Get): Promise<Output[]> {
   const out: Output[] = [];
   for (const output of outputs) {
     const holding = holdingOf(output);
@@ -311,7 +311,7 @@ export async function inlined(outputs: Output[], get: Get): Promise<Output[]> {
  * download is, so the file works in Jupyter. The text as it was when it is
  * not a notebook, or holds nothing.
  */
-export async function inlinedNotebook(text: string, get: Get): Promise<string> {
+export async function inlineNotebook(text: string, get: Get): Promise<string> {
   if (!text.includes(ASSET_MIME)) return text;
   let notebook: { cells?: { outputs?: Output[] }[] };
   try {
@@ -321,7 +321,7 @@ export async function inlinedNotebook(text: string, get: Get): Promise<string> {
   }
   if (!Array.isArray(notebook?.cells)) return text;
   for (const cell of notebook.cells)
-    if (Array.isArray(cell?.outputs)) cell.outputs = await inlined(cell.outputs, get);
+    if (Array.isArray(cell?.outputs)) cell.outputs = await inline(cell.outputs, get);
   // Jupyter's own layout: one space, a newline at the end.
   return `${JSON.stringify(notebook, null, 1)}\n`;
 }
@@ -331,17 +331,17 @@ import type {
   Expect,
   Invoke,
 } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { dataUrl, downloaded, holding, kernelLines, marked, offline, twice } from "./outputs.harness";
+import type { dataUrl, downloadNotebook, holdLargeOutputs, kernelLines, markRun, offline, twice } from "./outputs.harness";
 
-declare namespace Held {
+declare namespace HeldOutputs {
   /**
    * a run that prints 3000 lines, draws a figure and shows a big table: the
    * pictures, the rest of the printing and the table go to the store, the
    * file keeps the beginning of the printing and a text/plain for each, it
    * is a twentieth of the size -- and the bytes come back exactly
    */
-  export type Holding = Expect<
-    Invoke<typeof holding, []>,
+  export type LargeOutputs = Expect<
+    Invoke<typeof holdLargeOutputs, []>,
     "=",
     {
       outputs: [
@@ -353,7 +353,7 @@ declare namespace Held {
         "execute_result",
         "display_data",
       ];
-      held: [
+      heldMimes: [
         [],
         ["text/plain"],
         ["image/png"],
@@ -365,7 +365,7 @@ declare namespace Held {
       plain: ["… 26 KB more ", "<Figure size ", "[image/png, 1"];
       head: true;
       smaller: true;
-      stored: 4;
+      storedCount: 4;
       exact: true;
     }
   >;
@@ -381,12 +381,12 @@ declare namespace Held {
   export type DataUrl = Expect<
     Invoke<typeof dataUrl, []>,
     "=",
-    { held: [["image/png"], []]; bare: true; untouched: true }
+    { heldMimes: [["image/png"], []]; bare: true; untouched: true }
   >;
 
   /** downloaded, alone or in a zip, a notebook has its bytes back and is laid out as Jupyter lays it out; other files are as they were */
-  export type Downloaded = Expect<
-    Invoke<typeof downloaded, []>,
+  export type Download = Expect<
+    Invoke<typeof downloadNotebook, []>,
     "=",
     {
       names: ["work", "work/notes.txt", "work/plot.ipynb"];
@@ -415,11 +415,11 @@ declare namespace Held {
   >;
 
   /** a run's kernel is marked in the cell's metadata and read back, and the file stays small */
-  export type Marked = Expect<
-    Invoke<typeof marked, []>,
+  export type KernelMark = Expect<
+    Invoke<typeof markRun, []>,
     "=",
     {
-      ran: { kernel: "k1"; at: "2026-12-04T00:00:00.000Z" };
+      runMark: { kernel: "k1"; at: "2026-12-04T00:00:00.000Z" };
       count: 3;
       metadata: {
         wsfs: { ran: { kernel: "k1"; at: "2026-12-04T00:00:00.000Z" } };

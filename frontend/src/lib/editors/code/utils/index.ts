@@ -40,6 +40,6 @@ export const singletonify = <T extends Record<string, () => any>>(
 /** A promise something else decides the moment of. */
 export const latch = () => {
   let release!: () => void;
-  const opened = new Promise<void>((resolve) => (release = resolve));
-  return { opened, release };
+  const ready = new Promise<void>((resolve) => (release = resolve));
+  return { ready: ready, release };
 };

@@ -100,16 +100,16 @@ export class DiagnosticFilters {
     this.filters.delete(filter);
   }
 
-  registered = () => [...this.filters];
+  listRegistered = () => [...this.filters];
 
   apply(
     diagnostics: Diagnostic[],
     document: Omit<DiagnosticContext, "diagnostic">,
   ) {
-    const removed = (diagnostic: Diagnostic) =>
-      this.registered().some((filter) =>
+    const isRemoved = (diagnostic: Diagnostic) =>
+      this.listRegistered().some((filter) =>
         removes(filter, { ...document, diagnostic }),
       );
-    return diagnostics.filter((diagnostic) => !removed(diagnostic));
+    return diagnostics.filter((diagnostic) => !isRemoved(diagnostic));
   }
 }

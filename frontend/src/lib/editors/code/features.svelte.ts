@@ -12,7 +12,7 @@ import type * as monaco from "monaco-editor";
 
 const KEY = "wsfs:editor:language-features";
 
-const stored = (): boolean | undefined => {
+const readStoredSetting = (): boolean | undefined => {
   try {
     const storedValue = globalThis.localStorage?.getItem(KEY);
     if (storedValue === null || storedValue === undefined) return undefined;
@@ -31,7 +31,7 @@ const keep = (enabled: boolean) => {
 };
 
 class LanguageFeatures {
-  #enabled = $state(stored() ?? true);
+  #enabled = $state(readStoredSetting() ?? true);
 
   get enabled(): boolean {
     return this.#enabled;

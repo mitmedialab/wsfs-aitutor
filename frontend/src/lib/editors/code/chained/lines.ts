@@ -5,15 +5,15 @@ export type Origin = { uri: string; line: number };
 
 const lineCount = (text: string) => text.split("\n").length;
 
-const preludeOf = (preceding: Link[]) =>
-  preceding.map((link) => `${link.text}\n`).join("");
+const preludeOf = (precedingLinks: Link[]) =>
+  precedingLinks.map((link) => `${link.text}\n`).join("");
 
-const offsetOf = (preceding: Link[]) =>
-  preceding.reduce((total, link) => total + lineCount(link.text), 0);
+const offsetOf = (precedingLinks: Link[]) =>
+  precedingLinks.reduce((total, link) => total + lineCount(link.text), 0);
 
-const linkContaining = (preceding: Link[], line: number): Origin | undefined => {
+const linkContaining = (precedingLinks: Link[], line: number): Origin | undefined => {
   let remaining = line;
-  for (const link of preceding) {
+  for (const link of precedingLinks) {
     const height = lineCount(link.text);
     if (remaining < height) return { uri: link.uri, line: remaining };
     remaining -= height;
@@ -26,8 +26,8 @@ const linkContaining = (preceding: Link[], line: number): Origin | undefined => 
  * file in the chain, which is how a name bound in one becomes visible in the
  * next. Everything the prefix shifts is expressed here as line arithmetic.
  */
-export const chainedDocument = (preceding: Link[], text: string) =>
-  preludeOf(preceding) + text;
+export const chainedDocument = (precedingLinks: Link[], text: string) =>
+  preludeOf(precedingLinks) + text;
 
 export const preludeOffset = offsetOf;
 

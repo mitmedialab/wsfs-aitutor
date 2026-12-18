@@ -9,12 +9,12 @@
 import * as Y from "yjs";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness";
 
-import { othersIn, showPresence, type Drawn } from "./presence";
+import { othersIn, showPresence, type PresenceEditor } from "./presence";
 
 const TEXT = "print('hello')\nprint('bye')\n";
 
 /** Whatever was set off by a change -- an awareness's, a text's -- has been drawn. */
-const settled = () => new Promise((done) => setTimeout(done, 0));
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** An editor over `text`, as presence sees one, and what it has been told to draw. */
 const editorOver = (text: Y.Text) => {
@@ -37,7 +37,7 @@ const editorOver = (text: Y.Text) => {
     },
   };
   let selection = { selectionStartLineNumber: 1, selectionStartColumn: 1, positionLineNumber: 1, positionColumn: 1 };
-  const moved = new Set<() => void>();
+  const selectionListeners = new Set<() => void>();
   type Decoration = {
     range: { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number };
     options: { className?: string; beforeContentClassName?: string };
@@ -49,17 +49,17 @@ const editorOver = (text: Y.Text) => {
     getModel: () => model,
     getSelection: () => selection,
     onDidChangeCursorSelection: (listener: () => void) => {
-      moved.add(listener);
-      return { dispose: () => moved.delete(listener) };
+      selectionListeners.add(listener);
+      return { dispose: () => selectionListeners.delete(listener) };
     },
     createDecorationsCollection: () => ({
-      set: (given: Decoration[]) => void (decorations = given),
+      set: (next: Decoration[]) => void (decorations = next),
       clear: () => void (decorations = []),
     }),
     addContentWidget: (label: Label) => void labels.set(label.getId(), label),
     layoutContentWidget: () => {},
     removeContentWidget: (label: Label) => void labels.delete(label.getId()),
-  } as unknown as Drawn;
+  } as unknown as PresenceEditor;
 
   /** The person puts their caret at `head`, having selected from `anchor`. */
   const select = (anchor: number, head = anchor) => {
@@ -71,12 +71,12 @@ const editorOver = (text: Y.Text) => {
       positionLineNumber: to.lineNumber,
       positionColumn: to.column,
     };
-    moved.forEach((listener) => listener());
+    selectionListeners.forEach((listener) => listener());
   };
 
   const at = ({ lineNumber, column }: { lineNumber: number; column: number }) => `${lineNumber}:${column}`;
   /** What this editor shows of other people, as a person reads it off the screen. */
-  const seen = () => [
+  const readScreen = () => [
     ...decorations.map(({ range, options }) =>
       options.className
         ? `selection ${at({ lineNumber: range.startLineNumber, column: range.startColumn })}-${at({ lineNumber: range.endLineNumber, column: range.endColumn })} ${options.className.split(" ")[1]}`
@@ -86,7 +86,7 @@ const editorOver = (text: Y.Text) => {
       (label) => `name ${label.getDomNode().textContent} ${at(label.getPosition().position)} ${label.getDomNode().className.split(" ")[1]}`,
     ),
   ];
-  return { editor, select, seen, listening: () => moved.size };
+  return { editor, select, readScreen, countListeners: () => selectionListeners.size };
 };
 
 /** Somebody in the file: their copy of its text, their awareness and their editor. */
@@ -100,7 +100,7 @@ const somebody = (client: number) => {
 type Somebody = ReturnType<typeof somebody>;
 
 /** The origin of what one person heard from another, which they do not pass on. */
-const HEARD = "heard";
+const RELAY = "relay";
 
 /** Each hears everything the others' copies and awarenesses say, at once. */
 const together = (...people: Somebody[]) => {
@@ -108,19 +108,19 @@ const together = (...people: Somebody[]) => {
   for (const one of people)
     for (const other of people) {
       if (one === other) continue;
-      Y.applyUpdate(other.doc, Y.encodeStateAsUpdate(one.doc), HEARD);
+      Y.applyUpdate(other.doc, Y.encodeStateAsUpdate(one.doc), RELAY);
       one.doc.on("update", (update: Uint8Array, origin: unknown) => {
-        if (origin !== HEARD) Y.applyUpdate(other.doc, update, HEARD);
+        if (origin !== RELAY) Y.applyUpdate(other.doc, update, RELAY);
       });
       one.awareness.on("update", ({ added, updated, removed }: Record<string, number[]>, origin: unknown) => {
-        if (origin === HEARD) return;
-        applyAwarenessUpdate(other.awareness, encodeAwarenessUpdate(one.awareness, [...added, ...updated, ...removed]), HEARD);
+        if (origin === RELAY) return;
+        applyAwarenessUpdate(other.awareness, encodeAwarenessUpdate(one.awareness, [...added, ...updated, ...removed]), RELAY);
       });
     }
   return people;
 };
 
-const goneHome = (...people: Somebody[]) => people.forEach(({ awareness }) => awareness.destroy());
+const sendHome = (...people: Somebody[]) => people.forEach(({ awareness }) => awareness.destroy());
 
 /**
  * Ada (client 7) selects "hello" from left to right; Ben (8) has the file
@@ -131,9 +131,9 @@ export const eachSeesTheOther = async () => {
   showPresence(ada.editor, ada.text, ada.awareness, "Ada");
   showPresence(ben.editor, ben.text, ben.awareness, "");
   ada.select(7, 12);
-  await settled();
-  goneHome(ada, ben);
-  return { ada: ada.seen(), ben: ben.seen() };
+  await settle();
+  sendHome(ada, ben);
+  return { ada: ada.readScreen(), ben: ben.readScreen() };
 };
 
 /**
@@ -145,12 +145,12 @@ export const aCaretStaysByItsCharacter = async () => {
   showPresence(ada.editor, ada.text, ada.awareness, "Ada");
   showPresence(ben.editor, ben.text, ben.awareness, "Ben");
   ada.select(TEXT.indexOf("bye"));
-  await settled();
-  const before = ben.seen();
+  await settle();
+  const before = ben.readScreen();
   ben.text.insert(0, "# greetings\n");
-  await settled();
-  goneHome(ada, ben);
-  return { before, after: ben.seen() };
+  await settle();
+  sendHome(ada, ben);
+  return { before, after: ben.readScreen() };
 };
 
 /**
@@ -161,16 +161,16 @@ export const nothingSentForSomebodyElsesTyping = async () => {
   const [ada, ben] = together(somebody(7), somebody(8));
   showPresence(ada.editor, ada.text, ada.awareness, "Ada");
   ada.select(TEXT.indexOf("bye"));
-  let sent = 0;
-  ada.awareness.on("update", (_: unknown, origin: unknown) => void (origin === "local" && (sent += 1)));
-  for (const typed of "hello") {
-    ben.text.insert(0, typed);
+  let sentCount = 0;
+  ada.awareness.on("update", (_: unknown, origin: unknown) => void (origin === "local" && (sentCount += 1)));
+  for (const character of "hello") {
+    ben.text.insert(0, character);
     ada.select(ada.text.toString().indexOf("bye"));
   }
-  const afterTheirTyping = sent;
+  const afterTheirTyping = sentCount;
   ada.select(0);
-  const afterShesMoved = sent;
-  goneHome(ada, ben);
+  const afterShesMoved = sentCount;
+  sendHome(ada, ben);
   return { afterTheirTyping, afterShesMoved };
 };
 
@@ -179,26 +179,26 @@ export const nothingSentForSomebodyElsesTyping = async () => {
  * Ben's connection goes, and his room is left after. What each editor shows
  * at each step, and how many listeners Ada's closed editor still had.
  */
-export const goneWhenTheyGo = async () => {
+export const closeReopenAndLeave = async () => {
   const [ada, ben] = together(somebody(7), somebody(8));
   const adas = showPresence(ada.editor, ada.text, ada.awareness, "Ada");
   const bens = showPresence(ben.editor, ben.text, ben.awareness, "Ben");
   ada.select(3);
-  await settled();
-  const bothIn = { ada: ada.seen(), ben: ben.seen() };
+  await settle();
+  const bothIn = { ada: ada.readScreen(), ben: ben.readScreen() };
   adas.dispose();
-  await settled();
-  const adaClosedIt = { ada: ada.seen(), ben: ben.seen(), adaListening: ada.listening() };
+  await settle();
+  const adaClosedIt = { ada: ada.readScreen(), ben: ben.readScreen(), adaListenerCount: ada.countListeners() };
   showPresence(ada.editor, ada.text, ada.awareness, "Ada");
-  await settled();
-  const adaOpenedItAgain = { ada: ada.seen(), ben: ben.seen() };
+  await settle();
+  const adaOpenedItAgain = { ada: ada.readScreen(), ben: ben.readScreen() };
   // What a provider's awareness does when the provider goes: it says this
   // client is gone, then hears nothing more.
   ben.awareness.destroy();
   bens.dispose();
-  await settled();
-  const benLeft = { ada: ada.seen() };
-  goneHome(ada);
+  await settle();
+  const benLeft = { ada: ada.readScreen() };
+  sendHome(ada);
   return { bothIn, adaClosedIt, adaOpenedItAgain, benLeft };
 };
 
@@ -206,23 +206,23 @@ export const goneWhenTheyGo = async () => {
  * Ben's caret is by "zz" Cy (9) typed, which Ben has but Ada has not had
  * yet: what Ada's editor shows before and after it reaches her.
  */
-export const drawnOnceItsCharacterArrives = async () => {
+export const deliverItsCharacterLate = async () => {
   const [ada, ben] = together(somebody(7), somebody(8));
   const late: Uint8Array[] = [];
   const cy = somebody(9);
   Y.applyUpdate(cy.doc, Y.encodeStateAsUpdate(ada.doc));
   cy.doc.on("update", (update: Uint8Array) => late.push(update));
   cy.text.insert(0, "zz");
-  Y.applyUpdate(ben.doc, Y.encodeStateAsUpdate(cy.doc), HEARD);
+  Y.applyUpdate(ben.doc, Y.encodeStateAsUpdate(cy.doc), RELAY);
   showPresence(ada.editor, ada.text, ada.awareness, "Ada");
   showPresence(ben.editor, ben.text, ben.awareness, "Ben");
   ben.select(1);
-  await settled();
-  const before = ada.seen();
-  for (const update of late) Y.applyUpdate(ada.doc, update, HEARD);
-  await settled();
-  goneHome(ada, ben, cy);
-  return { before, after: ada.seen() };
+  await settle();
+  const before = ada.readScreen();
+  for (const update of late) Y.applyUpdate(ada.doc, update, RELAY);
+  await settle();
+  sendHome(ada, ben, cy);
+  return { before, after: ada.readScreen() };
 };
 
 /**

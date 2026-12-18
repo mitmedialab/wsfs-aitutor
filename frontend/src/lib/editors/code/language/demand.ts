@@ -24,7 +24,7 @@ export type FileIndex = {
  * The entry itself is left alone — whoever asked for it owns that document.
  */
 export class DemandLoader {
-  private delivered = new Map<string, string>();
+  private deliveredPaths = new Map<string, string>();
   private edges = new Map<string, string[]>();
   private walks = new Map<string, Promise<void>>();
   private roots: string[] = [""];
@@ -36,7 +36,7 @@ export class DemandLoader {
     private readonly toUri: (path: string) => { toString: () => string },
   ) {
     files.onDidChange((change) => this.refresh(change));
-    documents.onClosed((uri) => this.restore(uri));
+    documents.onClose((uri) => this.restore(uri));
   }
 
   /**
@@ -62,13 +62,13 @@ export class DemandLoader {
   }
 
   private async walk(entry: string) {
-    const visited = new Set<string>();
+    const visitedPaths = new Set<string>();
     const queue = [entry];
 
     while (queue.length > 0) {
       const path = queue.shift()!;
-      if (visited.has(path) || !this.files.has(path)) continue;
-      visited.add(path);
+      if (visitedPaths.has(path) || !this.files.has(path)) continue;
+      visitedPaths.add(path);
       queue.push(...(await this.importsOf(path, path !== entry)));
     }
   }
@@ -79,14 +79,14 @@ export class DemandLoader {
     if (deliverable && !this.isDelivered(path))
       await this.deliver(path, await this.files.read(path));
 
-    const cached = this.edges.get(path);
-    if (cached) return cached;
+    const cachedEdges = this.edges.get(path);
+    if (cachedEdges) return cachedEdges;
 
     const text = await this.files.read(path);
 
-    const resolved = this.resolveAll(path, text);
-    this.edges.set(path, resolved);
-    return resolved;
+    const resolvedPaths = this.resolveAll(path, text);
+    this.edges.set(path, resolvedPaths);
+    return resolvedPaths;
   }
 
   /**
@@ -96,12 +96,12 @@ export class DemandLoader {
    * too — so this always asks to open and never numbers anything itself.
    */
   private isDelivered = (path: string) =>
-    this.delivered.has(this.toUri(path).toString());
+    this.deliveredPaths.has(this.toUri(path).toString());
 
   private async deliver(path: string, text: string) {
     const uri = this.toUri(path).toString();
     const client = await this.client();
-    this.delivered.set(uri, path);
+    this.deliveredPaths.set(uri, path);
     await createFile(client, uri);
     await client.sendNotification(DID_OPEN, {
       textDocument: { uri, languageId: "python", version: 0, text },
@@ -112,7 +112,7 @@ export class DemandLoader {
     const exists = (candidate: string) => this.files.has(candidate);
     return scanImports(text)
       .map((reference) => this.underAnyRoot(reference, importer).find(exists))
-      .filter((resolved): resolved is string => resolved !== undefined);
+      .filter((path): path is string => path !== undefined);
   }
 
   private underAnyRoot(reference: ImportReference, importer: string) {
@@ -123,9 +123,9 @@ export class DemandLoader {
   }
 
   private restore(uri: string) {
-    const path = this.delivered.get(uri);
+    const path = this.deliveredPaths.get(uri);
     if (!path) return;
-    this.delivered.delete(uri);
+    this.deliveredPaths.delete(uri);
     void this.redeliver(path);
   }
 
@@ -138,7 +138,7 @@ export class DemandLoader {
     if (kind === "added") return this.reconsiderUnresolvedImports();
     this.edges.delete(path);
     const uri = this.toUri(path).toString();
-    if (!this.delivered.delete(uri)) return;
+    if (!this.deliveredPaths.delete(uri)) return;
     if (kind === "removed") void this.forget(uri);
     else void this.redeliver(path);
   }

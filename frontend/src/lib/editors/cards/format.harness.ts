@@ -44,7 +44,7 @@ const exchange = (from: Y.Doc, to: Y.Doc) =>
 
 /** Everybody hears everybody and settles, until nothing more happens. */
 const settleAll = (all: Person[], ledger?: Ledger) => {
-  let repaired = false;
+  let hasRepaired = false;
   const as = (cause: Cause) => ledger && (ledger.cause = cause);
   for (let round = 0; round < 8; round++) {
     for (const a of all) for (const b of all) if (a !== b) exchange(a.doc, b.doc);
@@ -53,8 +53,8 @@ const settleAll = (all: Person[], ledger?: Ledger) => {
     for (const one of all) one.deck.flush();
     if (all.map((one) => one.text.toString()).join("\u0000") === before) {
       // Quiet: what the last resort waits for, once.
-      if (repaired) return;
-      repaired = true;
+      if (hasRepaired) return;
+      hasRepaired = true;
       as("repair");
       for (const one of all) one.deck.repair();
     }
@@ -74,7 +74,7 @@ export type Act =
   | { add: string | null; id: string; front?: string }
   | { remove: string }
   | { move: string; by: -1 | 1 }
-  | { grade: string; got: boolean }
+  | { grade: string; correct: boolean }
   | { tutor: DocEdit[] }
   | { raw: string; at: string };
 
@@ -98,10 +98,10 @@ export const perform = (person: Person, act: Act): boolean => {
     for (const char of steps) {
       const index = indexOf(act.card);
       if (index < 0) return false;
-      const was = now(person).cards[index][act.field];
-      const where = Math.min(at, was.length);
-      const next = char === "" ? (where >= was.length ? was.slice(0, -1) : was.slice(0, where) + was.slice(where + 1)) : was.slice(0, where) + char + was.slice(where);
-      if (!deck.type(["cards", index, act.field], next, was).ok) return false;
+      const oldValue = now(person).cards[index][act.field];
+      const where = Math.min(at, oldValue.length);
+      const next = char === "" ? (where >= oldValue.length ? oldValue.slice(0, -1) : oldValue.slice(0, where) + oldValue.slice(where + 1)) : oldValue.slice(0, where) + char + oldValue.slice(where);
+      if (!deck.type(["cards", index, act.field], next, oldValue).ok) return false;
       at = where + (char === "" ? 0 : 1);
     }
     return true;
@@ -109,9 +109,9 @@ export const perform = (person: Person, act: Act): boolean => {
   if ("title" in act) {
     let at = act.at;
     for (const char of act.title) {
-      const was = now(person).title;
-      const where = Math.min(at, was.length);
-      if (!deck.type(["title"], was.slice(0, where) + char + was.slice(where), was).ok) return false;
+      const oldTitle = now(person).title;
+      const where = Math.min(at, oldTitle.length);
+      if (!deck.type(["title"], oldTitle.slice(0, where) + char + oldTitle.slice(where), oldTitle).ok) return false;
       at = where + 1;
     }
     return true;
@@ -134,9 +134,9 @@ export const perform = (person: Person, act: Act): boolean => {
     if (index < 0) return false;
     const card = now(person).cards[index];
     return deck.edit([
-      { op: "set", path: ["cards", index, "box"], value: act.got ? Math.min(BOXES, card.box + 1) : 1 },
+      { op: "set", path: ["cards", index, "box"], value: act.correct ? Math.min(BOXES, card.box + 1) : 1 },
       { op: "set", path: ["cards", index, "seen"], value: card.seen + 1 },
-      ...(act.got ? [] : [{ op: "set" as const, path: ["cards", index, "missed"], value: card.missed + 1 }]),
+      ...(act.correct ? [] : [{ op: "set" as const, path: ["cards", index, "missed"], value: card.missed + 1 }]),
     ]).ok;
   }
   if ("tutor" in act) return deck.edit(act.tutor, "tutor").ok;
@@ -149,16 +149,16 @@ export const perform = (person: Person, act: Act): boolean => {
 
 /** Whether a deck's text is one this format writes: parses, cards with unique ids and every field its type. */
 export const valid = (text: string): string | undefined => {
-  let parsed: { title?: unknown; about?: unknown; cards?: Record<string, unknown>[] };
+  let value: { title?: unknown; about?: unknown; cards?: Record<string, unknown>[] };
   try {
-    parsed = JSON.parse(text);
+    value = JSON.parse(text);
   } catch (error) {
     return `does not parse: ${String(error)}`;
   }
-  if (typeof parsed.title !== "string" || typeof parsed.about !== "string") return "no title or about";
-  if (!Array.isArray(parsed.cards)) return "no cards";
+  if (typeof value.title !== "string" || typeof value.about !== "string") return "no title or about";
+  if (!Array.isArray(value.cards)) return "no cards";
   const ids = new Set<string>();
-  for (const card of parsed.cards) {
+  for (const card of value.cards) {
     if (typeof card.id !== "string" || ids.has(card.id)) return `card id ${String(card.id)} missing or twice`;
     ids.add(card.id);
     for (const field of ["front", "back", "hint", "by"])
@@ -170,7 +170,7 @@ export const valid = (text: string): string | undefined => {
   return undefined;
 };
 
-const shown = (person: Person) =>
+const listCards = (person: Person) =>
   Object.fromEntries(now(person).cards.map((card) => [card.id, `${card.front} | ${card.back}`]));
 
 /** Each person does one thing before hearing the others; then all hear and settle. */
@@ -183,16 +183,16 @@ export const together = (...acts: Act[]) => {
   return {
     same: new Set(texts).size === 1,
     valid: valid(texts[0]) ?? true,
-    cards: shown(all[0]),
+    cards: listCards(all[0]),
     ids: deck.cards.map((card) => card.id),
   };
 };
 
 /** Both grade one card at once: what it ends as. */
-export const gradedTogether = (a: boolean, b: boolean) => {
+export const gradeTogether = (a: boolean, b: boolean) => {
   const all = people(2);
-  perform(all[0], { grade: "b", got: a });
-  perform(all[1], { grade: "b", got: b });
+  perform(all[0], { grade: "b", correct: a });
+  perform(all[1], { grade: "b", correct: b });
   settleAll(all);
   const texts = all.map((one) => one.text.toString());
   const card = now(all[0]).cards.find((one) => one.id === "b")!;
@@ -233,8 +233,8 @@ const ACTS: Act[] = [
   { move: "b", by: -1 },
   { move: "b", by: 1 },
   { move: "c", by: -1 },
-  { grade: "a", got: true },
-  { grade: "a", got: false },
+  { grade: "a", correct: true },
+  { grade: "a", correct: false },
   { tutor: [{ op: "set", path: "cards[0].back", value: "Mitochondria (the powerhouse)" }] },
   { tutor: [{ op: "insert", path: "cards", value: { id: "t1", front: "Tutor's", back: "card", hint: "", box: 1, seen: 0, missed: 0, by: "tutor" } }] },
   { raw: "Q", at: '"back": "Ribo' },
@@ -244,15 +244,15 @@ const ACTS: Act[] = [
 /** Every ordered pair of `ACTS` at once: those that did not end as one valid deck. */
 export const everyPair = () => {
   const bad: string[] = [];
-  let tried = 0;
+  let attempts = 0;
   for (const a of ACTS)
     for (const b of ACTS) {
-      tried++;
+      attempts++;
       const result = together(a, b);
       if (!result.same || result.valid !== true)
         bad.push(`${JSON.stringify(a)} + ${JSON.stringify(b)}: ${result.same ? result.valid : "diverged"}`);
     }
-  return { tried, bad };
+  return { attempts, bad };
 };
 
 /** A random act on whatever the deck says now. */
@@ -268,7 +268,7 @@ const randomAct = (person: Person, next: () => number, nextId: () => string): Ac
   if (roll < 0.58) return { add: next() < 0.2 ? null : card.id, id: nextId() };
   if (roll < 0.65) return { remove: card.id };
   if (roll < 0.73) return { move: card.id, by: next() < 0.5 ? -1 : 1 };
-  if (roll < 0.85) return { grade: card.id, got: next() < 0.6 };
+  if (roll < 0.85) return { grade: card.id, correct: next() < 0.6 };
   if (roll < 0.9) return { title: "t", at: Math.floor(next() * 3) };
   const index = cards.indexOf(card);
   return { tutor: [{ op: "set", path: `cards[${index}].${field}`, value: `${card[field]} (tutor)` }] };
@@ -280,7 +280,7 @@ const randomAct = (person: Person, next: () => number, nextId: () => string): Ac
  * the end everybody holds the same text, and it is a deck. The sessions
  * that did not, with why.
  */
-export const soak = (seeds: number, rounds: number, hear: number, crowd: number, ended?: [number, string][]) => {
+export const soak = (seeds: number, rounds: number, hear: number, crowd: number, endings?: [number, string][]) => {
   const bad: string[] = [];
   for (let seed = 1; seed <= seeds; seed++) {
     const next = random(seed * 7919);
@@ -305,7 +305,7 @@ export const soak = (seeds: number, rounds: number, hear: number, crowd: number,
       const why = valid(texts[0]);
       if (why !== undefined) {
         bad.push(`seed ${seed}: ${why}`);
-        ended?.push([seed, texts[0]]);
+        endings?.push([seed, texts[0]]);
       }
     }
   }
@@ -316,7 +316,7 @@ export const soak = (seeds: number, rounds: number, hear: number, crowd: number,
 export const holdsUp = (seeds: number, rounds: number, hear: number, most: number, crowd: number) => {
   const bad = soak(seeds, rounds, hear, crowd);
   return {
-    diverged: bad.filter((one) => one.endsWith("diverged")).length,
+    divergences: bad.filter((one) => one.endsWith("diverged")).length,
     fewInvalid: bad.length <= most,
   };
 };
@@ -356,9 +356,9 @@ export const firstBreak = (seed: number, rounds: number, hear: number, crowd: nu
     settleAll(clones);
     const why = valid(clones[0].text.toString());
     if (why !== undefined) {
-      const merged = new Y.Doc();
-      for (const one of all) Y.applyUpdate(merged, Y.encodeStateAsUpdate(one.doc));
-      return { round, acts, why, states: all.map((one) => one.text.toString()), merged };
+      const mergedDoc = new Y.Doc();
+      for (const one of all) Y.applyUpdate(mergedDoc, Y.encodeStateAsUpdate(one.doc));
+      return { round, acts, why, states: all.map((one) => one.text.toString()), mergedDoc };
     }
   }
   return undefined;
@@ -389,13 +389,13 @@ export const lossesIn = (
       for (const person of all) {
         if (next() < 0.3) continue;
         const act = randomAct(person, next, () => `s${seed}-${nextId++}`);
-        let performed: Act = act;
+        let performedAct: Act = act;
         if ("type" in act) {
           ledger.cause = "type";
-          perform(person, (performed = { ...act, type: ledger.freshen(act.type, act.card) }));
+          perform(person, (performedAct = { ...act, type: ledger.freshen(act.type, act.card) }));
         } else if ("title" in act) {
           ledger.cause = "type";
-          perform(person, (performed = { ...act, title: ledger.freshen(act.title, "title") }));
+          perform(person, (performedAct = { ...act, title: ledger.freshen(act.title, "title") }));
         } else {
           ledger.cause = "erase" in act ? "erase" : "remove" in act ? "remove" : "move" in act ? "move" : "tutor" in act ? "tutor" : "other";
           // What they had seen when they did it -- if they could: moving the top one up does nothing.
@@ -405,7 +405,7 @@ export const lossesIn = (
             if ("move" in act) ledger.destroying(act.move, "move", stateVector);
           }
         }
-        watch?.(`${round} c${person.doc.clientID} ${JSON.stringify(performed)}`, all.map((one) => one.text.toString()));
+        watch?.(`${round} c${person.doc.clientID} ${JSON.stringify(performedAct)}`, all.map((one) => one.text.toString()));
       }
       for (const from of all)
         for (const to of all) {
@@ -432,5 +432,5 @@ export const lossesIn = (
 /** A loss soak, as the tests check it: how many characters were lost, and no more than `most`. */
 export const fewLost = (seeds: number, rounds: number, hear: number, crowd: number, most: number) => {
   const account = losses(seeds, rounds, hear, crowd);
-  return { lost: lost(account) <= most || `${lost(account)} lost of ${account.typed}: ${account.examples.join("; ")}` };
+  return { lossWithinBound: lost(account) <= most || `${lost(account)} lost of ${account.typed}: ${account.examples.join("; ")}` };
 };

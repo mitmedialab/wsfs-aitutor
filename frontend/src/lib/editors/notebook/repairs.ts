@@ -9,7 +9,7 @@
  * written out again from the last clean reading; the fields every cell and
  * the notebook itself must have. And `restoreCells`, which
  * `NotebookText.repair` uses when the list of cells is gone. `NotebookText`
- * (`model.ts`) lends them what it last read (`Mending`).
+ * (`model.ts`) lends them what it last read (`RepairContext`).
  */
 import type * as Y from "yjs";
 
@@ -18,19 +18,19 @@ import { project, type Json, type Span } from "../../json/parse";
 import { overlaps, settlement, within } from "../../json/settle";
 import { conflictsIn, forksIn, strandedIn, write } from "../../json/shared";
 import { idFrom, parsesAsCell, render, unitOf, walkCells, type Cell, type Look } from "./nbformat";
-import { cellSpans, cellsSpan, mendedCells, sourceOf } from "./damage";
+import { cellSpans, cellsSpan, mendCells, sourceOf } from "./damage";
 import { notebookJudge } from "./judge";
 
 const end = (span: Span) => span.offset + span.length;
 
 /** What the repairs read of a notebook, and write through: `NotebookText`'s own, lent to them for one round. */
-export type Mending = {
+export type RepairContext = {
   /** The file's shared text. */
   text: Y.Text;
   /** Whose writes the repairs are: read back, and settled again, like anybody else's. */
   origin: object;
   /** Called after every write, so the file gets stored. */
-  wrote: () => void;
+  reportWrite: () => void;
   /** Each cell's whole JSON value, by id, as last read whole: what a damaged cell is written out as. */
   lastValue: ReadonlyMap<string, unknown>;
   /** Every cell as the notebook shows it now, a held one as it last was. */
@@ -44,21 +44,21 @@ export type Mending = {
  * judge's deletions (`judge.ts`) first, and when there are none, the first
  * of the repairs below that has something to do.
  */
-export const settle = (look: Look, mending: Mending): void => {
+export const settle = (look: Look, context: RepairContext): void => {
   if (look.status === "empty") return;
-  if (joinLines(look, mending)) return;
+  if (joinLines(look, context)) return;
   const spans = cellSpans(look.text);
   const edits = settlement(
-    mending.text,
+    context.text,
     notebookJudge(look.projection, look.cellsNode, spans),
   );
   if (edits.length > 0) {
-    write(mending.text, edits, mending.origin);
-    mending.wrote();
+    write(context.text, edits, context.origin);
+    context.reportWrite();
     return;
   }
-  if (!separate(look, spans, mending) && !rewriteDamaged(look, spans, mending))
-    if (!rewriteCells(look, mending)) complete(look, mending);
+  if (!separate(look, spans, context) && !rewriteDamaged(look, spans, context))
+    if (!rewriteCells(look, context)) complete(look, context);
 };
 
 /**
@@ -75,7 +75,7 @@ export const settle = (look: Look, mending: Mending): void => {
  * other; two that read different text give different ids, and a key
  * added twice is settled the same way.
  */
-const complete = (look: Look, mending: Mending): boolean => {
+const complete = (look: Look, context: RepairContext): boolean => {
   if (look.projection.problems.length > 0) return false;
   const existingIds = new Set(
     (look.cellsNode?.children ?? []).flatMap((cell) =>
@@ -87,33 +87,33 @@ const complete = (look: Look, mending: Mending): boolean => {
     const has = (key: string) => cell.children.some((child) => child.key?.name === key);
     const kind = cell.children.find((child) => child.key?.name === "cell_type")?.value;
     const code = kind === undefined || kind === "code";
-    const missing: [string, Json][] = [];
+    const missingFields: [string, Json][] = [];
     if (!has("id")) {
       let id = idFrom(look.text.slice(cell.offset, end(cell)));
       while (existingIds.has(id)) id = idFrom(`${id}+`);
-      missing.push(["id", id]);
+      missingFields.push(["id", id]);
     }
-    if (!has("cell_type")) missing.push(["cell_type", "code"]);
-    if (!has("metadata")) missing.push(["metadata", {}]);
-    if (!has("source")) missing.push(["source", []]);
-    if (code && !has("outputs")) missing.push(["outputs", []]);
-    if (code && !has("execution_count")) missing.push(["execution_count", null]);
-    if (missing.length === 0) continue;
-    let wrote = false;
-    mending.text.doc!.transact(() => {
+    if (!has("cell_type")) missingFields.push(["cell_type", "code"]);
+    if (!has("metadata")) missingFields.push(["metadata", {}]);
+    if (!has("source")) missingFields.push(["source", []]);
+    if (code && !has("outputs")) missingFields.push(["outputs", []]);
+    if (code && !has("execution_count")) missingFields.push(["execution_count", null]);
+    if (missingFields.length === 0) continue;
+    let hasWritten = false;
+    context.text.doc!.transact(() => {
       // Each key against the text the last one left: the cell starts where it did.
-      for (const [key, value] of missing) {
-        const now = mending.text.toString();
+      for (const [key, value] of missingFields) {
+        const now = context.text.toString();
         const node = [...(project(now).root ? walkCells(project(now)) : [])].find((one) => one.offset === cell.offset);
         if (!node) break;
-        const compiled = compile(now, { op: "add", target: targetOf(node), key, value });
-        if (!compiled.ok) break;
-        write(mending.text, compiled.edits, mending.origin);
-        wrote = true;
+        const compilation = compile(now, { op: "add", target: targetOf(node), key, value });
+        if (!compilation.ok) break;
+        write(context.text, compilation.edits, context.origin);
+        hasWritten = true;
       }
-    }, mending.origin);
-    if (!wrote) continue;
-    mending.wrote();
+    }, context.origin);
+    if (!hasWritten) continue;
+    context.reportWrite();
     return true;
   }
   /*
@@ -124,16 +124,16 @@ const complete = (look: Look, mending: Mending): boolean => {
   const root = look.projection.root;
   if (root?.kind !== "object" || look.cellsNode === undefined) return false;
   const top: [string, Json][] = [
-    ["metadata", mending.metadata],
+    ["metadata", context.metadata],
     ["nbformat", 4],
     ["nbformat_minor", 5],
   ];
-  const missing = top.find(([key]) => !root.children.some((child) => child.key?.name === key));
-  if (missing === undefined) return false;
-  const compiled = compile(look.text, { op: "add", target: targetOf(root), key: missing[0], value: missing[1] });
-  if (!compiled.ok) return false;
-  write(mending.text, compiled.edits, mending.origin);
-  mending.wrote();
+  const missingKey = top.find(([key]) => !root.children.some((child) => child.key?.name === key));
+  if (missingKey === undefined) return false;
+  const compilation = compile(look.text, { op: "add", target: targetOf(root), key: missingKey[0], value: missingKey[1] });
+  if (!compilation.ok) return false;
+  write(context.text, compilation.edits, context.origin);
+  context.reportWrite();
   return true;
 };
 
@@ -146,8 +146,8 @@ const complete = (look: Look, mending: Mending): boolean => {
  * different lists in the same place, one collision of two whole values,
  * settled on the next read like any other.
  */
-const rewriteCells = (look: Look, mending: Mending): boolean => {
-  if (look.projection.problems.length === 0 || mending.cells.length === 0)
+const rewriteCells = (look: Look, context: RepairContext): boolean => {
+  if (look.projection.problems.length === 0 || context.cells.length === 0)
     return false;
   const span = cellsSpan(look.text);
   if (span === undefined) return false;
@@ -158,22 +158,22 @@ const rewriteCells = (look: Look, mending: Mending): boolean => {
   )
     return false;
   const signs: Span[] = [
-    ...conflictsIn(mending.text),
-    ...forksIn(mending.text),
-    ...strandedIn(mending.text),
+    ...conflictsIn(context.text),
+    ...forksIn(context.text),
+    ...strandedIn(context.text),
   ];
   if (!signs.some((sign) => overlaps(sign, span))) return false;
-  const values = mending.cells
-    .map((cell) => mending.lastValue.get(cell.id))
+  const values = context.cells
+    .map((cell) => context.lastValue.get(cell.id))
     .filter((value) => value !== undefined);
   if (values.length === 0) return false;
   const unit = unitOf(look.text);
   const json = render(values, unit, 1);
-  mending.text.doc!.transact(() => {
-    mending.text.insert(span.offset, json);
-    mending.text.delete(span.offset + json.length, span.length);
-  }, mending.origin);
-  mending.wrote();
+  context.text.doc!.transact(() => {
+    context.text.insert(span.offset, json);
+    context.text.delete(span.offset + json.length, span.length);
+  }, context.origin);
+  context.reportWrite();
   return true;
 };
 
@@ -184,23 +184,23 @@ const rewriteCells = (look: Look, mending: Mending): boolean => {
  * the same place, and the copies are two commas in one gap, which the
  * next round takes back to one (`danglingIn`).
  */
-const separate = (look: Look, spans: Span[] | undefined, mending: Mending): boolean => {
+const separate = (look: Look, spans: Span[] | undefined, context: RepairContext): boolean => {
   if (spans === undefined || look.projection.problems.length === 0)
     return false;
-  const missing: number[] = [];
+  const missingCommas: number[] = [];
   for (let n = 1; n < spans.length; n++) {
     const gap = look.text.slice(end(spans[n - 1]), spans[n].offset);
     if (!/^\s*$/.test(gap)) continue;
     const raw = (span: Span) => look.text.slice(span.offset, end(span));
     if (parsesAsCell(raw(spans[n - 1])) && parsesAsCell(raw(spans[n])))
-      missing.push(end(spans[n - 1]));
+      missingCommas.push(end(spans[n - 1]));
   }
-  if (missing.length === 0) return false;
-  mending.text.doc!.transact(() => {
-    for (const offset of missing.sort((a, b) => b - a))
-      mending.text.insert(offset, ",");
-  }, mending.origin);
-  mending.wrote();
+  if (missingCommas.length === 0) return false;
+  context.text.doc!.transact(() => {
+    for (const offset of missingCommas.sort((a, b) => b - a))
+      context.text.insert(offset, ",");
+  }, context.origin);
+  context.reportWrite();
   return true;
 };
 
@@ -213,9 +213,9 @@ const separate = (look: Look, spans: Span[] | undefined, mending: Mending): bool
  * every client reading the same text; two made at once are two commas,
  * which settling takes back to one.
  */
-const joinLines = (look: Look, mending: Mending): boolean => {
+const joinLines = (look: Look, context: RepairContext): boolean => {
   if (look.projection.problems.length === 0) return false;
-  const missing: number[] = [];
+  const missingCommas: number[] = [];
   const extra: Span[] = [];
   for (const cell of look.cellsNode?.children ?? []) {
     const source = cell.children.find((child) => child.key?.name === "source");
@@ -225,23 +225,23 @@ const joinLines = (look: Look, mending: Mending): boolean => {
       if (next === undefined || line.kind !== "string" || next.kind !== "string" || !line.intact || !next.intact) return;
       const gap = look.text.slice(end(line), next.offset);
       // The same line twice is one line written by two clients at once: settling keeps one.
-      if (/^\s+$/.test(gap) && line.value !== next.value) missing.push(end(line));
+      if (/^\s+$/.test(gap) && line.value !== next.value) missingCommas.push(end(line));
       // Two clients' commas at once: the first stays, the others go -- deletions, the same on every client.
       else if (/^\s*,[\s,]*,[\s,]*$/.test(gap))
         [...gap.matchAll(/,/g)].slice(1).forEach((comma) => extra.push({ offset: end(line) + comma.index!, length: 1 }));
     });
   }
-  if (missing.length === 0 && extra.length === 0) return false;
-  mending.text.doc!.transact(() => {
+  if (missingCommas.length === 0 && extra.length === 0) return false;
+  context.text.doc!.transact(() => {
     const edits = [
-      ...missing.map((offset) => ({ offset, length: 0, content: "," })),
+      ...missingCommas.map((offset) => ({ offset, length: 0, content: "," })),
       ...extra.map((span) => ({ ...span, content: "" })),
     ].sort((a, b) => b.offset - a.offset);
     for (const edit of edits)
-      if (edit.length > 0) mending.text.delete(edit.offset, edit.length);
-      else mending.text.insert(edit.offset, edit.content);
-  }, mending.origin);
-  mending.wrote();
+      if (edit.length > 0) context.text.delete(edit.offset, edit.length);
+      else context.text.insert(edit.offset, edit.content);
+  }, context.origin);
+  context.reportWrite();
   return true;
 };
 
@@ -255,40 +255,40 @@ const joinLines = (look: Look, mending: Mending): boolean => {
  * A cell broken by one person typing into its text has no such signs, and
  * is left to them -- held, until they finish.
  */
-const rewriteDamaged = (look: Look, spans: Span[] | undefined, mending: Mending): boolean => {
+const rewriteDamaged = (look: Look, spans: Span[] | undefined, context: RepairContext): boolean => {
   if (spans === undefined || look.projection.problems.length === 0)
     return false;
-  const damaged = spans
+  const damagedCells = spans
     .map((span) => ({ span, raw: look.text.slice(span.offset, end(span)) }))
     .filter(({ raw }) => !parsesAsCell(raw))
     .map((one) => ({
       ...one,
       id: /"id"\s*:\s*"([^"\\]+)"/.exec(one.raw)?.[1],
     }))
-    .filter((one) => one.id !== undefined && mending.lastValue.has(one.id));
-  if (damaged.length === 0) return false;
+    .filter((one) => one.id !== undefined && context.lastValue.has(one.id));
+  if (damagedCells.length === 0) return false;
   const signs: Span[] = [
-    ...conflictsIn(mending.text),
-    ...forksIn(mending.text),
-    ...strandedIn(mending.text),
+    ...conflictsIn(context.text),
+    ...forksIn(context.text),
+    ...strandedIn(context.text),
   ];
-  const rewrites = damaged.filter(({ span }) =>
+  const rewrites = damagedCells.filter(({ span }) =>
     signs.some((sign) => overlaps(sign, span)),
   );
   if (rewrites.length === 0) return false;
   const unit = unitOf(look.text);
-  mending.text.doc!.transact(() => {
+  context.text.doc!.transact(() => {
     for (const { span, id } of [...rewrites].sort(
       (x, y) => y.span.offset - x.span.offset,
     )) {
-      const last = mending.lastValue.get(id!) as Record<string, unknown>;
+      const last = context.lastValue.get(id!) as Record<string, unknown>;
       const source = sourceOf(look.text.slice(span.offset, end(span)));
       const json = render(source === undefined ? last : { ...last, source }, unit, 2);
-      mending.text.insert(span.offset, json);
-      mending.text.delete(span.offset + json.length, span.length);
+      context.text.insert(span.offset, json);
+      context.text.delete(span.offset + json.length, span.length);
     }
-  }, mending.origin);
-  mending.wrote();
+  }, context.origin);
+  context.reportWrite();
   return true;
 };
 
@@ -296,10 +296,10 @@ const rewriteDamaged = (look: Look, spans: Span[] | undefined, mending: Mending)
  * The list of cells written back in place of whatever is left of it, from
  * the key's colon to the next top-level key -- `last`, the cells as they
  * last read cleanly, mended with every cell that still reads whole in that
- * stretch (`mendedCells`). Only if the text then reads cleanly. True if it
+ * stretch (`mendCells`). Only if the text then reads cleanly. True if it
  * wrote. `NotebookText.repair` decides when (its doc says why).
  */
-export const restoreCells = (look: Look, last: unknown[], mending: Mending): boolean => {
+export const restoreCells = (look: Look, last: unknown[], context: RepairContext): boolean => {
   const root = look.projection.root;
   const where =
     look.cellsNode ??
@@ -363,25 +363,25 @@ export const restoreCells = (look: Look, last: unknown[], mending: Mending): boo
    * Cells after the whole file's closing brace -- the same, at the very
    * end -- are taken back into the list, and the file ends at that brace.
    */
-  const trailing = edge >= 0 && !/^\s*$/.test(text.slice(edge + 2)) ? edge + 2 : text.length;
+  const trailingStart = edge >= 0 && !/^\s*$/.test(text.slice(edge + 2)) ? edge + 2 : text.length;
   const list = look.cellsNode;
-  if (list && !list.broken && list.intact && trailing === text.length && /^\s*,?\s*$/.test(text.slice(list.offset + list.length, to)))
+  if (list && !list.broken && list.intact && trailingStart === text.length && /^\s*,?\s*$/.test(text.slice(list.offset + list.length, to)))
     return false;
-  const values = mendedCells(text, [[from, to], [trailing, text.length]], last);
+  const values = mendCells(text, [[from, to], [trailingStart, text.length]], last);
   const json = render(values, unit, 1);
   const tail = next === undefined ? "\n" : `,\n${unit === "" ? " " : unit}`;
-  const ending = trailing === text.length ? "" : "\n";
+  const ending = trailingStart === text.length ? "" : "\n";
   for (const content of [` ${json}${tail}`, `${json}${tail}`]) {
-    const after = text.slice(0, from) + content + text.slice(to, trailing) + ending;
+    const after = text.slice(0, from) + content + text.slice(to, trailingStart) + ending;
     const projection = project(after, "json");
     if (projection.root === undefined || projection.problems.length > 0) continue;
-    mending.text.doc!.transact(() => {
-      if (trailing < text.length) mending.text.delete(trailing, text.length - trailing);
-      if (ending) mending.text.insert(trailing, ending);
-      mending.text.insert(from, content);
-      mending.text.delete(from + content.length, to - from);
-    }, mending.origin);
-    mending.wrote();
+    context.text.doc!.transact(() => {
+      if (trailingStart < text.length) context.text.delete(trailingStart, text.length - trailingStart);
+      if (ending) context.text.insert(trailingStart, ending);
+      context.text.insert(from, content);
+      context.text.delete(from + content.length, to - from);
+    }, context.origin);
+    context.reportWrite();
     return true;
   }
   return false;

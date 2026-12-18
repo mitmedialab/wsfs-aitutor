@@ -65,7 +65,7 @@ export class SharedUndo {
   /** Where the text changed while `act` ran: the end of the last insertion, or where the last deletion was. */
   #where(act: () => unknown): number | undefined {
     let at: number | undefined;
-    const seen = (event: Y.YTextEvent) => {
+    const recordChange = (event: Y.YTextEvent) => {
       let index = 0;
       for (const op of event.delta) {
         if (op.retain !== undefined) index += op.retain;
@@ -73,11 +73,11 @@ export class SharedUndo {
         else if (op.delete !== undefined) at = index;
       }
     };
-    this.text.observe(seen);
+    this.text.observe(recordChange);
     try {
       return act() === null ? undefined : at;
     } finally {
-      this.text.unobserve(seen);
+      this.text.unobserve(recordChange);
     }
   }
 }
@@ -90,7 +90,7 @@ export class SharedUndo {
  * Structural rather than `instanceof`, as `bindsModel` in
  * `workspace/edits.ts` is, for the same reason.
  */
-export const steppedBy = (origin: unknown, isMine: (candidate: unknown) => boolean): "undid" | "redid" | undefined => {
+export const detectUndoStep = (origin: unknown, isMine: (candidate: unknown) => boolean): "undid" | "redid" | undefined => {
   if (typeof origin !== "object" || origin === null || !("trackedOrigins" in origin)) return undefined;
   const { trackedOrigins, undoing, redoing } = origin as { trackedOrigins: unknown; undoing?: boolean; redoing?: boolean };
   if (!(trackedOrigins instanceof Set) || ![...trackedOrigins].some(isMine)) return undefined;
@@ -101,7 +101,7 @@ export const steppedBy = (origin: unknown, isMine: (candidate: unknown) => boole
 // Types, run by Vitest through suede.nests. Two copies of one text in memory,
 // and an editor stood in for by its binding's transactions: see `undo.harness.ts`.
 import type { Expect, Invoke } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { ownBondTidiedThenUndone, tidiedThenUndone, undoneAfterSomebodyTypedAbove } from "./undo.harness";
+import type { tidyOwnBondThenUndo, tidyThenUndo, undoAfterSomebodyTypesAbove } from "./undo.harness";
 
 declare namespace SharedUndo {
   /**
@@ -110,7 +110,7 @@ declare namespace SharedUndo {
    * -- and answers where that was, for the caret.
    */
   export type WhereItIsNow = Expect<
-    Invoke<typeof undoneAfterSomebodyTypedAbove, []>,
+    Invoke<typeof undoAfterSomebodyTypesAbove, []>,
     "=",
     { mine: "AAAA line one\nline two\nline three\n"; theirs: "AAAA line one\nline two\nline three\n"; at: 33 }
   >;
@@ -121,14 +121,14 @@ declare namespace SharedUndo {
    * dangling bond the tidier took out stays out, in both copies.
    */
   export type NeverTheTidy = Expect<
-    Invoke<typeof tidiedThenUndone, []>,
+    Invoke<typeof tidyThenUndo, []>,
     "=",
     {
-      dangled: true;
+      hasDanglingBond: true;
       before: { oxygen: "S"; race1: false; same: true };
-      undone: { oxygen: "O"; race1: false; same: true };
-      redone: { oxygen: "S"; race1: false; same: true };
-      undoneAgain: { oxygen: "O"; race1: false; same: true };
+      afterUndo: { oxygen: "O"; race1: false; same: true };
+      afterRedo: { oxygen: "S"; race1: false; same: true };
+      afterSecondUndo: { oxygen: "O"; race1: false; same: true };
     }
   >;
 
@@ -138,8 +138,8 @@ declare namespace SharedUndo {
    * does nothing.
    */
   export type NothingBack = Expect<
-    Invoke<typeof ownBondTidiedThenUndone, []>,
+    Invoke<typeof tidyOwnBondThenUndo, []>,
     "=",
-    { tidied: true; undone: "nothing"; bondBack: false }
+    { hasTidied: true; undoResult: "nothing"; bondBack: false }
   >;
 }

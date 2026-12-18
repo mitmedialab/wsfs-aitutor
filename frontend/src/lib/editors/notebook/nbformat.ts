@@ -34,7 +34,7 @@ export type Cell = {
    * what that run defined is not defined here. Kept in the cell's metadata
    * under `wsfs`; undefined for a cell run elsewhere (Jupyter) or not at all.
    */
-  ran?: Ran;
+  runMark?: RunMark;
   /** Its text is broken: shown as it last was, and not written to. */
   held: boolean;
 };
@@ -43,7 +43,7 @@ export type Cell = {
 export type Output = { output_type: string; [key: string]: unknown };
 
 /** A run's mark: the kernel it ran in, and when. */
-export type Ran = { kernel: string; at: string };
+export type RunMark = { kernel: string; at: string };
 
 /** Whether the file reads as a notebook, and what is wrong with its text. */
 export type Reading = {
@@ -96,24 +96,24 @@ export const linesOf = (source: string): string[] => {
  * than joining the others and writing them again.
  */
 export const linesAfter = (lines: string[], source: string): string[] => {
-  const was = lines.join("");
+  const oldSource = lines.join("");
   // Where the change is: what is the same at each end.
-  const most = Math.min(was.length, source.length);
+  const most = Math.min(oldSource.length, source.length);
   let head = 0;
-  while (head < most && was[head] === source[head]) head++;
+  while (head < most && oldSource[head] === source[head]) head++;
   let tail = 0;
-  while (tail < most - head && was[was.length - 1 - tail] === source[source.length - 1 - tail]) tail++;
+  while (tail < most - head && oldSource[oldSource.length - 1 - tail] === source[source.length - 1 - tail]) tail++;
   // The lines it is in: from the one it starts in to the one it ends in.
   let first = 0;
   let start = 0;
   while (first < lines.length - 1 && start + lines[first].length <= head) start += lines[first++].length;
   let last = first;
   let stop = start + (lines[first]?.length ?? 0);
-  while (last < lines.length - 1 && stop < was.length - tail) stop += lines[++last].length;
-  const changed = () => source.slice(start, source.length - (was.length - stop));
+  while (last < lines.length - 1 && stop < oldSource.length - tail) stop += lines[++last].length;
+  const sliceChangedSource = () => source.slice(start, source.length - (oldSource.length - stop));
   // A newline taken out joins the next line to these.
-  while (last < lines.length - 1 && lines[last].endsWith("\n") && !changed().endsWith("\n")) stop += lines[++last].length;
-  return [...lines.slice(0, first), ...linesOf(changed()), ...lines.slice(last + 1)];
+  while (last < lines.length - 1 && lines[last].endsWith("\n") && !sliceChangedSource().endsWith("\n")) stop += lines[++last].length;
+  return [...lines.slice(0, first), ...linesOf(sliceChangedSource()), ...lines.slice(last + 1)];
 };
 
 /**
@@ -131,8 +131,8 @@ export const linesAfter = (lines: string[], source: string): string[] => {
 export const sourceText = (text: string, sourceNode: Node, source: string, indent: (node: Node, extra: number) => string): string => {
   if (sourceNode.kind === "string") return JSON.stringify(source);
   const children = sourceNode.children;
-  const was = children.map((child) => valueOf(child));
-  const lines = was.every((line) => typeof line === "string") ? linesAfter(was as string[], source) : linesOf(source);
+  const oldLines = children.map((child) => valueOf(child));
+  const lines = oldLines.every((line) => typeof line === "string") ? linesAfter(oldLines as string[], source) : linesOf(source);
   if (lines.length === 0) return "[]";
   const raw = (child: Node) => text.slice(child.offset, end(child));
   const gaps = children.slice(1).map((child, n) => text.slice(end(children[n]), child.offset));
@@ -147,7 +147,7 @@ export const sourceText = (text: string, sourceNode: Node, source: string, inden
     tail++;
   /** Where a line now was before, for those as they were. */
   const shift = children.length - lines.length;
-  const written = (line: string, n: number) =>
+  const writeLine = (line: string, n: number) =>
     n < head ? raw(children[n]) : n >= lines.length - tail ? raw(children[n + shift]) : JSON.stringify(line);
   /** What separates line `n` from the next: as it was after an unchanged line or before one, else like the first. */
   const separator = (n: number) =>
@@ -162,7 +162,7 @@ export const sourceText = (text: string, sourceNode: Node, source: string, inden
     children.length >= 1
       ? text.slice(end(children.at(-1)!), end(sourceNode))
       : `\n${indent(sourceNode, 0)}]`;
-  return open + lines.map((line, n) => written(line, n) + (n < lines.length - 1 ? separator(n) : "")).join("") + close;
+  return open + lines.map((line, n) => writeLine(line, n) + (n < lines.length - 1 ? separator(n) : "")).join("") + close;
 };
 
 /** The cells of a notebook's projection. */
@@ -177,7 +177,7 @@ export const idFrom = (text: string) => {
 };
 
 /** A source as one string, whether the file keeps it as lines or as one string. */
-export const joined = (value: unknown): string =>
+export const joinText = (value: unknown): string =>
   Array.isArray(value)
     ? value.map((line) => (typeof line === "string" ? line : "")).join("")
     : typeof value === "string"
@@ -185,10 +185,10 @@ export const joined = (value: unknown): string =>
       : "";
 
 /** A cell's run mark, from its metadata, when it has a well-formed one. */
-export const ranIn = (metadata: unknown): { ran?: Ran } => {
-  const runInfo = (metadata as { wsfs?: { ran?: Partial<Ran> } } | undefined)?.wsfs?.ran;
+export const runMarkIn = (metadata: unknown): { runMark?: RunMark } => {
+  const runInfo = (metadata as { wsfs?: { ran?: Partial<RunMark> } } | undefined)?.wsfs?.ran;
   return typeof runInfo?.kernel === "string"
-    ? { ran: { kernel: runInfo.kernel, at: typeof runInfo.at === "string" ? runInfo.at : "" } }
+    ? { runMark: { kernel: runInfo.kernel, at: typeof runInfo.at === "string" ? runInfo.at : "" } }
     : {};
 };
 
@@ -280,13 +280,13 @@ export const fieldEdits = (
     property: child.property ?? child,
     intact: child.intact,
   }));
-  const removing = new Set(
+  const keysToRemove = new Set(
     Object.keys(value).filter((key) => !(key in next)),
   );
-  const adding = Object.keys(next)
+  const fieldsToAdd = Object.keys(next)
     .filter((key) => !(key in value))
     .map((key) => ({ key, json: render(next[key], unit, depth) }));
-  const replacing: Edit[] = [];
+  const replacements: Edit[] = [];
   for (const child of fields) {
     const key = child.key!.name;
     if (
@@ -294,22 +294,22 @@ export const fieldEdits = (
       JSON.stringify(valueOf(child)) === JSON.stringify(next[key])
     )
       continue;
-    replacing.push({
+    replacements.push({
       offset: child.offset,
       length: child.length,
       content: render(next[key], unit, depth),
     });
   }
   const structural =
-    removing.size > 0 || adding.length > 0
-      ? entryEdits(text, { span: node, entries }, removing, adding, {
+    keysToRemove.size > 0 || fieldsToAdd.length > 0
+      ? entryEdits(text, { span: node, entries }, keysToRemove, fieldsToAdd, {
           separator: `,\n${unit.repeat(depth)}`,
           colon: ": ",
           inside: `\n${unit.repeat(depth)}$\n${unit.repeat(depth - 1)}`,
         })
       : [];
   const all = [
-    ...replacing.map((edit) => ({ ...edit, replace: true })),
+    ...replacements.map((edit) => ({ ...edit, replace: true })),
     ...structural.map((edit) => ({ ...edit, replace: false })),
   ];
   return all.sort((x, y) => y.offset - x.offset);

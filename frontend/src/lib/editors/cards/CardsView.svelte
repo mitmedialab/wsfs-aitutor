@@ -97,13 +97,13 @@
    * on what the file says now (`JsonDocument.type`'s `base`), so a box that
    * was behind the file deletes none of what it had not shown yet.
    */
-  const lastShown = new WeakMap<HTMLTextAreaElement | HTMLInputElement, string>();
+  const shownValues = new WeakMap<HTMLTextAreaElement | HTMLInputElement, string>();
 
   const sync = (area: HTMLTextAreaElement | HTMLInputElement, value: string) => {
-    lastShown.set(area, value);
+    shownValues.set(area, value);
     if (area.value === value) return;
     const change = characterEdit(0, area.value, value);
-    const moved = (at: number) =>
+    const mapOffset = (at: number) =>
       at <= change.offset
         ? at
         : at >= change.offset + change.length
@@ -112,7 +112,7 @@
     const focused = document.activeElement === area;
     const [start, stop] = [area.selectionStart ?? 0, area.selectionEnd ?? 0];
     area.value = value;
-    if (focused) area.setSelectionRange(moved(start), moved(stop));
+    if (focused) area.setSelectionRange(mapOffset(start), mapOffset(stop));
     fit(area);
   };
 
@@ -170,10 +170,10 @@
     if (!readonly && text.toString().trim() === "") doc.begin();
     documents.register(handle);
     const releaseFocus = root ? holdFocus(root) : undefined;
-    const fitted = refit();
+    const stopRefit = refit();
     return () => {
       releaseFocus?.();
-      fitted?.();
+      stopRefit?.();
     };
   });
   onDestroy(() => {
@@ -184,10 +184,10 @@
     doc.destroy();
   });
 
-  /** A box: filled once, then kept in step by `sync` and written from by `typed`. */
+  /** A box: filled once, then kept in step by `sync` and written from by `writeInput`. */
   const box = (node: HTMLTextAreaElement | HTMLInputElement, args: { id: string; field: Field; value: string }) => {
     node.value = args.value;
-    lastShown.set(node, args.value);
+    shownValues.set(node, args.value);
     const name = key(args.id, args.field);
     node.dataset.focusKey = name;
     areas.set(name, node);
@@ -203,11 +203,11 @@
   const indexNow = (id: string) =>
     doc.node(["cards"])?.children.findIndex((item) => item.children.find((child) => child.key?.name === "id")?.value === id) ?? -1;
 
-  const typed = (id: string, field: Field, node: HTMLTextAreaElement | HTMLInputElement) => {
+  const writeInput = (id: string, field: Field, node: HTMLTextAreaElement | HTMLInputElement) => {
     const path = id === "" ? [field === "front" ? "title" : "about"] : ["cards", indexNow(id), field];
-    const ok = (id === "" || path[1] !== -1) && doc.type(path, node.value, lastShown.get(node)).ok;
+    const ok = (id === "" || path[1] !== -1) && doc.type(path, node.value, shownValues.get(node)).ok;
     // What the box shows is what the next keystroke is made on; the rest of the file comes in as it is read.
-    if (ok) lastShown.set(node, node.value);
+    if (ok) shownValues.set(node, node.value);
     else {
       // Held, or gone: what the file says goes back in.
       const now = doc.value;
@@ -235,43 +235,43 @@
   let current = $state<string>();
   let attempt = $state("");
   let flipped = $state(false);
-  let hinted = $state(false);
-  let session = $state({ got: 0, missed: 0 });
-  const studying = $derived(deck.cards.find((card) => card.id === current));
+  let hintShown = $state(false);
+  let session = $state({ hits: 0, misses: 0 });
+  const studiedCard = $derived(deck.cards.find((card) => card.id === current));
 
-  const fresh = (after?: string) => {
+  const showNextCard = (after?: string) => {
     current = nextCard(deck, after)?.id;
     attempt = "";
     flipped = false;
-    hinted = false;
+    hintShown = false;
   };
 
   const study = () => {
     mode = "study";
-    session = { got: 0, missed: 0 };
-    fresh();
+    session = { hits: 0, misses: 0 };
+    showNextCard();
   };
 
   // A card deleted while it is being studied: on to the next.
   $effect(() => {
-    if (mode === "study" && current !== undefined && studying === undefined) untrack(() => fresh());
-    if (mode === "study" && current === undefined && deck.cards.length > 0) untrack(() => fresh());
+    if (mode === "study" && current !== undefined && studiedCard === undefined) untrack(() => showNextCard());
+    if (mode === "study" && current === undefined && deck.cards.length > 0) untrack(() => showNextCard());
   });
 
   const grade = (correct: boolean) => {
-    const card = studying;
+    const card = studiedCard;
     if (!card) return;
     const index = indexNow(card.id);
-    if (index < 0) return fresh();
+    if (index < 0) return showNextCard();
     doc.edit([
       { op: "set", path: ["cards", index, "box"], value: correct ? Math.min(BOXES, card.box + 1) : 1 },
       { op: "set", path: ["cards", index, "seen"], value: card.seen + 1 },
       ...(correct ? [] : [{ op: "set" as const, path: ["cards", index, "missed"], value: card.missed + 1 }]),
     ]);
-    session = correct ? { ...session, got: session.got + 1 } : { ...session, missed: session.missed + 1 };
+    session = correct ? { ...session, hits: session.hits + 1 } : { ...session, misses: session.misses + 1 };
     doc.flush();
     deck = doc.value;
-    fresh(card.id);
+    showNextCard(card.id);
   };
 
   const LABELS = ["Learning", "Getting there", "Shaky", "Solid", "Known"];
@@ -354,7 +354,7 @@
         placeholder="Name this deck"
         readonly={readonly}
         use:box={{ id: "", field: "front", value: deck.title }}
-        oninput={(event) => typed("", "front", event.currentTarget)}
+        oninput={(event) => writeInput("", "front", event.currentTarget)}
         data-region="deck-title"
       />
       <textarea
@@ -363,7 +363,7 @@
         placeholder="What is it for? (optional)"
         readonly={readonly}
         use:box={{ id: "", field: "back", value: deck.about }}
-        oninput={(event) => typed("", "back", event.currentTarget)}
+        oninput={(event) => writeInput("", "back", event.currentTarget)}
         data-region="deck-about"
       ></textarea>
       {@render strip()}
@@ -398,7 +398,7 @@
               placeholder="A question, a term, a prompt"
               readonly={readonly}
               use:box={{ id: card.id, field: "front", value: card.front }}
-              oninput={(event) => typed(card.id, "front", event.currentTarget)}
+              oninput={(event) => writeInput(card.id, "front", event.currentTarget)}
               data-region="card-front"
             ></textarea>
           </label>
@@ -409,7 +409,7 @@
               placeholder="The answer, in your own words"
               readonly={readonly}
               use:box={{ id: card.id, field: "back", value: card.back }}
-              oninput={(event) => typed(card.id, "back", event.currentTarget)}
+              oninput={(event) => writeInput(card.id, "back", event.currentTarget)}
               data-region="card-back"
             ></textarea>
           </label>
@@ -420,7 +420,7 @@
               placeholder="A nudge, not the answer (optional)"
               readonly={readonly}
               use:box={{ id: card.id, field: "hint", value: card.hint }}
-              oninput={(event) => typed(card.id, "hint", event.currentTarget)}
+              oninput={(event) => writeInput(card.id, "hint", event.currentTarget)}
               data-region="card-hint"
             ></textarea>
           </label>
@@ -433,15 +433,15 @@
   {:else}
     <div class="scroll study" data-region="study">
       {@render strip()}
-      <p class="tally" data-region="study-tally">This round: {session.got} got, {session.missed} not yet</p>
-      {#if studying}
-        <div class="face" data-region="study-card" data-card={studying.id}>
-          <div class="front" data-region="study-front">{studying.front || "(no front)"}</div>
-          {#if studying.hint}
-            {#if hinted}
-              <p class="hint-shown" data-region="study-hint-text"><Bulb class="inline size-3.5" /> {studying.hint}</p>
+      <p class="tally" data-region="study-tally">This round: {session.hits} got, {session.misses} not yet</p>
+      {#if studiedCard}
+        <div class="face" data-region="study-card" data-card={studiedCard.id}>
+          <div class="front" data-region="study-front">{studiedCard.front || "(no front)"}</div>
+          {#if studiedCard.hint}
+            {#if hintShown}
+              <p class="hint-shown" data-region="study-hint-text"><Bulb class="inline size-3.5" /> {studiedCard.hint}</p>
             {:else if !flipped}
-              <Button size="xs" variant="ghost" onclick={() => (hinted = true)} data-region="study-hint"><Bulb /> A hint</Button>
+              <Button size="xs" variant="ghost" onclick={() => (hintShown = true)} data-region="study-hint"><Bulb /> A hint</Button>
             {/if}
           {/if}
           {#if !flipped}
@@ -460,7 +460,7 @@
               {/if}
               <div>
                 <span class="caption">The card says</span>
-                <p class="back" data-region="study-back">{studying.back || "(no back)"}</p>
+                <p class="back" data-region="study-back">{studiedCard.back || "(no back)"}</p>
               </div>
             </div>
             <p class="ask">Did you have it?</p>

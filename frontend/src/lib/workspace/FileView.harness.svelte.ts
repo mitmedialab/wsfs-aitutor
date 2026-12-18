@@ -23,7 +23,7 @@ import { Maximization } from "./maximized.svelte";
 import { RunHistory } from "./runs.svelte";
 import { TextSize } from "./textsize.svelte";
 import type { WatchedState } from "../client";
-import { stateOf, textOf, watchedWith } from "../editors/settings/SettingsView.harness";
+import { stateOf, textOf, createWatchedFiles } from "../editors/settings/SettingsView.harness";
 
 export { frames, needsRealLayout, sleep } from "$lib/harness";
 
@@ -128,7 +128,7 @@ export const panel = (
     props: {
       params: {
         openFile: new StandInOpenFile(name, setup) as never,
-        ...(watchedStates && { watchedFiles: watchedWith(watchedStates).watched }),
+        ...(watchedStates && { watchedFiles: createWatchedFiles(watchedStates).watchedFiles }),
         workspace,
         kernelPool,
         textSize: new TextSize("documents", { remember: false }),

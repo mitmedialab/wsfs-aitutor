@@ -122,7 +122,7 @@ export const ADA = "ada@example.edu";
 export const BOB = "bob@example.edu";
 
 /** A version as the server says it: saved then, by them. */
-export const saved = (version: string, by = ADA, at = SINCE): Saved => ({ version, saved_at: at, saved_by: by });
+export const createSaved = (version: string, by = ADA, at = SINCE): Saved => ({ version, saved_at: at, saved_by: by });
 
 /** `settings.json` as the server would say it stands: in effect now, saved by Ada, unless told otherwise. */
 export const stateOf = (overrides: Partial<WatchedState> = {}): WatchedState => ({
@@ -130,9 +130,9 @@ export const stateOf = (overrides: Partial<WatchedState> = {}): WatchedState => 
   title: "Activity settings",
   current: NOW,
   checked: SINCE,
-  looked_at: saved(NOW),
+  looked_at: createSaved(NOW),
   problems: [],
-  in_effect: saved(NOW),
+  in_effect: createSaved(NOW),
   in_effect_since: SINCE,
   schema_hash: "schema-1",
   schema: SCHEMA as unknown as Record<string, unknown>,
@@ -140,8 +140,8 @@ export const stateOf = (overrides: Partial<WatchedState> = {}): WatchedState => 
 });
 
 /** Refused: the server looked at the version the file holds, and these keep it from taking effect. */
-export const refused = (problems: Problem[]) =>
-  stateOf({ in_effect: saved(BEFORE), problems });
+export const createRefusedState = (problems: Problem[]) =>
+  stateOf({ in_effect: createSaved(BEFORE), problems });
 
 /** The made-up settings with one field more, as a deploy might change them. */
 export const SCHEMA_WITH_A_SUMMARY = {
@@ -156,28 +156,28 @@ export const SCHEMA_WITH_A_SUMMARY = {
  * stream saying where a file stands, `hold` the workspace showing a new
  * version of a file (a save landing).
  */
-export const watchedWith = (states: WatchedState[]) => {
-  let asked = 0;
-  let answering = states;
+export const createWatchedFiles = (states: WatchedState[]) => {
+  let askCount = 0;
+  let answerStates = states;
   const listeners = new Set<(state: WatchedState) => void>();
   const changes = new Set<() => void>();
   const versions = new Map<string, string | null>();
-  const watched = new WatchedFiles("workspace-1", {
-    fetch: async () => (asked++, answering),
-    told: {
-      watched: (listener) => (listeners.add(listener), () => void listeners.delete(listener)),
+  const watchedFiles = new WatchedFiles("workspace-1", {
+    fetch: async () => (askCount++, answerStates),
+    feed: {
+      watchStates: (listener) => (listeners.add(listener), () => void listeners.delete(listener)),
       version: (name) => versions.get(name),
-      changed: (listener) => (changes.add(listener), () => void changes.delete(listener)),
+      watchChanges: (listener) => (changes.add(listener), () => void changes.delete(listener)),
     },
   });
   return {
-    watched,
-    asked: () => asked,
-    answer: (next: WatchedState[]) => void (answering = next),
+    watchedFiles,
+    countAsks: () => askCount,
+    answer: (next: WatchedState[]) => void (answerStates = next),
     tell: (state: WatchedState) => listeners.forEach((listener) => listener(state)),
     hold: (name: string, version: string) => {
       versions.set(name, version);
-      changes.forEach((changed) => changed());
+      changes.forEach((notify) => notify());
     },
   };
 };

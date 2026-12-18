@@ -130,7 +130,7 @@ const fullTextOf = (message: Node): string | undefined => {
   return changes?.length === 1 ? wholeDocument(changes[0]) : undefined;
 };
 
-const renumbered = (params: Node, version: number) => ({
+const renumber = (params: Node, version: number) => ({
   ...params,
   textDocument: { ...params.textDocument, version },
 });
@@ -156,7 +156,7 @@ export class ChainedTransform {
     private readonly open: OpenDocuments,
   ) {}
 
-  outgoing = (envelope: Message): Envelope => {
+  transformOutgoing = (envelope: Message): Envelope => {
     const message = envelope as Envelope;
     const uri = message.params && uriOf(message.params);
     if (uri === undefined) return message;
@@ -164,10 +164,10 @@ export class ChainedTransform {
     if (this.documents.offset(uri) === undefined) return message;
     if (message.id !== undefined)
       this.pendingRequests.set(message.id, { uri, method: message.method });
-    return { ...message, params: this.shifted(message, uri) };
+    return { ...message, params: this.shiftParams(message, uri) };
   };
 
-  incoming = (envelope: Message): Envelope => {
+  transformIncoming = (envelope: Message): Envelope => {
     const message = envelope as Envelope;
     if (isDiagnosticsNotification(message)) return this.republish(message);
     if (!isResponse(message)) return message;
@@ -181,7 +181,7 @@ export class ChainedTransform {
    */
   private synchronize(message: Envelope, uri: string): Envelope {
     if (message.method === DID_CLOSE) {
-      this.open.closed(uri);
+      this.open.markClosed(uri);
       return message;
     }
     const text = this.documents.document(uri) ?? fullTextOf(message);
@@ -189,12 +189,12 @@ export class ChainedTransform {
     if (text === undefined)
       return {
         ...message,
-        params: renumbered(message.params, delivery.version),
+        params: renumber(message.params, delivery.version),
       };
     return { ...message, ...notification(uri, text, delivery) };
   }
 
-  private shifted(message: Envelope, uri: string) {
+  private shiftParams(message: Envelope, uri: string) {
     const params = structuredClone(message.params);
     walk(params, uri, (position, context) => {
       position.line += offsetOf(context, this.documents);
@@ -230,10 +230,10 @@ export class ChainedTransform {
     const uri = message.params.uri;
     const offset = this.documents.offset(uri);
     if (offset === undefined) return message;
-    const filtered = withoutPreludeDiagnostics(
+    const filteredParams = withoutPreludeDiagnostics(
       structuredClone(message.params),
       offset,
     );
-    return { ...message, params: restore(filtered, uri, this.documents) };
+    return { ...message, params: restore(filteredParams, uri, this.documents) };
   }
 }

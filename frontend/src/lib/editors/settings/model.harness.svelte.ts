@@ -11,7 +11,7 @@ import { DocumentModel } from "./model.svelte";
 const FILE = { title: "Loops", tags: ["loops"], tutor: { mode: "hints" } };
 
 /** A model over a made-up settings file's text, and the text. */
-const opened = (content: Json | string = FILE, mode: "edit" | "view" = "edit") => {
+const openSettings = (content: Json | string = FILE, mode: "edit" | "view" = "edit") => {
   const text = new Y.Doc().getText("file");
   text.insert(0, typeof content === "string" ? content : `${layout(content)}\n`);
   const doc = new JsonDocument<Json | undefined>(text, PLAIN_FORMAT, { settle: false });
@@ -20,7 +20,7 @@ const opened = (content: Json | string = FILE, mode: "edit" | "view" = "edit") =
 
 /** Each of the form's kinds of change, made through the model: what the file says after them. */
 export const changesThroughTheForm = () => {
-  const { model, value } = opened();
+  const { model, value } = openSettings();
   model.set({ path: "title" }, "While loops");
   model.set({ path: "tutor.mode" }, "socratic");
   model.insert({ path: "tags" }, 1, "practice");
@@ -37,7 +37,7 @@ export const changesThroughTheForm = () => {
  * the title as it was, while somebody else's word lands in it: both stay.
  */
 export const typingKeepsSomebodyElses = () => {
-  const { text, model, value } = opened();
+  const { text, model, value } = openSettings();
   const at = text.toString().indexOf('"Loops"') + 1;
   text.insert(at, "While ");
   model.set({ path: "title" }, "Loops!");
@@ -46,26 +46,26 @@ export const typingKeepsSomebodyElses = () => {
 
 /** An empty file becomes an object at the first change. */
 export const anEmptyFileBegins = () => {
-  const { model, value } = opened("");
+  const { model, value } = openSettings("");
   model.set({ path: "tutor.mode" }, "off");
   return value();
 };
 
 /** In "view" mode, or over text that doesn't read, nothing is written. */
 export const refusals = () => {
-  const viewing = opened(FILE, "view");
-  viewing.model.set({ path: "title" }, "Changed");
-  viewing.model.insert({ path: "tags" }, 0, "x");
-  const broken = opened('{"title": "Loops", ');
-  broken.model.set({ path: "title" }, "Changed");
-  const notANumber = opened();
+  const viewOnlyFile = openSettings(FILE, "view");
+  viewOnlyFile.model.set({ path: "title" }, "Changed");
+  viewOnlyFile.model.insert({ path: "tags" }, 0, "x");
+  const brokenFile = openSettings('{"title": "Loops", ');
+  brokenFile.model.set({ path: "title" }, "Changed");
+  const notANumber = openSettings();
   notANumber.model.set({ path: "count" }, Number.NaN);
-  return [viewing.text.toString() === `${layout(FILE)}\n`, broken.text.toString(), notANumber.value()];
+  return [viewOnlyFile.text.toString() === `${layout(FILE)}\n`, brokenFile.text.toString(), notANumber.value()];
 };
 
 /** The model's data is what the document says, once read again. */
 export const mirrors = () => {
-  const { text, doc, model } = opened();
+  const { text, doc, model } = openSettings();
   text.delete(0, text.length);
   text.insert(0, '{"title": "Arrays"}');
   doc.flush();

@@ -9,8 +9,8 @@ import type {
 export type MessageTransform = (message: Message) => Message;
 
 export type MessageInterceptor = {
-  incoming: MessageTransform;
-  outgoing: MessageTransform;
+  transformIncoming: MessageTransform;
+  transformOutgoing: MessageTransform;
 };
 
 class TransformingReader implements MessageReader {
@@ -62,8 +62,8 @@ class TransformingWriter implements MessageWriter {
  */
 export const intercept = (
   transports: { reader: MessageReader; writer: MessageWriter },
-  { incoming, outgoing }: MessageInterceptor,
+  { transformIncoming, transformOutgoing }: MessageInterceptor,
 ) => ({
-  reader: new TransformingReader(transports.reader, incoming),
-  writer: new TransformingWriter(transports.writer, outgoing),
+  reader: new TransformingReader(transports.reader, transformIncoming),
+  writer: new TransformingWriter(transports.writer, transformOutgoing),
 });

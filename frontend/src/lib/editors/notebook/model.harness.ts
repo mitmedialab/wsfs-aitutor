@@ -74,7 +74,7 @@ const exchange = (from: Y.Doc, to: Y.Doc) =>
 
 /** Everybody hears everybody and settles, until nothing more happens. */
 const settleAll = (all: Person[], ledger?: Ledger) => {
-  let repaired = false;
+  let hasRepaired = false;
   for (let round = 0; round < 8; round++) {
     for (const a of all)
       for (const b of all) if (a !== b) exchange(a.doc, b.doc);
@@ -83,8 +83,8 @@ const settleAll = (all: Person[], ledger?: Ledger) => {
     for (const one of all) one.notebook.flush();
     if (all.map((one) => one.text.toString()).join("\u0000") === before) {
       // Quiet: what the last resort waits for, once.
-      if (repaired) return;
-      repaired = true;
+      if (hasRepaired) return;
+      hasRepaired = true;
       if (ledger) ledger.cause = "repair";
       for (const one of all) one.notebook.repair();
     }
@@ -100,7 +100,7 @@ export type Act =
   | { remove: string }
   | { move: string; by: -1 | 1 }
   | { kind: Cell["kind"]; cell: string }
-  | { run: string; printed: string }
+  | { run: string; output: string }
   | { raw: string; at: string };
 
 /** Do `act` as the notebook view would -- typing a keystroke at a time -- or, for `raw`, as Monaco would. */
@@ -154,7 +154,7 @@ export const perform = (person: Person, act: Act): boolean => {
     if (cell === undefined) return false;
     return notebook.setOutputs(
       act.run,
-      [{ name: "stdout", output_type: "stream", text: [act.printed] }],
+      [{ name: "stdout", output_type: "stream", text: [act.output] }],
       (cell.count ?? 0) + 1,
     );
   }
@@ -168,15 +168,15 @@ export const perform = (person: Person, act: Act): boolean => {
 
 /** Whether a notebook's text is one Jupyter would open: parses, cells with unique ids, each its kind's fields. */
 export const valid = (text: string): string | undefined => {
-  let parsed: { cells?: Record<string, unknown>[]; nbformat?: number };
+  let notebook: { cells?: Record<string, unknown>[]; nbformat?: number };
   try {
-    parsed = JSON.parse(text);
+    notebook = JSON.parse(text);
   } catch (error) {
     return `does not parse: ${String(error)}`;
   }
-  if (!Array.isArray(parsed.cells)) return "no cells";
+  if (!Array.isArray(notebook.cells)) return "no cells";
   const ids = new Set<string>();
-  for (const cell of parsed.cells) {
+  for (const cell of notebook.cells) {
     if (typeof cell.id !== "string" || ids.has(cell.id))
       return `cell id ${String(cell.id)} missing or twice`;
     ids.add(cell.id);
@@ -197,7 +197,7 @@ export const valid = (text: string): string | undefined => {
     if (cell.cell_type !== "code" && "outputs" in cell)
       return `${String(cell.cell_type)} cell ${cell.id} with outputs`;
   }
-  if (parsed.nbformat !== 4) return "nbformat is not 4";
+  if (notebook.nbformat !== 4) return "nbformat is not 4";
   return undefined;
 };
 
@@ -234,19 +234,19 @@ export const strandedCopy = () => {
   const close = text.indexOf("\n ],\n");
   one.doc.transact(() => one.text.insert(close + 3, copy));
   one.doc.transact(() => one.text.delete(close + 3 + copy.length, 1));
-  const broken = one.text.toString();
+  const brokenText = one.text.toString();
   const repaired = one.notebook.repair();
   const after = one.text.toString();
-  let reads = true;
+  let readable = true;
   try {
     JSON.parse(after);
   } catch {
-    reads = false;
+    readable = false;
   }
   return {
-    broken: broken.includes(" ]{"),
+    broken: brokenText.includes(" ]{"),
     repaired,
-    reads,
+    readable,
     cells: one.notebook.cells.map((cell) => `${cell.id}: ${cell.source}`),
   };
 };
@@ -309,12 +309,12 @@ export const keystroke = () => {
     while (tail < a.length - start && a.at(-1 - tail) === b.at(-1 - tail))
       tail++;
     return {
-      removed: a.slice(start, a.length - tail),
-      inserted: b.slice(start, b.length - tail),
+      removedText: a.slice(start, a.length - tail),
+      insertedText: b.slice(start, b.length - tail),
     };
   };
   return {
-    typed: delta(before, mid),
+    character: delta(before, mid),
     enter: delta(mid, after),
     lines: (JSON.parse(after) as { cells: { source: string[] }[] }).cells[1]
       .source,
@@ -340,7 +340,7 @@ export const keystrokeInLayout = (cell: "load" | "plot", type: string, at: numbe
   while (before[start] === after[start]) start++;
   let tail = 0;
   while (tail < before.length - start && before.at(-1 - tail) === after.at(-1 - tail)) tail++;
-  return { removed: before.slice(start, before.length - tail), inserted: after.slice(start, after.length - tail) };
+  return { removedText: before.slice(start, before.length - tail), insertedText: after.slice(start, after.length - tail) };
 };
 
 /** Things one person can do to `START`, covering every kind of act on every cell and edge. */
@@ -362,8 +362,8 @@ const ACTS: Act[] = [
   { move: "intro", by: 1 },
   { kind: "markdown", cell: "load" },
   { kind: "code", cell: "intro" },
-  { run: "load", printed: "again\n" },
-  { run: "plot", printed: "2\n" },
+  { run: "load", output: "again\n" },
+  { run: "plot", output: "2\n" },
   { raw: "hi ", at: '"y = ' },
   { raw: '"tags": []', at: '"metadata": {' },
 ];
@@ -371,17 +371,17 @@ const ACTS: Act[] = [
 /** Every ordered pair of `ACTS` at once: those that did not end as one valid notebook. */
 export const everyPair = () => {
   const bad: string[] = [];
-  let tried = 0;
+  let attempts = 0;
   for (const a of ACTS)
     for (const b of ACTS) {
-      tried++;
+      attempts++;
       const result = together(a, b);
       if (!result.same || result.valid !== true)
         bad.push(
           `${JSON.stringify(a)} + ${JSON.stringify(b)}: ${result.same ? result.valid : "diverged"}`,
         );
     }
-  return { tried, bad };
+  return { attempts, bad };
 };
 
 /** A random act on whatever the notebook says now. */
@@ -413,7 +413,7 @@ const randomAct = (person: Person, next: () => number): Act | undefined => {
       cell: cell.id,
     };
   if (roll < 0.94)
-    return { run: cell.id, printed: `${Math.floor(next() * 100)}\n` };
+    return { run: cell.id, output: `${Math.floor(next() * 100)}\n` };
   return {
     raw: "q",
     at: `"id": "${cell.id}",\n   "metadata": {},\n   "source": [\n    "`,
@@ -472,7 +472,7 @@ export const holdsUp = (
 ) => {
   const bad = soak(seeds, rounds, hear, crowd);
   return {
-    diverged: bad.filter((one) => one.endsWith("diverged")).length,
+    divergences: bad.filter((one) => one.endsWith("diverged")).length,
     fewInvalid: bad.length <= most,
   };
 };
@@ -518,7 +518,7 @@ export const explain = async (a: Act, b: Act) => {
   perform(two, b);
   exchange(one.doc, two.doc);
   exchange(two.doc, one.doc);
-  const merged = one.text.toString();
+  const mergedText = one.text.toString();
   const stateVector = {
     conflicts: conflictsIn(one.text).map((c) =>
       c.runs.map((r) => `${r.client}:${r.text}`),
@@ -529,7 +529,7 @@ export const explain = async (a: Act, b: Act) => {
     strays: strandedIn(one.text).map((c) => c.runs[0].text),
   };
   settleAll([one, two]);
-  return { merged, seen: stateVector, settled: one.text.toString() };
+  return { mergedText, findings: stateVector, settledText: one.text.toString() };
 };
 
 /**
@@ -544,7 +544,7 @@ export const wipes = (
   hear: number,
   crowd = 2,
 ) => {
-  const found: string[] = [];
+  const failures: string[] = [];
   for (let seed = 1; seed <= seeds; seed++) {
     const next = random(seed * 7727);
     const all = people(crowd);
@@ -563,11 +563,11 @@ export const wipes = (
     settleAll(all);
     const cells = all[0].notebook.cells;
     if (valid(all[0].text.toString()) !== undefined)
-      found.push(
+      failures.push(
         `seed ${seed}: ${cells.length} cells, ${valid(all[0].text.toString()) ?? "valid"}`,
       );
   }
-  return found;
+  return failures;
 };
 
 /** The first settling round in a session that took cells away or broke a valid file, with what it saw. */
@@ -608,10 +608,10 @@ export const firstLoss = async (
         };
         to.notebook.flush();
         const after = to.text.toString();
-        const lost =
+        const hasLostCells =
           to.notebook.cells.length < cellsBefore - 0 && before !== after;
         if (
-          (lost && valid(before) === undefined) ||
+          (hasLostCells && valid(before) === undefined) ||
           (valid(before) === undefined && valid(after) !== undefined) ||
           (inputsValid && valid(after) !== undefined)
         )
@@ -620,7 +620,7 @@ export const firstLoss = async (
             sides,
             before,
             after,
-            seen: stateVector,
+            findings: stateVector,
             cells: [cellsBefore, to.notebook.cells.length],
           };
       }
@@ -667,8 +667,8 @@ export const firstIdless = (
         exchange(from.doc, to.doc);
         to.notebook.flush();
       }
-    const found = all.map((one) => (look ?? idless)(one.text.toString())).find(Boolean);
-    if (found) return { round, acts, cell: found, before, after: all.map((one) => one.text.toString()) };
+    const match = all.map((one) => (look ?? idless)(one.text.toString())).find(Boolean);
+    if (match) return { round, acts, cell: match, before, after: all.map((one) => one.text.toString()) };
   }
   return undefined;
 };
@@ -719,13 +719,13 @@ export const losses = (
         if (next() < 0.3) continue;
         const act = randomAct(person, next);
         if (act === undefined) continue;
-        let performed: Act = act;
+        let performedAct: Act = act;
         if ("type" in act) {
           ledger.cause = "type";
-          perform(person, (performed = { ...act, type: ledger.freshen(act.type, act.cell) }));
+          perform(person, (performedAct = { ...act, type: ledger.freshen(act.type, act.cell) }));
         } else if ("raw" in act) {
           ledger.cause = "raw";
-          perform(person, (performed = { ...act, raw: ledger.freshen(act.raw, /"id": "([^"]+)"/.exec(act.at)?.[1] ?? null) }));
+          perform(person, (performedAct = { ...act, raw: ledger.freshen(act.raw, /"id": "([^"]+)"/.exec(act.at)?.[1] ?? null) }));
         } else {
           ledger.cause = "erase" in act ? "erase" : "remove" in act ? "remove" : "move" in act ? "move" : "other";
           // What they had seen when they did it -- if they could: moving the top one up does nothing.
@@ -735,7 +735,7 @@ export const losses = (
             if ("move" in act) ledger.destroying(act.move, "move", stateVector);
           }
         }
-        watch?.(`${round} c${person.doc.clientID} ${JSON.stringify(performed)}`, all.map((one) => one.text.toString()));
+        watch?.(`${round} c${person.doc.clientID} ${JSON.stringify(performedAct)}`, all.map((one) => one.text.toString()));
       }
       for (const from of all)
         for (const to of all) {
@@ -758,37 +758,37 @@ export const losses = (
 /** A loss soak, as the tests check it: no more than `most` characters lost. */
 export const fewLost = (seeds: number, rounds: number, hear: number, crowd: number, most: number) => {
   const account = losses(seeds, rounds, hear, crowd);
-  return { lost: lost(account) <= most || `${lost(account)} lost of ${account.typed}: ${account.examples.join("; ")}` };
+  return { lossWithinBound: lost(account) <= most || `${lost(account)} lost of ${account.typed}: ${account.examples.join("; ")}` };
 };
 
 /** Every cell removed in turn, the last one included: what each removal answered, and the cells left. */
-export const removedToTheLast = () => {
+export const removeToTheLast = () => {
   const [one] = people(1);
-  const answered = ["intro", "plot", "load"].map((id) => one.notebook.removeCell(id));
-  return { answered, left: one.notebook.cells.map((cell) => cell.id) };
+  const answers = ["intro", "plot", "load"].map((id) => one.notebook.removeCell(id));
+  return { answers, cellsLeft: one.notebook.cells.map((cell) => cell.id) };
 };
 
 /**
  * A code cell made markdown, then a run of it finishing: what the file's
  * cell then holds, and whether the run's outputs were written.
  */
-export const madeMarkdown = () => {
+export const makeMarkdown = () => {
   const [one] = people(1);
-  const changed = one.notebook.setKind("load", "markdown");
-  const ran = one.notebook.setOutputs("load", [{ output_type: "stream", name: "stdout", text: ["late\n"] }], 2);
+  const hasChangedKind = one.notebook.setKind("load", "markdown");
+  const hasWrittenOutputs = one.notebook.setOutputs("load", [{ output_type: "stream", name: "stdout", text: ["late\n"] }], 2);
   const cell = (JSON.parse(one.text.toString()) as { cells: Record<string, unknown>[] }).cells[1];
-  return { changed, ran, keys: Object.keys(cell) };
+  return { hasChangedKind, hasWrittenOutputs, keys: Object.keys(cell) };
 };
 
 /** `begin` on an empty file, then again on the notebook it wrote: what each answered, and whether the file is a notebook. */
-export const begun = () => {
+export const beginTwice = () => {
   const doc = new Y.Doc();
   const text = doc.getText("file");
   const notebook = new NotebookText(text);
   const first = notebook.begin();
-  const written = text.toString();
+  const writtenText = text.toString();
   const again = notebook.begin();
-  return { first, again, unchanged: text.toString() === written, reading: notebook.reading.status, cells: notebook.cells.length };
+  return { first, again, unchanged: text.toString() === writtenText, reading: notebook.reading.status, cells: notebook.cells.length };
 };
 
 /** Every kind of change made to a read-only notebook: whether the file's text is as it was. */
