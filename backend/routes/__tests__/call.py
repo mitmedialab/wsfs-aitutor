@@ -20,6 +20,7 @@ from conftest import (
     TestStudentHeader,
     TestWorkspace,
 )
+from database.models.course_activity import ActivityRoleAccessBlock, ActivityUserAccessBlock
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
 from utils.base58 import encode_uuid
@@ -41,7 +42,8 @@ def unconfigured(monkeypatch: pytest.MonkeyPatch):
 
 
 async def _subscribe(session: TestSession, user_id: uuid.UUID, workspace: TestWorkspace) -> None:
-    await create_tables_for_models(session, WorkspaceSubscription)
+    # Who may open the activity is read on the way in, blocks included.
+    await create_tables_for_models(session, WorkspaceSubscription, ActivityRoleAccessBlock, ActivityUserAccessBlock)
     await WorkspaceSubscription(user_id=user_id, workspace_id=workspace.id).create(session)
 
 
