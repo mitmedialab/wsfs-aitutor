@@ -31,7 +31,9 @@ async def _fresh_database() -> AsyncIterator[tuple[dict[str, str], asyncpg.Conne
     and a connection to it. Dropped afterwards."""
     config = ConfigFromEnvironment()
     host, _, port = config.DB_HOST.partition(":")
-    name = f"migrations_{uuid.uuid4().hex[:12]}"
+    # Named after the run's own database, so parallel runs (one database per
+    # worker) and other people's databases on the same server never collide.
+    name = f"{config.DB_NAME}_mig_{uuid.uuid4().hex[:12]}"
     reach = dict(
         user=config.DB_USER,
         password=config.DB_PASSWORD,
