@@ -185,7 +185,10 @@
     onCreate?.(editor);
 
     markServicesStarted();
-    await analyze(file.path);
+    // Only Python is analysed: the language server is basedpyright, and
+    // starting it for a C++ or text file costs a worker of ~75 MB for nothing.
+    const python = /\.pyi?$/i.test(file.path);
+    if (python) await analyze(file.path);
 
     const model = editor.getModel();
     if (!model) throw new Error("Model not found");
@@ -201,7 +204,7 @@
       model.onDidChangeContent(() => {
         file.source = model.getValue();
         clearTimeout(reanalyze);
-        reanalyze = setTimeout(() => void analyze(file.path, model.getValue()), 500);
+        if (python) reanalyze = setTimeout(() => void analyze(file.path, model.getValue()), 500);
       }),
     ];
 
