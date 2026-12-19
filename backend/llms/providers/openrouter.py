@@ -9,7 +9,6 @@ against the shapes it streams.
 from ..common import Msg
 from .base import (
     Event,
-    GetPydanticStream,
     GetTextStream,
     Provider,
     Tool,
@@ -22,7 +21,6 @@ from .msg_content import Part, extract_text, normalize_parts
 from .openai import delta_content_from_chunk, usage_from_chunk
 
 from dotenv import load_dotenv
-import instructor
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionChunk
 
@@ -30,7 +28,6 @@ from dataclasses import dataclass
 import functools
 import json
 import os
-from pydantic import BaseModel
 from typing import Any, Literal, Sequence
 import uuid
 
@@ -49,10 +46,6 @@ still starts, and simply does not offer its models (`is_configured` below)."""
     )
 
 
-@functools.cache
-def instructor_client():
-    """`client()` wrapped by instructor, for structured answers. Built on first use."""
-    return instructor.from_openai(client())
 
 
 def _openrouter_reasoning_from_metadata(
@@ -312,25 +305,6 @@ async def produce_raw_chunks(request: "Provider.TextStream.Request"):
     return await client().chat.completions.create(**create_args)
 
 
-async def produce_pydantic_models[ModelT: BaseModel](
-    request: "Provider.PydanticStream.Request[ModelT]",
-):
-    metadata = Provider.model_metadata(request, OpenRouterProvider.ModelMetadata)
-
-    create_args: dict[str, Any] = {
-        "response_model": request.type,
-        "model": request.model,
-        "messages": request.messages,
-    }
-
-    reasoning = _openrouter_reasoning_from_metadata(metadata)
-    if reasoning is not None:
-        create_args["extra_body"] = {"reasoning": reasoning}
-
-    if metadata is not None and metadata.max_tokens is not None:
-        create_args["max_tokens"] = metadata.max_tokens
-
-    return instructor_client().create_partial(**create_args)
 
 
 class OpenRouterProvider(Provider):
@@ -389,17 +363,3 @@ class OpenRouterProvider(Provider):
 
         return stream
 
-    async def try_prepare_pydantic_stream[ModelT: BaseModel](
-        self,
-        request: "Provider.PydanticStream.Request[ModelT]",
-    ) -> GetPydanticStream[ModelT] | None:
-        if not self.serves(request.model):
-            return None
-
-        async def stream():
-            return Provider.PydanticStream.FromModels(
-                request,
-                model_producer=produce_pydantic_models,
-            )
-
-        return stream

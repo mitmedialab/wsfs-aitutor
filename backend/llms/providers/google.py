@@ -6,14 +6,12 @@ it against the shapes the API streams.
 """
 
 from ..common import Msg, Usage
-from .base import uncached, Event, GetPydanticStream, GetTextStream, Provider, Tool, ToolCall, openai_tool_call
+from .base import uncached, Event, GetTextStream, Provider, Tool, ToolCall, openai_tool_call
 from .msg_content import Part, PartUnion, extract_text, normalize_parts
 
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types as genai_types
-import instructor
-from pydantic import BaseModel
 
 from dataclasses import dataclass
 import functools
@@ -35,10 +33,6 @@ still starts, and simply does not offer its models (`is_configured` below)."""
     return genai.Client(api_key=api_key)
 
 
-@functools.cache
-def instructor_client():
-    """`client()` wrapped by instructor, for structured answers. Built on first use."""
-    return instructor.from_genai(client(), use_async=True)
 
 
 type ThinkingLevelValue = Literal[
@@ -90,7 +84,7 @@ def _config_from_metadata(
 
 
 def _to_messages(
-    request: "Provider.TextStream.Request | Provider.PydanticStream.Request",
+    request: "Provider.TextStream.Request",
 ) -> tuple[Sequence[genai_types.Content], genai_types.GenerateContentConfigDict | None]:
     system_prompt, contents = _contents(request.messages)
 
@@ -409,16 +403,6 @@ async def produce_raw_chunks(request: "Provider.TextStream.Request"):
     )
 
 
-async def produce_pydantic_models[ModelT: BaseModel](
-    request: "Provider.PydanticStream.Request[ModelT]",
-):
-    contents, config = _to_messages(request)
-    return instructor_client().create_partial(
-        config=config,
-        response_model=request.type,
-        model=request.model,
-        messages=cast(list[Msg], contents),
-    )
 
 
 class GoogleProvider(Provider):
@@ -471,17 +455,3 @@ class GoogleProvider(Provider):
 
         return stream
 
-    async def try_prepare_pydantic_stream[ModelT: BaseModel](
-        self,
-        request: "Provider.PydanticStream.Request[ModelT]",
-    ) -> GetPydanticStream[ModelT] | None:
-        if not self.serves(request.model):
-            return None
-
-        async def stream():
-            return Provider.PydanticStream.FromModels(
-                request,
-                model_producer=produce_pydantic_models,
-            )
-
-        return stream

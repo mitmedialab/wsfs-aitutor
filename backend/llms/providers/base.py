@@ -12,11 +12,9 @@ Each vendor's module (`anthropic.py`, `google.py`, `openai.py`,
 """
 
 from ..common import Msg, Chunk, Usage as TokenUsage
-from ..utils import build_from_json_schema
 
 from dataclasses import dataclass, field, replace
 import json
-from pydantic import BaseModel
 
 from abc import ABC, abstractmethod
 from typing import (
@@ -147,11 +145,6 @@ class Event:
         payload: Chunk.Text
         type: Literal["chunk"]
 
-    class Pydantic[ModelT: BaseModel](NamedTuple):
-        """The structured answer so far, as a partly filled model."""
-
-        payload: Chunk.Pydantic[ModelT]
-        type: Literal["chunk"]
 
     class Usage(NamedTuple):
         """What the request cost, merged from every count the vendor sent.
@@ -172,21 +165,11 @@ type TextStream = AsyncIterator[
 ]
 type GetTextStream = Callable[[], Awaitable[TextStream]]
 
-type PydanticStream[ModelT: BaseModel] = AsyncIterator[
-    Event.Pydantic[ModelT] | Event.Error
-]
-type GetPydanticStream[ModelT: BaseModel] = Callable[
-    [], Awaitable[PydanticStream[ModelT]]
-]
-type SchemaStream = PydanticStream[BaseModel]
 
 type Interrupt = Callable[[], bool]
 
 type TextProducer[T] = Callable[
     ["Provider.TextStream.Request"], Awaitable[AsyncIterator[T]]
-]
-type ModelProducer[ModelT: BaseModel] = Callable[
-    ["Provider.PydanticStream.Request[ModelT]"], Awaitable[AsyncIterator[ModelT]]
 ]
 type DeltaContentFromChunk[T] = Callable[[T], str | None]
 type EventsFromChunk[T] = Callable[[T], list["Event.ToolCall | Event.Turn"]]
@@ -263,10 +246,8 @@ class Provider(ABC):
     """One vendor's models, behind the same streams as every other's.
 
     A subclass says which models it serves (`PREFIXES`, `configured`) and
-    prepares streams for them (`try_prepare_text_stream`,
-    `try_prepare_pydantic_stream`). Callers use the classmethods on
-    `TextStream`, `PydanticStream` and `SchemaStream`, never a provider's own
-    methods.
+    prepares streams for them (`try_prepare_text_stream`). Callers use the
+    classmethods on `TextStream`, never a provider's own methods.
     """
 
     PREFIXES: tuple[str, ...] = ()
@@ -441,96 +422,7 @@ class Provider(ABC):
             """Every event of the stream, in order, once it has ended."""
             return await Provider._Collect(stream)
 
-    class PydanticStream:
-        """A stream of one structured answer, as it fills in a pydantic model."""
 
-        @dataclass(frozen=True, kw_only=True)
-        class Request[ModelT: BaseModel](Base.Request):
-            type: type[ModelT]
-            """The model the answer must fit."""
-
-        @classmethod
-        async def FromModels[ModelT: BaseModel](
-            cls,
-            request: "Provider.PydanticStream.Request[ModelT]",
-            *,
-            model_producer: ModelProducer[ModelT],
-        ) -> PydanticStream[ModelT]:
-            """Events from a provider's stream of partial models. Never
-            raises: a failure is yielded as `Event.Error`."""
-            i = 0
-            previous_model: ModelT | None = None
-            try:
-                async for model in await model_producer(request):
-                    if request.interrupt and request.interrupt():
-                        break
-
-                    yield Event.Pydantic[ModelT](
-                        type="chunk",
-                        payload=Chunk.Pydantic[ModelT](
-                            current=model, previous=previous_model, i=i
-                        ),
-                    )
-                    previous_model = model
-                    i += 1
-            except Exception as e:
-                yield Event.Error(type="error", payload=e)
-
-        @classmethod
-        async def Select[ModelT: BaseModel](
-            cls,
-            request: "Provider.PydanticStream.Request[ModelT]",
-            *providers: "Provider",
-        ) -> PydanticStream[ModelT]:
-            """As `TextStream.Select`, for a structured answer."""
-            return await Provider._Select(
-                request,
-                providers,
-                lambda provider, req: provider.try_prepare_pydantic_stream(req),
-            )
-
-        @classmethod
-        async def Collect[ModelT: BaseModel](
-            cls,
-            stream: PydanticStream[ModelT],
-        ) -> list[Event.Pydantic[ModelT] | Event.Error]:
-            """Every event of the stream, in order, once it has ended."""
-            return await Provider._Collect(stream)
-
-    class SchemaStream:
-        """A `PydanticStream` for a model given as a JSON schema."""
-
-        @dataclass(frozen=True, kw_only=True)
-        class Request(Base.Request):
-            schema: str
-            """A JSON schema, as text. Its `title`, if any, names the model to answer with."""
-
-        @classmethod
-        async def Select(
-            cls,
-            request: "Provider.SchemaStream.Request",
-            *providers: "Provider",
-        ) -> SchemaStream:
-            """As `PydanticStream.Select`, with the model built from
-            `request.schema` (see `build_from_json_schema`)."""
-            model_type = build_from_json_schema(request.schema)
-            pydantic_request = Provider.PydanticStream.Request[BaseModel](
-                messages=request.messages,
-                model=request.model,
-                model_metadata=request.model_metadata,
-                interrupt=request.interrupt,
-                fallback_model=request.fallback_model,
-                type=model_type,
-            )
-            return await Provider.PydanticStream.Select(pydantic_request, *providers)
-
-        @classmethod
-        async def Collect(
-            cls,
-            stream: SchemaStream,
-        ) -> list[Event.Pydantic[BaseModel] | Event.Error]:
-            """Every event of the stream, in order, once it has ended."""
-            return await Provider._Collect(stream)
 
     @abstractmethod
     async def try_prepare_text_stream(
@@ -541,10 +433,3 @@ class Provider(ABC):
         function that starts the stream. Nothing is sent until it is called."""
         raise NotImplementedError
 
-    @abstractmethod
-    async def try_prepare_pydantic_stream[ModelT: BaseModel](
-        self,
-        request: "Provider.PydanticStream.Request[ModelT]",
-    ) -> Optional[GetPydanticStream[ModelT]]:
-        """As `try_prepare_text_stream`, for a structured answer."""
-        raise NotImplementedError
