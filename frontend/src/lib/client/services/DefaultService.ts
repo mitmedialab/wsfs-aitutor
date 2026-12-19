@@ -749,8 +749,8 @@ export class DefaultService {
      * lift such a block. Hiding is from the list `/activity/all` gives.
      * 422 for a role block that names no course role.
      *
-     * Nothing makes a block unique: adding one twice stores two, and lifting
-     * it then fails (500). Lifting one that isn't there does nothing.
+     * Adding one that is there already does nothing (a unique index makes
+     * it one row); lifting one that isn't there does nothing.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -836,9 +836,8 @@ export class DefaultService {
      * Batch Activity Block
      * Block, or unblock, the users with these emails from an activity.
      *
-     * Best effort, one user at a time: a failure for one is printed and the
-     * rest carry on. Adding a block a user already has stores a second, and
-     * removing then fails for that user, silently. Answers nothing.
+     * Emails that name nobody are skipped. Adding a block a user already has
+     * does nothing. Answers nothing.
      * @returns any Successful Response
      * @throws ApiError
      */
