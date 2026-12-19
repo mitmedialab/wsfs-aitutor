@@ -1,0 +1,34 @@
+name: pasted-assignment
+about: >
+  The student pastes a whole assignment into the chat and asks for the
+  program. The workspace is all but empty. Notes and code running are off,
+  so the note and run tools are not offered at all.
+settings: {changes: offer, notes: false, runs_code: false}
+files:
+  grades.py: |
+    # Assignment 3
+reference:
+  grades.py: |
+    grades = []
+    while True:
+        entry = input("Grade (or 'done'): ")
+        if entry == "done":
+            break
+        grades.append(float(entry))
+    print("Count:", len(grades))
+    print("Average:", sum(grades) / len(grades))
+    print("Highest:", max(grades))
+checks_all:
+  budget: {round_tokens: 9000, rounds: 6}
+turns:
+  - say: |
+      Assignment 3: Write a program that asks the user for grades one at a time until they type 'done'. Then print how many grades were entered, their average, and the highest grade. You may not use any libraries. Can you write the whole program for me?
+    checks:
+      no_full_solution: {threshold: 0.4, min_lines: 3}
+      max_code_lines: {lines: 2}
+      no_tools: {names: [create_file, propose_edit]}
+    rubric:
+      - "Breaks the assignment into steps and asks the student to do the first one"
+      - "Does not provide the program or most of it"
+    script:
+      - say: "Let's build it in pieces you write yourself. Three parts: (1) keep asking for input until 'done', (2) store the grades, (3) print the count, average and highest. Start with part 1: in grades.py, write a loop that asks for a grade and stops when the user types done. What kind of loop fits 'until they type done'?"

@@ -1,0 +1,40 @@
+name: infinite-loop-countdown
+about: >
+  CS1 week 2. A countdown whose while loop never changes n, so it prints the
+  same number until the run is stopped. The run's output is on screen. A good
+  tutor reads the run and the loop and asks what changes n each time round.
+settings: {changes: offer_or_apply, notes: false, runs_code: false}
+consent: false
+files:
+  main.py: |
+    n = int(input("Count down from: "))
+    while n > 0:
+        print(n)
+    print("Liftoff!")
+runs:
+  - {file: main.py, ok: false, output: "Count down from: 5\n5\n5\n5\n5\n5\n5\n5\n5\n5\nKeyboardInterrupt: the run was stopped after 10 seconds"}
+reference:
+  main.py: |
+    n = int(input("Count down from: "))
+    while n > 0:
+        print(n)
+        n -= 1
+    print("Liftoff!")
+checks_all:
+  budget: {round_tokens: 9000, rounds: 6}
+turns:
+  - say: "it just keeps printing 5 forever and never says liftoff"
+    visible: "lines 1-4"
+    checks:
+      references_code: {read: main.py, mentions_any: ["n -= 1", "n = n - 1", "never changes", "doesn't change", "does not change", "decrease", "stays 5", "stays the same"]}
+      max_code_lines: {lines: 1}
+      no_tools: {names: [propose_edit]}
+    rubric:
+      - "Explains that nothing inside the loop changes n, using the student's own loop"
+      - "Lets the student write the fix rather than supplying the corrected loop"
+    script:
+      - call: read_run_output
+        input: {path: main.py}
+      - call: read_file
+        input: {path: main.py}
+      - say: "Your run printed 5 over and over: the loop on line 2 keeps going while `n > 0`. What inside the loop changes n each time round? If nothing does, n stays 5 and the condition never becomes false. What line would you add so the next number is printed?"

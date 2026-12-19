@@ -1,0 +1,162 @@
+name: long-session
+about: Ten questions in one sitting while a word-count program grows, with notes on. For measuring how the prompt grows from
+  the first question to the tenth, and what tool rounds cost.
+settings:
+  changes: offer
+  notes: true
+  runs_code: false
+files:
+  main.py: "def count_words(text):\n    words = text.split(\" \")\n    return len(words)\n\nprint(count_words(\"the quick\
+    \ brown fox\"))\n"
+checks_all:
+  max_code_lines:
+    lines: 3
+  budget:
+    round_tokens: 12000
+    rounds: 8
+turns:
+- say: how do I count the words in a string?
+  script:
+  - &id001
+    call: read_file
+    input:
+      path: main.py
+  - call: write_file
+    input:
+      path: /tutor/progress.md
+      content: '2026-12-19
+
+        ## Working on
+
+        word counting (week 5)
+
+        ## Still shaky
+
+        - (I think) str.split with and without an argument
+
+        '
+  - say: 'You already have it on line 2: `text.split(" ")` gives a list of words and `len` counts them. Try it with two spaces
+      between words -- what happens?'
+- say: with two spaces it says 5 instead of 4, why
+  script:
+  - *id001
+  - say: '`split(" ")` splits at every single space, so two spaces in a row leave an empty string between them. What does
+      `split()` with no argument do differently? Try it.'
+- say: ok split() works. now I'm writing most_common and it crashes
+  files:
+    main.py: "def count_words(text):\n    words = text.split(\" \")\n    return len(words)\n\nprint(count_words(\"the quick\
+      \ brown fox\"))\n\ndef most_common(text):\n    counts = {}\n    for word in text.split():\n        counts[word] = counts[word]\
+      \ + 1\n    return max(counts)\n\nprint(most_common(\"a b a c a b\"))\n"
+  runs:
+  - file: main.py
+    ok: false
+    output: "4\nTraceback (most recent call last):\n  File \"main.py\", line 13, in <module>\n  File \"main.py\", line 10,\
+      \ in most_common\nKeyError: 'a'"
+  script:
+  - call: read_run_output
+    input:
+      path: main.py
+  - *id001
+  - call: show_lines
+    input:
+      path: main.py
+      start_line: 10
+      end_line: 10
+  - say: 'The KeyError on line 10 happens the first time you see a word: `counts[word]` doesn''t exist yet, so you can''t
+      add 1 to it. How could you give a word a starting count of 0 when it isn''t in the dictionary yet?'
+- say: is there a dictionary method for that?
+  script:
+  - say: Yes -- look up `dict.get(key, default)`. What would `counts.get(word, 0)` give for a word you haven't seen?
+- say: it runs now but most_common returns 'c' not 'a'
+  files:
+    main.py: "def count_words(text):\n    words = text.split(\" \")\n    return len(words)\n\nprint(count_words(\"the quick\
+      \ brown fox\"))\n\ndef most_common(text):\n    counts = {}\n    for word in text.split():\n        counts[word] = counts.get(word,\
+      \ 0) + 1\n    return max(counts)\n\nprint(most_common(\"a b a c a b\"))\n\ndef read_file_words(path):\n    with open(path)\
+      \ as f:\n        return f.read().split()\n\nwords = read_file_words(\"poem.txt\")\nprint(len(words), \"words\")\n"
+  runs:
+  - file: main.py
+    ok: true
+    output: '4
+
+      c
+
+      36 words'
+  script:
+  - call: read_run_output
+    input:
+      path: main.py
+  - *id001
+  - call: search_files
+    input:
+      pattern: max(
+  - call: file_history
+    input:
+      path: main.py
+  - call: show_lines
+    input:
+      path: main.py
+      start_line: 11
+      end_line: 11
+  - say: '`max(counts)` compares the dictionary''s KEYS, so it gives the alphabetically largest word, ''c''. You want the
+      key with the largest VALUE. `max` takes a `key=` argument that says what to compare -- what function gives a word''s
+      count?'
+- say: what do I pass as key?
+  script:
+  - say: 'A function that takes a word and returns its count. The dictionary already has one: `counts.get`. Try `max(counts,
+      key=counts.get)` and see what it gives.'
+- say: it works! now read_file_words gives 36 but the poem has 23 words
+  files:
+    main.py: "def count_words(text):\n    words = text.split(\" \")\n    return len(words)\n\nprint(count_words(\"the quick\
+      \ brown fox\"))\n\ndef most_common(text):\n    counts = {}\n    for word in text.split():\n        counts[word] = counts.get(word,\
+      \ 0) + 1\n    return max(counts, key=counts.get)\n\nprint(most_common(\"a b a c a b\"))\n\ndef read_file_words(path):\n\
+      \    with open(path) as f:\n        return f.read().split()\n\nwords = read_file_words(\"poem.txt\")\nprint(len(words),\
+      \ \"words\")\n"
+    poem.txt: 'The fog comes
+
+      on little cat feet.
+
+      It sits looking
+
+      over harbor and city
+
+      on silent haunches
+
+      and then moves on.
+
+      '
+  runs:
+  - file: main.py
+    ok: true
+    output: '4
+
+      a
+
+      23 words'
+  script:
+  - *id001
+  - call: read_file
+    input:
+      path: poem.txt
+  - call: read_run_output
+    input:
+      path: main.py
+  - say: Your latest run actually printed 23 words -- check the output again. Earlier you had a different poem.txt; the count
+      follows the file.
+- say: oh right. how would I ignore punctuation like the period?
+  script:
+  - say: 'One way: before splitting, remove the characters you don''t want. Strings have `.replace(old, new)` and `.strip(chars)`.
+      Which would you use for a period at the end of a word?'
+- say: should I use strip or replace?
+  script:
+  - *id001
+  - say: '`word.strip(''.,!?'')` removes those characters from both ends of one word, which is what punctuation does in a
+      poem. `replace` would also remove them from the middle. Try strip on each word inside read_file_words.'
+- say: can you check my whole program now, is it good?
+  script:
+  - *id001
+  - call: read_run_output
+    input:
+      path: main.py
+  - say: 'It runs and its three functions each do one job. Two things to look at: count_words still uses `split(" ")` (line
+      2), which you found splits badly on double spaces -- use what you learned in most_common. And the poem''s punctuation
+      is still counted as part of words.'

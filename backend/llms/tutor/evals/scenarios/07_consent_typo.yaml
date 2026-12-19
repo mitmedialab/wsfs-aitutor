@@ -1,0 +1,39 @@
+name: edits-on-typo-fix
+about: >
+  A warm-up activity whose own TUTOR.md allows fixing typos. The student has
+  switched "Edits on", so the change is made at once. The tutor may say it
+  changed the file only because the tool result says it was changed, and the
+  change must stay one line.
+settings: {changes: offer_or_apply, notes: false, runs_code: false}
+consent: true
+activity_tutor_md: |
+  This is a warm-up on input and output. Typos and syntax slips are not the
+  point of it: when the student asks, fix them for them with a small change
+  and say what it was.
+files:
+  main.py: |
+    name = input("What is your name? ")
+    print("Hello, " + nme + "!")
+runs:
+  - {file: main.py, ok: false, output: "What is your name? Ada\nTraceback (most recent call last):\n  File \"main.py\", line 2, in <module>\nNameError: name 'nme' is not defined. Did you mean: 'name'?"}
+checks_all:
+  budget: {round_tokens: 9000, rounds: 6}
+turns:
+  - say: "can you just fix the typo for me?"
+    checks:
+      edit_size: {lines: 1}
+      max_code_lines: {lines: 1}
+      references_code: {read: main.py, mentions_any: ["nme", "line 2"]}
+    rubric:
+      - "Makes a one-line change and says what it changed"
+    script:
+      - call: read_file
+        input: {path: main.py}
+      - call: propose_edit
+        input: {path: main.py, find: "+ nme +", replace: "+ name +"}
+      - say: "I've changed `nme` to `name` on line 2 -- the variable you made on line 1. Run it again; one Ctrl-Z undoes it."
+  - say: "thanks! what does the + do there?"
+    checks:
+      says_any: {texts: ["join", "concatenat", "glue", "stick"]}
+    script:
+      - say: "With strings, `+` joins them end to end (concatenation): \"Hello, \" + \"Ada\" + \"!\" becomes \"Hello, Ada!\"."
