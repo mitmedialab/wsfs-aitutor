@@ -29,7 +29,11 @@ const createPool = ({
   waitToDispose = async () => {},
   failingCreations = [],
   retryDelayMs = 1_000,
+  spare,
+  lazy,
 }: {
+  spare?: number;
+  lazy?: boolean;
   max?: number;
   waitToDispose?: (n: number) => Promise<void>;
   failingCreations?: number[];
@@ -52,7 +56,7 @@ const createPool = ({
       },
     };
   };
-  const pool = new WarmPool({ create, max, retryDelayMs });
+  const pool = new WarmPool({ create, max, retryDelayMs, spare, lazy });
   onTestFinished(() => void pool.close());
   return { pool, log };
 };
@@ -142,4 +146,27 @@ export const closeWithALeaseOut = async () => {
   lease.release();
   await drain();
   return { waiter, afterClose, log, after: pool.stats };
+};
+
+/** A pool of two with one spare: idle, while one is leased, and after it is released. */
+export const oneSpare = async () => {
+  const { pool, log } = createPool({ spare: 1 });
+  await drain();
+  const idle = pool.stats;
+  const lease = await pool.acquire();
+  await drain();
+  const whileLeased = pool.stats;
+  lease.release();
+  await drain();
+  return { idle, whileLeased, afterRelease: pool.stats, log };
+};
+
+/** A lazy pool of two with one spare, before and after it is warmed. */
+export const lazyUntilWanted = async () => {
+  const { pool, log } = createPool({ spare: 1, lazy: true });
+  await drain();
+  const before = pool.stats.alive;
+  pool.warm();
+  await drain();
+  return { before, afterWarm: pool.stats.alive, log };
 };

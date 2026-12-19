@@ -36,6 +36,12 @@ export const kernelPoolFor = (
   override: FileOverride,
 ): KernelPool =>
   new WarmPool<Kernel>({
+    // Nothing until a Python file is opened or something asks to run one
+    // (`Runner.svelte` warms it), then ONE kernel ready, and the next started
+    // only when that one is taken: a Run is as quick as before, and a page at
+    // rest holds one Pyodide (with numpy and matplotlib) rather than two.
+    lazy: true,
+    spare: 1,
     /**
      * The kernel asks whichever terminal is running it, rather than the
      * browser.

@@ -137,6 +137,8 @@
   /** The compiler is a large download; start it when somebody opens a C++ file, not at their first Run. */
   $effect(() => {
     if (cpp) CppKernel.warm();
+    // Python's pool starts nothing until somebody could run Python.
+    else kernelPool.warm?.();
   });
 
   const history = $derived(runs ?? alone);
