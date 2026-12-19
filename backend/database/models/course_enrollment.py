@@ -3,7 +3,7 @@ from database.models.user import WithUserReference
 from database.sqlmodel_utils.tablenames import tablename
 from database.sqlmodel_utils.factory import Factory
 
-from sqlalchemy import CheckConstraint
+from sqlalchemy import CheckConstraint, Index
 from sqlalchemy.schema import SchemaItem
 from sqlmodel import Field
 
@@ -29,6 +29,9 @@ class CourseEnrollment(
             "role IN ('student', 'assistant', 'instructor')",
             name="role",
         ),
+        # One enrollment per person per course: a second one made every later
+        # `role_in_course` a coin toss and `.one()` a 500 (migration 0002).
+        Index("ix_course_enrollments_one_per_person", "user_id", "course_id", unique=True),
     )
 
     role: str = Field(

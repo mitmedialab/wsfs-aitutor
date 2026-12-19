@@ -49,6 +49,7 @@ import hashlib
 from typing import Literal
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -56,7 +57,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from database.models.course_enrollment import CourseEnrollment
 from database.models.course_activity import CourseActivity, ActivitySlug
 from database.models.user import User
-from database.sqlmodel_utils.associations import ID
+from database.sqlmodel_utils.associations import ID, get_id
 from database.sqlmodel_utils.locks import one_at_a_time
 from lti.launch import Launch, LaunchRefusal
 from lti.models import LtiContext, LtiPerson, LtiPlatform
@@ -172,15 +173,15 @@ async def enroll(session: AsyncSession, user: User, course_id: ID) -> None:
         raise LaunchRefusal(GUEST_REFUSAL, 403)
     user_id = user.id
     await one_at_a_time(session, "enroll", user_id, course_id)
-    enrollment = (
-        await session.exec(
-            select(CourseEnrollment.id)
-            .where(col(CourseEnrollment.user_id) == user_id)
-            .where(col(CourseEnrollment.course_id) == course_id)
-        )
-    ).first()
-    if enrollment is None:
-        session.add(CourseEnrollment(user_id=user_id, course_id=course_id))
+    # ON CONFLICT, not check-then-add: the admin route's upsert does not take
+    # this advisory lock, so a launch racing it would otherwise meet the
+    # unique index (migration 0002) as a 500. An existing enrollment keeps
+    # its role.
+    await session.exec(  # type: ignore[call-overload]
+        insert(CourseEnrollment)
+        .values(id=get_id(), user_id=user_id, course_id=course_id, role="student")
+        .on_conflict_do_nothing(index_elements=["user_id", "course_id"])
+    )
     await session.commit()
 
 

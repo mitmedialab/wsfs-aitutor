@@ -55,6 +55,7 @@ import secrets
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 from sqlalchemy import delete, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import col, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -62,7 +63,7 @@ from database.models.course_activity import ActivitySlug
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
-from database.sqlmodel_utils.associations import ID
+from database.sqlmodel_utils.associations import ID, get_id
 from routes import filesystems
 from routes.auth import refresh_token_cookie_key, set_refresh_token_cookie, user_id_in_token_key, version_in_token_key
 from routes.dependencies import (
@@ -369,7 +370,14 @@ async def redeem_guest_link(
             await db_session.flush()
             user_id = guest.id
             set_refresh_token_cookie(response, guest.id, guest.refresh_token_version)
-        db_session.add(WorkspaceSubscription(user_id=user_id, workspace_id=workspace_id, by_guest_link=True))
+        # ON CONFLICT: `/workspace/subscribe` does not take this row lock, so
+        # a join racing the redeem would otherwise meet the unique index
+        # (migration 0002) as a 500. Whichever landed first is the way in.
+        await db_session.exec(  # type: ignore[call-overload]
+            insert(WorkspaceSubscription)
+            .values(id=get_id(), user_id=user_id, workspace_id=workspace_id, by_guest_link=True)
+            .on_conflict_do_nothing(index_elements=["workspace_id", "user_id"])
+        )
     await db_session.commit()
 
     slug = (

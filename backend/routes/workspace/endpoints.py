@@ -271,12 +271,21 @@ async def subscribe_to_workspace(
         )
 
     if subscription is None:
-        subscription = await WorkspaceSubscription.Get_Or_Create(
-            db_session,
-            WorkspaceSubscription(user_id=user_id, workspace_id=workspace_id),
-            lambda cls: cls.user_id == user_id,
-            lambda cls: cls.workspace_id == workspace_id,
+        # Two joins at once (a double click, two tabs) make one row: the
+        # unique index decides, and the loser reads the winner's.
+        await db_session.exec(
+            insert(WorkspaceSubscription)
+            .values(id=get_id(), user_id=user_id, workspace_id=workspace_id)
+            .on_conflict_do_nothing(index_elements=["workspace_id", "user_id"])
         )
+        await db_session.commit()
+        subscription = (
+            await db_session.exec(
+                select(WorkspaceSubscription)
+                .where(WorkspaceSubscription.workspace_id == workspace_id)
+                .where(WorkspaceSubscription.user_id == user_id)
+            )
+        ).one_or_none()
 
     if subscription is None:
         raise HTTPException(

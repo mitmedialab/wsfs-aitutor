@@ -57,7 +57,9 @@ from wsfs.main import clone, place
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
+from database.sqlmodel_utils.associations import get_id
 from sqlmodel import select, col
 from sqlmodel.ext.asyncio.session import AsyncSession
 from slugify import slugify
@@ -558,8 +560,8 @@ async def add_activity_block(
     lift such a block. Hiding is from the list `/activity/all` gives.
     422 for a role block that names no course role.
 
-    Nothing makes a block unique: adding one twice stores two, and lifting
-    it then fails (500). Lifting one that isn't there does nothing.
+    Adding one that is there already does nothing (a unique index makes
+    it one row); lifting one that isn't there does nothing.
     """
     activity_id = decode_uuid(request.activity_id)
     await roles.require_activity(db_session, user_id, activity_id)
@@ -572,13 +574,18 @@ async def add_activity_block(
         )
     if request.action == "add":
         if request.type == "role":
-            await ActivityRoleAccessBlock(
-                activity_id=activity_id, role=request.value
-            ).create(db_session)
+            await db_session.exec(
+                insert(ActivityRoleAccessBlock)
+                .values(id=get_id(), activity_id=activity_id, role=request.value)
+                .on_conflict_do_nothing(index_elements=["activity_id", "role"])
+            )
         else:
-            await ActivityUserAccessBlock(
-                activity_id=activity_id, user_id=decode_uuid(request.value)
-            ).create(db_session)
+            await db_session.exec(
+                insert(ActivityUserAccessBlock)
+                .values(id=get_id(), activity_id=activity_id, user_id=decode_uuid(request.value))
+                .on_conflict_do_nothing(index_elements=["activity_id", "user_id"])
+            )
+        await db_session.commit()
     else:
         if request.type == "role":
             model = (
@@ -678,9 +685,8 @@ async def batch_activity_block(
 ):
     """Block, or unblock, the users with these emails from an activity.
 
-    Best effort, one user at a time: a failure for one is printed and the
-    rest carry on. Adding a block a user already has stores a second, and
-    removing then fails for that user, silently. Answers nothing.
+    Emails that name nobody are skipped. Adding a block a user already has
+    does nothing. Answers nothing.
     """
     activity_id = decode_uuid(request.activity_id)
     await roles.require_activity(db_session, user_id, activity_id)
@@ -692,14 +698,13 @@ async def batch_activity_block(
     ).all()
 
     if request.action == "add":
-        for id in ids:
-            try:
-                await ActivityUserAccessBlock(
-                    activity_id=activity_id,
-                    user_id=id,
-                ).create(db_session)
-            except Exception as e:
-                print(e)
+        if ids:
+            await db_session.exec(
+                insert(ActivityUserAccessBlock)
+                .values([dict(id=get_id(), activity_id=activity_id, user_id=id) for id in ids])
+                .on_conflict_do_nothing(index_elements=["activity_id", "user_id"])
+            )
+            await db_session.commit()
     else:
         for id in ids:
             try:

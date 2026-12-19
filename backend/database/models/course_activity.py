@@ -9,7 +9,7 @@ from utils.time import now
 
 import pydantic
 from pydantic import BaseModel
-from sqlalchemy import UniqueConstraint
+from sqlalchemy import Index, UniqueConstraint
 from sqlalchemy.schema import SchemaItem
 from sqlmodel import Field, SQLModel, TIMESTAMP, and_, select, Column
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -231,6 +231,10 @@ class ActivityRoleAccessBlock(
     course sees (`/activity/all`). A platform admin is judged by their
     role there too."""
 
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
+        Index("ix_activity_role_access_blocks_one_per_role", "activity_id", "role", unique=True),
+    )
+
     role: str = Field(
         nullable=False,
         description="A role that is restricted from accessing the activity.",
@@ -246,6 +250,10 @@ class ActivityUserAccessBlock(
 ):
     """Hides an activity from one user, in the list they see
     (`/activity/all`)."""
+
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
+        Index("ix_activity_user_access_blocks_one_per_person", "activity_id", "user_id", unique=True),
+    )
 
 
 class ActivitySlug(

@@ -53,7 +53,7 @@ async def _fresh_database() -> AsyncIterator[tuple[dict[str, str], asyncpg.Conne
         await admin.close()
 
 
-def _alembic(env: dict[str, str], *step: str) -> None:
+def _alembic(env: dict[str, str], *step: str) -> str:
     result = subprocess.run(
         [sys.executable, "-m", "alembic", "--config", "alembic.ini", *step],
         cwd=BACKEND,
@@ -64,6 +64,7 @@ def _alembic(env: dict[str, str], *step: str) -> None:
     assert result.returncode == 0, (
         f"alembic {' '.join(step)}:\n{result.stdout}\n{result.stderr}"
     )
+    return result.stdout + result.stderr
 
 
 async def test_the_migrations_build_what_the_models_declare():
@@ -189,3 +190,102 @@ async def test_heads_refuse_a_history_two_writers_broke():
         )
         assert result.returncode != 0
         assert "two rows of one property at one position" in result.stderr
+
+
+async def test_one_membership_each_keeps_the_least_privileged_duplicate_and_archives_the_rest():
+    """Revision 0002, on rows as `initial` let them be: duplicate enrollments,
+    subscriptions and blocks, as double submits made them. The survivor is
+    the least privileged row (an enrollment's lowest role, the guest-link
+    subscription), ties to the smallest id."""
+    async with _fresh_database() as (env, connection):
+        _alembic(env, "upgrade", "initial")
+        user, other, course, activity, workspace = (uuid.uuid4() for _ in range(5))
+        await connection.execute(
+            "INSERT INTO users (id, email, refresh_token_version)"
+            " VALUES ($1, 'a@x', 0), ($2, 'b@x', 0)",
+            user, other,
+        )
+        await connection.execute(
+            "INSERT INTO courses (id, name, description) VALUES ($1, 'c', '')", course
+        )
+        await connection.execute(
+            "INSERT INTO course_activities (id, course_id, name, peer_to_peer, released_at, timestamp)"
+            " VALUES ($1, $2, 'a', false, now(), now())",
+            activity, course,
+        )
+        await connection.execute(
+            "INSERT INTO workspaces (id, kind, name, shared, user_id, activity_id)"
+            " VALUES ($1, 'work', 'w', false, $2, $3)",
+            workspace, user, activity,
+        )
+        # Enrolled three times: as a student by a launch, as an instructor by an admin, again as a student.
+        for role in ("student", "instructor", "student"):
+            await connection.execute(
+                "INSERT INTO course_enrollments (id, user_id, course_id, role) VALUES ($1, $2, $3, $4)",
+                uuid.uuid4(), user, course, role,
+            )
+        await connection.execute(
+            "INSERT INTO course_enrollments (id, user_id, course_id, role) VALUES ($1, $2, $3, 'student')",
+            uuid.uuid4(), other, course,
+        )
+        # Joined twice, once by a guest link.
+        for by_guest_link in (True, False):
+            await connection.execute(
+                "INSERT INTO workspace_subscriptions (id, workspace_id, user_id, by_guest_link) VALUES ($1, $2, $3, $4)",
+                uuid.uuid4(), workspace, other, by_guest_link,
+            )
+        for _ in range(2):
+            await connection.execute(
+                "INSERT INTO activity_user_access_blocks (id, activity_id, user_id) VALUES ($1, $2, $3)",
+                uuid.uuid4(), activity, other,
+            )
+            await connection.execute(
+                "INSERT INTO activity_role_access_blocks (id, activity_id, role) VALUES ($1, $2, 'assistant')",
+                uuid.uuid4(), activity,
+            )
+
+        upgraded = _alembic(env, "upgrade", "head")
+        _alembic(env, "check")
+
+        assert "course_enrollments: 2 duplicate row(s)" in upgraded, upgraded
+
+        enrollments = await connection.fetch(
+            "SELECT user_id, role FROM course_enrollments WHERE course_id = $1 ORDER BY role", course
+        )
+        assert sorted((row["user_id"], row["role"]) for row in enrollments) == sorted(
+            [(user, "student"), (other, "student")]
+        )
+        subscriptions = await connection.fetch(
+            "SELECT by_guest_link FROM workspace_subscriptions WHERE workspace_id = $1", workspace
+        )
+        assert [row["by_guest_link"] for row in subscriptions] == [True]
+        assert await connection.fetchval("SELECT count(*) FROM activity_user_access_blocks") == 1
+        assert await connection.fetchval("SELECT count(*) FROM activity_role_access_blocks") == 1
+
+        archived = await connection.fetch(
+            "SELECT table_name, row FROM migration_archive WHERE revision = '0002_one_membership_each' ORDER BY table_name"
+        )
+        assert [row["table_name"] for row in archived] == [
+            "activity_role_access_blocks",
+            "activity_user_access_blocks",
+            "course_enrollments",
+            "course_enrollments",
+            "workspace_subscriptions",
+        ]
+
+        # The constraint now holds: a second enrollment is refused by the database.
+        try:
+            await connection.execute(
+                "INSERT INTO course_enrollments (id, user_id, course_id, role) VALUES ($1, $2, $3, 'student')",
+                uuid.uuid4(), other, course,
+            )
+        except asyncpg.UniqueViolationError:
+            pass
+        else:
+            raise AssertionError("a second enrollment was stored")
+
+        # Down and up again: the indexes go and come back; the archive stays.
+        _alembic(env, "downgrade", "initial")
+        assert await connection.fetchval("SELECT count(*) FROM migration_archive") == 5
+        _alembic(env, "upgrade", "head")
+        assert await connection.fetchval("SELECT count(*) FROM migration_archive") == 5
