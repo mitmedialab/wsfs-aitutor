@@ -14,6 +14,7 @@ from routes import (
     call,
     collaboration,
     desmos,
+    health,
     lti,
     user,
 )
@@ -179,6 +180,7 @@ app.add_middleware(
 #     print(f"Request to {request.url.path} took {process_time} seconds")
 #     return response
 
+app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(agent_login.router)
 

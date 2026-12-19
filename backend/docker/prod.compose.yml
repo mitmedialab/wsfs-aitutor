@@ -10,6 +10,15 @@ services:
       file: common.compose.yml
       service: app
     restart: unless-stopped
+    # LIVENESS only (`/healthz` touches no database): Docker marks the app
+    # unhealthy when the process stops answering. Readiness (`/readyz`) is
+    # for people and deploys, not restarts.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:80/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
     volumes:
       - ${HOST_STATIC_DIR:-../static}:/app/static:ro
       # Only when BLOB_S3_BUCKET is empty: then every stored file is here.

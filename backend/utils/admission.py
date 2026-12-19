@@ -76,16 +76,16 @@ that the answer arrives while somebody still wants it.
 
 RETRY_AFTER_SECONDS = 2
 
-UNQUEUED_PATHS = ("/health", "/healthz")
+UNQUEUED_PATHS = ("/health", "/healthz", "/readyz")
 """Paths that must answer while everything else is being refused.
 
 A liveness probe behind the gate turns "busy" into "restarted", which is the
 one response guaranteed to make a saturated server worse.
 
-NOTHING SERVES THESE YET. There is no health route in this app and the
-Caddyfile checks nothing, so today this list protects a door that does not
-exist. It is here so that adding the route is all anybody has to remember,
-and it is listed as insurance rather than as a protection now in force.
+Served by `routes/health.py`: `/healthz` (the process answers; what Docker's
+healthcheck asks) and `/readyz` (the database answers and is migrated; what
+Caddy and a deploy wait for). `/readyz` holds one connection for one
+`SELECT`, so leaving it ungated costs at most that.
 """
 
 LONG_LIVED_SUFFIXES = ("/stream", "/collaboration/rooms/watch")
@@ -137,6 +137,9 @@ pile up.
 class Admission:
     """Refuse early, cheaply, and with a number attached.
 
+    `Admission.latest` is the gate the app built, so `/readyz` can report
+    its counters.
+
     PLAIN ASGI, not `BaseHTTPMiddleware`: the gate sits in front of every
     request, and `BaseHTTPMiddleware` costs a task group and a pair of body
     streams per request (about 3 ms of CPU per save on the perf harness,
@@ -153,6 +156,8 @@ class Admission:
     before starting a response releases it on the way out.
     """
 
+    latest: "Admission | None" = None
+
     def __init__(
         self,
         app,  # pyright: ignore[reportMissingParameterType]
@@ -166,6 +171,7 @@ class Admission:
         model_limit: int = MODEL_LIMIT,
     ) -> None:
         self.app = app
+        Admission.latest = self
         self.limit = max(1, limit)
         self.model_limit = max(1, model_limit)
         self._wait = wait_seconds

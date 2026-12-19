@@ -23,6 +23,12 @@
 	# as they are written: Caddy flushes `text/event-stream` at once.
 	reverse_proxy app:80
 
+	# Nothing a browser sends is this big except a file's bytes (64 MB at most,
+	# wsfs/backend.py): refuse the rest before the backend reads it.
+	request_body {
+		max_size 70MB
+	}
+
 	# Read by backend/cli/health.sh. Caddy rolls it at 100 MB.
 	log {
 		output file /var/log/caddy/access.log

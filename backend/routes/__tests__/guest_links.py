@@ -664,6 +664,8 @@ NEEDS_NO_SIGN_IN = {
     ("GET", "/desmos.js"),
     ("GET", "/call/available"),
     ("POST", "/workspace/guest-link/redeem"),
+    ("GET", "/healthz"),
+    ("GET", "/readyz"),
 }
 """Routes that ask nobody who they are: a guest is nobody special to them."""
 
