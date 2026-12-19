@@ -105,11 +105,24 @@ def b64url_decode_to_str(data: str) -> str | None:
         return None
 
 
+def local_route(route: str | None) -> str | None:
+    """`route` if it is a path on this site, else None.
+
+    The landing is `base_uri + route`, so anything not starting with one `/`
+    would change the HOST, not the path: `@evil.example` turns the base into
+    userinfo, `.evil.example` extends its name (audit finding S2, an open
+    redirect after sign-in). The same rule as `/dev/session` (`routes/dev.py`).
+    """
+    if route is None or not route.startswith("/") or route.startswith("//"):
+        return None
+    return route
+
+
 async def create_state(db_session: AsyncSession, route: Optional[str]) -> str:
     """A fresh OAuth `state`, remembering `route` (base64url) as where the
-    sign-in should land. A `route` that does not decode is dropped, and the
-    sign-in lands on the home page."""
-    route = b64url_decode_to_str(route) if route else None
+    sign-in should land. A `route` that does not decode, or is not a local
+    path (`local_route`), is dropped, and the sign-in lands on the home page."""
+    route = local_route(b64url_decode_to_str(route)) if route else None
     if route is not None:
         max_attempts = 10
         for _ in range(max_attempts):
@@ -156,7 +169,8 @@ async def get_redirect_uri(
     ).one_or_none()
 
     if redirect_entry is not None:
-        redirect_uri += redirect_entry.route
+        # Checked again here: a row stored before the check existed is dropped.
+        redirect_uri += local_route(redirect_entry.route) or ""
         background_tasks.add_task(delete_redirect, redirect_entry.id)
 
     return redirect_uri
