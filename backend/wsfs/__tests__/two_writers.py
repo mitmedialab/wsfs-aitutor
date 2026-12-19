@@ -116,3 +116,35 @@ async def test_a_unique_position_per_entry_is_the_databases_rule(
         raise AssertionError("a second text row at position 1 was accepted")
     except IntegrityError:
         await test_session.rollback()
+
+
+async def test_one_live_name_per_folder_is_the_databases_rule(
+    test_session: TestSession, test_client: TestClient
+):
+    """Name uniqueness among live siblings was the controller's promise; the
+    heads make it the database's, checked at commit."""
+    from sqlalchemy.exc import IntegrityError
+
+    await tables(test_session)
+    course, activity, _ = await a_course(test_session)
+    alice, alices = await someone(test_session, (course, "student"))
+    workspace = await work_of(test_session, alice, activity)
+    entry = uuid4()
+    assert (
+        await test_client.post(
+            f"/wsfs/workspaces/{workspace.id}/transactions", headers=alices, json=created(entry, "main.py")
+        )
+    ).status_code == 200
+    head = (await test_session.exec(select(wsfs.Head).where(wsfs.Head.entry_id == entry))).one()
+    twin = uuid4()
+    test_session.add(wsfs.Entry(id=twin, workspace_id=workspace.id, type=wsfs.Type.FILE))
+    await test_session.flush()
+    test_session.add(
+        wsfs.Head(**{**head.model_dump(), "entry_id": twin, "name_version": mint(), "modified_version": mint()})
+    )
+    await test_session.flush()  # deferred: a unit of work may hold two for a moment
+    try:
+        await test_session.commit()
+        raise AssertionError("two live main.py at the root were committed")
+    except IntegrityError:
+        await test_session.rollback()

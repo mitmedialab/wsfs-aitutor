@@ -118,6 +118,32 @@ GROUP BY e.workspace_id
 """
 
 
+ONE_LIVE_NAME = """
+ALTER TABLE wsfs_heads ADD CONSTRAINT wsfs_heads_one_live_name
+EXCLUDE USING btree (
+    workspace_id WITH =,
+    COALESCE(parent_entry_id, '00000000-0000-0000-0000-000000000000'::uuid) WITH =,
+    name WITH =)
+WHERE (NOT deleted) DEFERRABLE INITIALLY DEFERRED
+"""
+"""Name uniqueness among live siblings, which the controller's queue used to
+be the only thing holding. Deferred to commit: a create that collides is
+applied as asked and renamed at the end of its unit of work."""
+
+
+def _refuse_two_live_names() -> None:
+    rows = op.get_bind().execute(sa.text(
+        "SELECT workspace_id, parent_entry_id, name, count(*) FROM wsfs_heads WHERE NOT deleted "
+        "GROUP BY 1, 2, 3 HAVING count(*) > 1 LIMIT 20"
+    )).all()
+    if rows:
+        raise RuntimeError(
+            "Some folders hold two live entries of one name, which only a second "
+            "writer could have made. Rename one of each before upgrading:\n  "
+            + "\n  ".join(f"workspace {w} folder {p} name {n!r} x{c}" for w, p, n, c in rows)
+        )
+
+
 def upgrade() -> None:
     _refuse_duplicate_positions()
     op.create_table('wsfs_workspace_heads',
@@ -151,6 +177,8 @@ def upgrade() -> None:
     op.create_index('ix_wsfs_heads_siblings', 'wsfs_heads', ['workspace_id', 'parent_entry_id', 'name'], unique=False)
     op.execute(BACKFILL_HEADS)
     op.execute(BACKFILL_POSITIONS)
+    _refuse_two_live_names()
+    op.execute(ONE_LIVE_NAME)
     op.drop_index(op.f('ix_wsfs_blob_content_entry_id'), table_name='wsfs_blob_content')
     op.drop_index(op.f('ix_wsfs_blob_content_id'), table_name='wsfs_blob_content')
     op.drop_index(op.f('ix_wsfs_blob_content_position'), table_name='wsfs_blob_content')
@@ -185,6 +213,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("ALTER TABLE wsfs_heads DROP CONSTRAINT wsfs_heads_one_live_name")
     op.drop_index('ix_wsfs_text_content_entry_position', table_name='wsfs_text_content')
     op.create_index(op.f('ix_wsfs_text_content_entry_position'), 'wsfs_text_content', ['entry_id', 'position'], unique=False)
     op.create_index(op.f('ix_wsfs_text_content_position'), 'wsfs_text_content', ['position'], unique=False)

@@ -50,7 +50,8 @@ from uuid import UUID
 from sqlalchemy import CheckConstraint, Index, LargeBinary, UniqueConstraint, TIMESTAMP
 from sqlalchemy.sql.schema import SchemaItem
 from sqlalchemy.types import TypeEngine
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import column, text
+from sqlalchemy.dialects.postgresql import JSONB, ExcludeConstraint
 from sqlmodel import Field, SQLModel
 
 from database.sqlmodel_utils.associations import (
@@ -541,9 +542,24 @@ class Head(name_table("heads"), table=True):
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         Index("ix_wsfs_heads_siblings", "workspace_id", "parent_entry_id", "name"),
+        ExcludeConstraint(
+            (column("workspace_id"), "="),
+            (text("COALESCE(parent_entry_id, '00000000-0000-0000-0000-000000000000'::uuid)"), "="),
+            (column("name"), "="),
+            name="wsfs_heads_one_live_name",
+            using="btree",
+            where=text("NOT deleted"),
+            deferrable=True,
+            initially="DEFERRED",
+        ),
     )
     """A folder's children by name: what name uniqueness, settling and
-    `children` ask. Its leading column is also a workspace's whole tree."""
+    `children` ask. Its leading column is also a workspace's whole tree.
+
+    ONE LIVE ENTRY PER NAME PER FOLDER, held by the database at commit. A
+    unit of work may hold two for a moment -- a create that collides is
+    applied as asked and renamed at the end (`service.settle`) -- which is
+    why the check is deferred to commit rather than made per row."""
 
 
 class WorkspaceHead(name_table("workspace_heads"), table=True):
