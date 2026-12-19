@@ -146,6 +146,10 @@ class Reconciliation:
     applied_transactions: list[UUID] = field(default_factory=list)
     rejected_transactions: list[RejectedTransaction] = field(default_factory=list)
     events: list[CommittedEvent] = field(default_factory=list)
+    stored: list[tuple[UUID, UUID]] = field(default_factory=list)
+    """(entry, version) of each room's own write this outbox landed, in order:
+    noted to the keeper after commit, as `apply_within` does for a single
+    write, so no client has to send `/rooms/{entry}/stored` afterwards."""
 
     def record(self, transaction: UUID, outcome: service.Outcome) -> None:
         self.events.extend(outcome.events)
@@ -213,6 +217,11 @@ async def reconcile(
         )
         stillborn.note(request, outcome)
         reconciliation.record(request.transaction, outcome)
+        # Only a write applied NOW: a recognized replay was noted when it
+        # first landed, and noting it again could move a room's standing
+        # back past writes that came after it.
+        if outcome.events and _room_holds(request, outcome):
+            reconciliation.stored.append((request.id, request.transaction))
     return reconciliation
 
 
@@ -311,6 +320,8 @@ async def initialize_within(
         reconciliation.events.extend(await service.settle(submission))
         response = await _snapshot_and_token(backend, submission, reconciliation)
         await submission.session.commit()
+        for entry, version in reconciliation.stored:
+            await backend.keeper.note_stored(str(entry), str(version))
         return response, reconciliation.events
 
 

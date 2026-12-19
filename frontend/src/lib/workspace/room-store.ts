@@ -62,8 +62,9 @@ export class RoomStore {
         if (answer.rejected) return void this.#retryAfterRefusal();
         this.#refusals = 0;
         this.room.base = transaction;
-        // The host already knows; this keeps its durable copy level.
-        void this.room.rooms.host.markStored(this.room.entry, transaction);
+        // No `markStored` note: the host moved the room's standing in the
+        // request that landed the write, whether `/transactions` or a
+        // reconnect's Initialize did (`wsfs/main.py` `_room_holds`).
       },
       // Never answered: its bytes were lost on this machine. The room still holds the text, so it is stored again.
       () => void this.#retryAfterRefusal(),
