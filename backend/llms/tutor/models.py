@@ -60,6 +60,21 @@ class ChatQuestion(  # pyright: ignore[reportUnsafeMultipleInheritance]
     kind: str = Field(default="question", nullable=False)
     """`question` when the person typed it, the only kind written here."""
 
+    system: str | None = Field(default=None, nullable=True)
+    """The caller's standing instructions for this question
+    (`UserQuery.system`), as the model was given them, ahead of the
+    conversation. Only course staff, platform admins and a development server
+    may send them (`routes.ask`). KEPT, because an answer cannot be audited
+    without what the model was told: a transcript that shows an innocent
+    question and a full solution, and not the instruction that asked for it,
+    is a transcript that lies."""
+
+    context: str | None = Field(default=None, nullable=True)
+    """What the caller sent with the question but not as its text
+    (`UserQuery.context`) -- a nudge banner's account of why it asked, say.
+    Anybody may send it; it goes to the model as part of the question, so it
+    is kept for the same reason as `system`."""
+
     utc_offset: int | None = Field(default=None, nullable=True)
     """The clock the person was reading -- see `ActedRow.utc_offset`."""
 

@@ -635,6 +635,8 @@ def build_question_rows(
             snapshot=query.workspace_snapshot_id,
             text=query.text,
             utc_offset=query.offset,
+            system=(query.system or "").strip() or None,
+            context=(query.context or "").strip() or None,
         )
     ]
     entries: set[UUID] = set()

@@ -22,7 +22,9 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi import Path as APIPath
 from fastapi.responses import JSONResponse, StreamingResponse
 
+import mode
 from database.sqlmodel_utils.associations import now
+from routes import roles
 from routes.dependencies import authorize_workspace_access
 from routes.workspace import starter_files
 from routes.tutor_settings import (
@@ -77,6 +79,18 @@ async def generations_dependency() -> tutoring.Generations:
 
 
 router = APIRouter(prefix="/wsfs")
+
+
+async def may_instruct(session: Any, user: UUID, course_id: UUID | None) -> bool:
+    """Whether `user` may put standing instructions (`UserQuery.system`) ahead
+    of a question in this course: its staff, a platform admin, or anybody on
+    a development server. A student may not: their instructions would be said
+    to the model as the system, above the course's own."""
+    if mode.dev_mode:
+        return True
+    if course_id is None:
+        return await roles.is_platform_admin(session, user)
+    return await roles.may_administer_course(session, user, course_id)
 
 
 # -- the tutor ---------------------------------------------------------------------
@@ -136,6 +150,12 @@ async def ask(
             else query.model
         )
         member = await answers(session, user, settings)
+        if query.system is not None and not await may_instruct(session, user, settings.course_id):
+            raise HTTPException(
+                403,
+                "Only course staff may send standing instructions (`system`) with a question; "
+                "how the tutor teaches is the course's TUTOR.md.",
+            )
     levels = thinking_for(settings, model, catalog) if model is not None else ()
     if is_configured and query.thinking_level is not None and query.thinking_level not in levels:
         raise HTTPException(
