@@ -30,11 +30,13 @@ be taken back on its own with one button. See `frontend/src/lib/documents/regist
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from llms.providers.base import Tool
 
 from .kit import Kit
 
-SYSTEM = """\
+INTRODUCTION = """\
 A STRUCTURED DOCUMENT IS ON THEIR SCREEN, in an editor made for it. Each \
 question lists the files on their screen, and says which each document is and \
 how big; a small one comes with it whole, as read_document gives it: do not \
@@ -51,19 +53,25 @@ Talk about the document the way the student sees it ("your third card", "the \
 hi-hat on the off-beats", "the second cell"), not in paths or JSON, unless \
 they are looking at the JSON themselves.
 
-The formats:
+The formats:"""
+"""What a tutor is told about documents, before the formats on screen."""
+
+FORMATS: dict[str, str] = {
+    "cards": """\
 - cards (a flashcard deck): {title, about, cards: [{id, front, back, hint, \
 box, seen, missed, by}]}. `box` is the Leitner box, 1 (still learning) to 5 \
 (knows it); seen/missed count their self-graded study. Cards with a high \
 `missed` or a low box are what they find hard. A card you add needs a fresh \
 short `id` and "by": "tutor", box 1, seen 0, missed 0. Good cards ask one \
-thing, in the student's own terms, and make them recall rather than recognize.
+thing, in the student's own terms, and make them recall rather than recognize.""",
+    "beat": """\
 - beat (a step sequencer): {title, tempo, length, scale, root, tracks: [{id, \
 name, sound, volume, mute, steps}]}. Drum sounds (kick, snare, hat, clap) \
 have steps of 1/0; melodic sounds (bass, lead, pluck) have a scale degree \
 (0-7, counted up the scale from the root) or null for a rest -- every note is \
 in the scale, so nothing can sound wrong. Step i is a 16th note; steps 0, 4, \
-8, 12 are the beats.
+8, 12 are the beats.""",
+    "circuit": """\
 - circuit (a DC breadboard, solved live): {title, notes, parts: [{id, kind, \
 from, to, value, closed, label, by}]}. kind is wire, battery, resistor, bulb, \
 switch, ammeter or voltmeter; from/to are grid points [column, row] (columns \
@@ -73,11 +81,13 @@ value is volts for a battery (from is its - end, to its +) and ohms for a \
 resistor or bulb; closed is a switch's state. The description gives the \
 NODES (points joined by wire) and the solved current, voltage and power of \
 every part, and names shorts and open loops: reason from it, it is exact. A \
-part you add needs a fresh short id and "by": "tutor".
+part you add needs a fresh short id and "by": "tutor".""",
+    "notebook": """\
 - notebook (Jupyter): cells[i] has cell_type, source (the code or markdown), \
 outputs. Edit a cell's source with set on `cells[i].source` (a string); add a \
 cell with insert into `cells` of {"cell_type": "code", "source": "..."}. You \
-cannot run the student's cells; ask them to.
+cannot run the student's cells; ask them to.""",
+    "molecule": """\
 - molecule (a molecular model kit): {name, notes, atoms: [{id, element, x, \
 y, charge, by}], bonds: [{id, a, b, order, by}]}. Bonds name two atoms by \
 id; order is 1, 2 or 3. Hydrogens are atoms like any other. x is right and \
@@ -86,17 +96,39 @@ description gives the formula, each atom's bonds and lone pairs, and every \
 atom whose bonds do not add up -- that is where a Lewis structure is wrong. \
 To add an atom with a bond, insert into `atoms` and into `bonds` in one call, \
 both with "by": "tutor" and fresh short ids. Removing an atom: remove its \
-bonds too, in the same call.
+bonds too, in the same call.""",
+    "reading": """\
 - reading (an interactive reading): {title, blocks: [{id, kind, text, \
 prompt, options: [{text, correct, why}], expected, answer, checked}]}. kind \
 is text (the reading itself, in `text`) or an exercise: choice, multi \
 (select all), short or code. The student's answer is `answer`: option \
 letters for choice and multi ("b", "a,c"), else what they wrote. The \
 description lists each exercise with its answer and whether it is right. An \
-exercise's answer is the student's: never fill one in.
-- json: any JSON; edit what they ask about, keep its shape.\
-"""
-"""What a tutor is told about documents, with every question that has one on screen."""
+exercise's answer is the student's: never fill one in.""",
+    "json": """\
+- json: any JSON; edit what they ask about, keep its shape.""",
+}
+"""How to read each format, by its `EditorView.kind`, in the order they are told."""
+
+
+def system(formats: Iterable[str] | None = None) -> str:
+    """What a tutor is told about documents, with every question that has one
+    on screen: how to read each of `formats` (the kinds on screen), in
+    `FORMATS`' order; every format with None. A kind it knows nothing of
+    (a format newer than this server) is told of as JSON.
+
+    ONLY THE FORMATS ON SCREEN, so a question with a notebook open does not
+    carry how to read a beat, a circuit and a molecule. The text for one set
+    of formats is always the same, so it still makes a stable prefix for the
+    provider's cache across a session's questions."""
+    wanted = set(FORMATS) if formats is None else set(formats)
+    if wanted - set(FORMATS):
+        wanted.add("json")
+    return "\n".join([INTRODUCTION, *(text for name, text in FORMATS.items() if name in wanted)])
+
+
+SYSTEM = system()
+"""What a tutor is told about documents when every format is described."""
 
 CHANGES_SYSTEM = """\
 To change the document:
@@ -197,12 +229,14 @@ TOOLS: list[Tool] = [
 
 
 
-def kit(changes: bool) -> Kit:
+def kit(changes: bool, formats: Iterable[str] | None = None) -> Kit:
     """The document's tools, and what the tutor is told about them: with
-    `edit_document`, or without."""
+    `edit_document`, or without; told how to read `formats` (the kinds of
+    the documents on screen), or every format with None."""
+    told = system(formats)
     if changes:
-        return Kit(system=f"{SYSTEM}\n\n{CHANGES_SYSTEM}", tools=tuple(TOOLS))
-    return Kit(system=SYSTEM, tools=tuple(tool for tool in TOOLS if tool.name not in CHANGE_TOOLS))
+        return Kit(system=f"{told}\n\n{CHANGES_SYSTEM}", tools=tuple(TOOLS))
+    return Kit(system=told, tools=tuple(tool for tool in TOOLS if tool.name not in CHANGE_TOOLS))
 
 
 MOST_TEXT = 60_000

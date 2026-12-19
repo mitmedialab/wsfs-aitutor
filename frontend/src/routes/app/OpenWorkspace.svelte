@@ -45,6 +45,7 @@
   import type { Enter } from "$lib/workspace/room.svelte";
   import { collaboration } from "$lib/workspace/collaboration";
   import { setDesmosAvailable, setDesmosScript } from "$lib/editors/whiteboard/desmos";
+  import { allowEditors } from "$lib/documents/views";
   import type { WorkspaceAddOn } from "$lib/addons";
   import type { Changes } from "$lib/tutor/consent.svelte";
   import type { ChatText } from "$lib/tutor/Assistant.svelte";
@@ -148,6 +149,8 @@
       layout = paneSettings.layout;
 
       setHeaders(response.starter_files);
+      // Which editors this deployment offers (`EDITORS`), before any file opens.
+      allowEditors(response.editors);
 
       at("connecting");
       const persistence = await startPersistence(response.raw_workspace_id, (issue, roomIssue) => {

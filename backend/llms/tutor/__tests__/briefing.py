@@ -290,7 +290,7 @@ async def test_what_is_on_screen_brings_its_kit_first_and_the_settings_still_hol
     assert _names(empty_board)[:4] == ["show_graph", "read_board", "view_board", "list_files"]
     with_document = await _brief(test_session, here, files_on_screen=[_deck()])
     assert _names(with_document)[:3] == ["read_document", "view_document", "list_files"]
-    assert _systems(with_document)[1] == document.kit(False).system
+    assert _systems(with_document)[1] == document.kit(False, {"cards"}).system
     assert "read_document" in with_document.server and "read_board" not in with_document.server
     question = with_document.conversation[-1]
     assert "- cells.cards, a structured document (cards), 13 characters of JSON -- Deck: Cells." in question.text
@@ -320,7 +320,7 @@ async def test_a_board_beside_a_deck_brings_both_kits_and_both_are_listed(test_s
         "view_document",
     ]
     assert "edit_document" in names
-    assert _systems(both)[1:3] == [board.kit(True).system, document.kit(True).system]
+    assert _systems(both)[1:3] == [board.kit(True).system, document.kit(True, {"cards"}).system]
     assert {"show_graph", "read_board", "read_document"} <= set(both.server)
     question = both.conversation[-1].text
     assert "- sketch.board (focused), a whiteboard, 1 item: 1 math." in question

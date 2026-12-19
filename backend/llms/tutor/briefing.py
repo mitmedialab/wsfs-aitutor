@@ -287,7 +287,7 @@ async def brief_tutor(
     if contents.boards:
         kits.append(board.kit(may_change))
     if contents.documents:
-        kits.append(document.kit(may_change))
+        kits.append(document.kit(may_change, {file.editor.kind for file in contents.documents}))
     kits.append(workspace.kit(may_change, only))
     if settings.runs_code:
         kits.append(scratch.KIT)

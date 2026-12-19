@@ -8,6 +8,8 @@ from fastapi import APIRouter, HTTPException, Response
 from httpx import AsyncClient
 from pydantic import BaseModel
 
+from routes import editors
+
 router = APIRouter(prefix="")
 desmos_api_key = os.environ.get("DESMOS_API_KEY") or None
 """OPTIONAL. Desmos graphs on the whiteboard need an API key from desmos.com;
@@ -34,7 +36,7 @@ class DesmosAvailable(BaseModel):
 @router.get("/desmos/available", operation_id="desmos.available")
 async def check_desmos_availability() -> DesmosAvailable:
     """Whether Desmos is configured, so the whiteboard can show its tool or not."""
-    return DesmosAvailable(available=desmos_api_key is not None)
+    return DesmosAvailable(available=desmos_api_key is not None and editors.offers("board"))
 
 
 @router.get("/desmos.js")

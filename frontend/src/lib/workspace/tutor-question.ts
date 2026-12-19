@@ -18,7 +18,8 @@
  */
 import { editorView } from "./editor-view";
 import type { Workspace } from "../wsfs";
-import { boards, isBoard } from "../editors/whiteboard";
+import { boards } from "../editors/whiteboard/registry.svelte";
+import { chooseView } from "../documents/views";
 import { documents } from "../documents/registry.svelte";
 import type { Conversation } from "../tutor/conversation.svelte";
 import { buildFilesOnScreen, CODE } from "../tutor/screen-files";
@@ -98,7 +99,8 @@ export const createTutorAsker = ({
     const screenFiles = buildFilesOnScreen(current.visible, {
       boardOf: (entry) => boards.all.find((one) => one.entry === entry),
       documentOf: (entry) => documents.all.find((one) => one.entry === entry),
-      isBoardPath: isBoard,
+      /** A board still opening; a `.board` file this deployment opens as text is text. */
+      isBoardPath: (path) => chooseView(path) === "board",
       /** Where they are in it: the lines in view, the cursor, a selection.
        *  The tutor is told this rather than sent the file, and reads from
        *  there. See `editor-view.ts`. */

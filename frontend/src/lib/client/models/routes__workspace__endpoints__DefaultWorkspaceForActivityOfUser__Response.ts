@@ -26,6 +26,10 @@ export type routes__workspace__endpoints__DefaultWorkspaceForActivityOfUser__Res
     chat_placeholder: string;
     layout?: 'full' | 'file' | 'file_and_chat' | 'chat';
     layout_file?: (string | null);
+    /**
+     * The editors this deployment offers (`EDITORS` on the server), by name: `notebook`, `board`, `deck`, `beat`, `circuit`, `molecule`, `reading`, `json`. Null for every one. A file whose editor is not offered opens as text.
+     */
+    editors?: (Array<string> | null);
     email?: (string | null);
     readonly?: boolean;
 };

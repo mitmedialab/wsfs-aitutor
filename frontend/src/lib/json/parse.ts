@@ -15,6 +15,7 @@
  * Writing is `compile.ts`'s; what two people editing at once come to is
  * `settle.ts`'s.
  */
+import { dialectOf as dialectByName, type Dialect } from "./dialect";
 import {
   parseTree,
   printParseErrorCode,
@@ -44,26 +45,10 @@ const ParseErrorCode = {
 } as const satisfies Record<string, number>;
 type ParseErrorCode = Code;
 
-/** How a file's text is read: `jsonc` allows comments and trailing commas, `json` neither. */
-export type Dialect = "json" | "jsonc";
+export type { Dialect } from "./dialect";
 
-/**
- * Which dialect a file is to be EDITED as, from its name -- `undefined` for
- * plain text. Comments are only allowed in `.jsonc`.
- *
- * ASKED FOR BY NAME: `.tree.json` and `.tree.jsonc`. A plain `.json` is text,
- * as it always was. Courses ship data files of megabytes as `.json`, and the
- * structured view is built for a document a person edits by hand, not for a
- * table of fifty thousand rows -- so the view is something a file opts into,
- * never something a data file falls into. Every tool outside this app still
- * reads a `.tree.json` as JSON.
- */
-export const dialectOf = (path: string): Dialect | undefined => {
-  const lower = path.toLowerCase();
-  if (lower.endsWith(".tree.jsonc")) return "jsonc";
-  if (lower.endsWith(".tree.json")) return "json";
-  return undefined;
-};
+/** Which dialect a file is to be edited as, from its name: see `dialect.ts`, where it lives so the page can ask without loading this. */
+export const dialectOf = (path: string): Dialect | undefined => dialectByName(path);
 
 /** What a value is. */
 export type Kind = "object" | "array" | "string" | "number" | "boolean" | "null";

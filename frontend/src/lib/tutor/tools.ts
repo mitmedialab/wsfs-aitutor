@@ -16,7 +16,7 @@
  * The workspace's reads are carried out on the server and never reach this
  * file.
  */
-import { boards, type BoardHandle } from "../editors/whiteboard";
+import { boards, type BoardHandle } from "../editors/whiteboard/registry.svelte";
 import { documents, type DocumentHandle } from "../documents/registry.svelte";
 import type { DocEdit } from "../json/document";
 import { Kernel, type Contents } from "../kernels/python";
