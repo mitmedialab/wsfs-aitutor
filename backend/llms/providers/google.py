@@ -6,7 +6,7 @@ it against the shapes the API streams.
 """
 
 from ..common import Msg, Usage
-from .base import Event, GetPydanticStream, GetTextStream, Provider, Tool, ToolCall, openai_tool_call
+from .base import uncached, Event, GetPydanticStream, GetTextStream, Provider, Tool, ToolCall, openai_tool_call
 from .msg_content import Part, PartUnion, extract_text, normalize_parts
 
 from dotenv import load_dotenv
@@ -392,7 +392,7 @@ def usage_from_chunk(chunk: genai_types.GenerateContentResponse) -> Usage | None
         if count is not None
     ]
     return Usage(
-        input_tokens=metadata.prompt_token_count,
+        input_tokens=uncached(metadata.prompt_token_count, metadata.cached_content_token_count),
         output_tokens=sum(output_counts) if output_counts else None,
         cache_read_tokens=metadata.cached_content_token_count,
         cache_write_tokens=None,

@@ -204,6 +204,19 @@ def uses_tools(messages: Sequence[Any]) -> bool:
     )
 
 
+def uncached(total: int | None, cached: int | None) -> int | None:
+    """Input read at full price: a vendor's total less what its cache served.
+
+    ONE MEANING FOR `Usage.input_tokens` ACROSS VENDORS. Anthropic reports
+    input that was not served from its cache; OpenAI, Gemini and OpenRouter
+    report every input token, cached or not, with the cached ones counted
+    again apart. Summed, compared or budgeted without this, a cached Gemini
+    answer reads as several times the cost of the same Claude one."""
+    if total is None or not cached:
+        return total
+    return max(0, total - cached)
+
+
 def call_arguments(raw: str) -> dict[str, Any]:
     """A call's arguments, from the JSON the model streamed. Empty is no
     arguments; anything that is not a JSON object fails the stream, as a
