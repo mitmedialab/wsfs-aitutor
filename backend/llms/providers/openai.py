@@ -286,6 +286,8 @@ async def produce_response_events(request: "Provider.TextStream.Request"):
     }
     if request.tools:
         args["tools"] = response_tools(request.tools)
+        if request.tool_choice == "none":
+            args["tool_choice"] = "none"
     if metadata is not None and metadata.reasoning_effort is not None:
         args["reasoning"] = {"effort": metadata.reasoning_effort}
     if metadata is not None and metadata.max_completion_tokens is not None:

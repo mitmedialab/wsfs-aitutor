@@ -1113,9 +1113,13 @@ class Generations:
                 calls: list[Any] = []
                 turn: dict[str, Any] | None = None
                 text = ""
-                # The last round offers no tools, so the answer ends in words.
-                round_tools = tools if round_ < MOST_TOOL_ROUNDS else ()
-                async for piece in tutor.converse(messages, round_tools, model, thinking_level):
+                # The last round lets the model call nothing, so the answer
+                # ends in words. The tools are still DECLARED: the history
+                # holds calls, which Anthropic refuses without tools, and the
+                # tools begin every provider's cached prefix.
+                is_last = round_ == MOST_TOOL_ROUNDS
+                choice = {"tool_choice": "none"} if is_last else {}
+                async for piece in tutor.converse(messages, tools, model, thinking_level, **choice):
                     if isinstance(piece, Usage):
                         usage = piece if usage is None else _add_usage(usage, piece)
                     elif isinstance(piece, str):
@@ -1132,7 +1136,7 @@ class Generations:
                         parts[-1]["text"] += text
                     else:
                         parts.append({"type": "text", "text": text})
-                if not calls:
+                if not calls or is_last:
                     break
                 # The model's turn goes back as the provider gave it: its
                 # calls, and whatever of its own it needs to go on from them

@@ -299,6 +299,8 @@ async def produce_raw_chunks(request: "Provider.TextStream.Request"):
     }
     if request.tools:
         create_args["tools"] = tool_definitions(request.tools)
+        if request.tool_choice == "none":
+            create_args["tool_choice"] = "none"
 
     reasoning = _openrouter_reasoning_from_metadata(openrouter_metadata)
     if reasoning is not None:

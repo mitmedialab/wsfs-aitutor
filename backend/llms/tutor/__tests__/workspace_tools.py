@@ -445,7 +445,7 @@ class _Reads:
     def messages(self, conversation: Any) -> list[Any]:
         return [{"role": one.role, "content": one.text} for one in conversation]
 
-    async def converse(self, messages: list[Any], tools: Any, model: Any, thinking_level: Any):
+    async def converse(self, messages: list[Any], tools: Any, model: Any, thinking_level: Any, tool_choice: str = "auto"):
         self.rounds.append(([tool.name for tool in tools], list(messages)))
         if len(self.rounds) == 1:
             yield ToolCall(id="c1", name="read_file", input={"path": "main.py"})

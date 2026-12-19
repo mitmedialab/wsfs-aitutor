@@ -331,6 +331,13 @@ class Provider(ABC):
             tools: Sequence[Tool] = ()
             """Offered to the model. Empty -- the default -- is a plain text
             stream exactly as before tools existed."""
+            tool_choice: Literal["auto", "none"] = "auto"
+            """`none`: the tools are declared but the model may not call
+            any, so it answers in words. HOW TO END A TOOL LOOP: the
+            conversation keeps the tools it was asked with -- Anthropic
+            refuses `tool_use` blocks in a request that declares no tools,
+            and every provider's prompt cache begins with the tools, so
+            dropping them on the last round misses the whole cache."""
 
         @classmethod
         async def FromChunks[ChunkT](

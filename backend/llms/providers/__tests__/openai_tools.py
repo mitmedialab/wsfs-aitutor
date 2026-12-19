@@ -302,3 +302,18 @@ async def test_the_last_round_may_offer_no_tools_after_using_some(monkeypatch):
     assert vendor.last["input"][-1] == {"type": "function_call_output", "call_id": "call_3eec", "output": "sunny"}
     assert text_of(output) == "It is sunny in Paris."
     assert of_type(output, "turn") == []
+
+
+async def test_the_last_round_may_declare_the_tools_and_allow_no_call(monkeypatch):
+    install(monkeypatch, openai, vendor := Vendor(ONE_CALL, ANSWER))
+    [turn] = of_type(await events(OpenAIProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,)), "turn")
+    await events(
+        OpenAIProvider(),
+        model=MODEL,
+        messages=[*ASKED, turn, {"role": "tool", "tool_call_id": "call_3eec", "content": "sunny"}],
+        tools=(WEATHER,),
+        tool_choice="none",
+    )
+    assert vendor.last["tools"] == vendor.requests[0]["tools"]
+    assert vendor.last["tool_choice"] == "none"
+    assert "tool_choice" not in vendor.requests[0]

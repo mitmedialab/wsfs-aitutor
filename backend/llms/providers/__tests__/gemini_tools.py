@@ -312,3 +312,18 @@ async def test_the_last_round_may_offer_no_tools_after_using_some(monkeypatch):
     assert "tools" not in vendor.last["config"]
     *_, answers = dumped(vendor.last["contents"])
     assert answers["parts"][0]["function_response"]["name"] == "weather"
+
+
+async def test_the_last_round_may_declare_the_tools_and_allow_no_call(monkeypatch):
+    install(monkeypatch, google, vendor := Vendor(SIGNED_CALL, ANSWER))
+    [turn] = of_type(await events(GoogleProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,)), "turn")
+    await events(
+        GoogleProvider(),
+        model=MODEL,
+        messages=[*ASKED, turn, {"role": "tool", "tool_call_id": "call_7278104056921083131", "content": "sunny"}],
+        tools=(WEATHER,),
+        tool_choice="none",
+    )
+    assert vendor.last["config"]["tools"]
+    assert vendor.last["config"]["tool_config"] == {"function_calling_config": {"mode": "NONE"}}
+    assert "tool_config" not in vendor.requests[0]["config"]

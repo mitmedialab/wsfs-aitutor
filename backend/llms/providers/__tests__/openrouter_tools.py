@@ -304,3 +304,18 @@ async def test_a_call_streamed_without_an_id_is_given_one(monkeypatch):
     [call] = of_type(output, "tool_call")
     [turn] = of_type(output, "turn")
     assert call.id and turn["tool_calls"][0]["id"] == call.id
+
+
+async def test_the_last_round_may_declare_the_tools_and_allow_no_call(monkeypatch):
+    install(monkeypatch, openrouter, vendor := Vendor(KIMI_CALLS, ANSWER))
+    [turn] = of_type(await events(OpenRouterProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,)), "turn")
+    await events(
+        OpenRouterProvider(),
+        model=MODEL,
+        messages=[*ASKED, turn, {"role": "tool", "tool_call_id": "call_8a07", "content": "sunny"}],
+        tools=(WEATHER,),
+        tool_choice="none",
+    )
+    assert vendor.last["tools"] == vendor.requests[0]["tools"]
+    assert vendor.last["tool_choice"] == "none"
+    assert "tool_choice" not in vendor.requests[0]

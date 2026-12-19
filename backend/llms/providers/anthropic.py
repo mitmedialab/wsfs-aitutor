@@ -411,6 +411,8 @@ async def produce_raw_chunks(request: "Provider.TextStream.Request"):
             {"name": t.name, "description": t.description, "input_schema": t.input_schema}
             for t in request.tools
         ]
+        if request.tool_choice == "none":
+            create_args["tool_choice"] = {"type": "none"}
 
     return await client().messages.create(**create_args)
 

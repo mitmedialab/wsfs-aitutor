@@ -125,6 +125,8 @@ def _to_messages(
         # Declarations only, so there is nothing for the SDK to run itself;
         # said, so that it does not try.
         config["automatic_function_calling"] = {"disable": True}
+        if getattr(request, "tool_choice", "auto") == "none":
+            config["tool_config"] = {"function_calling_config": {"mode": "NONE"}}
 
     final_config: genai_types.GenerateContentConfigDict | None = config or None
 
