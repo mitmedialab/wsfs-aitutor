@@ -49,7 +49,6 @@ import os
 from routes.workspace import endpoints as workspace
 from routes.workspace import files as workspace_files
 from routes.workspace import guest_links as workspace_guest_links
-from starlette.middleware.base import BaseHTTPMiddleware
 
 
 @asynccontextmanager
@@ -95,23 +94,46 @@ async def not_an_id(request: Request, error: NotAnId) -> JSONResponse:
     return JSONResponse(status_code=404, content={"detail": "Not found."})
 
 
-class CrossOriginIsolationHeaders(BaseHTTPMiddleware):
+_ISOLATION_HEADERS = [
+    (b"cross-origin-embedder-policy", b"require-corp"),
+    (b"cross-origin-opener-policy", b"same-origin"),
+    (b"cross-origin-resource-policy", b"cross-origin"),
+]
+_ISOLATION_NAMES = frozenset(name for name, _ in _ISOLATION_HEADERS)
+
+
+class CrossOriginIsolationHeaders:
     """Make every page cross-origin isolated.
 
     Browsers give `SharedArrayBuffer` only to an isolated page, and the
     Python and C++ kernels run in workers that share memory through one.
     `require-corp` means everything the page loads from elsewhere must
     allow it. See `test_every_response_is_cross_origin_isolated`.
+
+    PLAIN ASGI, not `BaseHTTPMiddleware`: it only rewrites the headers of
+    `http.response.start`, and `BaseHTTPMiddleware` would cost a task group
+    and body streams on every request. Headers of the same names set by a
+    route are replaced, as assigning them on a `Response` did.
     """
 
-    async def dispatch(self, request, call_next):
-        response = await call_next(request)
+    def __init__(self, app):  # pyright: ignore[reportMissingParameterType]
+        self.app = app
 
-        response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
-        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
-        response.headers["Cross-Origin-Resource-Policy"] = "cross-origin"
+    async def __call__(self, scope, receive, send):  # pyright: ignore[reportMissingParameterType]
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
 
-        return response
+        async def send_isolated(message):  # pyright: ignore[reportMissingParameterType]
+            if message["type"] == "http.response.start":
+                headers = [
+                    header
+                    for header in message.get("headers", [])
+                    if header[0].lower() not in _ISOLATION_NAMES
+                ]
+                message = {**message, "headers": headers + _ISOLATION_HEADERS}
+            await send(message)
+
+        await self.app(scope, receive, send_isolated)
 
 
 app.add_middleware(CrossOriginIsolationHeaders)

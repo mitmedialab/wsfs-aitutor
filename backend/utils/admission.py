@@ -36,9 +36,6 @@ import re
 from collections.abc import Iterable
 
 from fastapi.responses import JSONResponse
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
-from starlette.responses import Response
 
 logger = logging.getLogger(__name__)
 
@@ -137,16 +134,23 @@ pile up.
 """
 
 
-class Admission(BaseHTTPMiddleware):
+class Admission:
     """Refuse early, cheaply, and with a number attached.
 
+    PLAIN ASGI, not `BaseHTTPMiddleware`: the gate sits in front of every
+    request, and `BaseHTTPMiddleware` costs a task group and a pair of body
+    streams per request (about 3 ms of CPU per save on the perf harness,
+    measured with the COI middleware below it rewritten the same way).
+    Only `http` scopes are gated; anything else passes straight through.
+
     RELEASES AT RESPONSE-START, not after the body reaches the client.
-    `call_next` returns once the downstream app has sent `http.response.start`
-    and the body is streamed afterwards, so the slot is given back a little
-    before the request is over. That is deliberate rather than tolerated: by
-    that point every session the handler opened has been closed and its
-    connection returned, so holding the slot through the write to a slow
-    socket would be reserving a connection nobody is going to ask for.
+    The slot is given back when the downstream app sends
+    `http.response.start`, so it is returned a little before the request is
+    over. That is deliberate rather than tolerated: by that point every
+    session the handler opened has been closed and its connection returned,
+    so holding the slot through the write to a slow socket would be
+    reserving a connection nobody is going to ask for. A handler that fails
+    before starting a response releases it on the way out.
     """
 
     def __init__(
@@ -161,7 +165,7 @@ class Admission(BaseHTTPMiddleware):
         waits_on_a_model: Iterable[str] = WAITS_ON_A_MODEL,
         model_limit: int = MODEL_LIMIT,
     ) -> None:
-        super().__init__(app)
+        self.app = app
         self.limit = max(1, limit)
         self.model_limit = max(1, model_limit)
         self._wait = wait_seconds
@@ -184,10 +188,12 @@ class Admission(BaseHTTPMiddleware):
     def waits_on_a_model(self, path: str) -> bool:
         return self._on_a_model.search(path) is not None
 
-    async def dispatch(self, request: Request, call_next) -> Response:  # pyright: ignore[reportMissingParameterType]
-        path = request.url.path
+    async def __call__(self, scope, receive, send) -> None:  # pyright: ignore[reportMissingParameterType]
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        path = scope["path"]
         if self.is_waved_through(path):
-            return await call_next(request)
+            return await self.app(scope, receive, send)
 
         on_a_model = self.waits_on_a_model(path)
         slots, limit = (
@@ -199,22 +205,36 @@ class Admission(BaseHTTPMiddleware):
             self.shed_count += 1
             logger.warning(
                 "503 %s %s: %d %s already in flight",
-                request.method,
+                scope["method"],
                 path,
                 limit,
                 "model-bound requests" if on_a_model else "requests",
             )
-            return JSONResponse(
+            response = JSONResponse(
                 {"detail": "The server is busy. Try again in a moment."},
                 status_code=503,
                 headers={"Retry-After": self._retry_after},
             )
+            return await response(scope, receive, send)
 
         self.admitted_count += 1
+        released = False
+
+        def release() -> None:
+            nonlocal released
+            if not released:
+                released = True
+                slots.release()
+
+        async def send_and_release(message) -> None:  # pyright: ignore[reportMissingParameterType]
+            if message["type"] == "http.response.start":
+                release()
+            await send(message)
+
         try:
-            return await call_next(request)
+            await self.app(scope, receive, send_and_release)
         finally:
-            slots.release()
+            release()
 
     async def _wait_for_slot(self, slots: asyncio.Semaphore) -> bool:
         """A slot, or False if one did not come free in time.
