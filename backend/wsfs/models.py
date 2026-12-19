@@ -181,7 +181,17 @@ class TransactionRow(  # pyright: ignore[reportUnsafeMultipleInheritance]
     primary key would be storing the key's own contents twice, where the two
     can drift. What is genuinely NOT derivable is which clock the client was
     reading, and that is the one thing added below.
+
+    WHO WROTE IT IS KEPT, NOT CASCADED (`RESTRICT`, migration
+    0004_authored_rows_restrict). A delta chain is folded through every row
+    of a file, whoever wrote it: deleting a user whose rows sat in somebody
+    else's file (a shared workspace, a tutor edit) used to take those rows
+    with it and leave the chain unreadable. Now the database refuses to
+    delete a user who authored any log row; remove their workspaces first,
+    or reassign their rows, deliberately.
     """
+
+    user_id: ID = ForeignKeyField(USERS, ondelete="RESTRICT")
 
 
 def build_position_check() -> CheckConstraint:
