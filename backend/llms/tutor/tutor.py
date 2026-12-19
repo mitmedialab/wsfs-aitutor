@@ -872,37 +872,6 @@ class AnswerRecord:
     See `ChatAnswer.parts`."""
 
 
-@dataclass(frozen=True)
-class Exchange:
-    """One finished question and its answer, for a host that wants telling.
-
-    WHY A HOST WOULD WANT TELLING. Everything this package does with an answer
-    is write it down; a host may also want to DO something with it -- put it in
-    front of staff, count it, alert on it -- and none of that belongs in here.
-    This is what such a listener would be handed; nothing here hands it on yet.
-
-    EVERYTHING IN ONE OBJECT, including the question. A listener that had to go
-    back to the database to find out what was asked would be re-reading a row
-    this process wrote a moment ago, and would have to be given a session to do
-    it -- which is how a notification hook turns into a second copy of the
-    transcript reader.
-    """
-
-    workspace: UUID
-    user: UUID
-    message: UUID
-    """The question's id, which is also the answer's -- one answer per
-    question. Enough to find the rows if a listener wants more than this."""
-
-    question: str
-    """What the person typed. NOT what the model was shown: the files, the run
-    output and the system prompt are all absent, because a listener wants the
-    conversation rather than the prompt."""
-
-    answer: AnswerRecord
-    """What came back, and what it cost. See `AnswerRecord`."""
-
-
 @dataclass
 class Generation:
     """One answer as it is produced, and everything a listener needs.
@@ -1433,7 +1402,6 @@ async def _finish_result(finish: Finisher, result: dict[str, Any]) -> dict[str, 
             "text": f"{result.get('text', '')}\n(Its results could not all be kept: "
             f"{reason or reason.__class__.__name__}.)".strip(),
         }
-
 
 
 async def _run_server_tool(tool: ServerTool, tool_input: dict[str, Any]) -> dict[str, Any]:

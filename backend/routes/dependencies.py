@@ -280,6 +280,3 @@ async def _reach(workspace_id: ID, user_id: ID) -> filesystems.Access:
     return level
 
 
-WorkspaceUserIDDependency = Annotated[ID, Depends(authorize_workspace_access)]
-"""The signed-in user's id, if they are in the workspace the path's
-`{workspace_id}` names; else a 401 or 403."""

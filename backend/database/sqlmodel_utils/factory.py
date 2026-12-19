@@ -8,7 +8,6 @@ from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
-from .management import refresh_all
 from .associations import WithID, get_id
 
 TSomeModel = TypeVar("TSomeModel", bound=SQLModel)
@@ -29,24 +28,6 @@ async def try_create(
         return element
     except Exception as e:
         print(f"Error trying to add {str(element)[:200]}: {str(e)[:200]}")
-        await db.rollback()
-        if raise_on_exception:
-            raise e
-        return None
-
-
-async def try_create_all(
-    db: AsyncSession, *elements: TSomeModel, raise_on_exception=False
-) -> list[TSomeModel] | None:
-    """`try_create` for several elements, in one commit: all are made, or
-    none and None."""
-    try:
-        db.add_all(elements)
-        await db.commit()
-        await refresh_all(db, *elements)
-        return list(elements)
-    except Exception as e:
-        print(f"Error trying to add {str(elements)[:200]}: {str(e)[:200]}")
         await db.rollback()
         if raise_on_exception:
             raise e
@@ -132,12 +113,6 @@ class Factory(WithID, IsAbstractClass):
             max_attempts,
         )
 
-    @classmethod
-    def Try_Create_All(
-        cls, db_session: AsyncSession, *instances: Self
-    ) -> Coroutine[Any, Any, list[Self] | None]:
-        """Insert every instance in one commit: see `try_create_all`."""
-        return try_create_all(db_session, *instances)
 
     @classmethod
     async def Try_Get_Single(

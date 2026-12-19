@@ -42,14 +42,3 @@ class WorkspaceSubscription(
     )
 
 
-class WithWorkspaceSubscriptionReference(SQLModel, IsAbstractClass):
-    """
-    A base class for models that have a reference to a workspace subscription.
-    """
-
-    workspace_subscription_id: ID = ForeignKeyField(
-        WorkspaceSubscription,
-        nullable=False,
-        description="The id of the associated workspace subscription.",
-    )
-    """The id of the associated workspace subscription."""

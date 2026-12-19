@@ -19,12 +19,6 @@ async def refresh_all(db: AsyncSession, *models: SQLModel):
         await db.refresh(model)
 
 
-async def delete_all(db: AsyncSession, *models: SQLModel):
-    """Mark each instance for deletion. Nothing is committed."""
-    for model in models:
-        await db.delete(model)
-
-
 def create_tables_sync(session: Session, tables: list[Table]):
     """Create `tables` that don't exist yet, in one transaction on a
     connection of their own; an empty list means every registered table."""
@@ -58,12 +52,6 @@ async def create_tables_for_models(session: AsyncSession, *models: type[SQLModel
         print(f"Exception trying to create tables for models {models}: {e}")
 
 
-async def delete_rows_for_models(session: AsyncSession, *models: type[SQLModel]):
-    """Delete every row of each model's table. Nothing is committed."""
-    for model in models:
-        _ = await session.execute(delete(model))  # pyright: ignore[reportDeprecated]
-
-
 class ModelTracker:
     """Instances a test made, kept so they can be reloaded together.
 
@@ -89,6 +77,3 @@ class ModelTracker:
         await refresh_all(self.session, *self.models)
         return self
 
-    async def get_type(self, Model: type[SQLModel]):
-        """The tracked instances of `Model`, in the order they were tracked."""
-        return [model for model in self.models if isinstance(model, Model)]

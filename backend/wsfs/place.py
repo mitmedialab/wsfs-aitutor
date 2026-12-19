@@ -288,24 +288,6 @@ class PlacementResult:
     def complete(self) -> bool:
         return not self.refused_paths
 
-    def _select(self, change: Change) -> list[PlacedEntry]:
-        return [entry for entry in self.entries if entry.change is change]
-
-    @property
-    def created_entries(self) -> list[PlacedEntry]:
-        return self._select(Change.CREATED)
-
-    @property
-    def written_entries(self) -> list[PlacedEntry]:
-        return self._select(Change.WRITTEN)
-
-    @property
-    def unchanged_entries(self) -> list[PlacedEntry]:
-        return self._select(Change.UNCHANGED)
-
-    @property
-    def deleted_entries(self) -> list[PlacedEntry]:
-        return self._select(Change.DELETED)
 
     @property
     def files(self) -> list[UUID]:

@@ -168,12 +168,6 @@ unauthorized_exception = HTTPException(
     headers={"Location": login_page},
 )
 
-redirect_to_login_exception = HTTPException(
-    status_code=status.HTTP_302_FOUND,
-    detail="Redirecting to login",
-    headers={"Location": login_page},
-)
-
 
 class RefreshTokenData(BaseModel):
     """What a refresh cookie says."""
@@ -232,19 +226,10 @@ async def get_refresh_token_or_unauthorized(request: Request):
     return await get_refresh_token_or_exception(request, unauthorized_exception)
 
 
-async def get_refresh_token_or_redirect(request: Request):
-    return await get_refresh_token_or_exception(request, redirect_to_login_exception)
-
-
 RefreshTokenOrUnauthorizedDependency = Annotated[
     RefreshTokenData, Depends(get_refresh_token_or_unauthorized)
 ]
 """The refresh cookie, or a 401."""
-
-RefreshTokenOrRedirectDependency = Annotated[
-    RefreshTokenData, Depends(get_refresh_token_or_redirect)
-]
-"""The refresh cookie, or a 302 to the login page."""
 
 
 def create_access_token(user_id: ID, agent: ID | None = None):

@@ -18,7 +18,7 @@ from typing import Any, Iterator, Union
 
 from fast_diff_match_patch import diff
 
-from pycrdt import Doc, Map, Text
+from pycrdt import Doc, Text
 
 CONTENT = "content"
 """The name of the room document's shared `Text`."""
