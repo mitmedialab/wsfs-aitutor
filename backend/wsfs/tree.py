@@ -1,8 +1,9 @@
 """What the tree currently denotes.
 
-An entry's name, parent, deletion and content each live in their own log, so
-"the current tree" is a query, not a table: for every entry, the newest row in
-each of those logs.
+An entry's name, parent, deletion and content each live in their own log, and
+the newest row of each is what the entry currently is. `models.Head` holds
+exactly that, one row per entry, kept by the choke point in the same
+transaction as the logs -- so the current tree is a read of those rows.
 
 Every query here reads the tables in `models`, imported like any other. `Tree`
 holds nothing of its own; it is a class because `service.Workspaces` carries
@@ -14,25 +15,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime
-from operator import itemgetter
-from typing import Any, NamedTuple, final
+from typing import cast, final
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Row, func, literal, true, union_all
-from sqlalchemy.orm import aliased
+from sqlalchemy import ColumnElement, func, true
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from .contract import Kind, Metadata, Occurrence
 from .minted import minted_at
 from .models import (
-    BlobContent,
-    ContentRow,
-    Deletion,
     Entry,
-    Name,
-    Parent,
-    TextContent,
+    Head,
     TransactionRow,
     Type,
 )
@@ -117,156 +111,53 @@ class Node:
         )
 
 
-class Namespace(NamedTuple):
-    """Every entry of a workspace, joined to the rows that place it."""
-
-    statement: Any
-    name: type[Name]
-    parent: type[Parent]
-    deletion: type[Deletion]
-
-
-def find_last_modification(
-    name: Name,
-    parent: Parent,
-    deletion: Deletion,
-    content: HoldingWrite | None,
-) -> Occurrence:
-    """Of the rows that currently place an entry, when the last of them landed.
-
-    By position, because position is what orders a workspace -- not by either
-    clock. A client's is not trusted enough to sort by, and the server's is
-    only as fine as the machine's, so two transactions applied inside one
-    microsecond could tie. The choke point already answered this question.
-
-    A tie is not a problem when it happens: rows sharing a position share a
-    transaction, so they share an occurrence too.
-    """
-    candidates = [(row.position, occurrence_of(row)) for row in (name, parent, deletion)]
-    if content is not None:
-        candidates.append((content.position, content.at))
-    return max(candidates, key=itemgetter(0))[1]
-
-
-def node_of(row: Row[Any]) -> Node:
-    entry, name, parent, deletion, version, position, kind, accepted_at, offset = row
+def node_of(entry: Entry, head: Head) -> Node:
     content = (
         None
-        if version is None
-        else HoldingWrite(version, position, Kind(kind), build_occurrence(version, offset, accepted_at))
+        if head.content_version is None
+        else HoldingWrite(
+            head.content_version,
+            cast(int, head.content_position),
+            Kind(head.content_kind),
+            build_occurrence(
+                head.content_version,
+                head.content_offset,
+                cast(datetime, head.content_accepted_at),
+            ),
+        )
     )
     return Node(
         entry=entry,
-        name=name.name,
-        name_version=name.id,
-        name_position=name.position,
-        parent=parent.parent_entry_id,
-        parent_version=parent.id,
-        deleted=deletion.deleted,
-        deleted_version=deletion.id,
+        name=head.name,
+        name_version=head.name_version,
+        name_position=head.name_position,
+        parent=head.parent_entry_id,
+        parent_version=head.parent_version,
+        deleted=head.deleted,
+        deleted_version=head.deleted_version,
         content=content,
-        modified_at=find_last_modification(name, parent, deletion, content),
+        modified_at=build_occurrence(
+            head.modified_version, head.modified_offset, head.modified_accepted_at
+        ),
     )
 
 
 @final
 class Tree:
-    # -- the shapes every query below is built from --------------------------
-
-    def _newest(
-        self,
-        log: type[TransactionRow],
-        workspace_id: UUID,
-        entry_id: UUID | None = None,
-    ) -> Any:
-        """Each entry's most recent change to one property.
-
-        `entry_id` narrows the newest-per-entry computation to one entry
-        BEFORE it runs, rather than filtering its result afterwards. That is
-        the difference between an index seek on `(entry_id, position)` and a
-        scan of the whole workspace's log -- and single-entry lookups are the
-        hot path: every ancestor of every create walks through one.
-        """
-        rows = (
-            select(log)
-            .join(Entry, col(Entry.id) == col(log.entry_id))
-            .where(col(Entry.workspace_id) == workspace_id)
-        )
-        if entry_id is not None:
-            rows = rows.where(col(log.entry_id) == entry_id)
-        return aliased(
-            log,
-            (
-                rows.distinct(col(log.entry_id))
-                .order_by(col(log.entry_id), col(log.position).desc())
-                .subquery()
-            ),
-        )
-
-    def _namespace(self, workspace_id: UUID, entry_id: UUID | None = None) -> Namespace:
-        name, parent, deletion = (
-            self._newest(log, workspace_id, entry_id)
-            for log in (Name, Parent, Deletion)
-        )
-        statement = (
-            select(Entry, name, parent, deletion)
-            .join(name, col(name.entry_id) == col(Entry.id))
-            .join(parent, col(parent.entry_id) == col(Entry.id))
-            .join(deletion, col(deletion.entry_id) == col(Entry.id))
-            .where(col(Entry.workspace_id) == workspace_id)
-        )
-        if entry_id is not None:
-            statement = statement.where(col(Entry.id) == entry_id)
-        return Namespace(
-            statement=statement, name=name, parent=parent, deletion=deletion
-        )
-
-    def _newest_content(self, workspace_id: UUID, entry_id: UUID | None = None) -> Any:
-        """Content lives in two logs, and the newer row is the entry's kind:
-        there is no kind field anywhere, so there is none to fall out of step."""
-        def select_writes(log: type[ContentRow], kind: Kind):
-            rows = (
-                select(
-                    col(log.entry_id).label("entry_id"),
-                    col(log.id).label("version"),
-                    col(log.position).label("position"),
-                    literal(kind.value).label("kind"),
-                    col(log.timestamp).label("accepted_at"),
-                    col(log.utc_offset).label("offset"),
-                )
-                .join(Entry, col(Entry.id) == col(log.entry_id))
-                .where(col(Entry.workspace_id) == workspace_id)
-            )
-            return rows if entry_id is None else rows.where(col(log.entry_id) == entry_id)
-
-        both = union_all(
-            select_writes(TextContent, Kind.TEXT),
-            select_writes(BlobContent, Kind.BINARY),
-        ).subquery()
-        return (
-            select(
-                both.c.entry_id,
-                both.c.version,
-                both.c.position,
-                both.c.kind,
-                both.c.accepted_at,
-                both.c.offset,
-            )
-            .distinct(both.c.entry_id)
-            .order_by(both.c.entry_id, both.c.position.desc())
-            .subquery()
-        )
+    """Reads of the current tree, off `models.Head`: one row per entry,
+    maintained by the choke point in the same transaction as the logs."""
 
     def _current(self, workspace_id: UUID, entry_id: UUID | None = None):
-        namespace = self._namespace(workspace_id, entry_id)
-        content = self._newest_content(workspace_id, entry_id)
-        return namespace.statement.add_columns(
-            content.c.version,
-            content.c.position,
-            content.c.kind,
-            content.c.accepted_at,
-            content.c.offset,
-        ).outerjoin(content, content.c.entry_id == Entry.id)
+        statement = (
+            select(Entry, Head)
+            .join(Head, col(Head.entry_id) == col(Entry.id))
+            .where(col(Head.workspace_id) == workspace_id)
+        )
+        if entry_id is not None:
+            statement = statement.where(col(Head.entry_id) == entry_id)
+        # Heads change, unlike log rows: a session that read one earlier must
+        # get what the row says now, not the object it already holds.
+        return statement.execution_options(populate_existing=True)
 
     # -- reading it ------------------------------------------------------------
 
@@ -274,18 +165,18 @@ class Tree:
         self, session: AsyncSession, workspace_id: UUID, entry_id: UUID
     ) -> Node | None:
         row = (await session.exec(self._current(workspace_id, entry_id))).first()
-        return None if row is None else node_of(row)
+        return None if row is None else node_of(*row)
 
     async def nodes(self, session: AsyncSession, workspace_id: UUID) -> list[Node]:
         """Every entry INCLUDING tombstones -- reconciliation depends on them,
         so tombstones must outlive the longest offline session a client has."""
-        return [node_of(row) for row in await session.exec(self._current(workspace_id))]
+        return [node_of(*row) for row in await session.exec(self._current(workspace_id))]
 
     def _live_children(self, workspace_id: UUID, holder: UUID | None):
-        namespace = self._namespace(workspace_id)
-        return namespace, namespace.statement.where(
-            _under(namespace.parent, holder),
-            col(namespace.deletion.deleted) == False,  # noqa: E712
+        return select(col(Head.entry_id)).where(
+            col(Head.workspace_id) == workspace_id,
+            _under(holder),
+            col(Head.deleted) == False,  # noqa: E712
         )
 
     async def is_name_taken(
@@ -303,26 +194,25 @@ class Tree:
         where `Foo.py` and `foo.py` are two importable modules. Changing this
         later means reconciling workspaces that already hold colliding pairs.
 
-        Not a database constraint: name and parent are versioned, so no
-        partial unique index can express it. What holds it up is the workspace
-        controller -- one writer at a time, per workspace.
+        Judged here, against the heads, by the one writer that holds the
+        workspace's lock (`stream.Positions.lock`).
         """
-        namespace, siblings = self._live_children(workspace_id, parent)
-        conflicts = siblings.where(
-            col(namespace.name.name) == name, self._other_than(excluded_id)
+        conflicts = self._live_children(workspace_id, parent).where(
+            col(Head.name) == name, self._other_than(excluded_id)
         )
-        return (await session.exec(conflicts)).first() is not None
+        return (await session.exec(conflicts.limit(1))).first() is not None
 
     async def at_root(
         self, session: AsyncSession, workspace_id: UUID, name: str
     ) -> Node | None:
         """The live entry called `name` at the workspace's root, if there is
         one. At most one: names are unique among live siblings."""
-        namespace, siblings = self._live_children(workspace_id, None)
-        row = (
-            await session.exec(siblings.where(col(namespace.name.name) == name))
+        entry_id = (
+            await session.exec(
+                self._live_children(workspace_id, None).where(col(Head.name) == name).limit(1)
+            )
         ).first()
-        return None if row is None else await self.node(session, workspace_id, row[0].id)
+        return None if entry_id is None else await self.node(session, workspace_id, entry_id)
 
     async def is_claimed_first(
         self,
@@ -340,24 +230,23 @@ class Tree:
         settled in the order they arrived rather than the order they are
         looked at.
         """
-        namespace, siblings = self._live_children(workspace_id, parent)
-        earlier = siblings.where(
-            col(namespace.name.name) == name,
-            col(namespace.name.position) < before,
-            col(Entry.id) != excluded_id,
+        earlier = self._live_children(workspace_id, parent).where(
+            col(Head.name) == name,
+            col(Head.name_position) < before,
+            col(Head.entry_id) != excluded_id,
         )
-        return (await session.exec(earlier)).first() is not None
+        return (await session.exec(earlier.limit(1))).first() is not None
 
     async def children(
         self, session: AsyncSession, workspace_id: UUID, parent: UUID | None
     ) -> int:
-        _, siblings = self._live_children(workspace_id, parent)
+        siblings = self._live_children(workspace_id, parent)
         return (
             await session.exec(select(func.count()).select_from(siblings.subquery()))
         ).one()
 
     def _other_than(self, entry_id: UUID | None) -> ColumnElement[bool]:
-        return true() if entry_id is None else col(Entry.id) != entry_id
+        return true() if entry_id is None else col(Head.entry_id) != entry_id
 
     # -- walking it -------------------------------------------------------------
 
@@ -436,8 +325,8 @@ class Step:
     node: "Node | None"
 
 
-def _under(parent: type[Parent], holder: UUID | None) -> ColumnElement[bool]:
-    at = col(parent.parent_entry_id)
+def _under(holder: UUID | None) -> ColumnElement[bool]:
+    at = col(Head.parent_entry_id)
     return at.is_(None) if holder is None else at == holder
 
 

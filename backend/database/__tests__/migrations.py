@@ -75,3 +75,115 @@ async def test_the_migrations_build_what_the_models_declare():
         ):
             _alembic(env, *step)
 
+
+
+# -- heads ---------------------------------------------------------------------
+
+
+async def _rows_as_initial_left_them(connection: asyncpg.Connection) -> dict[str, uuid.UUID]:
+    """A workspace written the way the `initial` revision's code wrote it: an
+    entry created, renamed, moved and written twice; a folder; an entry made
+    and deleted; a file whose newest content is bytes. Returns the ids."""
+    ids = {name: uuid.uuid4() for name in (
+        "user", "course", "activity", "workspace", "folder", "file", "gone", "picture",
+    )}
+    tx = lambda: uuid.uuid4()  # noqa: E731
+    await connection.execute("INSERT INTO users (id, email, refresh_token_version, platform_admin, guest) VALUES ($1, $2, 0, false, false)", ids["user"], f"{ids['user']}@x")
+    await connection.execute("INSERT INTO courses (id, name, description) VALUES ($1, $2, '')", ids["course"], f"c{ids['course']}")
+    await connection.execute(
+        "INSERT INTO course_activities (id, timestamp, course_id, name, released_at, time_zone, peer_to_peer)"
+        " VALUES ($1, now(), $2, 'a', now(), 'UTC', false)", ids["activity"], ids["course"])
+    await connection.execute(
+        "INSERT INTO workspaces (id, kind, activity_id, user_id, name, shared) VALUES ($1, 'work', $2, $3, 'w', false)",
+        ids["workspace"], ids["activity"], ids["user"])
+    position = 0
+
+    async def log(table: str, entry: str, columns: dict, at: int, transaction: uuid.UUID) -> None:
+        names = ", ".join(["id", "entry_id", "user_id", "position", "timestamp", "utc_offset", *columns])
+        marks = ", ".join(f"${i}" for i in range(1, 7 + len(columns)))
+        await connection.execute(
+            f"INSERT INTO {table} ({names}) VALUES ({marks})",
+            transaction, ids[entry], ids["user"], at, _at(at), at, *columns.values(),
+        )
+
+    async def create(entry: str, kind: str, name: str, parent: str | None, text: str | None):
+        nonlocal position
+        position += 1
+        await connection.execute("INSERT INTO wsfs_entries (id, workspace_id, type) VALUES ($1, $2, $3)", ids[entry], ids["workspace"], kind)
+        t = tx()
+        await log("wsfs_names", entry, {"name": name}, position, t)
+        await log("wsfs_parentage", entry, {"parent_entry_id": None if parent is None else ids[parent]}, position, t)
+        await log("wsfs_deletions", entry, {"deleted": False}, position, t)
+        if text is not None:
+            await log("wsfs_text_content", entry, {"size": len(text), "mime": "text/plain", "delta": f'[{{"insert": "{text}"}}]'}, position, t)
+
+    async def change(table: str, entry: str, columns: dict) -> uuid.UUID:
+        nonlocal position
+        position += 1
+        t = tx()
+        await log(table, entry, columns, position, t)
+        return t
+
+    await create("folder", "folder", "src", None, None)
+    await create("file", "file", "main.py", None, "a")
+    await create("gone", "file", "old.py", None, "x")
+    await create("picture", "file", "pic.png", None, "p")
+    ids["renamed"] = await change("wsfs_names", "file", {"name": "app.py"})
+    ids["moved"] = await change("wsfs_parentage", "file", {"parent_entry_id": ids["folder"]})
+    await change("wsfs_text_content", "file", {"size": 2, "mime": "text/plain", "delta": '[{"retain": 1}, {"insert": "b"}]'})
+    ids["written"] = await change("wsfs_text_content", "file", {"size": 3, "mime": "text/plain", "delta": '[{"retain": 2}, {"insert": "c"}]'})
+    ids["deleted"] = await change("wsfs_deletions", "gone", {"deleted": True})
+    ids["bytes"] = await change("wsfs_blob_content", "picture", {"size": 9, "mime": "image/png", "hash": "f" * 64})
+    ids["last"] = await change("wsfs_names", "folder", {"name": "lib"})
+    ids["position"] = position  # type: ignore[assignment]
+    return ids
+
+
+def _at(position: int):
+    from datetime import datetime, timedelta, timezone
+
+    return datetime(2026, 9, 1, tzinfo=timezone.utc) + timedelta(seconds=position)
+
+
+async def test_heads_are_built_from_the_logs_they_summarize():
+    async with _fresh_database() as (env, connection):
+        _alembic(env, "upgrade", "initial")
+        ids = await _rows_as_initial_left_them(connection)
+        _alembic(env, "upgrade", "0001_heads")
+        heads = {
+            row["entry_id"]: row
+            for row in await connection.fetch("SELECT * FROM wsfs_heads WHERE workspace_id = $1", ids["workspace"])
+        }
+        assert len(heads) == 4
+        file = heads[ids["file"]]
+        assert (file["name"], file["name_version"], file["parent_entry_id"], file["parent_version"]) == (
+            "app.py", ids["renamed"], ids["folder"], ids["moved"])
+        assert (file["content_version"], file["content_kind"], file["content_position"]) == (ids["written"], "text", 8)
+        assert (file["modified_version"], file["modified_accepted_at"], file["modified_offset"]) == (ids["written"], _at(8), 8)
+        assert heads[ids["gone"]]["deleted"] and heads[ids["gone"]]["deleted_version"] == ids["deleted"]
+        assert (heads[ids["picture"]]["content_version"], heads[ids["picture"]]["content_kind"]) == (ids["bytes"], "binary")
+        folder = heads[ids["folder"]]
+        assert (folder["name"], folder["content_version"], folder["modified_version"]) == ("lib", None, ids["last"])
+        assert await connection.fetchval(
+            "SELECT position FROM wsfs_workspace_heads WHERE workspace_id = $1", ids["workspace"]
+        ) == ids["position"]
+        _alembic(env, "downgrade", "initial")
+        _alembic(env, "upgrade", "0001_heads")
+
+
+async def test_heads_refuse_a_history_two_writers_broke():
+    async with _fresh_database() as (env, connection):
+        _alembic(env, "upgrade", "initial")
+        ids = await _rows_as_initial_left_them(connection)
+        # what F1's second writer leaves: two writes at one position
+        await connection.execute(
+            "INSERT INTO wsfs_text_content (id, entry_id, user_id, position, timestamp, size, mime, delta)"
+            " SELECT $1, entry_id, user_id, position, timestamp, size, mime, delta FROM wsfs_text_content WHERE id = $2",
+            uuid.uuid4(), ids["written"],
+        )
+        result = subprocess.run(
+            [sys.executable, "-m", "alembic", "--config", "alembic.ini", "upgrade", "0001_heads"],
+            cwd=BACKEND, env=env, capture_output=True, text=True,
+        )
+        assert result.returncode != 0
+        assert "two rows of one property at one position" in result.stderr

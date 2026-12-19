@@ -57,7 +57,7 @@ from __future__ import annotations
 from typing import Literal
 
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import TIMESTAMP, Boolean, String, Uuid, column, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -68,6 +68,7 @@ from database.models.workspace import SCOPES, Workspace, WorkspaceKind
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.associations import ID, get_id
 from routes import roles
+from utils.time import now
 
 Access = Literal["read", "write"]
 """What somebody may do in a file system: read it, or read and write it."""
@@ -112,17 +113,54 @@ by the Files menu's pages."""
 async def access(session: AsyncSession, user_id: ID, workspace_id: ID) -> Access | None:
     """What `user_id` may do in this workspace: `write`, `read`, or None for
     nothing at all (which is also the answer for a workspace that doesn't
-    exist, so the two can't be told apart)."""
-    workspace = (
-        await session.exec(select(Workspace).where(Workspace.id == workspace_id))
-    ).one_or_none()
-    if workspace is None:
+    exist, so the two can't be told apart).
+
+    ONE STATEMENT (`_FACTS`), read at one snapshot, then decided in Python by
+    `_decide` -- the same rule `access_to_by_queries` states one query at a
+    time, which remains the reference and the fallback for shapes the one
+    statement does not cover."""
+    facts = (
+        await session.exec(  # type: ignore[call-overload]
+            _facts_query(_BY_ID), params={"workspace_id": workspace_id, "user_id": user_id}
+        )
+    ).first()
+    if facts is None:
         return None
-    return await access_to(session, user_id, workspace)
+    if _needs_the_long_way(facts):
+        workspace = (
+            await session.exec(select(Workspace).where(Workspace.id == workspace_id))
+        ).one_or_none()
+        return None if workspace is None else await access_to_by_queries(session, user_id, workspace)
+    return _decide(facts, user_id)
 
 
 async def access_to(session: AsyncSession, user_id: ID, workspace: Workspace) -> Access | None:
-    """`access`, for a workspace already read."""
+    """`access`, for a workspace already read -- or never saved: the tutor
+    asks it of probes it builds (`llms/tutor/mounts.py`), so the workspace's
+    own columns are taken from the object, not the table."""
+    params = {
+        "user_id": user_id,
+        "id": workspace.id,
+        "kind": workspace.kind,
+        "course_id": workspace.course_id,
+        "activity_id": workspace.activity_id,
+        "for_workspace_id": workspace.for_workspace_id,
+        "owner_id": workspace.user_id,
+        "force_readonly_for_others": workspace.force_readonly_for_others,
+    }
+    facts = (await session.exec(_facts_query(_GIVEN), params=params)).first()  # type: ignore[call-overload]
+    assert facts is not None
+    if _needs_the_long_way(facts):
+        return await access_to_by_queries(session, user_id, workspace)
+    return _decide(facts, user_id)
+
+
+async def access_to_by_queries(
+    session: AsyncSession, user_id: ID, workspace: Workspace
+) -> Access | None:
+    """The rule, one question at a time: the reference `_decide` is held to
+    (`routes/__tests__/access_facts.py`), and what answers when the one
+    statement cannot (`_needs_the_long_way`)."""
     kind = workspace.kind
     if kind == "work":
         assert workspace.activity_id is not None
@@ -168,6 +206,154 @@ async def access_to(session: AsyncSession, user_id: ID, workspace: Workspace) ->
         return None
     is_enrolled = await roles.role_in_course(session, user_id, course_id) is not None
     return "read" if is_enrolled else None
+
+
+# -- the rule in one statement ---------------------------------------------------
+#
+# `access` is asked on every request to a workspace and on every stream
+# heartbeat. Asked one question at a time it is about seven statements; here
+# every fact the rule can need is read in one, at one snapshot, and `_decide`
+# applies the same rule to them. Facts about the workspace's OWNER are read too,
+# because a guest link lends the owner's standing and the peer-to-peer rule
+# asks whether both are students.
+
+_BY_ID = """(SELECT id, kind, course_id, activity_id, for_workspace_id,
+                    user_id, force_readonly_for_others
+             FROM workspaces WHERE id = :workspace_id)"""
+
+_GIVEN = """(SELECT CAST(:id AS uuid) AS id, CAST(:kind AS varchar) AS kind,
+                    CAST(:course_id AS uuid) AS course_id,
+                    CAST(:activity_id AS uuid) AS activity_id,
+                    CAST(:for_workspace_id AS uuid) AS for_workspace_id,
+                    CAST(:owner_id AS uuid) AS user_id,
+                    CAST(:force_readonly_for_others AS boolean) AS force_readonly_for_others)"""
+
+_FACTS = """
+SELECT w.kind, w.user_id AS owner_id, w.force_readonly_for_others,
+       sub.found IS NOT NULL AS subscribed, sub.by_guest_link,
+       a.id IS NOT NULL AS activity_found, a.released_at, a.peer_to_peer,
+       a.workspace_config,
+       fw.for_workspace_id AS beside_is_beside,
+       c.course_id,
+       asker.platform_admin AS asker_admin, asker_role.role AS asker_role,
+       EXISTS (SELECT 1 FROM activity_user_access_blocks b
+               WHERE b.activity_id = w.activity_id AND b.user_id = :user_id) AS asker_user_blocked,
+       EXISTS (SELECT 1 FROM activity_role_access_blocks b
+               WHERE b.activity_id = w.activity_id AND b.role = asker_role.role) AS asker_role_blocked,
+       owner.platform_admin AS owner_admin, owner_role.role AS owner_role,
+       EXISTS (SELECT 1 FROM activity_user_access_blocks b
+               WHERE b.activity_id = w.activity_id AND b.user_id = w.user_id) AS owner_user_blocked,
+       EXISTS (SELECT 1 FROM activity_role_access_blocks b
+               WHERE b.activity_id = w.activity_id AND b.role = owner_role.role) AS owner_role_blocked
+FROM {workspace} AS w
+LEFT JOIN LATERAL (SELECT true AS found, s.by_guest_link FROM workspace_subscriptions s
+                   WHERE s.workspace_id = w.id AND s.user_id = :user_id LIMIT 1) AS sub ON true
+LEFT JOIN course_activities a ON a.id = w.activity_id
+LEFT JOIN workspaces fw ON fw.id = w.for_workspace_id
+LEFT JOIN course_activities fa ON fa.id = fw.activity_id
+CROSS JOIN LATERAL (SELECT CASE
+        WHEN w.course_id IS NOT NULL THEN w.course_id
+        WHEN w.activity_id IS NOT NULL THEN a.course_id
+        WHEN w.for_workspace_id IS NOT NULL THEN
+            CASE WHEN fw.course_id IS NOT NULL THEN fw.course_id
+                 WHEN fw.activity_id IS NOT NULL THEN fa.course_id END
+    END AS course_id) AS c
+LEFT JOIN users asker ON asker.id = :user_id
+LEFT JOIN LATERAL (SELECT e.role FROM course_enrollments e
+                   WHERE e.user_id = :user_id AND e.course_id = c.course_id LIMIT 1) AS asker_role ON true
+LEFT JOIN users owner ON owner.id = w.user_id
+LEFT JOIN LATERAL (SELECT e.role FROM course_enrollments e
+                   WHERE e.user_id = w.user_id AND e.course_id = c.course_id LIMIT 1) AS owner_role ON true
+"""
+
+
+def _facts_query(workspace: str):
+    return text(_FACTS.format(workspace=workspace)).columns(
+        column("kind", String),
+        column("owner_id", Uuid),
+        column("force_readonly_for_others", Boolean),
+        column("subscribed", Boolean),
+        column("by_guest_link", Boolean),
+        column("activity_found", Boolean),
+        column("released_at", TIMESTAMP(timezone=True)),
+        column("peer_to_peer", Boolean),
+        column("workspace_config", CourseActivity.__table__.c.workspace_config.type),  # type: ignore[attr-defined]
+        column("beside_is_beside", Uuid),
+        column("course_id", Uuid),
+        column("asker_admin", Boolean),
+        column("asker_role", String),
+        column("asker_user_blocked", Boolean),
+        column("asker_role_blocked", Boolean),
+        column("owner_admin", Boolean),
+        column("owner_role", String),
+        column("owner_user_blocked", Boolean),
+        column("owner_role_blocked", Boolean),
+    )
+
+
+def _needs_the_long_way(facts) -> bool:
+    """Shapes the one statement does not answer exactly as the rule would:
+    a tutor workspace beside another tutor workspace (`course_of` recurses
+    further than the statement looks), and a person's work whose activity is
+    gone (where the rule raises rather than answering)."""
+    if facts.course_id is None and facts.beside_is_beside is not None:
+        return True
+    return facts.kind == "work" and not facts.activity_found
+
+
+def _may_open(facts, who: Literal["asker", "owner"]) -> bool:
+    """`roles.require_may_open`, from the facts about `who`."""
+    role = getattr(facts, f"{who}_role")
+    if not facts.activity_found or role is None:
+        return False
+    if getattr(facts, f"{who}_user_blocked") or getattr(facts, f"{who}_role_blocked"):
+        return False
+    admin = bool(getattr(facts, f"{who}_admin"))
+    return roles.administers(admin, role) or facts.released_at <= now()
+
+
+def _may_open_work(facts, who: Literal["asker", "owner"]) -> bool:
+    return _may_open(facts, who) or bool(getattr(facts, f"{who}_admin"))
+
+
+def _is_student(facts, who: Literal["asker", "owner"]) -> bool:
+    return not roles.administers(bool(getattr(facts, f"{who}_admin")), getattr(facts, f"{who}_role"))
+
+
+def _decide(facts, user_id: ID) -> Access | None:
+    """`access_to_by_queries`, from facts already read. Keep the two in step:
+    `routes/__tests__/access_facts.py` compares them across the role matrix."""
+    if facts.kind == "work":
+        if not facts.subscribed:
+            return None
+        is_owner = facts.owner_id == user_id
+        if facts.by_guest_link:
+            config = facts.workspace_config
+            if not (config is not None and config.guest_links):
+                return None
+            if not _may_open_work(facts, "owner"):
+                return None
+        elif not _may_open_work(facts, "asker"):
+            return None
+        elif not is_owner and not facts.peer_to_peer and (
+            facts.course_id is None or (_is_student(facts, "asker") and _is_student(facts, "owner"))
+        ):
+            return None
+        if not is_owner and facts.force_readonly_for_others:
+            return "read"
+        return "write"
+
+    if facts.course_id is None:
+        return None
+    if roles.administers(bool(facts.asker_admin), facts.asker_role):
+        return "write"
+    if facts.kind == "course":
+        return "read" if facts.asker_role is not None else None
+    if facts.kind == "activity":
+        return "read" if _may_open(facts, "asker") else None
+    if facts.owner_id != user_id:
+        return None
+    return "read" if facts.asker_role is not None else None
 
 
 async def students_kept_apart(session: AsyncSession, user_id: ID, workspace: Workspace) -> bool:

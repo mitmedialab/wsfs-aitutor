@@ -37,7 +37,7 @@ from sqlalchemy import literal, union_all
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from . import minted, records, refusals, stream
+from . import heads, minted, records, refusals, stream
 from .blobs import Blobs
 from .contract import (
     Acknowledgment,
@@ -634,10 +634,13 @@ AppliedRows = tuple[TransactionRow, ...]
 
 
 async def approve(submission: Submission, *rows: TransactionRow) -> AppliedRows:
-    """Take the next position, stamp it onto the rows, append them.
+    """Take the next position, stamp it onto the rows, append them, and move
+    the entry's head to what they say.
 
-    The position comes from the controller that owns this workspace, in
-    memory. Nothing is locked because nothing else writes here.
+    The position is issued by the database, from the workspace's row that
+    this unit of work locked before it read anything (`stream.Positions`).
+    The head (`models.Head`) is written in the same transaction, so the
+    current tree can never disagree with the logs.
 
     Rows sharing a position are one transaction, and only a create writes more
     than one -- which is how the stream tells a birth from a change.
@@ -646,12 +649,13 @@ async def approve(submission: Submission, *rows: TransactionRow) -> AppliedRows:
     the event: announcing what just happened by re-reading five logs at that
     position would be asking the database to repeat what we just told it.
     """
-    position = submission.positions.take()
+    position = await submission.positions.take()
     for row in rows:
         row.position = position
         submission.forget(row.entry_id)
     submission.session.add_all(rows)
     await submission.session.flush()
+    await heads.advance(submission.session, submission.workspace, rows)
     return rows
 
 

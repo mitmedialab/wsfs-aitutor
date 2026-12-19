@@ -13,7 +13,8 @@ from operator import attrgetter
 from typing import TypeVar, final
 from uuid import UUID
 
-from sqlalchemy import func
+from sqlalchemy import func, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -27,6 +28,7 @@ from .models import (
     Parent,
     TextContent,
     TransactionRow,
+    WorkspaceHead,
 )
 from .tree import HoldingWrite, Node, occurrence_of
 
@@ -48,24 +50,69 @@ class CommittedEvent:
 
 @final
 class Positions:
-    """A workspace's stream positions, handed out in order.
+    """A workspace's stream positions, issued by the database.
 
-    Seeded from the logs when a controller takes the workspace on, and kept in
-    memory after that: the controller is the workspace's only writer, so there
-    is nothing else to consult. A submission that rolls back leaves a gap,
-    which costs nothing -- positions have to increase, not to be dense.
+    `lock` takes the workspace's `WorkspaceHead` row FOR NO KEY UPDATE, as the
+    first thing a unit of work that may change the workspace does, and holds
+    it until that unit of work commits or rolls back. Every read its judgment
+    makes therefore comes after the previous writer's commit, from whichever
+    process that writer ran in, and `take` hands out the next number from the
+    same row. A unit of work that rolls back rolls its positions back with it,
+    so positions are dense and a number nobody holds is never handed out
+    twice.
+
+    The in-process controller (`controller.py`) still queues one workspace's
+    writes inside a process, so the row is rarely contended; it is what makes
+    a second process, a deploy's overlap or a script safe rather than
+    corrupting.
     """
 
-    def __init__(self, last: int) -> None:
+    def __init__(self, session: AsyncSession, workspace_id: UUID, last: int) -> None:
+        self._session = session
+        self._workspace_id = workspace_id
         self._last = last
+
+    @classmethod
+    async def lock(
+        cls, session: AsyncSession, workspace_id: UUID, stream: "Stream"
+    ) -> "Positions":
+        """Lock the workspace for this transaction, and say where it stands.
+
+        A workspace with no row yet gets one, seeded from its logs (`high_water`,
+        zero for a new workspace), so a database that predates the table, or a
+        row deleted by hand, costs one slow lock rather than reissued positions.
+        """
+        locked = select(col(WorkspaceHead.position)).where(
+            col(WorkspaceHead.workspace_id) == workspace_id
+        ).with_for_update(key_share=True)  # FOR NO KEY UPDATE
+        last = (await session.exec(locked)).one_or_none()
+        if last is None:
+            seed = await stream.high_water(session, workspace_id)
+            await session.exec(
+                insert(WorkspaceHead)
+                .values(workspace_id=workspace_id, position=seed)
+                .on_conflict_do_nothing(index_elements=["workspace_id"])
+            )
+            last = (await session.exec(locked)).one()
+        return cls(session, workspace_id, last)
 
     @property
     def at(self) -> int:
+        """The last position taken, committed or taken in this transaction."""
         return self._last
 
-    def take(self) -> int:
-        self._last += 1
-        return self._last
+    async def take(self) -> int:
+        result = await self._session.exec(
+            update(WorkspaceHead)
+            .where(col(WorkspaceHead.workspace_id) == self._workspace_id)
+            .values(position=col(WorkspaceHead.position) + 1)
+            .returning(col(WorkspaceHead.position))
+        )
+        position = result.scalar_one()
+        # The row is locked by this transaction, so nothing else moved it.
+        assert position == self._last + 1, (position, self._last)
+        self._last = position
+        return position
 
 
 @final

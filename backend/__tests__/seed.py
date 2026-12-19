@@ -48,7 +48,7 @@ def forgotten_controllers() -> Iterator[None]:
     as a fresh process would have none."""
     yield
     registry = get_backend().registry
-    for registry_state in (registry._controllers, registry._pending, registry._counts, registry._seeding_locks):
+    for registry_state in (registry._controllers, registry._pending, registry._counts):
         registry_state.clear()
 
 

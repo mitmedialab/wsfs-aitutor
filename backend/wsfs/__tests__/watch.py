@@ -378,13 +378,11 @@ def test_a_listener_that_raises_does_not_undo_the_write():
     """The commit stands whatever a listener does: it is told after."""
     import asyncio
 
-    from wsfs.stream import Positions
-
     def broken(*_):
         raise RuntimeError("listener")
 
     async def write():
         return "written", [object()]
 
-    controller = WorkspaceController(mint(), Positions(0), broken)
+    controller = WorkspaceController(mint(), broken)
     assert asyncio.run(controller.submit(write)) == "written"  # type: ignore[arg-type]

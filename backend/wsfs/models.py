@@ -92,7 +92,8 @@ class WithMintedID(  # pyright: ignore[reportUnsafeMultipleInheritance]
     construction rather than quietly diverge.
     """
 
-    id: ID = Field(primary_key=True, index=True, nullable=False)
+    id: ID = Field(primary_key=True, nullable=False)
+    """No separate index: the primary key is one."""
 
 
 UNSTAMPED_POSITION = 0
@@ -101,7 +102,7 @@ UNSTAMPED_POSITION = 0
 class WithPosition(  # pyright: ignore[reportUnsafeMultipleInheritance]
     SQLModel, IsAbstractClass
 ):
-    position: int = Field(default=UNSTAMPED_POSITION, index=True, nullable=False)
+    position: int = Field(default=UNSTAMPED_POSITION, nullable=False)
     """Where this landed in its workspace's one ordered stream.
 
     Stamped by the choke point and nowhere else. The default is the unstamped
@@ -144,7 +145,10 @@ class ActedRow(  # pyright: ignore[reportUnsafeMultipleInheritance]
     `utc_offset` and drift.
     """
 
-    entry_id: ID = ForeignKeyField(Entry)
+    entry_id: ID = ForeignKeyField(Entry, index=False)
+    """Not indexed alone: every table that has it leads a composite index
+    with it -- `(entry_id, position)` on the logs, `(entry_id, timestamp)`
+    on executions."""
     user_id: ID = ForeignKeyField(USERS)
 
     utc_offset: int | None = Field(default=None, nullable=True)
@@ -186,10 +190,15 @@ def build_position_check() -> CheckConstraint:
 def build_log_constraints(part: str) -> tuple[SchemaItem, ...]:
     """Only a create writes more than one log at a position, which is what
     makes "these rows are one transaction" a fact rather than a
-    convention."""
+    convention.
+
+    UNIQUE, so that two rows of one property of one entry can never share a
+    position. A delta chain is folded in position order, and two deltas at
+    one position make the history unreadable; the database now refuses the
+    second instead of keeping it."""
     return (
         build_position_check(),
-        Index(f"ix_wsfs_{part}_entry_position", "entry_id", "position"),
+        Index(f"ix_wsfs_{part}_entry_position", "entry_id", "position", unique=True),
     )
 
 
@@ -474,6 +483,86 @@ class TextContentCache(WithID, name_table("text_cache"), table=True):
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         UniqueConstraint("entry_id"),
     )
+
+
+class Head(name_table("heads"), table=True):
+    """Derived: one entry's current state, kept in step with its logs.
+
+    The logs stay the truth and the event stream. This row is what their
+    newest rows SAY, written by the choke point (`service.approve`) in the
+    same database transaction as the rows themselves, so it is never ahead of
+    them or behind them. What it buys is that "the current tree" is an
+    indexed read of one row per entry instead of a newest-row-per-property
+    computation over every log -- which grew with each file's history -- and
+    that the version a compare-and-swap is judged against is one primary-key
+    read.
+
+    Rebuildable from the logs at any time (the migration that introduced it
+    does exactly that), so it can be checked against them too.
+    """
+
+    entry_id: ID = Field(
+        primary_key=True,
+        foreign_key="wsfs_entries.id",
+        ondelete="CASCADE",
+        nullable=False,
+    )
+    workspace_id: ID = Field(
+        foreign_key=f"{WORKSPACES}.id", ondelete="CASCADE", nullable=False
+    )
+    """The entry's, repeated here so that a workspace's tree and a folder's
+    children are read off this table alone."""
+
+    name: str = Field(nullable=False)
+    name_version: ID = Field(nullable=False)
+    name_position: int = Field(nullable=False)
+    parent_entry_id: ID | None = Field(default=None, nullable=True)
+    parent_version: ID = Field(nullable=False)
+    deleted: bool = Field(nullable=False)
+    deleted_version: ID = Field(nullable=False)
+
+    content_version: ID | None = Field(default=None, nullable=True)
+    content_position: int | None = Field(default=None, nullable=True)
+    content_kind: str | None = Field(default=None, nullable=True)
+    """`text` or `binary` (`contract.Kind`): which content log holds
+    `content_version`. Null for a folder."""
+    content_accepted_at: datetime | None = Field(
+        default=None, sa_type=TIMESTAMP(timezone=True), nullable=True  # pyright: ignore[reportArgumentType]
+    )
+    content_offset: int | None = Field(default=None, nullable=True)
+
+    modified_version: ID = Field(nullable=False)
+    """The newest transaction that changed anything about this entry, and
+    below, when it landed and on what clock: the entry's mtime."""
+    modified_accepted_at: datetime = Field(
+        sa_type=TIMESTAMP(timezone=True), nullable=False  # pyright: ignore[reportArgumentType]
+    )
+    modified_offset: int | None = Field(default=None, nullable=True)
+
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
+        Index("ix_wsfs_heads_siblings", "workspace_id", "parent_entry_id", "name"),
+    )
+    """A folder's children by name: what name uniqueness, settling and
+    `children` ask. Its leading column is also a workspace's whole tree."""
+
+
+class WorkspaceHead(name_table("workspace_heads"), table=True):
+    """One workspace's last stream position, and the lock its writers take.
+
+    Every unit of work that may change a workspace locks this row first
+    (`stream.Positions.lock`) and takes each position from it. So the
+    database, not a process, decides who writes a workspace next and which
+    number they get: two processes serving one workspace queue on the row
+    instead of both believing they are its only writer.
+    """
+
+    workspace_id: ID = Field(
+        primary_key=True,
+        foreign_key=f"{WORKSPACES}.id",
+        ondelete="CASCADE",
+        nullable=False,
+    )
+    position: int = Field(nullable=False)
 
 
 class Room(WithID, name_table("rooms"), table=True):
@@ -822,6 +911,8 @@ TABLES: tuple[type[SQLModel], ...] = (
     UnknownEntry,
     TakenId,
     TextContentCache,
+    Head,
+    WorkspaceHead,
     RefusedTextCache,
     StreamToken,
     Room,

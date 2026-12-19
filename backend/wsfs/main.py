@@ -107,7 +107,7 @@ from .models import (
     StreamToken,
     TextContent,
 )
-from .stream import CommittedEvent
+from .stream import CommittedEvent, Positions
 from .resolve import resolve_content
 
 TOKEN_TTL = timedelta(seconds=60)
@@ -222,16 +222,11 @@ async def mint_token(
     """Bound to the position this snapshot was taken at, so the stream that
     claims it replays exactly the changes the snapshot does not show.
 
-    Read out of the LOGS, in this transaction, rather than off the
-    controller's counter. The counter is the next number to hand out and it
-    moves before a submission commits, so a submission that rolls back leaves
-    it above anything committed. That costs the stream nothing -- positions
-    have to increase, not to be dense -- but a token is a promise about what
-    has already happened, and one bound to a number no row carries would tell
-    a stream to skip the row that eventually takes it.
-
-    The rows this transaction has flushed are visible to this session, so this
-    is exactly what the snapshot alongside it shows: no gap, no repeat.
+    The workspace's position as this transaction holds it locked
+    (`stream.Positions`): every position below it is committed or is being
+    committed by this very transaction, and nothing can take the next one
+    until this commits. So it is exactly what the snapshot alongside it
+    shows: no gap, no repeat.
     """
     token = secrets.token_hex(nbytes=16)
     session.add(
@@ -239,9 +234,7 @@ async def mint_token(
             token=token,
             user_id=submission.user,
             workspace_id=submission.workspace,
-            position=await backend.schema.stream.high_water(
-                session, submission.workspace
-            ),
+            position=submission.positions.at,
             expires_at=now() + TOKEN_TTL,
         )
     )
@@ -285,13 +278,18 @@ async def open_submission(
     package overreaching, and a workspace id it never issued fails on the
     foreign key -- which is the database telling the host what it knew."""
     async with backend.database.session() as session:
+        # FIRST, before anything is read: the lock is what makes every read
+        # below come after the previous writer's commit, in any process.
+        positions = await Positions.lock(
+            session, controller.workspace_id, backend.schema.stream
+        )
         yield service.Submission(
             schema=backend.schema,
             session=session,
             workspace=controller.workspace_id,
             user=user_id,
             blobs=backend.blobs,
-            positions=controller.positions,
+            positions=positions,
             writable=writable,
             pinned_names=await backend.watcher.list_pinned(session, controller.workspace_id),
         )
