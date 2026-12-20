@@ -86,6 +86,53 @@ monkeypatch = MonkeyPatch()
 set_test_override(True)
 
 
+DISPOSABLE_MARK = "wsfs-aitutor test database: emptied after every test"
+_disposable_checked = False
+
+
+async def refuse_a_database_that_is_not_disposable() -> None:
+    """The tests empty every table after each test (`empty_tables`), so they
+    must never be pointed at a database that holds anything worth keeping:
+    `database.config` reads `backend/.env`, which on a developer's or a
+    server's machine may name the real one. A database is taken as disposable
+    when it carries this suite's mark (a comment on the database), or when it
+    has no rows at all, in which case it is marked now. Anything else stops
+    the run before a single row is written or deleted. To use a database that
+    has rows on purpose, set TEST_DATABASE_IS_DISPOSABLE=1 once; it is marked
+    then too."""
+    global _disposable_checked
+    if _disposable_checked:
+        return
+    async with db.engine.connect() as connection:
+        mark = (
+            await connection.execute(
+                text("SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = current_database()")
+            )
+        ).scalar()
+        if mark != DISPOSABLE_MARK and os.environ.get("TEST_DATABASE_IS_DISPOSABLE") != "1":
+            tables = (
+                await connection.execute(text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'"))
+            ).scalars().all()
+            for table in tables:
+                has_rows = (await connection.execute(text(f'SELECT EXISTS (SELECT 1 FROM "{table}")'))).scalar()
+                if has_rows:
+                    name = (await connection.execute(text("SELECT current_database()"))).scalar()
+                    import pytest
+
+                    pytest.exit(
+                        f"Refusing to run: the database {name!r} has rows (in {table!r}) and is not marked as a "
+                        "test database. The tests empty every table after each test. Point DB_NAME at an empty "
+                        "database, use ./backend/cli/test.sh, or set TEST_DATABASE_IS_DISPOSABLE=1 if this "
+                        "database really may be emptied.",
+                        returncode=4,
+                    )
+        if mark != DISPOSABLE_MARK:
+            name = (await connection.execute(text("SELECT current_database()"))).scalar()
+            await connection.execute(text(f"COMMENT ON DATABASE \"{name}\" IS '{DISPOSABLE_MARK}'"))
+            await connection.commit()
+    _disposable_checked = True
+
+
 @fixture(scope="session")
 async def test_db():
     """The app's own `db`, connected once for the whole run and without a
@@ -93,6 +140,7 @@ async def test_db():
     echo = False  # can set to True for debugging
     null_pool = True  # necessary to ensure tests can be ran async
     db.connect(echo=echo, null_pool=null_pool)
+    await refuse_a_database_that_is_not_disposable()
     # EVERY TABLE, ONCE, before any test: the app's (the same tables the
     # migrations build: `database/__tests__/migrations.py` holds them equal)
     # and any a test module declares. A test or a file of them then runs
@@ -154,6 +202,7 @@ async def empty_tables():
     global _emptying_ready
     if getattr(db, "engine", None) is None:
         return
+    await refuse_a_database_that_is_not_disposable()
     async with db.engine.connect() as connection:
         if not _emptying_ready:
             await connection.execute(text(EMPTY_EVERY_TABLE))
