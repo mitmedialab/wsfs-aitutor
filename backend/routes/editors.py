@@ -22,7 +22,7 @@ import os
 
 logger = logging.getLogger(__name__)
 
-NAMES = ("board", "notebook", "deck", "beat", "circuit", "molecule", "reading", "json")
+NAMES = ("board", "notebook", "deck", "beat", "circuit", "molecule", "reading", "matrix", "json")
 """Every name an `EDITORS` list may hold: the page's views (`VIEWS` in
 `frontend/src/lib/documents/views.ts`), and `json`, the tree beside a
 `.tree.json` file's text."""

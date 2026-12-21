@@ -1,7 +1,7 @@
 """The structured-document kit: its tools, and how to read each format.
 
 A person works on a flashcard deck, a beat, a circuit, a molecule, a notebook,
-a reading or a JSON file in an editor made for it -- cards to flip, a grid to
+a reading, a matrix or a JSON file in an editor made for it -- cards to flip, a grid to
 click, parts to wire, atoms to bond, cells to run. Every one of those is a
 FILE OF JSON TEXT underneath, and the editor is a view of that text. Models
 are good at exactly that text, so the tutor is given the same document twice:
@@ -105,6 +105,14 @@ is text (the reading itself, in `text`) or an exercise: choice, multi \
 letters for choice and multi ("b", "a,c"), else what they wrote. The \
 description lists each exercise with its answer and whether it is right. An \
 exercise's answer is the student's: never fill one in.""",
+    "matrix": """\
+- matrix (a 2D linear transformation, drawn): {title, notes, matrix: [[a, \
+b], [c, d]], vectors: [{id, label, x, y, by}]}. matrix is row by row, as \
+np.array takes it, so its COLUMNS are where i-hat and j-hat land. Each \
+vector is drawn where it starts and where the matrix sends it. The \
+description gives the determinant, the trace, the eigenvalues and \
+eigenvectors, the inverse and every vector's image, all computed: use those \
+numbers. A vector you add needs a fresh short id and "by": "tutor".""",
     "json": """\
 - json: any JSON; edit what they ask about, keep its shape.""",
 }

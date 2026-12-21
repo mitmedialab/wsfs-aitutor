@@ -25,7 +25,7 @@ import type { Component } from "svelte";
 import type * as Y from "yjs";
 
 /** The editors a file can open in other than Monaco, one per format in {@link VIEWS}. */
-export type ViewName = "board" | "notebook" | "deck" | "beat" | "circuit" | "molecule" | "reading";
+export type ViewName = "board" | "notebook" | "deck" | "beat" | "circuit" | "molecule" | "reading" | "matrix";
 
 /** Every name an `EDITORS` list may hold: the views, and `json`, the tree beside a `.tree.json` file's text. */
 export type EditorName = ViewName | "json";
@@ -76,6 +76,7 @@ export const VIEWS: readonly DocumentView[] = [
   { name: "circuit", matches: endsIn(".circuit"), editor: () => component(import("../editors/circuit/CircuitView.svelte")) },
   { name: "molecule", matches: endsIn(".molecule"), editor: () => component(import("../editors/molecule/MoleculeView.svelte")) },
   { name: "reading", matches: endsIn(".reading"), editor: () => component(import("../editors/reading/ReadingView.svelte")) },
+  { name: "matrix", matches: endsIn(".matrix"), editor: () => component(import("../editors/matrix/MatrixView.svelte")) },
 ];
 
 /** Every name an `EDITORS` list may hold, in the table's order. */
@@ -132,6 +133,8 @@ declare namespace chooseView {
       [args: [path: "Water.Molecule"], expected: { view: "molecule"; tree: null }],
       [args: [path: "unit-1.reading"], expected: { view: "reading"; tree: null }],
       [args: [path: "UNIT-1.READING"], expected: { view: "reading"; tree: null }],
+      [args: [path: "shear.matrix"], expected: { view: "matrix"; tree: null }],
+      [args: [path: "SHEAR.MATRIX"], expected: { view: "matrix"; tree: null }],
       [args: [path: "analysis.ipynb"], expected: { view: "notebook"; tree: null }],
       [args: [path: "ANALYSIS.IPYNB"], expected: { view: "notebook"; tree: null }],
       [args: [path: "Analysis.Ipynb"], expected: { view: "notebook"; tree: null }],

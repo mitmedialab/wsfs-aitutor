@@ -14,6 +14,7 @@ as text, and also sees what the person sees.
 | Circuit | `.circuit` | `lib/editors/circuit` -- a DC breadboard, solved live (current, voltage, glow, shorts) | `JsonDocument` + `CIRCUIT` | title, notes, a part's label |
 | Molecule | `.molecule` | `lib/editors/molecule` -- a model kit: atoms, bonds, formula, valence, Lewis view | `JsonDocument` + `MOLECULE` (+ `Tidier`) | name, notes |
 | Reading | `.reading` | `lib/editors/reading` -- course text with exercises (choice, select-all, short, code) answered in place; [how to write one](../editors/reading/README.md) | `JsonDocument` + `READING` | each exercise's answer |
+| Linear transformation | `.matrix` | `lib/editors/matrix` -- a 2x2 matrix as what it does to the plane: drag î and ĵ, watch vectors, eigenvectors and det, with the NumPy that checks it; [README](../editors/matrix/README.md) | `JsonDocument` + `MATRIX` | title, notes, a vector's label |
 | Notebook | `.ipynb` | `lib/editors/notebook` | `NotebookText` | a cell's source |
 | JSON | `.tree.json` (a plain `.json` is text) | `lib/json` -- text and tree | `StructuredEditor` (+ `JsonDocument` for the tutor) | every string |
 | Settings | a file the app acts on, at a workspace's root, whose watched list gives a schema (not by name) | `lib/editors/settings` -- a form drawn from the schema, saying whether the file is in effect | `JsonDocument` + `PLAIN_FORMAT`, through schemer's model | every string |
