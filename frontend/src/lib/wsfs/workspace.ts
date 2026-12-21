@@ -286,6 +286,11 @@ export const connect = (options: Options): Workspace => {
       return transport.content(workspace, entry, version);
     },
 
+    answered: async (transaction, within = 30_000) => {
+      if (queue.find(transaction) === undefined) return;
+      await awaitAnswer(transaction, within);
+    },
+
     history: async (entry, page = {}) => {
       /**
        * Queued work is only in front of the FIRST page. Later pages reach

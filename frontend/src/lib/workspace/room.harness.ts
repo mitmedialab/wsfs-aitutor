@@ -34,9 +34,15 @@ type TestRooms = {
 const createRooms = ({
   stop = async () => {},
   synced = [true],
+  answered = async () => {},
+  settled = () => {},
 }: {
   stop?: (entry: string) => Promise<void>;
   synced?: boolean[];
+  /** `Workspace.answered`: when the server has answered a transaction. */
+  answered?: (transaction: string) => Promise<void>;
+  /** Told each time a room asks the host to settle it. */
+  settled?: () => void;
 } = {}): TestRooms => {
   let enterCount = 0;
   let reads = 0;
@@ -48,13 +54,17 @@ const createRooms = ({
       reads += 1;
       return { kind: "text", text: "" };
     },
+    answered,
   } as unknown as Workspace;
   const enter: Enter = () => {
     enterCount += 1;
     return { provider: provider(synced[enterCount - 1] ?? true), leave: () => {} };
   };
   const host: Host = {
-    settle: async () => "V-1",
+    settle: async () => {
+      settled();
+      return "V-1";
+    },
     markStored: async () => {},
     handOver: async () => {},
   };
@@ -145,4 +155,28 @@ export const hearWhileDetached = async () => {
   const speaksOnAttaching = room.speaks;
   await room.catchUp();
   return { readThen, speaksOnAttaching, speaksAfterCatchingUp: room.speaks };
+};
+
+/**
+ * An attached room hears of a write this tab made outside it -- a restored
+ * version -- while the server has not answered it yet. In what order the
+ * answer came and the room asked the host to bring it up to date.
+ */
+export const hearOwnWriteBeforeItsAnswer = async () => {
+  let answer!: () => void;
+  const answer_ = new Promise<void>((resolve) => (answer = resolve));
+  const happened: string[] = [];
+  const { rooms } = createRooms({
+    answered: (transaction) => (transaction === "T-2" ? answer_ : Promise.resolve()),
+    settled: () => void happened.push("settled"),
+  });
+  const room = new Room("E-1", rooms);
+  await room.attach();
+  room.hear("T-2");
+  // Long enough for the read, and for a room that does not wait to settle.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  happened.push("answered");
+  answer();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  return happened;
 };
