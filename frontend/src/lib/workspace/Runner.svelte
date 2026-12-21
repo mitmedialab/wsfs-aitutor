@@ -3,7 +3,7 @@
   The terminal under one file: Run and Stop, the file's runs and their
   output, and a prompt for `input()`. A run executes what is on screen, read
   through the workspace's filesystem, on a kernel leased from `kernelPool`
-  (or `cppRunner` for C and C++).
+  (or `cppRunner` for C, C++, Go and Rust).
 -->
 <script lang="ts" module>
   import { Output } from "../kernels/python";
@@ -134,9 +134,9 @@
 
   const cpp = $derived(cppRunner !== undefined && isCpp(sharedText.file.path));
 
-  /** The compiler is a large download; start it when somebody opens a C++ file, not at their first Run. */
+  /** The compiler (or Go's interpreter) is a large download; start it when somebody opens such a file, not at their first Run. */
   $effect(() => {
-    if (cpp) CppKernel.warm();
+    if (cpp) CppKernel.warm(sharedText.file.path);
     // Python's pool starts nothing until somebody could run Python.
     else kernelPool.warm?.();
   });

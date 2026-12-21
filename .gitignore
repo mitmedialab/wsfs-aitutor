@@ -17,6 +17,16 @@ node_modules
 /frontend/fashion-show.md
 /frontend/fashion-show.assets/
 
+# The Go kernel's interpreter, built from frontend/config/go-kernel/ by the
+# frontend's build (config/go-kernel/vite.js), and the Go it is built with
+/frontend/src/lib/kernels/go/yaegi.wasm*
+/frontend/.go-kernel/
+
+# The Rust toolchain, downloaded and checked by the frontend's build
+# (config/rust-kernel/vite.js)
+/frontend/src/lib/kernels/rust/toolchain/
+/frontend/.rust-kernel/
+
 # Python: environments and caches, wherever they are made
 .venv/
 __pycache__/

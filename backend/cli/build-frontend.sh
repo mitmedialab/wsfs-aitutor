@@ -58,7 +58,7 @@ else
         "$NODE_IMAGE" \
         bash -c '
             set -euo pipefail
-            trap "chown -R \"\$HOST_UID:\$HOST_GID\" frontend/build frontend/.svelte-kit combined 2>/dev/null || true" EXIT
+            trap "chown -R \"\$HOST_UID:\$HOST_GID\" frontend/build frontend/.svelte-kit frontend/.go-kernel frontend/src/lib/kernels/go frontend/.rust-kernel frontend/src/lib/kernels/rust/toolchain combined 2>/dev/null || true" EXIT
             (cd frontend && npm ci --no-audit --no-fund --loglevel=error)
             ./build-static-frontend.sh
         '

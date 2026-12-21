@@ -16,7 +16,7 @@ the shadcn-svelte components are `../components`.
 | `recording.ts` | every run recorded against a snapshot; the host's `Model` |
 | `tutor-question.ts` | a question to the tutor, with the files, runs and board on screen |
 | `override.ts` | reads and writes of an open file going through its room |
-| `kernels.ts` | the Python kernel pool, the C/C++ runner, and runs out of sight |
+| `kernels.ts` | the Python kernel pool, the C, C++ and Go runner, and runs out of sight |
 | `handles.ts` | what add-ons (`WorkspaceHandle`) and the tutor's code tools (`CodeHands`) may do |
 | `activity.ts` | what the person is doing, said to the add-ons as `action` |
 | `leaving.ts` | keeping what was typed when the page is hidden or goes |
