@@ -348,6 +348,20 @@ hands out. How to write a reading: `frontend/src/lib/editors/reading/README.md`.
 node e2e/browser/reading.mjs
 ```
 
+`browser/matrix.mjs` is a linear transformation in two tabs: a `.matrix`
+file (`frontend/src/lib/editors/matrix/`) is a 2x2 matrix drawn as what it
+does to the plane. A new empty one becomes the identity. A shear opens in
+both tabs with the same determinant, kind and image of `v`. Dragging î's tip
+in one tab writes the new matrix once it is let go, and the other tab
+follows; typing an entry in the other writes it back. Both type in the notes
+at once and both sentences are kept, and a vector added in one is drawn in
+the other. Last, it checks that what the tutor would be told carries the same
+numbers.
+
+```bash
+node e2e/browser/matrix.mjs
+```
+
 `browser/storm.mjs` is two tabs editing one file as fast as the UI lets
 them, for `SECONDS` each -- a JSON file through its text and its tree, then
 a notebook through its cells, a deck, a beat, a circuit, a molecule, and a

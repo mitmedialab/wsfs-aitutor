@@ -21,6 +21,7 @@ a file opens in, by its name:
 | `circuit/`    | `.circuit`               | a DC breadboard, solved live                                                                         |
 | `molecule/`   | `.molecule`              | a molecular model kit: atoms, bonds, formula, valence                                                |
 | `reading/`    | `.reading`               | course text with exercises answered in place ([README](reading/README.md))                           |
+| `matrix/`     | `.matrix`                | a 2x2 matrix drawn as what it does to the plane, with the NumPy beside it ([README](matrix/README.md)) |
 | `settings/`   | a watched file, with a schema | a file the app acts on, as a form drawn from its JSON Schema, saying whether it is in effect ([README](settings/README.md)) |
 
 Every editor's file is shared live and kept in history. The tutor sees what
