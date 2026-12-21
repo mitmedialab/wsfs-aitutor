@@ -1,9 +1,9 @@
 /**
  * A `.rs` file in a student's workspace, as they would use it: it is
  * highlighted as Rust, Run compiles and runs it, the question it asks with
- * `read_line` is answered in the terminal under it, and a second file beside
- * it is part of the crate (`mod shapes;`). `run-rust.mjs` checks the kernel
- * itself, case by case.
+ * `read_line` is answered in the terminal under it, a second file beside it
+ * is part of the crate (`mod shapes;`), and `rand` is there to use.
+ * `run-rust.mjs` checks the kernel itself, case by case.
  *
  *   node e2e/browser/run-rust-in-workspace.mjs
  */
@@ -43,6 +43,8 @@ fn main() {
         let p = shapes::Point { x: 1, y: 2 }.scale(k);
         println!("({}, {})", p.x, p.y);
     }
+    let die: u32 = rand::random_range(1..=6);
+    println!("a die: {}", (1..=6).contains(&die));
 }
 `,
   );
@@ -61,14 +63,14 @@ fn main() {
   await field.fill("ferris");
   await field.press("Enter");
   await page
-    .waitForFunction(() => document.querySelector('[data-region="outputs"]')?.textContent?.includes("(3, 6)"), null, {
+    .waitForFunction(() => document.querySelector('[data-region="outputs"]')?.textContent?.includes("a die:"), null, {
       timeout: 60_000,
     })
     .catch(() => {});
   const output = await page.locator('[data-region="outputs"]').innerText();
   check(
-    /Who is learning Rust\? ferris\s+Hello, FERRIS\s+\(1, 2\)\s+\(2, 4\)\s+\(3, 6\)/.test(output),
-    "Run compiles both files and runs them, and its question is answered in the terminal",
+    /Who is learning Rust\? ferris\s+Hello, FERRIS\s+\(1, 2\)\s+\(2, 4\)\s+\(3, 6\)\s+a die: true/.test(output),
+    "Run compiles both files and runs them, with rand, and its question is answered in the terminal",
     JSON.stringify(output),
   );
   check(errors.length === 0, "no errors in the page", errors.join("; "));

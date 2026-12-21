@@ -42,6 +42,7 @@ list everything.
 | Go | `github.com/traefik/yaegi` (a Go interpreter), built with Go 1.22 into `yaegi.wasm` | Apache-2.0; Go's standard library, compiled in, is BSD-3-Clause |
 | Go highlighting | `@codingame/monaco-vscode-go-default-extension` | MIT |
 | Rust | rustc (with Cranelift), the Wild linker and the standard library built for WebAssembly by [rust-playground-inbrowser](https://github.com/ryancbuckley/rust-playground-inbrowser), downloaded at build time; its browser kernel, vendored in `frontend/src/lib/kernels/rust/vendor/` | Apache-2.0 for the playground and its kernel; Rust is MIT or Apache-2.0; `toolchain/licenses.html` lists everything compiled in |
+| Rust crates | the 351 crates play.rust-lang.org offers (`rand`, `serde`, `regex`, …), prebuilt for that rustc by the same project, downloaded at build time into `frontend/static/rust-crates/`; `frontend/src/lib/kernels/rust/crates.ts` is adapted from its `kernel/crates.js` | each crate's own (MIT or Apache-2.0 for nearly all); `toolchain/licenses.html` lists them under "The crates" |
 | Rust highlighting | `@codingame/monaco-vscode-rust-default-extension` | MIT |
 
 ## The editor and the page

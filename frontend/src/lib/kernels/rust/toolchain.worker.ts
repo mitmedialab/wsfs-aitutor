@@ -6,9 +6,10 @@
  * in-memory filesystem and processes, each thread a worker of its own.
  *
  * Adapted from `kernel/kernel-worker.js` of rust-playground-inbrowser
- * (Apache-2.0; see README.md), keeping what a terminal needs: no crates.io
- * crates, formatting or emit modes, and stdin that asks the terminal for a
- * line only when the program reads one.
+ * (Apache-2.0; see README.md), keeping what a terminal needs: the prebuilt
+ * crates (`crates.ts`), fetched when a program names one, but no formatting
+ * or emit modes, and stdin that asks the terminal for a line only when the
+ * program reads one.
  *
  * Messages from the page ({@link ToWorker}):
  *   load            start downloading the toolchain (a run does too)
@@ -20,6 +21,8 @@
  *   status          what is happening: loading, compiling, running
  *   ready           the toolchain is loaded
  *   output          text from the compiler (diagnostics) or the program
+ *   download        run `id`'s compile is fetching `crate` ("rand 0.9.2")
+ *                   from the network, the first time it is used
  *   input           run `id`'s program is waiting for a line
  *   done            a stage ended: `compile` (then `runs` says whether a
  *                   run follows) or `run`, with its exit code
@@ -27,6 +30,7 @@
  */
 import { Kernel, OutOfMemoryError, importedMemory } from "./vendor/kernel.js";
 import { File } from "./vendor/fs.js";
+import { Crates } from "./crates";
 
 export type ToWorker =
   | { type: "load" }
@@ -51,6 +55,7 @@ export type FromWorker =
       text: string;
     }
   | { type: "input"; id: string }
+  | { type: "download"; id: string; crate: string }
   | {
       type: "done";
       id: string;
@@ -66,6 +71,7 @@ const post = (message: FromWorker) => postMessage(message);
 const SYSROOT = "/sysroot";
 const TARGET = "wasm32-wasip1-threads";
 const SELF_CONTAINED = `${SYSROOT}/lib/rustlib/${TARGET}/lib/self-contained`;
+const CRATES = "/crates";
 
 /** The toolchain, put here by `config/rust-kernel/vite.js` and served as hashed assets. */
 const RUSTC = new URL("./toolchain/rustc.wasm.gz", import.meta.url);
@@ -208,17 +214,25 @@ let kernel: any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let rustc: any;
 let loading: Promise<void> | undefined;
+/** The crates programs may use, or null if this build has none. */
+let crates: Crates | null = null;
+/** The run whose compile is under way: only one is at a time (`takeCompiler`). */
+let compiling: string | undefined;
 
 const load = () =>
   (loading ??= (async () => {
     status("Loading the Rust toolchain…");
-    const [compiler, wild, sysroot] = await Promise.all([
+    const [compiler, wild, sysroot, available] = await Promise.all([
       program(RUSTC),
       program(WILD),
       fetchOk(SYSROOT_BUNDLE).then(
         async (response) => new Uint8Array(await response.arrayBuffer()),
       ),
+      Crates.load((crate) => {
+        if (compiling) post({ type: "download", id: compiling, crate });
+      }),
     ]);
+    crates = available;
     const linker = { ...wild, maxPages: LINKER_MAX_PAGES };
     rustc = { ...compiler, maxPages: RUSTC_MAX_PAGES };
     kernel = new Kernel({
@@ -232,6 +246,7 @@ const load = () =>
       kernel.keepWarm(linker);
     }
     addBundle(kernel.fs, sysroot, SYSROOT);
+    crates?.mount(kernel.fs, CRATES);
     kernel.fs.mkdirp("/tmp");
     kernel.fs.mkdirp("/work");
     status("Ready.");
@@ -310,6 +325,7 @@ const run = async ({
       if (safe(name)) fs.writeFile(`${dir}/${name}`, content);
     status("Compiling…");
     started = performance.now();
+    compiling = id;
     const compile = kernel.spawn(rustc, {
       args: [
         "rustc",
@@ -333,6 +349,11 @@ const run = async ({
         SELF_CONTAINED,
         // All 4 GiB a 32-bit program can address: the kernel decides what is reserved.
         `-Clink-arg=--max-memory=${2 ** 32}`,
+        // The crates the program names, and no others.
+        ...(crates?.args(
+          CRATES,
+          files.map(({ content }) => content),
+        ) ?? []),
         // The terminal shows plain text.
         "--color=never",
         "-Zthreads=1",
@@ -345,6 +366,7 @@ const run = async ({
     running.set(id, compile);
     code = await compile.exited;
   } finally {
+    compiling = undefined;
     freeCompiler();
   }
   if (cancelled.has(id)) code = 137;
