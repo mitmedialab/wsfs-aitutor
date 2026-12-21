@@ -153,6 +153,11 @@ class Submission:
     """Names at the root that may not be deleted, renamed or moved: the files
     the app acts on (`watch.Watcher.list_pinned`). Refused `Refusal.PINNED`."""
 
+    stored_blobs: frozenset[str] = frozenset()
+    """Digests already found in the blob store, before the workspace was
+    locked (`main.open_submission`). Bytes are never deleted, so these need
+    not be asked about again; anything else is asked about when judged."""
+
     looked_up: dict[UUID, Node | None] = field(default_factory=dict)
     """Entries this submission has already read, and the ones it found absent.
 
@@ -386,7 +391,9 @@ async def _refuses_create(submission: Submission, request: Create) -> str | None
 
 
 async def _bytes_are_missing(submission: Submission, body: Body | None) -> bool:
-    return isinstance(body, BinaryBody) and not await submission.blobs.holds(body.hash)
+    if not isinstance(body, BinaryBody) or body.hash in submission.stored_blobs:
+        return False
+    return not await submission.blobs.holds(body.hash)
     # A name collision is NOT refused here: a create has no prior version to
     # CAS against, so refusing it would be the only thing standing between two
     # offline clients and a lost `notes.md`. `_deduplicated_name` settles it.

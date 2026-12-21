@@ -36,6 +36,7 @@ import logging
 from typing import Any, Callable, TypeVar, final
 from uuid import UUID
 
+from .limits import QUEUE_WAIT_SECONDS, WorkspaceBusy
 from .stream import CommittedEvent, Stream
 from database.root import Database
 
@@ -89,8 +90,16 @@ class WorkspaceController:
         """Run `fn` once every write before it has finished, then give its
         events to every stream, in commit order, before the next write
         starts. Answers what `fn` answers; raises what it raises, and then
-        gives no events."""
-        async with self._serial:
+        gives no events.
+
+        Waits at most `limits.QUEUE_WAIT_SECONDS` for the writes ahead of
+        it, then raises `limits.WorkspaceBusy` without having run `fn`."""
+        try:
+            async with asyncio.timeout(QUEUE_WAIT_SECONDS):
+                await self._serial.acquire()
+        except TimeoutError:
+            raise WorkspaceBusy("the workspace's earlier writes are still running") from None
+        try:
             result, events = await fn()
             # Fan out inside the lock, so stream queues observe events in
             # commit order by construction rather than by protocol.
@@ -103,6 +112,8 @@ class WorkspaceController:
                 except Exception:  # the write stands whatever a listener does
                     _log.exception("telling of a commit to %s", self.workspace_id)
             return result
+        finally:
+            self._serial.release()
 
 
 @final

@@ -36,6 +36,7 @@ from wsfs.collaboration import generation as rooms_generation
 
 from wsfs.main import router as wsfs_router
 from wsfs.backend import get_backend
+from wsfs.limits import RETRY_AFTER_SECONDS, WorkspaceBusy
 from llms.tutor.routes import router as tutor_router
 
 from fastapi import FastAPI, Request
@@ -44,7 +45,10 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from contextlib import asynccontextmanager
 import asyncio
+import logging
 import os
+
+_log = logging.getLogger(__name__)
 
 
 from routes.workspace import endpoints as workspace
@@ -93,6 +97,19 @@ async def not_an_id(request: Request, error: NotAnId) -> JSONResponse:
     """An id that isn't one names nothing: 404, as for one that names nothing
     that exists, rather than the 500 an uncaught `ValueError` would be."""
     return JSONResponse(status_code=404, content={"detail": "Not found."})
+
+
+@app.exception_handler(WorkspaceBusy)
+async def workspace_busy(request: Request, error: WorkspaceBusy) -> JSONResponse:
+    """A write that could not have its workspace within the limits
+    (`wsfs.limits`): nothing was applied, so 503 and a time to come back,
+    which the client's transport waits out and retries."""
+    _log.warning("503 %s %s: %s", request.method, request.url.path, error.reason)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "This workspace is busy. Try again shortly."},
+        headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+    )
 
 
 _ISOLATION_HEADERS = [

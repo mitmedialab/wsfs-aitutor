@@ -273,4 +273,10 @@ setting.
 - **People are turned away with "busy" (503).** The backend admits a set
   number of requests at once (`backend/utils/admission.py`); the app retries
   them.
-  `health.sh` counts them.
+  `health.sh` counts them. A save is also answered 503 when its workspace
+  is held too long by a write ahead of it (`backend/wsfs/limits.py`: 10 s
+  queued in the backend, 5 s waiting on the database's lock, 30 s for one
+  statement, 15 s idle inside a write). The log says `503 ... the workspace
+  is busy` with the reason. One now and then is a slow moment; many for one
+  workspace point at a stuck write, and Postgres's `pg_stat_activity` shows
+  which session holds it.
