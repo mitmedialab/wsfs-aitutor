@@ -1,0 +1,5 @@
+# Made by `tour/demo.sh record` and `tour/demo.sh build`: large, and made
+# again from the scripts here. The published guide carries them.
+/videos/
+/dist/
+node_modules/

@@ -30,7 +30,13 @@ fi
 LTI_TOOL_URL="$(setting LTI_TOOL_URL)"
 [ -n "$LTI_TOOL_URL" ] && export LTI_TOOL_URL
 
-docker compose -f "$DOCKER_DIR/dev.compose.yml" --profile y-sweet down
+# ONE MORE COMPOSE FILE, laid over the dev one, when DEV_COMPOSE_OVERRIDE
+# names it: how `tour/demo.sh` points this backend at its stand-in model
+# (tour/stand-in-model/compose.yml). From the shell only.
+files=(-f "$DOCKER_DIR/dev.compose.yml")
+[ -n "${DEV_COMPOSE_OVERRIDE:-}" ] && files+=(-f "$DEV_COMPOSE_OVERRIDE")
 
-docker compose -f "$DOCKER_DIR/dev.compose.yml" up --build "${services[@]}"
+docker compose "${files[@]}" --profile y-sweet down
+
+docker compose "${files[@]}" up --build "${services[@]}"
 

@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A tour of wsfs-aitutor</title>
+<meta name="claude:search" content="A contributor's guide to the wsfs-aitutor codebase: recordings of a student, a teacher and a platform admin using the app, each followed by the real code that drives it, syntax highlighted and linked to its file and lines. Every demo and test comes with the commands to reproduce it locally. A dark navy technical handbook with a section bar, videos and code listings.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Text:ital,wght@0,400;0,500;0,700;1,400&family=Red+Hat+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b1433;--band:#101b42;--card:#13204d;--line:#24336b;--ink:#e9edfb;--soft:#a9b3d6;--blue:#3b4fd8;--teal:#4fc1c6;--sun:#f7e463;--red:#e8452c;--code:#011627}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px;scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.62 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+a{color:var(--teal);text-underline-offset:3px}
+a:hover{color:var(--sun)}
+code{font:0.9em/1.4 "Red Hat Mono",ui-monospace,monospace;background:var(--card);border:1px solid var(--line);border-radius:5px;padding:1px 5px;overflow-wrap:anywhere}
+pre,.scroll{overflow-x:auto}
+
+header.hero{background:linear-gradient(90deg,var(--blue),var(--teal) 45%,var(--sun) 75%,var(--red)) bottom/100% 6px no-repeat,var(--bg);padding:56px 20px 40px}
+.hero .in{max-width:1240px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:40px;align-items:center}
+@media(max-width:900px){.hero .in{grid-template-columns:minmax(0,1fr)}}
+.hero h1{font:800 clamp(34px,5vw,52px)/1.05 "Red Hat Display",sans-serif;margin:0 0 18px;letter-spacing:-0.01em}
+.hero p{color:var(--soft);font-size:18px;max-width:60ch;margin:0 0 12px}
+.hero p b{color:var(--ink)}
+.built{font-size:14px;color:var(--soft)}
+
+/* The system, drawn: who talks to whom. */
+.map{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;font-size:14px}
+.map div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.map b{display:block;font:800 16px/1.2 "Red Hat Display",sans-serif;margin-bottom:4px}
+.map span{color:var(--soft);display:block;line-height:1.4}
+.map .browser{grid-column:1/-1;border-color:var(--teal)}
+.map .browser b{color:var(--teal)}
+.map .api{grid-column:1/3;border-color:var(--blue)}
+.map .api b{color:#8f9cff}
+.map .yjs{border-color:var(--sun)}
+.map .yjs b{color:var(--sun)}
+.map .db b{color:var(--ink)}
+.map .model{border-color:var(--red)}
+.map .model b{color:#ff8a73}
+.map .py b{color:var(--teal)}
+.map .arrow{background:none;border:0;padding:0;text-align:center;color:var(--soft);grid-column:1/-1;font-size:13px}
+
+nav.chapters{position:static;background:var(--band);border-bottom:1px solid var(--line);z-index:5}
+@media(min-width:900px){nav.chapters{position:sticky;top:0}}
+nav.chapters .scroll{display:flex;gap:4px;max-width:1240px;margin:0 auto;padding:8px 16px;white-space:nowrap}
+nav.chapters a{flex:none;color:var(--soft);text-decoration:none;padding:8px 12px;border-radius:8px;font-weight:500;font-size:15px}
+nav.chapters a:hover,nav.chapters a.on{background:var(--card);color:var(--ink)}
+nav.chapters a.on{box-shadow:inset 0 -3px 0 var(--sun)}
+
+main{max-width:1240px;margin:0 auto;padding:0 20px 80px}
+section{padding:56px 0 8px;border-bottom:1px solid var(--line)}
+section>*{max-width:860px}
+section>figure.video,section>figure.code{max-width:none}
+section h1{font:800 clamp(30px,3.6vw,42px)/1.08 "Red Hat Display",sans-serif;margin:0 0 18px}
+h2{font:800 25px/1.2 "Red Hat Display",sans-serif;margin:44px 0 12px}
+h3{font:700 18px/1.3 "Red Hat Text",sans-serif;margin:30px 0 8px;color:var(--sun)}
+p,li{max-width:70ch}
+li{margin:4px 0}
+blockquote{margin:20px 0;padding:14px 18px;background:var(--card);border-left:4px solid var(--sun);border-radius:0 10px 10px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:16px 0}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--soft);font-weight:500}
+
+figure{margin:22px 0}
+figure.code{background:var(--code);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+figure.code figcaption{display:flex;align-items:center;gap:10px;padding:8px 10px 8px 14px;border-bottom:1px solid var(--line);background:#0d1a3f;font:500 14px/1.3 "Red Hat Mono",monospace}
+figure.code figcaption a{color:var(--ink);text-decoration:none;overflow-wrap:anywhere}
+figure.code figcaption a span{color:var(--soft)}
+figure.code figcaption a:hover{color:var(--sun)}
+figure.run figcaption b{font-family:"Red Hat Text",sans-serif;color:var(--sun)}
+figure.run figcaption span{color:var(--soft);font-family:"Red Hat Text",sans-serif;font-weight:400}
+figure.run{border-color:#5d5420}
+.copy{margin-left:auto;flex:none;font:500 13px "Red Hat Text",sans-serif;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:7px;padding:6px 12px;min-height:32px;cursor:pointer}
+.copy:hover{border-color:var(--teal)}
+.copy:focus-visible,nav a:focus-visible,a:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
+figure.code pre{margin:0;padding:14px 0;font:14px/1.55 "Red Hat Mono",ui-monospace,monospace;background:var(--code)!important;tab-size:4}
+figure.code pre code{background:none;border:0;padding:0;font:inherit;overflow-wrap:normal;display:block;min-width:max-content}
+figure.code .line{display:inline-block;width:100%;padding:0 16px 0 14px;border-left:3px solid transparent}
+figure.snippet .line::before{content:attr(data-line);display:inline-block;width:3.2em;margin-right:14px;text-align:right;color:#4b5a8a;user-select:none}
+figure.code .line.marked{background:rgba(247,228,99,.09);border-left-color:var(--sun)}
+figure.video{background:#000;border-radius:12px;overflow:hidden;border:1px solid var(--line)}
+figure.video video{display:block;width:100%;height:auto;aspect-ratio:16/10;background:#000}
+figure.video figcaption{background:var(--band);padding:10px 14px;font-size:15px;color:var(--soft)}
+.broken{color:var(--red);font-weight:700}
+footer{max-width:1240px;margin:0 auto;padding:30px 20px 60px;color:var(--soft);font-size:14px}
+@media(max-width:600px){body{font-size:16px}figure.code pre{font-size:12.5px}figure.snippet .line::before{width:2.6em;margin-right:8px}}
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="in">
+    <div>
+      <h1>A tour of wsfs-aitutor, for the person about to change it</h1>
+      <p>Each chapter starts with <b>someone using the app</b> (a student, a teacher or the platform admin), recorded against a real stack. Then it follows the click into <b>the code that answered it</b>, quoted from the files as they are, line numbers and all.</p>
+      <p>Every demo has the commands that put you in the same place, and every test named here has the line that runs it. By the end you should be able to change the app, prove your change works, and ship it.</p>
+      <p class="built">Built from commit <!--built-->. Snippets are read from the repository at build time, so if one moves the build fails.</p>
+    </div>
+    <div class="map" aria-label="How the parts talk to each other">
+      <div class="browser"><b>The browser</b><span>SvelteKit 2 and Svelte 5. The workspace page: file tree, Monaco and the structured editors, the tutor's chat. Python runs here, in Pyodide.</span></div>
+      <div class="arrow">HTTP and server-sent events through <code>/backend</code> &nbsp;·&nbsp; Yjs over a websocket</div>
+      <div class="api"><b>The backend</b><span>FastAPI. <code>wsfs</code> (every file and every version), courses and roles, settings files, the tutor's tool loop.</span></div>
+      <div class="yjs"><b>Y-Sweet</b><span>Live rooms for files two people have open at once.</span></div>
+      <div class="db"><b>Postgres</b><span>pgvector image, SQLModel and Alembic. Append-only logs and heads.</span></div>
+      <div class="model"><b>A model</b><span>Anthropic, OpenAI, Gemini or OpenRouter, streamed back with tool calls.</span></div>
+      <div class="py"><b>Pyodide</b><span>From a CDN, in a worker: the student's runs never touch the server.</span></div>
+    </div>
+  </div>
+</header>
+<nav class="chapters" aria-label="Chapters"><div class="scroll"><!--nav--></div></nav>
+<main>
+<!--body-->
+</main>
+<footer>Recorded with Playwright against <code>./tour/demo.sh up</code>; the tutor's words in the recordings come from the stand-in model in <code>tour/stand-in-model/</code>. Everything else on screen is the real app.</footer>
+<script>
+{
+  for (const button of document.querySelectorAll(".copy")) {
+    button.addEventListener("click", async () => {
+      const pre = button.closest("figure").querySelector("pre");
+      const text = [...pre.querySelectorAll(".line")].map((line) => line.textContent).join("\n");
+      try {
+        await navigator.clipboard.writeText(text);
+        button.textContent = "Copied";
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(pre);
+        const chosen = getSelection();
+        chosen.removeAllRanges();
+        chosen.addRange(range);
+        button.textContent = "Selected: press Ctrl-C";
+      }
+      setTimeout(() => (button.textContent = "Copy"), 1800);
+    });
+  }
+  const links = [...document.querySelectorAll("nav.chapters a")];
+  const seen = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        for (const link of links) link.classList.toggle("on", link.getAttribute("href") === `#${entry.target.id}`);
+      }
+    },
+    { rootMargin: "-30% 0px -65% 0px" },
+  );
+  for (const section of document.querySelectorAll("main > section")) seen.observe(section);
+}
+</script>
+</body>
+</html>

@@ -135,6 +135,7 @@ containers. The database is kept for next time.
 | `frontend/suede.*`          | small libraries vendored from their own repositories                                                    |
 | `e2e/`                      | real-browser and many-client checks against a running stack ([e2e/README.md](e2e/README.md))           |
 | `backend/cli/prod.sh`, `backend/docker/prod.compose.yml`, `backend/Caddyfile` | production: the backend, Postgres and Caddy on one host ([DEPLOY.md](DEPLOY.md)) |
+| `tour/`                     | a contributor's tour: recordings of the app in use beside the code behind them, a stand-in model, and one-command demo states ([tour/README.md](tour/README.md)) |
 | `scripts/`                  | the secret and personal-data scan every commit and push runs                                            |
 
 [DEPLOY.md](DEPLOY.md) says how to run it for real people, on one host with
