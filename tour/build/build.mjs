@@ -25,6 +25,7 @@
  *   ```
  *
  *   ```branch-diff                      what a branch changed in one file, against main
+ *                                       (or against `base:`, a branch it is built on)
  *   branch: example/find-definition
  *   file: backend/llms/tutor/workspace.py
  *   ```
@@ -162,18 +163,18 @@ ${highlight(code, language, marks, start + 1)}
 
 /** What a branch changed in one file, against main: a worked example kept on a branch of its own. */
 const branchDiff = (spec) => {
-  const { branch, file } = fields(spec);
+  const { branch, file, base = "main" } = fields(spec);
   let diff = "";
   try {
-    diff = execFileSync("git", ["-C", ROOT, "diff", "--no-color", "-U2", `main...${branch}`, "--", file]).toString();
+    diff = execFileSync("git", ["-C", ROOT, "diff", "--no-color", "-U2", `${base}...${branch}`, "--", file]).toString();
   } catch {
     failures.push(`${chapter}: no branch ${branch}`);
     return "";
   }
-  if (!diff.trim()) failures.push(`${chapter}: ${branch} does not change ${file}`);
+  if (!diff.trim()) failures.push(`${chapter}: ${branch} does not change ${file} (against ${base})`);
   const body = diff.split("\n").filter((line) => !/^(diff --git|index |--- |\+\+\+ )/.test(line)).join("\n").trimEnd();
   return `<figure class="code diff">
-<figcaption><a href="${REPO.replace("/blob/main", "/compare/main...")}${escape(branch)}" title="The branch">${escape(file)}<span> on ${escape(branch)}</span></a>${COPY}</figcaption>
+<figcaption><a href="${REPO.replace("/blob/main", "/compare/main...")}${escape(branch)}" title="The branch">${escape(file)}<span> on ${escape(branch)}${base === "main" ? "" : `, against ${escape(base)}`}</span></a>${COPY}</figcaption>
 ${highlight(body, "diff")}
 </figure>`;
 };

@@ -115,7 +115,7 @@ file: frontend/src/lib/kernels/cpp/CppKernel.ts
 To try it, from the repository's root:
 
 ```run
-git worktree add .worktrees/go languages/go     # a second checkout of the branch
+git worktree add .worktrees/go languages/go     # a second checkout (this sandbox has it already)
 cd .worktrees/go/frontend && npm install
 # Starting builds the interpreter first (and fetches Go 1.22 the first time):
 BACKEND_URL=http://localhost:$(docker port wsfs-aitutor-backend-tour 80 | cut -d: -f2) npx vite dev --port 5180
@@ -124,3 +124,41 @@ APP=http://localhost:5180 node e2e/browser/run-go.mjs
 ```
 
 This borrows the tour's backend and gives the branch a frontend of its own. Open `http://localhost:5180/`, make a `.go` file, and press Run. The details are in `frontend/src/lib/kernels/go/README.md` on the branch.
+
+### A new editor: linear algebra, on the branch `editors/matrix`
+
+A `.matrix` file opens as a 2x2 matrix drawn as what it does to the plane. The grid bends, and you drag the tips of î and ĵ to change it. It shows det, eigenvectors and where vectors land, with the NumPy code that checks each number beside it. It follows "A new format" in `frontend/src/lib/documents/README.md` step by step, so it is a good model for an editor of your own:
+
+- `linear.ts` has the mathematics, with tests at the bottom of the file.
+- `format.ts` defines the file: what is text, and what the tutor is told.
+- `MatrixView.svelte` is the editor, with its own tests.
+- One row in `VIEWS` registers it:
+
+```branch-diff
+branch: editors/matrix
+file: frontend/src/lib/documents/views.ts
+```
+
+On the server, it is one name in `backend/routes/editors.py` and one paragraph in `backend/llms/tutor/document.py`, which tells the tutor how to read the file. To try it, start a frontend for the branch as for Go above (from `.worktrees/matrix`, on another port), make `shear.matrix`, and run:
+
+```run
+APP=http://localhost:5181 node e2e/browser/matrix.mjs   # two tabs: drag, type, both at once
+```
+
+### Rust, on the branch `languages/rust` (built on `languages/go`)
+
+This is rustc itself, built to WebAssembly by [rust-playground-inbrowser](https://github.com/ryancbuckley/rust-playground-inbrowser), downloaded at build time and checked against pinned hashes. It runs through the same terminal path as C++ and Go:
+
+```branch-diff
+branch: languages/rust
+base: languages/go
+file: frontend/src/lib/kernels/cpp/CppKernel.ts
+```
+
+**It has not been run yet.** The sandbox it was written in would not run a downloaded compiler in a browser. Its e2e is the first thing to run:
+
+```run
+APP=http://localhost:5182 node e2e/browser/run-rust.mjs
+```
+
+What it can and can't do yet (no crates.io, no `std::fs` on workspace files) is in `frontend/src/lib/kernels/rust/README.md` on the branch.
