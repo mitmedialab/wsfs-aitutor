@@ -134,7 +134,10 @@ time, most of it installing packages, which are then kept in a docker volume
 for the next build. The first build also downloads Go (go1.22.12, checked
 against its SHA-256) to build the Go kernel's interpreter
 (`frontend/config/go-kernel/`), and keeps it in `frontend/.go-kernel/`; a
-later build rebuilds the interpreter only when its sources change.
+later build rebuilds the interpreter only when its sources change. It also
+downloads the Rust toolchain (about 58 MB, from rust-playground-inbrowser at a
+pinned commit, each file checked against its SHA-256: see
+`frontend/config/rust-kernel/vite.js`) into `frontend/.rust-kernel/`, once.
 
 ### 4. Start
 

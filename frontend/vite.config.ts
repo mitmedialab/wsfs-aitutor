@@ -6,6 +6,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { applyConfig as applyMonacoConfig } from "./config/editor/vite.js";
 import { applyConfig as applyKernelConfig } from "./config/python-kernel/vite.js";
 import { goKernel } from "./config/go-kernel/vite.js";
+import { rustKernel } from "./config/rust-kernel/vite.js";
 import sweaterVest from "./suede.sweater-vest/vite-plugin/plugin.ts";
 import namespaceTests from "./suede.nests/vite-plugin/plugin.mts";
 
@@ -68,6 +69,11 @@ const config = defineConfig({
      * `config/go-kernel/` when its sources change (see that file).
      */
     SYNCING ? null : goKernel(),
+    /**
+     * The Rust toolchain, `src/lib/kernels/rust/toolchain/`, downloaded at a
+     * pinned commit and checked (see that file).
+     */
+    SYNCING ? null : rustKernel(),
     /**
      * Component tests: `{#snippet}`s inside a component, taking `typeof Self`
      * first. Under Vitest each is a test (the `sweater-vest` project below);

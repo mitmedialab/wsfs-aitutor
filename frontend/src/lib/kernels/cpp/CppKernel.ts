@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 
 /**
- * Runs C, C++ and Go in the browser, with nothing but static files behind it.
+ * Runs C, C++, Go and Rust in the browser, with nothing but static files behind it.
  *
  * The same shape as the Python kernel as far as a terminal is concerned -- a
  * `run` that streams outputs and hands back an `interrupt` -- so the terminal
@@ -17,6 +17,7 @@ import type { RunRequest, RunResponse, WrittenFile } from "./run.worker";
 import { STDIN } from "./protocol";
 import { compile, warm as warmCompiler } from "./compiler";
 import * as go from "../go/interpreter";
+import * as rust from "../rust/compiler";
 import { make, type Output } from "../python/output";
 import type {
   Awaitable,
@@ -55,11 +56,12 @@ const READABLE = /\.(cpp|cc|cxx|c\+\+|c|h|hpp|hh|hxx|inc|inl|tpp|txt)$/i;
 const MAX_FILES = 200;
 
 /** Whether this kernel will take the file. */
-export const runnable = (path: string) => SOURCE.test(path) || go.GO.test(path);
+export const runnable = (path: string) => SOURCE.test(path) || go.GO.test(path) || rust.RUST.test(path);
 
-/** Fetch what running `path` needs (the C++ compiler, or Go's interpreter) now rather than at its first Run. */
+/** Fetch what running `path` needs (the C++ compiler, Go's interpreter, or the Rust toolchain) now rather than at its first Run. */
 export const warm = (path = "main.cpp") => {
   if (go.GO.test(path)) go.warm();
+  else if (rust.RUST.test(path)) rust.warm();
   else warmCompiler();
 };
 
@@ -164,6 +166,11 @@ export default class CppKernel {
       try {
         const files = await collect(this.environment.fs);
         files[path] = bytesOf(code);
+
+        if (rust.RUST.test(path)) {
+          await this.runRust(code, path, files, emit, (s) => (stop = s), () => stopped);
+          return outputs;
+        }
 
         if (go.GO.test(path)) {
           // The terminal names a file from the root (`/hello.go`); the
@@ -331,6 +338,65 @@ export default class CppKernel {
         } satisfies RunRequest,
       );
     });
+  }
+
+  /**
+   * Compile the crate whose root is `path` and run it, in the page's one
+   * Rust toolchain (`../rust/compiler.ts`). The crate is every `.rs` file
+   * under the root's folder: rustc reads those its `mod`s name, from where
+   * they are. The program cannot open the workspace's files (yet).
+   */
+  private async runRust(
+    code: string,
+    path: string,
+    files: Record<string, Uint8Array>,
+    emit: (output: Output.Specific) => void,
+    onStop: (stop: () => void) => void,
+    wasStopped: () => boolean,
+  ) {
+    const relative = path.replace(/^\/+/, "");
+    const directory = directoryOf(relative);
+    const prefix = directory ? `${directory}/` : "";
+    const crate = Object.entries(files)
+      .map(([name, bytes]) => [name.replace(/^\/+/, ""), bytes] as const)
+      .filter(([name]) => rust.RUST.test(name) && name.startsWith(prefix) && name !== relative)
+      .map(([name, bytes]) => ({ name: name.slice(prefix.length), content: decode(bytes) }));
+    crate.push({ name: relative.slice(prefix.length), content: code });
+
+    if (!rust.isLoaded()) emit(make("stream", "out", "Loading Rust (about 60 MB, only needed once)…\n"));
+    /** What the program printed since its last newline: the prompt a question is asked with. */
+    let line = "";
+    const job = rust.run({
+      files: crate,
+      root: relative.slice(prefix.length),
+      directory,
+      on: {
+        output: (stream, text) => {
+          if (wasStopped()) return;
+          if (stream === "stdout") {
+            const end = text.lastIndexOf("\n");
+            line = end < 0 ? line + text : text.slice(end + 1);
+          }
+          emit(make("stream", stream === "stdout" ? "out" : "err", text));
+        },
+        input: async () => {
+          const prompt = line;
+          line = "";
+          const answer = await this.environment.input(prompt);
+          return answer === END_OF_INPUT ? null : `${answer}\n`;
+        },
+      },
+    });
+    onStop(() => {
+      job.cancel();
+      emit(make("error", { ename: "Stopped", evalue: "the program was stopped", traceback: [] }));
+    });
+    const { compiled, code: status, error } = await job.exited;
+    if (wasStopped()) return;
+    if (error) emit(make("error", { ename: "Error", evalue: error, traceback: [] }));
+    else if (!compiled) emit(make("error", { ename: "CompileError", evalue: "the program did not compile", traceback: [] }));
+    else if (status !== 0)
+      emit(make("error", { ename: "NonZeroExit", evalue: `the program exited with status ${status}`, traceback: [] }));
   }
 
   /** Files the program wrote go into the workspace, where its author can see them. */

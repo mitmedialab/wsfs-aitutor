@@ -75,8 +75,8 @@ say who is signed in and sign out.
 | `student2@example.edu` | another student in it                                                             |
 
 **Working.** Open <http://localhost:5173/app/?activity=week-1-python> or
-`?activity=week-1-cpp`. Edit `main.py` or `main.cpp`, run it (Python, C++
-and Go all run in the browser: make a `.go` file to try Go), close the tab and come back: your work and its
+`?activity=week-1-cpp`. Edit `main.py` or `main.cpp`, run it (Python, C++,
+Go and Rust all run in the browser: make a `.go` or `.rs` file to try them), close the tab and come back: your work and its
 history are kept.
 
 **The tutor** needs one model provider's key. Put it in `backend/.env`

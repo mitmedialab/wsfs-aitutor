@@ -3,7 +3,7 @@
   The terminal under one file: Run and Stop, the file's runs and their
   output, and a prompt for `input()`. A run executes what is on screen, read
   through the workspace's filesystem, on a kernel leased from `kernelPool`
-  (or `cppRunner` for C, C++ and Go).
+  (or `cppRunner` for C, C++, Go and Rust).
 -->
 <script lang="ts" module>
   import { Output } from "../kernels/python";
