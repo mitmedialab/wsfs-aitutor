@@ -5,7 +5,7 @@ Each `...Dependency` is an `Annotated` type: a route parameter typed with one
 receives its value, or the request is refused before the route runs.
 """
 
-from utils.jwt import agent_key, decode_token, user_key
+from utils.jwt import agent_key, decode_token, user_key, version_key
 from utils.time import now
 from database.models.agent_token import AgentToken
 from database.models.user import ID
@@ -91,6 +91,11 @@ async def get_token_claims(request: Request) -> dict:
             ),
             "Invalid token",
         )
+    if version_key in token_data:
+        # A refresh token lasts a week and is meant to be good only for
+        # renewing, where logging out ends it at once. Taken as an access
+        # token it would be a week's bearer token that outlives the logout.
+        raise refuse(request, "a refresh token sent as an access token", "Invalid token")
     return token_data
 
 

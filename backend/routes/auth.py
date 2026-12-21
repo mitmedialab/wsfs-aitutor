@@ -12,7 +12,7 @@ accounts; a provider's email is lowercased and matched exactly.
 """
 
 from database.models.auth import AfterAuthRedirect
-from utils.jwt import agent_key, create_token, decode_token
+from utils.jwt import agent_key, create_token, decode_token, version_key
 from routes.dependencies import DBSessionDependency, UserIDDependency, refuse_agent_sessions
 import mode
 from database.root import db
@@ -56,7 +56,7 @@ login_page = base_uri + "/login"
 
 refresh_token_cookie_key = "refresh_token"
 user_id_in_token_key = "sub"
-version_in_token_key = "version"
+version_in_token_key = version_key
 refresh_token_expiration = timedelta(days=7)
 access_token_expiration = timedelta(minutes=15)
 state_length_bytes = 16

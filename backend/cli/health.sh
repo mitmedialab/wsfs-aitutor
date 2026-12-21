@@ -103,7 +103,10 @@ trap 'rm -f "$LOG"' EXIT
 $DOCKER logs --since "${HOURS}h" "$APP" > "$LOG" 2>&1 || echo "  (could not read the log of $APP)"
 count() { grep -cE "$1" "$LOG" || true; }
 echo "  errors:      $(count ' - ERROR - |^ERROR:|\bERROR\b') ERROR lines, $(count '^Traceback') tracebacks"
-echo "  turned away: $(count 'WARNING - 503 ') (busy: \"503 ... already in flight\")"
+# Logged by `utils.admission` (too many requests at once) and by `main`'s
+# `WorkspaceBusy` handler (a workspace held too long); nothing configures a
+# log format, so a warning is its bare message: `503 POST /path: reason`.
+echo "  turned away: $(count '^503 [A-Z]+ /') (\"503 ... already in flight\": too many at once; \"503 ... workspace ...\": one workspace held too long)"
 echo "  responses:   $(count '" 5[0-9][0-9] ') logged 5xx by the app server"
 if grep -qE 'Traceback|ERROR' "$LOG"; then
     echo "  most frequent error lines (emails, ids and numbers blanked):"

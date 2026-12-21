@@ -172,6 +172,13 @@ async def test_each_kind_of_bad_access_token_says_which_it_was(
             bearing(create_token({}, timedelta(minutes=5))),
             "token carries no subject",
         ),
+        # The refresh cookie's token, copied into the header: it is signed
+        # with the same key and names the same user, and would otherwise be a
+        # week-long bearer token that logging out does not end.
+        (
+            bearing(get_refresh_token(test_student.id, test_student.refresh_token_version)),
+            "a refresh token sent as an access token",
+        ),
     ]
 
     for headers, reason in cases:

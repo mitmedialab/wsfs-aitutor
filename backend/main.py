@@ -89,7 +89,15 @@ async def _at_start() -> None:
     await get_backend().watcher.reconcile()
 
 
-app = FastAPI(lifespan=lifespan)
+# The API's own pages (/docs, /redoc, /openapi.json) are for development: in
+# production they would list every route to anyone. `npm run api` builds the
+# frontend's client from `app.openapi()`, which needs none of them.
+app = FastAPI(
+    lifespan=lifespan,
+    docs_url="/docs" if dev_mode else None,
+    redoc_url="/redoc" if dev_mode else None,
+    openapi_url="/openapi.json" if dev_mode else None,
+)
 
 
 @app.exception_handler(NotAnId)
@@ -175,13 +183,20 @@ seconds is how long a request may sit before the client is told to come back,
 not the point past which something breaks.
 """
 
+# Only development has a page on another origin (Vite's, Storybook's): in
+# production the frontend is served by this same backend, so no origin is
+# allowed but its own.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://localhost:5174",
-        "http://localhost:6006",
-    ],
+    allow_origins=(
+        [
+            "http://localhost:5173",
+            "http://localhost:5174",
+            "http://localhost:6006",
+        ]
+        if dev_mode
+        else []
+    ),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

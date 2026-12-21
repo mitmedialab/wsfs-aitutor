@@ -7,6 +7,9 @@ static
 blobs
 # Local runs' log; production mounts `backend_logs` there instead.
 logs
+# Caddy's access log on the production host (prod.compose.yml): every
+# visitor's address and every URL, and 100 MB more with each roll.
+caddy_logs
 notebooks
 
 # Tests

@@ -29,9 +29,13 @@
 		max_size 70MB
 	}
 
-	# Read by backend/cli/health.sh. Caddy rolls it at 100 MB.
+	# Read by backend/cli/health.sh. Caddy rolls it at 100 MB. Readable by
+	# the operator who runs that: Caddy runs as root in its container and
+	# would otherwise make it 0600, root's.
 	log {
-		output file /var/log/caddy/access.log
+		output file /var/log/caddy/access.log {
+			mode 0644
+		}
 		format json
 	}
 }

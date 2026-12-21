@@ -179,9 +179,15 @@ the other browser.
 cd ~/wsfs-aitutor
 ./backend/cli/backup.sh                  # before anything that migrates
 git pull
+./backend/cli/prod-compose.sh build app  # the slow part, while the old one serves
 ./backend/cli/build-frontend.sh          # when frontend/ changed
 ./backend/cli/prod.sh
 ```
+
+The order keeps short the time in which the new frontend is served by the
+old backend: `build-frontend.sh` puts the new pages in place at once, so the
+backend's image is built first and `prod.sh` then only swaps it in. A changed
+`backend/Caddyfile` is noticed by `prod.sh`, which restarts Caddy with it.
 
 `prod.sh` rebuilds the backend's image and, when it changed, replaces its
 container: a few seconds in which requests fail, which the app retries. A new frontend
@@ -215,7 +221,7 @@ dumps the database to `~/wsfs-aitutor-backups/` and keeps the newest 14.
 `crontab -e`:
 
 ```
-0 3 * * * cd ~/wsfs-aitutor && ./backend/cli/backup.sh >> ~/wsfs-aitutor-backups/backup.log 2>&1
+0 3 * * * mkdir -p ~/wsfs-aitutor-backups && cd ~/wsfs-aitutor && ./backend/cli/backup.sh >> ~/wsfs-aitutor-backups/backup.log 2>&1
 ```
 
 A dump holds every student's work. Keep the backups where the checkout's
@@ -276,7 +282,10 @@ setting.
   `health.sh` counts them. A save is also answered 503 when its workspace
   is held too long by a write ahead of it (`backend/wsfs/limits.py`: 10 s
   queued in the backend, 5 s waiting on the database's lock, 30 s for one
-  statement, 15 s idle inside a write). The log says `503 ... the workspace
-  is busy` with the reason. One now and then is a slow moment; many for one
+  statement, 15 s idle inside a write). The log line starts `503 POST
+  /wsfs/workspaces/<id>/...` and says why: `the workspace is busy` (the
+  database's lock or a statement ran out of time), `the workspace's earlier
+  writes are still running` (queued 10 s in the backend), or `the
+  workspace's connection was closed mid-write`. One now and then is a slow moment; many for one
   workspace point at a stuck write, and Postgres's `pg_stat_activity` shows
   which session holds it.
