@@ -54,10 +54,12 @@ const REPO = (() => {
   try {
     origin = execFileSync("git", ["-C", ROOT, "remote", "get-url", "origin"]).toString().trim();
   } catch {
-    return "https://github.com";
+    // No origin: links go nowhere in particular, unless TOUR_REPO says.
   }
-  const named = origin.match(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?$/);
-  return named ? `https://github.com/${named[1]}/blob/main` : "https://github.com";
+  // `owner/repo` at the end of any form a remote takes (https, ssh, or a
+  // remote helper's `helper::owner/repo`); TOUR_REPO=owner/repo overrides.
+  const named = process.env.TOUR_REPO ?? origin.match(/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/)?.[1];
+  return named ? `https://github.com/${named}/blob/main` : "https://github.com";
 })();
 
 const LANGS = {
