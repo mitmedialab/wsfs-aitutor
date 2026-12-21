@@ -161,7 +161,7 @@ ${highlight(code, language, marks, start + 1)}
 </figure>`;
 };
 
-/** What a branch changed in one file, against main: a worked example kept on a branch of its own. */
+/** What a branch changed in one file, against `base` (main, or for a branch since merged, the commit it started from): a worked example kept on a branch of its own. */
 const branchDiff = (spec) => {
   const { branch, file, base = "main" } = fields(spec);
   let diff = "";
@@ -174,7 +174,7 @@ const branchDiff = (spec) => {
   if (!diff.trim()) failures.push(`${chapter}: ${branch} does not change ${file} (against ${base})`);
   const body = diff.split("\n").filter((line) => !/^(diff --git|index |--- |\+\+\+ )/.test(line)).join("\n").trimEnd();
   return `<figure class="code diff">
-<figcaption><a href="${REPO.replace("/blob/main", "/compare/main...")}${escape(branch)}" title="The branch">${escape(file)}<span> on ${escape(branch)}${base === "main" ? "" : `, against ${escape(base)}`}</span></a>${COPY}</figcaption>
+<figcaption><a href="${REPO.replace("/blob/main", `/compare/${escape(base)}...`)}${escape(branch)}" title="The branch">${escape(file)}<span> on ${escape(branch)}${base === "main" ? "" : `, against ${escape(base)}`}</span></a>${COPY}</figcaption>
 ${highlight(body, "diff")}
 </figure>`;
 };

@@ -101,29 +101,28 @@ Two rules from [CLAUDE.md](CLAUDE.md) worth knowing early. First, a commit's sub
 | a new file format with its own editor | `frontend/src/lib/documents/README.md` ("how to add a new format") | `frontend/src/lib/editors/reading/` | the editor's snippet tests, and a two-tab e2e like `cards.mjs` |
 | a new admin action | a panel in `frontend/src/routes/(admin)/admin/panels/` and its catalog entry | `CreateCourse.svelte` | the route's test, and `course-roles.mjs` |
 | a schema change | the SQLModel class, then `./backend/cli/generate-migration.sh --message "..."` | the latest file in `backend/alembic/versions/` | `backend/database/__tests__/migrations.py`: up from empty, `alembic check` against the models, down and up again |
-| a new language that runs in the browser | the C/C++ kernel, `frontend/src/lib/kernels/cpp/CppKernel.ts`, which picks a toolchain by extension | the branch `languages/go` (below) | a kernel e2e like `e2e/browser/run-go.mjs`, and one in a workspace |
+| a new language that runs in the browser | the C/C++ kernel, `frontend/src/lib/kernels/cpp/CppKernel.ts`, which picks a toolchain by extension | Go (below) | a kernel e2e like `e2e/browser/run-go.mjs`, and one in a workspace like `run-go-in-workspace.mjs` |
+
+Three of these were done this way, each on a branch of its own, then merged into `main` once their tests passed: Go, a linear-algebra editor, and Rust with crates. The branches are still there, so each diff below is exactly what one change added.
 
 ### A bigger example: Go, on the branch `languages/go`
 
-Go runs in the browser on that branch. It isn't on `main`, so `main` stays what was tested for deploying. [yaegi](https://github.com/traefik/yaegi), an interpreter for Go, is built to WebAssembly by the frontend's build. The worker that runs a compiled C++ program runs it, so the terminal, input, Stop and the files a program writes come for free. The whole change is one commit. This is where it hooks into the kernel:
+[yaegi](https://github.com/traefik/yaegi), an interpreter for Go, is built to WebAssembly by the frontend's build. The worker that runs a compiled C++ program runs it, so the terminal, input, Stop and the files a program writes come for free. The whole change is one commit. This is where it hooks into the kernel:
 
 ```branch-diff
 branch: languages/go
+base: 82fc472
 file: frontend/src/lib/kernels/cpp/CppKernel.ts
 ```
 
-To try it, from the repository's root:
+To try it, open `http://localhost:5173/`, make a `.go` file, and press Run. The first start of a frontend builds the interpreter (and fetches Go 1.22 the first time). Its tests, from the repository's root:
 
 ```run
-git worktree add .worktrees/go languages/go     # a second checkout (this sandbox has it already)
-cd .worktrees/go/frontend && npm install
-# Starting builds the interpreter first (and fetches Go 1.22 the first time):
-BACKEND_URL=http://localhost:$(docker port wsfs-aitutor-backend-tour 80 | cut -d: -f2) npx vite dev --port 5180
-# then, in another terminal, from .worktrees/go:
-APP=http://localhost:5180 node e2e/browser/run-go.mjs
+APP=http://localhost:5173 node e2e/browser/run-go.mjs                        # the kernel, case by case
+DEV_ID=tour APP=http://localhost:5173 node e2e/browser/run-go-in-workspace.mjs # a .go file, Run, the terminal
 ```
 
-This borrows the tour's backend and gives the branch a frontend of its own. Open `http://localhost:5180/`, make a `.go` file, and press Run. The details are in `frontend/src/lib/kernels/go/README.md` on the branch.
+The details, and what Go can't do here (it's interpreted, and has only the standard library), are in `frontend/src/lib/kernels/go/README.md`.
 
 ### A new editor: linear algebra, on the branch `editors/matrix`
 
@@ -136,16 +135,17 @@ A `.matrix` file opens as a 2x2 matrix drawn as what it does to the plane. The g
 
 ```branch-diff
 branch: editors/matrix
+base: 82fc472
 file: frontend/src/lib/documents/views.ts
 ```
 
-On the server, it is one name in `backend/routes/editors.py` and one paragraph in `backend/llms/tutor/document.py`, which tells the tutor how to read the file. To try it, start a frontend for the branch as for Go above (from `.worktrees/matrix`, on another port), make `shear.matrix`, and run:
+On the server, it is one name in `backend/routes/editors.py` and one paragraph in `backend/llms/tutor/document.py`, which tells the tutor how to read the file. To try it, make `shear.matrix` in the lab. Its test:
 
 ```run
-APP=http://localhost:5181 node e2e/browser/matrix.mjs   # two tabs: drag, type, both at once
+DEV_ID=tour APP=http://localhost:5173 node e2e/browser/matrix.mjs   # two tabs: drag, type, both at once
 ```
 
-### Rust, on the branch `languages/rust` (built on `languages/go`)
+### Rust, on the branches `languages/rust` and `languages/rust-crates`
 
 This is rustc itself, built to WebAssembly by [rust-playground-inbrowser](https://github.com/ryancbuckley/rust-playground-inbrowser), downloaded at build time and checked against pinned hashes. It runs through the same terminal path as C++ and Go:
 
@@ -155,10 +155,21 @@ base: languages/go
 file: frontend/src/lib/kernels/cpp/CppKernel.ts
 ```
 
-**It has not been run yet.** The sandbox it was written in would not run a downloaded compiler in a browser. Its e2e is the first thing to run:
+The first time it ran in a browser, two things turned up that only a browser shows. The dev server sends a `.gz` file already unzipped, so the worker now looks at the first bytes before unzipping (`unzipped` in `toolchain.worker.ts`). And a prompt printed with `print!` showed twice until Rust held back an unfinished line, as the C++ worker does (the `line` and `flush` above).
 
-```run
-APP=http://localhost:5182 node e2e/browser/run-rust.mjs
+Programs can use the 351 crates play.rust-lang.org offers (`rand`, `serde`, `regex`, `itertools`, …), prebuilt by the same project. A page fetches only the ones a program names:
+
+```branch-diff
+branch: languages/rust-crates
+base: languages/rust
+file: frontend/src/lib/kernels/rust/toolchain.worker.ts
 ```
 
-What it can and can't do yet (no crates.io, no `std::fs` on workspace files) is in `frontend/src/lib/kernels/rust/README.md` on the branch.
+Its tests:
+
+```run
+APP=http://localhost:5173 node e2e/browser/run-rust.mjs                         # 17 checks: std, modules, stdin, errors, Stop, crates
+DEV_ID=tour APP=http://localhost:5173 node e2e/browser/run-rust-in-workspace.mjs  # a two-file crate using rand, from the Run button
+```
+
+The Rust book's guessing game is written for `rand` 0.8, which is here as `rand_0_8_8`: put `extern crate rand_0_8_8 as rand;` at the top and the book's code works. The rest, timings included, is in `frontend/src/lib/kernels/rust/README.md`.
