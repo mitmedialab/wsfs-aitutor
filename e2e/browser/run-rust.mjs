@@ -92,7 +92,7 @@ try {
           "hello.rs",
         ),
         again: await run(
-          { "hello.rs": 'fn main() {\n    println!("again");\n}\n' },
+          { "hello.rs": 'fn main() {\n    println!("again");\n    print!("no newline");\n}\n' },
           "hello.rs",
         ),
         std: await run(
@@ -207,8 +207,8 @@ fn main() {
     show(ran.first),
   );
   check(
-    ran.again.out === "again\n",
-    "a later run does not load it again",
+    ran.again.out === "again\nno newline",
+    "a later run does not load it again, and output with no newline at the end is shown",
     show(ran.again),
   );
   check(
@@ -222,7 +222,7 @@ fn main() {
     show(ran.modules),
   );
   check(
-    ran.input.out === "Your name? Hello, Ferris\ntotal 7\n" &&
+    ran.input.out === "Hello, Ferris\ntotal 7\n" &&
       ran.input.asked[0] === "Your name? " &&
       ran.input.errors.length === 0,
     "reading stdin asks the terminal, and the end of input ends lines()",

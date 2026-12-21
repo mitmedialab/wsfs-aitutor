@@ -559,6 +559,24 @@ node e2e/browser/filesystems.mjs
 node e2e/browser/run-file.mjs
 ```
 
+Go and Rust run in the browser through the C/C++ kernel
+(`frontend/src/lib/kernels/go/`, `frontend/src/lib/kernels/rust/`).
+`browser/run-go.mjs` and `browser/run-rust.mjs` check each kernel case by
+case: output, a second run, files across a package or crate, stdin, compile
+errors with the workspace's file names, warnings, panics, exit codes, and
+Stop. `run-rust.mjs` prints how long the first run and a later one took.
+`browser/run-go-in-workspace.mjs` and `browser/run-rust-in-workspace.mjs`
+do it as a student would: a file in the workspace, highlighted, Run, and the
+program's question answered in the terminal. The kernel checks import the
+app's source through the vite dev server.
+
+```bash
+node e2e/browser/run-go.mjs
+node e2e/browser/run-rust.mjs
+DEV_ID=<id> node e2e/browser/run-go-in-workspace.mjs
+DEV_ID=<id> node e2e/browser/run-rust-in-workspace.mjs
+```
+
 `browser/guest-link.mjs` is a guest link for real (see `FILESYSTEMS.md`).
 Staff allow guest links in the activity; a student makes one in the Share
 panel; a browser with no session opens it, lands in the student's workspace

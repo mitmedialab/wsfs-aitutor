@@ -364,8 +364,16 @@ export default class CppKernel {
     crate.push({ name: relative.slice(prefix.length), content: code });
 
     if (!rust.isLoaded()) emit(make("stream", "out", "Loading Rust (about 60 MB, only needed once)…\n"));
-    /** What the program printed since its last newline: the prompt a question is asked with. */
+    /**
+     * What the program printed since its last newline, held back as the C/C++
+     * worker holds it: if the program then reads, it is the prompt the
+     * question is asked with, which the terminal shows with the answer.
+     */
     let line = "";
+    const flush = () => {
+      if (line) emit(make("stream", "out", line));
+      line = "";
+    };
     const job = rust.run({
       files: crate,
       root: relative.slice(prefix.length),
@@ -373,11 +381,11 @@ export default class CppKernel {
       on: {
         output: (stream, text) => {
           if (wasStopped()) return;
-          if (stream === "stdout") {
-            const end = text.lastIndexOf("\n");
-            line = end < 0 ? line + text : text.slice(end + 1);
-          }
-          emit(make("stream", stream === "stdout" ? "out" : "err", text));
+          if (stream !== "stdout") return emit(make("stream", "err", text));
+          const all = line + text;
+          const end = all.lastIndexOf("\n");
+          if (end >= 0) emit(make("stream", "out", all.slice(0, end + 1)));
+          line = all.slice(end + 1);
         },
         input: async () => {
           const prompt = line;
@@ -389,10 +397,12 @@ export default class CppKernel {
     });
     onStop(() => {
       job.cancel();
+      flush();
       emit(make("error", { ename: "Stopped", evalue: "the program was stopped", traceback: [] }));
     });
     const { compiled, code: status, error } = await job.exited;
     if (wasStopped()) return;
+    flush();
     if (error) emit(make("error", { ename: "Error", evalue: error, traceback: [] }));
     else if (!compiled) emit(make("error", { ename: "CompileError", evalue: "the program did not compile", traceback: [] }));
     else if (status !== 0)

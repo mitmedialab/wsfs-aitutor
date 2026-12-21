@@ -116,12 +116,42 @@ const limitsOf = async (response: Response) => {
   }
 };
 
+/**
+ * `body` unzipped. It may arrive unzipped already: vite's dev server sends a
+ * `.gz` file with `Content-Encoding: gzip`, so the browser unzips it, while
+ * the built app's server sends the bytes as they are. Gzip's first two bytes
+ * tell which.
+ */
+const unzipped = async (body: ReadableStream<Uint8Array>) => {
+  const reader = body.getReader();
+  const first = await reader.read();
+  const whole = new ReadableStream<Uint8Array>({
+    start(controller) {
+      if (first.value) controller.enqueue(first.value);
+      if (first.done) controller.close();
+    },
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+    cancel: (reason) => reader.cancel(reason),
+  });
+  const gzipped = first.value?.[0] === 0x1f && first.value?.[1] === 0x8b;
+  return gzipped
+    ? whole.pipeThrough(
+        new DecompressionStream("gzip") as ReadableWritablePair<
+          Uint8Array,
+          Uint8Array
+        >,
+      )
+    : whole;
+};
+
 /** A gzipped toolchain program, compiled while it downloads. */
 const program = async (url: URL) => {
   const response = await fetchOk(url);
-  const [forCompile, forLimits] = response
-    .body!.pipeThrough(new DecompressionStream("gzip"))
-    .tee();
+  const [forCompile, forLimits] = (await unzipped(response.body!)).tee();
   const wasm = new Response(forCompile, {
     headers: { "Content-Type": "application/wasm" },
   });

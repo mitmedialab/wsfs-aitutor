@@ -69,8 +69,11 @@ It **cannot** (yet):
 
 The first Run on a page downloads about 58 MB, which browsers then cache,
 and it compiles the compiler. Opening a `.rs` file starts that
-(`CppKernel.warm`). After that, hello world compiles and runs in about a
-second.
+(`CppKernel.warm`). Measured in headless Chrome on a 4-core sandbox, with
+the files served locally (so not counting the download): the first hello
+world took 1.3 s, compiling the compiler included; after that hello world
+takes about 0.15 s, and a program using threads, channels and trait objects
+about 1.1 s (`e2e/browser/run-rust.mjs` prints these).
 
 ## Requirements
 
