@@ -30,6 +30,11 @@
  *   file: backend/llms/tutor/workspace.py
  *   ```
  *
+ *   ```commit-diff                      what commits on main changed in one file:
+ *   commits: 82fc472..bed2889           from the first commit to the second, as
+ *   file: frontend/src/lib/kernels/cpp/CppKernel.ts   GitHub's compare shows it
+ *   ```
+ *
  * A snippet whose file or text is gone FAILS THE BUILD, naming the chapter:
  * the guide quotes the code as it is, or does not build.
  */
@@ -179,6 +184,26 @@ ${highlight(body, "diff")}
 </figure>`;
 };
 
+/** What a range of main's commits changed in one file: a change merged from a branch, which need not be pushed. */
+const commitDiff = (spec) => {
+  const { commits = "", file } = fields(spec);
+  const [from, to] = commits.split("..");
+  let diff = "";
+  try {
+    diff = execFileSync("git", ["-C", ROOT, "diff", "--no-color", "-U2", from, to, "--", file]).toString();
+    execFileSync("git", ["-C", ROOT, "merge-base", "--is-ancestor", to, "HEAD"]);
+  } catch {
+    failures.push(`${chapter}: ${commits} is not a range of this checkout's commits`);
+    return "";
+  }
+  if (!diff.trim()) failures.push(`${chapter}: ${commits} does not change ${file}`);
+  const body = diff.split("\n").filter((line) => !/^(diff --git|index |--- |\+\+\+ )/.test(line)).join("\n").trimEnd();
+  return `<figure class="code diff">
+<figcaption><a href="${REPO.replace("/blob/main", "/compare/")}${escape(from)}...${escape(to)}" title="The commits">${escape(file)}<span> in ${escape(from)}..${escape(to)}</span></a>${COPY}</figcaption>
+${highlight(body, "diff")}
+</figure>`;
+};
+
 const run = (code) => `<figure class="code run">
 <figcaption><b>Try it</b><span>from the repository's root</span>${COPY}</figcaption>
 ${highlight(code.trimEnd(), "bash")}
@@ -200,6 +225,7 @@ const marked = new Marked({
       if (lang === "run") return run(text);
       if (lang === "video") return video(text);
       if (lang === "branch-diff") return branchDiff(text);
+      if (lang === "commit-diff") return commitDiff(text);
       return `<figure class="code">${highlight(text, lang || "text")}</figure>`;
     },
     heading({ tokens, depth }) {

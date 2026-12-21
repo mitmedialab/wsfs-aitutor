@@ -103,15 +103,14 @@ Two rules from [CLAUDE.md](CLAUDE.md) worth knowing early. First, a commit's sub
 | a schema change | the SQLModel class, then `./backend/cli/generate-migration.sh --message "..."` | the latest file in `backend/alembic/versions/` | `backend/database/__tests__/migrations.py`: up from empty, `alembic check` against the models, down and up again |
 | a new language that runs in the browser | the C/C++ kernel, `frontend/src/lib/kernels/cpp/CppKernel.ts`, which picks a toolchain by extension | Go (below) | a kernel e2e like `e2e/browser/run-go.mjs`, and one in a workspace like `run-go-in-workspace.mjs` |
 
-Three of these were done this way, each on a branch of its own, then merged into `main` once their tests passed: Go, a linear-algebra editor, and Rust with crates. The branches are still there, so each diff below is exactly what one change added.
+Three of these were done this way, each on a branch of its own, then merged into `main` once their tests passed: Go, a linear-algebra editor, and Rust with crates. A merge keeps a branch's commits in `main`'s history, so each diff below is a range of `main`'s commits, exactly what one change added. `git log --graph --oneline` shows where each branch left and rejoined.
 
-### A bigger example: Go, on the branch `languages/go`
+### A bigger example: Go
 
 [yaegi](https://github.com/traefik/yaegi), an interpreter for Go, is built to WebAssembly by the frontend's build. The worker that runs a compiled C++ program runs it, so the terminal, input, Stop and the files a program writes come for free. The whole change is one commit. This is where it hooks into the kernel:
 
-```branch-diff
-branch: languages/go
-base: 82fc472
+```commit-diff
+commits: 82fc472..bed2889
 file: frontend/src/lib/kernels/cpp/CppKernel.ts
 ```
 
@@ -124,7 +123,7 @@ DEV_ID=tour APP=http://localhost:5173 node e2e/browser/run-go-in-workspace.mjs #
 
 The details, and what Go can't do here (it's interpreted, and has only the standard library), are in `frontend/src/lib/kernels/go/README.md`.
 
-### A new editor: linear algebra, on the branch `editors/matrix`
+### A new editor: linear algebra
 
 A `.matrix` file opens as a 2x2 matrix drawn as what it does to the plane. The grid bends, and you drag the tips of î and ĵ to change it. It shows det, eigenvectors and where vectors land, with the NumPy code that checks each number beside it. It follows "A new format" in `frontend/src/lib/documents/README.md` step by step, so it is a good model for an editor of your own:
 
@@ -133,9 +132,8 @@ A `.matrix` file opens as a 2x2 matrix drawn as what it does to the plane. The g
 - `MatrixView.svelte` is the editor, with its own tests.
 - One row in `VIEWS` registers it:
 
-```branch-diff
-branch: editors/matrix
-base: 82fc472
+```commit-diff
+commits: 82fc472..15e8b74
 file: frontend/src/lib/documents/views.ts
 ```
 
@@ -145,13 +143,12 @@ On the server, it is one name in `backend/routes/editors.py` and one paragraph i
 DEV_ID=tour APP=http://localhost:5173 node e2e/browser/matrix.mjs   # two tabs: drag, type, both at once
 ```
 
-### Rust, on the branches `languages/rust` and `languages/rust-crates`
+### Rust, and its crates
 
 This is rustc itself, built to WebAssembly by [rust-playground-inbrowser](https://github.com/ryancbuckley/rust-playground-inbrowser), downloaded at build time and checked against pinned hashes. It runs through the same terminal path as C++ and Go:
 
-```branch-diff
-branch: languages/rust
-base: languages/go
+```commit-diff
+commits: bed2889..988887e
 file: frontend/src/lib/kernels/cpp/CppKernel.ts
 ```
 
@@ -159,9 +156,8 @@ The first time it ran in a browser, two things turned up that only a browser sho
 
 Programs can use the 351 crates play.rust-lang.org offers (`rand`, `serde`, `regex`, `itertools`, …), prebuilt by the same project. A page fetches only the ones a program names:
 
-```branch-diff
-branch: languages/rust-crates
-base: languages/rust
+```commit-diff
+commits: 3db4045..8a3af58
 file: frontend/src/lib/kernels/rust/toolchain.worker.ts
 ```
 
