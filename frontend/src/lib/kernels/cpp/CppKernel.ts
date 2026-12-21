@@ -387,6 +387,9 @@ export default class CppKernel {
           if (end >= 0) emit(make("stream", "out", all.slice(0, end + 1)));
           line = all.slice(end + 1);
         },
+        download: (crate) => {
+          if (!wasStopped()) emit(make("stream", "out", `Downloading crate ${crate}…\n`));
+        },
         input: async () => {
           const prompt = line;
           line = "";

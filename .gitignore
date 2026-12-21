@@ -26,6 +26,8 @@ node_modules
 # (config/rust-kernel/vite.js)
 /frontend/src/lib/kernels/rust/toolchain/
 /frontend/.rust-kernel/
+/frontend/static/rust-crates/
+/frontend/static/rust-crates.partial-*/
 
 # Python: environments and caches, wherever they are made
 .venv/

@@ -14,6 +14,9 @@
  *   - a panic prints its message and is an error; `process::exit(3)` is a
  *     non-zero exit
  *   - Stop ends a program that never would
+ *   - crates: rand is downloaded the first time a program names it and not
+ *     the second; the Rust book's guessing game (rand 0.8); serde's derive and
+ *     serde_json; regex and itertools; a program naming none downloads none
  *
  * IMPORTS THE APP'S OWN SOURCE, through the vite dev server (`/src/...`), so
  * it needs the stack up in development, not a built frontend.
@@ -185,6 +188,72 @@ fn main() {
           "spin.rs",
           { stopAfter: 3000 },
         ),
+        rand: await run(
+          {
+            "dice.rs":
+              'fn main() {\n    let n: u32 = rand::random_range(1..=100);\n    println!("{}", (1..=100).contains(&n));\n}\n',
+          },
+          "dice.rs",
+        ),
+        randAgain: await run(
+          {
+            "dice.rs":
+              'fn main() {\n    let n: u32 = rand::random_range(1..=6);\n    println!("{}", (1..=6).contains(&n));\n}\n',
+          },
+          "dice.rs",
+        ),
+        // The Rust book's guessing game is written for rand 0.8, which is here as `rand_0_8_8`.
+        book: await run(
+          {
+            "guess.rs": `extern crate rand_0_8_8 as rand;
+
+use rand::Rng;
+use std::cmp::Ordering;
+use std::io;
+
+fn main() {
+    let secret_number = rand::thread_rng().gen_range(1..=100);
+    let mut guess = String::new();
+    io::stdin().read_line(&mut guess).expect("Failed to read line");
+    let guess: u32 = guess.trim().parse().expect("Please type a number!");
+    match guess.cmp(&secret_number) {
+        Ordering::Less | Ordering::Greater | Ordering::Equal => println!("compared"),
+    }
+}
+`,
+          },
+          "guess.rs",
+          { answers: ["50"] },
+        ),
+        serde: await run(
+          {
+            "point.rs": `use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize, Debug)]
+struct Point { x: i32, y: i32 }
+
+fn main() {
+    let text = serde_json::to_string(&Point { x: 1, y: 2 }).unwrap();
+    println!("{}", text);
+    let back: Point = serde_json::from_str(r#"{"x": 3, "y": 4}"#).unwrap();
+    println!("{:?}", back);
+}
+`,
+          },
+          "point.rs",
+        ),
+        regex: await run(
+          {
+            "numbers.rs": `use itertools::Itertools;
+
+fn main() {
+    let re = regex::Regex::new(r"\\d+").unwrap();
+    println!("{}", re.find_iter("a1 b22 c333").map(|m| m.as_str()).join(","));
+}
+`,
+          },
+          "numbers.rs",
+        ),
       };
     });
   const ran = await runs().catch(async (error) => {
@@ -260,8 +329,45 @@ fn main() {
     "Stop ends a loop that never would",
     show(ran.stopped),
   );
+  const downloads = (r) => (r.out.match(/Downloading crate /g) ?? []).length;
+  check(
+    ran.rand.out.endsWith("true\n") &&
+      /Downloading crate rand 0\.10/.test(ran.rand.out) &&
+      ran.rand.errors.length === 0,
+    "a crate (rand) is downloaded the first time a program names it, and used",
+    show(ran.rand),
+  );
+  check(
+    ran.randAgain.out === "true\n" && ran.randAgain.errors.length === 0,
+    "a second program naming it downloads nothing",
+    show(ran.randAgain),
+  );
+  check(
+    ran.book.out.endsWith("compared\n") && ran.book.errors.length === 0,
+    "the Rust book's guessing game compiles with rand 0.8, as `extern crate rand_0_8_8 as rand`",
+    show(ran.book),
+  );
+  check(
+    ran.serde.out.endsWith('{"x":1,"y":2}\nPoint { x: 3, y: 4 }\n') &&
+      ran.serde.errors.length === 0,
+    "serde's derive (a proc macro) and serde_json",
+    show(ran.serde),
+  );
+  check(
+    ran.regex.out.endsWith("1,22,333\n") && ran.regex.errors.length === 0,
+    "regex and itertools",
+    show(ran.regex),
+  );
+  check(
+    [ran.first, ran.again, ran.std, ran.modules, ran.input].every((r) => downloads(r) === 0),
+    "a program that names no crate downloads none",
+    "",
+  );
   console.log(
     `  first run ${ran.first.ms} ms (fetching and compiling rustc), then ${ran.again.ms} ms`,
+  );
+  console.log(
+    `  rand: ${ran.rand.ms} ms with its download, ${ran.randAgain.ms} ms after; serde ${ran.serde.ms} ms; regex ${ran.regex.ms} ms`,
   );
   code = finish();
 } catch (error) {

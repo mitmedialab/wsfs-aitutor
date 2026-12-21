@@ -14,6 +14,14 @@
  * are kept in `frontend/.rust-kernel/` (gitignored), so the network is needed
  * once, as `npm install` needs it.
  *
+ * The crates programs may use (play.rust-lang.org's top 100 and their
+ * dependencies, 351 in all, prebuilt by the same project for the same rustc)
+ * go to `static/rust-crates/`, served at `/rust-crates/`: about 124 MB in 697
+ * files, of which a page fetches only those of the crates its program names
+ * (see `src/lib/kernels/rust/crates.ts`). Their `index.json` is pinned by its
+ * SHA-256, each file is checked against the hash the index gives it, and the
+ * whole set against one SHA-256 (`CRATES_SHA256`, below).
+ *
  * WHEN: before anything else in a build or a dev server. A failure fails the
  * build, and in development is printed and leaves Rust unrunnable rather than
  * stopping the server. Vitest and `svelte-kit sync` skip it.
@@ -25,6 +33,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { dirname as directoryOf, join, resolve } from "node:path";
@@ -78,6 +87,103 @@ const fetchChecked = async (/** @type {string} */ name) => {
   return path;
 };
 
+const CRATES = join(FRONTEND, "static/rust-crates");
+const CRATES_INDEX_SHA256 =
+  "34736641621b83006e19944cd113a30825377928b262aa6f044f6d4e15a62960";
+/**
+ * The SHA-256 of the crates' files together: of a line `<name> <sha256>\n`
+ * for each, in the order of their names (`cratesDigest`).
+ */
+const CRATES_SHA256 =
+  "09f384f6b25895763d1e83ee386ed1f94c20bca56e98fe4aeb92cb3cf2cb74cd";
+
+/** @param {Record<string, string>} sums file name to SHA-256 */
+export const cratesDigest = (sums) =>
+  createHash("sha256")
+    .update(
+      Object.keys(sums)
+        .sort()
+        .map((name) => `${name} ${sums[name]}\n`)
+        .join(""),
+    )
+    .digest("hex");
+
+/** One crate file (`<name>.gz`) into the cache, checked against `hash`, the first 16 hex digits of its SHA-256. */
+const fetchCrate = async (/** @type {string} */ name, /** @type {string} */ hash) => {
+  const into = join(CACHE, COMMIT, "crates");
+  const path = join(into, `${name}.gz`);
+  if (existsSync(path)) {
+    const sum = sha256Of(path);
+    if (sum.startsWith(hash)) return { path, sum };
+  }
+  mkdirSync(into, { recursive: true });
+  const url = `${BASE}/crates/${name}.gz`;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`${url}: ${response.status}`);
+      const bytes = Buffer.from(await response.arrayBuffer());
+      const sum = createHash("sha256").update(bytes).digest("hex");
+      if (!sum.startsWith(hash))
+        throw new Error(`${url}: SHA-256 ${sum}, expected ${hash}…; not used`);
+      writeFileSync(`${path}.partial`, bytes);
+      renameSync(`${path}.partial`, path);
+      return { path, sum };
+    } catch (error) {
+      if (attempt === 3) throw error;
+    }
+  }
+};
+
+/** The crates into `CRATES`, unless they are there already, as pinned. */
+export const placeRustCrates = async () => {
+  const stamp = join(CRATES, ".commit");
+  if (existsSync(stamp) && readFileSync(stamp, "utf8") === COMMIT) return;
+  const indexPath = join(CACHE, COMMIT, "crates", "index.json");
+  if (!existsSync(indexPath) || sha256Of(indexPath) !== CRATES_INDEX_SHA256) {
+    mkdirSync(directoryOf(indexPath), { recursive: true });
+    const url = `${BASE}/crates/index.json`;
+    console.log(`[rust-kernel] downloading the crates (about 124 MB, once) from ${BASE}/crates/`);
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`${url}: ${response.status}`);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const actual = createHash("sha256").update(bytes).digest("hex");
+    if (actual !== CRATES_INDEX_SHA256)
+      throw new Error(`${url}: SHA-256 ${actual}, expected ${CRATES_INDEX_SHA256}; not used`);
+    writeFileSync(indexPath, bytes);
+  }
+  /** @type {{ files: Record<string, { hash: string }> }} */
+  const index = JSON.parse(readFileSync(indexPath, "utf8"));
+  const names = Object.keys(index.files);
+  /** @type {Record<string, string>} */
+  const sums = {};
+  /** @type {string[]} */
+  const paths = [];
+  const queue = [...names];
+  await Promise.all(
+    Array.from({ length: 8 }, async () => {
+      for (let name; (name = queue.shift()); ) {
+        const { path, sum } = await fetchCrate(name, index.files[name].hash);
+        sums[`${name}.gz`] = sum;
+        paths.push(path);
+      }
+    }),
+  );
+  const digest = cratesDigest(sums);
+  if (digest !== CRATES_SHA256)
+    throw new Error(`the crates: SHA-256 ${digest}, expected ${CRATES_SHA256}; not used`);
+  // Copied beside it and renamed into place, so that a second build (a dev
+  // server restarting on a config change, say) never sees half of it.
+  const partial = `${CRATES}.partial-${process.pid}`;
+  rmSync(partial, { recursive: true, force: true });
+  mkdirSync(partial, { recursive: true });
+  copyFileSync(indexPath, join(partial, "index.json"));
+  for (const path of paths) copyFileSync(path, join(partial, path.split("/").pop() ?? ""));
+  writeFileSync(join(partial, ".commit"), COMMIT);
+  rmSync(CRATES, { recursive: true, force: true });
+  renameSync(partial, CRATES);
+};
+
 /** The toolchain into `OUTPUT`, unless it is there already, as pinned. */
 export const placeRustToolchain = async () => {
   const stamp = join(OUTPUT, ".commit");
@@ -95,7 +201,7 @@ export const rustKernel = () => ({
   async buildStart() {
     if (process.env.VITEST) return;
     try {
-      await placeRustToolchain();
+      await Promise.all([placeRustToolchain(), placeRustCrates()]);
     } catch (error) {
       if (this.meta.watchMode) {
         const message = error instanceof Error ? error.message : String(error);

@@ -137,7 +137,9 @@ against its SHA-256) to build the Go kernel's interpreter
 later build rebuilds the interpreter only when its sources change. It also
 downloads the Rust toolchain (about 58 MB, from rust-playground-inbrowser at a
 pinned commit, each file checked against its SHA-256: see
-`frontend/config/rust-kernel/vite.js`) into `frontend/.rust-kernel/`, once.
+`frontend/config/rust-kernel/vite.js`) into `frontend/.rust-kernel/`, once,
+and the 351 crates Rust programs may use (about 124 MB more, checked the
+same way), which a browser fetches only when a program names one.
 
 ### 4. Start
 

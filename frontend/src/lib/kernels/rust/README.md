@@ -54,16 +54,48 @@ these files.
   (`guess.rs:12:5`).
 - **Reading input**: `std::io::stdin().read_line(&mut s)` asks the terminal.
 - **Panics** print their message and stop the program.
+- **Crates**: the 351 that play.rust-lang.org offers (its top 100, the Rust
+  Cookbook's, and what they depend on), among them `rand`, `serde` with
+  `derive`, `serde_json`, `regex`, `itertools`, `num`, `rayon`, `chrono`,
+  `anyhow` and `clap`. There is no `Cargo.toml`: a program uses a crate by
+  naming it (`use rand::Rng;`, `regex::Regex::new(…)`). See below.
 
 It **cannot** (yet):
 
-- **Use crates from crates.io.** The playground can (it ships 351 of
-  play.rust-lang.org's crates, 124 MB more), but they are not wired in here.
-  `rand`, for the Rust book's guessing game, is the one most missed; for
-  now, a fixed secret number or one from `std::time` will do.
+- **Use a crate that is not in the set**, or another version of one, or
+  networking (`reqwest` and the like are left out of the set).
 - **Open the workspace's files** with `std::fs`.
 - **Run tests** (`#[test]`) or formatting (rustfmt). The playground's worker
   can do both, and adding them is a matter of messages.
+
+## Crates
+
+The playground's project prebuilds the crates for the same rustc: an
+`.rlib` per library, and each proc macro (`serde_derive`, `clap_derive`, …)
+compiled to WebAssembly, which rustc runs itself (`-Zwasm-proc-macros`).
+`config/rust-kernel/vite.js` downloads them, about 124 MB in 694 files, into
+`frontend/static/rust-crates/` (gitignored), served at `/rust-crates/`. Their
+`index.json` is pinned by its SHA-256, each file is checked against the hash
+the index gives it, and the set as a whole against one SHA-256.
+
+A page fetches only what a program uses (`crates.ts`): every file is a lazy
+file in the kernel's filesystem, and rustc is given `--extern` only for the
+crates whose names appear in the program's source, so it opens those and
+what they depend on. The first time, the terminal says
+`Downloading crate rand 0.10.3…` for each crate it needs; the files are
+then kept in the browser's Cache Storage.
+
+Where a crate has two versions, the newer one has the crate's name and the
+older one the name with its version: `rand` is 0.10, and `rand_0_8_8` is the
+0.8 that the Rust book's guessing game is written for. The book's code works
+with this line at the top:
+
+```rust
+extern crate rand_0_8_8 as rand;
+```
+
+`static/rust-crates/index.json` lists every crate, its version and the name
+a program uses for it.
 
 ## Timing
 
@@ -73,7 +105,9 @@ and it compiles the compiler. Opening a `.rs` file starts that
 the files served locally (so not counting the download): the first hello
 world took 1.3 s, compiling the compiler included; after that hello world
 takes about 0.15 s, and a program using threads, channels and trait objects
-about 1.1 s (`e2e/browser/run-rust.mjs` prints these).
+about 1.1 s. With crates: rand 0.65 s the first time (its download
+included), 0.3–0.4 s after; serde with derive and serde_json 1.1 s; regex
+and itertools 0.8–0.9 s (`e2e/browser/run-rust.mjs` prints these).
 
 ## Requirements
 

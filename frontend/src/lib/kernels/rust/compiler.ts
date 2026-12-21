@@ -55,6 +55,8 @@ export type Run = {
     output: (stream: "compiler" | "stdout" | "stderr", text: string) => void;
     /** The program is waiting for a line: the answer, or `null` for end of input. */
     input: () => Promise<string | null>;
+    /** The compile is fetching a crate ("rand 0.9.2"), the first time this browser uses it. */
+    download?: (crate: string) => void;
   };
 };
 
@@ -83,6 +85,9 @@ export const run = ({ files, root, directory, on }: Run) => {
     switch (message.type) {
       case "output":
         on.output(message.stream, message.text);
+        break;
+      case "download":
+        on.download?.(message.crate);
         break;
       case "input": {
         const line = await on.input();
