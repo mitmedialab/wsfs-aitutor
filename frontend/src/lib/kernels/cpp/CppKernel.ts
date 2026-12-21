@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 
 /**
- * Runs C and C++ in the browser, with nothing but static files behind it.
+ * Runs C, C++ and Go in the browser, with nothing but static files behind it.
  *
  * The same shape as the Python kernel as far as a terminal is concerned -- a
  * `run` that streams outputs and hands back an `interrupt` -- so the terminal
@@ -15,7 +15,8 @@
 import RunWorker from "./run.worker?worker";
 import type { RunRequest, RunResponse, WrittenFile } from "./run.worker";
 import { STDIN } from "./protocol";
-import { compile, warm } from "./compiler";
+import { compile, warm as warmCompiler } from "./compiler";
+import * as go from "../go/interpreter";
 import { make, type Output } from "../python/output";
 import type {
   Awaitable,
@@ -53,8 +54,17 @@ const SOURCE = /\.(cpp|cc|cxx|c\+\+|c)$/i;
 const READABLE = /\.(cpp|cc|cxx|c\+\+|c|h|hpp|hh|hxx|inc|inl|tpp|txt)$/i;
 const MAX_FILES = 200;
 
-/** Whether the editor's language service and this kernel will take the file. */
-export const runnable = (path: string) => SOURCE.test(path);
+/** Whether this kernel will take the file. */
+export const runnable = (path: string) => SOURCE.test(path) || go.GO.test(path);
+
+/** Fetch what running `path` needs (the C++ compiler, or Go's interpreter) now rather than at its first Run. */
+export const warm = (path = "main.cpp") => {
+  if (go.GO.test(path)) go.warm();
+  else warmCompiler();
+};
+
+/** How a program is started, beyond its bytes. */
+type Invocation = { args: string[]; env?: string[]; directory?: string };
 
 const directoryOf = (path: string) => path.split("/").slice(0, -1).join("/");
 
@@ -120,7 +130,7 @@ export default class CppKernel {
 
   constructor(private readonly environment: Environment) {}
 
-  /** Fetch the toolchain now rather than at the first Run. */
+  /** See {@link warm}. */
   static readonly warm = warm;
   /** See {@link runnable}. */
   static readonly runnable = runnable;
@@ -154,6 +164,20 @@ export default class CppKernel {
       try {
         const files = await collect(this.environment.fs);
         files[path] = bytesOf(code);
+
+        if (go.GO.test(path)) {
+          // The terminal names a file from the root (`/hello.go`); the
+          // interpreter is given it relative to its current directory, which
+          // is the workspace.
+          const relative = path.replace(/^\/+/, "");
+          delete files[path];
+          files[relative] = bytesOf(code);
+          if (!go.isLoaded()) text("out", "Loading Go (only needed once)…\n");
+          const interpreter = await go.interpreter();
+          if (stopped || this.disposed) return outputs;
+          await this.execute(interpreter, go.invocation(relative), files, emit, (s) => (stop = s), () => stopped);
+          return outputs;
+        }
 
         const language = C.test(path) ? "c" : "c++";
         const sources = [path];
@@ -195,7 +219,8 @@ export default class CppKernel {
           emitError("CompileError", "the program did not compile");
           return outputs;
         }
-        await this.execute(compilation.wasm, path, files, emit, (s) => (stop = s), () => stopped);
+        const program = { args: [path.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "a.out"] };
+        await this.execute(compilation.wasm, program, files, emit, (s) => (stop = s), () => stopped);
       } catch (reason) {
         emitError(
           "Error",
@@ -218,8 +243,8 @@ export default class CppKernel {
   }
 
   private execute(
-    wasm: Uint8Array,
-    path: string,
+    wasm: Uint8Array | WebAssembly.Module,
+    invocation: Invocation,
     files: Record<string, Uint8Array>,
     emit: (output: Output.Specific) => void,
     onStop: (stop: () => void) => void,
@@ -299,7 +324,7 @@ export default class CppKernel {
       worker.postMessage(
         {
           wasm,
-          args: [path.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "a.out"],
+          ...invocation,
           control,
           data,
           files,

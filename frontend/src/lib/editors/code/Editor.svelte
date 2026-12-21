@@ -12,6 +12,7 @@
 <script lang="ts" module>
   import "@codingame/monaco-vscode-python-default-extension";
   import "@codingame/monaco-vscode-cpp-default-extension";
+  import "@codingame/monaco-vscode-go-default-extension";
   import { MonacoEditorLanguageClientWrapper } from "monaco-editor-wrapper";
   import { configureDefaultWorkerFactory } from "monaco-editor-wrapper/workers/workerLoaders";
   import { getMonacoEnvironmentEnhanced } from "monaco-languageclient/vscode/services";

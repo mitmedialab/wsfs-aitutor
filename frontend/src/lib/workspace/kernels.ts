@@ -1,6 +1,6 @@
 /**
- * What runs a workspace's programs: a pool of warm Python kernels, a C and
- * C++ runner, and a way to run Python out of sight.
+ * What runs a workspace's programs: a pool of warm Python kernels, a C, C++
+ * and Go runner, and a way to run Python out of sight.
  *
  * Both kinds of kernel see the workspace's files through `filesystem`, with
  * the open files' override (`override.ts`) on top, and ask for `input()`
@@ -22,7 +22,7 @@ const ROOT = "/home/pyodide";
 export type KernelPool = WarmPool<Kernel>;
 
 /**
- * What runs C and C++. Not a `WarmPool`: a C++ kernel is nothing until it
+ * What runs C, C++ and Go. Not a `WarmPool`: a C++ kernel is nothing until it
  * runs (the compiler is shared by the whole page), so there is nothing to
  * keep warm, and warming would cost every Python-only student a download.
  */

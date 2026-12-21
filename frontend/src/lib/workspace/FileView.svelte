@@ -1,7 +1,7 @@
 <!--
   @component
   One open file, as a dock panel: text in an editor (with a terminal under a
-  `.py`, `.c` or `.cpp` file), bytes in a preview, whiteboards, notebooks
+  `.py`, `.c`, `.cpp` or `.go` file), bytes in a preview, whiteboards, notebooks
   and JSON in their own views, and the files the app acts on as forms.
   Mounted by the dock, which passes `params`; page-only tests (it needs
   monaco).
@@ -15,7 +15,7 @@
 <script lang="ts">
   /**
    * One open file. What it is decides what shows: text goes to the editor,
-   * bytes to a preview, and a `.py` or C/C++ source file gets a terminal underneath it.
+   * bytes to a preview, and a `.py`, C/C++ or Go source file gets a terminal underneath it.
    *
    * The kind comes from the content the workspace actually holds, not from the
    * name -- the name only decides whether the file is worth running.
@@ -73,7 +73,7 @@
     workspace: Workspace;
     /** Where the terminal's Python kernels come from. */
     kernelPool: KernelPool;
-    /** What C and C++ files run on; without it they are run as Python. */
+    /** What C, C++ and Go files run on; without it they are run as Python. */
     cppRunner?: CppRunner;
     /**
      * How big the text in the open files is -- ONE size for all of them, so

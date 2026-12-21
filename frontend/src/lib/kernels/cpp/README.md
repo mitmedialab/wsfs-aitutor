@@ -1,7 +1,8 @@
 # C and C++ in the browser
 
 `CppKernel` compiles and runs `.c`/`.cpp`/`.cc` files entirely client side; the
-server only serves static files.
+server only serves static files. It runs `.go` files too, on an interpreter
+rather than this compiler, in the same worker: see `../go/README.md`.
 
 - **Compiler**: [`@yowasp/clang`](https://github.com/YoWASP/clang) -- clang, lld
   and a wasi-sdk sysroot (libc++, C++20) built for WebAssembly. About 100 MB,

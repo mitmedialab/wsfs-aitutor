@@ -39,6 +39,8 @@ list everything.
 | Python | `pyodide` | MPL-2.0; it fetches its packages from the jsDelivr CDN at runtime, each under its own license |
 | C and C++ | `@yowasp/clang` (LLVM/Clang built for WebAssembly) | ISC for the package; LLVM is Apache-2.0 with LLVM exceptions |
 | WASI shim for it | `@bjorn3/browser_wasi_shim` | MIT or Apache-2.0 |
+| Go | `github.com/traefik/yaegi` (a Go interpreter), built with Go 1.22 into `yaegi.wasm` | Apache-2.0; Go's standard library, compiled in, is BSD-3-Clause |
+| Go highlighting | `@codingame/monaco-vscode-go-default-extension` | MIT |
 
 ## The editor and the page
 
