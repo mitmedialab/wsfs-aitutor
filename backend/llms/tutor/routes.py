@@ -313,6 +313,7 @@ async def ask(
 
     return QueryReceipt(
         message_id=query.message_id,
+        sent=prefill.sent_files(tutor_briefing.prefilled.rule, tutor_briefing.prefilled.chosen),
         token=generations.start_with_tools(
             tutor_briefing.conversation,
             record,

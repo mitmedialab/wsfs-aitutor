@@ -2236,6 +2236,20 @@
           "token": {
             "type": "string",
             "title": "Token"
+          },
+          "sent": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SentFile"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent"
           }
         },
         "type": "object",
@@ -2712,6 +2726,25 @@
         "title": "SeenVersions",
         "description": "Every token of the entry a delete was looking at.\n\nDelete is the destructive operation, and the question worth asking is not\n\"has the deleted flag moved\" -- it almost never has -- but \"is this still\nthe thing I was told to destroy\"."
       },
+      "SentFile": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "picture": {
+            "type": "boolean",
+            "title": "Picture",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "title": "SentFile",
+        "description": "A file that went with a question, before the tutor saw it: as its\ntext, or as a picture (`prefill.sent_files`, from what `ChatPrefill`\nkeeps). Its path and which, never what it holds."
+      },
       "Snapshot": {
         "properties": {
           "transaction": {
@@ -3147,6 +3180,20 @@
             },
             "type": "object",
             "title": "Choices"
+          },
+          "sent": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SentFile"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent"
           }
         },
         "type": "object",

@@ -46,6 +46,7 @@ export const makeConversation = (stream: () => AsyncIterable<AnswerEvent> = asyn
       hear: stream,
       submitToolAnswer: async () => undefined,
     },
+    watch: () => () => undefined,
   } as unknown as Workspace;
   const conversation = new Conversation();
   return { conversation, choices, attach: () => conversation.attach(workspace, (entry) => entry) };

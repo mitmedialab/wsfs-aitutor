@@ -223,6 +223,16 @@
               </p>
             {/if}
           </MessageContent>
+          <!-- What went with a question, once the server says: the files
+               that were on screen, those it sent marked. -->
+          {#if turn.sent && (turn.sent.length > 0 || turn.screenPaths.length > 0)}
+            <div class="self-end">
+              <FilesOnScreen
+                files={turn.screenPaths.map((path) => ({ path, executions: 0 }))}
+                sent={turn.sent}
+              />
+            </div>
+          {/if}
         </Message>
       {:else}
         <ConversationEmptyState

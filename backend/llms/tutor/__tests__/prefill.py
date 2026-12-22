@@ -172,3 +172,37 @@ async def test_a_decider_past_the_deadline_is_late_and_one_that_fails_has_failed
 def test_by_default_there_is_no_decider_and_the_rule_alone_goes(setting: prefill.Settings):
     assert setting.decider is None
     assert (setting.deadline, setting.threshold) == (prefill.DEADLINE_SECONDS, prefill.THRESHOLD) == (1.0, 0.35)
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        Read("read_file", "main.py"),
+        Read("read_file", "notes/a b.md"),
+        Read("read_board", "left.board"),
+        Read("read_board", "left.board", picture=True),
+        Read("read_document", "deck.cards", picture=True),
+        Read("read_run_output", "main.py"),
+    ],
+)
+def test_a_read_is_known_again_by_the_key_its_record_keeps(read: Read):
+    assert Read.from_key(read.key) == read
+
+
+def test_a_key_that_names_no_read_is_no_read_and_only_a_board_or_document_has_a_picture():
+    assert Read.from_key("write_file main.py") is None
+    assert Read.from_key("read_file") is None
+    assert Read.from_key("read_file my picture") == Read("read_file", "my picture")
+
+
+def test_what_went_is_each_file_once_as_text_or_a_picture_the_rules_first_and_no_run_output():
+    rule = ["read_file main.py", "read_board left.board", "read_board left.board picture"]
+    chosen = ["read_file photo.png", "read_run_output main.py", "read_file main.py", "read_file notes.md"]
+    assert [(one.path, one.picture) for one in prefill.sent_files(rule, chosen)] == [
+        ("main.py", False),
+        ("left.board", False),
+        ("left.board", True),
+        ("photo.png", True),
+        ("notes.md", False),
+    ]
+    assert prefill.sent_files([], []) == []
