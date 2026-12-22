@@ -130,12 +130,16 @@ class RoundContext:
         return out
 
 
-_UP_FRONT = re.compile(r"\[The file (.+?), as read_file gives it")
+_UP_FRONT = re.compile(r"\[(?:The file|The document|Everything on the board) (.+?), as (?:read_file|read_document|read_board) gives it")
+
+READS = {"read_file": "path", "read_document": "file_path", "read_board": "file_path"}
+"""The reads whose answer can go with the question, and the input naming what they read."""
 
 
 def up_front_files(messages: list[dict[str, Any]]) -> set[str]:
     """The files the question already carries whole: the prefill's
-    (`prefill.rule_for_text`, and a decider's), headed as `screen._make_read` heads them."""
+    (`prefill.rule_for_text`, a board or a document `screen.select_up_front`
+    sends, and a decider's), headed as `screen._make_read` heads them."""
     question = next((m for m in reversed(messages) if m.get("role") == "user"), None)
     if question is None:
         return set()
@@ -167,7 +171,8 @@ class ScriptPolicy:
                 current.say += str(step["say"])
             elif "call" in step:
                 tool_input = dict(step.get("input") or {})
-                if step["call"] == "read_file" and set(tool_input) == {"path"} and tool_input["path"] in up_front_files(context.messages):
+                named = READS.get(str(step["call"]))
+                if named and set(tool_input) == {named} and tool_input[named] in up_front_files(context.messages):
                     continue  # as a model does: the question already carries it
                 current.calls.append((str(step["call"]), tool_input))
         rounds.append(current)

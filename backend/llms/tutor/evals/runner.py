@@ -6,7 +6,9 @@ the course's and the activity's TUTOR.md, and any runs their terminal shows.
 Then each message, in order:
 
   1. `POST /wsfs/workspaces/{id}/chat`, as the app sends it: the focused file
-     on screen, its editor's region, its runs.
+     on screen, its editor's region, its runs -- or, for a structured
+     document (`Scenario.documents`), its kind, text, description and
+     picture, as the document's editor sends them.
   2. The answer is followed as it is written (`Generation.follow`). A tool the
      server sends to the browser is carried out by `Browser` and its result
      posted to `POST .../chat/tools`, as `conversation.svelte.ts` does.
@@ -22,6 +24,7 @@ a `Meter`, which writes down every round's prompt by part.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from dataclasses import dataclass, field
 from typing import Any, Callable
 from uuid import UUID, uuid4
@@ -47,7 +50,7 @@ from .browser import Browser
 from .checks import TurnTrace, run_checks
 from .judge import Judge, NoJudge
 from .models import Meter
-from .scenario import Run, Scenario
+from .scenario import Document, Run, Scenario
 
 
 @dataclass
@@ -119,6 +122,45 @@ async def _record_runs(session: Any, seeded: _Seeded, runs: tuple[Run, ...], ent
     return by_file
 
 
+MOST_DOCUMENT_TEXT = 400_000
+"""`MOST_DOCUMENT_TEXT` in `frontend/src/lib/tutor/screen-files.ts`."""
+
+MOST_DESCRIPTION = 100_000
+"""`MOST_DESCRIPTION` there."""
+
+
+async def _editor(
+    client: Any, at: str, seeded: _Seeded, path: str, turn: Any, document: Document | None, browser: Browser,
+    execution_ids: list[str],
+) -> dict[str, Any]:
+    """What the file's editor says of it as the question goes, as
+    `buildFilesOnScreen` builds it: the text editor's view, or a structured
+    document as itself -- its kind, its text as the editor has it, its
+    description, and its picture, stored first as the browser stores one
+    (`storePicture`: one of the workspace's loose blobs, named by its sha256)."""
+    if document is None:
+        return {"kind": "code", "visible_region": turn.visible, "execution_ids": execution_ids}
+    picture_sha256 = None
+    if document.picture is not None:
+        data = document.picture.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        stored = await client.put(
+            f"{at}/assets/{digest}",
+            params={"purpose": "document-view"},
+            content=data,
+            headers={**seeded.header, "content-type": "image/png"},
+        )
+        assert stored.status_code == 200 and stored.json()["rejected"] is False, stored.text
+        picture_sha256 = digest
+    return {
+        "kind": document.kind,
+        "execution_ids": execution_ids,
+        "model_text": browser.files[path][:MOST_DOCUMENT_TEXT],
+        "description": document.description[:MOST_DESCRIPTION],
+        "picture_sha256": picture_sha256,
+    }
+
+
 async def run_scenario(
     scenario: Scenario,
     make_tutor: Callable[[], Any],
@@ -177,11 +219,10 @@ async def run_scenario(
                         {
                             "entry": str(entries[focused]),
                             "path": focused,
-                            "editor": {
-                                "kind": "code",
-                                "visible_region": turn.visible,
-                                "execution_ids": [str(one) for one in runs.get(focused, [])[-5:]],
-                            },
+                            "editor": await _editor(
+                                client, at, seeded, focused, turn, scenario.documents_at(index).get(focused), browser,
+                                [str(one) for one in runs.get(focused, [])[-5:]],
+                            ),
                         }
                     ],
                     "background_tab_paths": [p for p in browser.files if p != focused],
