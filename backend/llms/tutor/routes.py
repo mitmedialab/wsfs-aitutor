@@ -21,6 +21,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi import Path as APIPath
 from fastapi.responses import JSONResponse, StreamingResponse
+from sqlmodel import col, select
 
 import mode
 from database.sqlmodel_utils.associations import now
@@ -39,7 +40,7 @@ from routes.tutor_settings import (
 from wsfs.backend import Backend, backend_dependency
 from wsfs.main import format_event
 
-from . import briefing, prefill
+from . import briefing, prefill, screen
 from . import workspace as workspace_kit
 from . import tutor as tutoring
 from .contract import (
@@ -50,7 +51,7 @@ from .contract import (
     ToolAnswer,
     Transcript,
 )
-from .models import ChatAnswer, ChatPrefill, ChatPrefillRead, ChatTiming, ChatUsage
+from .models import ChatAnswer, ChatAttachment, ChatPrefill, ChatPrefillRead, ChatQuestion, ChatTiming, ChatUsage
 
 
 NOT_CONFIGURED = (
@@ -452,3 +453,51 @@ async def read_conversation(
         )
 
 
+
+
+@router.get("/workspaces/{workspace_id}/chat/{message_id}/sent")
+async def read_sent_again(
+    workspace_id: Annotated[UUID, APIPath()],
+    message_id: Annotated[UUID, APIPath()],
+    entry: UUID,
+    execution: UUID | None = None,
+    picture: bool = False,
+    user: UUID = Depends(authorize_workspace_access),
+    backend: Backend = Depends(backend_dependency),
+) -> ToolAnswer:
+    """What one read that went with a question gave the tutor
+    (`Turn.sent`), made again at the snapshot it was asked at, as the
+    tutor's own tool made it: for the panel to show exactly what the tutor
+    was given (`screen.read_sent_again`).
+
+    ONLY THE ASKER'S, as the conversation is: a question somebody else asked
+    is answered as no such question."""
+    async with backend.database.session() as session:
+        question = (
+            await session.exec(
+                select(ChatQuestion).where(
+                    col(ChatQuestion.id) == message_id,
+                    col(ChatQuestion.workspace_id) == workspace_id,
+                    col(ChatQuestion.user_id) == user,
+                )
+            )
+        ).first()
+        if question is None:
+            raise HTTPException(404, "no such question")
+        shown = (
+            await session.exec(
+                select(ChatAttachment.entry_id, ChatAttachment.editor, ChatAttachment.picture).where(
+                    col(ChatAttachment.message_id) == message_id
+                )
+            )
+        ).all()
+    view = workspace_kit.TutorView(
+        backend=backend,
+        workspace_id=workspace_id,
+        user_id=user,
+        workspace_snapshot_id=question.snapshot,
+        authorize=authorize_workspace_access,
+        asked_at=question.timestamp,
+    )
+    answer = await screen.read_sent_again(view, list(shown), entry, execution, picture)
+    return ToolAnswer.model_validate({**answer, "text": str(answer.get("text") or "")[:32_000]})

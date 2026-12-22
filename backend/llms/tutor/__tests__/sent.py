@@ -107,3 +107,59 @@ async def test_what_was_in_front_of_them_is_each_file_once_with_its_editor_focus
         [(str(main), "code", False, ""), (str(board), "board", True, "a" * 64)]
     ), "a file shown twice is one file"
     assert turn["tabs_behind"] == [str(notes)], "a tab already on screen, or naming no file, is not a tab behind"
+
+
+async def test_each_read_that_went_is_made_again_at_the_snapshot_for_the_asker_alone(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    """The panel shows what the tutor was given by asking for it again
+    (`routes.read_sent_again`): the file's text as the question's snapshot
+    has it, though it changed since; what one run printed; a board's
+    picture as they asked. A board's items are not kept, and it says so."""
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    main = await me.create("main.py", "print(1 / 0)\n")
+    board = await me.create("left.board", "{}")
+    snapshot = await me.snapshot()
+    run, answer = await me.submit(
+        op="execute",
+        id=str(main),
+        snapshot=str(snapshot),
+        outputs=[{"output_type": "stream", "name": "stderr", "text": "ZeroDivisionError: division by zero\n"}],
+        ok=False,
+    )
+    assert answer["rejected"] is False, answer
+    await me.write(main, "print('changed since')\n")
+    query = _query(
+        _code(main, "main.py", execution_ids=[run]),
+        _board("left.board", {"items": []}, picture="b" * 64, entry=board),
+        workspace_snapshot_id=snapshot,
+    )
+    question, *rows = tutoring.build_question_rows(test_workspace.id, test_student.id, query)
+    test_session.add(question)
+    await test_session.flush()
+    test_session.add_all(rows)
+    await test_session.commit()
+    at = f"/wsfs/workspaces/{test_workspace.id}/chat/{query.message_id}/sent"
+
+    async def read(**params: str) -> dict:
+        response = await test_client.get(at, params=params, headers=[test_student_header])
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    text = await read(entry=str(main))
+    assert text["ok"] and "print(1 / 0)" in text["text"] and "changed since" not in text["text"], text
+    printed = await read(entry=str(main), execution=str(run))
+    assert printed["ok"] and "ZeroDivisionError" in printed["text"] and "raised an error" in printed["text"], printed
+    pictured = await read(entry=str(board), picture="true")
+    assert pictured["ok"] and pictured["images"] == ["b" * 64], pictured
+    whole = await read(entry=str(board))
+    assert whole["images"] == ["b" * 64] and "not kept" in whole["text"], whole
+
+    nobody = await test_client.get(
+        f"/wsfs/workspaces/{test_workspace.id}/chat/{uuid4()}/sent", params={"entry": str(main)}, headers=[test_student_header]
+    )
+    assert nobody.status_code == 404, "a question not theirs is no question"

@@ -10,5 +10,8 @@ import type { ExecutionRecord } from './ExecutionRecord';
 export type ScreenFileRecord = {
     entry: string;
     executions?: Array<ExecutionRecord>;
+    editor?: (string | null);
+    focused?: boolean;
+    picture?: (string | null);
 };
 

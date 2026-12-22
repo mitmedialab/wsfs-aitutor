@@ -339,6 +339,7 @@ export const connect = (options: Options): Workspace => {
       submitToolAnswer: (token, call, answer) =>
         transport.submitToolAnswer(workspace, token, call, answer),
       submitCardChoice: (cardChoice) => transport.submitCardChoice(workspace, cardChoice),
+      readSent: (message, read) => transport.readSent(workspace, message, read),
       transcript: (page) => transport.conversation(workspace, page),
     },
 
@@ -720,6 +721,7 @@ declare namespace connect.passThrough {
         ["hear", "WS-1", "K"],
         ["submitToolAnswer", "WS-1", "K", "C-1", { ok: true }],
         ["submitCardChoice", "WS-1", { message_id: "M-1"; call: "C-1"; choice: "dismissed" }],
+        ["readSent", "WS-1", "M-1", { entry: "E-1"; picture: true }],
         ["conversation", "WS-1", { limit: 5 }],
       ];
     }

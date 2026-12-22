@@ -2625,6 +2625,48 @@ export class DefaultService {
         });
     }
     /**
+     * Read Sent Again
+     * What one read that went with a question gave the tutor
+     * (`Turn.sent`), made again at the snapshot it was asked at, as the
+     * tutor's own tool made it: for the panel to show exactly what the tutor
+     * was given (`screen.read_sent_again`).
+     *
+     * ONLY THE ASKER'S, as the conversation is: a question somebody else asked
+     * is answered as no such question.
+     * @returns ToolAnswer Successful Response
+     * @throws ApiError
+     */
+    public static readSentAgainWsfsWorkspacesWorkspaceIdChatMessageIdSentGet({
+        workspaceId,
+        messageId,
+        entry,
+        execution,
+        picture = false,
+    }: {
+        workspaceId: string,
+        messageId: string,
+        entry: string,
+        execution?: (string | null),
+        picture?: boolean,
+    }): CancelablePromise<ToolAnswer> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/wsfs/workspaces/{workspace_id}/chat/{message_id}/sent',
+            path: {
+                'workspace_id': workspaceId,
+                'message_id': messageId,
+            },
+            query: {
+                'entry': entry,
+                'execution': execution,
+                'picture': picture,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Log In For Development
      * A refresh token for `email`, made a user if new, in the body. For
      * scripts; a browser wants `/dev/session`. The email is lowercased, as every

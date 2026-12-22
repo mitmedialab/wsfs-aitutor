@@ -111,7 +111,7 @@ export type { ScreenFileRecord } from './models/ScreenFileRecord';
 export type { SeededPerson } from './models/SeededPerson';
 export type { SeenEntry } from './models/SeenEntry';
 export type { SeenVersions } from './models/SeenVersions';
-export type { SentFile } from './models/SentFile';
+export type { SentRead } from './models/SentRead';
 export type { SetConfigRequest } from './models/SetConfigRequest';
 export type { Snapshot } from './models/Snapshot';
 export type { SnapshotEntry } from './models/SnapshotEntry';

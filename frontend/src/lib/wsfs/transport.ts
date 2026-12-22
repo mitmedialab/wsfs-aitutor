@@ -21,6 +21,7 @@ import type {
   QueryReceipt,
   UserQuery,
   CardChoice,
+  SentRead,
   Transcript,
   WatchedState,
 } from "./contract";
@@ -201,6 +202,12 @@ export type Transport = {
   ) => Promise<void>;
   /** What the person did with a change the tutor offered: applied or dismissed. */
   submitCardChoice: (workspace: Id, cardChoice: CardChoice) => Promise<void>;
+  /**
+   * What one read that went with a question gave the tutor (`Turn.sent`),
+   * made again at the snapshot the question was asked at: for the panel to
+   * show exactly what the tutor was given.
+   */
+  readSent: (workspace: Id, message: Id, read: SentRead) => Promise<ToolAnswer>;
   /** This person's conversation here, newest first. */
   conversation: (
     workspace: Id,
@@ -711,6 +718,15 @@ export const http = (
       await post(`${workspaces(workspace)}/chat/choices`, cardChoice, { replayable: true });
     },
 
+    readSent: async (workspace, message, { entry, execution, picture }) => {
+      const query = new URLSearchParams({ entry });
+      if (execution) query.set("execution", execution);
+      if (picture) query.set("picture", "true");
+      return json<ToolAnswer>(
+        await send(`${workspaces(workspace)}/chat/${message}/sent?${query.toString()}`),
+      );
+    },
+
     storeAsset: async (workspace, digest, bytes, mime, purpose) => {
       const response = await send(
         `${workspaces(workspace)}/assets/${digest}?purpose=${encodeURIComponent(purpose)}`,
@@ -1013,6 +1029,9 @@ declare namespace http {
       [args: [call: "conversation"], expected: GetRequest<"/wsfs/workspaces/WS-1/chat?before=2026-01-01T00%3A00%3A00Z&limit=5">],
       /** ...and with nothing to page by, the same trailing `?`. */
       [args: [call: "conversation, unbounded"], expected: GetRequest<"/wsfs/workspaces/WS-1/chat?">],
+      /** What went with a question is read again with a GET under it, by entry, and by run or picture when one went. */
+      [args: [call: "readSent"], expected: GetRequest<"/wsfs/workspaces/WS-1/chat/M-1/sent?entry=E-1&execution=X-1">],
+      [args: [call: "readSent, a picture"], expected: GetRequest<"/wsfs/workspaces/WS-1/chat/M-1/sent?entry=E-1&picture=true">],
       /**
        * Bytes are PUT at their hash, with their mime and their length. The
        * length is not decoration: the route refuses a body that does not

@@ -224,12 +224,20 @@
             {/if}
           </MessageContent>
           <!-- What went with a question, once the server says: the files
-               that were on screen, those it sent marked. -->
-          {#if turn.sent && (turn.sent.length > 0 || turn.screenPaths.length > 0)}
+               that were on screen and the tabs behind, what it was given
+               marked, each opening to show exactly that. -->
+          {#if turn.sent && (turn.sent.length > 0 || (turn.screen?.length ?? 0) > 0)}
             <div class="self-end">
               <FilesOnScreen
-                files={turn.screenPaths.map((path) => ({ path, executions: 0 }))}
+                files={(turn.screen ?? []).map(({ path, runs, editor, focused }) => ({
+                  path,
+                  executions: runs,
+                  ...(editor ? { editor } : {}),
+                  ...(focused ? { focused } : {}),
+                }))}
+                behind={turn.behind ?? []}
                 sent={turn.sent}
+                read={(one) => conversation.readSent(turn.id, one)}
               />
             </div>
           {/if}

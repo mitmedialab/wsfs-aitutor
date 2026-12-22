@@ -222,9 +222,17 @@ about a large board usually reads the board; one about how a drawing
 without handwriting looks asks for the picture. The chip above the
 chat box (`FilesOnScreen.svelte`) shows which files the tutor will be told
 are on screen. Under a question already asked, the same chip names the
-files that were on screen with it and marks those that went with it, as
-text or as a picture, dimming the rest (`Turn.sent` and
-`QueryReceipt.sent`, from the prefill's reads: paths only).
+files that were on screen with it (the one in focus ringed, with its runs)
+and the tabs behind, and marks what went with it: a file's text, a picture,
+a run's output (`Turn.sent` and `QueryReceipt.sent`, from the prefill's
+reads, by entry and run). The rest are dimmed: named to the tutor, not
+sent. A file that went opens to show exactly what the tutor was given, made
+again at the question's snapshot (`GET .../chat/{message_id}/sent`,
+`screen.read_sent_again`); a board's or a document's contents are not
+kept, so the picture taken with the question stands in for them, and says
+so. Each read the tutor makes for itself while answering is a line in the
+answer that opens the same way, to what its tool gave back
+(`ToolPart.svelte`). So what the tutor saw is always one click away.
 
 **The prefill** (`backend/llms/tutor/prefill.py`) makes the reads the tutor
 would make, before it asks. A read costs a round, and a round sends the

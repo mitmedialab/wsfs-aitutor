@@ -2,7 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { SentFile } from './SentFile';
+import type { SentRead } from './SentRead';
 /**
  * Where to listen for the answer.
  *
@@ -13,6 +13,6 @@ import type { SentFile } from './SentFile';
 export type QueryReceipt = {
     message_id: string;
     token: string;
-    sent?: (Array<SentFile> | null);
+    sent?: (Array<SentRead> | null);
 };
 

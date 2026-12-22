@@ -807,6 +807,73 @@ async def _read_runs(view: workspace_kit.TutorView, query: UserQuery) -> dict[UU
     return {row.id: row for row in rows}
 
 
+async def read_sent_again(
+    view: workspace_kit.TutorView,
+    shown: Sequence[tuple[UUID, str | None, str | None]],
+    entry: UUID,
+    execution: UUID | None = None,
+    picture: bool = False,
+) -> dict[str, Any]:
+    """What one read that went with a question gave the tutor
+    (`ChatPrefillRead`), made again as its tool made it, at the question's
+    snapshot (`view`): a file's text or its picture, what one run printed, or
+    a board's or a document's picture as the person asked. For the person
+    who asked, to see what the tutor was given. Answers as a tool does
+    (`ToolAnswer`'s shape).
+
+    `shown` is the question's rows (`ChatAttachment`): each entry in front
+    of the person, the editor that showed it, and the picture taken of it.
+
+    WHAT IS NOT KEPT IS SAID. A board's items and a document's text went as
+    its editor sent them, unsaved typing included, and are not kept: the
+    picture taken at the same moment is shown in their place, and the answer
+    says so."""
+    student = await view.student_files()
+    path = next((one for one, file in student.files.items() if file.entry == entry), None)
+    if path is None:
+        return {"ok": False, "text": "That file is not among the files the question was asked with.", "images": [], "data": None}
+    if execution is not None:
+        async with view.backend.database.session() as session:
+            run = (
+                await session.exec(
+                    select(Execution).where(
+                        col(Execution.id) == execution,
+                        col(Execution.workspace_id) == view.workspace_id,
+                        col(Execution.entry_id) == entry,
+                    )
+                )
+            ).first()
+        if run is None:
+            return {"ok": False, "text": f"That run of {path} is no longer recorded.", "images": [], "data": None}
+        output = workspace_kit._output_text(run.outputs)  # pyright: ignore[reportPrivateUsage]
+        outcome = "ran without error" if run.ok else "raised an error"
+        return {
+            "ok": True,
+            "text": f"{path} {outcome}. What it printed:\n{output}" if output else f"{path} {outcome}, and printed nothing.",
+            "images": [],
+            "data": {"path": path},
+        }
+    editors = [(editor, taken) for one, editor, taken in shown if one == entry and editor is not None]
+    editor = editors[0][0] if editors else None
+    if editor not in (None, CODE):
+        taken = next((one for _, one in editors if one), None)
+        if picture:
+            if taken is None:
+                return {"ok": False, "text": f"No picture of {path} was taken.", "images": [], "data": None}
+            return {"ok": True, "text": f"{path}, as they had it when they asked.", "images": [taken], "data": {"path": path}}
+        return {
+            "ok": True,
+            "text": (
+                f"Everything in {path} went, as its editor showed it when they asked. That is not kept"
+                + (": this is the picture taken at the same moment." if taken else ", and no picture was taken.")
+            ),
+            "images": [taken] if taken else [],
+            "data": {"path": path},
+        }
+    answer = await view.read_file({"path": path})
+    return {**answer, "data": {**(answer.get("data") or {}), "path": path}}
+
+
 async def load_owned_picture(
     backend: Backend, holders: Sequence[UUID], digest: str, name: str | None = None
 ) -> tutoring.Image | None:

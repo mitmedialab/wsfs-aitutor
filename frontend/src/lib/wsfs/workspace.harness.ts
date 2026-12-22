@@ -99,6 +99,7 @@ const server = ({
     hear: logCall("hear"),
     submitToolAnswer: logCall("submitToolAnswer"),
     submitCardChoice: logCall("submitCardChoice"),
+    readSent: logCall("readSent"),
     conversation: logCall("conversation"),
   } as unknown as Transport;
 
@@ -720,6 +721,7 @@ export const callTheTutor = async () => {
   workspace.tutor.hear("K");
   await workspace.tutor.submitToolAnswer("K", "C-1", { ok: true } as never);
   await workspace.tutor.submitCardChoice({ message_id: "M-1", call: "C-1", choice: "dismissed" });
+  await workspace.tutor.readSent("M-1", { entry: "E-1", picture: true });
   await workspace.tutor.transcript({ limit: 5 });
   const [first, second, third] = calls.filter(([method]) => method === "ask").map(([, , query]) => query as { message_id: string });
   return {

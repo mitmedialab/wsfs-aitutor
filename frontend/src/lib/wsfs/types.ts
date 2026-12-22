@@ -13,6 +13,7 @@ import type {
   QueryReceipt,
   UserQuery,
   CardChoice,
+  SentRead,
   Id,
   Response,
   Transaction,
@@ -315,6 +316,12 @@ export type Workspace = {
      * a reload shows the card as it was left. Saying it again is harmless.
      */
     submitCardChoice: (cardChoice: CardChoice) => Promise<void>;
+    /**
+     * What one read that went with the question `message` gave the tutor
+     * (`Turn.sent`), made again at the snapshot it was asked at: the text,
+     * the picture or the run's output exactly as the tutor was given it.
+     */
+    readSent: (message: Id, read: SentRead) => Promise<ToolAnswer>;
     /** This person's conversation in this workspace, newest first, a page at a time. */
     transcript: (page: { before?: string; limit?: number }) => Promise<Transcript>;
   };

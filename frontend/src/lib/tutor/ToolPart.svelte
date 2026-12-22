@@ -12,7 +12,9 @@
     change, and Apply and Dismiss. See `ProposedAction.svelte`.
   - `show_lines`: which lines it pointed at; clicking shows them again.
   - any other tool -- the board's, the document's, the workspace's reads,
-    its writes in its own folders: a short line saying what it did.
+    its writes in its own folders: a short line saying what it did. A read
+    or a look opens to show exactly what the tutor was given back: the text
+    and the pictures, as its tool answered (`Turn.parts`).
 
   "Add to board" shows only while a board is open, and adds to the one last
   worked on.
@@ -114,9 +116,11 @@
   const figures = $derived(
     ((part.result?.data as { figures?: string[] } | null | undefined)?.figures ?? []) as string[],
   );
+  /** The pictures a read or a look gave the tutor: a board, a document, an image file. */
+  const pictures = $derived(part.name === "run_python" || part.name === "run_file" ? [] : (part.result?.images ?? []));
   let urls = $state<Record<string, string>>({});
   $effect(() => {
-    for (const digest of figures) {
+    for (const digest of [...figures, ...pictures]) {
       if (urls[digest] || !workspace) continue;
       void workspace.assets
         .get(digest)
@@ -300,6 +304,32 @@
       <span class="text-destructive">Could not point at {part.input.path}: {part.result.text}</span>
     {/if}
   </p>
+{:else if part.result?.ok && !describeWrite(part.name, part.input ?? {}) && (part.result.text || pictures.length > 0)}
+  <!-- A read or a look: what it did, opening to what it gave. -->
+  {@const readSummary = describeRead(part.name, part.input ?? {})}
+  <details
+    class="text-muted-foreground group my-1 text-xs"
+    data-region={readSummary ? "tool-read" : "tool-board"}
+    data-tool={part.name}
+  >
+    <summary class="hover:text-foreground flex cursor-pointer list-none items-center gap-1.5 select-none">
+      <span aria-hidden="true">{readSummary ? "⌕" : "✎"}</span>
+      <span>{readSummary ?? toolLabels[part.name] ?? part.name}</span>
+      <span class="opacity-60 group-open:hidden" aria-hidden="true">· show what it saw</span>
+    </summary>
+    <div class="mt-1 flex flex-col gap-1 rounded-md border p-2" data-region="tool-read-result">
+      {#each pictures as digest (digest)}
+        {#if urls[digest]}
+          <img src={urls[digest]} alt="what the tutor was shown" class="w-full rounded border" />
+        {:else}
+          <p>A picture{workspace ? "…" : " (not shown here)"}</p>
+        {/if}
+      {/each}
+      {#if part.result.text}
+        <pre class="max-h-64 overflow-auto font-mono text-[11px] leading-snug whitespace-pre-wrap">{part.result.text}</pre>
+      {/if}
+    </div>
+  </details>
 {:else}
   {@const readSummary = describeRead(part.name, part.input ?? {})}
   {@const writeSummary = describeWrite(part.name, part.input ?? {})}
@@ -388,5 +418,49 @@
       choice: "applied",
     });
     expect(talk.choices).toEqual([{ message_id: "M-2", call: "c3", choice: "applied" }]);
+  })}
+{/snippet}
+
+<!--
+  A read the tutor made for itself opens to exactly what it was given back:
+  a file's text, and a board's picture beside what it holds.
+-->
+{#snippet aReadOpensToWhatItGave(
+  ToolPart: typeof Self,
+  pocket: { el: HTMLElement },
+  test: Test,
+)}
+  {@const workspace = { assets: { get: async () => new Blob(["png"], { type: "image/png" }) } } as unknown as Workspace}
+  <div bind:this={pocket.el}>
+    <ToolPart
+      part={{
+        type: "tool",
+        id: "r1",
+        name: "read_file",
+        input: { path: "main.py" },
+        result: { ok: true, text: "1\tprint(1 / 0)", images: [] },
+      }}
+    />
+    <ToolPart
+      {workspace}
+      part={{
+        type: "tool",
+        id: "r2",
+        name: "read_board",
+        input: { picture: true },
+        result: { ok: true, text: '{"items":[]}', images: ["sha-board"] },
+      }}
+    />
+    <ToolPart part={{ type: "tool", id: "w1", name: "write_file", input: { path: "tutor/notes.md" }, result: { ok: true, text: "Wrote it.", images: [] } }} />
+  </div>
+  {test(async ({ expect }) => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const reads = [...pocket.el.querySelectorAll<HTMLDetailsElement>('details[data-region="tool-read"]')];
+    expect(reads.map((one) => one.dataset.tool)).toEqual(["read_file", "read_board"]);
+    expect(reads[0].querySelector("summary")?.textContent).toContain("Read main.py");
+    expect(reads[0].querySelector('[data-region="tool-read-result"] pre')?.textContent).toBe("1\tprint(1 / 0)");
+    expect(reads[1].querySelector('[data-region="tool-read-result"] img')?.getAttribute("src")).toMatch(/^blob:/);
+    // A write is a line, and opens to nothing.
+    expect(pocket.el.querySelector('[data-region="tool-write"]')?.tagName).toBe("P");
   })}
 {/snippet}
