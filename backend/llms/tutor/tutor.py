@@ -39,8 +39,8 @@ from wsfs.contract import ExecutionRecord, Occurrence
 from wsfs.minted import minted_at
 from wsfs.models import Execution
 
-from .contract import UserQuery, ScreenFileRecord, Choice, CardChoice, Transcript, Turn
-from .models import ChatAnswer, ChatQuestion, ChatAttachment, ChatChoice
+from .contract import UserQuery, ScreenFileRecord, Choice, CardChoice, SentFile, Transcript, Turn
+from .models import ChatAnswer, ChatQuestion, ChatAttachment, ChatChoice, ChatPrefill
 
 TOKEN_TTL = timedelta(minutes=10)
 """How long a token to listen may go unclaimed. Generous: a slow page load
@@ -690,6 +690,7 @@ async def transcript(
     answers = await _answers(session, [row.id for row in rows])
     screen_files = await _read_screen_files(session, [row.id for row in rows])
     choices = await _choices(session, [row.id for row in rows])
+    sent = await _sent(session, [row.id for row in rows])
 
     return Transcript(
         turns=[
@@ -711,11 +712,30 @@ async def transcript(
                 ),
                 parts=None if row.id not in answers else answers[row.id].parts,
                 choices=choices.get(row.id, {}),
+                sent=sent.get(row.id),
             )
             for row in rows
         ],
         more=more,
     )
+
+
+async def _sent(session: AsyncSession, messages: Sequence[UUID]) -> dict[UUID, list[SentFile]]:
+    """The files that went with each of these questions, by question, for
+    those whose answer kept its prefill (`ChatPrefill`)."""
+    # Here rather than at the top: `prefill` imports this module.
+    from .prefill import sent_files
+
+    if not messages:
+        return {}
+    rows = (
+        await session.exec(
+            select(ChatAnswer.message_id, ChatPrefill.rule, ChatPrefill.chosen)
+            .join(ChatPrefill, col(ChatPrefill.answer_id) == col(ChatAnswer.id))
+            .where(col(ChatAnswer.message_id).in_(messages))
+        )
+    ).all()
+    return {message_id: sent_files(rule, chosen) for message_id, rule, chosen in rows}
 
 
 async def _choices(session: AsyncSession, messages: Sequence[UUID]) -> dict[UUID, dict[str, Choice]]:

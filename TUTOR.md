@@ -221,7 +221,10 @@ costs what the tutor reads of it. A question about code reads the file; one
 about a large board usually reads the board; one about how a drawing
 without handwriting looks asks for the picture. The chip above the
 chat box (`FilesOnScreen.svelte`) shows which files the tutor will be told
-are on screen.
+are on screen. Under a question already asked, the same chip names the
+files that were on screen with it and marks those that went with it, as
+text or as a picture, dimming the rest (`Turn.sent` and
+`QueryReceipt.sent`, from the prefill's reads: paths only).
 
 **The prefill** (`backend/llms/tutor/prefill.py`) makes the reads the tutor
 would make, before it asks. A read costs a round, and a round sends the

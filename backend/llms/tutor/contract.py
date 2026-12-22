@@ -202,6 +202,15 @@ class UserQuery(BaseModel):
     """
 
 
+class SentFile(BaseModel):
+    """A file that went with a question, before the tutor saw it: as its
+    text, or as a picture (`prefill.sent_files`, from what `ChatPrefill`
+    keeps). Its path and which, never what it holds."""
+
+    path: str
+    picture: bool = False
+
+
 class QueryReceipt(BaseModel):
     """Where to listen for the answer.
 
@@ -212,6 +221,9 @@ class QueryReceipt(BaseModel):
 
     message_id: UUID
     token: str
+    sent: list[SentFile] | None = None
+    """The files that went with the question (`Turn.sent`); null for a
+    question the tutor was not briefed for, such as one refused."""
 
 
 class ScreenFileRecord(BaseModel):
@@ -247,6 +259,11 @@ class Turn(BaseModel):
     """What the person did with each change the answer offered, by the
     tool call's `id` among `parts`: applied or dismissed. A change they have
     done neither with is not here. See `ChatChoice`."""
+    sent: list[SentFile] | None = None
+    """The files that went with the question as text or pictures, the
+    rule's first (`ChatPrefill.rule`, then `.chosen`); null when nothing
+    was kept: an answer not yet written, one refused, or one from before
+    there was a prefill."""
 
 
 class CardChoice(BaseModel):

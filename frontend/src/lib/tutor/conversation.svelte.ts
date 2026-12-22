@@ -55,6 +55,13 @@ export type Turn = {
   text: string;
   /** The paths of the files on screen with it. Only ever set on a question. */
   screenPaths: string[];
+  /** Their entries, for a question read back: named again as the workspace learns its files. */
+  screenEntries?: string[];
+  /**
+   * The files that went with it, as text or as pictures (`Turn.sent`), once
+   * the server says. Only ever set on a question; absent when it kept none.
+   */
+  sent?: { path: string; picture: boolean }[];
   /** Set on an answer that never finished, so the panel can say so. */
   failure?: string;
   /** Present only for an answer that used tools. */
@@ -115,9 +122,16 @@ const readChoices = (parts: Part[] | undefined): Partial<Record<string, Choice>>
  * in the panel keeps the panel a list.
  */
 const splitTurn = (exchange: TurnRecord, paths: (entry: string) => string): Turn[] => {
-  const screenPaths = (exchange.files_on_screen ?? []).map((one) => paths(one.entry));
+  const screenEntries = (exchange.files_on_screen ?? []).map((one) => one.entry);
   const turns: Turn[] = [
-    { id: `${exchange.message_id}:asked`, from: "user", text: exchange.text, screenPaths },
+    {
+      id: `${exchange.message_id}:asked`,
+      from: "user",
+      text: exchange.text,
+      screenPaths: screenEntries.map(paths),
+      screenEntries,
+      ...(exchange.sent ? { sent: exchange.sent } : {}),
+    },
   ];
   if (exchange.answer || exchange.failure)
     turns.push({
@@ -167,6 +181,7 @@ export class Conversation {
   #pathOf: (entry: string) => string = (entry) => entry;
   #oldest: string | undefined;
   #isDisposed = false;
+  #unwatch: (() => void) | undefined;
 
   /**
    * Where the questions go.
@@ -178,6 +193,8 @@ export class Conversation {
   attach(workspace: Workspace, pathOf: (entry: string) => string) {
     this.#workspace = workspace;
     this.#pathOf = pathOf;
+    this.#unwatch?.();
+    this.#unwatch = workspace.watch(() => this.#namePaths());
     void this.reload();
   }
 
@@ -272,7 +289,7 @@ export class Conversation {
     this.turns = [...this.turns, { id: pendingId, from: "user", text: trimmedText, screenPaths }];
 
     try {
-      const { message_id: messageId, token } = await workspace.tutor.ask({
+      const { message_id: messageId, token, sent } = await workspace.tutor.ask({
         ...(question.messageId === undefined ? {} : { message_id: question.messageId }),
         text: trimmedText,
         /**
@@ -308,7 +325,7 @@ export class Conversation {
         ...(backgroundTabPaths.length ? { background_tab_paths: backgroundTabPaths.slice(0, 100) } : {}),
       });
       if (this.#isDisposed) return;
-      this.#rename(pendingId, `${messageId}:asked`);
+      this.#rename(pendingId, `${messageId}:asked`, sent ?? undefined);
       await this.#hear(workspace, token, messageId, screen);
     } catch (reason) {
       if (this.#isDisposed) return;
@@ -357,6 +374,7 @@ export class Conversation {
 
   /** Stop: nothing that arrives afterwards (a page, a delta, a failure) changes what is held. */
   dispose() {
+    this.#unwatch?.();
     this.#isDisposed = true;
   }
 
@@ -442,9 +460,27 @@ export class Conversation {
         : this.turns.map((existing, i) => (i === at ? turn : existing));
   }
 
-  #rename(from: string, to: string) {
+  /**
+   * Each question read back has its files named again. A transcript can be
+   * read before the workspace knows every file, and a file not yet known is
+   * named by its entry; a file moved since is named where it is now.
+   */
+  #namePaths() {
+    let changed = false;
+    const turns = this.turns.map((turn) => {
+      if (!turn.screenEntries) return turn;
+      const screenPaths = turn.screenEntries.map(this.#pathOf);
+      if (screenPaths.every((path, i) => path === turn.screenPaths[i])) return turn;
+      changed = true;
+      return { ...turn, screenPaths };
+    });
+    if (changed) this.turns = turns;
+  }
+
+  /** The question `from` is now `to`, and went with `sent` when the server said so. */
+  #rename(from: string, to: string, sent?: Turn["sent"]) {
     this.turns = this.turns.map((turn) =>
-      turn.id === from ? { ...turn, id: to } : turn,
+      turn.id === from ? { ...turn, id: to, ...(sent ? { sent } : {}) } : turn,
     );
   }
 

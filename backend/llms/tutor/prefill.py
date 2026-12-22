@@ -48,15 +48,16 @@ That is how a threshold, a deadline or a model is chosen afterwards.
 from __future__ import annotations
 
 import asyncio
+import mimetypes
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Literal, Mapping, Sequence
+from typing import Any, Callable, Literal, Mapping, Sequence, cast, get_args
 
 from llms.deciders import Decider, DecisionError, Judgment, Question
 
 from . import board
 from . import tutor as tutoring
 from . import workspace as workspace_kit
-from .contract import UserQuery
+from .contract import SentFile, UserQuery
 
 MOST_TEXT_UP_FRONT = 12_000
 """The most characters of text files on screen that the rule sends whole,
@@ -126,6 +127,17 @@ class Read:
         """How the read is named in the record: `read_file main.py`."""
         return f"{self.tool} {self.path}" + (" picture" if self.picture else "")
 
+    @staticmethod
+    def from_key(key: str) -> Read | None:
+        """The read a record names by `key`, or None for a key that names no
+        read tool. Only a board's or a document's read can be of its picture,
+        so a file whose own name ends in " picture" stays itself."""
+        tool, _, path = key.partition(" ")
+        if tool not in get_args(ReadTool) or not path:
+            return None
+        picture = tool in ("read_board", "read_document") and path.endswith(" picture")
+        return Read(cast(ReadTool, tool), path.removesuffix(" picture") if picture else path, picture)
+
 
 @dataclass(frozen=True)
 class Candidate:
@@ -190,6 +202,26 @@ class Record:
     """The reads the decider added, by `Read.key`."""
     error: str | None = None
     cost: float | None = None
+
+
+def sent_files(rule: Sequence[str], chosen: Sequence[str]) -> list[SentFile]:
+    """What went with a question, by file, from the reads its record keeps
+    (`Record.rule`, then `Record.chosen`, by `Read.key`): each file as its
+    text or as a picture, once each. An image file read whole is a picture.
+    What a run printed is not a file's, and is left out. For the transcript
+    (`Turn.sent`): paths only, never what was in them."""
+    sent: list[SentFile] = []
+    for key in (*rule, *chosen):
+        read = Read.from_key(key)
+        if read is None or read.tool == "read_run_output":
+            continue
+        picture = read.picture or (
+            read.tool == "read_file" and mimetypes.guess_type(read.path)[0] in tutoring.IMAGE_MIMES
+        )
+        one = SentFile(path=read.path, picture=picture)
+        if one not in sent:
+            sent.append(one)
+    return sent
 
 
 def rule_for_text(files: Sequence[tuple[str, int]], most: int = MOST_TEXT_UP_FRONT) -> tuple[str, ...]:

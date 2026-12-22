@@ -1076,6 +1076,8 @@ export interface components {
             message_id: string;
             /** Token */
             token: string;
+            /** Sent */
+            sent?: components["schemas"]["SentFile"][] | null;
         };
         /**
          * ReconstructedEntry
@@ -1303,6 +1305,21 @@ export interface components {
             deleted_version: string;
             /** Content Version */
             content_version: string | null;
+        };
+        /**
+         * SentFile
+         * @description A file that went with a question, before the tutor saw it: as its
+         *     text, or as a picture (`prefill.sent_files`, from what `ChatPrefill`
+         *     keeps). Its path and which, never what it holds.
+         */
+        SentFile: {
+            /** Path */
+            path: string;
+            /**
+             * Picture
+             * @default false
+             */
+            picture: boolean;
         };
         /**
          * Snapshot
@@ -1542,6 +1559,8 @@ export interface components {
             choices?: {
                 [key: string]: "applied" | "dismissed";
             };
+            /** Sent */
+            sent?: components["schemas"]["SentFile"][] | null;
         };
         /**
          * Type
