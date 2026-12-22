@@ -41,7 +41,8 @@ answer a guest at all (`tutor_settings.answers`).
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass, replace
+import asyncio
+from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable, Mapping, Sequence, Unpack, cast
 from uuid import UUID
 
@@ -53,7 +54,7 @@ from routes.tutor_settings import TutorSettings
 from utils.time import now
 from wsfs.backend import Backend
 
-from . import board, document, mounts, scratch, screen, workspace
+from . import board, document, mounts, prefill, scratch, screen, workspace
 from . import tutor as tutoring
 from .contract import UserQuery
 from .kit import Kit
@@ -238,6 +239,9 @@ class Briefing:
     """The pictures a tool's result names, as the model is shown them: only
     those the question's workspace, or one of the tutor's folders, holds."""
 
+    prefilled: prefill.Record = field(default_factory=lambda: prefill.Record(outcome="rule"))
+    """What went with the question, and what chose it: kept as `ChatPrefill`."""
+
 
 async def brief_tutor(
     backend: Backend,
@@ -247,6 +251,7 @@ async def brief_tutor(
     workspace_id: UUID,
     settings: TutorSettings,
     starter_metadata: Mapping[str, str] | None = None,
+    prefilling: prefill.Settings = prefill.RULE_ONLY,
 ) -> Briefing:
     """The tutor for one question: its prompt, tools and where each is
     carried out, from what is on screen (`query`) and how the course and the
@@ -311,19 +316,26 @@ async def brief_tutor(
     if only is not None and "propose_edit" in tool_names:
         preparers["propose_edit"] = workspace.only_edits(only)
 
-    systems = [
-        *(one.system for one in kits),
-        CHANGES[settings.changes],
-        *await instructions(backend, here, settings, answers_staff, asker),
-    ]
-    up_front = await screen.build_up_front_context(view, query, folders, starter_metadata)
+    # The course's instructions are read while the prefill chooses and reads.
+    taught, up_front = await asyncio.gather(
+        instructions(backend, here, settings, answers_staff, asker),
+        screen.build_up_front_context(view, query, folders, starter_metadata, conversation, prefilling),
+    )
+    systems = [*(one.system for one in kits), CHANGES[settings.changes], *taught]
     prompt = _add_to_question(_add_systems(conversation, systems), up_front.text, up_front.images)
     holders = [workspace_id, *dict.fromkeys(one.workspace for one in folders if one.workspace is not None)]
 
     async def show_pictures(digests: Sequence[str]) -> list[dict[str, Any]]:
         return await pictures(backend, holders, digests)
 
-    return Briefing(conversation=prompt, tools=tools, server=server, preparers=preparers, pictures=show_pictures)
+    return Briefing(
+        conversation=prompt,
+        tools=tools,
+        server=server,
+        preparers=preparers,
+        pictures=show_pictures,
+        prefilled=up_front.record,
+    )
 
 
 def _add_systems(conversation: list[tutoring.ChatMessage], systems: Sequence[str]) -> list[tutoring.ChatMessage]:

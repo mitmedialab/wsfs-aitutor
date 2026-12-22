@@ -11,15 +11,16 @@ tokens (`describe_screen`):
   a whiteboard or a structured document, what it is and how big;
 - the files open in tabs behind those, named only.
 
-NOT WHAT IS IN THEM, unless it is small. The tutor fetches that with tools,
-when it needs it, and every one of them answers as the person had it when
-they asked:
+NOT WHAT IS IN THEM, unless it is small or a decider guesses the answer
+will need it (`prefill.py`). The tutor fetches the rest with tools, when it
+needs it, and every one of them answers as the person had it when they asked:
 - a file's text: `read_file` (`workspace.py`), which shows an image file as
   the picture it is;
 - a document's description in words and its JSON text: `read_document`;
 - a board's items: `read_board`;
 - the picture of a board or a document's editor taken when they asked:
-  either of those two, with `picture: true`.
+  either of those two, with `picture: true`;
+- what a run printed: `read_run_output`.
 
 MORE THAN ONE BOARD OR DOCUMENT CAN BE ON SCREEN, side by side, and each is
 listed. A tool that acts on one takes its path as `file_path`; with none, it
@@ -51,12 +52,15 @@ items and the documents' text and description come with the question too, as
 they were on screen, and wait here for the tools (`ScreenContents`): the
 person may go on working, or close the tab, while the tutor thinks.
 
-ONE PLACE DECIDES WHAT GOES UP FRONT: `build_up_front_context`, by the rule
-in `select_up_front`. Beside it are the slim picture and the listing of the
-tutor's other folders (`mounts.listing`). Whatever chooses otherwise -- a
-small model that guesses what the answer will need, say -- replaces
-`select_up_front`, and has everything the tools can fetch to choose from
-(`ScreenContents`).
+ONE PLACE DECIDES WHAT GOES UP FRONT: `build_up_front_context`. The rule
+(`select_up_front` for boards and documents, `prefill.rule_for_text` for the
+text files on screen) always applies; a decider, when the deployment has
+one, adds what it guesses the answer will need of everything else the tools
+could read (`prefill.candidates`), within a deadline. Every read is made
+with the tool the tutor would have called, and goes with the question as
+that tool answers; what goes is said to be there, so the tutor does not read
+it again. Beside it are the slim picture and the listing of the tutor's
+other folders (`mounts.listing`).
 
 The tools that act on a board or a document (`board.py`, `document.py`) are
 offered whenever one of that kind is on screen, and so are `read_board` and
@@ -68,7 +72,8 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from dataclasses import dataclass, replace
+import time
+from dataclasses import dataclass, field, replace
 from typing import Any, Mapping, Sequence
 from uuid import UUID
 
@@ -78,7 +83,7 @@ from wsfs.backend import Backend
 from wsfs.main import is_blob_referenced
 from wsfs.models import Execution
 
-from . import board, document, mounts
+from . import board, document, mounts, prefill
 from . import tutor as tutoring
 from . import workspace as workspace_kit
 from .contract import ScreenFile, UserQuery
@@ -165,20 +170,50 @@ class UpFrontContext:
 
     text: str
     images: tuple[tutoring.Image, ...] = ()
+    record: prefill.Record = field(default_factory=lambda: prefill.Record(outcome="rule"))
+    """What the prefill did, for `ChatPrefill`."""
 
 
 @dataclass(frozen=True)
 class UpFrontSelection:
-    """Which boards and documents on screen go with a question whole, and
-    which boards' pictures go with it, by path, the focused one first: the
-    rest is read with the tools. `select_up_front` decides it;
-    `build_up_front_context` sends it."""
+    """What goes with a question beside where they are, by path, the focused
+    one first: the rest is read with the tools. `select_up_front` decides it
+    for boards and documents, `prefill.rule_for_text` for text files, a
+    decider for the rest; `build_up_front_context` sends it."""
 
     whole_paths: tuple[str, ...] = ()
     """Boards whose every item, and documents whose words and JSON text, go
     with the question: what `read_board` or `read_document` answers."""
     picture_paths: tuple[str, ...] = ()
-    """Boards whose picture taken when they asked goes with the question."""
+    """Boards and documents whose picture taken when they asked goes with
+    the question."""
+    file_paths: tuple[str, ...] = ()
+    """Files whose text, or picture for an image, goes: what `read_file` answers."""
+    run_paths: tuple[str, ...] = ()
+    """Files whose latest run's output goes: what `read_run_output` answers."""
+
+    def reads(self, contents: ScreenContents) -> list[prefill.Read]:
+        """Each of these as the read its tool would make."""
+        def tool_of(path: str) -> prefill.ReadTool:
+            file = contents.find(path)
+            return "read_board" if file is not None and is_board(file) else "read_document"
+
+        return [
+            *(prefill.Read(tool_of(path), path) for path in self.whole_paths),
+            *(prefill.Read(tool_of(path), path, picture=True) for path in self.picture_paths),
+            *(prefill.Read("read_file", path) for path in self.file_paths),
+            *(prefill.Read("read_run_output", path) for path in self.run_paths),
+        ]
+
+    @classmethod
+    def of(cls, reads: Sequence[prefill.Read]) -> UpFrontSelection:
+        """The selection that makes `reads`, in their order."""
+        return cls(
+            whole_paths=tuple(one.path for one in reads if one.tool in ("read_board", "read_document") and not one.picture),
+            picture_paths=tuple(one.path for one in reads if one.picture),
+            file_paths=tuple(one.path for one in reads if one.tool == "read_file"),
+            run_paths=tuple(one.path for one in reads if one.tool == "read_run_output"),
+        )
 
 
 NOTHING_UP_FRONT = UpFrontSelection()
@@ -330,8 +365,8 @@ def select_up_front(contents: ScreenContents) -> UpFrontSelection:
     document's picture, and the picture of a board without handwriting,
     wait for the read tools.
 
-    Only what the question carried decides it, so a model that guesses
-    what an answer will need can take its place."""
+    Only what the question carried decides it. A decider adds to it, never
+    takes from it (`prefill.py`)."""
     characters_left = MOST_UP_FRONT
     whole: list[str] = []
     pictures: list[str] = []
@@ -357,42 +392,167 @@ async def build_up_front_context(
     query: UserQuery,
     folders: Sequence[mounts.Mount] = (),
     starter_metadata: Mapping[str, str] | None = None,
+    conversation: Sequence[tutoring.ChatMessage] = (),
+    settings: prefill.Settings = prefill.RULE_ONLY,
+    clock: prefill.Clock = time.monotonic,
 ) -> UpFrontContext:
     """THE ONE PLACE THAT DECIDES what goes with a question: where the
-    person is (`describe_screen`), what `select_up_front` sends whole of the
-    boards and documents on screen, then the tutor's other folders
-    (`mounts.listing`). Everything else waits for a tool. See the module's
-    docstring."""
+    person is (`describe_screen`), what the rule sends (`select_up_front`,
+    `prefill.rule_for_text`) and what a decider adds (`settings`, within its
+    deadline), then the tutor's other folders (`mounts.listing`). The rule's
+    reads are made while the decider thinks. Everything else waits for a
+    tool. See the module's docstring, and `prefill.py`'s."""
+    started = clock()
     contents = ScreenContents.from_query(query)
-    selection = select_up_front(contents)
+    student = await view.student_files()
+    files = {
+        path: (one.content.kind, one.content.mime, one.content.size)
+        for path, one in student.files.items()
+        if one.content is not None
+    }
+    text_on_screen = [
+        (path, files[path][2])
+        for path in dict.fromkeys(
+            one.path
+            for one in sorted(query.files_on_screen, key=lambda one: one.path != (query.focused_path or "").strip())
+            if one.editor.kind == CODE
+        )
+        if path in files and files[path][0] == "text"
+    ]
+    rule = replace(select_up_front(contents), file_paths=prefill.rule_for_text(text_on_screen, settings.most_text))
+    rule_reads = rule.reads(contents)
+    reading_rule = asyncio.create_task(_make_reads(view, contents, rule_reads))
+
+    record = prefill.Record(outcome="rule", rule=tuple(one.key for one in rule_reads))
+    chosen: tuple[prefill.Candidate, ...] = ()
+    try:
+        if settings.decider is not None:
+            record = replace(record, decider=settings.decider.name, outcome="nothing to decide")
+            candidates = prefill.candidates(
+                prefill.Inputs(
+                    query=query,
+                    boards=[(one.path, board_summary(one), one.editor.picture_sha256) for one in contents.boards],
+                    documents=[
+                        (
+                            one.path,
+                            document.brief(one.editor.kind, one.editor.model_text or "", one.editor.description or ""),
+                            len(contents.text_of(one)),
+                            one.editor.picture_sha256,
+                        )
+                        for one in contents.documents
+                    ],
+                    files=files,
+                    starter_metadata=starter_metadata or {},
+                    whole=frozenset(rule.whole_paths),
+                    pictures=frozenset(rule.picture_paths),
+                    texts=frozenset(rule.file_paths),
+                )
+            )
+            if candidates:
+                where = await describe_screen(view, query, starter_metadata, listing=False)
+                state = prefill.state_for(query.text, conversation, where, [_said(one) for one in rule_reads])
+                asked_at = clock()
+                outcome, judgment, error = await prefill.decide(settings.decider, state, candidates, settings.deadline)
+                record = replace(
+                    record,
+                    outcome=outcome,
+                    decision_milliseconds=round((clock() - asked_at) * 1000),
+                    error=error,
+                )
+                if judgment is not None:
+                    chosen = prefill.pick(
+                        candidates,
+                        judgment.probabilities,
+                        settings.threshold,
+                        most_pictures=max(0, prefill.MOST_PICTURES - len(rule.picture_paths)),
+                    )
+                    record = replace(
+                        record,
+                        model=judgment.model,
+                        probabilities=dict(judgment.probabilities),
+                        chosen=tuple(one.read.key for one in chosen),
+                        cost=judgment.cost,
+                    )
+    except Exception as reason:  # noqa: BLE001 -- the prefill never fails a question
+        chosen = ()
+        record = replace(record, outcome="failed", error=f"{type(reason).__name__}: {reason}")
+    finally:
+        made = await reading_rule
+    made += await _make_reads(view, contents, [one.read for one in chosen])
+
+    selection = UpFrontSelection.of([read for read, _, _ in made])
+    parts = [await describe_screen(view, query, starter_metadata, selection)]
     images: list[tutoring.Image] = []
-    picture_paths: list[str] = []
-    for path in selection.picture_paths:
-        file = contents.find(path)
-        digest = file.editor.picture_sha256 if file is not None else None
+    for _, text, image in made:
+        if text:
+            parts.append(text)
+        if image is not None:
+            images.append(image)
+    if folders:
+        parts.append(await mounts.listing(view, list(folders)))
+    record = replace(record, milliseconds=round((clock() - started) * 1000))
+    return UpFrontContext(text="\n\n".join(part for part in parts if part), images=tuple(images), record=record)
+
+
+def _said(read: prefill.Read) -> str:
+    """What a read the rule makes gives the tutor, in a phrase, for a decider."""
+    if read.picture:
+        return f"the picture of {read.path}"
+    if read.tool == "read_run_output":
+        return f"what the latest run of {read.path} printed"
+    if read.tool == "read_file":
+        return f"the text of {read.path}"
+    return f"everything in {read.path}"
+
+
+async def _make_reads(
+    view: workspace_kit.TutorView, contents: ScreenContents, reads: Sequence[prefill.Read]
+) -> list[tuple[prefill.Read, str, tutoring.Image | None]]:
+    """Each read that can be made, as the tutor would be given it: a heading
+    and the tool's answer, and its picture. One that cannot -- a picture that
+    was not taken, a file the asker may no longer read -- is left out, and
+    its file's line says to read it."""
+    made = await asyncio.gather(*(_make_read(view, contents, one) for one in reads))
+    return [(read, text, image) for read, (text, image, ok) in zip(reads, made) if ok]
+
+
+async def _make_read(
+    view: workspace_kit.TutorView, contents: ScreenContents, read: prefill.Read
+) -> tuple[str, tutoring.Image | None, bool]:
+    """One read: its text, its picture, and whether it was made."""
+    if read.tool in ("read_board", "read_document"):
+        file = contents.find(read.path)
+        if file is None:
+            return "", None, False
+        if not read.picture:
+            heading = (
+                f"[Everything on the board {read.path}, as read_board gives it.]"
+                if is_board(file)
+                else f"[The document {read.path}, as read_document gives it.]"
+            )
+            return f"{heading}\n{contents.text_of(file)}", None, True
+        digest = file.editor.picture_sha256
         image = (
-            await load_owned_picture(view.backend, [view.workspace_id], digest, f"{path}, as they asked")
+            await load_owned_picture(view.backend, [view.workspace_id], digest, f"{read.path}, as they asked")
             if digest is not None
             else None
         )
-        if image is not None:
-            images.append(image)
-            picture_paths.append(path)
-    selection = replace(selection, picture_paths=tuple(picture_paths))
-    parts = [await describe_screen(view, query, starter_metadata, selection)]
-    for path in selection.whole_paths:
-        file = contents.find(path)
-        if file is None:
-            continue
-        heading = (
-            f"[Everything on the board {path}, as read_board gives it.]"
-            if is_board(file)
-            else f"[The document {path}, as read_document gives it.]"
-        )
-        parts.append(f"{heading}\n{contents.text_of(file)}")
-    if folders:
-        parts.append(await mounts.listing(view, list(folders)))
-    return UpFrontContext(text="\n\n".join(part for part in parts if part), images=tuple(images))
+        return "", image, image is not None
+    if read.tool == "read_file":
+        answer = await view.read_file({"path": read.path})
+        if not answer.get("ok"):
+            return "", None, False
+        digests = answer.get("images") or []
+        if digests:
+            image = await load_owned_picture(view.backend, [view.workspace_id], digests[0], read.path)
+            if image is None:
+                return "", None, False
+            return f"[{answer['text'].rstrip(':')}. It is with this question, as read_file shows it.]", image, True
+        return f"[The file {read.path}, as read_file gives it.]\n{answer['text']}", None, True
+    answer = await view.read_run_output({"path": read.path})
+    if not answer.get("ok"):
+        return "", None, False
+    return f"[What {read.path}'s latest run printed, as read_run_output gives it.]\n{answer['text']}", None, True
 
 
 async def describe_screen(
@@ -400,8 +560,10 @@ async def describe_screen(
     query: UserQuery,
     starter_metadata: Mapping[str, str] | None = None,
     selection: UpFrontSelection = NOTHING_UP_FRONT,
+    listing: bool = True,
 ) -> str:
-    """Where the person is, in a few lines: their files, the ones on screen
+    """Where the person is, in a few lines: their files (not with
+    `listing` false, as a decider is shown it), the ones on screen
     -- the focused one first -- each with a line about it, and the ones open
     in tabs behind. A starter file whose settings show a markdown file above
     it (`starter_metadata`: its path in the work, to that file's path) says
@@ -417,7 +579,8 @@ async def describe_screen(
     contents = ScreenContents.from_query(query)
     several_boards, several_documents = len(contents.boards) > 1, len(contents.documents) > 1
     lines = ["[Where they are, as they asked. Read what you need with your tools.]"]
-    lines.extend(await _list_files(view, student))
+    if listing:
+        lines.extend(await _list_files(view, student))
 
     screen_lines: list[tuple[str, str]] = []
     entries: set[UUID] = set()
@@ -430,8 +593,8 @@ async def describe_screen(
         elif is_document(file):
             line = _describe_document(file, selection, several_documents)
         else:
-            line = await _describe_text_file(view, file, by_entry.get(file.entry), starter_metadata or {})
-        screen_lines.append((file.path, line + _describe_runs(file, runs)))
+            line = await _describe_text_file(view, file, by_entry.get(file.entry), starter_metadata or {}, selection)
+        screen_lines.append((file.path, line + _describe_runs(file, runs, selection)))
     focused_path = (query.focused_path or "").strip()
     screen_lines.sort(key=lambda one: one[0] != focused_path)
     if screen_lines:
@@ -445,7 +608,13 @@ async def describe_screen(
     behind = [path for path in dict.fromkeys(query.background_tab_paths) if path not in on_screen]
     if behind:
         lines.append(
-            "Open in tabs behind those: " + ", ".join(f"{path} (focused)" if path == focused_path else path for path in behind)
+            "Open in tabs behind those: "
+            + ", ".join(
+                path
+                + (" (focused)" if path == focused_path else "")
+                + (" (below, as read_file gives it)" if path in selection.file_paths else "")
+                for path in behind
+            )
         )
     return "\n".join(lines)
 
@@ -479,9 +648,11 @@ async def _describe_text_file(
     file: ScreenFile,
     stored_file: Any,
     starter_metadata: Mapping[str, str],
+    selection: UpFrontSelection = NOTHING_UP_FRONT,
 ) -> str:
     """A file in the text editor, in a line: its size and what its editor
-    shows of it. `stored_file` is the file as the snapshot has it."""
+    shows of it, and whether it is below. `stored_file` is the file as the
+    snapshot has it."""
     region = (file.editor.visible_region or "").strip()
     view_note = f" -- {region}" if region else ""
     metadata = starter_metadata.get(file.path)
@@ -493,15 +664,20 @@ async def _describe_text_file(
     if content.kind == "text":
         body = await view.text(stored_file)
         count = len(body.splitlines()) if body is not None else 0
-        return f"- {file.path}, {_count(count, 'line')}{view_note}"
+        below = "; its text is below, as read_file gives it" if file.path in selection.file_paths else ""
+        return f"- {file.path}, {_count(count, 'line')}{view_note}{below}"
     if content.mime in tutoring.IMAGE_MIMES:
+        if file.path in selection.file_paths:
+            return f"- {file.path}, a picture ({content.mime}): it is with this question{view_note}"
         return f"- {file.path}, a picture ({content.mime}): read_file shows it to you{view_note}"
     return f"- {file.path} ({content.mime}, not text){view_note}"
 
 
-def _describe_runs(file: ScreenFile, runs: Mapping[UUID, Execution]) -> str:
+def _describe_runs(
+    file: ScreenFile, runs: Mapping[UUID, Execution], selection: UpFrontSelection = NOTHING_UP_FRONT
+) -> str:
     """How the latest run a file's terminal shows ended, on a line of its
-    own; nothing for a file with none."""
+    own, and whether what it printed is below; nothing for a file with none."""
     terminal_runs = [runs[execution] for execution in file.editor.execution_ids if execution in runs]
     if not terminal_runs:
         return ""
@@ -511,7 +687,8 @@ def _describe_runs(file: ScreenFile, runs: Mapping[UUID, Execution]) -> str:
         if not latest.ok
         else "ran without error"
     )
-    return f"\n  its terminal shows {_count(len(terminal_runs), 'run')}; the latest {outcome}"
+    below = "; what it printed is below" if file.path in selection.run_paths else ""
+    return f"\n  its terminal shows {_count(len(terminal_runs), 'run')}; the latest {outcome}{below}"
 
 
 def _read_call(tool: str, file: ScreenFile, named: bool, picture: bool = False) -> str:
@@ -528,10 +705,20 @@ def _describe_document(file: ScreenFile, selection: UpFrontSelection, named: boo
     to read it -- naming it for `read_document` when another is on screen."""
     summary = document.brief(file.editor.kind, file.editor.model_text or "", file.editor.description or "")
     line = f"- {file.path}, {summary}. "
+    picture_here = file.path in selection.picture_paths
     if file.path in selection.whole_paths:
         return line + (
             "It is below, in words and as its JSON, as they had it; "
-            f"{_read_call('read_document', file, named, picture=True)} shows the picture of their editor then."
+            + (
+                "the picture of their editor taken when they asked is with this question."
+                if picture_here
+                else f"{_read_call('read_document', file, named, picture=True)} shows the picture of their editor then."
+            )
+        )
+    if picture_here:
+        return line + (
+            "The picture of their editor taken when they asked is with this question; "
+            f"{_read_call('read_document', file, named)} reads it as they had it, in words and as its JSON."
         )
     return line + (
         f"{_read_call('read_document', file, named)} reads it as they had it, in words and as its JSON; "

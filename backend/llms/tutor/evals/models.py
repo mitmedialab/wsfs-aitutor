@@ -130,11 +130,12 @@ class RoundContext:
         return out
 
 
-_UP_FRONT = re.compile(r"\[The file (.+?), focused on their screen, as read_file gives it")
+_UP_FRONT = re.compile(r"\[The file (.+?), as read_file gives it")
 
 
 def up_front_files(messages: list[dict[str, Any]]) -> set[str]:
-    """The files the question already carries whole (`screen.MOST_CODE_UP_FRONT`)."""
+    """The files the question already carries whole: the prefill's
+    (`prefill.rule_for_text`, and a decider's), headed as `screen._make_read` heads them."""
     question = next((m for m in reversed(messages) if m.get("role") == "user"), None)
     if question is None:
         return set()

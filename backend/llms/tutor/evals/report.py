@@ -31,11 +31,22 @@ def as_markdown(results: list[ScenarioResult]) -> str:
         rubric = f"{sum(1 for one in scored if one['met'])}/{len(scored)}" if scored else f"not scored ({len(verdicts)})"
         status = "PASS" if result.passed else "FAIL"
         lines.append(f"| {result.model} | {result.scenario.name} | {status} | {failed} | {rubric} |")
+    lines += ["", *cost_table(results)]
     for result in results:
         lines += ["", f"## {result.scenario.name} -- {result.model}", "", result.scenario.about.strip(), ""]
         for trace, checks in zip(result.turns, result.checks):
             lines.append(f"### Turn {trace.turn_index + 1}: {trace.turn.say[:120]!r}")
             lines.append("")
+            if trace.prefill is not None:
+                one = trace.prefill
+                decided = (
+                    f", {one['decider']} {one['outcome']} in {one['decision_milliseconds']} ms"
+                    if one.get("decider")
+                    else ""
+                )
+                sent = ", ".join([*one.get("rule", []), *one.get("chosen", [])]) or "nothing"
+                lines.append(f"Prefill ({one['milliseconds']} ms{decided}): {sent}.")
+                lines.append("")
             calls = ", ".join(str(call.get("name")) for call in trace.calls) or "none"
             lines.append(f"Tool calls: {calls}. Answer ({len(trace.answer)} chars): {trace.answer[:300]!r}")
             lines.append("")
@@ -54,6 +65,37 @@ def as_markdown(results: list[ScenarioResult]) -> str:
     return "\n".join(lines)
 
 
+READS = frozenset({"read_file", "read_board", "read_document", "read_run_output"})
+"""The tools a prefill makes the calls of."""
+
+
+def cost_table(results: list[ScenarioResult]) -> list[str]:
+    """What each model (and prefill) cost per turn, on average: rounds,
+    reads the tutor still made itself, prompt tokens, and the prefill's time.
+    The comparison a decider is chosen by: fewer rounds and reads for about
+    the same tokens and a little time."""
+    rows: dict[str, list[Any]] = {}
+    for result in results:
+        rows.setdefault(result.model, []).extend(result.turns)
+    lines = [
+        "| model | turns | rounds per turn | reads per turn | ~prompt tokens per turn | provider input per turn | prefill ms (mean) |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for model, turns in rows.items():
+        if not turns:
+            continue
+        count = len(turns)
+        rounds = sum(len(trace.rounds) for trace in turns) / count
+        reads = sum(1 for trace in turns for call in trace.calls if call.get("name") in READS) / count
+        tokens = sum(r.prompt_tokens_estimate for trace in turns for r in trace.rounds) / count
+        counted = [r.usage.input_tokens for trace in turns for r in trace.rounds if r.usage and r.usage.input_tokens is not None]
+        provider = f"{sum(counted) / count:,.0f}" if counted else "-"
+        times = [trace.prefill["milliseconds"] for trace in turns if trace.prefill]
+        prefill_ms = f"{sum(times) / len(times):,.0f}" if times else "-"
+        lines.append(f"| {model} | {count} | {rounds:.2f} | {reads:.2f} | {tokens:,.0f} | {provider} | {prefill_ms} |")
+    return lines
+
+
 def as_json(results: list[ScenarioResult]) -> list[dict[str, Any]]:
     return [
         {
@@ -68,6 +110,7 @@ def as_json(results: list[ScenarioResult]) -> list[dict[str, Any]]:
                     "calls": [{"name": c.get("name"), "input": c.get("input"), "ok": (c.get("result") or {}).get("ok")} for c in trace.calls],
                     "checks": checks,
                     "rubric": trace.judged,
+                    "prefill": trace.prefill,
                     "rounds": [
                         {
                             "offered": list(r.offered), "system": r.system, "history": r.history, "question": r.question,

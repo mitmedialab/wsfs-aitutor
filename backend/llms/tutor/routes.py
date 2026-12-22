@@ -39,7 +39,7 @@ from routes.tutor_settings import (
 from wsfs.backend import Backend, backend_dependency
 from wsfs.main import format_event
 
-from . import briefing
+from . import briefing, prefill
 from . import tutor as tutoring
 from .contract import (
     AnswerEvent,
@@ -49,7 +49,7 @@ from .contract import (
     ToolAnswer,
     Transcript,
 )
-from .models import ChatAnswer, ChatTiming, ChatUsage
+from .models import ChatAnswer, ChatPrefill, ChatTiming, ChatUsage
 
 
 NOT_CONFIGURED = (
@@ -70,6 +70,15 @@ def get_generations() -> tutoring.Generations:
     from .deployed import TUTOR
 
     return tutoring.Generations(TUTOR, now)
+
+
+async def prefill_dependency() -> prefill.Settings:
+    """How this deployment prefills a question (`deployed.PREFILL`), read on
+    first use for the reason `get_generations` is. A dependency, so an
+    evaluation can compare deciders (`evals/runner.py`)."""
+    from .deployed import PREFILL
+
+    return PREFILL
 
 
 async def generations_dependency() -> tutoring.Generations:
@@ -103,6 +112,7 @@ async def ask(
     user: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
     generations: tutoring.Generations = Depends(generations_dependency),
+    prefilling: prefill.Settings = Depends(prefill_dependency),
 ) -> QueryReceipt:
     """Put a question to the tutor, and say where to hear the answer.
 
@@ -192,6 +202,9 @@ async def ask(
             session.add_all(screen_files)
             await session.commit()
 
+    prefilled: list[prefill.Record] = []
+    """What went with the question, once the tutor is briefed: kept with the answer."""
+
     async def record(result: tutoring.AnswerRecord) -> None:
         """Written in a session of its own.
 
@@ -236,6 +249,22 @@ async def ask(
                         cache_write_tokens=result.usage.cache_write_tokens,
                     )
                 )
+            for one in prefilled:
+                answer_session.add(
+                    ChatPrefill(
+                        answer_id=answer.id,
+                        decider=one.decider,
+                        model=one.model,
+                        outcome=one.outcome,
+                        milliseconds=one.milliseconds,
+                        decision_milliseconds=one.decision_milliseconds,
+                        rule=list(one.rule),
+                        probabilities=dict(one.probabilities),
+                        chosen=list(one.chosen),
+                        error=one.error,
+                        cost=one.cost,
+                    )
+                )
             await answer_session.commit()
 
     # Asked (user, workspace) before each question. A string is a refusal to
@@ -277,8 +306,9 @@ async def ask(
     """ONE TUTOR (`briefing.py`): the same for every question, given the kits
     what is on screen calls for, and set up as the course and the activity say."""
     tutor_briefing = await briefing.brief_tutor(
-        backend, conversation, query, user, workspace_id, settings, starter_metadata
+        backend, conversation, query, user, workspace_id, settings, starter_metadata, prefilling
     )
+    prefilled.append(tutor_briefing.prefilled)
 
     return QueryReceipt(
         message_id=query.message_id,

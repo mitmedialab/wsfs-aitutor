@@ -17,18 +17,22 @@ and read through a question's `TutorView`, as in `workspace_tools.py`.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
+import time
 from typing import Any
 from uuid import UUID, uuid4
 
 from PIL import Image as Pillow
 
 from conftest import TestClient, TestSession, TestStudent, TestStudentHeader, TestWorkspace
-from llms.tutor import board, briefing, screen
+from llms.deciders import DecisionError, Judgment
+from llms.tutor import board, briefing, prefill, screen
 from llms.tutor.__tests__.workspace_tools import BUGGY, _Client, _make_view, _student
 from llms.tutor.contract import EditorView, ScreenFile, UserQuery
+from llms.tutor.tutor import ChatMessage
 from wsfs.backend import get_backend
 from wsfs.minted import mint
 
@@ -305,22 +309,155 @@ async def test_every_file_on_screen_is_listed_once_and_a_board_s_run_is_said(
     ], on_screen
 
 
-async def test_up_front_is_where_they_are_and_not_what_the_tools_fetch(
+async def test_up_front_is_where_they_are_and_the_small_files_on_screen_as_read_file_gives_them(
     test_session: TestSession,
     test_client: TestClient,
     test_student: TestStudent,
     test_student_header: TestStudentHeader,
     test_workspace: TestWorkspace,
 ):
-    """With only files on screen, the question names them, and no more."""
+    """The rule (`prefill.rule_for_text`): a text file on screen goes with
+    the question as `read_file` answers it, while it fits, and its line says
+    so. A file too large is its line, and nothing of what is in it."""
     me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
     main = await me.create("main.py", BUGGY)
+    big = await me.create("big.py", "# A long one\n" + "x = 1\n" * 3_000)
     snapshot = await me.snapshot()
     view = _make_view(test_workspace, test_student.id, snapshot)
-    query = _query(_code(main, "main.py"), workspace_snapshot_id=snapshot)
+    query = _query(_code(main, "main.py"), _code(big, "big.py"), workspace_snapshot_id=snapshot, focused_path="main.py")
     context = await screen.build_up_front_context(view, query)
-    assert context.text == await screen.describe_screen(view, query) and context.images == ()
-    assert "return sum" not in context.text
+
+    read = await view.read_file({"path": "main.py"})
+    assert context.text.endswith(f"[The file main.py, as read_file gives it.]\n{read['text']}"), context.text
+    assert "- main.py (focused), 4 lines; its text is below, as read_file gives it" in context.text
+    assert "- big.py, 3001 lines\n" in context.text + "\n" and "x = 1" not in context.text
+    assert context.images == ()
+    assert context.record == prefill.Record(outcome="rule", rule=("read_file main.py",), milliseconds=context.record.milliseconds)
+
+
+class _Decider:
+    """A decider that says yes to the reads whose about-phrase names one of
+    `yes`, after `wait` seconds, keeping what it was asked."""
+
+    def __init__(self, *yes: str, wait: float = 0.0, error: Exception | None = None) -> None:
+        self.name = "test"
+        self.yes = yes
+        self.wait = wait
+        self.error = error
+        self.asked: list[tuple[Any, Any]] = []
+
+    async def judge(self, state: Any, questions: Any) -> Judgment:
+        self.asked.append((state, questions))
+        await asyncio.sleep(self.wait)
+        if self.error is not None:
+            raise self.error
+        return Judgment(
+            probabilities={
+                key: 0.9 if any(name in question.instructions for name in self.yes) else 0.05
+                for key, question in questions.items()
+            },
+            model="test-1",
+        )
+
+
+async def _one_of_each(me: Any) -> tuple[UUID, UUID, UserQuery]:
+    """A buggy main.py that was run and raised, a notes file in a tab
+    behind, and a file not open."""
+    main = await me.create("main.py", BUGGY)
+    await me.create("notes.md", "# Loops\n\nWhat only reading this file shows.\n")
+    await me.create("helpers.py", "def mean(xs):\n    return sum(xs) / max(1, len(xs))\n")
+    snapshot = await me.snapshot()
+    run, answer = await me.submit(
+        op="execute",
+        id=str(main),
+        snapshot=str(snapshot),
+        outputs=[{"output_type": "stream", "name": "stderr", "text": "Traceback:\nZeroDivisionError: division by zero\n"}],
+        ok=False,
+    )
+    assert answer["rejected"] is False, answer
+    query = UserQuery(
+        message_id=mint(),
+        text="why does it crash?",
+        workspace_snapshot_id=snapshot,
+        files_on_screen=[_code(main, "main.py", "cursor on line 4", [run])],
+        focused_path="main.py",
+        background_tab_paths=["notes.md"],
+    )
+    return main, snapshot, query
+
+
+async def test_what_a_decider_says_yes_to_goes_too_and_it_is_shown_what_each_read_is_never_what_is_in_it(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    _, snapshot, query = await _one_of_each(me)
+    view = _make_view(test_workspace, test_student.id, snapshot)
+    decider = _Decider("notes.md", "latest run of main.py")
+    context = await screen.build_up_front_context(
+        view, query, settings=prefill.Settings(decider=decider), conversation=[ChatMessage(role="user", text="why does it crash?")]
+    )
+
+    [(state, questions)] = decider.asked
+    assert state["the student's latest message"] == "why does it crash?"
+    assert state["what the tutor already has with the message"] == ["the text of main.py"]
+    assert "On their screen" in state["where the student is"]
+    assert "The workspace" not in state["where the student is"], "not the listing, with each file's first line"
+    asked = [question.instructions for question in questions.values()]
+    assert any("what the latest run of main.py printed" in one for one in asked)
+    assert any("notes.md" in one and "open in a tab behind" in one for one in asked)
+    assert any("helpers.py" in one and "not open" in one for one in asked)
+    assert not any("main.py (" in one for one in asked), "the rule already sends main.py"
+    assert "What only reading" not in str(state) + str(asked) and "return sum" not in str(state) + str(asked)
+
+    assert "What only reading this file shows." in context.text
+    assert "[What main.py's latest run printed, as read_run_output gives it.]" in context.text
+    assert "ZeroDivisionError" in context.text
+    assert "the latest raised: ZeroDivisionError: division by zero; what it printed is below" in context.text
+    assert "Open in tabs behind those: notes.md (below, as read_file gives it)" in context.text
+    assert "max(1, len(xs))" not in context.text, "said no to"
+
+    record = context.record
+    assert (record.decider, record.model, record.outcome, record.error) == ("test", "test-1", "decided", None)
+    assert record.rule == ("read_file main.py",)
+    assert set(record.chosen) == {"read_file notes.md", "read_run_output main.py"}
+    assert record.probabilities["read_file helpers.py"] == 0.05
+    assert record.decision_milliseconds is not None and record.milliseconds >= record.decision_milliseconds
+
+
+async def test_a_decider_past_the_deadline_or_failing_leaves_the_rule_s_reads_alone(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    _, snapshot, query = await _one_of_each(me)
+    view = _make_view(test_workspace, test_student.id, snapshot)
+
+    started = time.monotonic()
+    late = await screen.build_up_front_context(
+        view, query, settings=prefill.Settings(decider=_Decider("notes.md", wait=5.0), deadline=0.2)
+    )
+    assert time.monotonic() - started < 2.0, "the question does not wait for a late decider"
+    assert late.record.outcome == "late" and late.record.chosen == () and late.record.probabilities == {}
+    assert "[The file main.py, as read_file gives it.]" in late.text and "What only reading" not in late.text
+
+    failed = await screen.build_up_front_context(
+        view, query, settings=prefill.Settings(decider=_Decider(error=DecisionError("402: no credits")))
+    )
+    assert (failed.record.outcome, failed.record.error) == ("failed", "402: no credits")
+    assert "[The file main.py, as read_file gives it.]" in failed.text
+
+    nothing = UserQuery(message_id=mint(), text="hi", workspace_snapshot_id=snapshot)
+    empty_view = _make_view(test_workspace, test_student.id, snapshot)
+    quiet = _Decider()
+    asked = await screen.build_up_front_context(empty_view, nothing, settings=prefill.Settings(decider=quiet))
+    assert asked.record.outcome == "decided" and quiet.asked, "files not open are still worth asking about"
 
 
 # -- what goes whole -----------------------------------------------------------------

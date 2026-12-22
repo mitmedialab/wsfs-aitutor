@@ -307,6 +307,62 @@ class ChatTiming(WithID, WithTime, name_table("chat_timings"), table=True):
     """
 
 
+class ChatPrefill(WithID, WithTime, name_table("chat_prefills"), table=True):
+    """What went with one question before the tutor saw it, and what chose
+    it (`llms/tutor/prefill.py`), beside the answer it went with.
+
+    ITS OWN TABLE, as `ChatTiming` is and for its reasons: a measurement,
+    read by whoever tunes the prefill, never by the transcript. One row per
+    answer to a question the tutor was briefed for; none for a refusal.
+
+    WHAT IT IS FOR: choosing a decider, its threshold and its deadline from
+    what happened rather than from a guess. With `ChatTiming`, `ChatUsage`
+    and the tool calls the answer made (`ChatAnswer.parts`), it says whether
+    a read sent was needed (the tutor did not read more), and whether one
+    left out was (it read it itself).
+    """
+
+    answer_id: ID = ForeignKeyField(ChatAnswer)
+
+    decider: str | None = Field(default=None, nullable=True)
+    """The setting that named it (`jev`, `claude-haiku-5-5`); NULL for the rule alone."""
+
+    model: str | None = Field(default=None, nullable=True)
+    """Who answered, as they named themselves (`jev-1.14.0`)."""
+
+    outcome: str = Field(nullable=False)
+    """`rule` (no decider), `nothing to decide`, `decided`, `late` (past the
+    deadline, so the rule alone went) or `failed` (likewise)."""
+
+    milliseconds: int = Field(nullable=False)
+    """The whole prefill: choosing and reading, before the tutor was asked."""
+
+    decision_milliseconds: int | None = Field(default=None, nullable=True)
+    """The decider alone; about the deadline when it was late."""
+
+    rule: list[str] = Field(default_factory=list, sa_type=JSONB, nullable=False)
+    """The rule's reads, as `prefill.Read.key` names them: `read_file main.py`."""
+
+    probabilities: dict[str, float] = Field(default_factory=dict, sa_type=JSONB, nullable=False)
+    """Every read the decider was asked about, to the probability it gave."""
+
+    chosen: list[str] = Field(default_factory=list, sa_type=JSONB, nullable=False)
+    """The reads it added."""
+
+    error: str | None = Field(default=None, nullable=True)
+    """Why it failed, when it did."""
+
+    cost: float | None = Field(default=None, nullable=True)
+    """What its provider said it cost, in dollars."""
+
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
+        UniqueConstraint("answer_id"),
+        CheckConstraint(
+            "outcome IN ('rule', 'nothing to decide', 'decided', 'late', 'failed')", name="a_known_outcome"
+        ),
+    )
+    """One per answer, cascading with it, as `ChatTiming`."""
+
 TABLES: tuple[type[SQLModel], ...] = (
     ChatQuestion,
     ChatAttachment,
@@ -314,6 +370,7 @@ TABLES: tuple[type[SQLModel], ...] = (
     ChatTiming,
     ChatUsage,
     ChatChoice,
+    ChatPrefill,
 )
 """Everything the tutor owns -- for create_all, or a migration. Its tables
 point into the file system's, so creating them needs `wsfs.models.TABLES`
