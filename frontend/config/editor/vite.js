@@ -7,6 +7,7 @@ import { suederoot } from "./dirname";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { patchServerWorker } from "./pyright-patch";
 
 const SERVER_WORKER = "browser-basedpyright/dist/pyright.worker.js";
 
@@ -206,7 +207,17 @@ export const applyConfig = (current, options = {}) => {
   current.plugins.push(
     resolvingAssetUrls(),
     umdAsCommonJs(),
-    viteStaticCopy({ targets: [{ src: server, dest: "./" }] }),
+    viteStaticCopy({
+      targets: [
+        {
+          src: server,
+          dest: "./",
+          // So a createFile can carry a package's files: `pyright-patch.js`.
+          // Applied in dev as well as in a build; the plugin serves through it.
+          transform: { encoding: "utf8", handler: patchServerWorker },
+        },
+      ],
+    }),
   );
 
   /*

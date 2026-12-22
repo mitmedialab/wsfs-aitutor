@@ -181,11 +181,35 @@ an answer and cannot await one.
 The result is one copy of a file: the editor and the interpreter read the same
 bytes, and running the code cannot disagree with the intellisense describing it.
 
-Third-party packages are the exception. They live in the pyodide worker's own
-filesystem, which the main thread cannot walk, so `import numpy` resolves only
-as far as the stubs typeshed bundles. Getting the installed versions in front of
-the language server would mean having the kernel copy its `site-packages` into
-the shared filesystem, which this does not do.
+### Packages the kernel installs
+
+Third-party packages live in the pyodide worker's own filesystem, which the
+main thread cannot walk. So the editor reads them where the kernel does: give
+it the kernel's Pyodide index, before the first editor opens.
+
+```ts
+Editor.providePackages("https://cdn.jsdelivr.net/pyodide/v0.29.4/full/");
+```
+
+From then on, an import the workspace cannot answer (`import numpy`) is looked
+up in that index's `pyodide-lock.json`. The wheel that installs it is fetched
+from the same address the kernel fetches it from, so the browser's cache
+usually has it already. It is checked against the lock's hash, and its `.py`
+and `.pyi` files go to the language server in one notification, under
+`/site-packages`. Its dependencies follow. numpy is about 4.5 million
+characters; its types are in place a few seconds after the import is typed.
+
+Two things make this possible, and both are worth knowing before an upgrade:
+
+- `pyright/createFile` normally makes a path exist with nothing in it.
+  `config/editor/pyright-patch.js` lets it carry a whole package's files,
+  applied as the server worker is copied. Each change must match the pinned
+  `browser-basedpyright` exactly once, or the build stops and says which.
+- Only distributions in the lock are typed. A package micropip installs from
+  PyPI, and the standard library's own pieces, are left as they were.
+
+Go-to-definition into a package lands nowhere, as it already did for
+typeshed: the opener is handed a path no workspace file has.
 
 ---
 

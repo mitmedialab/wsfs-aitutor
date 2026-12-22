@@ -447,3 +447,38 @@
     expect(countDrawn(pocket.ben, ".remote-selection")).toBe(0);
   })}
 {/snippet}
+
+<!--
+  A package the kernel installs has its types in the editor: numpy, imported
+  the way a student does, resolves -- no "could not be resolved" -- and is
+  known well enough that assigning an array to an `int` is an error, and
+  `np.lin` completes to `linspace`. (Hovering `linspace` shows the docstring
+  its stub leaves out, from the source kept beside it.) Fetches numpy's wheel from Pyodide's
+  index, as the kernel does: see `language/packages.ts`.
+-->
+{#snippet packagesHaveTypes(
+  EditorView: typeof Self,
+  pocket: { host: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const fixture = h.importingNumpy("uses_numpy.py", "import numpy as np\n\ntotal: int = np.linspace(0, 1, 5)\nnp.lin")}
+  <div bind:this={pocket.host} style="height: 260px; width: 100%">
+    <EditorView file={fixture.file} />
+  </div>
+  {test(async ({ expect, note, capture }) => {
+    const editor = await h.editorIn(pocket.host);
+    const problems = () => h.problemsIn(editor);
+    await h.until(() => problems().some((message) => message.includes("ndarray")), 90_000);
+    note(problems().join("; "));
+    expect(problems().some((message) => message.includes("could not be resolved"))).toBe(false);
+
+    editor.focus();
+    editor.setPosition({ lineNumber: 4, column: 7 });
+    editor.trigger("keyboard", "editor.action.triggerSuggest", {});
+    const suggested = () => [...pocket.host.querySelectorAll(".suggest-widget .monaco-list-row")].map((row) => row.textContent ?? "");
+    await h.until(() => suggested().some((label) => label.includes("linspace")), 30_000);
+    await capture?.(pocket.host);
+    note(`suggested: ${suggested().slice(0, 5).join(", ")}`);
+  })}
+{/snippet}

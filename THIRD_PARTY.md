@@ -50,7 +50,7 @@ list everything.
 | What | Package | License |
 |---|---|---|
 | Code editor | `monaco-editor`, `monaco-languageclient`, `@codingame/monaco-vscode-*` | MIT |
-| Python language server | `browser-basedpyright`, `@typefox/pyright-browser` | MIT |
+| Python language server | `browser-basedpyright`, `@typefox/pyright-browser` | MIT; its worker is patched as it is copied (`frontend/config/editor/pyright-patch.js`), and the editor fetches the Python of a package a file imports from the same jsDelivr address the kernel installs it from |
 | App framework | `svelte`, `@sveltejs/kit` | MIT |
 | Panels | `dockview` | MIT |
 | Shared documents | `yjs`, `y-protocols`, `y-indexeddb`, `y-monaco`, `@y-sweet/client` | MIT |

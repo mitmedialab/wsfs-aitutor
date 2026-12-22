@@ -12,7 +12,8 @@ import {
   tryLoadImportsOfLocallyImportedModules,
   addToSysPath,
 } from "./modules";
-import { loadPyodide, version, type PyodideAPI } from "pyodide";
+import { loadPyodide, type PyodideAPI } from "pyodide";
+import { defaultIndexURL } from "./index-url";
 import { make, type Output } from "../output";
 import { dirname } from "../utils";
 
@@ -169,8 +170,7 @@ const io = (
   return { stdin: { stdin }, stdout: { raw }, stderr: { batched }, flush };
 };
 
-/** Where Pyodide's own runtime files are served from. */
-export const defaultIndexURL = `https://cdn.jsdelivr.net/pyodide/v${version}/full/`;
+export { defaultIndexURL };
 
 export class PyodideInstance {
   readonly globalThisId: string;
