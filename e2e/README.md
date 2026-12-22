@@ -581,7 +581,10 @@ errors with the workspace's file names, warnings, panics, exit codes, and
 Stop. `run-rust.mjs` prints how long the first run and a later one took.
 `browser/run-go-in-workspace.mjs` and `browser/run-rust-in-workspace.mjs`
 do it as a student would: a file in the workspace, highlighted, Run, and the
-program's question answered in the terminal. The kernel checks import the
+program's question answered in the terminal.
+`browser/run-rust-tests-in-workspace.mjs` is a Rustlings-shaped file, a
+`main` with a passing and a failing test: Run runs `main`, and Test, beside
+it, runs the tests and shows cargo test's report. The kernel checks import the
 app's source through the vite dev server.
 
 ```bash
@@ -589,6 +592,7 @@ node e2e/browser/run-go.mjs
 node e2e/browser/run-rust.mjs
 DEV_ID=<id> node e2e/browser/run-go-in-workspace.mjs
 DEV_ID=<id> node e2e/browser/run-rust-in-workspace.mjs
+DEV_ID=<id> node e2e/browser/run-rust-tests-in-workspace.mjs
 ```
 
 `browser/guest-link.mjs` is a guest link for real (see `FILESYSTEMS.md`).

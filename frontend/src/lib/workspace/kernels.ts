@@ -28,6 +28,8 @@ export type KernelPool = WarmPool<Kernel>;
  */
 export type CppRunner = {
   use: <R>(use: (kernel: CppKernel) => Promise<R> | R) => Promise<R>;
+  /** Fetch what running `path` needs now, as a file of its kind opens (`CppKernel.warm`). */
+  warm?: (path: string) => void;
 };
 
 /** Python kernels over `workspace`'s files, warming from the moment this is called. */
@@ -72,6 +74,7 @@ export const cppRunnerFor = (
   workspace: Workspace,
   override: FileOverride,
 ): CppRunner => ({
+  warm: (path) => CppKernel.warm(path),
   use: async (use) => {
     const slot: { kernel?: CppKernel } = {};
     slot.kernel = new CppKernel({

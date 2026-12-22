@@ -62,16 +62,17 @@ these files.
 - **Tests**: Run on a file with `#[test]` functions and no `main` runs its
   tests, as `cargo test` would for a library (the Rust book's chapter 11):
   every test, `#[should_panic]` and `#[ignore]` included, then cargo's report.
-  A file with a `main` runs `main`, tests or not. See below.
+  A file with a `main` and tests too, as a Rustlings exercise is, has a Test
+  button beside Run in its terminal: Run runs `main`, and Test runs the
+  tests instead. See below.
 
 It **cannot** (yet):
 
 - **Use a crate that is not in the set**, or another version of one, or
   networking (`reqwest` and the like are left out of the set).
 - **Open the workspace's files** with `std::fs`.
-- **Run a file's tests when it has a `main`**, or benchmarks, doctests, or
-  formatting (rustfmt). The playground's worker can format, and adding it is
-  a matter of messages.
+- **Run benchmarks or doctests**, or format (rustfmt). The playground's
+  worker can format, and adding it is a matter of messages.
 
 ## Tests
 
@@ -103,6 +104,12 @@ note: test did not panic as expected
 
 test result: FAILED. 2 passed; 2 failed; 1 ignored
 ```
+
+Test is offered when the file being run has a `main` and a `#[test]` or
+`#[cfg(test)]` (`hasTestsBesideMain` in `tests.ts`), so a `#[cfg(test)] mod
+tests;` whose tests are in `tests.rs` counts; the terminal reads the file
+again as it is typed. It runs the same harness as above (`tests` in the run
+message): `--test` builds it without calling `main`, as `cargo test` does.
 
 What a passing test prints is not shown, as cargo does not show it.
 libtest ignores `#[should_panic]` tests on WebAssembly, since it cannot

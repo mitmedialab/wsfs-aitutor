@@ -18,7 +18,7 @@ import { STDIN } from "./protocol";
 import { compile, warm as warmCompiler } from "./compiler";
 import * as go from "../go/interpreter";
 import * as rust from "../rust/compiler";
-import { isTestCrate } from "../rust/tests";
+import { hasTestsBesideMain, isTestCrate } from "../rust/tests";
 import { make, type Output } from "../python/output";
 import type {
   Awaitable,
@@ -58,6 +58,13 @@ const MAX_FILES = 200;
 
 /** Whether this kernel will take the file. */
 export const runnable = (path: string) => SOURCE.test(path) || go.GO.test(path) || rust.RUST.test(path);
+
+/**
+ * Whether the file at `path` has tests that Run does not run, so they are
+ * offered apart: a Rust file with a `main` and `#[test]`s too, as a Rustlings
+ * exercise has. (A Rust file of tests and no `main` runs them on Run.)
+ */
+export const testable = (path: string, code: string) => rust.RUST.test(path) && hasTestsBesideMain(code);
 
 /** Fetch what running `path` needs (the C++ compiler, Go's interpreter, or the Rust toolchain) now rather than at its first Run. */
 export const warm = (path = "main.cpp") => {
@@ -137,6 +144,8 @@ export default class CppKernel {
   static readonly warm = warm;
   /** See {@link runnable}. */
   static readonly runnable = runnable;
+  /** See {@link testable}. */
+  static readonly testable = testable;
 
   /**
    * Compile `code` as the file at `path` and run it.
@@ -146,9 +155,12 @@ export default class CppKernel {
    * error, a crash, a non-zero exit and a stop all end it with an `error`
    * output. Files the program wrote are put back into the workspace before
    * it settles.
+   *
+   * `tests` runs a Rust file's tests rather than its `main`, as `cargo test`
+   * would (see {@link testable}); other languages have no such run.
    */
-  run(request: { code: string; path: string; on?: On }) {
-    const { code, path, on } = request;
+  run(request: { code: string; path: string; on?: On; tests?: boolean }) {
+    const { code, path, on, tests = false } = request;
     const outputs: Output.Specific[] = [];
     const emit = (output: Output.Specific) => {
       outputs.push(output);
@@ -169,7 +181,7 @@ export default class CppKernel {
         files[path] = bytesOf(code);
 
         if (rust.RUST.test(path)) {
-          await this.runRust(code, path, files, emit, (s) => (stop = s), () => stopped);
+          await this.runRust(code, path, files, tests, emit, (s) => (stop = s), () => stopped);
           return outputs;
         }
 
@@ -345,12 +357,15 @@ export default class CppKernel {
    * Compile the crate whose root is `path` and run it, in the page's one
    * Rust toolchain (`../rust/compiler.ts`). The crate is every `.rs` file
    * under the root's folder: rustc reads those its `mod`s name, from where
-   * they are. The program cannot open the workspace's files (yet).
+   * they are. The program cannot open the workspace's files (yet). Its
+   * tests run instead of `main` when `asTests` asks, or when there is no
+   * `main` to run (`isTestCrate`).
    */
   private async runRust(
     code: string,
     path: string,
     files: Record<string, Uint8Array>,
+    asTests: boolean,
     emit: (output: Output.Specific) => void,
     onStop: (stop: () => void) => void,
     wasStopped: () => boolean,
@@ -376,7 +391,7 @@ export default class CppKernel {
       line = "";
     };
     const root = relative.slice(prefix.length);
-    const tests = isTestCrate(code, crate.filter(({ name }) => name !== root).map(({ content }) => content));
+    const tests = asTests || isTestCrate(code, crate.filter(({ name }) => name !== root).map(({ content }) => content));
     const job = rust.run({
       files: crate,
       root,
