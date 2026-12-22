@@ -4,16 +4,19 @@
  * `wsfs_chat_prefill_reads` keep it (`backend/llms/tutor/prefill.py`; "The
  * prefill" in TUTOR.md), and as the panel shows it under the question.
  *
- * With no decider (`TUTOR_PREFILL_MODEL` unset), the rule alone:
+ * With no decider (`TUTOR_PREFILL_MODEL=` empty, or no `OPENROUTER_API_KEY`),
+ * the rule alone; with one (the default where that key is set), the rule and
+ * the decider. The rule's reads are the same either way:
  *
  *   1. asked with no file open, the question goes with nothing: no file is
- *      on screen, and the row says `rule`, with no reads
+ *      on screen, and the rule made no reads
  *   2. asked with main.py open, the answer streams in, and main.py's text
  *      went with the question: the rule's read is `text main.py`. Under the
  *      question main.py is marked as sent as text, and opens to show the
  *      text the tutor was given
  *   3. asked with a file too large for the rule open (more than its 12,000
- *      characters), the file is on screen and its text did not go
+ *      characters), the file is on screen and the rule did not send its text
+ *      (a decider may)
  *
  * Any model will do: the checks are on the rows, not on the words, so the
  * tour's stand-in model (`tour/stand-in-model`, no key) is enough. The rows
@@ -108,8 +111,12 @@ try {
   check(first.answer.length > 0, "the tutor answered", first.answer.slice(0, 80).replace(/\n/g, " "));
   const one = await rowFor(nothing);
   check(one !== undefined, "its prefill was kept");
-  check(one?.outcome === "rule" && one?.decider === null, "by the rule alone, with no decider", `${one?.outcome}, decider ${one?.decider}`);
-  check(one && one.rule.length === 0 && one.chosen.length === 0, "and nothing went with it", JSON.stringify(one?.rule));
+  check(
+    one?.decider === null ? one?.outcome === "rule" : ["decided", "nothing to decide", "late"].includes(one?.outcome),
+    one?.decider === null ? "by the rule alone, with no decider" : `by the rule and ${one?.decider}`,
+    `${one?.outcome}, decider ${one?.decider}`,
+  );
+  check(one && one.rule.length === 0, "and the rule sent nothing with it", JSON.stringify(one?.rule));
 
   // ── 2 ───────────────────────────────────────────────────────────────────
   console.log("\nasked with main.py open");
@@ -121,7 +128,7 @@ try {
   check(second.lengths.length >= 3, "the answer streamed in", `its length at each look: ${second.lengths.join(", ")}`);
   const two = await rowFor(about);
   check(two?.on_screen?.includes("main.py"), "main.py was on screen with the question", JSON.stringify(two?.on_screen));
-  check(two?.outcome === "rule", "the rule decided", two?.outcome);
+  check(two?.decider !== null || two?.outcome === "rule", "the rule decided, or the rule and a decider", `${two?.outcome}, decider ${two?.decider}`);
   check(two?.rule?.includes("text main.py"), "and main.py's text went with the question", JSON.stringify(two?.rule));
   check(Number.isInteger(two?.milliseconds), "and how long that took was kept", `${two?.milliseconds} ms`);
   const sentBadge = a.locator('[data-region="sent-files"] [data-path="main.py"]').last();
@@ -151,7 +158,7 @@ try {
   await ask(large);
   const three = await rowFor(large);
   check(three?.on_screen?.includes(LARGE), `${LARGE} was on screen with the question`, JSON.stringify(three?.on_screen));
-  check(three && !three.rule.some((one) => one.includes(LARGE)), "and its text did not go", JSON.stringify(three?.rule));
+  check(three && !three.rule.some((one) => one.includes(LARGE)), "and the rule did not send its text", JSON.stringify(three?.rule));
 
   console.log("\nthe rows:");
   for (const row of prefills()) console.log(`  ${row.outcome.padEnd(6)} ${String(row.milliseconds).padStart(4)} ms  rule ${JSON.stringify(row.rule)}  chosen ${JSON.stringify(row.chosen)}  ← ${row.question}`);

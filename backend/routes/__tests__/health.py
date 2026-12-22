@@ -22,7 +22,8 @@ async def test_ready_only_at_the_head_revision(test_client: TestClient, test_ses
     assert unmigrated.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert unmigrated.json()["schema"] == {"applied": None, "head": migrations_head()}
 
-    await test_session.exec(text("INSERT INTO alembic_version VALUES ('initial')"))  # type: ignore[call-overload]
+    # A revision that is not the head: the one a database a release behind would name.
+    await test_session.exec(text("INSERT INTO alembic_version VALUES ('a_release_behind')"))  # type: ignore[call-overload]
     await test_session.commit()
     behind = await test_client.get("/readyz")
     assert behind.status_code == status.HTTP_503_SERVICE_UNAVAILABLE

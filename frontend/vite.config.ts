@@ -114,6 +114,22 @@ const config = defineConfig({
       "Cross-Origin-Embedder-Policy": "require-corp",
       "Cross-Origin-Opener-Policy": "same-origin",
     },
+    /**
+     * NOT THE TOOLCHAINS. The Rust and Go kernels' builds download and
+     * unpack toolchains and crates under the project (`config/rust-kernel`,
+     * `config/go-kernel`): thousands of files no page imports. Watched, each
+     * unpack is a storm of change events the dev server has no use for. They
+     * are build outputs, read by URL.
+     */
+    watch: {
+      ignored: [
+        "**/.rust-kernel/**",
+        "**/.go-kernel/**",
+        "**/src/lib/kernels/rust/toolchain/**",
+        "**/static/rust-crates/**",
+        "**/static/rust-crates.partial-*/**",
+      ],
+    },
     proxy: {
       "/backend": {
         target: backend,

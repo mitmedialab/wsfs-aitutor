@@ -40,8 +40,10 @@ def as_markdown(results: list[ScenarioResult]) -> str:
             lines.append("")
             if trace.prefill is not None:
                 one = trace.prefill
+                # A decider with nothing to decide was never asked: there is no time to give.
+                took = one.get("decision_milliseconds")
                 decided = (
-                    f", {one['decider']} {one['outcome']} in {one['decision_milliseconds']} ms"
+                    f", {one['decider']} {one['outcome']}" + (f" in {took} ms" if took is not None else "")
                     if one.get("decider")
                     else ""
                 )
