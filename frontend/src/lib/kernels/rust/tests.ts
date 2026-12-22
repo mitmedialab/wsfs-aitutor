@@ -23,6 +23,17 @@ export const isTestCrate = (root: string, others: string[]) =>
   !/\bfn\s+main\s*\(/.test(stripComments(root)) &&
   [root, ...others].some((source) => /#\[\s*test\s*\]/.test(stripComments(source)));
 
+/**
+ * Whether a crate root has a `main` and tests as well, as a Rustlings
+ * exercise does: Run runs `main`, so its tests are offered apart (Test, in
+ * the terminal). A `#[cfg(test)]` counts as tests, for `#[cfg(test)] mod
+ * tests;` with the tests in a file beside it.
+ */
+export const hasTestsBesideMain = (root: string) => {
+  const code = stripComments(root);
+  return /\bfn\s+main\s*\(/.test(code) && /#\[\s*(test|cfg\s*\(\s*test\s*\))\s*\]/.test(code);
+};
+
 /** `source` without its comments, so a `fn main` or `#[test]` in one does not count. Strings are left as they are. */
 export const stripComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 
@@ -168,6 +179,22 @@ declare namespace isTestCrate {
       [args: [root: "mod tests;", others: ["#[test] fn adds() {}"]], expected: true],
       [args: [root: "// fn main() {}\n#[test] fn adds() {}", others: []], expected: true],
       [args: [root: "fn main() {} // #[test]", others: []], expected: false],
+    ]
+  >;
+}
+
+declare namespace hasTestsBesideMain {
+  /** a main with tests (inline, or a test module elsewhere) is offered Test; a main alone, tests alone, or commented-out ones are not */
+  export type Roots = Table<
+    typeof hasTestsBesideMain,
+    [
+      [args: [root: "fn main() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn you_can_assert() {}\n}"], expected: true],
+      [args: [root: "fn main() {}\n#[test] fn adds() {}"], expected: true],
+      [args: [root: "fn main() {}\n#[cfg(test)]\nmod tests;"], expected: true],
+      [args: [root: "fn main() {}"], expected: false],
+      [args: [root: "#[test]\nfn adds() {}"], expected: false],
+      [args: [root: "fn main() {} // #[test]"], expected: false],
+      [args: [root: "/* fn main() {} */\n#[test] fn adds() {}"], expected: false],
     ]
   >;
 }

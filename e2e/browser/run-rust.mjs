@@ -16,7 +16,8 @@
  *   - Stop ends a program that never would
  *   - tests: a crate root with #[test]s and no main runs every test in a
  *     process of its own, reported as cargo does (should_panic and ignore
- *     included); a file with a main runs main
+ *     included); a file with a main runs main, and its tests when asked
+ *     (Test, in the terminal: `tests: true`)
  *   - crates: rand is downloaded the first time a program names it and not
  *     the second; the Rust book's guessing game (rand 0.8); serde's derive and
  *     serde_json; regex and itertools; a program naming none downloads none
@@ -48,7 +49,7 @@ try {
     page.evaluate(async () => {
       const { CppKernel, END_OF_INPUT } =
         await import("/src/lib/kernels/cpp/index.ts");
-      const run = async (files, path, { answers = [], stopAfter } = {}) => {
+      const run = async (files, path, { answers = [], stopAfter, tests } = {}) => {
         const fs = {
           get: async (p) =>
             p === "" || Object.keys(files).some((f) => f.startsWith(p + "/"))
@@ -72,7 +73,7 @@ try {
           },
         });
         const started = performance.now();
-        const job = kernel.run({ code: files[path], path: `/${path}` });
+        const job = kernel.run({ code: files[path], path: `/${path}`, tests });
         if (stopAfter) setTimeout(job.interrupt, stopAfter);
         const outputs = await job.result;
         kernel.dispose();
@@ -321,6 +322,15 @@ mod tests {
           },
           "both.rs",
         ),
+        // The same shape, a Rustlings exercise, with its tests asked for.
+        mainWithTestsAsTests: await run(
+          {
+            "both.rs":
+              'fn main() {\n    println!("main ran");\n}\n\nfn double(n: i32) -> i32 { n * 2 }\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn doubles() { assert_eq!(double(2), 4); }\n\n    #[test]\n    fn doubles_wrongly() { assert_eq!(double(2), 5); }\n}\n',
+          },
+          "both.rs",
+          { tests: true },
+        ),
       };
     });
   const ran = await runs().catch(async (error) => {
@@ -459,6 +469,16 @@ mod tests {
     ran.mainWithTests.out === "main ran\n" && ran.mainWithTests.errors.length === 0,
     "a file with a main runs main, tests or not",
     show(ran.mainWithTests),
+  );
+  check(
+    ran.mainWithTestsAsTests.out.includes("running 2 tests\n") &&
+      ran.mainWithTestsAsTests.out.includes("test tests::doubles ... ok\n") &&
+      ran.mainWithTestsAsTests.out.includes("test tests::doubles_wrongly ... FAILED\n") &&
+      ran.mainWithTestsAsTests.out.includes("test result: FAILED. 1 passed; 1 failed; 0 ignored") &&
+      !ran.mainWithTestsAsTests.out.includes("main ran") &&
+      ran.mainWithTestsAsTests.errors.includes("TestsFailed: 1 of 2 tests failed"),
+    "a file with a main runs its tests instead when asked, and main does not run",
+    show(ran.mainWithTestsAsTests),
   );
   console.log(
     `  tests: ${ran.tests.ms} ms for five`,
