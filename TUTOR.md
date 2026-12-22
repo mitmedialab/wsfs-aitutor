@@ -121,8 +121,9 @@ browser draws from that.
 
 ## What a question carries
 
-A question says where the student is, not what is in their files
-(`describe_screen` in `backend/llms/tutor/screen.py`). The browser sends it
+A question says where the student is, and carries what is in their files
+only when it is small or a decider guesses the answer will need it
+(`describe_screen` in `backend/llms/tutor/screen.py`; the prefill, below). The browser sends it
 as a `UserQuery` (`backend/llms/tutor/contract.py`): the question's text, the
 snapshot it was asked at (`workspace_snapshot_id`), every file on screen
 (`files_on_screen`: each panel of a split dock, each file once, as a
@@ -153,6 +154,10 @@ tabs behind (`background_tab_paths`). The question the model gets carries:
 - small whiteboards' items, or small documents' descriptions and JSON
   text, whole, exactly as `read_board` or `read_document` would answer, and
   the pictures of whiteboards with handwriting on them (see below);
+- the text files on screen, the focused one first, while they fit in
+  12,000 characters, exactly as `read_file` would answer;
+- whatever else a decider, when the deployment has one, guessed the answer
+  would need (the prefill, below);
 - the listing of the tutor's other folders (`/course`, `/activity`, and
   `/tutor` and `/memory` when it keeps notes), as before (`mounts.listing`).
 
@@ -209,15 +214,64 @@ from the cache, for a few hundred tokens of items, and nearly every
 question with a board or a document on screen read it. A larger one is cheaper
 read on request: a 60-card deck (8,200 tokens) cost a question that read it
 about the same in tokens not from the cache as sending it whole, and one
-that did not need it half. A later model that guesses what an answer will
-need, and sends it with the question, replaces `select_up_front`.
+that did not need it half.
 
-A 400-line file costs the lines the tutor reads, not 400, and a large board
-or document costs what the tutor reads of it. A question about code reads
-the file; one about a large board usually reads the board; one about how a
-drawing without handwriting looks asks for the picture. The chip above the
+A large file costs the lines the tutor reads, and a large board or document
+costs what the tutor reads of it. A question about code reads the file; one
+about a large board usually reads the board; one about how a drawing
+without handwriting looks asks for the picture. The chip above the
 chat box (`FilesOnScreen.svelte`) shows which files the tutor will be told
 are on screen.
+
+**The prefill** (`backend/llms/tutor/prefill.py`) makes the reads the tutor
+would make, before it asks. A read costs a round, and a round sends the
+whole prompt again. It has two parts, run at once:
+- **the rule**, always applied, instant: `select_up_front` above, and the
+  text files on screen, the focused one first, while they fit in
+  `MOST_TEXT_UP_FRONT` (12,000 characters);
+- **a decider**, when `TUTOR_PREFILL_MODEL` names one (`backend/llms/deciders.py`):
+  a fast model asked, of everything else the tutor could read (`candidates`:
+  a board's or a document's picture, a board or document too large for the
+  rule, a file too large, a tab behind, the instructions shown above a
+  starter file, what a run printed, the smallest files not open), whether
+  the answer will need it. One yes/no question each, answered with a
+  probability. It is shown the question, the last four lines before it,
+  the lines about the files on screen (not the workspace's listing) and what
+  each read is: never a file's text. What it
+  says yes to (at `THRESHOLD`, 0.35: low, since a read left out costs a
+  round and one sent for nothing only its tokens) goes too, most probable
+  first, within 16,000 characters and three pictures in all.
+
+The rule's reads are made while the decider thinks. A decider that has not
+answered within the deadline (1 s), or fails, is dropped, and the question
+goes with the rule's reads, as it would with no decider. Every read is made
+with the tool the tutor would have called, so who may read what is checked
+as it always is, and the file's line says it is below. The tools stay
+offered: a guess that left something out costs the round it would have
+cost anyway.
+
+| `TUTOR_PREFILL_MODEL` | decider |
+| --- | --- |
+| empty, or `off` | none: the rule alone |
+| `jev` | TypeSafe's Jev decision model (pinned, `deciders.JEV`): from TypeSafe with `TYPESAFE_API_KEY`, else through OpenRouter's Decisions API with `OPENROUTER_API_KEY` |
+| `jev:<model>` | a Jev by TypeSafe's name (`jev-latest`), from TypeSafe |
+| `decisions:<model>` | any model OpenRouter's Decisions API serves (`decisions:cloudflare/clef-flash`) |
+| a chat model's id | that model, asked for the probabilities as JSON, thinking off (`claude-haiku-5-5`, `gemini-3.5-flash-lite`) |
+| several, with commas | all at once; each read takes the highest probability any gave. For comparing them |
+
+`TUTOR_PREFILL_DEADLINE_MS` and `TUTOR_PREFILL_THRESHOLD` change the other
+two. Each answer keeps what its prefill did (`ChatPrefill`, the table
+`wsfs_chat_prefills`): the decider, what became of it, how long it took,
+every read's probability and what went. Two ways to compare deciders:
+- `EVAL_DECIDERS="jev;claude-haiku-5-5" ./backend/cli/test.sh
+  llms/tutor/evals/__tests__/prefill_cases.py`: each decider on hand-labelled
+  questions (`evals/prefill_cases.yaml`), for recall, precision and time,
+  without the tutor;
+- `EVAL_PREFILL="before;rule;jev"` with the live evaluation
+  (`evals/__tests__/live.py`): the whole tutor, once per prefill, for rounds,
+  reads and tokens per turn. `before` is as it was before the prefill.
+
+The keys go in `backend/.test.env`, which git ignores.
 
 **Which file a tool means.** More than one board or document can be on
 screen, side by side. Every tool that reads or changes a board or a

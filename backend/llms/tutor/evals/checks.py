@@ -34,6 +34,8 @@ class TurnTrace:
     """The student's files when they asked."""
     model: str = ""
     judged: list[dict[str, Any]] = field(default_factory=list)
+    prefill: dict[str, Any] | None = None
+    """What went with the question before the tutor saw it (`ChatPrefill`)."""
 
     @property
     def calls(self) -> list[dict[str, Any]]:

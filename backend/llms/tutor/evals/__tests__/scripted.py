@@ -120,3 +120,37 @@ async def test_a_model_judge_scores_a_turn_from_what_the_model_replies(test_sess
     first = result.turns[0].judged
     assert first[0]["met"] is True and first[1]["met"] is None
     assert "range(1, len(nums))" in judging.asked[0][1].text  # the judge sees the student's code
+
+
+async def test_every_answer_keeps_what_went_with_its_question_and_a_decider_can_be_compared(
+    test_session: TestSession, test_client: TestClient
+):
+    """The route records the prefill beside each answer (`ChatPrefill`), and
+    an evaluation can put its own prefill in place of the deployment's."""
+    from llms.deciders import Judgment
+    from llms.tutor import prefill
+
+    scenario = SCENARIOS["off-by-one-average"]
+    result = await run_scenario(scenario, lambda: ScriptedTutor(ScriptPolicy()), test_session, test_client)
+    first = result.turns[0].prefill
+    assert first is not None and first["outcome"] == "rule" and first["decider"] is None
+    focused = scenario.turns[0].focused or next(iter(scenario.files))
+    assert first["rule"] == [f"read_file {focused}"], first
+
+    class Everything:
+        name = "everything"
+
+        async def judge(self, state, questions):
+            return Judgment(probabilities={key: 1.0 for key in questions}, model="everything-1")
+
+    compared = await run_scenario(
+        scenario,
+        lambda: ScriptedTutor(ScriptPolicy()),
+        test_session,
+        test_client,
+        prefilling=("everything", prefill.Settings(decider=Everything())),
+    )
+    assert compared.model.endswith("· prefill everything")
+    one = compared.turns[0].prefill
+    assert one is not None and one["decider"] == "everything" and one["outcome"] in ("decided", "nothing to decide")
+    assert "| model | turns | rounds per turn |" in report.as_markdown([result, compared])

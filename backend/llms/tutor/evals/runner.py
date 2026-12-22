@@ -34,7 +34,8 @@ from database.sqlmodel_utils.management import create_tables_for_models
 from llms.tutor import models as tutor_models
 from llms.tutor import tutor as tutoring
 from llms.tutor import workspace as workspace_kit
-from llms.tutor.routes import generations_dependency
+from llms.tutor import prefill
+from llms.tutor.routes import generations_dependency, prefill_dependency
 from routes import filesystems
 from routes.dependencies import authorize_workspace_access
 from utils.time import now
@@ -124,7 +125,11 @@ async def run_scenario(
     session: Any,
     client: Any,
     judge: Judge | None = None,
+    prefilling: tuple[str, prefill.Settings] | None = None,
 ) -> ScenarioResult:
+    """`scenario`, asked of the tutor `make_tutor` makes, through the real
+    route. With `prefilling` (a name for the report, and the settings), every
+    question is prefilled so rather than as the deployment would."""
     from main import app
 
     judge = judge or NoJudge()
@@ -135,7 +140,16 @@ async def run_scenario(
     meter = Meter(make_tutor())
     generations = tutoring.Generations(meter, now)
     app.dependency_overrides[generations_dependency] = lambda: generations
-    result = ScenarioResult(scenario=scenario, model=meter.model)
+    if prefilling is not None:
+        settings = prefilling[1]
+
+        async def prefilled_so() -> prefill.Settings:
+            return settings
+
+        app.dependency_overrides[prefill_dependency] = prefilled_so
+    result = ScenarioResult(
+        scenario=scenario, model=meter.model if prefilling is None else f"{meter.model} · prefill {prefilling[0]}"
+    )
     at = f"/wsfs/workspaces/{seeded.work}"
     try:
         for index, turn in enumerate(scenario.turns):
@@ -197,6 +211,15 @@ async def run_scenario(
                 await session.exec(select(tutor_models.ChatAnswer).where(col(tutor_models.ChatAnswer.message_id) == message_id))
             ).first()
             await session.refresh(row) if row is not None else None
+            prefilled = (
+                (
+                    await session.exec(
+                        select(tutor_models.ChatPrefill).where(col(tutor_models.ChatPrefill.answer_id) == row.id)
+                    )
+                ).first()
+                if row is not None
+                else None
+            )
             trace = TurnTrace(
                 turn_index=index,
                 turn=turn,
@@ -207,10 +230,12 @@ async def run_scenario(
                 events=events,
                 files_before=files_before,
                 model=meter.model,
+                prefill=prefilled.model_dump(mode="json", exclude={"id", "answer_id", "timestamp"}) if prefilled else None,
             )
             trace.judged = await judge.score(scenario, trace)
             result.turns.append(trace)
             result.checks.append(run_checks(trace, scenario))
     finally:
         app.dependency_overrides.pop(generations_dependency, None)
+        app.dependency_overrides.pop(prefill_dependency, None)
     return result
