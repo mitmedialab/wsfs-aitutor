@@ -14,6 +14,9 @@
  *   - a panic prints its message and is an error; `process::exit(3)` is a
  *     non-zero exit
  *   - Stop ends a program that never would
+ *   - tests: a crate root with #[test]s and no main runs every test in a
+ *     process of its own, reported as cargo does (should_panic and ignore
+ *     included); a file with a main runs main
  *   - crates: rand is downloaded the first time a program names it and not
  *     the second; the Rust book's guessing game (rand 0.8); serde's derive and
  *     serde_json; regex and itertools; a program naming none downloads none
@@ -254,6 +257,70 @@ fn main() {
           },
           "numbers.rs",
         ),
+        // A crate root with tests and no main runs its tests, each in a process of its own.
+        tests: await run(
+          {
+            "adder.rs": `pub fn add(a: i32, b: i32) -> i32 {
+    a + b
+}
+
+pub fn guess(value: i32) -> i32 {
+    if value > 100 {
+        panic!("Guess value must be less than or equal to 100, got {value}.");
+    }
+    value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adds() {
+        println!("not shown: the test passes");
+        assert_eq!(add(2, 2), 4);
+    }
+
+    #[test]
+    fn adds_wrongly() {
+        println!("shown: the test fails");
+        assert_eq!(add(2, 2), 5);
+    }
+
+    #[test]
+    #[should_panic(expected = "less than or equal to 100")]
+    fn greater_than_100() {
+        guess(200);
+    }
+
+    #[test]
+    #[should_panic(expected = "less than or equal to 100")]
+    fn does_not_panic() {
+        guess(50);
+    }
+
+    #[test]
+    #[ignore]
+    fn expensive() {}
+}
+`,
+          },
+          "adder.rs",
+        ),
+        testsPass: await run(
+          {
+            "lib.rs":
+              "pub fn double(n: u32) -> u32 { n * 2 }\n\n#[test]\nfn doubles() { assert_eq!(double(21), 42); }\n\n#[test]\nfn doubles_zero() { assert_eq!(double(0), 0); }\n",
+          },
+          "lib.rs",
+        ),
+        mainWithTests: await run(
+          {
+            "both.rs":
+              'fn main() {\n    println!("main ran");\n}\n\n#[test]\nfn never_run_here() { panic!(); }\n',
+          },
+          "both.rs",
+        ),
       };
     });
   const ran = await runs().catch(async (error) => {
@@ -362,6 +429,39 @@ fn main() {
     [ran.first, ran.again, ran.std, ran.modules, ran.input].every((r) => downloads(r) === 0),
     "a program that names no crate downloads none",
     "",
+  );
+  check(
+    ran.tests.out.includes("running 5 tests\n") &&
+      ran.tests.out.includes("test tests::adds ... ok\n") &&
+      ran.tests.out.includes("test tests::adds_wrongly ... FAILED\n") &&
+      ran.tests.out.includes("test tests::greater_than_100 ... ok\n") &&
+      ran.tests.out.includes("test tests::does_not_panic ... FAILED\n") &&
+      ran.tests.out.includes("test tests::expensive ... ignored\n") &&
+      ran.tests.out.includes("test result: FAILED. 2 passed; 2 failed; 1 ignored") &&
+      ran.tests.errors.includes("TestsFailed: 2 of 4 tests failed"),
+    "a crate of tests runs every test, past a failing one, with should_panic and ignore",
+    show(ran.tests),
+  );
+  check(
+    /---- tests::adds_wrongly ----\nshown: the test fails\n[\s\S]*assertion `left == right` failed[\s\S]*left: 4\s+right: 5/.test(ran.tests.out) &&
+      ran.tests.out.includes("---- tests::does_not_panic ----\nnote: test did not panic as expected\n") &&
+      !ran.tests.out.includes("not shown") &&
+      !/program trapped/.test(ran.tests.out),
+    "a failure shows what that test printed and why, should_panic's too; a passing test's output is not shown",
+    show(ran.tests),
+  );
+  check(
+    ran.testsPass.out.endsWith("test result: ok. 2 passed; 0 failed; 0 ignored\n") && ran.testsPass.errors.length === 0,
+    "when every test passes, the run is not an error",
+    show(ran.testsPass),
+  );
+  check(
+    ran.mainWithTests.out === "main ran\n" && ran.mainWithTests.errors.length === 0,
+    "a file with a main runs main, tests or not",
+    show(ran.mainWithTests),
+  );
+  console.log(
+    `  tests: ${ran.tests.ms} ms for five`,
   );
   console.log(
     `  first run ${ran.first.ms} ms (fetching and compiling rustc), then ${ran.again.ms} ms`,

@@ -18,6 +18,7 @@ import { STDIN } from "./protocol";
 import { compile, warm as warmCompiler } from "./compiler";
 import * as go from "../go/interpreter";
 import * as rust from "../rust/compiler";
+import { isTestCrate } from "../rust/tests";
 import { make, type Output } from "../python/output";
 import type {
   Awaitable,
@@ -374,10 +375,13 @@ export default class CppKernel {
       if (line) emit(make("stream", "out", line));
       line = "";
     };
+    const root = relative.slice(prefix.length);
+    const tests = isTestCrate(code, crate.filter(({ name }) => name !== root).map(({ content }) => content));
     const job = rust.run({
       files: crate,
-      root: relative.slice(prefix.length),
+      root,
       directory,
+      tests,
       on: {
         output: (stream, text) => {
           if (wasStopped()) return;
@@ -403,11 +407,19 @@ export default class CppKernel {
       flush();
       emit(make("error", { ename: "Stopped", evalue: "the program was stopped", traceback: [] }));
     });
-    const { compiled, code: status, error } = await job.exited;
+    const { compiled, code: status, error, tests: counts } = await job.exited;
     if (wasStopped()) return;
     flush();
     if (error) emit(make("error", { ename: "Error", evalue: error, traceback: [] }));
     else if (!compiled) emit(make("error", { ename: "CompileError", evalue: "the program did not compile", traceback: [] }));
+    else if (counts?.failed)
+      emit(
+        make("error", {
+          ename: "TestsFailed",
+          evalue: `${counts.failed} of ${counts.passed + counts.failed} tests failed`,
+          traceback: [],
+        }),
+      );
     else if (status !== 0)
       emit(make("error", { ename: "NonZeroExit", evalue: `the program exited with status ${status}`, traceback: [] }));
   }

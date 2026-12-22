@@ -14,7 +14,9 @@
  * Messages from the page ({@link ToWorker}):
  *   load            start downloading the toolchain (a run does too)
  *   run             compile `files` (named as in the workspace) with `root`
- *                   as the crate root, then run the program
+ *                   as the crate root, then run the program; with `tests`,
+ *                   build the test harness instead and run each test
+ *                   (`tests.ts`)
  *   stdin           a line for run `id`'s program; `text: null` is end of input
  *   cancel          stop run `id`, compiling or running
  * Messages to the page ({@link FromWorker}):
@@ -25,12 +27,14 @@
  *                   from the network, the first time it is used
  *   input           run `id`'s program is waiting for a line
  *   done            a stage ended: `compile` (then `runs` says whether a
- *                   run follows) or `run`, with its exit code
+ *                   run follows) or `run`, with its exit code, and for
+ *                   tests how many passed, failed and were ignored
  *   error           something went wrong outside the program
  */
 import { Kernel, OutOfMemoryError, importedMemory } from "./vendor/kernel.js";
 import { File } from "./vendor/fs.js";
 import { Crates } from "./crates";
+import { failureText, judge, listed, shouldPanic, split, summary, withoutShouldPanic } from "./tests";
 
 export type ToWorker =
   | { type: "load" }
@@ -41,6 +45,8 @@ export type ToWorker =
       root: string;
       crateName: string;
       directory: string;
+      /** Build the test harness (`--test`) and run the tests, not `main`. */
+      tests?: boolean;
     }
   | { type: "stdin"; id: string; text: string | null }
   | { type: "cancel"; id: string };
@@ -63,6 +69,7 @@ export type FromWorker =
       code: number;
       ms: number;
       runs?: boolean;
+      tests?: { passed: number; failed: number; ignored: number };
     }
   | { type: "error"; id?: string; text: string };
 
@@ -290,6 +297,7 @@ const run = async ({
   root,
   crateName,
   directory,
+  tests,
 }: Extract<ToWorker, { type: "run" }>) => {
   try {
     await load();
@@ -322,7 +330,7 @@ const run = async ({
     }
     fs.mkdirp(dir);
     for (const { name, content } of files)
-      if (safe(name)) fs.writeFile(`${dir}/${name}`, content);
+      if (safe(name)) fs.writeFile(`${dir}/${name}`, tests ? withoutShouldPanic(content) : content);
     status("Compiling…");
     started = performance.now();
     compiling = id;
@@ -332,7 +340,7 @@ const run = async ({
         `${dir}/${root}`,
         "--edition=2024",
         `--crate-name=${crateName}`,
-        "--crate-type=bin",
+        tests ? "--test" : "--crate-type=bin",
         `--target=${TARGET}`,
         `--sysroot=${SYSROOT}`,
         "-o",
@@ -398,6 +406,11 @@ const run = async ({
     status("Ready.");
     return;
   }
+  if (tests) {
+    await runTests(id, { bytes, module }, crateName, files);
+    status("Ready.");
+    return;
+  }
   const process = kernel.spawn(
     { bytes, module, maxPages: PROGRAM_MAX_PAGES },
     {
@@ -427,6 +440,92 @@ const errorText = (error: unknown) => {
   if (error instanceof OutOfMemoryError) return error.message;
   if (!(error instanceof Error)) return String(error);
   return `${error.name}: ${error.message}`;
+};
+
+/**
+ * The harness `program`, run once to list its tests and then once for each,
+ * reported as cargo reports them (see `tests.ts` for why one process each).
+ * What a passing test prints is not shown, as cargo does not show it.
+ */
+const runTests = async (
+  id: string,
+  program: { bytes: Uint8Array; module: WebAssembly.Module },
+  crateName: string,
+  files: { name: string; content: string }[],
+) => {
+  const started = performance.now();
+  const say = (text: string) => {
+    if (!cancelled.has(id)) post({ type: "output", id, stream: "stdout", text });
+  };
+  const capture = async (args: string[]) => {
+    const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() };
+    const text = { stdout: "", stderr: "" };
+    const into = (stream: "stdout" | "stderr") => (bytes: Uint8Array) => {
+      text[stream] += decoders[stream].decode(bytes, { stream: true });
+    };
+    const process = kernel.spawn(
+      { ...program, maxPages: PROGRAM_MAX_PAGES },
+      {
+        args: [crateName, ...args],
+        env: {},
+        stdin: "pipe",
+        onStdinWait: () => post({ type: "input", id }),
+        stdout: into("stdout"),
+        stderr: into("stderr"),
+      },
+    );
+    running.set(id, process);
+    const code: number = await process.exited;
+    running.delete(id);
+    return { code, ...text };
+  };
+  const finish = (code: number, counts?: { passed: number; failed: number; ignored: number }) => {
+    cancelled.delete(id);
+    post({ type: "done", id, stage: "run", code, ms: performance.now() - started, tests: counts });
+  };
+
+  const list = await capture(["--list", "--format=terse"]);
+  if (cancelled.has(id)) return finish(137);
+  if (list.code !== 0) {
+    post({ type: "output", id, stream: "stderr", text: list.stderr });
+    return finish(list.code);
+  }
+  const names = listed(list.stdout);
+  const panics = shouldPanic(files.map(({ content }) => content));
+  say(`running ${names.length} test${names.length === 1 ? "" : "s"}\n`);
+  const counts = { passed: 0, failed: 0, ignored: 0 };
+  const failures: { name: string; text: string }[] = [];
+  for (const name of names) {
+    const ran = await capture([
+      "--exact",
+      name,
+      "--nocapture",
+      "--test-threads=1",
+      "-Zunstable-options",
+      "--force-run-in-process",
+      "--format=json",
+    ]);
+    if (cancelled.has(id)) return finish(137);
+    const { event, output } = split(ran.stdout);
+    const expected = panics[name.split("::").pop() ?? name];
+    const outcome = judge(ran.code, event, ran.stderr, expected);
+    if (outcome === "ok") counts.passed++;
+    else if (outcome === "ignored") counts.ignored++;
+    else {
+      counts.failed++;
+      failures.push({ name, text: failureText(output + ran.stderr, expected) });
+    }
+    say(`test ${name} ... ${outcome}\n`);
+  }
+  if (failures.length)
+    say(
+      "\nfailures:\n\n" +
+        failures.map(({ name, text }) => `---- ${name} ----\n${text}\n\n`).join("") +
+        "failures:\n" +
+        failures.map(({ name }) => `    ${name}\n`).join(""),
+    );
+  say(`\n${summary(counts.passed, counts.failed, counts.ignored)}\n`);
+  finish(counts.failed ? 101 : 0, counts);
 };
 
 onmessage = (event: MessageEvent<ToWorker>) => {

@@ -50,6 +50,8 @@ export type Run = {
   root: string;
   /** The root's folder in the workspace, which diagnostics name files from. */
   directory: string;
+  /** Run the crate's tests, not its `main` (`tests.ts`'s `isTestCrate` says when). */
+  tests?: boolean;
   on: {
     /** Diagnostics from the compiler, or what the program writes. */
     output: (stream: "compiler" | "stdout" | "stderr", text: string) => void;
@@ -60,6 +62,9 @@ export type Run = {
   };
 };
 
+/** How a crate's tests went. */
+export type TestCounts = { passed: number; failed: number; ignored: number };
+
 let runs = 0;
 
 /**
@@ -67,17 +72,19 @@ let runs = 0;
  * or not, and the program's exit code. Never rejects: what goes wrong outside
  * the program is an `error`.
  */
-export const run = ({ files, root, directory, on }: Run) => {
+export const run = ({ files, root, directory, tests, on }: Run) => {
   const id = `${Date.now().toString(36)}-${++runs}`;
   let resolve: (value: {
     compiled: boolean;
     code: number;
     error?: string;
+    tests?: TestCounts;
   }) => void = () => {};
   const exited = new Promise<{
     compiled: boolean;
     code: number;
     error?: string;
+    tests?: TestCounts;
   }>((done) => (resolve = done));
   let compiled = false;
   const listener = async (message: FromWorker) => {
@@ -98,7 +105,7 @@ export const run = ({ files, root, directory, on }: Run) => {
         if (message.stage === "compile") {
           compiled = message.code === 0;
           if (!message.runs) finish({ compiled, code: message.code });
-        } else finish({ compiled: true, code: message.code });
+        } else finish({ compiled: true, code: message.code, tests: message.tests });
         break;
       case "error":
         finish({ compiled, code: -1, error: message.text });
@@ -109,6 +116,7 @@ export const run = ({ files, root, directory, on }: Run) => {
     compiled: boolean;
     code: number;
     error?: string;
+    tests?: TestCounts;
   }) => {
     listeners.delete(listener);
     resolve(result);
@@ -121,6 +129,7 @@ export const run = ({ files, root, directory, on }: Run) => {
     root,
     crateName: crateNameOf(root),
     directory,
+    tests,
   });
   return { exited, cancel: () => send({ type: "cancel", id }) };
 };

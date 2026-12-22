@@ -59,14 +59,57 @@ these files.
   `derive`, `serde_json`, `regex`, `itertools`, `num`, `rayon`, `chrono`,
   `anyhow` and `clap`. There is no `Cargo.toml`: a program uses a crate by
   naming it (`use rand::Rng;`, `regex::Regex::new(…)`). See below.
+- **Tests**: Run on a file with `#[test]` functions and no `main` runs its
+  tests, as `cargo test` would for a library (the Rust book's chapter 11):
+  every test, `#[should_panic]` and `#[ignore]` included, then cargo's report.
+  A file with a `main` runs `main`, tests or not. See below.
 
 It **cannot** (yet):
 
 - **Use a crate that is not in the set**, or another version of one, or
   networking (`reqwest` and the like are left out of the set).
 - **Open the workspace's files** with `std::fs`.
-- **Run tests** (`#[test]`) or formatting (rustfmt). The playground's worker
-  can do both, and adding them is a matter of messages.
+- **Run a file's tests when it has a `main`**, or benchmarks, doctests, or
+  formatting (rustfmt). The playground's worker can format, and adding it is
+  a matter of messages.
+
+## Tests
+
+The standard library here is built with `panic=abort`, so a failing test
+aborts the process it runs in, and WASI cannot start a process of its own
+for each test, as libtest does under `panic=abort` elsewhere. So `tests.ts`
+and the worker do what libtest cannot: they compile the harness once
+(`--test`), list its tests, and run each in a process of its own from that
+one module, so a failure ends only its own test. The report is cargo's:
+
+```
+running 5 tests
+test tests::adds ... ok
+test tests::adds_wrongly ... FAILED
+test tests::does_not_panic ... FAILED
+test tests::expensive ... ignored
+test tests::greater_than_100 ... ok
+
+failures:
+
+---- tests::adds_wrongly ----
+thread 'main' (1) panicked at adder.rs:25:9:
+assertion `left == right` failed
+  left: 4
+ right: 5
+
+---- tests::does_not_panic ----
+note: test did not panic as expected
+
+test result: FAILED. 2 passed; 2 failed; 1 ignored
+```
+
+What a passing test prints is not shown, as cargo does not show it.
+libtest ignores `#[should_panic]` tests on WebAssembly, since it cannot
+catch the panic. So before compiling, their attribute is blanked out (with
+spaces, so the compiler's line numbers stay right), and each is judged from
+the source: it passes when it aborts with a panic containing its
+`expected` text. Five tests take about 0.4 s, compiling included.
 
 ## Crates
 
