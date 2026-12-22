@@ -44,7 +44,6 @@ from .contract import (
     Reparent,
     SubmittedRequest,
     TextBody,
-    TransactionRequest,
     Write,
 )
 from .diff import apply_deltas, diff_to_delta
@@ -81,7 +80,7 @@ def _storable(name: str) -> str:
     return name.replace("\x00", "")
 
 
-def _common(submission: Any, request: TransactionRequest, reason: str) -> dict[str, Any]:
+def _common(submission: Any, request: SubmittedRequest, reason: str) -> dict[str, Any]:
     return {
         "transaction": request.transaction,
         "entry_id": request.id,

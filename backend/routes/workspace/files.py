@@ -18,7 +18,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from database.models.course_activity import CourseActivity, WorkspaceConfig
 from database.models.user import User
-from database.models.workspace import Workspace
+from database.models.workspace import Scope, Workspace
 from database.sqlmodel_utils.associations import ID
 from routes import filesystems, roles
 from routes.dependencies import DBSessionDependency, UserIDDependency
@@ -99,19 +99,19 @@ async def open_files(
             detail="You may not open these files.",
         )
 
-    scope: dict[str, ID]
+    scope: Scope
     if kind == "course":
         if course_id is None:
             raise _needs("a course or an activity")
-        scope = {"course_id": course_id}
+        scope = Scope(course_id=course_id)
     elif kind == "memory":
         if course_id is None:
             raise _needs("a course or an activity")
-        scope = {"course_id": course_id, "user_id": person}
+        scope = Scope(course_id=course_id, user_id=person)
     elif kind == "activity":
         if event_id is None:
             raise _needs("an activity")
-        scope = {"activity_id": event_id}
+        scope = Scope(activity_id=event_id)
     else:
         if event_id is None:
             raise _needs("an activity")
@@ -121,7 +121,7 @@ async def open_files(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="There is no work in this activity to keep notes beside yet.",
             )
-        scope = {"for_workspace_id": work, "user_id": person}
+        scope = Scope(for_workspace_id=work, user_id=person)
 
     level = await filesystems.access_to(
         db_session, user_id, Workspace(kind=kind, name="", **scope)

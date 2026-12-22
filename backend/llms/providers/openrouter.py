@@ -28,7 +28,7 @@ from dataclasses import dataclass
 import functools
 import json
 import os
-from typing import Any, Literal, Sequence
+from typing import Any, Literal, Mapping, Sequence
 import uuid
 
 load_dotenv()
@@ -175,7 +175,7 @@ class ToolCallCollector:
         ]
 
 
-def chat_messages(messages: Sequence[Msg], *, keep: Sequence[str] = ()) -> Sequence[Msg]:
+def chat_messages(messages: Sequence[Mapping[str, Any]], *, keep: Sequence[str] = ()) -> Sequence[Mapping[str, Any]]:
     """The conversation as Chat Completions takes it, tool calls and all.
 
     WITHOUT TOOLS, UNTOUCHED: the very list given, as it always was.
@@ -192,6 +192,10 @@ def chat_messages(messages: Sequence[Msg], *, keep: Sequence[str] = ()) -> Seque
         in its text, there being no flag for it; a result's pictures go in
         one user message after the last result of the turn -- nothing may
         come between a call and its answers -- each introduced by its call.
+
+    PLAIN MAPPINGS, not `Msg`s: what is given carries other providers'
+    fields, which no `Msg` names, and what is made goes into `create`'s
+    arguments as JSON.
     """
     if not uses_tools(messages):
         return messages

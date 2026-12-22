@@ -466,10 +466,11 @@ async def test_staff_asking_in_a_students_work_read_the_students_notes_and_write
     assert (await student_writer.write_file({"path": "/tutor/progress.md", "content": "Working on: averages (I saw)\n"}))["ok"]
 
     view, writer = await here.prepare_question(test_session, here.staff)
-    by = {m.at: m for m in view.folders}  # pyright: ignore[reportAttributeAccessIssue]
+    # The writer's mounts are the view's folders, as the `Mount`s they are.
+    by = {m.at: m for m in writer.mounts}
     assert by["/tutor"].scope == {"for_workspace_id": here.work.id, "user_id": here.student.id}
     assert by["/tutor"].workspace is not None and not by["/tutor"].writable
-    assert mounts.learner_of(view.folders, here.staff.id) == here.student.id  # pyright: ignore[reportArgumentType]
+    assert mounts.learner_of(writer.mounts, here.staff.id) == here.student.id
 
     # The tutor reads the student's progress, and is told whom it answers.
     listing = await mounts.listing(view, view.folders)  # pyright: ignore[reportArgumentType]

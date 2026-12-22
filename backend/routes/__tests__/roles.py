@@ -286,6 +286,7 @@ async def test_who_may_join_a_shared_workspace(
     async def join(workspace: Workspace, *in_courses, platform_admin=False, blocked=False) -> int:
         user, header = await someone(test_session, *in_courses, platform_admin=platform_admin)
         if blocked:
+            assert workspace.activity_id is not None
             await ActivityUserAccessBlock(
                 activity_id=workspace.activity_id, user_id=user.id
             ).create(test_session)

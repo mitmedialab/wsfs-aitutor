@@ -126,7 +126,7 @@ class RoundContext:
         for message in self.messages:
             if message.get("role") == "tool":
                 content = message.get("content")
-                out.append(content if isinstance(content, str) else " ".join(p.get("text", "") for p in content if isinstance(p, dict)))
+                out.append(content if isinstance(content, str) else " ".join(p.get("text", "") for p in content or () if isinstance(p, dict)))
         return out
 
 
@@ -303,6 +303,31 @@ class Meter:
     def model(self) -> str:
         return self.inner.model
 
+    # THE REST OF `ITutor`, spelled out rather than left to `__getattr__`, so
+    # a Meter is a tutor to the type checker as well as at run time
+    # (`tutoring.Generations` takes one).
+
+    @property
+    def offered_models(self) -> Sequence[str]:
+        return self.inner.offered_models
+
+    def list_thinking_levels(self, model: str | None = None) -> Sequence[ThinkingEffort]:
+        return self.inner.list_thinking_levels(model)
+
+    def find_default_level(self, model: str | None = None) -> ThinkingEffort | None:
+        return self.inner.find_default_level(model)
+
+    def find_nearest_level(self, model: str | None, level: ThinkingEffort) -> ThinkingEffort:
+        return self.inner.find_nearest_level(model, level)
+
+    def answer(
+        self,
+        conversation: Sequence[ChatMessage],
+        model: str | None = None,
+        thinking_level: ThinkingEffort | None = None,
+    ) -> AsyncIterator[str | Usage]:
+        return self.inner.answer(conversation, model, thinking_level)
+
     def messages(self, conversation: Sequence[ChatMessage]) -> list[Any]:
         return self.inner.messages(conversation)
 
@@ -397,7 +422,7 @@ class Replayer(ScriptedTutor):
         super().__init__(policy=ScriptPolicy(), model=data["model"])
         self._rounds = list(data["rounds"])
 
-    async def converse(self, messages, tools, model=None, thinking_level=None, **choice):
+    async def converse(self, messages, tools, model=None, thinking_level=None, tool_choice: str = "auto"):
         if not self._rounds:
             yield "(the recording ran out: record again)"
             return

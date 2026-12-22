@@ -100,6 +100,7 @@ async def test_workspaces_given_the_same_starter_text_store_it_once(
     spaces = await _workspaces(test_session, test_activity, WORKSPACES)
     entries: list[UUID] = []
     for space in spaces:
+        assert space.user_id is not None
         placement = await place(
             workspace=space.id, files={"pset/main.py": starter}, user=space.user_id, warm=False
         )
@@ -113,23 +114,17 @@ async def test_workspaces_given_the_same_starter_text_store_it_once(
         assert await _cached(test_session, entry) is None
 
     ids = [str(entry) for entry in entries]
-    versions = (
-        await test_session.exec(  # pyright: ignore[reportCallIssue, reportArgumentType]
-            sql(
-                "SELECT count(*), sum(octet_length(delta::text) + coalesce(octet_length(seed), 0)),"
-                " sum(pg_column_size(delta) + coalesce(pg_column_size(seed), 0))"
-                " FROM wsfs_text_content WHERE entry_id::text = ANY(:ids)"
-            ).bindparams(ids=ids)
-        )
-    ).one()
-    texts = (
-        await test_session.exec(  # pyright: ignore[reportCallIssue, reportArgumentType]
-            sql(
-                "SELECT count(*), sum(octet_length(content)), sum(pg_column_size(content))"
-                " FROM wsfs_texts WHERE digest = :digest"
-            ).bindparams(digest=digest)
-        )
-    ).one()
+    counting_versions = sql(
+        "SELECT count(*), sum(octet_length(delta::text) + coalesce(octet_length(seed), 0)),"
+        " sum(pg_column_size(delta) + coalesce(pg_column_size(seed), 0))"
+        " FROM wsfs_text_content WHERE entry_id::text = ANY(:ids)"
+    ).bindparams(ids=ids)
+    versions = (await test_session.exec(counting_versions)).one()  # pyright: ignore[reportCallIssue, reportArgumentType]
+    counting_texts = sql(
+        "SELECT count(*), sum(octet_length(content)), sum(pg_column_size(content))"
+        " FROM wsfs_texts WHERE digest = :digest"
+    ).bindparams(digest=digest)
+    texts = (await test_session.exec(counting_texts)).one()  # pyright: ignore[reportCallIssue, reportArgumentType]
     assert texts[0] == 1
     assert versions[2] < len(starter.encode()), "fifty version rows together hold less than one copy"
     print(

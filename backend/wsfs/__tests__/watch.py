@@ -342,6 +342,11 @@ async def test_a_stream_says_where_each_file_stands_as_it_opens(
     the test can read all of it."""
     _, staff, header, files = await _course_files(test_session)
     await wsfs.place(workspace=files, files={"course.json": _said("Springs")}, user=staff, warm=False)
+    # SETTLED BETWEEN THE TWO, or there may be no version in effect to keep:
+    # the watcher checks whatever the file holds when it gets to it, so a
+    # second write that commits before the first is read (a busy machine) is
+    # the only one it ever checks, and that one is refused.
+    await watcher.wait_until_settled()
     await wsfs.place(workspace=files, files={"course.json": _said("Wells", refuse=True)}, user=staff, warm=False)
     await watcher.wait_until_settled()
 

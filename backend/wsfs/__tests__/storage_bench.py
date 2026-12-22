@@ -113,6 +113,7 @@ async def test_bench_save_cost(test_session: TestSession, test_client: TestClien
             cpus: list[float] = []
             servers: list[float] = []
             counts: list[int] = []
+            last_statements: list[str] = []
             for j in range(saves):
                 body = {
                     "op": "write",

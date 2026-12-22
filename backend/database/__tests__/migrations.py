@@ -34,17 +34,17 @@ async def _fresh_database() -> AsyncIterator[tuple[dict[str, str], asyncpg.Conne
     # Named after the run's own database, so parallel runs (one database per
     # worker) and other people's databases on the same server never collide.
     name = f"{config.DB_NAME}_mig_{uuid.uuid4().hex[:12]}"
-    reach = dict(
-        user=config.DB_USER,
-        password=config.DB_PASSWORD,
-        host=host,
-        port=int(port or 5432),
-    )
-    admin = await asyncpg.connect(**reach, database=config.DB_NAME)
+
+    async def reach(database: str) -> asyncpg.Connection:
+        return await asyncpg.connect(
+            user=config.DB_USER, password=config.DB_PASSWORD, host=host, port=int(port or 5432), database=database
+        )
+
+    admin = await reach(config.DB_NAME)
     await admin.execute(f'CREATE DATABASE "{name}"')
     connection = None
     try:
-        connection = await asyncpg.connect(**reach, database=name)
+        connection = await reach(name)
         yield {**os.environ, "DB_NAME": name}, connection
     finally:
         if connection is not None:

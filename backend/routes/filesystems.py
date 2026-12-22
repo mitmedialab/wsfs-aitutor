@@ -54,17 +54,17 @@ request.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Unpack
 
 from fastapi import HTTPException
 from sqlalchemy import TIMESTAMP, Boolean, String, Uuid, column, text
 from sqlalchemy.dialects.postgresql import insert
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from database.models.course import Course
 from database.models.course_activity import CourseActivity
-from database.models.workspace import SCOPES, Workspace, WorkspaceKind
+from database.models.workspace import SCOPES, Scope, Workspace, WorkspaceKind
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.associations import ID, get_id
 from routes import roles
@@ -119,11 +119,8 @@ async def access(session: AsyncSession, user_id: ID, workspace_id: ID) -> Access
     `_decide` -- the same rule `access_to_by_queries` states one query at a
     time, which remains the reference and the fallback for shapes the one
     statement does not cover."""
-    facts = (
-        await session.exec(  # type: ignore[call-overload]
-            _facts_query(_BY_ID), params={"workspace_id": workspace_id, "user_id": user_id}
-        )
-    ).first()
+    params = {"workspace_id": workspace_id, "user_id": user_id}
+    facts = (await session.exec(_facts_query(_BY_ID), params=params)).first()  # type: ignore[call-overload]
     if facts is None:
         return None
     if _needs_the_long_way(facts):
@@ -397,7 +394,7 @@ async def may_open_work(session: AsyncSession, user_id: ID, activity_id: ID) -> 
 async def are_guest_links_allowed(session: AsyncSession, activity_id: ID) -> bool:
     """The activity's `WorkspaceConfig.guest_links`; False for no such activity."""
     config = (
-        await session.exec(select(CourseActivity.workspace_config).where(CourseActivity.id == activity_id))
+        await session.exec(select(col(CourseActivity.workspace_config)).where(CourseActivity.id == activity_id))
     ).one_or_none()
     return config is not None and config.guest_links
 
@@ -417,7 +414,7 @@ async def course_of(session: AsyncSession, workspace: Workspace) -> ID | None:
     return None
 
 
-def _scope(kind: WorkspaceKind, scope: dict[str, ID]) -> dict[str, ID]:
+def _scope(kind: WorkspaceKind, scope: Scope) -> Scope:
     """The scope columns a kind needs, all of them and nothing else, or
     `ValueError`."""
     columns = SCOPES[kind]
@@ -426,7 +423,7 @@ def _scope(kind: WorkspaceKind, scope: dict[str, ID]) -> dict[str, ID]:
     return scope
 
 
-async def find(session: AsyncSession, kind: WorkspaceKind, **scope: ID) -> ID | None:
+async def find(session: AsyncSession, kind: WorkspaceKind, **scope: Unpack[Scope]) -> ID | None:
     """The workspace of this kind for this scope, if it has been made. There
     is one at most: the database holds every kind to that (`_one_per` in
     `database/models/workspace.py`)."""
@@ -468,7 +465,7 @@ async def learner(session: AsyncSession, viewer: ID, owner: ID, course_id: ID | 
     return viewer
 
 
-async def ensure_workspace(session: AsyncSession, kind: WorkspaceKind, **scope: ID) -> ID:
+async def ensure_workspace(session: AsyncSession, kind: WorkspaceKind, **scope: Unpack[Scope]) -> ID:
     """The workspace of this kind for this scope, made first if need be.
 
     Two callers that both find none both make it, and both get the same one:

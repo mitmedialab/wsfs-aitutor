@@ -1,4 +1,4 @@
-# pyright: reportMissingParameterType=false, reportExplicitAny=false, reportAny=false
+# pyright: reportMissingParameterType=false
 from abc import ABC as IsAbstractClass
 from datetime import datetime, UTC
 from uuid import UUID, uuid4

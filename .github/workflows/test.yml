@@ -1,5 +1,5 @@
-# The test gate: the backend suite against a real Postgres, the frontend type-check and unit tests.
-# Runs on every push and pull request. Each action is pinned to a commit, as in scan.yml: a tag
+# The test gate: the backend suite against a real Postgres, the backend's type check, the frontend
+# type-check and unit tests. Runs on every push and pull request. Each action is pinned to a commit, as in scan.yml: a tag
 # can be moved, a commit cannot. To update one, take the new release's commit from
 # `git ls-remote --tags https://github.com/actions/<name>` and keep the `# vX` beside it.
 name: test
@@ -64,6 +64,44 @@ jobs:
         run: poetry install --with test --no-root
       - name: Test (one database per worker; conftest.py makes them)
         run: poetry run pytest -n 2 -p no:sugar -q --durations=15
+
+  backend-types:
+    # pyright over the whole backend, as the root pyrightconfig.json says, against the venv the
+    # suite runs in. A job of its own, so a type error and a failing test are each reported
+    # whatever the other does.
+    #
+    # PYRIGHT IS A POETRY DEPENDENCY (the `test` group), not `npx pyright@...` here: its version
+    # and its wheel's hash are in poetry.lock, so CI and `poetry run pyright` in anybody's venv
+    # are the same pyright, and it moves when the lock does. The wheel carries pyright itself and
+    # needs only a node, given below rather than taken from whatever the runner image ships.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      POETRY_VIRTUALENVS_IN_PROJECT: "true"
+      # The wrapper otherwise asks PyPI whether a newer pyright is out, on every run.
+      PYRIGHT_PYTHON_IGNORE_WARNINGS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Install Poetry (the version the Dockerfile pins)
+        run: pipx install poetry==2.3.2
+      - name: Cache the virtualenv
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: backend/.venv
+          key: venv-${{ runner.os }}-py3.12-${{ hashFiles('backend/poetry.lock') }}
+      - name: Install
+        run: poetry install --with test --no-root
+      - name: Type-check
+        run: poetry run pyright -p ../pyrightconfig.json
 
   frontend:
     runs-on: ubuntu-24.04

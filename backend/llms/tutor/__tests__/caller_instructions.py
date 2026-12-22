@@ -17,6 +17,7 @@ from conftest import TestClient, TestSession
 from llms.tutor.__tests__.folders import _Here
 from llms.tutor.__tests__.routes import _answer_with
 from llms.tutor.evals.models import Round, ScriptedTutor
+from llms.tutor.evals.scenario import Scenario, Turn
 from llms.tutor.models import ChatQuestion
 
 
@@ -34,7 +35,7 @@ class _Tutor(ScriptedTutor):
 
     async def converse(self, messages, tools, model=None, thinking_level=None, tool_choice="auto"):
         self.seen.append(messages)
-        self._context = self._context or (None, 0, None, {})
+        self._context = self._context or (Scenario(name="caller", about="", files={}, turns=()), 0, Turn(say=""), {})
         async for piece in super().converse(messages, tools, model, thinking_level, tool_choice):
             yield piece
 

@@ -62,7 +62,7 @@ import threading
 import time
 import traceback
 from collections import deque
-from typing import Any, MutableMapping
+from typing import Any, MutableMapping, NoReturn, cast
 
 from quicktest.paths import BACKEND, LOCK, LOG, RUNTIME, SOCKET, THIRD_PARTY
 
@@ -188,7 +188,7 @@ def run(conn: socket.socket, request: dict[str, Any], import_error: str | None) 
                 except OSError:
                     os._exit(1)  # the client is gone; nobody to report to
 
-        def refuse(text: str, code: int) -> None:
+        def refuse(text: str, code: int) -> NoReturn:
             send({"event": "output", "text": text})
             send({"event": "exit", "code": code})
             os._exit(0)
@@ -207,8 +207,10 @@ def run(conn: socket.socket, request: dict[str, Any], import_error: str | None) 
             # Before fd 1/2 become the pipe below: the adapter debugpy starts is
             # a process of its own, and its output belongs in the log, not in
             # the run's.
+            # NOT A DEPENDENCY: debugpy is in the venv only for whoever
+            # debugs, or comes from the editor extension's own copy below.
             try:
-                import debugpy
+                import debugpy  # pyright: ignore[reportMissingImports]
             except ImportError:
                 where = request.get("debugpy_path")
                 if not where:
@@ -219,7 +221,7 @@ def run(conn: socket.socket, request: dict[str, Any], import_error: str | None) 
                         3,
                     )
                 sys.path.insert(0, where)
-                import debugpy
+                import debugpy  # pyright: ignore[reportMissingImports]
 
             host, port = debugpy.listen(("127.0.0.1", 0))
             send({"event": "debugging", "host": host, "port": port})
@@ -594,7 +596,8 @@ def serve() -> None:
                 selector.register(conn, selectors.EVENT_READ, "client")
                 last_activity = time.monotonic()
             elif key.data == "client":
-                conn = key.fileobj  # type: ignore[assignment]
+                # Only accepted connections are registered as clients.
+                conn = cast(socket.socket, key.fileobj)
                 try:
                     chunk = conn.recv(65536)
                 except BlockingIOError:
@@ -614,7 +617,7 @@ def serve() -> None:
                 request = json.loads(line)
                 command = request.get("command")
                 if command == "status":
-                    w = current()
+                    warm_now = current()
                     reply(
                         conn,
                         {
@@ -624,8 +627,8 @@ def serve() -> None:
                             "database": f"{DB_NAME} in {database}",
                             "warm": (
                                 None
-                                if w is None
-                                else ("ready" if w.ready else "warming")
+                                if warm_now is None
+                                else ("ready" if warm_now.ready else "warming")
                             ),
                             "busy": any(x.busy for x in warms),
                             "queued": len(pending),

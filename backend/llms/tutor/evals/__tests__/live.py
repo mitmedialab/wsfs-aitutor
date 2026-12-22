@@ -55,13 +55,13 @@ async def test_every_model_on_every_scenario(test_session: TestSession, test_cli
                 for repeat in range(repeats):
                     label = model.replace("/", "_") + (f"-{prefilling[0].replace('/', '_')}" if prefilling else "")
                     cassette = Path(REPLAY or record or ".") / f"{label}-{scenario.name}-{repeat}.json"
-                    if REPLAY:
+                    recorder = None if REPLAY else Recorder(live_tutor(model))
+                    if recorder is None:
                         make = lambda: Replayer(cassette)  # noqa: E731
                     else:
-                        recorder = Recorder(live_tutor(model))
                         make = lambda: recorder  # noqa: E731
                     results.append(await run_scenario(scenario, make, test_session, test_client, judge, prefilling))
-                    if record and not REPLAY:
+                    if record and recorder is not None:
                         recorder.save(cassette)
     page = report.write(results, Path(os.environ.get("EVAL_REPORT_DIR", "evals-out")), "live")
     failing = [r for r in results if not r.passed]

@@ -18,7 +18,7 @@ def random_tablename():
 
 class DummyWithID(SQLModel):
     """A mixin for adding a (simplistic) id to a model. Not to be used in production."""
-    id: Optional[int] = Field(primary_key=True,)
+    id: Optional[int] = Field(default=None, primary_key=True)
 
 
 def dummy_time():

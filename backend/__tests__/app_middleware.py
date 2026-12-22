@@ -24,6 +24,6 @@ def test_cors_wraps_the_admission_gate():
     """
     from main import app
 
-    order = [middleware.cls for middleware in app.user_middleware]
+    order: list[object] = [middleware.cls for middleware in app.user_middleware]
 
     assert order.index(CORSMiddleware) < order.index(Admission)

@@ -1,4 +1,3 @@
-# pyright: reportExplicitAny=false, reportAny=false
 import enum
 from typing import Any, Literal, TypeVar, cast, overload, override
 
