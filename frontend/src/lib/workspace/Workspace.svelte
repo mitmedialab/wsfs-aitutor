@@ -69,6 +69,7 @@
   import Documents from "./Documents.svelte";
   import { onDestroy } from "svelte";
   import { Editor } from "../editors/code";
+  import { defaultIndexURL } from "../kernels/python/pyodide/index-url";
   import { provider, type Workspace } from "../wsfs";
   import FolderTree from "@lucide/svelte/icons/folder-tree";
   import type { Enter } from "./room.svelte";
@@ -472,6 +473,8 @@
     const override = openFilesOverride({ workspace, mapping: tree.mapping, openFiles });
 
     Editor.provideFiles(provider(workspace, override), { searchRoot: "" });
+    /** The packages the kernel installs, typed for the editor from the same index. See `packages.ts`. */
+    Editor.providePackages(defaultIndexURL);
 
     /**
      * The transcript is the SERVER's, so the panel reads it back rather than

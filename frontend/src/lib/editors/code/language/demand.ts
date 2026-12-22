@@ -34,6 +34,12 @@ export class DemandLoader {
     private readonly client: () => Promise<Notifier>,
     private readonly documents: OpenDocuments,
     private readonly toUri: (path: string) => { toString: () => string },
+    /**
+     * Told the top-level name of each absolute import found under no root:
+     * a package's, as often as not, which the kernel has and the workspace
+     * does not (`packages.ts`). Told again on every rescan; dedupe there.
+     */
+    private readonly onBareImport: (module: string) => void = () => {},
   ) {
     files.onDidChange((change) => this.refresh(change));
     documents.onClose((uri) => this.restore(uri));
@@ -111,7 +117,12 @@ export class DemandLoader {
   private resolveAll(importer: string, text: string) {
     const exists = (candidate: string) => this.files.has(candidate);
     return scanImports(text)
-      .map((reference) => this.underAnyRoot(reference, importer).find(exists))
+      .map((reference) => {
+        const found = this.underAnyRoot(reference, importer).find(exists);
+        if (found === undefined && reference.ascend === 0 && reference.parts.length > 0)
+          this.onBareImport(reference.parts[0]);
+        return found;
+      })
       .filter((path): path is string => path !== undefined);
   }
 
@@ -152,4 +163,27 @@ export class DemandLoader {
     this.edges.clear();
     reachable.forEach((path) => this.reach(path));
   }
+}
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests. A workspace in memory and a
+// language server stood in for by what it is sent: see `demand.harness.ts`.
+import type { Expect, Invoke } from "../../../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { bareImportsOf } from "./demand.harness";
+
+declare namespace DemandLoader {
+  /**
+   * The imports the workspace cannot answer, by top-level name, go to the
+   * hook -- whatever form the import takes -- and those it can do not: not
+   * a module of its own, and not a relative import, which no package could
+   * answer either.
+   */
+  export type BareImports = Expect<
+    Invoke<
+      typeof bareImportsOf,
+      [entry: "import numpy as np\nimport helpers\nfrom pandas.api import types\nfrom . import sibling\nimport os.path, sympy\n"]
+    >,
+    "=",
+    { told: ["numpy", "pandas", "os", "sympy"]; delivered: ["/workspace/helpers.py"] }
+  >;
 }

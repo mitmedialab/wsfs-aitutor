@@ -2,6 +2,7 @@ import * as monaco from "monaco-editor";
 import { Filesystem } from "./filesystem";
 import { createLanguageClient } from "./language/client";
 import { DemandLoader } from "./language/demand";
+import { PackageTypes } from "./language/packages";
 import { createFile } from "./language/pyright";
 import { DiagnosticFilters } from "./language/diagnostics";
 import { OpenDocuments } from "./language/documents";
@@ -55,7 +56,9 @@ export const workspace = singletonify({
       () => workspace.client,
       workspace.documents,
       uri,
+      (module) => void workspace.packages.want(module),
     ),
+  packages: () => new PackageTypes(() => workspace.client),
 });
 
 /** Makes a path openable. */
