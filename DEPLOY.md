@@ -260,6 +260,7 @@ password.
 | restart the backend | `./backend/cli/prod-compose.sh restart app` |
 | open the database | `./backend/cli/prod-compose.sh exec db psql -U postgres` |
 | see how it is doing | `./backend/cli/health.sh` (`--hourly`, `--sample`: see its top) |
+| see how the tutor reads | `./backend/cli/tutor-reading.sh` (read only; [TUTOR.md](TUTOR.md), "How the tutor reads") |
 | stop everything | `./backend/cli/prod-compose.sh stop` |
 
 Never run `down -v`: `-v` deletes the database's volume. `prod-compose.sh`

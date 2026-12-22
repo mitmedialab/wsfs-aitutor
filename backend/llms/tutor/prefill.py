@@ -41,8 +41,9 @@ candidate is: its path, its kind and its size. Never a file's text. It may only 
 goes through the tutor's own tools, which check who may read what.
 
 KEPT FOR EVERY ANSWER (`Record`, as `ChatPrefill`): which decider, what
-became of it, how long it took, every candidate's probability and what went.
-That is how a threshold, a deadline or a model is chosen afterwards.
+became of it, how long it took, every candidate's probability and what went,
+and the screen it chose from (`screen_record`). That is how a threshold, a
+deadline or a model is chosen afterwards (`evals/reading.py`).
 """
 
 from __future__ import annotations
@@ -190,6 +191,60 @@ class Record:
     """The reads the decider added, by `Read.key`."""
     error: str | None = None
     cost: float | None = None
+    screen: Mapping[str, Any] = field(default_factory=dict)
+    """What the reads were chosen from (`screen_record`): kept so a read the
+    tutor made afterwards can be told apart by where it was."""
+
+
+def screen_record(
+    query: UserQuery,
+    files: Mapping[str, tuple[str, str, int]],
+    sizes: Mapping[str, int],
+    shown_above: Sequence[str],
+    candidates: Sequence[Candidate],
+    most_text: int,
+) -> dict[str, Any]:
+    """Where the person was when they asked, as the prefill saw it, for
+    `ChatPrefill.screen`: the focused file, each file on screen once in
+    screen order with its editor's kind and its size, the tabs behind, the
+    files shown above a starter file, the rule's budget for text and the
+    reads a decider would be asked about, a decider or not.
+
+    WHY KEEP IT. A question's own rows name the files on screen by entry
+    and nothing else (`ChatAttachment`): not which was focused, not the tabs
+    behind, not how large each was. Without those, a read the tutor made
+    afterwards (`ChatAnswer.parts`) cannot be told apart as one of the
+    focused file, a tab behind or a file not open, nor checked against what
+    the rule would have sent (`evals/reading.py`). Paths only, as `rule`
+    already holds: never a file's text.
+
+    `files` is the workspace's (`Inputs.files`); `sizes`, for boards and
+    documents, how many characters their read tool answers with."""
+    on_screen: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for one in query.files_on_screen:
+        if one.path in seen:
+            continue
+        seen.add(one.path)
+        kind, mime, size = files.get(one.path, ("", "", 0))
+        on_screen.append(
+            {
+                "path": one.path,
+                "kind": one.editor.kind,
+                "size": sizes.get(one.path, size),
+                "text": kind == "text",
+                "picture": mime in tutoring.IMAGE_MIMES,
+                "runs": len(dict.fromkeys(one.editor.execution_ids)),
+            }
+        )
+    return {
+        "focused": (query.focused_path or "").strip() or None,
+        "on_screen": on_screen,
+        "behind": [path for path in dict.fromkeys(query.background_tab_paths) if path not in seen],
+        "shown_above": sorted(set(shown_above)),
+        "text_budget": most_text,
+        "candidates": [one.read.key for one in candidates],
+    }
 
 
 def rule_for_text(files: Sequence[tuple[str, int]], most: int = MOST_TEXT_UP_FRONT) -> tuple[str, ...]:

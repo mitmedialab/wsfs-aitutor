@@ -1162,6 +1162,10 @@ class Generations:
                         "data": result.get("data"),
                     }
                     await generation.add_event({"type": "tool_result", "id": call.id, **result})
+                    # THE ROUND IS KEPT, from 0: the text between calls
+                    # tells rounds apart only when the model said something
+                    # between them, and how many rounds an answer took is
+                    # what the prefill is measured by (`evals/reading.py`).
                     parts.append(
                         {
                             "type": "tool",
@@ -1169,6 +1173,7 @@ class Generations:
                             "name": call.name,
                             "input": call.input,
                             "result": result,
+                            "round": round_,
                         }
                     )
                     content: list[dict[str, Any]] = [

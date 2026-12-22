@@ -263,6 +263,7 @@ async def ask(
                         chosen=list(one.chosen),
                         error=one.error,
                         cost=one.cost,
+                        screen=dict(one.screen) or None,
                     )
                 )
             await answer_session.commit()

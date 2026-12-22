@@ -162,8 +162,10 @@ class ChatAnswer(WithID, WithTime, name_table("chat_answers"), table=True):
     parts: list[dict[str, Any]] | None = Field(default=None, sa_type=JSONB, nullable=True)
     """The answer in order, when it was more than text: text runs and the
     tools the tutor used between them (a graph shown, a figure drawn, an
-    edit to a whiteboard), each with what it was asked and what came back.
-    Null for every plain answer -- `text` alone is then the whole of it."""
+    edit to a whiteboard), each with what it was asked and what came back,
+    and the round of the tool loop it was called in (`round`, from 0; absent
+    in a part written before it was kept). Null for every plain answer --
+    `text` alone is then the whole of it."""
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         UniqueConstraint("message_id"),
@@ -318,8 +320,9 @@ class ChatPrefill(WithID, WithTime, name_table("chat_prefills"), table=True):
     WHAT IT IS FOR: choosing a decider, its threshold and its deadline from
     what happened rather than from a guess. With `ChatTiming`, `ChatUsage`
     and the tool calls the answer made (`ChatAnswer.parts`), it says whether
-    a read sent was needed (the tutor did not read more), and whether one
-    left out was (it read it itself).
+    a read left out was needed (the tutor read it itself), and whether one
+    sent was read again (`evals/reading.py`). Whether one sent and not read
+    again was needed, nothing here can say.
     """
 
     answer_id: ID = ForeignKeyField(ChatAnswer)
@@ -354,6 +357,15 @@ class ChatPrefill(WithID, WithTime, name_table("chat_prefills"), table=True):
 
     cost: float | None = Field(default=None, nullable=True)
     """What its provider said it cost, in dollars."""
+
+    screen: dict[str, Any] | None = Field(default=None, sa_type=JSONB, nullable=True)
+    """Where the person was, as the prefill chose from it
+    (`prefill.screen_record`): the focused file, each file on screen with its
+    editor's kind and size, the tabs behind, the files shown above a starter
+    file, the rule's budget for text, and every read a decider would have
+    been asked about. Paths and sizes, never contents. What tells the
+    tutor's own reads apart (`evals/reading.py`): the question's rows name
+    only the entries on screen. NULL in a row written before it was kept."""
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         UniqueConstraint("answer_id"),
