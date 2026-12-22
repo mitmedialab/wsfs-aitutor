@@ -494,6 +494,21 @@ as for `filesystems.mjs`.
 node e2e/browser/tutor-config.mjs
 ```
 
+`browser/tutor-prefill.mjs` is the prefill with no decider (`TUTOR_PREFILL_MODEL`
+unset), checked on what each answer kept in `wsfs_chat_prefills`: asked with no
+file open, nothing went with the question; asked with `main.py` open, the answer
+streams in and the row's rule is `read_file main.py`; asked with a file of
+15,600 characters open, past the rule's 12,000, the file was on screen and its
+text did not go. Every row says `rule`, with how long it took. The checks are
+on the rows, not the words, so the tour's stand-in model will do
+(`DEV_COMPOSE_OVERRIDE=tour/stand-in-model/compose.yml`; see `tour/README.md`).
+The rows are read with `psql` in the stack's database container, read-only:
+give the same `DEV_ID=<id>` as the stack. See "The prefill" in `TUTOR.md`.
+
+```bash
+DEV_ID=<id> node e2e/browser/tutor-prefill.mjs
+```
+
 `browser/layouts.mjs` is an activity's layout: what a student sees of their
 work. It makes a new activity with two starter files, `main.py` with
 `INSTRUCTIONS.md` shown above it (its `metadata` in the settings), and sets
