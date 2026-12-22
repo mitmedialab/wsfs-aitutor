@@ -1,6 +1,7 @@
 # The test gate: the backend suite against a real Postgres, the frontend type-check and unit tests.
-# Runs on every push and pull request. Pin each action to a commit SHA, as scan.yml does, before
-# relying on it (the tags below are the readable form; replace them with `@<sha> # vX`).
+# Runs on every push and pull request. Each action is pinned to a commit, as in scan.yml: a tag
+# can be moved, a commit cannot. To update one, take the new release's commit from
+# `git ls-remote --tags https://github.com/actions/<name>` and keep the `# vX` beside it.
 name: test
 
 on:
@@ -48,14 +49,14 @@ jobs:
       COLLABORATION: none
       POETRY_VIRTUALENVS_IN_PROJECT: "true"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Install Poetry (the version the Dockerfile pins)
         run: pipx install poetry==2.3.2
       - name: Cache the virtualenv
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: backend/.venv
           key: venv-${{ runner.os }}-py3.12-${{ hashFiles('backend/poetry.lock') }}
@@ -71,8 +72,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # README.md asks for Node 24, whose npm 11 is what accepts package-lock.json
           # (npm 10 rejects it: audit 06, section 3.1).
