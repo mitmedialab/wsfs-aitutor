@@ -123,10 +123,32 @@ const config = defineConfig({
     },
   },
   worker: { format: "es" },
-  // `@tldraw/assets/imports.vite` is a list of `?url` imports (the whiteboard's
-  // self-hosted fonts and icons), which only Vite itself can resolve -- the
-  // pre-bundler cannot.
-  optimizeDeps: { exclude: ["pyodide", "@yowasp/clang", "@tldraw/assets"] },
+  optimizeDeps: {
+    // `@tldraw/assets/imports.vite` is a list of `?url` imports (the whiteboard's
+    // self-hosted fonts and icons), which only Vite itself can resolve -- the
+    // pre-bundler cannot.
+    exclude: ["pyodide", "@yowasp/clang", "@tldraw/assets"],
+    /**
+     * EVERY MODULE OF THE APP, not only the routes SvelteKit names (its
+     * entries are kept: Vite adds these to them). The scanner that decides
+     * what to pre-bundle before the first page loads follows static imports
+     * from the routes and misses two kinds: an `import()` inside a
+     * component's `<script>` (the whiteboard, `FileView`'s JSON tree) and a
+     * worker's imports (the C++ runner's `@bjorn3/browser_wasi_shim`). Each
+     * was found only when a page first asked for it -- "new dependencies
+     * optimized: tldraw, react…, reloading" -- and the page reloaded under
+     * whoever was using it, a test's first run on a fresh server included.
+     *
+     * Test harnesses are left out: they import Vitest, which no page needs.
+     */
+    entries: [
+      "src/lib/**/*.{ts,tsx,svelte}",
+      "!src/lib/**/*.d.ts",
+      "!src/lib/**/*.harness.*",
+      "!src/lib/harness.ts",
+      "!src/lib/testing/**",
+    ],
+  },
   define: {
     API_BASE: JSON.stringify(mode === "production" ? "" : "/backend"),
     MODE: JSON.stringify(mode),
