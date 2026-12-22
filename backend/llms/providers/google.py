@@ -85,7 +85,7 @@ def _config_from_metadata(
 
 def _to_messages(
     request: "Provider.TextStream.Request",
-) -> tuple[Sequence[genai_types.Content], genai_types.GenerateContentConfigDict | None]:
+) -> tuple[list[genai_types.Content], genai_types.GenerateContentConfigDict | None]:
     system_prompt, contents = _contents(request.messages)
 
     if not contents:
@@ -120,7 +120,7 @@ def _to_messages(
         # said, so that it does not try.
         config["automatic_function_calling"] = {"disable": True}
         if getattr(request, "tool_choice", "auto") == "none":
-            config["tool_config"] = {"function_calling_config": {"mode": "NONE"}}
+            config["tool_config"] = {"function_calling_config": {"mode": genai_types.FunctionCallingConfigMode.NONE}}
 
     final_config: genai_types.GenerateContentConfigDict | None = config or None
 
@@ -398,7 +398,9 @@ async def produce_raw_chunks(request: "Provider.TextStream.Request"):
     contents, config = _to_messages(request)
     return await client().aio.models.generate_content_stream(
         model=request.model,
-        contents=contents,
+        # A list of the SDK's union, made here: its `list[ContentUnion]` is
+        # invariant, so it refuses the `list[Content]` it is given, which is one.
+        contents=[*contents],
         config=config,
     )
 

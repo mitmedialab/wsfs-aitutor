@@ -58,7 +58,7 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from database.models.course_activity import CourseActivity, ActivitySlug
-from database.models.workspace import Workspace, WorkspaceKind
+from database.models.workspace import Scope, Workspace, WorkspaceKind
 from llms.providers.base import Tool
 from routes import filesystems, roles
 from utils.base58 import encode_uuid
@@ -104,7 +104,7 @@ class Mount:
 
     at: str
     kind: WorkspaceKind
-    scope: dict[str, UUID]
+    scope: Scope
     writable: bool
     about: str
     workspace: UUID | None
@@ -129,7 +129,7 @@ async def mounts_for(
         return []
     course = await filesystems.course_of(session, here)
     learner = asker
-    candidates: list[tuple[WorkspaceKind, dict[str, UUID]]] = []
+    candidates: list[tuple[WorkspaceKind, Scope]] = []
     if course is not None and here.kind != "course":
         candidates.append(("course", {"course_id": course}))
     if here.kind == "work":

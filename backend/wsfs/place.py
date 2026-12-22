@@ -473,7 +473,7 @@ async def _prune(
     submission: Submission,
     placement: PlacementResult,
     current: Mapping[Segments, Node],
-    targets: Mapping[Segments, str],
+    targets: Mapping[Segments, Content],
 ) -> list[CommittedEvent]:
     """Delete every live entry these paths did not name.
 

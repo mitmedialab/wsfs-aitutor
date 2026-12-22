@@ -1,4 +1,4 @@
-# pyright: reportExplicitAny=false, reportMissingParameterType=false
+# pyright: reportMissingParameterType=false
 from abc import ABC as IsAbstractClass
 from collections.abc import Coroutine
 from typing import Any, Callable, TypeVar, Self

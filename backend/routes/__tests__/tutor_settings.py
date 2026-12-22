@@ -17,7 +17,7 @@ A stand-in catalog of models keeps the names the test's own.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -167,7 +167,10 @@ async def test_staff_set_a_courses_tutor_settings_and_students_may_not_read_them
     with pytest.raises(HTTPException) as unknown:
         await settings_files.edit("course", course.id, staff.id, setting({**config, "model": "nope"}))
     assert unknown.value.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
-    assert [problem["where"] for problem in unknown.value.detail] == ["/tutor/model"]
+    # The problems, as `settings_files` raises them: a detail may be any JSON,
+    # though Starlette types it a str.
+    problems = cast(list[dict[str, Any]], unknown.value.detail)
+    assert [problem["where"] for problem in problems] == ["/tutor/model"]
     assert (await read(instructors)).json()["model"] == "deep"
 
 

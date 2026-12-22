@@ -6,7 +6,7 @@ write it too; read back from the database, which the file is projected into.
 """
 
 import json
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -212,7 +212,10 @@ async def test_a_name_taken_between_the_check_and_the_write_is_the_same_problem(
     with pytest.raises(HTTPException) as refusal:
         await settings_files.edit("activity", activity_id, staff, lambda data: data.update(name="Recursion"))
     assert refusal.value.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
-    assert [problem["where"] for problem in refusal.value.detail] == ["/name"]
+    # The problems, as `settings_files` raises them: a detail may be any JSON,
+    # though Starlette types it a str.
+    problems = cast(list[dict[str, Any]], refusal.value.detail)
+    assert [problem["where"] for problem in problems] == ["/name"]
 
 
 async def test_what_the_file_cant_be_is_said_at_its_place(test_client: TestClient, test_session: TestSession):

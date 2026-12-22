@@ -388,7 +388,8 @@ _oidc_discovery_document: dict | None = None
 async def oidc_discovery(client: AsyncClient) -> dict:
     """The issuer's discovery document, fetched once."""
     global _oidc_discovery_document
-    if _oidc_discovery_document is None:
+    document = _oidc_discovery_document
+    if document is None:
         response = await client.get(
             oidc_issuer + "/.well-known/openid-configuration"
         )
@@ -397,8 +398,8 @@ async def oidc_discovery(client: AsyncClient) -> dict:
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="The sign-on provider's discovery document is unavailable",
             )
-        _oidc_discovery_document = response.json()
-    return _oidc_discovery_document
+        document = _oidc_discovery_document = response.json()
+    return document
 
 
 async def oidc_endpoints(client: AsyncClient) -> OIDCConfig:

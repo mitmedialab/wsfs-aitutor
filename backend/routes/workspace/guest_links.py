@@ -245,7 +245,7 @@ async def revoke(session: AsyncSession, workspace_ids: list[ID]) -> None:
             delete(WorkspaceSubscription)
             .where(col(WorkspaceSubscription.workspace_id).in_(workspace_ids))
             .where(col(WorkspaceSubscription.by_guest_link))
-            .returning(WorkspaceSubscription.user_id)
+            .returning(col(WorkspaceSubscription.user_id))
         )
     ).scalars().all()
     if guest_link_users:

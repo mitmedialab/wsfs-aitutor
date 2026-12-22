@@ -11,7 +11,7 @@ from sqlmodel import Field, SQLModel, and_, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from abc import ABC as IsAbstractClass
-from typing import ClassVar, Literal, get_args
+from typing import ClassVar, Literal, TypedDict, get_args
 
 
 WorkspaceKind = Literal["work", "course", "activity", "tutor", "memory"]
@@ -41,6 +41,18 @@ SCOPES: dict[WorkspaceKind, frozenset[str]] = {
 database holds every row to this (`workspaces_scope_check`)."""
 
 SCOPE_COLUMNS = ("course_id", "activity_id", "for_workspace_id", "user_id")
+
+
+class Scope(TypedDict, total=False):
+    """A workspace's scope columns as keyword arguments, those `SCOPES` names
+    for its kind. TYPED, so that `Workspace(kind=kind, name="", **scope)` is
+    checked as the columns it sets, where a `dict[str, ID]` would be taken
+    for any of the model's arguments."""
+
+    course_id: ID
+    activity_id: ID
+    for_workspace_id: ID
+    user_id: ID
 
 
 def _scope_rule() -> str:

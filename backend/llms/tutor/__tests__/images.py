@@ -5,6 +5,7 @@ is given (`_messages`).
 
 import base64
 import io
+from typing import Any
 
 from PIL import Image as Pillow
 
@@ -72,7 +73,9 @@ def test_images_become_parts_before_the_text() -> None:
     picture = Image(name="plot.png", mime="image/png", data=b"\x89PNG")
     [message] = _messages([ChatMessage(role="user", text="what is this?", images=(picture,))])
     assert message["role"] == "user"
-    parts = message["content"]
+    content = message["content"]
+    assert isinstance(content, list)
+    parts: list[dict[str, Any]] = [dict(part) for part in content]
     assert [part["type"] for part in parts] == ["text", "image_url", "text"]
     assert parts[0]["text"] == "Image 1: plot.png"
     base64_text = base64.b64encode(b"\x89PNG").decode()

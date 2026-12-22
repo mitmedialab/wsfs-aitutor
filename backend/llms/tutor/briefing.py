@@ -42,10 +42,10 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass, replace
-from typing import Any, Awaitable, Callable, Mapping, Sequence
+from typing import Any, Awaitable, Callable, Mapping, Sequence, Unpack, cast
 from uuid import UUID
 
-from database.models.workspace import Workspace, WorkspaceKind
+from database.models.workspace import Scope, Workspace, WorkspaceKind
 from llms.providers.base import Tool
 from routes import filesystems, roles
 from routes.dependencies import authorize_workspace_access
@@ -147,7 +147,7 @@ async def read_instruction_files(
     admin page previews, too (`routes/admin/activity.preview_instructions`)."""
     async with backend.database.session() as session:
 
-        async def may_read(kind: WorkspaceKind, **scope: UUID) -> bool:
+        async def may_read(kind: WorkspaceKind, **scope: Unpack[Scope]) -> bool:
             probe = Workspace(kind=kind, name="", **scope)
             return await filesystems.access_to(session, asker, probe) is not None
 
@@ -210,7 +210,10 @@ async def instructions(
         )
     ]
     if here.kind != "work":
-        texts.append(f"WHERE THIS QUESTION IS ASKED: {filesystems.ABOUT[here.kind]}")
+        # A `WorkspaceKind`, though the column is a str: the database's scope
+        # check (`workspaces_scope_check`) admits no other kind.
+        kind = cast(WorkspaceKind, here.kind)
+        texts.append(f"WHERE THIS QUESTION IS ASKED: {filesystems.ABOUT[kind]}")
     if answers_staff:
         texts.append(STAFF_NOTICE)
     return texts

@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from sqlmodel import col, select
 
 from datetime import datetime
+from typing import cast
 
 
 router = APIRouter(prefix="/activity")
@@ -114,14 +115,19 @@ async def get_activities_for_user(
     their role in that course hides one, and they wait for its release
     unless they administer that course (`routes/roles.py`). What the
     workspace page lists for somebody who arrives without an activity."""
-    memberships = (
-        await db_session.exec(
-            select(Course, CourseEnrollment.role)
-            .join(CourseEnrollment, CourseEnrollment.MatchToCourse())
-            .where(CourseEnrollment.user_id == user_id)
-            .order_by(col(Course.name), col(Course.id))
-        )
-    ).all()
+    # Each role a `CourseRole`, though the column is a str: its check
+    # constraint admits no other (`roles.role_in_course` says the same).
+    memberships: list[tuple[Course, CourseRole]] = [
+        (course, cast(CourseRole, role))
+        for course, role in (
+            await db_session.exec(
+                select(Course, CourseEnrollment.role)
+                .join(CourseEnrollment, CourseEnrollment.MatchToCourse())
+                .where(CourseEnrollment.user_id == user_id)
+                .order_by(col(Course.name), col(Course.id))
+            )
+        ).all()
+    ]
     role_in = {course.id: role for course, role in memberships}
 
     events = (

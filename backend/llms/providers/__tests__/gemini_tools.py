@@ -111,7 +111,7 @@ async def test_the_turn_keeps_the_models_own_parts(monkeypatch):
     # it came; the empty closing part carries nothing and is dropped.
     parts = [genai.Part.model_validate(part) for part in turn["gemini_parts"]]
     assert [part.text for part in parts] == ["Let me look.", None]
-    assert parts[1].function_call.name == "weather"
+    assert parts[1].function_call is not None and parts[1].function_call.name == "weather"
     assert parts[1].thought_signature == SIGNATURE
 
 

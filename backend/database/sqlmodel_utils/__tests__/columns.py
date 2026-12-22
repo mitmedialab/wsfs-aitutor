@@ -48,7 +48,7 @@ async def test_an_enum_is_stored_by_value_not_by_name(test_session: TestSession)
     test_session.add(Row(color=Color.RED))
     await test_session.commit()
 
-    raw_value = (await test_session.exec(text(f'SELECT color FROM "{Row.Get_Tablename()}"'))).one()
+    raw_value = (await test_session.exec(text(f'SELECT color FROM "{Row.Get_Tablename()}"'))).one()  # type: ignore[call-overload]
     assert raw_value == ("red-as-stored",)
 
 

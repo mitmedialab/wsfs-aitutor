@@ -45,7 +45,7 @@ async def set_platform_admin(email: str, admin: bool = True) -> User:
 
 
 async def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="platform-admin", description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(prog="platform-admin", description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("email")
     parser.add_argument("--remove", action="store_true", help="make them an ordinary account again")
     args = parser.parse_args(argv)

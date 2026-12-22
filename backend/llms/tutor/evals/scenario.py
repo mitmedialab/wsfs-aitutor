@@ -103,7 +103,7 @@ def _runs(raw: Any) -> tuple[Run, ...]:
 
 
 def load(path: Path | str) -> Scenario:
-    data = yaml.safe_load(Path(path).read_text())
+    data: dict[str, Any] = yaml.safe_load(Path(path).read_text())
     turns = tuple(
         Turn(
             say=turn["say"],

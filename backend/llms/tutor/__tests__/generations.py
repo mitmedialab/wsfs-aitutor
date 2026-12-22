@@ -16,7 +16,7 @@ import pytest
 
 from llms.providers.base import Tool, ToolCall
 from llms.tutor import tutor as tutoring
-from llms.tutor.tutor import LIFETIME_AFTER_END, AnswerRecord, ChatMessage, Generations, Usage
+from llms.tutor.tutor import LIFETIME_AFTER_END, AnswerRecord, ChatMessage, Generations, ThinkingEffort, Usage
 
 ASKED = [ChatMessage(role="user", text="Why does this loop never end?")]
 
@@ -65,8 +65,16 @@ class _Scripted:
         self.conversations: list[tuple[list[Any], Sequence[Any]]] = []
         self.choices: list[str] = []
 
-    def find_default_level(self, model: str | None = None) -> str:
+    offered_models: Sequence[str] = ("default-model", "other-model")
+
+    def list_thinking_levels(self, model: str | None = None) -> Sequence[ThinkingEffort]:
+        return ()
+
+    def find_default_level(self, model: str | None = None) -> ThinkingEffort | None:
         return "low" if model == "other-model" else "default"
+
+    def find_nearest_level(self, model: str | None, level: ThinkingEffort) -> ThinkingEffort:
+        return level
 
     def messages(self, conversation: Sequence[ChatMessage]) -> list[Any]:
         return [{"role": one.role, "content": one.text} for one in conversation]

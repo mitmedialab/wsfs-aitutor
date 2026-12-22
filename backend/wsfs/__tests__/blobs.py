@@ -108,8 +108,10 @@ async def test_filesystem_stores_of_one_blob_at_once_leave_it_whole_and_nothing_
             await asyncio.sleep(0)
         return sizes
 
-    results = await asyncio.gather(*(store.store(digest, data) for _ in range(8)), keep_reading())
-    assert all(results[:8])
-    assert results[8] <= {len(data)}
+    stored, sizes = await asyncio.gather(
+        asyncio.gather(*(store.store(digest, data) for _ in range(8))), keep_reading()
+    )
+    assert all(stored)
+    assert sizes <= {len(data)}
     assert await store.read(digest) == data
     assert [path.name for path in (tmp_path / "blobs").iterdir()] == [digest]
