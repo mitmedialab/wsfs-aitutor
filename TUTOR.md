@@ -262,7 +262,12 @@ cost anyway.
 `TUTOR_PREFILL_DEADLINE_MS` and `TUTOR_PREFILL_THRESHOLD` change the other
 two. Each answer keeps what its prefill did (`ChatPrefill`, the table
 `wsfs_chat_prefills`): the decider, what became of it, how long it took,
-every read's probability and what went. Two ways to compare deciders:
+every read's probability and what went, and the screen it chose from
+(`screen`, `prefill.screen_record`: the focused file, each file on screen
+with its kind and size, the tabs behind, the rule's budget, and every read
+a decider would be asked about, a decider or not; paths and sizes, never
+contents). Each tool call in the answer's `parts` keeps the round it was
+made in (`round`, from 0). Two ways to compare deciders:
 - `EVAL_DECIDERS="jev;claude-haiku-5-5" ./backend/cli/test.sh
   llms/tutor/evals/__tests__/prefill_cases.py`: each decider on hand-labelled
   questions (`evals/prefill_cases.yaml`), for recall, precision and time,
@@ -272,6 +277,43 @@ every read's probability and what went. Two ways to compare deciders:
   reads and tokens per turn. `before` is as it was before the prefill.
 
 The keys go in `backend/.test.env`, which git ignores.
+
+**How the tutor reads** (`backend/llms/tutor/evals/reading.py`) is the
+report that says whether the prefill pays, from what answers keep: for each
+answer, the focused file's kind, how many files were on screen and tabs
+behind, what went up front, every read the tutor made itself
+(`read_file`, `read_board`, `read_document`, `read_run_output`,
+`search_files`, `list_files`, `file_history`) and the round it made it in,
+and tokens and time. Each read is told apart by what it was of (the
+focused file, another on screen, a tab behind, the instructions above a
+starter file, a file not open, a picture, a run's output, the tutor's own
+folders, a search or listing) and by whether the prefill could have made
+it: it went up front already (a re-read), the rule at today's budget would
+send it, a decider was asked and said no (a miss), a decider could have
+been asked (a candidate), or neither. Run it on the host whose backend is
+running, production included:
+
+```bash
+./backend/cli/tutor-reading.sh             # the last 7 days
+./backend/cli/tutor-reading.sh --days 30   # --since/--until (ISO 8601), --all
+./backend/cli/tutor-reading.sh --each      # a line per answer too
+./backend/cli/tutor-reading.sh --json      # the counts as JSON
+```
+
+It reads only, twice over: its connection makes every transaction read only
+(`default_transaction_read_only`), and the report runs in one `READ ONLY`
+transaction, rolled back. It prints counts and categories, never a
+question, an answer, a file's text, a user or a path (`--each` numbers the
+answers and names none). What it cannot show: whether a read sent up front
+and not read again was needed (only that the tutor read nothing more); the
+rounds of an answer kept before parts kept their round, which only the words
+between calls tell apart (shown as "at least"); and where a read was for an
+answer whose prefill kept no screen ("where unknown"). `read_run_output`
+with no path is counted as the focused file's runs, or the only file
+showing runs. The live evaluation writes the same report as `reading.md`
+beside its own. Scripted tutors follow their scripts, so the scripted
+scenarios (`evals/__tests__/reading.py`) prove the counting, not how a real
+model reads.
 
 **Which file a tool means.** More than one board or document can be on
 screen, side by side. Every tool that reads or changes a board or a

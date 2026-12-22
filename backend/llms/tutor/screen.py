@@ -428,51 +428,63 @@ async def build_up_front_context(
     try:
         if settings.decider is not None:
             record = replace(record, decider=settings.decider.name, outcome="nothing to decide")
-            candidates = prefill.candidates(
-                prefill.Inputs(
-                    query=query,
-                    boards=[(one.path, board_summary(one), one.editor.picture_sha256) for one in contents.boards],
-                    documents=[
-                        (
-                            one.path,
-                            document.brief(one.editor.kind, one.editor.model_text or "", one.editor.description or ""),
-                            len(contents.text_of(one)),
-                            one.editor.picture_sha256,
-                        )
-                        for one in contents.documents
-                    ],
-                    files=files,
-                    starter_metadata=starter_metadata or {},
-                    whole=frozenset(rule.whole_paths),
-                    pictures=frozenset(rule.picture_paths),
-                    texts=frozenset(rule.file_paths),
-                )
+        # THE CANDIDATES ARE FOUND FOR EVERY QUESTION, a decider or not, and
+        # kept with the screen (`prefill.screen_record`): what a decider
+        # could have sent is then known of every answer, and the tutor's own
+        # reads are measured against it (`evals/reading.py`). Finding them
+        # reads nothing.
+        sizes = {one.path: len(contents.text_of(one)) for one in (*contents.boards, *contents.documents)}
+        candidates = prefill.candidates(
+            prefill.Inputs(
+                query=query,
+                boards=[(one.path, board_summary(one), one.editor.picture_sha256) for one in contents.boards],
+                documents=[
+                    (
+                        one.path,
+                        document.brief(one.editor.kind, one.editor.model_text or "", one.editor.description or ""),
+                        sizes[one.path],
+                        one.editor.picture_sha256,
+                    )
+                    for one in contents.documents
+                ],
+                files=files,
+                starter_metadata=starter_metadata or {},
+                whole=frozenset(rule.whole_paths),
+                pictures=frozenset(rule.picture_paths),
+                texts=frozenset(rule.file_paths),
             )
-            if candidates:
-                where = await describe_screen(view, query, starter_metadata, listing=False)
-                state = prefill.state_for(query.text, conversation, where, [_said(one) for one in rule_reads])
-                asked_at = clock()
-                outcome, judgment, error = await prefill.decide(settings.decider, state, candidates, settings.deadline)
+        )
+        on_screen = {one.path for one in query.files_on_screen}
+        shown_above = [above for path, above in (starter_metadata or {}).items() if path in on_screen]
+        record = replace(
+            record,
+            screen=prefill.screen_record(query, files, sizes, shown_above, candidates, settings.most_text),
+        )
+        if settings.decider is not None and candidates:
+            where = await describe_screen(view, query, starter_metadata, listing=False)
+            state = prefill.state_for(query.text, conversation, where, [_said(one) for one in rule_reads])
+            asked_at = clock()
+            outcome, judgment, error = await prefill.decide(settings.decider, state, candidates, settings.deadline)
+            record = replace(
+                record,
+                outcome=outcome,
+                decision_milliseconds=round((clock() - asked_at) * 1000),
+                error=error,
+            )
+            if judgment is not None:
+                chosen = prefill.pick(
+                    candidates,
+                    judgment.probabilities,
+                    settings.threshold,
+                    most_pictures=max(0, prefill.MOST_PICTURES - len(rule.picture_paths)),
+                )
                 record = replace(
                     record,
-                    outcome=outcome,
-                    decision_milliseconds=round((clock() - asked_at) * 1000),
-                    error=error,
+                    model=judgment.model,
+                    probabilities=dict(judgment.probabilities),
+                    chosen=tuple(one.read.key for one in chosen),
+                    cost=judgment.cost,
                 )
-                if judgment is not None:
-                    chosen = prefill.pick(
-                        candidates,
-                        judgment.probabilities,
-                        settings.threshold,
-                        most_pictures=max(0, prefill.MOST_PICTURES - len(rule.picture_paths)),
-                    )
-                    record = replace(
-                        record,
-                        model=judgment.model,
-                        probabilities=dict(judgment.probabilities),
-                        chosen=tuple(one.read.key for one in chosen),
-                        cost=judgment.cost,
-                    )
     except Exception as reason:  # noqa: BLE001 -- the prefill never fails a question
         chosen = ()
         record = replace(record, outcome="failed", error=f"{type(reason).__name__}: {reason}")

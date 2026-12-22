@@ -332,7 +332,16 @@ async def test_up_front_is_where_they_are_and_the_small_files_on_screen_as_read_
     assert "- main.py (focused), 4 lines; its text is below, as read_file gives it" in context.text
     assert "- big.py, 3001 lines\n" in context.text + "\n" and "x = 1" not in context.text
     assert context.images == ()
-    assert context.record == prefill.Record(outcome="rule", rule=("read_file main.py",), milliseconds=context.record.milliseconds)
+    assert context.record == prefill.Record(
+        outcome="rule", rule=("read_file main.py",), milliseconds=context.record.milliseconds, screen=context.record.screen
+    )
+    kept = context.record.screen
+    assert kept["focused"] == "main.py" and kept["behind"] == [] and kept["text_budget"] == prefill.MOST_TEXT_UP_FRONT
+    assert [(one["path"], one["kind"], one["size"] > prefill.MOST_TEXT_UP_FRONT) for one in kept["on_screen"]] == [
+        ("main.py", "code", False),
+        ("big.py", "code", True),
+    ]
+    assert "read_file big.py" in kept["candidates"], "what a decider could have sent is kept, though none was asked"
 
 
 class _Decider:

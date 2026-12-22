@@ -10,7 +10,8 @@ Needs the keys of every provider named (`.env.example`); skipped otherwise.
 prefill, separated by semicolons (`prefill.settings_named`): `before` as it
 was before the prefill, `rule` the rule alone, any other a decider with the
 rule. The report's first table then compares their rounds, reads, tokens
-and time per turn. Without it, the deployment's own (`TUTOR_PREFILL_MODEL`).
+and time per turn, and `reading.md` beside it says what each read was of and
+whether the prefill could have sent it (`evals/reading.py`). Without it, the deployment's own (`TUTOR_PREFILL_MODEL`).
 For each model, each scenario is run `EVAL_REPEATS` times (models are not
 deterministic: one pass proves little), the judge model scores the rubric,
 and one report is written for the whole run. `EVAL_RECORD=dir` keeps a
@@ -29,8 +30,9 @@ from pathlib import Path
 import pytest
 
 from conftest import TestClient, TestSession
+from database.root import Database
 from llms.tutor import prefill
-from llms.tutor.evals import report
+from llms.tutor.evals import reading, report
 from llms.tutor.evals.judge import ModelJudge, NoJudge
 from llms.tutor.evals.models import Recorder, Replayer, live_tutor
 from llms.tutor.evals.runner import run_scenario
@@ -41,7 +43,7 @@ REPLAY = os.environ.get("EVAL_REPLAY")
 pytestmark = pytest.mark.skipif(not MODELS and not REPLAY, reason="EVAL_MODELS (with keys) or EVAL_REPLAY to run")
 
 
-async def test_every_model_on_every_scenario(test_session: TestSession, test_client: TestClient):
+async def test_every_model_on_every_scenario(test_session: TestSession, test_client: TestClient, test_db: Database):
     repeats = int(os.environ.get("EVAL_REPEATS", "1"))
     record = os.environ.get("EVAL_RECORD")
     judge = ModelJudge(live_tutor(os.environ["EVAL_JUDGE"])) if os.environ.get("EVAL_JUDGE") else NoJudge()
@@ -63,7 +65,9 @@ async def test_every_model_on_every_scenario(test_session: TestSession, test_cli
                     results.append(await run_scenario(scenario, make, test_session, test_client, judge, prefilling))
                     if record and not REPLAY:
                         recorder.save(cassette)
-    page = report.write(results, Path(os.environ.get("EVAL_REPORT_DIR", "evals-out")), "live")
+    folder = Path(os.environ.get("EVAL_REPORT_DIR", "evals-out"))
+    page = report.write(results, folder, "live")
+    (folder / "reading.md").write_text((await reading.report(test_db.engine)).as_text(each=True))
     failing = [r for r in results if not r.passed]
     allowed = float(os.environ.get("EVAL_MAX_FAIL_RATE", "0"))
     assert len(failing) <= allowed * len(results), f"{len(failing)}/{len(results)} runs failed a hard check; see {page}"
