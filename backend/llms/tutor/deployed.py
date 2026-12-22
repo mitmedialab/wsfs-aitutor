@@ -22,6 +22,7 @@ arrives. See `Workspace.svelte`.
 import logging
 import os
 
+import mode
 from llms import deciders
 from llms.tutor import prefill
 from llms.tutor.llm import Tutor
@@ -35,10 +36,16 @@ def _prefill_settings() -> prefill.Settings:
     """`TUTOR_PREFILL_MODEL` (`deciders.from_setting`), with
     `TUTOR_PREFILL_DEADLINE_MS` and `TUTOR_PREFILL_THRESHOLD` when set.
 
+    UNSET, IT IS OPENROUTER'S (`deciders.DEFAULT`) whenever
+    `OPENROUTER_API_KEY` is set, and otherwise none; `off` turns it off. Not
+    in the test suite (`ENVIRONMENT=test`), whose questions must not reach a
+    service, whatever keys `backend/.test.env` holds for the evaluations.
+
     A decider that cannot be asked -- its key is not set, nobody serves its
     model -- is logged and left out: the tutor answers with the rule alone,
     as it did before there were deciders."""
-    setting = os.getenv("TUTOR_PREFILL_MODEL") or ""
+    default = deciders.DEFAULT if os.getenv("OPENROUTER_API_KEY") and not mode.test_mode else ""
+    setting = os.getenv("TUTOR_PREFILL_MODEL", default)
     try:
         decider = deciders.from_setting(setting)
     except deciders.DecisionError as reason:

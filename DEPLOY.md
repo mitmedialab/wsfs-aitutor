@@ -112,7 +112,7 @@ production:
 | `COLLABORATION`, `LIVEBLOCKS_SECRET_KEY` | `liveblocks`, and the project's secret key |
 | `BLOB_S3_BUCKET`, `BLOB_S3_PREFIX`, `AWS_REGION`, `BLOB_S3_ACCESS_KEY_ID`, `BLOB_S3_SECRET_ACCESS_KEY` | the bucket, a prefix such as `blobs/`, its region, and the IAM user's keys |
 | `CLAUDE_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` | the providers you use |
-| `TUTOR_PREFILL_MODEL`, `TYPESAFE_API_KEY` | optional: a decider that guesses what else to send with each question ([TUTOR.md](TUTOR.md), "The prefill"). Empty sends small files, boards and documents by a fixed rule |
+| `TUTOR_PREFILL_MODEL`, `TYPESAFE_API_KEY` | optional: a decider that guesses what else to send with each question ([TUTOR.md](TUTOR.md), "The prefill"). Unset, OpenRouter's Clef Flash whenever `OPENROUTER_API_KEY` is set; `off` sends small files, boards and documents by a fixed rule alone |
 | `OIDC_*`, `GITHUB_*`, `MICROSOFT_*` | the sign-in providers you use |
 | `ZOOM_VIDEO_SDK_KEY`, `ZOOM_VIDEO_SDK_SECRET`, `DESMOS_API_KEY` | if you use them |
 

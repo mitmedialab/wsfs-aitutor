@@ -31,9 +31,13 @@ list everything.
 - **The tutor's model providers** (Anthropic, Google, OpenAI, OpenRouter) are
   services with their own terms, reached with the deployment's own keys. Their
   Python SDKs are MIT (`anthropic`) or Apache-2.0 (`openai`, `google-genai`).
-- **A prefill decider** (`TUTOR_PREFILL_MODEL`), when one is set, is another
-  such service: TypeSafe (Jev), OpenRouter's Decisions API, or one of the model
-  providers above. It is sent each question's text, the last four lines of the
+- **A prefill decider** is another such service: OpenRouter's Decisions API
+  by default whenever `OPENROUTER_API_KEY` is set (Cloudflare's Clef Flash,
+  `deciders.DEFAULT`; `TUTOR_PREFILL_MODEL=off` turns it off), or TypeSafe
+  (Jev), or one of the model providers above. Each request to OpenRouter asks
+  for providers that neither keep nor train on it (`data_collection: deny`,
+  `zdr`); OpenRouter accepts that, and its answer does not say whether it
+  routed by it. It is sent each question's text, the last four lines of the
   conversation before it, and what the tutor is told of the files on screen:
   their paths and sizes, the lines in view, how the latest run ended (its error
   line), a board's items by kind and a document's title. Never a file's text.

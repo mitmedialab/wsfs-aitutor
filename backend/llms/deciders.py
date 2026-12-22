@@ -19,13 +19,16 @@ TWO KINDS, ONE INTERFACE (`Decider.judge`):
                     little as it can. Slower, uncalibrated: there to compare
                     against, and for a deployment with no decision model's key.
 
-`from_setting` reads the deployment's choice (`TUTOR_PREFILL_MODEL`):
+`from_setting` reads the deployment's choice (`TUTOR_PREFILL_MODEL`; unset,
+`DEFAULT` whenever `OPENROUTER_API_KEY` is, `deployed.py`):
 
   (empty), off   no decider: the prefill's rule alone.
   jev            Jev, pinned (`JEV`, `JEV_ON_OPENROUTER`): from TypeSafe when
                  `TYPESAFE_API_KEY` is set, else through OpenRouter with
-                 `OPENROUTER_API_KEY`.
+                 `OPENROUTER_API_KEY`. UNTESTED FROM TYPESAFE ITSELF: only
+                 through OpenRouter has it been asked for real (2026-12-22).
   jev:<model>    a Jev of TypeSafe's naming (`jev-latest`), from TypeSafe.
+                 Untested likewise.
   decisions:<m>  any model OpenRouter's Decisions API serves, by its id
                  (`decisions:cloudflare/clef-flash`).
   anything else  a chat model's id (`claude-haiku-5-5`), as `llm.py` names them.
@@ -64,6 +67,22 @@ TYPESAFE_URL = "https://api.typesafe.ai/v1/systemone"
 OPENROUTER_DECISIONS_URL = "https://openrouter.ai/api/v1/decisions"
 """OpenRouter's Decisions API: the same body and answers as TypeSafe's, for
 Jev and for the other decision models it serves."""
+
+DEFAULT = "decisions:cloudflare/clef-flash"
+"""The decider a deployment with `OPENROUTER_API_KEY` and no
+`TUTOR_PREFILL_MODEL` runs: OpenRouter's Decisions API, serving Cloudflare's
+Clef Flash. Chosen on the prefill's labelled cases (`evals/prefill_cases.yaml`,
+three times each, 2026-12-22): every read right, 48 of 48, at a median of
+262 ms (432 ms at p95, inside the one-second deadline) and $0.000015 a
+question. Jev, through OpenRouter, had 92% recall and precision at the same
+threshold, and was faster (137 ms)."""
+
+OPENROUTER_DATA_POLICY = {"data_collection": "deny", "zdr": True}
+"""Asked of OpenRouter with every decision (its provider preferences): only
+providers that neither keep nor train on what they are sent. A decider is
+shown the student's question and the last lines of their conversation. The
+Decisions API accepts it; whether it routes by it, its answer does not say,
+so THIRD_PARTY.md says so too."""
 
 JEV = "jev-1.14.0"
 """The Jev that `jev` asks TypeSafe for. PINNED, not `jev-latest`: TypeSafe
@@ -176,6 +195,7 @@ class DecisionsDecider:
             "model": self.model,
             "state": dict(state),
             "questions": {key: _noul(question) for key, question in questions.items()},
+            **({"provider": OPENROUTER_DATA_POLICY} if self.url == OPENROUTER_DECISIONS_URL else {}),
         }
         started = time.monotonic()
         try:

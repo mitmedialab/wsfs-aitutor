@@ -208,3 +208,39 @@ def test_the_setting_names_the_decider_and_jev_comes_from_typesafe_when_its_key_
 
     both = _setting("jev, claude-haiku-5-5", {"TYPESAFE_API_KEY": "t"}, [_Chat("claude-haiku-5-5", "")])
     assert isinstance(both, Several) and both.name == "jev,claude-haiku-5-5"
+
+
+async def test_openrouter_is_asked_for_providers_that_neither_keep_nor_train_on_what_they_are_sent():
+    seen: list[httpx.Request] = []
+    reply = {"model": "cloudflare/clef-flash", "answers": {"q0": {"type": "noul", "noul": 0.5}}}
+    decider = DecisionsDecider(
+        name=deciders.DEFAULT,
+        model="cloudflare/clef-flash",
+        url=deciders.OPENROUTER_DECISIONS_URL,
+        key="k",
+        client=_decisions(reply, seen=seen),
+    )
+    await decider.judge(STATE, QUESTIONS)
+    [request] = seen
+    assert json.loads(request.content)["provider"] == {"data_collection": "deny", "zdr": True}
+
+
+def test_a_deployment_with_an_openrouter_key_and_no_setting_asks_openrouter_s_default(monkeypatch: pytest.MonkeyPatch):
+    import mode
+    from llms.tutor import deployed
+
+    monkeypatch.setattr(mode, "test_mode", False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "o")
+    monkeypatch.delenv("TUTOR_PREFILL_MODEL", raising=False)
+    chosen = deployed._prefill_settings().decider  # pyright: ignore[reportPrivateUsage]
+    assert isinstance(chosen, DecisionsDecider) and chosen.name == deciders.DEFAULT
+    assert (chosen.url, chosen.model) == (deciders.OPENROUTER_DECISIONS_URL, "cloudflare/clef-flash")
+
+    monkeypatch.setenv("TUTOR_PREFILL_MODEL", "off")
+    assert deployed._prefill_settings().decider is None, "off is off"  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.delenv("TUTOR_PREFILL_MODEL")
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    assert deployed._prefill_settings().decider is None, "no key, no default"  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setenv("OPENROUTER_API_KEY", "o")
+    monkeypatch.setattr(mode, "test_mode", True)
+    assert deployed._prefill_settings().decider is None, "the test suite never asks a service"  # pyright: ignore[reportPrivateUsage]

@@ -255,11 +255,20 @@ cost anyway.
 
 | `TUTOR_PREFILL_MODEL` | decider |
 | --- | --- |
+| unset | `decisions:cloudflare/clef-flash` (`deciders.DEFAULT`) when `OPENROUTER_API_KEY` is set; otherwise none |
 | empty, or `off` | none: the rule alone |
-| `jev` | TypeSafe's Jev decision model (pinned, `deciders.JEV`): from TypeSafe with `TYPESAFE_API_KEY`, else through OpenRouter's Decisions API with `OPENROUTER_API_KEY` |
-| `jev:<model>` | a Jev by TypeSafe's name (`jev-latest`), from TypeSafe |
+| `jev` | TypeSafe's Jev decision model (pinned, `deciders.JEV`): from TypeSafe with `TYPESAFE_API_KEY` (untested), else through OpenRouter's Decisions API with `OPENROUTER_API_KEY` |
+| `jev:<model>` | a Jev by TypeSafe's name (`jev-latest`), from TypeSafe (untested) |
 | `decisions:<model>` | any model OpenRouter's Decisions API serves (`decisions:cloudflare/clef-flash`) |
-| a chat model's id | that model, asked for the probabilities as JSON, thinking off (`claude-haiku-5-5`, `gemini-3.5-flash-lite`) |
+| a chat model's id | that model, asked for the probabilities as JSON, thinking off (`claude-haiku-5-5`, `gemini-3.5-flash-lite`). For comparing: on 2026-12-22 the two tried took about a second and said no to everything |
+
+THE DEFAULT IS OPENROUTER'S. On the labelled cases (`evals/prefill_cases.yaml`,
+three times each, 2026-12-22), Clef Flash through OpenRouter got every read
+right (48 of 48) at a median of 262 ms and $0.000015 a question; Jev through
+OpenRouter had 92% recall and precision and a median of 137 ms. Each request
+asks OpenRouter for providers that neither keep nor train on what they are
+sent (`deciders.OPENROUTER_DATA_POLICY`); the Decisions API accepts it, and
+does not say whether it routed by it.
 | several, with commas | all at once; each read takes the highest probability any gave. For comparing them |
 
 `TUTOR_PREFILL_DEADLINE_MS` and `TUTOR_PREFILL_THRESHOLD` change the other
