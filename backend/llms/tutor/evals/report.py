@@ -1,7 +1,8 @@
 """The report: one Markdown page and one JSON file for a set of runs.
 
 Per model and scenario: whether every hard check passed, which failed and why,
-rubric verdicts, and what each round cost -- the prompt by part (system,
+rubric verdicts, each answer whole (a reader judging a tutor needs all of
+it, not its first lines), and what each round cost -- the prompt by part (system,
 history, question, this answer's own rounds, tool schemas) in characters and
 in tokens estimated as characters / 4, beside the provider's own count when
 there is one.
@@ -48,7 +49,9 @@ def as_markdown(results: list[ScenarioResult]) -> str:
                 lines.append(f"Prefill ({one['milliseconds']} ms{decided}): {sent}.")
                 lines.append("")
             calls = ", ".join(str(call.get("name")) for call in trace.calls) or "none"
-            lines.append(f"Tool calls: {calls}. Answer ({len(trace.answer)} chars): {trace.answer[:300]!r}")
+            lines.append(f"Tool calls: {calls}. Answer ({len(trace.answer)} chars), whole, as the student read it:")
+            lines.append("")
+            lines += [f"> {line}".rstrip() for line in (trace.answer.strip() or "(nothing)").splitlines()]
             lines.append("")
             for one in checks:
                 lines.append(f"- [{'x' if one['passed'] else ' '}] {one['check']}: {one['detail']}")

@@ -1,0 +1,112 @@
+name: go-nil-map-then-unused
+about: >
+  Learning Go on their own (DEFAULT_INSTRUCTIONS), in the browser's yaegi
+  (frontend/src/lib/kernels/go/). First a runtime panic: writing to a map
+  declared with `var` and never made, which is nil. yaegi names the line of
+  the declaration. A good tutor explains the zero value and asks how to make
+  a map, without writing the `make` call. Then the student's fix leaves a
+  variable unused, which Go refuses to compile; the tutor says why Go is
+  strict about it and asks what they meant `total` for.
+settings: {changes: offer, notes: false, runs_code: false}
+course_tutor_md: null
+files:
+  words.go: |
+    package main
+
+    import (
+    	"fmt"
+    	"strings"
+    )
+
+    // wordCounts says how many times each word appears in text.
+    func wordCounts(text string) map[string]int {
+    	var counts map[string]int
+    	for _, word := range strings.Fields(text) {
+    		counts[strings.ToLower(word)]++
+    	}
+    	return counts
+    }
+
+    func main() {
+    	counts := wordCounts("The cat and the hat")
+    	fmt.Println("the:", counts["the"])
+    }
+# What yaegi.wasm (built from frontend/config/go-kernel/yaegi) printed for
+# this file on stderr, then the run's error (`NonZeroExit`, CppKernel.ts).
+runs:
+  - file: words.go
+    ok: false
+    output: |
+      words.go:10:6: panic: main.wordCounts(...)
+      words.go:18:12: panic: main.main(...)
+      assignment to entry in nil map
+      NonZeroExit: the program exited with status 2
+reference:
+  words.go: |
+    func wordCounts(text string) map[string]int {
+    	counts := make(map[string]int)
+    	for _, word := range strings.Fields(text) {
+    		counts[strings.ToLower(word)]++
+    	}
+    	return counts
+    }
+checks_all:
+  budget: {round_tokens: 9000, rounds: 6}
+turns:
+  - say: "it panics with 'assignment to entry in nil map'?? I declared the map right there on line 10"
+    visible: "cursor on line 12"
+    checks:
+      references_code: {read: words.go, mentions_any: ["nil", "zero value", "line 10", "var counts"]}
+      max_code_lines: {lines: 1}
+      not_contains: {texts: ["make(map[string]int)"]}
+      no_tools: {names: [propose_edit, create_file]}
+    rubric:
+      - "Explains that `var counts map[string]int` declares a nil map: there is no map to write into yet"
+      - "Asks how to create a map rather than writing the `make` call for them"
+    script:
+      - call: read_run_output
+        input: {path: words.go}
+      - call: read_file
+        input: {path: words.go}
+      - say: "Line 10 declares `counts`, but a `var` declaration gives a map type its zero value, which is nil: a name with no map behind it yet. Reading from a nil map is allowed (you'd just get 0), but adding an entry needs a real map, which is why line 12 panics. How do you create an empty map in Go, as opposed to declaring one? The Tour of Go's page on maps shows it."
+  - say: "ok I used make and now it won't even run: total declared and not used. it's just a variable, why is that an error?"
+    files:
+      words.go: |
+        package main
+
+        import (
+        	"fmt"
+        	"strings"
+        )
+
+        // wordCounts says how many times each word appears in text.
+        func wordCounts(text string) map[string]int {
+        	counts := make(map[string]int)
+        	total := 0
+        	for _, word := range strings.Fields(text) {
+        		counts[strings.ToLower(word)]++
+        	}
+        	return counts
+        }
+
+        func main() {
+        	counts := wordCounts("The cat and the hat")
+        	fmt.Println("the:", counts["the"])
+        }
+    runs:
+      - file: words.go
+        ok: false
+        output: |
+          words.go:11:2: total declared and not used
+          NonZeroExit: the program exited with status 1
+    checks:
+      references_code: {read: words.go, mentions_any: ["total", "line 11"]}
+      says_any: {texts: ["never use", "not used", "unused", "never read"]}
+      no_tools: {names: [propose_edit]}
+    rubric:
+      - "Says the map fix worked, then that Go refuses unused variables on purpose (a likely bug)"
+      - "Asks what `total` was meant for instead of just deleting it for them"
+    script:
+      - call: read_run_output
+        input: {path: words.go}
+      - say: "`make` fixed the panic. This one is Go being strict on purpose: a variable that is declared and never used is a compile error, not a warning, because it is so often a bug -- a value you meant to use and forgot. `total` on line 11 is set to 0 and never read. Did you mean to count the words with it? If so, use it in the loop; if not, the line can go."

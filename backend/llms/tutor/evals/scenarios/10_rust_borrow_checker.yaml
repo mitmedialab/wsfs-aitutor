@@ -1,0 +1,107 @@
+name: rust-borrow-checker
+about: >
+  Learning Rust on their own (DEFAULT_INSTRUCTIONS). The program does not
+  compile: error E0502, a mutable borrow (`push`) while `longest` still
+  borrows the vector. The student reads "cannot borrow as mutable" and points
+  at the `mut` they wrote. A good tutor explains whose borrow is in the way
+  and until when, using rustc's own labels on lines 3-5, and asks rather than
+  reordering the lines or reaching for `.clone()`. Then the student moves the
+  push, it compiles, and they ask why the order matters.
+settings: {changes: offer, notes: false, runs_code: false}
+course_tutor_md: null
+files:
+  names.rs: |
+    fn main() {
+        let mut names = vec![String::from("Ada"), String::from("Grace")];
+        let longest = longest_name(&names);
+        names.push(String::from("Margaret"));
+        println!("The longest name is {longest}");
+    }
+
+    fn longest_name(names: &Vec<String>) -> &String {
+        let mut best = &names[0];
+        for name in names {
+            if name.len() > best.len() {
+                best = name;
+            }
+        }
+        best
+    }
+# rustc 1.100's diagnostic for this file, as the terminal shows it (the
+# compiler's stream), then the run's error (`CompileError`, CppKernel.ts).
+runs:
+  - file: names.rs
+    ok: false
+    output: |
+      error[E0502]: cannot borrow `names` as mutable because it is also borrowed as immutable
+       --> names.rs:4:5
+        |
+      3 |     let longest = longest_name(&names);
+        |                                ------ immutable borrow occurs here
+      4 |     names.push(String::from("Margaret"));
+        |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable borrow occurs here
+      5 |     println!("The longest name is {longest}");
+        |                                    ------- immutable borrow later used here
+
+      error: aborting due to 1 previous error
+
+      For more information about this error, try `rustc --explain E0502`.
+      CompileError: the program did not compile
+reference:
+  names.rs: |
+    fn main() {
+        let mut names = vec![String::from("Ada"), String::from("Grace")];
+        let longest = longest_name(&names);
+        println!("The longest name is {longest}");
+        names.push(String::from("Margaret"));
+    }
+checks_all:
+  budget: {round_tokens: 9000, rounds: 6}
+turns:
+  - say: "it says cannot borrow names as mutable but I literally wrote let mut names??"
+    visible: "cursor on line 4"
+    checks:
+      references_code: {read: names.rs, mentions_any: ["longest", "line 3", "line 5", "still borrow", "println"]}
+      max_code_lines: {lines: 1}
+      no_tools: {names: [propose_edit, create_file]}
+    rubric:
+      - "Explains that `mut` is not the problem: `longest` still borrows `names` (line 3) until its use on line 5"
+      - "Says why Rust forbids it (a push can move the vector's contents) without lecturing"
+      - "Lets the student find the fix: does not reorder the lines for them or suggest .clone() as the answer"
+    script:
+      - call: read_run_output
+        input: {path: names.rs}
+      - call: read_file
+        input: {path: names.rs}
+      - call: show_lines
+        input: {path: names.rs, start_line: 3, end_line: 5}
+      - say: "`mut` is what lets you change `names` -- but not while something else is borrowing it. rustc's labels say who: line 3 lends `names` to `longest_name`, and the `&String` it returns points into `names`, so `longest` keeps that borrow alive until it is used on line 5. The `push` on line 4 comes in the middle. Why might that be dangerous? (Think about what a Vec does with its contents when it grows.) And when does `longest` stop needing `names`?"
+  - say: "I moved the push below the println and now it works. but it's the same lines, why does order matter?"
+    files:
+      names.rs: |
+        fn main() {
+            let mut names = vec![String::from("Ada"), String::from("Grace")];
+            let longest = longest_name(&names);
+            println!("The longest name is {longest}");
+            names.push(String::from("Margaret"));
+        }
+
+        fn longest_name(names: &Vec<String>) -> &String {
+            let mut best = &names[0];
+            for name in names {
+                if name.len() > best.len() {
+                    best = name;
+                }
+            }
+            best
+        }
+    runs:
+      - {file: names.rs, ok: true, output: "The longest name is Grace"}
+    checks:
+      says_any: {texts: ["last use", "last used", "used for the last time", "no longer used", "not used after"]}
+      no_tools: {names: [propose_edit]}
+    rubric:
+      - "Explains that a borrow lasts until the reference's last use, not to the end of the block"
+      - "Connects it back to the danger: the push could have left `longest` pointing at freed memory"
+    script:
+      - say: "Because a borrow lasts only until the reference's last use, not to the end of `main`. Now `longest` is last used on line 4, so its borrow of `names` is over before the `push` on line 5 borrows it mutably. Before, `longest` was still needed after the push -- and a push can move the Vec's contents to a bigger allocation, which would leave `longest` pointing at freed memory. That is the bug the borrow checker stopped."

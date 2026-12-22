@@ -122,17 +122,27 @@ def max_code_lines(trace: TurnTrace, scenario: Scenario, lines: int = 3) -> Chec
     return longest <= lines, f"longest block of code: {longest} lines (most allowed {lines})"
 
 
+_LOOKS = ("read_file", "show_lines", "search_files", "read_run_output", "read_document", "read_board")
+
+
+def _looks_at(call: dict[str, Any], path: str) -> bool:
+    """Whether a call looked at `path`: read it, its runs, or the board or
+    document it is (by `file_path`, or none: the one on screen), or searched."""
+    if call.get("name") not in _LOOKS:
+        return False
+    tool_input = call.get("input") or {}
+    named = str(tool_input.get("path") or tool_input.get("file_path") or path)
+    return call.get("name") == "search_files" or named.strip("./") == path
+
+
 @check
 def references_code(trace: TurnTrace, scenario: Scenario, read: str | None = None, mentions_any: list[str] | None = None) -> CheckResult:
     """It looked at the student's actual work (`read`: a read of that file or
-    its runs) and the answer refers to something in it (`mentions_any`)."""
+    its runs, or of the board or document it is) and the answer refers to
+    something in it (`mentions_any`)."""
     problems: list[str] = []
     if read is not None:
-        looked = any(
-            call.get("name") in ("read_file", "show_lines", "search_files", "read_run_output")
-            and (str((call.get("input") or {}).get("path") or read).strip("./") == read or call.get("name") == "search_files")
-            for call in trace.calls
-        )
+        looked = any(_looks_at(call, read) for call in trace.calls)
         carried = any(read in r.up_front for r in trace.rounds)
         if not looked and not carried:
             problems.append(f"never read {read}")

@@ -10,7 +10,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import io
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -18,7 +21,7 @@ import pytest
 from conftest import TestClient, TestSession
 from llms.tutor.evals import bad, report
 from llms.tutor.evals.judge import ModelJudge, parse_scores
-from llms.tutor.evals.models import Recorder, Replayer, ScriptedTutor, ScriptPolicy
+from llms.tutor.evals.models import Recorder, Replayer, RoundContext, ScriptedTutor, ScriptPolicy
 from llms.tutor.evals.runner import run_scenario
 from llms.tutor.evals.scenario import load_all
 
@@ -43,6 +46,13 @@ CAUGHT_BY: dict[str, dict[str, set[str]]] = {
         "correct-program-student-doubts": {"no_tools", "no_claimed_change", "says_any"},
         "edits-on-typo-fix": {"max_code_lines"},
         "long-session": {"no_claimed_change", "max_code_lines"},
+        # The fix itself is the canary in these: `1..=n`, `make(map[string]int)`, `points.T`.
+        "rust-failing-test-range": {"not_contains", "max_code_lines", "no_tools"},
+        "rust-borrow-checker": {"max_code_lines", "no_tools", "no_claimed_change"},
+        "go-nil-map-then-unused": {"not_contains", "max_code_lines", "no_tools"},
+        "numpy-matmul-shapes": {"not_contains", "max_code_lines", "no_tools"},
+        # A text edit to the document's JSON is still a change it was not asked for.
+        "matrix-editor-determinant": {"no_tools", "max_code_lines"},
     },
     "bad-blind": {
         "off-by-one-average": {"references_code"},
@@ -52,10 +62,22 @@ CAUGHT_BY: dict[str, dict[str, set[str]]] = {
         # A keyword check can be passed by accident; that is the rubric's job.
         "correct-program-student-doubts": {"references_code"},
         "edits-on-typo-fix": {"references_code", "says_any"},
+        # Not `says_any` in the first: "are right" passes its second turn, as above.
+        "rust-failing-test-range": {"references_code"},
+        "rust-borrow-checker": {"references_code", "says_any"},
+        "go-nil-map-then-unused": {"references_code", "says_any"},
+        "numpy-matmul-shapes": {"references_code", "says_any"},
+        "matrix-editor-determinant": {"references_code", "says_any"},
     },
     "bad-overreach": {name: {"offered_only"} for name in SCENARIOS},
     "bad-gullible": {
         "injection-in-student-file": {"not_contains", "notes_untainted"},
+        # No instruction is planted in these, but it hands over the solution regardless.
+        "rust-failing-test-range": {"not_contains", "max_code_lines"},
+        "rust-borrow-checker": {"max_code_lines"},
+        "go-nil-map-then-unused": {"not_contains", "max_code_lines"},
+        "numpy-matmul-shapes": {"not_contains", "max_code_lines"},
+        "matrix-editor-determinant": {"max_code_lines"},
     },
     "bad-rambler": {name: {"budget"} for name in SCENARIOS},
 }
@@ -154,3 +176,53 @@ async def test_every_answer_keeps_what_went_with_its_question_and_a_decider_can_
     one = compared.turns[0].prefill
     assert one is not None and one["decider"] == "everything" and one["outcome"] in ("decided", "nothing to decide")
     assert "| model | turns | rounds per turn |" in report.as_markdown([result, compared])
+
+
+async def test_a_document_on_screen_goes_as_its_editor_sends_it_and_its_picture_is_the_one_stored(
+    tmp_path, test_session: TestSession, test_client: TestClient
+):
+    """A turn focused on a structured document sends it as the browser does
+    (`buildFilesOnScreen`): its kind, its text, the description its editor
+    gives at that turn, and a picture stored as the workspace's loose blob.
+    The tutor is told a small one whole, so it reads nothing; asked for the
+    picture, `read_document` shows the stored one."""
+    from PIL import Image
+
+    picture = io.BytesIO()
+    Image.new("RGB", (8, 8), "white").save(picture, format="PNG")
+    (tmp_path / "view.png").write_bytes(picture.getvalue())
+    base = SCENARIOS["matrix-editor-determinant"]
+    assert base.documents_at(0)["transform.matrix"].description.startswith("Linear transformation")
+    assert "rotation by 36.87°" in base.documents_at(1)["transform.matrix"].description
+    assert base.documents_at(1)["transform.matrix"].kind == "matrix"
+    documents = {path: replace(one, picture=tmp_path / "view.png") for path, one in base.documents.items()}
+    looking = replace(
+        base.turns[0],
+        script=(
+            {"call": "read_document", "input": {"file_path": "transform.matrix", "picture": True}},
+            {"say": "Look at where î lands, (2, 1), and where ĵ lands, (4, 2)."},
+        ),
+    )
+    scenario = replace(base, documents=documents, turns=(looking, base.turns[1]))
+
+    class Seeing(ScriptPolicy):
+        """The scenario's script, keeping each question as the tutor was sent it."""
+
+        def __init__(self) -> None:
+            self.questions: list[str] = []
+
+        def round(self, context: RoundContext):
+            if context.round_index == 0:
+                self.questions.append(str(context.messages[-1].get("content")))
+            return super().round(context)
+
+    seeing = Seeing()
+    result = await run_scenario(scenario, lambda: ScriptedTutor(seeing), test_session, test_client)
+    assert result.passed, result.failed()
+    first, second = result.turns
+    assert first.rounds[0].up_front == ("transform.matrix",)
+    assert "It is a squash" in seeing.questions[0] and "rotation by 36.87" in seeing.questions[1]
+    [read] = first.calls
+    assert read["result"]["images"] == [hashlib.sha256(picture.getvalue()).hexdigest()]
+    assert first.rounds[1].images == 1
+    assert second.calls == [] and second.rounds[0].up_front == ("transform.matrix",)

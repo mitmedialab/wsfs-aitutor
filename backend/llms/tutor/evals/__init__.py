@@ -13,7 +13,10 @@ THE PIECES:
                 and runs, the course's and the activity's TUTOR.md, the tutor's
                 settings, and the student's messages in order -- each with the
                 hard checks and rubric items that judge the answer to it, and
-                a script for the scripted "good tutor".
+                a script for the scripted "good tutor". Python, Rust, Go and
+                NumPy code, with each run's output as the browser's kernel
+                prints it, and a structured document (the matrix editor) on
+                screen as its editor sends it.
   models.py     What answers. `ScriptedTutor` plays a policy (the scenario's
                 script, or one of the bad tutors in `bad.py`); `Recorder` and
                 `Replayer` record a real model's rounds to a cassette and play
