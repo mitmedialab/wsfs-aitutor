@@ -202,13 +202,20 @@ class UserQuery(BaseModel):
     """
 
 
-class SentFile(BaseModel):
-    """A file that went with a question, before the tutor saw it: as its
-    text, or as a picture (`prefill.sent_files`, from what `ChatPrefill`
-    keeps). Its path and which, never what it holds."""
+class SentRead(BaseModel):
+    """One read that went with a question before the tutor saw it, made as
+    its own tool would have made it at the question's snapshot
+    (`ChatPrefillRead`): a file's contents, a board's or a document's
+    picture (or an image file), or what a run printed. Which file, and
+    which run, by id: what it gave is read back from the snapshot, the
+    run's record and the question's pictures, never stored again."""
 
-    path: str
+    entry: UUID
+    execution: UUID | None = None
+    """The run whose output went (`read_run_output`); null for any other read."""
     picture: bool = False
+    """A picture rather than the contents: a board's or a document's as
+    the person asked, or an image file read whole."""
 
 
 class QueryReceipt(BaseModel):
@@ -221,9 +228,9 @@ class QueryReceipt(BaseModel):
 
     message_id: UUID
     token: str
-    sent: list[SentFile] | None = None
-    """The files that went with the question (`Turn.sent`); null for a
-    question the tutor was not briefed for, such as one refused."""
+    sent: list[SentRead] | None = None
+    """What went with the question (`Turn.sent`); null for a question the
+    tutor was not briefed for, such as one refused."""
 
 
 class ScreenFileRecord(BaseModel):
@@ -232,6 +239,14 @@ class ScreenFileRecord(BaseModel):
 
     entry: UUID
     executions: list[ExecutionRecord] = Field(default_factory=list)
+    editor: str | None = None
+    """The editor that showed it (`EditorView.kind`); null in a row kept
+    before it was."""
+    focused: bool = False
+    """The panel the person last worked in."""
+    picture: str | None = None
+    """For a board or a document, the sha256 of the picture of it taken as
+    they asked: one of the workspace's loose blobs."""
 
 
 Choice = Literal["applied", "dismissed"]
@@ -259,11 +274,13 @@ class Turn(BaseModel):
     """What the person did with each change the answer offered, by the
     tool call's `id` among `parts`: applied or dismissed. A change they have
     done neither with is not here. See `ChatChoice`."""
-    sent: list[SentFile] | None = None
-    """The files that went with the question as text or pictures, the
-    rule's first (`ChatPrefill.rule`, then `.chosen`); null when nothing
-    was kept: an answer not yet written, one refused, or one from before
-    there was a prefill."""
+    tabs_behind: list[UUID] = Field(default_factory=list)
+    """The files open in tabs behind those on screen, by entry: named to
+    the tutor, not shown."""
+    sent: list[SentRead] | None = None
+    """What went with the question besides being named: each read the
+    prefill made, the rule's first (`ChatPrefillRead`); null when nothing
+    was kept: an answer not yet written, or one refused."""
 
 
 class CardChoice(BaseModel):

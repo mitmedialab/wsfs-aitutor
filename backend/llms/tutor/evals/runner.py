@@ -46,6 +46,7 @@ from wsfs import main as wsfs
 from wsfs.backend import get_backend
 from wsfs.models import Execution
 
+from . import reading
 from .browser import Browser
 from .checks import TurnTrace, run_checks
 from .judge import Judge, NoJudge
@@ -252,15 +253,7 @@ async def run_scenario(
                 await session.exec(select(tutor_models.ChatAnswer).where(col(tutor_models.ChatAnswer.message_id) == message_id))
             ).first()
             await session.refresh(row) if row is not None else None
-            prefilled = (
-                (
-                    await session.exec(
-                        select(tutor_models.ChatPrefill).where(col(tutor_models.ChatPrefill.answer_id) == row.id)
-                    )
-                ).first()
-                if row is not None
-                else None
-            )
+            prefilled = await reading.prefill_of(await session.connection(), row.id) if row is not None else None
             trace = TurnTrace(
                 turn_index=index,
                 turn=turn,
@@ -271,7 +264,7 @@ async def run_scenario(
                 events=events,
                 files_before=files_before,
                 model=meter.model,
-                prefill=prefilled.model_dump(mode="json", exclude={"id", "answer_id", "timestamp"}) if prefilled else None,
+                prefill=dict(prefilled) if prefilled else None,
             )
             trace.judged = await judge.score(scenario, trace)
             result.turns.append(trace)

@@ -487,7 +487,7 @@ class TextContentCache(WithID, name_table("text_cache"), table=True):
     store its text a second time. Deleting the whole table only costs time.
     """
 
-    entry_id: ID = ForeignKeyField(Entry)
+    entry_id: ID = ForeignKeyField(Entry, index=False)  # led by a unique or composite index, which serves as its index
     content_id: ID = ForeignKeyField(TextContent)
     content: str = Field(nullable=False)
 
@@ -600,7 +600,7 @@ class Room(WithID, name_table("rooms"), table=True):
     generation in which each room is made afresh.
     """
 
-    entry_id: ID = ForeignKeyField(Entry)
+    entry_id: ID = ForeignKeyField(Entry, index=False)  # led by a unique or composite index, which serves as its index
     base: ID | None = ForeignKeyField(TextContent, nullable=True, ondelete=None)
     """The stored write the room's text descends from, or null when nobody has
     filled it yet. Null is what `rooms.is_unseeded` reads, and a room judged
@@ -667,7 +667,7 @@ class LooseBlob(WithID, WithTime, name_table("loose_blobs"), table=True):
     happened, and costs no storage.
     """
 
-    workspace_id: ID = ForeignKeyField(WORKSPACES)
+    workspace_id: ID = ForeignKeyField(WORKSPACES, index=False)  # led by a unique or composite index, which serves as its index
     user_id: ID = ForeignKeyField(USERS)
     hash: str = Field(nullable=False, index=True)
     purpose: str = Field(nullable=False)
@@ -702,7 +702,7 @@ class EntryClone(WithID, WithTime, name_table("cloned_entries"), table=True):
     work, and a subscriber folding an entry's history must not see it.
     """
 
-    source_workspace_id: ID = ForeignKeyField(WORKSPACES)
+    source_workspace_id: ID = ForeignKeyField(WORKSPACES, index=False)  # led by a unique or composite index, which serves as its index
     target_workspace_id: ID = ForeignKeyField(WORKSPACES)
     """Both named directly. A source entry can be reached through its own
     entry row, but the workspace it was read from is what a caller asks
@@ -710,7 +710,7 @@ class EntryClone(WithID, WithTime, name_table("cloned_entries"), table=True):
     workspace, and a join to answer it would be a join every time."""
 
     source_entry_id: ID = ForeignKeyField(Entry)
-    target_entry_id: ID = ForeignKeyField(Entry)
+    target_entry_id: ID = ForeignKeyField(Entry, index=False)  # led by a unique or composite index, which serves as its index
     user_id: ID = ForeignKeyField(USERS)
     """Whoever the clone was performed on behalf of. Every create this wrote
     into the target is attributed to them, and so is this."""
@@ -763,7 +763,7 @@ class WorkspaceSnapshot(WithID, WithTime, name_table("snapshots"), table=True):
     and it cannot, by their being in a different table.
     """
 
-    snapshot: ID = Field(index=True, nullable=False)
+    snapshot: ID = Field(nullable=False)  # its unique index with the entry leads with it
     """The transaction that took it. Repeats across this snapshot's rows."""
 
     entry_id: ID = ForeignKeyField(Entry)
@@ -904,7 +904,7 @@ class WatchedFile(WithID, name_table("watched_files"), table=True):
     Derived: rebuilt by checking the file again, never by reading this. The
     row is what an editor shows; nothing decides anything by it."""
 
-    workspace_id: ID = ForeignKeyField(WORKSPACES)
+    workspace_id: ID = ForeignKeyField(WORKSPACES, index=False)  # led by a unique or composite index, which serves as its index
     name: str = Field(nullable=False)
     checked_version: UUID | None = Field(default=None, nullable=True)
     """The content version last checked. Null when there was no such file,

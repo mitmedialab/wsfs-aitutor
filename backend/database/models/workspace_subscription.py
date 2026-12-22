@@ -1,5 +1,5 @@
 from database.models.user import WithUserReference
-from database.models.workspace import WithWorkspaceReference
+from database.models.workspace import Workspace, WithWorkspaceReference
 from database.sqlmodel_utils.associations import ID, ForeignKeyField
 from database.sqlmodel_utils.tablenames import tablename
 from database.sqlmodel_utils.factory import Factory
@@ -29,6 +29,9 @@ class WorkspaceSubscription(
         # at once used to store two, and every later open answered 500.
         Index("ix_workspace_subscriptions_one_per_person", "workspace_id", "user_id", unique=True),
     )
+
+    workspace_id: ID = ForeignKeyField(Workspace, index=False, description="The id of the associated workspace.")
+    """Indexed by `..._one_per_person`, which it leads: one index, not two."""
 
     by_guest_link: bool = Field(
         nullable=False,

@@ -423,16 +423,17 @@ async def build_up_front_context(
     rule_reads = rule.reads(contents)
     reading_rule = asyncio.create_task(_make_reads(view, contents, rule_reads))
 
-    record = prefill.Record(outcome="rule", rule=tuple(one.key for one in rule_reads))
+    record = prefill.Record(
+        outcome="rule",
+        rule=tuple(one.key for one in rule_reads),
+        text_budget=settings.most_text,
+        entries={path: one.entry for path, one in student.files.items()},
+        images=frozenset(path for path, (_, mime, _) in files.items() if mime in tutoring.IMAGE_MIMES),
+    )
     chosen: tuple[prefill.Candidate, ...] = ()
     try:
         if settings.decider is not None:
             record = replace(record, decider=settings.decider.name, outcome="nothing to decide")
-        # THE CANDIDATES ARE FOUND FOR EVERY QUESTION, a decider or not, and
-        # kept with the screen (`prefill.screen_record`): what a decider
-        # could have sent is then known of every answer, and the tutor's own
-        # reads are measured against it (`evals/reading.py`). Finding them
-        # reads nothing.
         sizes = {one.path: len(contents.text_of(one)) for one in (*contents.boards, *contents.documents)}
         candidates = prefill.candidates(
             prefill.Inputs(
@@ -454,15 +455,12 @@ async def build_up_front_context(
                 texts=frozenset(rule.file_paths),
             )
         )
-        on_screen = {one.path for one in query.files_on_screen}
-        shown_above = [above for path, above in (starter_metadata or {}).items() if path in on_screen]
-        record = replace(
-            record,
-            screen=prefill.screen_record(query, files, sizes, shown_above, candidates, settings.most_text),
-        )
         if settings.decider is not None and candidates:
+            if any(one.read.tool == "read_run_output" for one in candidates):
+                record = replace(record, runs=await _latest_runs_shown(view, query))
             where = await describe_screen(view, query, starter_metadata, listing=False)
             state = prefill.state_for(query.text, conversation, where, [_said(one) for one in rule_reads])
+            record = replace(record, asked=tuple(one.read.key for one in candidates))
             asked_at = clock()
             outcome, judgment, error = await prefill.decide(settings.decider, state, candidates, settings.deadline)
             record = replace(
@@ -491,15 +489,20 @@ async def build_up_front_context(
     finally:
         made = await reading_rule
     made += await _make_reads(view, contents, [one.read for one in chosen])
+    record = replace(
+        record,
+        made=frozenset(one.read.key for one in made),
+        runs={**record.runs, **{one.read.path: one.execution for one in made if one.execution is not None}},
+    )
 
-    selection = UpFrontSelection.of([read for read, _, _ in made])
+    selection = UpFrontSelection.of([one.read for one in made])
     parts = [await describe_screen(view, query, starter_metadata, selection)]
     images: list[tutoring.Image] = []
-    for _, text, image in made:
-        if text:
-            parts.append(text)
-        if image is not None:
-            images.append(image)
+    for one in made:
+        if one.text:
+            parts.append(one.text)
+        if one.image is not None:
+            images.append(one.image)
     if folders:
         parts.append(await mounts.listing(view, list(folders)))
     record = replace(record, milliseconds=round((clock() - started) * 1000))
@@ -517,54 +520,81 @@ def _said(read: prefill.Read) -> str:
     return f"everything in {read.path}"
 
 
+@dataclass(frozen=True)
+class Made:
+    """One read made up front: the read, what it gave the tutor -- a
+    heading and the tool's answer, and its picture -- and, for a run's
+    output, which run it was."""
+
+    read: prefill.Read
+    text: str
+    image: tutoring.Image | None = None
+    execution: UUID | None = None
+
+
 async def _make_reads(
     view: workspace_kit.TutorView, contents: ScreenContents, reads: Sequence[prefill.Read]
-) -> list[tuple[prefill.Read, str, tutoring.Image | None]]:
-    """Each read that can be made, as the tutor would be given it: a heading
-    and the tool's answer, and its picture. One that cannot -- a picture that
-    was not taken, a file the asker may no longer read -- is left out, and
-    its file's line says to read it."""
+) -> list[Made]:
+    """Each read that can be made, as the tutor would be given it. One that
+    cannot -- a picture that was not taken, a file the asker may no longer
+    read -- is left out, and its file's line says to read it."""
     made = await asyncio.gather(*(_make_read(view, contents, one) for one in reads))
-    return [(read, text, image) for read, (text, image, ok) in zip(reads, made) if ok]
+    return [one for one in made if one is not None]
 
 
-async def _make_read(
-    view: workspace_kit.TutorView, contents: ScreenContents, read: prefill.Read
-) -> tuple[str, tutoring.Image | None, bool]:
-    """One read: its text, its picture, and whether it was made."""
+async def _make_read(view: workspace_kit.TutorView, contents: ScreenContents, read: prefill.Read) -> Made | None:
+    """One read, or None when it could not be made."""
     if read.tool in ("read_board", "read_document"):
         file = contents.find(read.path)
         if file is None:
-            return "", None, False
+            return None
         if not read.picture:
             heading = (
                 f"[Everything on the board {read.path}, as read_board gives it.]"
                 if is_board(file)
                 else f"[The document {read.path}, as read_document gives it.]"
             )
-            return f"{heading}\n{contents.text_of(file)}", None, True
+            return Made(read, f"{heading}\n{contents.text_of(file)}")
         digest = file.editor.picture_sha256
         image = (
             await load_owned_picture(view.backend, [view.workspace_id], digest, f"{read.path}, as they asked")
             if digest is not None
             else None
         )
-        return "", image, image is not None
+        return None if image is None else Made(read, "", image)
     if read.tool == "read_file":
         answer = await view.read_file({"path": read.path})
         if not answer.get("ok"):
-            return "", None, False
+            return None
         digests = answer.get("images") or []
         if digests:
             image = await load_owned_picture(view.backend, [view.workspace_id], digests[0], read.path)
             if image is None:
-                return "", None, False
-            return f"[{answer['text'].rstrip(':')}. It is with this question, as read_file shows it.]", image, True
-        return f"[The file {read.path}, as read_file gives it.]\n{answer['text']}", None, True
+                return None
+            return Made(read, f"[{answer['text'].rstrip(':')}. It is with this question, as read_file shows it.]", image)
+        return Made(read, f"[The file {read.path}, as read_file gives it.]\n{answer['text']}")
     answer = await view.read_run_output({"path": read.path})
     if not answer.get("ok"):
-        return "", None, False
-    return f"[What {read.path}'s latest run printed, as read_run_output gives it.]\n{answer['text']}", None, True
+        return None
+    runs = (answer.get("data") or {}).get("execution_ids") or []
+    return Made(
+        read,
+        f"[What {read.path}'s latest run printed, as read_run_output gives it.]\n{answer['text']}",
+        execution=UUID(runs[0]) if runs else None,
+    )
+
+
+async def _latest_runs_shown(view: workspace_kit.TutorView, query: UserQuery) -> dict[str, UUID]:
+    """For each file on screen whose terminal showed runs, the latest of
+    them: the run a decider is asked about when it is asked about what the
+    file printed."""
+    runs = await _read_runs(view, query)
+    latest: dict[str, UUID] = {}
+    for file in query.files_on_screen:
+        shown = [runs[one] for one in file.editor.execution_ids if one in runs]
+        if shown and file.path not in latest:
+            latest[file.path] = max(shown, key=lambda run: run.timestamp).id
+    return latest
 
 
 async def describe_screen(

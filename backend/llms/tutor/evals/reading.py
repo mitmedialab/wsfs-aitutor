@@ -7,9 +7,10 @@ pays is in the tables already. For each answer:
 
   WHAT WAS ON SCREEN     the focused file's kind (code, board, document), how
                          many files were on screen and how many tabs behind
-                         (`ChatPrefill.screen`; the question's own rows,
-                         `ChatAttachment`, name only the entries on screen);
-  WHAT WENT UP FRONT     the rule's reads and a decider's (`ChatPrefill`);
+                         (the question's rows, `ChatAttachment`);
+  WHAT WENT UP FRONT     the rule's reads and a decider's (`ChatPrefill`,
+                         `ChatPrefillRead`), named by path again at the
+                         question's snapshot (`load`);
   WHAT THE TUTOR READ    every read tool it called, in order, and the round
                          of the tool loop it was called in (`ChatAnswer.parts`);
   WHAT IT COST           tokens (`ChatUsage`) and time (`ChatTiming`, and
@@ -21,17 +22,17 @@ open, a board's or a document's picture, what a run printed, the tutor's own
 folders (`/course`, `/activity`, ...), or the workspace as a whole (a search,
 a listing). And by COVERAGE: it went with the question already (a re-read);
 the rule, at today's budget, would have sent it; a decider was asked about it
-and said no (a miss); a decider could have been asked about it (a candidate,
-`prefill.candidates`, kept for every answer whether a decider ran or not);
-or neither.
+and said no (a miss); a decider was asked about it and did not answer, being
+late or failing (a candidate, `prefill.candidates`); or neither. Without a
+decider, what it would have been asked about is not kept.
 
 WHAT THE TABLES CANNOT SHOW, said wherever it matters. A read sent up front
 and not read again may have been needed or not: the tutor reading nothing
 more is all that is observed, never whether the answer used it. And for an
 answer written before a part kept its round (`round` in `ChatAnswer.parts`),
 rounds are told apart only by the words between calls, so they are a lower
-bound (marked "at least"). An answer whose prefill kept no screen has its
-reads' targets as "where unknown".
+bound (marked "at least"). An answer with no prefill kept has its reads'
+targets as "where unknown".
 
 READ ONLY, AND AGGREGATES BY DEFAULT. Everything runs in one READ ONLY
 transaction (`read_only`), on a connection whose every transaction is read
@@ -85,7 +86,7 @@ RUN = "run output"
 FOLDERS = "tutor's own folders"
 WORKSPACE = "workspace as a whole"
 UNRESOLVED = "names nothing on screen"
-UNKNOWN_TARGET = "where unknown (screen not kept)"
+UNKNOWN_TARGET = "where unknown (no prefill kept)"
 
 TARGETS = (FOCUSED, ON_SCREEN, BEHIND, SHOWN_ABOVE, NOT_OPEN, PICTURE, RUN, FOLDERS, WORKSPACE, UNRESOLVED, UNKNOWN_TARGET)
 
@@ -96,7 +97,7 @@ RULE = "rule would send it"
 MISSED = "decider said no (a miss)"
 CANDIDATE = "candidate, not decided"
 NEITHER = "neither"
-UNKNOWN_COVERAGE = "unknown (screen not kept)"
+UNKNOWN_COVERAGE = "unknown (no prefill kept)"
 
 COVERAGES = (SENT, RULE, MISSED, CANDIDATE, NEITHER, UNKNOWN_COVERAGE)
 
@@ -135,9 +136,10 @@ class Kept:
     first_ms: int | None = None
     total_ms: int | None = None
     prefill: Mapping[str, Any] | None = None
-    """The `ChatPrefill` row's `decider`, `outcome`, `milliseconds`,
-    `decision_milliseconds`, `rule`, `chosen`, `probabilities` and
-    `screen`; None when the answer has none."""
+    """The `ChatPrefill` row's `decider`, `outcome`, `milliseconds` and
+    `decision_milliseconds`, its reads as `rule`, `chosen` and
+    `probabilities` by `prefill.Read.key`, and the `screen` they were
+    chosen from (`load`); None when the answer has none."""
 
     @property
     def fixed_text(self) -> bool:
@@ -236,7 +238,8 @@ def parse_key(key: str) -> tuple[str, str, bool]:
 
 @dataclass(frozen=True)
 class _Screen:
-    """`ChatPrefill.screen`, read back."""
+    """Where the person was, as `load` reads it back from the question's
+    rows and snapshot."""
 
     focused: str | None
     files: Mapping[str, Mapping[str, Any]]
@@ -765,11 +768,12 @@ round, outcome and what it read. The texts never leave the database."""
 
 QUERY = f"""
 SELECT a.model, a.failure, {_PARTS} AS parts,
-    (SELECT count(DISTINCT c.entry_id) FROM wsfs_chat_attachments c WHERE c.message_id = q.id) AS on_screen,
+    q.id AS question_id, q.workspace_id, q.user_id, q.snapshot,
+    (SELECT count(DISTINCT c.entry_id) FROM wsfs_chat_attachments c
+        WHERE c.message_id = q.id AND c.editor IS NOT NULL) AS on_screen,
     u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens,
     t.first_ms, t.total_ms,
-    p.id IS NOT NULL AS prefilled, p.decider, p.outcome, p.milliseconds, p.decision_milliseconds,
-    p.rule, p.chosen, p.probabilities, p.screen
+    p.id AS prefill_id, p.decider, p.outcome, p.milliseconds, p.decision_milliseconds, p.text_budget
 FROM wsfs_chat_answers a
 JOIN wsfs_chat_questions q ON q.id = a.message_id
 LEFT JOIN wsfs_chat_usage u ON u.answer_id = a.id
@@ -779,13 +783,92 @@ WHERE {{where}}
 ORDER BY q.timestamp, q.id
 """
 
+SCREENS = """
+SELECT message_id, entry_id, editor, focused, count(execution_id) AS runs
+FROM wsfs_chat_attachments WHERE message_id = ANY(:questions)
+GROUP BY message_id, entry_id, editor, focused
+"""
+"""What was in front of each person: a file on screen per editor (its runs
+counted), and each tab behind (no editor)."""
+
+READS = """
+SELECT prefill_id, entry_id, execution_id IS NOT NULL AS run, picture, rule, sent, probability
+FROM wsfs_chat_prefill_reads WHERE prefill_id = ANY(:prefills)
+"""
+
 
 def _json(value: Any) -> Any:
     return json.loads(value) if isinstance(value, str) else value
 
 
+class _Files:
+    """Each question's files as its snapshot has them, read the way the
+    tutor's reads find them (`workspace._files_at_snapshot`, else the files
+    as they are now), once per snapshot: by entry, the path and size and
+    whether it is text or a picture. Paths are read only to be matched
+    with the tutor's reads, and never leave this module."""
+
+    def __init__(self, connection: AsyncConnection) -> None:
+        self.connection = connection
+        self.known: dict[tuple[Any, Any, Any], dict[Any, tuple[str, int, bool, bool]]] = {}
+        self.metadata: dict[Any, Mapping[str, str]] = {}
+
+    async def of(self, workspace_id: Any, user_id: Any, snapshot: Any) -> dict[Any, tuple[str, int, bool, bool]]:
+        key = (workspace_id, user_id, snapshot)
+        if key not in self.known:
+            from sqlmodel.ext.asyncio.session import AsyncSession
+
+            from llms.tutor import tutor as tutoring
+            from llms.tutor import workspace as workspace_kit
+            from wsfs.service import Workspaces
+
+            schema = Workspaces()
+            async with AsyncSession(bind=self.connection) as session:
+                found = await workspace_kit._files_at_snapshot(  # pyright: ignore[reportPrivateUsage]
+                    session, schema, workspace_id, user_id, snapshot
+                ) or await workspace_kit._current_files(session, schema, workspace_id, snapshot)  # pyright: ignore[reportPrivateUsage]
+            self.known[key] = {
+                one.entry: (
+                    path,
+                    one.content.size if one.content is not None else 0,
+                    one.content is not None and one.content.kind == "text",
+                    one.content is not None and one.content.mime in tutoring.IMAGE_MIMES,
+                )
+                for path, one in found.files.items()
+            }
+        return self.known[key]
+
+    async def shown_above(self, workspace_id: Any) -> Mapping[str, str]:
+        """The instructions shown above each starter file, as the work has
+        them now (`starter_files.metadata_in_work`)."""
+        if workspace_id not in self.metadata:
+            from sqlmodel.ext.asyncio.session import AsyncSession
+
+            from routes.workspace import starter_files
+
+            async with AsyncSession(bind=self.connection) as session:
+                self.metadata[workspace_id] = await starter_files.metadata_in_work(session, workspace_id)
+        return self.metadata[workspace_id]
+
+
+def _key(path: str, editor: str | None, run: bool, picture: bool, image: bool) -> str:
+    """The `prefill.Read.key` a kept read names, from what its row and the
+    screen say: a run's output, a board's or a document's contents or
+    picture, or a file read whole."""
+    if run:
+        return f"read_run_output {path}"
+    tool = "read_board" if editor == BOARD else ("read_document" if editor not in (None, CODE) else "read_file")
+    if tool == "read_file":
+        return f"read_file {path}"
+    return f"{tool} {path}" + (" picture" if picture and not image else "")
+
+
 async def load(connection: AsyncConnection, since: datetime | None = None, until: datetime | None = None) -> list[Kept]:
-    """Every answer to a question asked in [`since`, `until`), oldest first."""
+    """Every answer to a question asked in [`since`, `until`), oldest first.
+
+    WHAT WAS ON SCREEN AND WHAT WENT are kept by entry (`ChatAttachment`,
+    `ChatPrefillRead`); here they are named by path again, at the question's
+    snapshot, for `classify` to match the tutor's own reads with."""
     conditions, params = ["true"], {}
     if since is not None:
         conditions.append("q.timestamp >= :since")
@@ -793,20 +876,89 @@ async def load(connection: AsyncConnection, since: datetime | None = None, until
     if until is not None:
         conditions.append("q.timestamp < :until")
         params["until"] = until
-    rows = (await connection.execute(text(QUERY.format(where=" AND ".join(conditions))), params)).mappings().all()
+    return await _load(connection, " AND ".join(conditions), params)
+
+
+async def prefill_of(connection: AsyncConnection, answer_id: Any) -> Mapping[str, Any] | None:
+    """One answer's prefill as `Kept.prefill` has it, its reads by
+    `prefill.Read.key`; None when it kept none. For an evaluation's report
+    (`evals/runner.py`)."""
+    [one] = await _load(connection, "a.id = :answer", {"answer": answer_id})
+    return one.prefill
+
+
+async def _load(connection: AsyncConnection, where: str, params: Mapping[str, Any]) -> list[Kept]:
+    rows = (await connection.execute(text(QUERY.format(where=where)), dict(params))).mappings().all()
+    prefilled_rows = [row for row in rows if row["prefill_id"] is not None]
+    screens: dict[Any, list[Mapping[Any, Any]]] = {}
+    reads: dict[Any, list[Mapping[Any, Any]]] = {}
+    if prefilled_rows:
+        for one in (
+            await connection.execute(text(SCREENS), {"questions": [row["question_id"] for row in prefilled_rows]})
+        ).mappings():
+            screens.setdefault(one["message_id"], []).append(one)
+        for one in (
+            await connection.execute(text(READS), {"prefills": [row["prefill_id"] for row in prefilled_rows]})
+        ).mappings():
+            reads.setdefault(one["prefill_id"], []).append(one)
+
+    files = _Files(connection)
     out: list[Kept] = []
     for row in rows:
         prefilled = None
-        if row["prefilled"]:
+        if row["prefill_id"] is not None:
+            by_entry = await files.of(row["workspace_id"], row["user_id"], row["snapshot"])
+            shown = screens.get(row["question_id"], [])
+            editors = {one["entry_id"]: one["editor"] for one in shown if one["editor"] is not None}
+
+            def path_of(entry: Any) -> str:
+                return by_entry[entry][0] if entry in by_entry else f"(a file no longer there: {entry})"
+
+            on_screen = [
+                {
+                    "path": path_of(one["entry_id"]),
+                    "kind": one["editor"],
+                    "size": by_entry.get(one["entry_id"], ("", 0, False, False))[1],
+                    "text": by_entry.get(one["entry_id"], ("", 0, False, False))[2],
+                    "picture": by_entry.get(one["entry_id"], ("", 0, False, False))[3],
+                    "runs": int(one["runs"] or 0),
+                }
+                for one in shown
+                if one["editor"] is not None
+            ]
+            focused = next((path_of(one["entry_id"]) for one in shown if one["focused"]), None)
+            metadata = (
+                await files.shown_above(row["workspace_id"]) if any(one["kind"] == CODE for one in on_screen) else {}
+            )
+            keyed = [
+                (
+                    _key(
+                        path_of(one["entry_id"]),
+                        editors.get(one["entry_id"]),
+                        bool(one["run"]),
+                        bool(one["picture"]),
+                        by_entry.get(one["entry_id"], ("", 0, False, False))[3],
+                    ),
+                    one,
+                )
+                for one in reads.get(row["prefill_id"], [])
+            ]
             prefilled = {
                 "decider": row["decider"],
                 "outcome": row["outcome"],
                 "milliseconds": row["milliseconds"],
                 "decision_milliseconds": row["decision_milliseconds"],
-                "rule": _json(row["rule"]) or [],
-                "chosen": _json(row["chosen"]) or [],
-                "probabilities": _json(row["probabilities"]) or {},
-                "screen": _json(row["screen"]),
+                "rule": [key for key, one in keyed if one["rule"]],
+                "chosen": [key for key, one in keyed if one["sent"] and not one["rule"]],
+                "probabilities": {key: float(one["probability"]) for key, one in keyed if one["probability"] is not None},
+                "screen": {
+                    "focused": focused,
+                    "on_screen": on_screen,
+                    "behind": [path_of(one["entry_id"]) for one in shown if one["editor"] is None],
+                    "shown_above": sorted({above for path, above in metadata.items() if path in {one["path"] for one in on_screen}}),
+                    "text_budget": row["text_budget"],
+                    "candidates": [key for key, one in keyed if not one["rule"]],
+                },
             }
         out.append(
             Kept(

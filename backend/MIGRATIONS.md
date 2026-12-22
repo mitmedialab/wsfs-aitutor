@@ -1,12 +1,13 @@
 # Changing the schema of a deployment that holds a term of student work
 
-`alembic/versions/initial.py` was the last squash. From the first deployment on, history is
-append-only: every change is a new revision, applied by the image as it starts
-(`backend.Dockerfile`, `alembic upgrade head`). Take a backup before every deploy that carries a
-revision (automating that in `prod.sh` is not on this branch yet).
+`alembic/versions/initial.py` was the last squash, on 2026-12-22, before any deployment held a
+row: it folded in `0001_heads` to `0006_prefill_screens`, and the redundant indexes they and the
+first `initial` built. From the first deployment on, history is append-only: every change is a new
+revision, applied by the image as it starts (`backend.Dockerfile`, `alembic upgrade head`). Take a
+backup before every deploy that carries a revision (automating that in `prod.sh` is not on this
+branch yet).
 
-The chain is linear, one revision per change, numbered: `initial` -> `0001_heads` ->
-`0002_one_membership_each` -> `0003_chat_question_caller_text` -> `0004_authored_rows_restrict`.
+The chain is linear, one revision per change, numbered from `0001_...` after `initial`.
 
 ## The rules
 
@@ -39,6 +40,10 @@ The chain is linear, one revision per change, numbered: `initial` -> `0001_heads
 10. **Deploy outside class hours**, and read the revision's docstring before deploying it.
 
 ## Worked example: `0002_one_membership_each` (audit finding D7)
+
+Squashed into `initial` since, with its test; both are in the history before the squash
+(`git log -- backend/alembic/versions/0002_one_membership_each.py`), and it is still the model to
+follow for a revision that rewrites rows.
 
 `course_enrollments`, `workspace_subscriptions` and the two activity-block tables had no
 uniqueness; a double click stored two rows, and every later `.one()` answered 500. The revision:

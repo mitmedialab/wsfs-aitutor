@@ -40,6 +40,7 @@ from wsfs.backend import Backend, backend_dependency
 from wsfs.main import format_event
 
 from . import briefing, prefill
+from . import workspace as workspace_kit
 from . import tutor as tutoring
 from .contract import (
     AnswerEvent,
@@ -49,7 +50,7 @@ from .contract import (
     ToolAnswer,
     Transcript,
 )
-from .models import ChatAnswer, ChatPrefill, ChatTiming, ChatUsage
+from .models import ChatAnswer, ChatPrefill, ChatPrefillRead, ChatTiming, ChatUsage
 
 
 NOT_CONFIGURED = (
@@ -193,7 +194,10 @@ async def ask(
             else None
         )
         if not await tutoring.has_question(session, query.message_id):
-            question, *screen_files = tutoring.build_question_rows(workspace_id, user, query)
+            behind = await workspace_kit.entries_by_path(
+                session, backend.schema, workspace_id, query.background_tab_paths
+            )
+            question, *screen_files = tutoring.build_question_rows(workspace_id, user, query, behind)
             # The question first, on its own: its files name it, and with no
             # relationship between them the ORM orders one flush's inserts
             # by class name, not by foreign key.
@@ -250,21 +254,29 @@ async def ask(
                     )
                 )
             for one in prefilled:
-                answer_session.add(
-                    ChatPrefill(
-                        answer_id=answer.id,
-                        decider=one.decider,
-                        model=one.model,
-                        outcome=one.outcome,
-                        milliseconds=one.milliseconds,
-                        decision_milliseconds=one.decision_milliseconds,
-                        rule=list(one.rule),
-                        probabilities=dict(one.probabilities),
-                        chosen=list(one.chosen),
-                        error=one.error,
-                        cost=one.cost,
-                        screen=dict(one.screen) or None,
+                kept = ChatPrefill(
+                    answer_id=answer.id,
+                    decider=one.decider,
+                    model=one.model,
+                    outcome=one.outcome,
+                    milliseconds=one.milliseconds,
+                    decision_milliseconds=one.decision_milliseconds,
+                    text_budget=one.text_budget,
+                    error=one.error,
+                    cost=one.cost,
+                )
+                answer_session.add(kept)
+                answer_session.add_all(
+                    ChatPrefillRead(
+                        prefill_id=kept.id,
+                        entry_id=read.entry,
+                        execution_id=read.execution,
+                        picture=read.picture,
+                        rule=read.rule,
+                        sent=read.sent,
+                        probability=read.probability,
                     )
+                    for read in prefill.kept_reads(one)
                 )
             await answer_session.commit()
 
@@ -313,7 +325,7 @@ async def ask(
 
     return QueryReceipt(
         message_id=query.message_id,
-        sent=prefill.sent_files(tutor_briefing.prefilled.rule, tutor_briefing.prefilled.chosen),
+        sent=prefill.sent_reads(tutor_briefing.prefilled),
         token=generations.start_with_tools(
             tutor_briefing.conversation,
             record,

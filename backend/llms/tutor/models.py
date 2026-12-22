@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-from sqlalchemy import CheckConstraint, Index, UniqueConstraint
+from sqlalchemy import REAL, CheckConstraint, Index, UniqueConstraint
 from sqlalchemy.sql.schema import SchemaItem
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
@@ -49,7 +49,7 @@ class ChatQuestion(  # pyright: ignore[reportUnsafeMultipleInheritance]
     the column records that this question came with nothing to look at.
     """
 
-    workspace_id: ID = ForeignKeyField(WORKSPACES)
+    workspace_id: ID = ForeignKeyField(WORKSPACES, index=False)  # led by a unique or composite index, which serves as its index
     user_id: ID = ForeignKeyField(USERS)
 
     snapshot: ID | None = Field(default=None, nullable=True, index=True)
@@ -86,15 +86,25 @@ class ChatQuestion(  # pyright: ignore[reportUnsafeMultipleInheritance]
 
 
 class ChatAttachment(WithID, name_table("chat_attachments"), table=True):
-    """One file that was on screen with a question (`UserQuery.files_on_screen`):
-    a text file, a whiteboard or a structured document, each once however
-    many panels showed it. The table keeps its old name.
+    """One file that was in front of the person with a question: on screen
+    (`UserQuery.files_on_screen`) -- a text file, a whiteboard or a
+    structured document, each once however many panels showed it -- or
+    open in a tab behind (`UserQuery.background_tab_paths`). What the
+    tutor was TOLD of: each is named to it, the ones on screen with a line
+    about what their editor showed (`screen.describe_screen`). What it was
+    GIVEN of them, besides, is the prefill's (`ChatPrefillRead`). The table
+    keeps its old name.
 
     A ROW PER FILE, not a list on the question. The same argument as
     `WorkspaceSnapshot`: "which questions was this file on screen for" and "was this
     run ever shown to the tutor" are the questions worth asking of these, and
     each is an index on a column -- inside a JSON blob each is a scan of every
     question anybody ever asked.
+
+    BY ENTRY, NEVER BY PATH, AND NEVER WHAT IT HELD. The question's snapshot
+    (`ChatQuestion.snapshot`) names the version of every file the person
+    had, drafts included, so the file's name and text as they asked are read
+    from there, and stored nowhere twice.
 
     A NULL `execution_id` MEANS THE FILE WAS ON SCREEN WITH NO RUN SHOWN. A
     file on screen beside three runs in its terminal is three rows, all naming
@@ -107,9 +117,19 @@ class ChatAttachment(WithID, name_table("chat_attachments"), table=True):
     entry_id: ID = ForeignKeyField(Entry)
     execution_id: ID | None = ForeignKeyField(Execution, nullable=True)
 
-    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
-        Index("ix_wsfs_chat_attachments_message", "message_id"),
-    )
+    editor: str | None = Field(default=None, nullable=True, max_length=40)
+    """The editor it was on screen in (`EditorView.kind`: `code`, `board`,
+    `cards`, ...); NULL for a file open in a tab behind, which no editor
+    showed."""
+
+    focused: bool = Field(default=False, nullable=False)
+    """The panel the person last worked in (`UserQuery.focused_path`)."""
+
+    picture: str | None = Field(default=None, nullable=True, max_length=64)
+    """For a board or a document: the sha256 of the picture of it taken as
+    they asked (`EditorView.picture_sha256`), one of the workspace's loose
+    blobs. What the tutor is shown when it looks at it, and the only record
+    of a board's items as they were on screen."""
 
 
 class ChatAnswer(WithID, WithTime, name_table("chat_answers"), table=True):
@@ -124,7 +144,7 @@ class ChatAnswer(WithID, WithTime, name_table("chat_answers"), table=True):
     question was never asked.
     """
 
-    message_id: ID = ForeignKeyField(ChatQuestion)
+    message_id: ID = ForeignKeyField(ChatQuestion, index=False)  # the unique constraint's index is its index
     workspace_id: ID = ForeignKeyField(WORKSPACES)
     user_id: ID = ForeignKeyField(USERS)
 
@@ -194,7 +214,7 @@ class ChatChoice(WithID, WithTime, name_table("chat_choices"), table=True):
     person who asked it may say what they did with its answer (the route).
     """
 
-    message_id: ID = ForeignKeyField(ChatQuestion)
+    message_id: ID = ForeignKeyField(ChatQuestion, index=False)  # led by a unique or composite index, which serves as its index
 
     call: str = Field(nullable=False)
     """The tool call the card is for: its `id` among the answer's `parts`.
@@ -221,7 +241,7 @@ class ChatUsage(WithID, WithTime, name_table("chat_usage"), table=True):
     input is counted apart from the rest because it is billed at another rate.
     """
 
-    answer_id: ID = ForeignKeyField(ChatAnswer)
+    answer_id: ID = ForeignKeyField(ChatAnswer, index=False)  # the unique constraint's index is its index
 
     input_tokens: int | None = Field(default=None, nullable=True)
     """Input read at full price -- what was not served from a cache."""
@@ -273,7 +293,7 @@ class ChatTiming(WithID, WithTime, name_table("chat_timings"), table=True):
     level. See `AnswerRecord` in `llms/tutor/tutor.py`, which is where they are taken.
     """
 
-    answer_id: ID = ForeignKeyField(ChatAnswer)
+    answer_id: ID = ForeignKeyField(ChatAnswer, index=False)  # the unique constraint's index is its index
 
     first_ms: int | None = Field(default=None, nullable=True)
     """Milliseconds from asking the provider to the first character shown.
@@ -310,8 +330,9 @@ class ChatTiming(WithID, WithTime, name_table("chat_timings"), table=True):
 
 
 class ChatPrefill(WithID, WithTime, name_table("chat_prefills"), table=True):
-    """What went with one question before the tutor saw it, and what chose
-    it (`llms/tutor/prefill.py`), beside the answer it went with.
+    """What chose the reads that went with one question before the tutor
+    saw it (`llms/tutor/prefill.py`), beside the answer it went with. The
+    reads themselves are `ChatPrefillRead`'s.
 
     ITS OWN TABLE, as `ChatTiming` is and for its reasons: a measurement,
     read by whoever tunes the prefill, never by the transcript. One row per
@@ -325,13 +346,13 @@ class ChatPrefill(WithID, WithTime, name_table("chat_prefills"), table=True):
     again was needed, nothing here can say.
     """
 
-    answer_id: ID = ForeignKeyField(ChatAnswer)
+    answer_id: ID = ForeignKeyField(ChatAnswer, index=False)  # the unique constraint's index is its index
 
     decider: str | None = Field(default=None, nullable=True)
-    """The setting that named it (`jev`, `claude-haiku-5-5`); NULL for the rule alone."""
+    """The setting that named it (`openrouter:...`, `jev`); NULL for the rule alone."""
 
     model: str | None = Field(default=None, nullable=True)
-    """Who answered, as they named themselves (`jev-1.14.0`)."""
+    """Who answered, as they named themselves."""
 
     outcome: str = Field(nullable=False)
     """`rule` (no decider), `nothing to decide`, `decided`, `late` (past the
@@ -343,29 +364,15 @@ class ChatPrefill(WithID, WithTime, name_table("chat_prefills"), table=True):
     decision_milliseconds: int | None = Field(default=None, nullable=True)
     """The decider alone; about the deadline when it was late."""
 
-    rule: list[str] = Field(default_factory=list, sa_type=JSONB, nullable=False)
-    """The rule's reads, as `prefill.Read.key` names them: `read_file main.py`."""
-
-    probabilities: dict[str, float] = Field(default_factory=dict, sa_type=JSONB, nullable=False)
-    """Every read the decider was asked about, to the probability it gave."""
-
-    chosen: list[str] = Field(default_factory=list, sa_type=JSONB, nullable=False)
-    """The reads it added."""
+    text_budget: int = Field(nullable=False)
+    """The rule's budget for text files on screen, in characters
+    (`prefill.Settings.most_text`): what decided which of them went whole."""
 
     error: str | None = Field(default=None, nullable=True)
     """Why it failed, when it did."""
 
     cost: float | None = Field(default=None, nullable=True)
     """What its provider said it cost, in dollars."""
-
-    screen: dict[str, Any] | None = Field(default=None, sa_type=JSONB, nullable=True)
-    """Where the person was, as the prefill chose from it
-    (`prefill.screen_record`): the focused file, each file on screen with its
-    editor's kind and size, the tabs behind, the files shown above a starter
-    file, the rule's budget for text, and every read a decider would have
-    been asked about. Paths and sizes, never contents. What tells the
-    tutor's own reads apart (`evals/reading.py`): the question's rows name
-    only the entries on screen. NULL in a row written before it was kept."""
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         UniqueConstraint("answer_id"),
@@ -375,6 +382,47 @@ class ChatPrefill(WithID, WithTime, name_table("chat_prefills"), table=True):
     )
     """One per answer, cascading with it, as `ChatTiming`."""
 
+
+class ChatPrefillRead(WithID, name_table("chat_prefill_reads"), table=True):
+    """One read the prefill made for a question, or that a decider was
+    asked about: what the tutor was GIVEN with it, beside what it was told
+    of (`ChatAttachment`).
+
+    BY ENTRY, NEVER BY PATH, AND NEVER WHAT IT HELD. A read is made at the
+    question's snapshot, exactly as the tutor's own tool would make it, so
+    what it gave is read back from there: the file's text at the version the
+    person had, a run's output from its `Execution`, a board's or a
+    document's picture from the question's row for it (`ChatAttachment.picture`).
+
+    WHICH READ, from three columns: `execution_id` set, what that run
+    printed (`read_run_output`); `picture`, a board's or a document's
+    picture, or an image file; otherwise the file's contents (`read_file`,
+    `read_board`, `read_document`).
+
+    ONLY READS THAT WENT OR WERE ASKED ABOUT: the rule's, and every
+    candidate a decider was put (`prefill.candidates`). What a decider was
+    never asked about is not kept, a decider or not: the candidates are
+    found again from the screen whenever they are wanted.
+    """
+
+    prefill_id: ID = ForeignKeyField(ChatPrefill)
+    entry_id: ID = ForeignKeyField(Entry)
+    execution_id: ID | None = ForeignKeyField(Execution, nullable=True)
+
+    picture: bool = Field(default=False, nullable=False)
+
+    rule: bool = Field(default=False, nullable=False)
+    """Sent by the rule, whatever any decider said."""
+
+    sent: bool = Field(nullable=False)
+    """Whether it went with the question: the rule's always; a decider's
+    when it was at or above the threshold and fitted."""
+
+    probability: float | None = Field(default=None, sa_type=REAL, nullable=True)
+    """What a decider gave it; NULL for the rule's, and for a candidate a
+    decider did not answer about (it was late, or failed)."""
+
+
 TABLES: tuple[type[SQLModel], ...] = (
     ChatQuestion,
     ChatAttachment,
@@ -383,6 +431,7 @@ TABLES: tuple[type[SQLModel], ...] = (
     ChatUsage,
     ChatChoice,
     ChatPrefill,
+    ChatPrefillRead,
 )
 """Everything the tutor owns -- for create_all, or a migration. Its tables
 point into the file system's, so creating them needs `wsfs.models.TABLES`

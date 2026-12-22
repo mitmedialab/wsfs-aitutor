@@ -24,11 +24,12 @@ class WithID(  # pyright: ignore[reportUnsafeMultipleInheritance]
     id: ID = Field(
         default_factory=get_id,
         primary_key=True,
-        index=True,
         nullable=False,
         description="Unique identifier for the model (used as primary_key).",
     )
-    """The unique identifier for the model (used as primary_key)."""
+    """The unique identifier for the model (used as primary_key). No
+    separate index, as `WithMintedID`'s has none: the primary key is one,
+    and a second on the same column only costs every insert and the disk."""
 
 
 def now(zone=UTC):

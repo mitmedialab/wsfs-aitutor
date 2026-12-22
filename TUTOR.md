@@ -264,13 +264,17 @@ cost anyway.
 
 `TUTOR_PREFILL_DEADLINE_MS` and `TUTOR_PREFILL_THRESHOLD` change the other
 two. Each answer keeps what its prefill did (`ChatPrefill`, the table
-`wsfs_chat_prefills`): the decider, what became of it, how long it took,
-every read's probability and what went, and the screen it chose from
-(`screen`, `prefill.screen_record`: the focused file, each file on screen
-with its kind and size, the tabs behind, the rule's budget, and every read
-a decider would be asked about, a decider or not; paths and sizes, never
-contents). Each tool call in the answer's `parts` keeps the round it was
-made in (`round`, from 0). Two ways to compare deciders:
+`wsfs_chat_prefills`): the decider, what became of it, how long it took and
+the rule's budget; and a row per read that went or that a decider was asked
+about (`ChatPrefillRead`, `wsfs_chat_prefill_reads`), with its probability.
+Reads are kept by entry and run, never by path and never what they gave: the
+question's snapshot names the version of every file the person had, so the
+text that went is read back from there. What was in front of the person is
+the question's own rows (`ChatAttachment`): each file on screen with its
+editor, which was focused and, for a board or a document, the picture taken
+as they asked; and the tabs behind. Each tool call in the answer's `parts`
+keeps the round it was made in (`round`, from 0). Two ways to compare
+deciders:
 - `EVAL_DECIDERS="jev;claude-haiku-5-5" ./backend/cli/test.sh
   llms/tutor/evals/__tests__/prefill_cases.py`: each decider on hand-labelled
   questions (`evals/prefill_cases.yaml`), for recall, precision and time,

@@ -48,7 +48,7 @@ def _when(value: str) -> datetime:
 
 
 async def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="tutor-reading", description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(prog="tutor-reading", description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--days", type=float, default=7, help="questions asked in the last N days (default 7)")
     parser.add_argument("--since", type=_when, help="questions asked from this time (ISO 8601, UTC unless it says)")
     parser.add_argument("--until", type=_when, help="... and before this one")

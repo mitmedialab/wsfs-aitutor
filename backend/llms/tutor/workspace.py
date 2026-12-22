@@ -848,7 +848,9 @@ class TutorView:
                 f"Run {number}: {name}, {when}; it {outcome}.{difference}\n"
                 + (tutoring._fence("", output) if output else "(no output)")  # pyright: ignore[reportPrivateUsage]
             )
-        return _ok("Newest first.\n\n" + "\n\n".join(blocks), runs=len(rows))
+        return _ok(
+            "Newest first.\n\n" + "\n\n".join(blocks), runs=len(rows), execution_ids=[str(row.id) for row in rows]
+        )
 
 
 NO_ACCESS = "The student may no longer read this workspace, so nothing in it can be read."
@@ -955,6 +957,23 @@ async def text_at(backend: Backend, workspace_id: UUID, path: str) -> str | None
             [Versions(id=file.entry, content_version=file.content_version)],
         )
     return one.content.content if isinstance(one.content, TextBody) else None
+
+
+async def entries_by_path(
+    session: AsyncSession, schema: Workspaces, workspace_id: UUID, paths: Sequence[str]
+) -> dict[str, UUID]:
+    """The files `paths` name in the workspace now, by path: for the tabs
+    behind a question's screen, which it names by path alone
+    (`UserQuery.background_tab_paths`). A path that names no file is left out."""
+    if not paths:
+        return {}
+    wanted = set(paths)
+    nodes_by_path = place.held_paths(await schema.tree.nodes(session, workspace_id))
+    return {
+        joined: node.id
+        for path, node in nodes_by_path.items()
+        if not node.is_folder and (joined := place.join_path(path)) in wanted
+    }
 
 
 async def _current_files(

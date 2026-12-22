@@ -118,7 +118,8 @@ them; the backend runs `alembic upgrade head` every time it starts.
 
 **The history starts at `initial`,** which builds every table at once, with
 the one row `wsfs_rooms_generation` starts with. The migrations written while
-the app was being built were squashed into it before its first release.
+the app was being built were squashed into it before its first release (last
+on 2026-12-22).
 
 **To change a table,** change its model, then run:
 

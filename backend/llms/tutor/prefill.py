@@ -40,25 +40,27 @@ document's format and the first lines of its description. And what each
 candidate is: its path, its kind and its size. Never a file's text. It may only pick from the candidates, and every read
 goes through the tutor's own tools, which check who may read what.
 
-KEPT FOR EVERY ANSWER (`Record`, as `ChatPrefill`): which decider, what
-became of it, how long it took, every candidate's probability and what went,
-and the screen it chose from (`screen_record`). That is how a threshold, a
-deadline or a model is chosen afterwards (`evals/reading.py`).
+KEPT FOR EVERY ANSWER (`Record`, as `ChatPrefill` and a `ChatPrefillRead`
+per read): which decider, what became of it, how long it took, and each
+read that went or that a decider was asked about, with its probability. By
+entry and run, never by path and never what it gave: the question's
+snapshot has that. That is how a threshold, a deadline or a model is chosen
+afterwards (`evals/reading.py`).
 """
 
 from __future__ import annotations
 
 import asyncio
-import mimetypes
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Literal, Mapping, Sequence, cast, get_args
+from uuid import UUID
 
 from llms.deciders import Decider, DecisionError, Judgment, Question
 
 from . import board
 from . import tutor as tutoring
 from . import workspace as workspace_kit
-from .contract import SentFile, UserQuery
+from .contract import SentRead, UserQuery
 
 MOST_TEXT_UP_FRONT = 12_000
 """The most characters of text files on screen that the rule sends whole,
@@ -185,7 +187,8 @@ def settings_named(name: str) -> Settings:
 
 @dataclass(frozen=True)
 class Record:
-    """What the prefill did for one question: kept as `ChatPrefill`."""
+    """What the prefill did for one question: kept as `ChatPrefill`, and
+    each read as a `ChatPrefillRead` (`kept_reads`)."""
 
     outcome: Outcome
     decider: str | None = None
@@ -195,87 +198,90 @@ class Record:
     """The whole prefill: choosing and reading."""
     decision_milliseconds: int | None = None
     """The decider alone, up to the deadline when it was late."""
+    text_budget: int = MOST_TEXT_UP_FRONT
+    """The rule's budget for text files (`Settings.most_text`)."""
     rule: tuple[str, ...] = ()
     """The rule's reads, by `Read.key`."""
+    asked: tuple[str, ...] = ()
+    """Every read a decider was asked about, by `Read.key`; none without one."""
     probabilities: Mapping[str, float] = field(default_factory=dict)
     """Every candidate's, by `Read.key`; one it did not answer is absent."""
     chosen: tuple[str, ...] = ()
     """The reads the decider added, by `Read.key`."""
+    made: frozenset[str] | None = None
+    """The reads that were made and went, by `Read.key`: of the rule's and
+    the decider's, those that could be (a picture never taken cannot).
+    None when not told, as in a record written by hand: all of them."""
     error: str | None = None
     cost: float | None = None
-    screen: Mapping[str, Any] = field(default_factory=dict)
-    """What the reads were chosen from (`screen_record`): kept so a read the
-    tutor made afterwards can be told apart by where it was."""
+    entries: Mapping[str, UUID] = field(default_factory=dict)
+    """The entry each read's path named at the snapshot."""
+    images: frozenset[str] = frozenset()
+    """The paths among those that are image files: read whole, a picture."""
+    runs: Mapping[str, UUID] = field(default_factory=dict)
+    """For a run's output, the run it was, by the file's path: the one read,
+    or for a candidate not sent, the latest the screen showed."""
+
+    def went(self, key: str) -> bool:
+        """Whether the read `key` names went with the question."""
+        if key not in self.rule and key not in self.chosen:
+            return False
+        return self.made is None or key in self.made
 
 
-def screen_record(
-    query: UserQuery,
-    files: Mapping[str, tuple[str, str, int]],
-    sizes: Mapping[str, int],
-    shown_above: Sequence[str],
-    candidates: Sequence[Candidate],
-    most_text: int,
-) -> dict[str, Any]:
-    """Where the person was when they asked, as the prefill saw it, for
-    `ChatPrefill.screen`: the focused file, each file on screen once in
-    screen order with its editor's kind and its size, the tabs behind, the
-    files shown above a starter file, the rule's budget for text and the
-    reads a decider would be asked about, a decider or not.
+@dataclass(frozen=True)
+class KeptRead:
+    """One read as `ChatPrefillRead` keeps it: by entry and run, never path."""
 
-    WHY KEEP IT. A question's own rows name the files on screen by entry
-    and nothing else (`ChatAttachment`): not which was focused, not the tabs
-    behind, not how large each was. Without those, a read the tutor made
-    afterwards (`ChatAnswer.parts`) cannot be told apart as one of the
-    focused file, a tab behind or a file not open, nor checked against what
-    the rule would have sent (`evals/reading.py`). Paths only, as `rule`
-    already holds: never a file's text.
-
-    `files` is the workspace's (`Inputs.files`); `sizes`, for boards and
-    documents, how many characters their read tool answers with."""
-    on_screen: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for one in query.files_on_screen:
-        if one.path in seen:
-            continue
-        seen.add(one.path)
-        kind, mime, size = files.get(one.path, ("", "", 0))
-        on_screen.append(
-            {
-                "path": one.path,
-                "kind": one.editor.kind,
-                "size": sizes.get(one.path, size),
-                "text": kind == "text",
-                "picture": mime in tutoring.IMAGE_MIMES,
-                "runs": len(dict.fromkeys(one.editor.execution_ids)),
-            }
-        )
-    return {
-        "focused": (query.focused_path or "").strip() or None,
-        "on_screen": on_screen,
-        "behind": [path for path in dict.fromkeys(query.background_tab_paths) if path not in seen],
-        "shown_above": sorted(set(shown_above)),
-        "text_budget": most_text,
-        "candidates": [one.read.key for one in candidates],
-    }
+    entry: UUID
+    execution: UUID | None
+    picture: bool
+    rule: bool
+    sent: bool
+    probability: float | None
 
 
-def sent_files(rule: Sequence[str], chosen: Sequence[str]) -> list[SentFile]:
-    """What went with a question, by file, from the reads its record keeps
-    (`Record.rule`, then `Record.chosen`, by `Read.key`): each file as its
-    text or as a picture, once each. An image file read whole is a picture.
-    What a run printed is not a file's, and is left out. For the transcript
-    (`Turn.sent`): paths only, never what was in them."""
-    sent: list[SentFile] = []
-    for key in (*rule, *chosen):
+def kept_reads(record: Record) -> list[KeptRead]:
+    """Every read of `record` worth keeping, the rule's first: those that
+    went, and those a decider was asked about. A read whose path named no
+    entry, or a run's output with no run, is left out: there is nothing to
+    point at."""
+    kept: list[KeptRead] = []
+    for key in dict.fromkeys((*record.rule, *record.chosen, *record.asked)):
         read = Read.from_key(key)
-        if read is None or read.tool == "read_run_output":
+        if read is None:
             continue
-        picture = read.picture or (
-            read.tool == "read_file" and mimetypes.guess_type(read.path)[0] in tutoring.IMAGE_MIMES
+        entry = record.entries.get(read.path)
+        if entry is None:
+            continue
+        execution = None
+        if read.tool == "read_run_output":
+            execution = record.runs.get(read.path)
+            if execution is None:
+                continue
+        kept.append(
+            KeptRead(
+                entry=entry,
+                execution=execution,
+                picture=read.picture or (read.tool == "read_file" and read.path in record.images),
+                rule=key in record.rule,
+                sent=record.went(key),
+                probability=record.probabilities.get(key),
+            )
         )
-        one = SentFile(path=read.path, picture=picture)
-        if one not in sent:
-            sent.append(one)
+    return kept
+
+
+def sent_reads(record: Record) -> list[SentRead]:
+    """What went with a question (`Turn.sent`, `QueryReceipt.sent`), the
+    rule's first, each once."""
+    sent: list[SentRead] = []
+    for one in kept_reads(record):
+        if not one.sent:
+            continue
+        read = SentRead(entry=one.entry, execution=one.execution, picture=one.picture)
+        if read not in sent:
+            sent.append(read)
     return sent
 
 

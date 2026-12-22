@@ -332,16 +332,16 @@ async def test_up_front_is_where_they_are_and_the_small_files_on_screen_as_read_
     assert "- main.py (focused), 4 lines; its text is below, as read_file gives it" in context.text
     assert "- big.py, 3001 lines\n" in context.text + "\n" and "x = 1" not in context.text
     assert context.images == ()
-    assert context.record == prefill.Record(
-        outcome="rule", rule=("read_file main.py",), milliseconds=context.record.milliseconds, screen=context.record.screen
-    )
-    kept = context.record.screen
-    assert kept["focused"] == "main.py" and kept["behind"] == [] and kept["text_budget"] == prefill.MOST_TEXT_UP_FRONT
-    assert [(one["path"], one["kind"], one["size"] > prefill.MOST_TEXT_UP_FRONT) for one in kept["on_screen"]] == [
-        ("main.py", "code", False),
-        ("big.py", "code", True),
-    ]
-    assert "read_file big.py" in kept["candidates"], "what a decider could have sent is kept, though none was asked"
+    record = context.record
+    assert (record.outcome, record.rule, record.made, record.asked, record.text_budget) == (
+        "rule",
+        ("read_file main.py",),
+        frozenset({"read_file main.py"}),
+        (),
+        prefill.MOST_TEXT_UP_FRONT,
+    ), "no decider, so nothing was asked about"
+    assert record.entries["main.py"] == main and record.entries["big.py"] == big
+    assert [(one.entry, one.rule, one.sent) for one in prefill.kept_reads(record)] == [(main, True, True)]
 
 
 class _Decider:
@@ -403,7 +403,7 @@ async def test_what_a_decider_says_yes_to_goes_too_and_it_is_shown_what_each_rea
     test_workspace: TestWorkspace,
 ):
     me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
-    _, snapshot, query = await _one_of_each(me)
+    main, snapshot, query = await _one_of_each(me)
     view = _make_view(test_workspace, test_student.id, snapshot)
     decider = _Decider("notes.md", "latest run of main.py")
     context = await screen.build_up_front_context(
@@ -435,6 +435,13 @@ async def test_what_a_decider_says_yes_to_goes_too_and_it_is_shown_what_each_rea
     assert set(record.chosen) == {"read_file notes.md", "read_run_output main.py"}
     assert record.probabilities["read_file helpers.py"] == 0.05
     assert record.decision_milliseconds is not None and record.milliseconds >= record.decision_milliseconds
+
+    kept = {(one.entry, one.execution): one for one in prefill.kept_reads(record)}
+    [shown] = [one for one in query.files_on_screen if one.path == "main.py"]
+    [run] = shown.editor.execution_ids
+    assert kept[(main, run)].sent and kept[(main, run)].probability == 0.9, "the run whose output went, by id"
+    assert kept[(main, None)].rule and kept[(main, None)].sent
+    assert {one.sent for one in kept.values() if one.probability == 0.05} == {False}, "said no to, and kept"
 
 
 async def test_a_decider_past_the_deadline_or_failing_leaves_the_rule_s_reads_alone(

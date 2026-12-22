@@ -39,8 +39,8 @@ from wsfs.contract import ExecutionRecord, Occurrence
 from wsfs.minted import minted_at
 from wsfs.models import Execution
 
-from .contract import UserQuery, ScreenFileRecord, Choice, CardChoice, SentFile, Transcript, Turn
-from .models import ChatAnswer, ChatQuestion, ChatAttachment, ChatChoice, ChatPrefill
+from .contract import UserQuery, ScreenFileRecord, Choice, CardChoice, SentRead, Transcript, Turn
+from .models import ChatAnswer, ChatQuestion, ChatAttachment, ChatChoice, ChatPrefill, ChatPrefillRead
 
 TOKEN_TTL = timedelta(minutes=10)
 """How long a token to listen may go unclaimed. Generous: a slow page load
@@ -621,12 +621,14 @@ async def has_question(
 
 
 def build_question_rows(
-    workspace_id: UUID, user_id: UUID, query: UserQuery
+    workspace_id: UUID, user_id: UUID, query: UserQuery, behind: Mapping[str, UUID] | None = None
 ) -> list[ChatQuestion | ChatAttachment]:
-    """The question and every file on its screen, as rows, the question
-    first: a row per file and run its terminal showed, or one with no run.
-    Boards and documents are files on screen like any other
-    (`ChatAttachment`), and a file shown in two panels is one file."""
+    """The question and every file in front of the person, as rows, the
+    question first: a row per file on screen and run its terminal showed,
+    or one with no run, then one per tab behind. Boards and documents are
+    files on screen like any other (`ChatAttachment`), and a file shown in
+    two panels is one file. `behind` is the entry each tab behind names
+    (`workspace.entries_by_path`); a tab it does not name is left out."""
     rows: list[ChatQuestion | ChatAttachment] = [
         ChatQuestion(
             id=query.message_id,
@@ -639,6 +641,7 @@ def build_question_rows(
             context=(query.context or "").strip() or None,
         )
     ]
+    focused = (query.focused_path or "").strip()
     entries: set[UUID] = set()
     for file in query.files_on_screen:
         if file.entry in entries:
@@ -646,9 +649,22 @@ def build_question_rows(
         entries.add(file.entry)
         execution_ids = list(dict.fromkeys(file.editor.execution_ids)) or [None]
         rows.extend(
-            ChatAttachment(message_id=query.message_id, entry_id=file.entry, execution_id=execution_id)
+            ChatAttachment(
+                message_id=query.message_id,
+                entry_id=file.entry,
+                execution_id=execution_id,
+                editor=file.editor.kind,
+                focused=file.path == focused,
+                picture=file.editor.picture_sha256,
+            )
             for execution_id in execution_ids
         )
+    for path in dict.fromkeys(query.background_tab_paths):
+        entry = (behind or {}).get(path)
+        if entry is None or entry in entries:
+            continue
+        entries.add(entry)
+        rows.append(ChatAttachment(message_id=query.message_id, entry_id=entry, focused=path == focused))
     return rows
 
 
@@ -703,7 +719,8 @@ async def transcript(
                 ),
                 text=row.text,
                 workspace_snapshot_id=row.snapshot,
-                files_on_screen=screen_files.get(row.id, []),
+                files_on_screen=screen_files.get(row.id, ([], []))[0],
+                tabs_behind=screen_files.get(row.id, ([], []))[1],
                 answer=None if row.id not in answers else answers[row.id].text,
                 failure=None if row.id not in answers else answers[row.id].failure,
                 model=None if row.id not in answers else answers[row.id].model,
@@ -720,22 +737,35 @@ async def transcript(
     )
 
 
-async def _sent(session: AsyncSession, messages: Sequence[UUID]) -> dict[UUID, list[SentFile]]:
-    """The files that went with each of these questions, by question, for
-    those whose answer kept its prefill (`ChatPrefill`)."""
-    # Here rather than at the top: `prefill` imports this module.
-    from .prefill import sent_files
-
+async def _sent(session: AsyncSession, messages: Sequence[UUID]) -> dict[UUID, list[SentRead]]:
+    """What went with each of these questions, by question, for those whose
+    answer kept its prefill (`ChatPrefillRead`): the rule's reads first,
+    then a decider's, most probable first."""
     if not messages:
         return {}
-    rows = (
+    prefills = (
         await session.exec(
-            select(ChatAnswer.message_id, ChatPrefill.rule, ChatPrefill.chosen)
+            select(ChatAnswer.message_id, ChatPrefill.id)
             .join(ChatPrefill, col(ChatPrefill.answer_id) == col(ChatAnswer.id))
             .where(col(ChatAnswer.message_id).in_(messages))
         )
     ).all()
-    return {message_id: sent_files(rule, chosen) for message_id, rule, chosen in rows}
+    sent: dict[UUID, list[SentRead]] = {message_id: [] for message_id, _ in prefills}
+    of_prefill = {prefill_id: message_id for message_id, prefill_id in prefills}
+    if not of_prefill:
+        return sent
+    reads = (
+        await session.exec(
+            select(ChatPrefillRead)
+            .where(col(ChatPrefillRead.prefill_id).in_(list(of_prefill)), col(ChatPrefillRead.sent))
+            .order_by(desc(col(ChatPrefillRead.rule)), desc(col(ChatPrefillRead.probability)))
+        )
+    ).all()
+    for one in reads:
+        read = SentRead(entry=one.entry_id, execution=one.execution_id, picture=one.picture)
+        if read not in sent[of_prefill[one.prefill_id]]:
+            sent[of_prefill[one.prefill_id]].append(read)
+    return sent
 
 
 async def _choices(session: AsyncSession, messages: Sequence[UUID]) -> dict[UUID, dict[str, Choice]]:
@@ -794,12 +824,14 @@ async def record_choice(session: AsyncSession, workspace_id: UUID, user_id: UUID
 
 async def _read_screen_files(
     session: AsyncSession, messages: Sequence[UUID]
-) -> dict[UUID, list[ScreenFileRecord]]:
-    """The files on screen with each of these questions, folded back into files.
+) -> dict[UUID, tuple[list[ScreenFileRecord], list[UUID]]]:
+    """The files on screen with each of these questions, folded back into
+    files, and the tabs behind them.
 
     Stored one row per file-and-run precisely so this can be asked by index;
     read back, the rows for one file become one `ScreenFileRecord` with its runs in
-    it, which is the shape the panel drew them in.
+    it, which is the shape the panel drew them in. A row no editor showed
+    is a tab behind (`ChatAttachment.editor`).
     """
     if not messages:
         return {}
@@ -814,14 +846,22 @@ async def _read_screen_files(
     )
 
     by_message: dict[UUID, dict[UUID, ScreenFileRecord]] = {}
+    behind: dict[UUID, list[UUID]] = {}
     for row in rows:
+        if row.editor is None:
+            behind.setdefault(row.message_id, []).append(row.entry_id)
+            continue
         files = by_message.setdefault(row.message_id, {})
-        record = files.setdefault(row.entry_id, ScreenFileRecord(entry=row.entry_id))
+        record = files.setdefault(
+            row.entry_id,
+            ScreenFileRecord(entry=row.entry_id, editor=row.editor, focused=row.focused, picture=row.picture),
+        )
         run = runs.get(row.execution_id) if row.execution_id is not None else None
         if run is not None:
             record.executions.append(run)
     return {
-        message: list(files.values()) for message, files in by_message.items()
+        message: (list(by_message.get(message, {}).values()), behind.get(message, []))
+        for message in {*by_message, *behind}
     }
 
 

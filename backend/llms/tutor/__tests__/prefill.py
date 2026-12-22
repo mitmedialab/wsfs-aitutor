@@ -195,14 +195,37 @@ def test_a_key_that_names_no_read_is_no_read_and_only_a_board_or_document_has_a_
     assert Read.from_key("read_file my picture") == Read("read_file", "my picture")
 
 
-def test_what_went_is_each_file_once_as_text_or_a_picture_the_rules_first_and_no_run_output():
-    rule = ["read_file main.py", "read_board left.board", "read_board left.board picture"]
-    chosen = ["read_file photo.png", "read_run_output main.py", "read_file main.py", "read_file notes.md"]
-    assert [(one.path, one.picture) for one in prefill.sent_files(rule, chosen)] == [
-        ("main.py", False),
-        ("left.board", False),
-        ("left.board", True),
-        ("photo.png", True),
-        ("notes.md", False),
+def test_what_is_kept_is_each_read_by_entry_and_run_the_rules_first_and_what_went_is_said():
+    """By entry and run, never by path: a read whose path names no entry,
+    or a run's output with no run, has nothing to point at and is left out.
+    A picture is a board's or an image file's. A read that could not be
+    made did not go, and a candidate a decider said no to is kept, unsent."""
+    main, board, photo, notes, helpers, run = (uuid4() for _ in range(6))
+    record = prefill.Record(
+        outcome="decided",
+        rule=("read_file main.py", "read_board left.board", "read_board left.board picture"),
+        asked=("read_file photo.png", "read_run_output main.py", "read_file notes.md", "read_file helpers.py", "read_file gone.py"),
+        probabilities={"read_file photo.png": 0.9, "read_run_output main.py": 0.8, "read_file notes.md": 0.7, "read_file helpers.py": 0.1},
+        chosen=("read_file photo.png", "read_run_output main.py", "read_file notes.md"),
+        made=frozenset({"read_file main.py", "read_board left.board", "read_file photo.png", "read_run_output main.py", "read_file notes.md"}),
+        entries={"main.py": main, "left.board": board, "photo.png": photo, "notes.md": notes, "helpers.py": helpers},
+        images=frozenset({"photo.png"}),
+        runs={"main.py": run},
+    )
+    assert [(one.entry, one.execution, one.picture, one.rule, one.sent, one.probability) for one in prefill.kept_reads(record)] == [
+        (main, None, False, True, True, None),
+        (board, None, False, True, True, None),
+        (board, None, True, True, False, None),
+        (photo, None, True, False, True, 0.9),
+        (main, run, False, False, True, 0.8),
+        (notes, None, False, False, True, 0.7),
+        (helpers, None, False, False, False, 0.1),
+    ], "the board's picture was never taken, so it did not go; gone.py names no entry"
+    assert [(one.entry, one.execution, one.picture) for one in prefill.sent_reads(record)] == [
+        (main, None, False),
+        (board, None, False),
+        (photo, None, True),
+        (main, run, False),
+        (notes, None, False),
     ]
-    assert prefill.sent_files([], []) == []
+    assert prefill.sent_reads(prefill.Record(outcome="rule")) == []
