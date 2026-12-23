@@ -214,6 +214,8 @@ export class Conversation {
   #unwatch: (() => void) | undefined;
   /** What each read that went with a question gave, once asked for: by question and read. */
   #readings = new Map<string, Promise<Reading>>();
+  /** What each of the tutor's reads kept by reference gave, once asked for: by answer and call. */
+  #remade = new Map<string, Promise<ToolAnswer>>();
 
   /**
    * Where the questions go.
@@ -443,6 +445,33 @@ export class Conversation {
     })();
     this.#readings.set(key, reading);
     return reading;
+  }
+
+  /**
+   * The whole of what one of the tutor's own reads gave it, in the answer
+   * `turn`, the call `call`. A read of a file or a run is kept by reference
+   * (`backend/llms/tutor/kept.py`): a transcript read back says only what it
+   * was of, and this makes the rest again. Asked for once, and kept.
+   *
+   * Never rejects: a read that cannot be made again says why, in `text`.
+   */
+  remakeTool(turn: string, call: string): Promise<ToolAnswer> {
+    const workspace = this.#workspace;
+    const messageId = turn.endsWith(ANSWER_SUFFIX) ? turn.slice(0, -ANSWER_SUFFIX.length) : undefined;
+    if (workspace === undefined || messageId === undefined)
+      return Promise.resolve({ ok: false, text: "This answer is not on the server yet.", images: [] });
+    const key = JSON.stringify([messageId, call]);
+    const known = this.#remade.get(key);
+    if (known) return known;
+    const remade = workspace.tutor.readTool(messageId, call).then(
+      (answer): ToolAnswer => ({ ok: answer.ok ?? true, text: answer.text ?? "", images: answer.images ?? [], data: answer.data ?? null }),
+      (reason): ToolAnswer => {
+        this.#remade.delete(key);
+        return { ok: false, text: `Could not read it again: ${reason instanceof Error ? reason.message : String(reason)}`, images: [] };
+      },
+    );
+    this.#remade.set(key, remade);
+    return remade;
   }
 
   /** The workspace this conversation is in, once attached. */

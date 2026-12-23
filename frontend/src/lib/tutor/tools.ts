@@ -36,6 +36,12 @@ export type ToolAnswer = {
   images: string[];
   /** Kept with the answer for the panel to draw from, such as a run's figures. */
   data?: Record<string, unknown> | null;
+  /**
+   * Set on a read read back with the transcript whose result was kept by
+   * reference (`backend/llms/tutor/kept.py`): `text` is only its first line,
+   * and the rest is had again (`Conversation.remakeTool`).
+   */
+  by_reference?: boolean;
 };
 
 const fail = (text: string): ToolAnswer => ({ ok: false, text, images: [] });

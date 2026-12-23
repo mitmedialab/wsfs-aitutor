@@ -34,6 +34,7 @@ from sqlmodel import col, select
 from database.models.course import TutorConfig
 from database.models.workspace import Workspace
 from database.sqlmodel_utils.management import create_tables_for_models
+from llms.tutor import kept
 from llms.tutor import models as tutor_models
 from llms.tutor import tutor as tutoring
 from llms.tutor import workspace as workspace_kit
@@ -259,7 +260,7 @@ async def run_scenario(
                 turn=turn,
                 answer=row.text if row is not None else generation.text,
                 failure=row.failure if row is not None else "no answer was recorded",
-                parts=list((row.parts if row is not None else None) or []),
+                parts=(kept.unkeep(row.parts, row.text) or []) if row is not None else [],
                 rounds=meter.rounds[first_round:],
                 events=events,
                 files_before=files_before,

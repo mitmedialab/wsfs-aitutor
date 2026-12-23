@@ -458,6 +458,13 @@ class TutorView:
     has made yet, which reads as empty), and what it is. See `mounts.py`."""
     author_label: AuthorLabel = _default_author
     """Who saved a version, for `file_history` (`mounts.author_label`)."""
+    pinned_versions: Mapping[UUID, UUID] = field(default_factory=dict)
+    """For a read made again (`kept.py`): the content version each file was
+    read at, by entry, whatever it holds now -- one of the tutor's other
+    folders is read as it is now, and may have changed since."""
+    pinned_runs: Sequence[UUID] | None = None
+    """For a read made again: the runs it read, by id, rather than the
+    latest -- later runs are not what the tutor was given."""
 
     _student_files: _FileSet | None = field(default=None, init=False, repr=False)
     _folder_files: dict[str, _File] | None = field(default=None, init=False, repr=False)
@@ -652,6 +659,7 @@ class TutorView:
             if version.size > MOST_BYTES_READ:
                 return _refuse(f"Version {number} of {file.path} is too large to read ({version.size:,} bytes).")
             body = await self._read(file, version.content_version)
+            read_version = version.content_version
             as_of = f"version {number} of {len(versions)}, saved {_time_before_question(version.saved_at, self.asked_at)}"
         else:
             if file.content.kind != "text" and file.content.mime in tutoring.IMAGE_MIMES and file.content.digest:
@@ -673,7 +681,9 @@ class TutorView:
                     f"{file.path} is too large to read ({file.content.size:,} bytes). Use"
                     " search_files to find the lines you need in it."
                 )
-            body = await self.text(file)
+            pinned = self.pinned_versions.get(file.entry)
+            body = await (self._read(file, pinned) if pinned else self.text(file))
+            read_version = pinned or file.content_version
         if body is None:
             return _refuse(f"{file.path}'s contents could not be recovered.")
         lines = body.split("\n")
@@ -683,7 +693,7 @@ class TutorView:
         start = max(1, _as_int(tool_input.get("start_line"), 1))
         end = min(total, _as_int(tool_input.get("end_line"), total))
         if total == 0 or body == "":
-            return _ok(f"{file.path} is empty, {as_of}.", path=file.path, lines=0)
+            return _ok(f"{file.path} is empty, {as_of}.", path=file.path, lines=0, **_what_was_read(file, read_version))
         if start > total:
             return _refuse(f"{file.path} has only {_count(total, 'line')}.")
         width = len(str(end))
@@ -703,7 +713,12 @@ class TutorView:
             if last_line < end
             else ""
         )
-        return _ok(f"{head}\n" + "\n".join(numbered_lines) + tail, path=file.path, lines=total)
+        return _ok(
+            f"{head}\n" + "\n".join(numbered_lines) + tail,
+            path=file.path,
+            lines=total,
+            **_what_was_read(file, read_version),
+        )
 
     async def search_files(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         """`search_files`: path:line: text for each matching line."""
@@ -815,6 +830,8 @@ class TutorView:
         by_entry = {file.entry: file for file in student.files.values()}
 
         query = select(Execution).where(col(Execution.workspace_id) == self.workspace_id)
+        if self.pinned_runs is not None:
+            query = query.where(col(Execution.id).in_(list(self.pinned_runs)))
         if path:
             file = _resolve(student, path, ())
             if isinstance(file, str):
@@ -854,6 +871,12 @@ class TutorView:
 
 
 NO_ACCESS = "The student may no longer read this workspace, so nothing in it can be read."
+
+
+def _what_was_read(file: _File, version: UUID | None) -> dict[str, str]:
+    """Which file a read read, and at which content version: what lets it be
+    made again exactly (`kept.py`), whatever the file holds later."""
+    return {"entry": str(file.entry), **({"version": str(version)} if version else {})}
 
 
 def server_tools(view: TutorView) -> Mapping[str, ServerTool]:

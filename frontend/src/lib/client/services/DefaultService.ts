@@ -2667,6 +2667,41 @@ export class DefaultService {
         });
     }
     /**
+     * Read Tool Again
+     * What one of the tutor's own reads gave it, while answering the
+     * question `message_id`: made again, as the tool made it, when it was kept
+     * by reference (`kept.py`) -- a file at the question's snapshot, one of the
+     * tutor's other files at the version it read, the runs it read -- and as it
+     * was kept otherwise. For the panel to show exactly what the tutor saw.
+     *
+     * ONLY THE ASKER'S, as the conversation is: a question somebody else asked
+     * is answered as no such question.
+     * @returns ToolAnswer Successful Response
+     * @throws ApiError
+     */
+    public static readToolAgainWsfsWorkspacesWorkspaceIdChatMessageIdToolsCallGet({
+        workspaceId,
+        messageId,
+        call,
+    }: {
+        workspaceId: string,
+        messageId: string,
+        call: string,
+    }): CancelablePromise<ToolAnswer> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/wsfs/workspaces/{workspace_id}/chat/{message_id}/tools/{call}',
+            path: {
+                'workspace_id': workspaceId,
+                'message_id': messageId,
+                'call': call,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Log In For Development
      * A refresh token for `email`, made a user if new, in the body. For
      * scripts; a browser wants `/dev/session`. The email is lowercased, as every

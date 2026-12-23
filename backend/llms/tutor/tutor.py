@@ -39,6 +39,7 @@ from wsfs.contract import ExecutionRecord, Occurrence
 from wsfs.minted import minted_at
 from wsfs.models import Execution
 
+from . import kept
 from .contract import UserQuery, ScreenFileRecord, Choice, CardChoice, SentRead, Transcript, Turn
 from .models import ChatAnswer, ChatQuestion, ChatAttachment, ChatChoice, ChatPrefill, ChatPrefillRead
 
@@ -430,7 +431,7 @@ async def _read_earlier_turns(
             EarlierTurn(
                 question=row.text,
                 answer=answer.text if answer is not None else None,
-                parts=answer.parts if answer is not None else None,
+                parts=kept.unkeep(answer.parts, answer.text) if answer is not None else None,
             )
         )
     return turns
@@ -518,6 +519,8 @@ def _replay_result(call: str, result: dict[str, Any]) -> ChatMessage:
     text = str(result.get("text") or ("done" if ok else "failed"))
     if len(text) > REPLAYED_RESULT:
         text = text[:REPLAYED_RESULT] + "…(cut: this is what it said then)"
+    if result.get("by_reference"):
+        text += "\n(The rest of what it said then is not kept: read it again for what is there now.)"
     pictures = len(result.get("images") or [])
     if pictures:
         text += f"\n({pictures} picture{'s' if pictures > 1 else ''} with this, not kept)"
@@ -727,7 +730,7 @@ async def transcript(
                 thinking_level=(
                     None if row.id not in answers else answers[row.id].thinking_level
                 ),
-                parts=None if row.id not in answers else answers[row.id].parts,
+                parts=None if row.id not in answers else kept.unkeep(answers[row.id].parts, answers[row.id].text),
                 choices=choices.get(row.id, {}),
                 sent=sent.get(row.id),
             )

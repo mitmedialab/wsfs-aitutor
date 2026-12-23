@@ -232,7 +232,11 @@ again at the question's snapshot (`GET .../chat/{message_id}/sent`,
 kept, so the picture taken with the question stands in for them, and says
 so. Each read the tutor makes for itself while answering is a line in the
 answer that opens the same way, to what its tool gave back
-(`ToolPart.svelte`). So what the tutor saw is always one click away.
+(`ToolPart.svelte`). A read of a file or a run is kept by reference, not
+copied: the answer keeps the call, its first line and what it read by id,
+and opening it makes it again (`GET .../chat/{message_id}/tools/{call}`,
+`backend/llms/tutor/kept.py`). So what the tutor saw is always one click
+away, and none of it is stored twice.
 
 **The prefill** (`backend/llms/tutor/prefill.py`) makes the reads the tutor
 would make, before it asks. A read costs a round, and a round sends the

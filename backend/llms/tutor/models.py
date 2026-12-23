@@ -183,9 +183,13 @@ class ChatAnswer(WithID, WithTime, name_table("chat_answers"), table=True):
     """The answer in order, when it was more than text: text runs and the
     tools the tutor used between them (a graph shown, a figure drawn, an
     edit to a whiteboard), each with what it was asked and what came back,
-    and the round of the tool loop it was called in (`round`, from 0; absent
-    in a part written before it was kept). Null for every plain answer --
-    `text` alone is then the whole of it."""
+    and the round of the tool loop it was called in (`round`, from 0).
+    Null for every plain answer -- `text` alone is then the whole of it.
+
+    NOTHING IN IT IS KEPT TWICE (`kept.py`): a text run is its `length`, cut
+    from `text` again when read; a read of a file or a run keeps its first
+    line and what it read by id (`by_reference`), and is made again from the
+    workspace when someone opens it."""
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         UniqueConstraint("message_id"),

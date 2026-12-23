@@ -208,6 +208,7 @@
                     {part}
                     workspace={conversation.workspace}
                     recordChoice={(choice) => conversation.recordChoice(turn.id, part.id, choice)}
+                    remake={() => conversation.remakeTool(turn.id, part.id)}
                   />
                 {/if}
               {/each}

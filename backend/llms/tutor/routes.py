@@ -40,7 +40,7 @@ from routes.tutor_settings import (
 from wsfs.backend import Backend, backend_dependency
 from wsfs.main import format_event
 
-from . import briefing, prefill, screen
+from . import briefing, kept, mounts, prefill, screen
 from . import workspace as workspace_kit
 from . import tutor as tutoring
 from .contract import (
@@ -234,7 +234,7 @@ async def ask(
                 model=result.model,
                 thinking_level=result.thinking_level,
                 failure=result.failure,
-                parts=result.parts,
+                parts=kept.keep(result.parts) if result.parts else None,
             )
             answer_session.add(answer)
             answer_session.add(
@@ -255,7 +255,7 @@ async def ask(
                     )
                 )
             for one in prefilled:
-                kept = ChatPrefill(
+                kept_prefill = ChatPrefill(
                     answer_id=answer.id,
                     decider=one.decider,
                     model=one.model,
@@ -266,10 +266,10 @@ async def ask(
                     error=one.error,
                     cost=one.cost,
                 )
-                answer_session.add(kept)
+                answer_session.add(kept_prefill)
                 answer_session.add_all(
                     ChatPrefillRead(
-                        prefill_id=kept.id,
+                        prefill_id=kept_prefill.id,
                         entry_id=read.entry,
                         execution_id=read.execution,
                         picture=read.picture,
@@ -501,3 +501,64 @@ async def read_sent_again(
     )
     answer = await screen.read_sent_again(view, list(shown), entry, execution, picture)
     return ToolAnswer.model_validate({**answer, "text": str(answer.get("text") or "")[:32_000]})
+
+
+@router.get("/workspaces/{workspace_id}/chat/{message_id}/tools/{call}")
+async def read_tool_again(
+    workspace_id: Annotated[UUID, APIPath()],
+    message_id: Annotated[UUID, APIPath()],
+    call: Annotated[str, APIPath()],
+    user: UUID = Depends(authorize_workspace_access),
+    backend: Backend = Depends(backend_dependency),
+) -> ToolAnswer:
+    """What one of the tutor's own reads gave it, while answering the
+    question `message_id`: made again, as the tool made it, when it was kept
+    by reference (`kept.py`) -- a file at the question's snapshot, one of the
+    tutor's other files at the version it read, the runs it read -- and as it
+    was kept otherwise. For the panel to show exactly what the tutor saw.
+
+    ONLY THE ASKER'S, as the conversation is: a question somebody else asked
+    is answered as no such question."""
+    async with backend.database.session() as session:
+        found = (
+            await session.exec(
+                select(ChatQuestion, ChatAnswer)
+                .join(ChatAnswer, col(ChatAnswer.message_id) == col(ChatQuestion.id))
+                .where(
+                    col(ChatQuestion.id) == message_id,
+                    col(ChatQuestion.workspace_id) == workspace_id,
+                    col(ChatQuestion.user_id) == user,
+                )
+            )
+        ).first()
+        if found is None:
+            raise HTTPException(404, "no such question")
+        question, answer = found
+        part = next(
+            (one for one in answer.parts or [] if one.get("type") == "tool" and one.get("id") == call),
+            None,
+        )
+        if part is None:
+            raise HTTPException(404, "no such call")
+        result = dict(part.get("result") or {})
+        if not result.get("by_reference"):
+            return ToolAnswer.model_validate(result)
+        folders = await mounts.mounts_for(session, user, workspace_id)
+    versions, runs = kept.pins_of(part)
+    view = workspace_kit.TutorView(
+        backend=backend,
+        workspace_id=workspace_id,
+        user_id=user,
+        workspace_snapshot_id=question.snapshot,
+        authorize=authorize_workspace_access,
+        asked_at=question.timestamp,
+        folders=folders,
+        pinned_versions=versions,
+        pinned_runs=runs,
+    )
+    tools = workspace_kit.server_tools(view)
+    tool = tools.get(str(part.get("name")))
+    if tool is None:
+        raise HTTPException(404, "no such call")
+    again = await tool(dict(part.get("input") or {}))
+    return ToolAnswer.model_validate({**again, "text": str(again.get("text") or "")[:32_000]})

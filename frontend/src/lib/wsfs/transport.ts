@@ -208,6 +208,12 @@ export type Transport = {
    * show exactly what the tutor was given.
    */
   readSent: (workspace: Id, message: Id, read: SentRead) => Promise<ToolAnswer>;
+  /**
+   * What one of the tutor's own reads gave it while answering `message`,
+   * the call `call`: made again when it was kept by reference
+   * (`backend/llms/tutor/kept.py`), as it was kept otherwise.
+   */
+  readTool: (workspace: Id, message: Id, call: string) => Promise<ToolAnswer>;
   /** This person's conversation here, newest first. */
   conversation: (
     workspace: Id,
@@ -718,6 +724,9 @@ export const http = (
       await post(`${workspaces(workspace)}/chat/choices`, cardChoice, { replayable: true });
     },
 
+    readTool: async (workspace, message, call) =>
+      json<ToolAnswer>(await send(`${workspaces(workspace)}/chat/${message}/tools/${encodeURIComponent(call)}`)),
+
     readSent: async (workspace, message, { entry, execution, picture }) => {
       const query = new URLSearchParams({ entry });
       if (execution) query.set("execution", execution);
@@ -1032,6 +1041,8 @@ declare namespace http {
       /** What went with a question is read again with a GET under it, by entry, and by run or picture when one went. */
       [args: [call: "readSent"], expected: GetRequest<"/wsfs/workspaces/WS-1/chat/M-1/sent?entry=E-1&execution=X-1">],
       [args: [call: "readSent, a picture"], expected: GetRequest<"/wsfs/workspaces/WS-1/chat/M-1/sent?entry=E-1&picture=true">],
+      /** One of the tutor's reads is read again under its answer, by call id, encoded: the id is the model's. */
+      [args: [call: "readTool"], expected: GetRequest<"/wsfs/workspaces/WS-1/chat/M-1/tools/read_file%3A0">],
       /**
        * Bytes are PUT at their hash, with their mime and their length. The
        * length is not decoration: the route refuses a body that does not

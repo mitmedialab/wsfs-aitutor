@@ -1386,6 +1386,66 @@
           }
         }
       }
+    },
+    "/wsfs/workspaces/{workspace_id}/chat/{message_id}/tools/{call}": {
+      "get": {
+        "summary": "Read Tool Again",
+        "description": "What one of the tutor's own reads gave it, while answering the\nquestion `message_id`: made again, as the tool made it, when it was kept\nby reference (`kept.py`) -- a file at the question's snapshot, one of the\ntutor's other files at the version it read, the runs it read -- and as it\nwas kept otherwise. For the panel to show exactly what the tutor saw.\n\nONLY THE ASKER'S, as the conversation is: a question somebody else asked\nis answered as no such question.",
+        "operationId": "read_tool_again_wsfs_workspaces__workspace_id__chat__message_id__tools__call__get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Message Id"
+            }
+          },
+          {
+            "name": "call",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Call"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolAnswer"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {

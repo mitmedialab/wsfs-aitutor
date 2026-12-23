@@ -28,7 +28,7 @@
   import { code } from "./code.svelte";
   import ProposedAction from "./ProposedAction.svelte";
   import ProposedChange from "./ProposedChange.svelte";
-  import { CHANGE_TOOLS } from "./tools";
+  import { CHANGE_TOOLS, type ToolAnswer } from "./tools";
   import type Self from "./ToolPart.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./ToolPart.harness";
@@ -40,8 +40,18 @@
     workspace?: Workspace;
     /** Told what the person did with a change offered as a card, to keep it with the transcript. */
     recordChoice?: (choice: Choice) => void;
+    /** The whole of a read kept by reference (`ToolAnswer.by_reference`), made again. Without it, its first line is all. */
+    remake?: () => Promise<ToolAnswer>;
   };
-  let { part, workspace, recordChoice }: Props = $props();
+  let { part, workspace, recordChoice, remake }: Props = $props();
+
+  /** A read kept by reference, made again once it is opened. */
+  let remade = $state<ToolAnswer | "reading">();
+  const opened = (event: Event) => {
+    if (!(event.currentTarget as HTMLDetailsElement).open || remade || !part.result?.by_reference || !remake) return;
+    remade = "reading";
+    void remake().then((answer) => (remade = answer));
+  };
 
   const PALETTE = ["#c74440", "#2d70b3", "#388c46", "#6042a6", "#fa7e19", "#000000"];
 
@@ -311,6 +321,7 @@
     class="text-muted-foreground group my-1 text-xs"
     data-region={readSummary ? "tool-read" : "tool-board"}
     data-tool={part.name}
+    ontoggle={opened}
   >
     <summary class="hover:text-foreground flex cursor-pointer list-none items-center gap-1.5 select-none">
       <span aria-hidden="true">{readSummary ? "⌕" : "✎"}</span>
@@ -325,7 +336,17 @@
           <p>A picture{workspace ? "…" : " (not shown here)"}</p>
         {/if}
       {/each}
-      {#if part.result.text}
+      {#if part.result.by_reference && remake}
+        <!-- Kept as what it was of: the rest is made again, as it was then. -->
+        {#if remade === undefined || remade === "reading"}
+          <p>{part.result.text}</p>
+          <p class="opacity-70">Reading it again…</p>
+        {:else}
+          <pre
+            class="max-h-64 overflow-auto font-mono text-[11px] leading-snug whitespace-pre-wrap {remade.ok ? '' : 'text-destructive'}"
+            data-region="tool-read-remade">{remade.text}</pre>
+        {/if}
+      {:else if part.result.text}
         <pre class="max-h-64 overflow-auto font-mono text-[11px] leading-snug whitespace-pre-wrap">{part.result.text}</pre>
       {/if}
     </div>
@@ -462,5 +483,44 @@
     expect(reads[1].querySelector('[data-region="tool-read-result"] img')?.getAttribute("src")).toMatch(/^blob:/);
     // A write is a line, and opens to nothing.
     expect(pocket.el.querySelector('[data-region="tool-write"]')?.tagName).toBe("P");
+  })}
+{/snippet}
+
+<!--
+  Read back with the transcript, a read kept by reference says what it was
+  of, and opening it makes the rest again, once.
+-->
+{#snippet aReadKeptByReferenceIsMadeAgainWhenOpened(
+  ToolPart: typeof Self,
+  pocket: { el: HTMLElement },
+  test: Test,
+)}
+  {@const asked = [] as string[]}
+  <div bind:this={pocket.el}>
+    <ToolPart
+      part={{
+        type: "tool",
+        id: "r1",
+        name: "read_file",
+        input: { path: "main.py" },
+        result: { ok: true, text: "main.py, lines 1-60 of 60, as it was when the student asked:", images: [], by_reference: true },
+      }}
+      remake={async () => {
+        asked.push("r1");
+        return { ok: true, text: "main.py, lines 1-60 of 60, as it was when the student asked:\n1\tprint(1 / 0)", images: [] };
+      }}
+    />
+  </div>
+  {test(async ({ expect }) => {
+    const read = pocket.el.querySelector<HTMLDetailsElement>('details[data-region="tool-read"]');
+    expect(read).not.toBe(null);
+    expect(asked).toEqual([]);
+    read!.open = true;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(read!.querySelector('[data-region="tool-read-remade"]')?.textContent).toContain("print(1 / 0)");
+    read!.open = false;
+    read!.open = true;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(asked).toEqual(["r1"]);
   })}
 {/snippet}

@@ -322,6 +322,8 @@ export type Workspace = {
      * the picture or the run's output exactly as the tutor was given it.
      */
     readSent: (message: Id, read: SentRead) => Promise<ToolAnswer>;
+    /** What one of the tutor's own reads gave it while answering `message`, made again when it was kept by reference. */
+    readTool: (message: Id, call: string) => Promise<ToolAnswer>;
     /** This person's conversation in this workspace, newest first, a page at a time. */
     transcript: (page: { before?: string; limit?: number }) => Promise<Transcript>;
   };

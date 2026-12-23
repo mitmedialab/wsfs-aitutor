@@ -635,6 +635,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/wsfs/workspaces/{workspace_id}/chat/{message_id}/tools/{call}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Tool Again
+         * @description What one of the tutor's own reads gave it, while answering the
+         *     question `message_id`: made again, as the tool made it, when it was kept
+         *     by reference (`kept.py`) -- a file at the question's snapshot, one of the
+         *     tutor's other files at the version it read, the runs it read -- and as it
+         *     was kept otherwise. For the panel to show exactly what the tutor saw.
+         *
+         *     ONLY THE ASKER'S, as the conversation is: a question somebody else asked
+         *     is answered as no such question.
+         */
+        get: operations["read_tool_again_wsfs_workspaces__workspace_id__chat__message_id__tools__call__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2592,6 +2619,39 @@ export interface operations {
             path: {
                 workspace_id: string;
                 message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolAnswer"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_tool_again_wsfs_workspaces__workspace_id__chat__message_id__tools__call__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                message_id: string;
+                call: string;
             };
             cookie?: never;
         };

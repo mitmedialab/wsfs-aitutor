@@ -243,6 +243,7 @@ const CALLS = {
   submitCardChoice: (wire) => wire.submitCardChoice("WS-1", { message_id: "M-1", call: "C-1", choice: "applied" }),
   readSent: (wire) => wire.readSent("WS-1", "M-1", { entry: "E-1", execution: "X-1", picture: false }),
   "readSent, a picture": (wire) => wire.readSent("WS-1", "M-1", { entry: "E-1", picture: true }),
+  readTool: (wire) => wire.readTool("WS-1", "M-1", "read_file:0"),
   follow: (wire) =>
     new Promise((resolve) =>
       wire.follow("WS-1", "TOKEN", {
