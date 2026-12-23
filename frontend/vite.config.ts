@@ -53,13 +53,20 @@ const NOT_OURS = [
 const PAGE_ONLY = ["src/lib/workspace/FileView.svelte", "src/lib/editors/code/Editor.svelte"];
 
 /**
- * `svelte-kit sync` (run by `npm run check` and `prepare`) reads this config
- * as a build, and sweater-vest hides the `/vests` route for a build. Sync
- * would then write no types for that route, and svelte-check would fail on
- * it in any checkout where the dev server hasn't run. Sync only writes types,
- * so it gets no sweater-vest at all.
+ * Two programs read this config as a build without building anything, and
+ * sweater-vest hides the `/vests` route for a build:
+ *
+ *   `svelte-kit sync`   (run by `npm run check` and `prepare`) would write no
+ *                       types for that route, and svelte-check would fail on
+ *                       it in any checkout where the dev server hasn't run.
+ *   an editor's Svelte  would keep the route's files renamed for as long as
+ *   language server     the editor is open, and a commit made meanwhile would
+ *                       delete them.
+ *
+ * Neither needs sweater-vest or the toolchains, so they get none of them.
  */
-const SYNCING = process.argv.includes("sync");
+const ONLY_READING =
+  process.argv.includes("sync") || (process.argv[1] ?? "").includes("svelte-language-server");
 
 const config = defineConfig({
   plugins: [
@@ -68,12 +75,12 @@ const config = defineConfig({
      * Go's interpreter, `src/lib/kernels/go/yaegi.wasm`, built from
      * `config/go-kernel/` when its sources change (see that file).
      */
-    SYNCING ? null : goKernel(),
+    ONLY_READING ? null : goKernel(),
     /**
      * The Rust toolchain, `src/lib/kernels/rust/toolchain/`, downloaded at a
      * pinned commit and checked (see that file).
      */
-    SYNCING ? null : rustKernel(),
+    ONLY_READING ? null : rustKernel(),
     /**
      * Component tests: `{#snippet}`s inside a component, taking `typeof Self`
      * first. Under Vitest each is a test (the `sweater-vest` project below);
@@ -83,7 +90,7 @@ const config = defineConfig({
      * `/vests` route is renamed out of SvelteKit's sight for the length of
      * the build -- see `suede.sweater-vest/README.md`.
      */
-    SYNCING
+    ONLY_READING
       ? null
       : sweaterVest({
           exclude: process.env.VITEST ? [...NOT_OURS, ...PAGE_ONLY] : NOT_OURS,
