@@ -351,6 +351,11 @@ LONGEST_EDGE = 1568
 it loses nothing the model would have seen, costs fewer tokens, and can never
 hit the edge limit a provider refuses outright."""
 
+MOST_PIXELS = 40_000_000
+"""The most pixels decoded to shrink a picture, at up to 8 bytes each while it
+is done. A file of half a megabyte can hold 170 million of one color, which
+took the backend over a gigabyte to open. A larger picture is not shown."""
+
 
 def fit_image(name: str, mime: str, data: bytes) -> Image | None:
     """`data` as an image a provider will take, or nothing if it cannot be made one.
@@ -362,9 +367,16 @@ def fit_image(name: str, mime: str, data: bytes) -> Image | None:
     try:
         from PIL import Image as Pillow
 
-        with Pillow.open(io.BytesIO(data)) as source:
+        # Only the formats asked for, whatever the file says it is: Pillow
+        # knows dozens more, and a student chooses these bytes.
+        with Pillow.open(io.BytesIO(data), formats=("JPEG", "PNG", "GIF", "WEBP")) as source:
             if len(data) <= MOST_IMAGE_BYTES and max(source.size) <= LONGEST_EDGE:
                 return Image(name=name, mime=mime, data=data)
+            # A JPEG can be decoded at a fraction of its size, so a photo from
+            # any phone fits; for the other formats this does nothing.
+            source.draft("RGB", (LONGEST_EDGE, LONGEST_EDGE))
+            if source.width * source.height > MOST_PIXELS:
+                return None
             picture = source.convert("RGBA")
         picture.thumbnail((LONGEST_EDGE, LONGEST_EDGE))
         flat = Pillow.new("RGB", picture.size, "white")

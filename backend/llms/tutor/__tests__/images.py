@@ -65,6 +65,30 @@ def test_unreadable_big_image_is_dropped() -> None:
     assert fit_image("photo.png", "image/png", b"x" * (MOST_IMAGE_BYTES + 1)) is None
 
 
+def flat(format: str, width: int, height: int) -> bytes:
+    """A picture of one color: enormous in pixels, small as a file."""
+    out = io.BytesIO()
+    Pillow.new("L", (width, height), 200).save(out, format=format)
+    return out.getvalue()
+
+
+def test_small_file_of_too_many_pixels_is_not_decoded() -> None:
+    data = flat("PNG", 8000, 8000)
+    assert len(data) < MOST_IMAGE_BYTES
+    assert fit_image("bomb.png", "image/png", data) is None
+
+
+def test_photo_of_as_many_pixels_is_shrunk_as_it_is_decoded() -> None:
+    image = fit_image("photo.jpg", "image/jpeg", flat("JPEG", 8000, 8000))
+    assert image is not None
+    with Pillow.open(io.BytesIO(image.data)) as shrunk:
+        assert max(shrunk.size) <= 1568
+
+
+def test_format_not_offered_is_not_opened_whatever_it_is_called() -> None:
+    assert fit_image("photo.png", "image/png", flat("TIFF", 64, 64)) is None
+
+
 def test_text_only_message_stays_a_string() -> None:
     assert _messages([ChatMessage(role="user", text="hi")]) == [{"role": "user", "content": "hi"}]
 
