@@ -47,11 +47,20 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from ..models import LocalRoom, Room, RoomsGeneration
 from ..room_loss import clients_of, text_in
+from .asking import ServiceAway
 from .protocol import UnreadableRoom
 
 if TYPE_CHECKING:
     from ..keeper import Files
     from .protocol import ICollaboration
+
+# How many rooms `check` reads at once: the app is stopped meanwhile, and one
+# after another a few thousand take many minutes from a hosted service.
+AT_ONCE = 10
+
+# The seconds between one try and the next at a room, for a service that is
+# away or was asked too much. Two minutes in all: Liveblocks counts by the minute.
+WAITS = (1, 2, 4, 8, 15, 30, 30, 30)
 
 
 async def current(session: AsyncSession) -> str:
@@ -149,7 +158,7 @@ async def find_unsaved_rooms(
 ) -> list[str]:
     """The rooms holding text no stored version of their file has: what a reset
     would lose. Each room is given with its base, the stored write its text
-    descends from.
+    descends from, and they are listed in the order given.
 
     A room that says what its file says now loses nothing, and nor does one
     still saying what its base says: its file moved on while nobody had it
@@ -157,23 +166,37 @@ async def find_unsaved_rooms(
     gone, or is not text, has nothing to keep; nor has a room nobody ever put
     anything in, which is one the service lost. One the service can't read may
     hold anything, and is listed.
+
+    `ServiceAway` when the service stays away: then nothing is known.
     """
-    at_risk: list[str] = []
-    for entry, base in rooms:
-        file = await files.now(entry)
-        if file is None:
-            continue
+    turns = asyncio.Semaphore(AT_ONCE)
+
+    async def at_risk(entry: str, base: str) -> bool:
+        async with turns:
+            file = await files.now(entry)
+            if file is None:
+                return False
+            try:
+                document = await _read_patiently(collaboration, entry)
+            except UnreadableRoom:
+                return True
+            if not clients_of(document):
+                return False
+            text = text_in(document)
+            return text != file.text and text != await files.at(entry, base)
+
+    rooms = list(rooms)
+    found = await asyncio.gather(*(at_risk(entry, base) for entry, base in rooms))
+    return [entry for (entry, _), risky in zip(rooms, found, strict=True) if risky]
+
+
+async def _read_patiently(collaboration: ICollaboration, room: str) -> bytes:
+    for wait in WAITS:
         try:
-            document = await collaboration.document(entry)
-        except UnreadableRoom:
-            at_risk.append(entry)
-            continue
-        if not clients_of(document):
-            continue
-        text = text_in(document)
-        if text != file.text and text != await files.at(entry, base):
-            at_risk.append(entry)
-    return at_risk
+            return await collaboration.document(room)
+        except ServiceAway:
+            await asyncio.sleep(wait)
+    return await collaboration.document(room)
 
 
 async def _list_seeded_rooms(session: AsyncSession) -> list[tuple[str, str]]:
@@ -195,7 +218,11 @@ async def _main(argv: list[str]) -> int:
 
         async with db.session() as session:
             rooms = await _list_seeded_rooms(session)
-        at_risk = await find_unsaved_rooms(from_environment(db), WsfsFiles(Workspaces(), db), rooms)
+        try:
+            at_risk = await find_unsaved_rooms(from_environment(db), WsfsFiles(Workspaces(), db), rooms)
+        except ServiceAway as away:
+            print(f"The collaboration service can't be asked ({away}). Nothing is known: check again.", file=sys.stderr)
+            return 3
         for entry in at_risk:
             print(entry)
         print(

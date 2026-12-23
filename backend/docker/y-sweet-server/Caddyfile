@@ -1,0 +1,17 @@
+# HTTPS in front of Y-Sweet. Caddy gets the certificate for COLLAB_ADDRESS and
+# renews it by itself: for that the name's DNS must point at this server, and
+# ports 80 and 443 must reach it.
+{
+	# What follows a `?` is a browser's token for a room: never in the log.
+	log default {
+		format filter {
+			request>uri regexp \?.* ?...
+		}
+	}
+}
+
+{$COLLAB_ADDRESS} {
+	# WebSockets pass through as they are. While Y-Sweet restarts, this
+	# answers 502, which the app takes for "ask again".
+	reverse_proxy y-sweet:8080
+}

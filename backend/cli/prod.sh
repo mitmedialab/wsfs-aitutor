@@ -66,7 +66,7 @@ case "$(setting COLLABORATION)" in
         # A server without a key lets anybody who reaches it into any room.
         case "$(setting Y_SWEET_CONNECTION_STRING)" in
             ys://?*@?* | yss://?*@?*) ;;
-            *) missing+=("Y_SWEET_CONNECTION_STRING, with the server's key (yss://<server key>@<host>; COLLABORATION.md)") ;;
+            *) missing+=("Y_SWEET_CONNECTION_STRING, with the server's token (yss://<server_token>@<host>; COLLABORATION.md)") ;;
         esac
         ;;
     *) missing+=("COLLABORATION (liveblocks or y-sweet)") ;;

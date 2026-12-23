@@ -55,7 +55,8 @@ services:
     profiles: [y-sweet]
     image: ghcr.io/jamsocket/y-sweet@sha256:d61ba0fa5671cc522e3f4a4c0f6cafbccbfbe66561a9ddba40041e14a22bcff0
     container_name: ${AI_TUTOR_Y_SWEET_CONTAINER:-wsfs-aitutor-y-sweet}
-    command: ["y-sweet", "serve", "/data", "--host=0.0.0.0", "--port=8080", "--checkpoint-freq-seconds=1"]
+    # Of itself it takes no update over 2 MB; a file here may be 64 MB.
+    command: ["y-sweet", "serve", "/data", "--host=0.0.0.0", "--port=8080", "--checkpoint-freq-seconds=1", "--max-body-size=100000000"]
     # It writes its rooms out on SIGINT, and not on the SIGTERM compose sends.
     stop_signal: SIGINT
     environment:

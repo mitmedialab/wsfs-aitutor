@@ -57,3 +57,6 @@ digits | frontend/src/lib/whiteboard/text-records.harness.ts@309c033b8c | 1103[5
 digits | frontend/src/lib/whiteboard/text-records.harness.ts@c3f2bebe29 | 1103[5]15245 | The same constant, in pull request #1's merge commit, which brought that file in.
 digits | frontend/src/lib/workspace/MenuLayer.svelte | 2147[4]83000 | A z-index just under the largest a browser accepts.
 digits | e2e/browser/storm.mjs | 1103[5]15245 | The multiplier of the C library's linear congruential generator, seeding the stress test's random typing.
+digits | COLLABORATION.md | max-body-size[= ]10000000[0] | The most bytes Y-Sweet takes in one update, 100 MB.
+digits | backend/docker/dev.compose.yml | max-body-size[= ]10000000[0] | The most bytes Y-Sweet takes in one update, 100 MB.
+digits | backend/docker/y-sweet-server/compose.yml | max-body-size[= ]10000000[0] | The most bytes Y-Sweet takes in one update, 100 MB.

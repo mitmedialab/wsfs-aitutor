@@ -70,9 +70,12 @@ production's file, project and settings; see [DEPLOY.md](DEPLOY.md)):
    compose run --rm --no-deps app python -m wsfs.collaboration.generation check
    ```
 
-   It reads every room from the old service and prints the ids of the files
-   whose room holds typing that was never saved, usually from a tab that
-   crashed. When there are none it lists no ids and exits 0. The unsaved
+   It reads every room from the old service, ten at once, and prints the ids of
+   the files whose room holds typing that was never saved, usually from a tab
+   that crashed. When there are none it lists no ids and exits 0. If the
+   service is away or says it is asked too much, it waits, for up to two
+   minutes. If that isn't enough it says that nothing is known and exits 3:
+   run it again. The unsaved
    typing in each file it lists is lost at the reset unless the file is opened
    once more first. To keep it, start the backend (`compose start app`), have
    the file's owner (or anyone it is shared with) open it until it shows as
@@ -161,45 +164,72 @@ compose profile in `backend/docker/dev.compose.yml`) and points the backend at
 it. The browser connects to it directly on `http://localhost:8002`. Set
 `Y_SWEET_PORT` if that port is taken; `Y_SWEET_URL_PREFIX` follows it.
 
-**In a deployment**, run Y-Sweet yourself and give the backend its address:
+**In a deployment**, Y-Sweet runs on a server of its own. Everything it needs is
+in [`backend/docker/y-sweet-server/`](backend/docker/y-sweet-server/): a compose
+file with Y-Sweet and Caddy (for HTTPS), Caddy's settings, and an example
+`.env`. That server needs Docker, a DNS name of its own that points at it
+(`collab.example.edu` below), and ports 80 and 443 open to browsers and to the
+app's host.
 
-1. Make a server key: `docker run --rm ghcr.io/jamsocket/y-sweet y-sweet gen-auth`.
-2. Run the server with that key, a store that persists, and the public address
-   browsers will reach it at:
+1. **Copy the folder there,** and nothing else of the repository.
+2. **Make the keys:**
 
    ```sh
-   y-sweet serve /var/lib/y-sweet \
-     --host 0.0.0.0 --port 8080 \
-     --auth "$Y_SWEET_SERVER_KEY" \
-     --checkpoint-freq-seconds 1 \
-     --url-prefix https://collab.example.edu
+   docker run --rm ghcr.io/jamsocket/y-sweet@sha256:d61ba0fa5671cc522e3f4a4c0f6cafbccbfbe66561a9ddba40041e14a22bcff0 \
+     y-sweet gen-auth --json
    ```
 
-   Y-Sweet writes a room to its store every 10 seconds unless told otherwise
-   (`--checkpoint-freq-seconds`), and once more when it is stopped, but only
-   for SIGINT. `docker stop` and systemd send SIGTERM, on which it exits at
-   once and loses what it had not written. So stop it with SIGINT:
-   `stop_signal: SIGINT` in a compose file, `KillSignal=SIGINT` in a unit.
-   Checked with 0.9.1. Without either, a restart loses up to ten seconds of
-   every room, which is put back
-   ([below](#when-the-service-loses-something)) but is better not lost.
+   It prints two, which are not interchangeable: Y-Sweet answers 401 to its own
+   `private_key`. The `private_key` stays on the Y-Sweet server. The
+   `server_token` is for the app.
+3. **On the Y-Sweet server,** copy `.env.example` to `.env`, set
+   `COLLAB_ADDRESS` and `Y_SWEET_PRIVATE_KEY` in it, `chmod 600 .env`, and start
+   both with `docker compose up -d`. Caddy gets the certificate within a minute
+   (`docker compose logs caddy`).
+4. **Check it from the app's host.** The answer is `{"docId":"try"}`:
 
-   Put TLS in front of it (Caddy, nginx), so browsers connect with `wss://`.
-   `--url-prefix` is how Y-Sweet learns that address: the client tokens it
-   issues name it, and the browser connects to whatever they name.
-3. Tell the backend, in its `.env`:
+   ```sh
+   curl -X POST https://collab.example.edu/doc/new \
+     -H "Authorization: Bearer <server_token>" \
+     -H "Content-Type: application/json" -d '{"docId":"try"}'
+   ```
+
+5. **Tell the backend,** in its `.env`. A database that has had files open under
+   another service needs [the steps above](#the-steps) as well.
 
    ```sh
    COLLABORATION=y-sweet
-   Y_SWEET_CONNECTION_STRING=yss://<server key>@collab.example.edu
+   Y_SWEET_CONNECTION_STRING=yss://<server_token>@collab.example.edu
+   Y_SWEET_STORE=
    ```
 
-   `ys://` is plain HTTP and `yss://` is HTTPS. The part before `@` is the server
-   key, so the backend can create rooms, read them, write to them, and issue
-   client tokens. It can also reach Y-Sweet over an internal address
-   (`ys://<key>@y-sweet:8080`), while browsers use the public one.
+   `yss://` is HTTPS and `ys://` plain HTTP. `Y_SWEET_STORE` stays empty: it is
+   for a Y-Sweet on the app's own host.
 
-Only the backend holds the server key. A browser gets a client token for one
+The compose file sets four things that matter, for whoever runs Y-Sweet some
+other way (checked with 0.9.1):
+
+- **`--url-prefix`**, the public `https://` address. The client tokens Y-Sweet
+  issues name it, and the browser connects to whatever they name.
+- **`--checkpoint-freq-seconds 1`**. Y-Sweet otherwise writes a room to its store
+  every 10 seconds.
+- **`stop_signal: SIGINT`** (`KillSignal=SIGINT` in a systemd unit). It writes
+  its rooms out when it is stopped, but only for SIGINT. On the SIGTERM that
+  `docker stop` and systemd send, it exits at once and loses what it had not
+  written. That is put back ([below](#when-the-service-loses-something)), but
+  is better not lost.
+- **`--max-body-size 100000000`**. It otherwise refuses any update over 2 MB, and
+  a larger file (the app takes 64 MB) can't be opened.
+
+**Looking after it.** The rooms need no backup: the app's database keeps a copy
+of each and puts back what is missing. To update, change the image's digest here
+and in `backend/docker/dev.compose.yml` together, run the browser checks, copy
+the folder again and run `docker compose up -d`. While it restarts people go on
+typing, and their files go on being saved. Watch the disk: nothing deletes a
+room there. When it fills up, stop Y-Sweet, delete the `wsfs-y-sweet_rooms` volume,
+and start it again: each room is put back when its file is next opened.
+
+Only the backend holds the server token. A browser gets a client token for one
 room, and only if its person may open the workspace that file belongs to
 (see `backend/routes/collaboration.py` and [FILESYSTEMS.md](FILESYSTEMS.md)).
 Somebody who may only read it gets a `read-only` token. The backend also
